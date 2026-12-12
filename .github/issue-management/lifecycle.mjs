@@ -38,13 +38,19 @@ export async function initializePullRequestStartDates(
   for (const number of pull.references.all) await initialize(number, date)
 }
 
+async function findAuditComment(number) {
+  const path = `/repos/${config.repositoryOwner}/${config.repository}/issues/${number}/comments?per_page=100`
+  for (let page = 1; ; page++) {
+    const comments = await api(page === 1 ? path : `${path}&page=${page}`)
+    const audit = comments.find(
+      (comment) => comment.user?.type === 'Bot' && comment.body?.includes(AUDIT_MARKER),
+    )
+    if (audit || comments.length < 100) return audit
+  }
+}
+
 async function upsertAudit(number, errors) {
-  const comments = await api(
-    `/repos/${config.repositoryOwner}/${config.repository}/issues/${number}/comments?per_page=100`,
-  )
-  const existing = comments.find(
-    (comment) => comment.user?.type === 'Bot' && comment.body?.includes(AUDIT_MARKER),
-  )
+  const existing = await findAuditComment(number)
   if (errors.length === 0) {
     if (existing) {
       await api(`/repos/${config.repositoryOwner}/${config.repository}/issues/comments/${existing.id}`, {

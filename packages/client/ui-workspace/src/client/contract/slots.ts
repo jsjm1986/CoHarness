@@ -267,7 +267,7 @@ export type WorkspaceBrowserInjected = {
    * Omitted anchor appends to the end.
    */
   insertWorkspaceBefore: (workspaceId: WorkspaceId, beforeWorkspaceId?: WorkspaceId) => Promise<void>
-  /** Remove a Session from the registry-global archived set (the search results' restore button). */
+  /** Restore a search result and report a rejected restore through the Workspace notice. */
   unarchiveSession: (sessionId: SessionId) => Promise<void>
   /**
    * Reorder a session inside its Workspace account (DOM-insertBefore
@@ -309,6 +309,8 @@ export type SessionRowActionProps<Injected extends object = object> =
 export type RowToast =
   | { kind: 'archived'; sessionId: SessionId }
   | { kind: 'stoppedAndArchived'; sessionId: SessionId }
+  | { kind: 'archiveFailed' }
+  | { kind: 'unarchiveFailed' }
   | { kind: 'sessionIdCopied' }
   | { kind: 'sessionIdCopyFailed' }
   | { kind: 'pinFailed' }
@@ -348,7 +350,7 @@ export interface PinSessionInjected {
  * Archive action share (menu row and hover button). The callbacks carry the
  * whole behavior: the Host call, the notice a success raises, the
  * stop-and-archive confirmation a Host refusal for running work raises, and
- * the diagnostics for any other rejection.
+ * the warning shown for any other rejection.
  */
 export interface ArchiveSessionInjected {
   hooks: {
@@ -376,7 +378,7 @@ export interface SessionArchiveConfirmRequest {
   readonly requestId: number
   /** Session to stop and archive. */
   sessionId: SessionId
-  /** The row's display title, named in the dialog. */
+  /** The Session title, working directory name, or Session id shown in the dialog. */
   displayTitle: string
   /** What the Host reported running, in family order. */
   activity: readonly SessionActivity[]
@@ -396,7 +398,7 @@ export interface SessionArchiveConfirmInjected {
   /**
    * Archive a Session after the Host stops its running work; resolves once
    * the archive set is durable (the stops settle in the background) and
-   * raises the stopped-and-archived notice.
+   * dismisses outstanding activity prompts for this Session and raises the stopped-and-archived notice.
    */
   stopAndArchiveSession: (sessionId: SessionId) => Promise<void>
 }
@@ -484,16 +486,21 @@ export type RowToastProps =
 /** The browser's declared viewing store handle, shared with the row actions that write view state. */
 export type WorkspaceViewStoreHandle = ReturnType<typeof createWorkspaceViewStore>
 
+/** Child slots registered by the workspace browser for each Session row. */
+export type SessionRowSlotName =
+  | 'sidebar.workspaces.session.menu.item'
+  | 'sidebar.workspaces.session.row.action'
+  | 'sidebar.session.row.leading'
+  | 'sidebar.session.row.trailing'
+  | 'sidebar.session.row.hover'
+
 /** Full browser props: shell owner share + viewing store + injected actions + the locale seat. */
 export type WorkspaceBrowserProps =
   PropsRuntime<'sidebar.workspaces'>
   & PropsRenderSlots<
     | 'sidebar.workspaces.directoryFlow'
     | 'sidebar.workspaces.workbench'
-    | 'sidebar.workspaces.session.menu.item'
-    | 'sidebar.workspaces.session.row.action'
-    | 'sidebar.session.row.leading'
-    | 'sidebar.session.row.hover'
+    | SessionRowSlotName
   >
   & PropsStore<ReturnType<typeof createWorkspaceViewStore>>
   & Omit<WorkspaceBrowserInjected, 'hooks'>

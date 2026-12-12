@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/code-language/README.md
 document:
-  en: 54bd78e8386de4e8ad5b26ead4cee69083ca908f
-  zh: 7a2c838c0e0a4ebd0b62e17c19b886ecf6b0d99a
+  en: f7a3074571997c3984c038b16e3a6dd26c6dc81d
+  zh: 21f885af36d318d09c162f35fb7ae724099ac1b8
 /:
   en: cc80317463624b86
   zh: 5acd6caf91ab26cb
@@ -18,11 +18,11 @@ document:
   en: 0af71fd8a7533fed
   zh: 325e8000300b6f03
 /dsh-util-code-language/language-selection:
-  en: b3afd1d66639f342
-  zh: 27bede5007c31466
+  en: 01c0050894578cde
+  zh: acaf99b06177f52c
 /dsh-util-code-language/known-limitations-and-deferred-work:
   en: 18e4dc8978a0dd29
-  zh: 6f5715ae89229864
+  zh: 3b9b1c3d1a04de88
 /dsh-util-code-language/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: e88aeb617ffb74ea

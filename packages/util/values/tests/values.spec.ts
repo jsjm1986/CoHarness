@@ -27,6 +27,17 @@ describe('shared value primitives', () => {
     expect(deepEqualJson({ value: 1 }, { value: 2 })).toBe(false)
   })
 
+  it('includes enumerable symbol properties while leaving hidden children alone', () => {
+    const child = { nested: {} }
+    const key = Symbol('child')
+    const hidden = { nested: {} }
+    const graph = Object.defineProperty({ [key]: child }, Symbol('private'), { value: hidden })
+    expect(deepFreeze(graph)).toBe(graph)
+    expect(Object.isFrozen(child)).toBe(true)
+    expect(Object.isFrozen(child.nested)).toBe(true)
+    expect(Object.isFrozen(hidden)).toBe(false)
+  })
+
   it('freezes cyclic shared objects without freezing their cancellation signal', () => {
     const controller = new AbortController()
     const shared = { value: 1 }

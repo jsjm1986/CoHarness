@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/test-support/llm-mock-server/README.md
 document:
-  en: 16f43dd9f3939ad1727224da4a67058068b06d03
-  zh: 8e56b7806e1260a1d1a1ec699a9fbce471577a03
+  en: a308f13cebace09384bd81d64f92b6dbffa6874e
+  zh: 012fdd75e50c56c4f05c5a49ed8259f63fc7aa82
 /:
   en: 7a361871c93c1d91
   zh: dd8097d1293fa845
@@ -21,8 +21,8 @@ document:
   en: 63ee5ceab28cd036
   zh: d0028db082c0eb66
 /deepseek-ai-dsh-llm-mock-server/use-this-package/running-it-standalone:
-  en: d0e61cdbdfb31f04
-  zh: ee15e7717cd58253
+  en: 2473dc4828b4c126
+  zh: 1af435c9d2a6e3e4
 /deepseek-ai-dsh-llm-mock-server/use-this-package/scripting-behaviors:
   en: 164118e989275a1d
   zh: 1e9cafc0ff3b2256

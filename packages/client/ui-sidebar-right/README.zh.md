@@ -79,6 +79,8 @@ kind: "package-reference"
 
 持久化归属使用原始 Host ID 及其账号和 runtime，保留既有终端绑定与布局。恢复时仅为内置文件、工具和历史 Review 地址中声明的 Session 部分补上 runtime，再核验其所有者；内容及无关扩展地址不被改写。
 
+目标 Session 的存储尚未被侧栏采用时，`sidebarRight.openResourceIn` 返回 `false`，放置成功后返回 `true`。`openSessionResource` 要求存储已经可用，否则抛出异常。两种操作都会在放置前拒绝归属无效的资源。
+
 `sidebarRight.openTabs` 仅发布已采用且通过当前身份核验的 Session 标签元数据。产品启动不会扫描来源不明的 localStorage 布局。已采用存储是当前窗口的权威来源；其他窗口写入不会覆盖正在使用的布局。
 
 每个 Session 只有一个当前存储世代。重新创建存储会先释放前一世代的持久化与身份订阅，再采用替代存储。运行时裁剪会清除当前世代的已保存布局、采用关系和资源持有；已退出的实例不能覆盖或清除替代实例。

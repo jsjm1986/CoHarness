@@ -53,7 +53,7 @@ export class TimerService extends Service {
     }
   }
 
-  /** Run a callback repeatedly, or return an async iterator of ticks. */
+  /** Run a callback repeatedly, or yield one tick per queued read in request order. */
   interval(callback: () => void, delay: number): () => void
   interval<R = any>(delay: number): AsyncIterableIterator<void, R, void>
   interval(...args: any[]): any {
@@ -66,33 +66,43 @@ export class TimerService extends Service {
       }, 'ctx.interval()')
     } else {
       let done: { kind: 'return'; value: any } | { kind: 'throw'; reason: any } | undefined
-      let nextTask: PromiseWithResolvers<IteratorResult<void>> | undefined
+      const pending = new Set<PromiseWithResolvers<IteratorResult<void>>>()
       const dispose = this.ctx.effect(() => {
         const timer = setInterval(() => {
-          nextTask?.resolve({ done: false, value: undefined })
+          const task = pending.values().next().value
+          if (task === undefined) return
+          pending.delete(task)
+          task.resolve({ done: false, value: undefined })
         }, delay)
         return () => {
           clearInterval(timer)
           if (done) return
           done = { kind: 'throw', reason: new Error('Context has been disposed') }
-          nextTask?.reject(done.reason)
+          for (const task of pending) task.reject(done.reason)
+          pending.clear()
         }
       }, 'ctx.interval()')
       return {
         next: () => {
-          if (!done) return (nextTask = Promise.withResolvers()).promise
+          if (!done) {
+            const task = Promise.withResolvers<IteratorResult<void>>()
+            pending.add(task)
+            return task.promise
+          }
           if (done.kind === 'return') return Promise.resolve({ done: true, value: done.value })
           return Promise.reject(done.reason)
         },
         return: (value) => {
           if (!done) done = { kind: 'return', value }
-          nextTask?.resolve({ done: true, value })
+          for (const task of pending) task.resolve({ done: true, value })
+          pending.clear()
           dispose()
           return Promise.resolve({ done: true, value })
         },
         throw: (reason) => {
           if (!done) done = { kind: 'throw', reason }
-          nextTask?.reject(reason)
+          for (const task of pending) task.reject(reason)
+          pending.clear()
           dispose()
           return Promise.resolve({ done: true, value: undefined })
         },
@@ -103,15 +113,18 @@ export class TimerService extends Service {
     }
   }
 
-  private _schedule(label: string, trigger: (args: any[], isDisposed: boolean) => any, isDisposed = false) {
+  private _schedule(label: string, trigger: (args: any[]) => number | NodeJS.Timeout | undefined) {
+    let isDisposed = false
     let timer: number | NodeJS.Timeout | undefined
     const dispose = this.ctx.effect(() => () => {
       isDisposed = true
       clearTimeout(timer)
     }, label)
     const wrapper: any = (...args: any[]) => {
+      if (isDisposed) return
       clearTimeout(timer)
-      timer = trigger(args, isDisposed)
+      const scheduled = trigger(args)
+      if (scheduled !== undefined) timer = scheduled
     }
     wrapper.dispose = dispose
     return wrapper
@@ -124,23 +137,20 @@ export class TimerService extends Service {
       lastCall = Date.now()
       callback(...args)
     }
-    return this._schedule('ctx.throttle()', (args, isDisposed) => {
+    return this._schedule('ctx.throttle()', (args) => {
       const now = Date.now()
       const remaining = delay - now + lastCall
       if (remaining <= 0) {
         execute(...args)
-      } else if (!isDisposed) {
+      } else if (!noTrailing) {
         return setTimeout(execute, remaining, ...args)
       }
-    }, noTrailing)
+    })
   }
 
   /** Return a debounced function whose timer is disposed with the current fiber. */
   debounce<F extends (...args: any[]) => void>(callback: F, delay: number): WithDispose<F> {
-    return this._schedule('ctx.debounce()', (args, isDisposed) => {
-      if (isDisposed) return
-      return setTimeout(callback, delay, ...args)
-    })
+    return this._schedule('ctx.debounce()', args => setTimeout(callback, delay, ...args))
   }
 }
 

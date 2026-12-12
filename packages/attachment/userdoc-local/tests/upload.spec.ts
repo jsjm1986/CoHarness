@@ -69,6 +69,15 @@ afterEach(async () => {
 })
 
 describe('resumable local document uploads', () => {
+  it('refuses even one byte when it would consume the configured storage reserve', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-upload-reserve-'))
+    roots.push(root)
+    const docs = await store(root, { uploadMinFreeBytes: Number.MAX_SAFE_INTEGER })
+    await expect(docs.beginUpload({
+      name: 'small.txt', directoryId: UserDocDirectoryId(''), bytes: 1, fingerprint: 'small',
+    })).rejects.toMatchObject({ code: 'DOCUMENT_UPLOAD_STORAGE' })
+  })
+
   it.each([undefined, UserDocUploadOwnerId('user:7')])('retains an identified publication through status inspection and restart for %s', async (owner) => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-upload-identity-'))
     roots.push(root)

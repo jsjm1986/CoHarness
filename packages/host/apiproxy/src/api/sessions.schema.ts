@@ -6,7 +6,7 @@
  */
 
 import { z } from 'zod'
-import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionEvent, SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import type { RequestPayload, ResponseValue } from './rpc-map.ts'
 import { rpcIdSchema } from './rpc.schema.ts'
@@ -54,16 +54,18 @@ export const workspaceViewSchema = z.object({
 /** Draft id: the opaque browser reservation identity. */
 export const sessionDraftIdSchema = z.string().min(1) as unknown as z.ZodType<SessionDraftId>
 
+const eventSeqSchema = z.number().int().nonnegative().refine(value => !Object.is(value, -0)).transform(value => value as SessionSeq)
+
 /** SessionEvent passthrough: strict envelope, wide data (the client fold handles unknown types via its documented default). */
 export const sessionEventSchema = z.object({
   type: z.string(),
-  seq: z.number().int().nonnegative(),
+  seq: eventSeqSchema,
   time: z.number(),
   data: z.unknown(),
-  sourceEventSeqs: z.array(z.number()).optional(),
+  sourceEventSeqs: z.array(eventSeqSchema).optional(),
   surfaceOp: z.unknown().optional(),
   ignorable: z.literal(true).optional(),
-}) as unknown as z.ZodType<SessionEvent>
+}) as z.ZodType<SessionEvent>
 
 /** SessionSummary row of session.list (`projections` reuses the history block's shape and schema). */
 export const sessionSummarySchema: z.ZodType<Wire<SessionSummary>> = z.object({

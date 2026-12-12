@@ -70,7 +70,7 @@ profile 的 `cordis.patch.yml` 会替换条目的完整 `servers` 映射。需�
 | `command` / `args` / `env` / `cwd` | — | stdio：可执行文件、参数、附加子进程环境、工作目录 |
 | `url` / `headers` | — | streamable-http：端点 URL 与附加请求头 |
 | `enabled` | `true` | 持久意图：`false` 卸载实例但保留条目 |
-| `startupTimeoutMs` | `30,000` | 模板解析、协商、连接与初次工具发现的预算 |
+| `startupTimeoutMs` | `30,000` | 模板解析、协商、连接与初次工具发现的预算，单位为毫秒，须为正整数 |
 | `toolCallTimeoutMs` / `closeTimeoutMs` / `reconnect` | mcp-client 默认值 | 逐服务器覆盖 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-mcp-manager)是每个可接受字段的详尽出处。

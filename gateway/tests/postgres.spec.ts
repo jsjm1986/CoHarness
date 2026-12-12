@@ -1,3 +1,4 @@
+import { checkedNodeContentVersions, nodeContentMigrations } from '../src/node-content-manifest.ts'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
 import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
@@ -23,6 +24,7 @@ import { ConversationRepository, PostgresConversationStore } from '../src/postgr
 import type { ConversationEvent, ConversationHeader } from '../src/postgres/conversation-repository.ts'
 import { createPostgresPool, runMigrations, migrationPlan } from '../src/postgres/database.ts'
 import { DesktopCoordinator } from '../src/desktop-coordinator.ts'
+import { checkDesktopHistory } from './desktop-history.ts'
 import { PostgresDesktopCoordinatorRepository } from '../src/postgres/desktop-coordinator-repository.ts'
 import { PostgresInstanceRepository } from '../src/postgres/instance-repository.ts'
 import { PostgresMaintenanceService } from '../src/postgres/maintenance-service.ts'
@@ -136,6 +138,87 @@ async function sqliteFixture(): Promise<{ file: string; cleanup: () => Promise<v
   }
   return { file, cleanup: () => rm(directory, { recursive: true, force: true }) }
 }
+
+describePg('historical project and document migrations', () => {
+  it('accepts only the shipped comment variant of node migration 014', async () => {
+    const pool = createPostgresPool(DATABASE_URL!, { max: 1 })
+    const files = await nodeContentMigrations()
+    // SHA-256 of the original migration 014 before the comment-only edit.
+    const legacy = 'd33a9a81657f105d2749050208087b5c4229b1f8d10a41c253a6b7ee32e47156'
+    try {
+      await pool.query('BEGIN')
+      await pool.query('CREATE SCHEMA node_content')
+      await pool.query('CREATE TABLE node_content.schema_migrations(version integer, name text, checksum text)')
+      for (const file of files.slice(0, 16)) {
+        await pool.query('INSERT INTO node_content.schema_migrations VALUES($1,$2,$3)',
+          [file.version, file.name, file.version === 14 ? legacy : file.checksum])
+      }
+      await expect(checkedNodeContentVersions(pool, files)).resolves.toBe(16)
+      const changed = files.map(file => file.version === 14 ? { ...file, checksum: '0'.repeat(64) } : file)
+      await expect(checkedNodeContentVersions(pool, changed)).rejects.toThrow('checksums differ')
+      await pool.query("UPDATE node_content.schema_migrations SET checksum=repeat('0',64) WHERE version=14")
+      await expect(checkedNodeContentVersions(pool, files)).rejects.toThrow('checksums differ')
+    } finally {
+      await pool.query('ROLLBACK')
+      await pool.end()
+    }
+  })
+
+  it('preserves a legacy tool result cut inside a surrogate pair when backfilling visibility', async () => {
+    const db = await provisionPostgresTestDatabase(DATABASE_URL!)
+    const pool = createPostgresPool(db.url, { max: 1 })
+    const prior = await mkdtemp(join(tmpdir(), 'hgw-before-content-'))
+    try {
+      const files = (await readdir(MIGRATIONS)).filter(name => name.endsWith('.sql') && Number(name.slice(0, 3)) <= 15)
+      await Promise.all(files.map(name => copyFile(join(MIGRATIONS, name), join(prior, name))))
+      await runMigrations(pool, prior)
+      const org = (await pool.query("INSERT INTO harness.organizations(slug,display_name) VALUES('legacy','Legacy') RETURNING id")).rows[0].id
+      const owner = (await pool.query("INSERT INTO harness.users(organization_id,username,display_name,home_path) VALUES($1,'owner','Owner','/owner') RETURNING id", [org])).rows[0].id
+      const node = (await pool.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'mac') RETURNING id", [org])).rows[0].id
+      await pool.query('INSERT INTO harness.instances(organization_id,user_id,assigned_node_id,port) VALUES($1,$2,$3,48000)', [org, owner, node])
+      await pool.query(`INSERT INTO harness.conversation_sessions(
+        id,organization_id,creator_user_id,session_format_version,created_at,updated_at,visibility,root_session_id,cwd)
+        VALUES('truncated',$1,$2,0,now(),now(),'personal','truncated','/owner')`, [org, owner])
+      const event = JSON.stringify({ type: 'tool/result', data: { message: { content: [{ type: 'text', text: 'tail🙂'.slice(0, -1) }] } } })
+      await pool.query(`INSERT INTO harness.conversation_events(session_id,seq,event_type,occurred_at,event,payload_bytes)
+        VALUES('truncated',0,'tool/result',now(),$1::json,octet_length($1::text))`, [event])
+      await runMigrations(pool, MIGRATIONS)
+      const result = await pool.query(`SELECT s.has_visible_content,e.event::text AS original
+        FROM harness.conversation_sessions s JOIN harness.conversation_events e ON e.session_id=s.id WHERE s.id='truncated'`)
+      expect(result.rows).toEqual([{ has_visible_content: true, original: event }])
+    } finally {
+      await pool.end()
+      await db.drop()
+      await rm(prior, { recursive: true, force: true })
+    }
+  })
+
+  it('upgrades a Steward whose node-qualified name and first fallback are already taken', async () => {
+    const db = await provisionPostgresTestDatabase(DATABASE_URL!)
+    const pool = createPostgresPool(db.url, { max: 1 })
+    const prior = await mkdtemp(join(tmpdir(), 'hgw-before-steward-'))
+    try {
+      const files = (await readdir(MIGRATIONS)).filter(name => name.endsWith('.sql') && Number(name.slice(0, 3)) <= 123)
+      await Promise.all(files.map(name => copyFile(join(MIGRATIONS, name), join(prior, name))))
+      await runMigrations(pool, prior)
+      const org = (await pool.query("INSERT INTO harness.organizations(slug,display_name) VALUES('review','Review') RETURNING id")).rows[0].id
+      const node = (await pool.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'mac') RETURNING id", [org])).rows[0].id
+      const steward = (await pool.query("INSERT INTO harness.projects(organization_id,name,kind) VALUES($1,'House','steward') RETURNING id", [org])).rows[0].id
+      await pool.query("INSERT INTO harness.project_mounts(organization_id,project_id,node_id,local_path,canonical_path) VALUES($1,$2,$3,'/house','/house')", [org, steward, node])
+      await pool.query("INSERT INTO harness.projects(organization_id,name,status) VALUES($1,'house·mac','active'),($1,'House·mac-steward','archived')", [org])
+      await runMigrations(pool, MIGRATIONS)
+      const rows = (await pool.query('SELECT name,kind,steward_node_id FROM harness.projects WHERE organization_id=$1', [org])).rows
+      expect(rows).toHaveLength(3)
+      expect(rows.find(row => row.kind === 'steward')).toMatchObject({ name: 'House·mac-steward-2', steward_node_id: node })
+      expect(rows.filter(row => row.kind === 'standard').map(row => row.name).sort()).toEqual(['House·mac-steward', 'house·mac'])
+      expect((await runMigrations(pool, MIGRATIONS)).applied).toEqual([])
+    } finally {
+      await pool.end()
+      await db.drop()
+      await rm(prior, { recursive: true, force: true })
+    }
+  })
+})
 
 describePg('PostgreSQL baseline', () => {
   let pool: Pool
@@ -952,12 +1035,18 @@ describePg('PostgreSQL baseline', () => {
         baseURL: relay.base,
         api: 'openai-completions',
       })).resolves.toEqual([{ id: 'discovered-chat', name: 'Discovered Chat' }])
+      const previousRequests = seenRequests.length
       await expect(governance.discoverOrganizationModels({
         provider: organizationProvider,
         baseURL: `${relay.base}/different-endpoint`,
         api: 'openai-completions',
-      })).rejects.toThrow(/model listing was not available/)
-      expect(seenRequests.at(-1)?.key).toBe('')
+      })).rejects.toMatchObject({
+        name: 'GatewayInputError', message: 'model-discovery-failed', cause: { code: 'DISCOVERY_FAILED' },
+      })
+      expect(seenRequests.slice(previousRequests)).toEqual([
+        { path: '/different-endpoint/models', key: '' },
+        { path: '/different-endpoint/v1/models', key: '' },
+      ])
 
       await pool.query(`INSERT INTO harness.projects(
         organization_id,public_id,name,created_by
@@ -2872,6 +2961,17 @@ describePg('PostgreSQL baseline', () => {
     }
   }, 60_000)
 
+  it('returns explicit JSON null audit details as text and keeps absent details empty', async () => {
+    const context = await resolvePostgresRuntimeContext(pool, 'test', 'baseline-storage')
+    const audit = new PostgresAuditService(context)
+    const action = 'audit.detail-text'
+    await audit.write({ action, detail: 'null' })
+    await audit.write({ action })
+    await pool.query(`INSERT INTO harness.audit_events(organization_id,action,detail)
+      VALUES ($1,$2,'{"legacyDetail":null}'),($1,$2,'{}')`, [context.organizationId, action])
+    expect((await audit.query({ action })).map(row => row.detail)).toEqual(['', 'null', '', 'null'])
+  })
+
   it('derives the durable outcome from the HTTP status or the action-name result', async () => {
     const slug = `audit-outcome-${randomUUID()}`
     const created = await pool.query<{ id: string }>(`INSERT INTO harness.organizations(slug,display_name)
@@ -3142,6 +3242,13 @@ describePg('PostgreSQL baseline', () => {
       await pool.query("INSERT INTO harness.password_credentials(user_id,password_hash,must_change_password) VALUES($1,'fixture',false)", [administrator.id])
       return Number(administrator.public_id)
     }
+
+    it('pages settled desktop history and retains active work', async () => {
+      const context = await desktopContext('history')
+      const repository = new PostgresDesktopCoordinatorRepository(context)
+      await repository.initialize()
+      await checkDesktopHistory(repository)
+    })
 
     it('serializes concurrent acquisition and promotes the FIFO head across gateway processes', async () => {
       const context = await desktopContext('race')

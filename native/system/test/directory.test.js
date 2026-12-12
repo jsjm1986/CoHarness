@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { fstatSync, readdirSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, realpath, rename, rm, stat, statfs, symlink, utimes, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { constants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -150,8 +150,8 @@ test('opens real children and refuses link, traversal, NUL and multi-segment chi
     await assert.rejects(parent.openChild(name));
     await assert.rejects(parent.createDirectory(name));
   }
-  await assert.rejects(parent.createDirectory('child'), { code: 'EEXIST' });
-  await assert.rejects(parent.openChild('missing'), { code: 'ENOENT' });
+  await assert.rejects(parent.createDirectory('child'), { code: 'EEXIST', errno: -constants.errno.EEXIST });
+  await assert.rejects(parent.openChild('missing'), { code: 'ENOENT', errno: -constants.errno.ENOENT });
 });
 
 test('reads a retained filesystem identity without changing directory identity or permitting work after close', options, async (t) => {

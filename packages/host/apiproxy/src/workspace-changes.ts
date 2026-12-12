@@ -78,7 +78,8 @@ export function createWorkspaceChangesApi(ctx: Context, options: ReadOptions): W
   async function read<T>(request: RpcRequest<{ sessionId: SessionId; seq: number }>, external: AbortSignal | undefined,
     operation: (summary: WorkspaceChangesSummary, signal: AbortSignal) => Promise<T>): Promise<RpcResponse<T | null>> {
     const { sessionId, seq } = request.payload
-    let signal = external === undefined ? lifetime.signal : AbortSignal.any([external, lifetime.signal])
+    const completed = new AbortController()
+    let signal = AbortSignal.any([lifetime.signal, completed.signal, ...external === undefined ? [] : [external]])
     const work = (async (): Promise<RpcResponse<T | null>> => {
       try {
         signal.throwIfAborted()
@@ -110,7 +111,7 @@ export function createWorkspaceChangesApi(ctx: Context, options: ReadOptions): W
       }
     })()
     pending.add(work)
-    try { return await work } finally { pending.delete(work) }
+    try { return await work } finally { completed.abort(); pending.delete(work) }
   }
 
   return {

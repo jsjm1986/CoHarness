@@ -354,7 +354,7 @@ function JsonTreeNode({
     <>
       <span
         ref={expanderRef}
-        className={clsx(css.expander, expanded ? css.collapseIcon : css.expandIcon)}
+        className={clsx(css.expander, expanded && css.collapseIcon)}
         data-json-expander
         data-json-focus-target=""
         role="button"

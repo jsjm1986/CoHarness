@@ -181,6 +181,10 @@ export function ScopeControl({
   // The menu tracks the trigger's rendered width — the sidebar is draggable,
   // so the floating list re-measures on every layout change instead of
   // pinning a fixed width.
+  const context = state.context
+  const available = state.status === 'ready' && context !== undefined
+    && (context.scope.kind !== 'personal' || context.projects.length !== 0
+      || createProject !== undefined || listInvitations !== undefined || context.environment !== undefined)
   const [menuWidth, setMenuWidth] = useState<number>()
   useLayoutEffect(() => {
     const trigger = triggerRef.current
@@ -192,7 +196,7 @@ export function ScopeControl({
     const observer = new ResizeObserver(measure)
     observer.observe(trigger)
     return () => { observer.disconnect() }
-  }, [])
+  }, [available, wide])
   const [managerMode, setManagerMode] = useState<ProjectManagerMode>()
   const [managerScope, setManagerScope] = useState<'current' | 'all'>('current')
   const [managerView, setManagerView] = useState<'received' | 'sent' | 'compose'>('received')
@@ -200,7 +204,6 @@ export function ScopeControl({
   const [pendingOpen, setPendingOpen] = useState(false)
   const [invitationCount, setInvitationCount] = useState(0)
   const [projectQuery, setProjectQuery] = useState('')
-  const context = state.context
   const nameRequest = useRef<AbortController | undefined>(undefined)
   const localNamesRead = useRef<string | undefined>(undefined)
   const [namesBusy, setNamesBusy] = useState(false)
@@ -257,10 +260,12 @@ export function ScopeControl({
     return () => { controller.abort() }
   }, [state.contextVerified, context?.user.id, activeProject?.nodeId, activeProject?.projectId,
     activeProject?.ownerDisplayLoaded, loadProjectNames])
-  const available = state.status === 'ready' && context !== undefined
+  const settingsAvailable = activeProject !== undefined
+    && loadProjectConfiguration !== undefined && setProjectThemePolicy !== undefined
   // Child dialogs stack over the page, which stays mounted underneath and
   // hides itself from the accessibility tree until they close.
-  const childDialogOpen = managerMode !== undefined || projectSettingsOpen || pendingOpen
+  const childDialogOpen = managerMode !== undefined || (projectSettingsOpen && settingsAvailable)
+    || (pendingOpen && listInvitations !== undefined && acceptInvitation !== undefined)
   const goBack = (): void => {
     if (pageView === 'visibility') {
       setPageNav('pop')
@@ -332,23 +337,7 @@ export function ScopeControl({
       setPageNav('push')
     }
   }, [open])
-  useEffect(() => {
-    if (!open || !wide) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || childDialogOpen) return
-      if (pageView === 'visibility') {
-        setPageNav('pop')
-        setPageView('root')
-        return
-      }
-      setOpen(false)
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => { document.removeEventListener('keydown', onKeyDown) }
-  }, [open, pageView, wide, childDialogOpen])
-  if (state.status !== 'ready' || context === undefined
-    || (context.scope.kind === 'personal' && context.projects.length === 0
-      && createProject === undefined && listInvitations === undefined && context.environment === undefined)) return null
+  if (!available) return null
 
   const projectScope = context.scope.kind === 'project' ? context.scope : undefined
   const currentLabel = projectScope?.projectName ?? t('scope.personal')
@@ -439,16 +428,12 @@ export function ScopeControl({
     ...state.spacePreferencesError ? [{ type: 'label' as const, id: 'favorite-error', text: t('scope.favoriteFailed') }] : [],
   ]
 
-  const currentProject = projectScope === undefined
-    ? undefined
-    : context.projects.find(project => project.projectId === projectScope.projectId)
+  const currentProject = activeProject
   const openManager = (scope: 'current' | 'all', view: 'received' | 'sent' | 'compose'): void => {
     setManagerScope(scope)
     setManagerView(view)
     setManagerMode('members')
   }
-  const settingsAvailable = projectScope !== undefined && currentProject !== undefined
-    && loadProjectConfiguration !== undefined && setProjectThemePolicy !== undefined
   // The rail menu pins every capability as a footer entry. The wide page
   // renders the same actions as rows, so these entries never reach it.
   const footerEntries: MenuEntry[] = []
@@ -700,14 +685,7 @@ export function ScopeControl({
            the browsing region on wider layouts. */
         <div ref={pageRef} id={pageId} className={css.scopePage} role="dialog" tabIndex={-1}
           aria-modal={childDialogOpen ? undefined : true} aria-hidden={childDialogOpen ? true : undefined}
-          aria-label={t('scope.aria')}
-          onKeyDownCapture={(event) => {
-            if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing
-              || event.ctrlKey || event.altKey || event.metaKey) return
-            event.preventDefault()
-            event.stopPropagation()
-            goBack()
-          }}>
+          aria-label={t('scope.aria')}>
           <header className={css.pageNav}>
             <button
               type="button"
@@ -868,7 +846,7 @@ export function ScopeControl({
                   </button>}
                   {listInvitations !== undefined && projectScope !== undefined && <button type="button" className={css.managementRow}
                     onClick={() => {
-                      if (projectScope.steward === true) setProjectSettingsOpen(true)
+                      if (projectScope.steward === true && settingsAvailable) setProjectSettingsOpen(true)
                       else if (currentProject?.canManage === true) openManager('current', 'sent')
                       else if (acceptInvitation !== undefined) setPendingOpen(true)
                       else openManager('current', 'received')

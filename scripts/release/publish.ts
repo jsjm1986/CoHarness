@@ -18,7 +18,8 @@ import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { valid, validRange } from 'semver'
-import { releaseFamily } from './families.ts'
+import { releaseFamily, tarballName } from './families.ts'
+import { releaseCandidateVersion, verifyConfiguredReadiness } from './readiness.ts'
 import { attempt, attemptEchoed, isEntry } from './process.ts'
 import { packedIdentity, readPublishOrder, type PackedIdentity } from './tarball.ts'
 
@@ -176,11 +177,17 @@ async function publishTarball(
 export async function publishRelease(familyId: string, directory: string, distTag?: string): Promise<void> {
   if (distTag !== undefined) validateDistTag(distTag)
   const family = releaseFamily(familyId)
+  const root = process.cwd()
+  const members = family.members(root)
+  const expected = family.publishOrder(members).order.map(tarballName)
+  const filenames = readPublishOrder(directory, expected)
+  const version = releaseCandidateVersion(family, members, process.env.GITHUB_REF ?? '')
+  await verifyConfiguredReadiness(root, family.id, version, 'publish', filenames.map(filename => join(directory, filename)))
 
   // Every entry in the order settles as either published or already present, so
   // one counter answers "how far along is this run" for whoever is watching a
   // release that takes minutes per family.
-  const order = readPublishOrder(directory).map((filename) => {
+  const order = filenames.map((filename) => {
     const tarball = join(directory, filename)
     return { tarball, ...packedIdentity(tarball) }
   })

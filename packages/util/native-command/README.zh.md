@@ -47,6 +47,8 @@ const { stdout, stderr } = await runNativeCommand('osascript', ['-e', script], s
 
 ### 打开 Host 路径
 
+在 macOS 和 Linux（包括 WSL）上，相对文件名以连字符开头时，打开器会在前面加上 `./`，让启动程序按文件名处理。其余路径部分保留原样，包括符号链接和 `..`。
+
 `openNativePath(path, signal)` 将路径交给默认应用；平台能够确定默认浏览器时，HTML 与 SVG 会优先交给该浏览器。`openNativeAssociatedPath(path, signal)` 始终使用文件类型关联，不覆盖为浏览器。`openNativeTextFile(path, signal)` 选择文本编辑器意图；macOS 使用 `open -t`。Windows 将每种意图都交给 Explorer，由 shell 自身的默认应用解析（即双击所走的那条）选择应用；Explorer 收到的是编码后的文件 URI，其退出码 1 按已转交请求处理，取消、找不到可执行文件和其他退出码仍然报错。该确认不能证明应用已打开文件。WSL 路径先通过 `wslpath -w` 转换，再交给 Windows 桌面。`canOpenNativePath()` 报告当前 Host 是否可能具备桌面目标。
 
 `inspectDesktopEnvironment()` 只读显示环境变量、操作系统登录会话记录与本机显示套接字，不启动驱动、不截屏，也不申请系统权限。结果分为 `detected`、`not-detected` 和 `unknown`；无法读取的记录保持未知。检测结果不代表桌面操作授权或 VNC 可达性。没有显示环境声明或登录会话记录的 Wayland 合成器可能需要显式配置提供方。

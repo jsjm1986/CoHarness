@@ -25,7 +25,8 @@ async function pushErrorBody(response: Response): Promise<string> {
   }
 }
 
-async function acceptedPushReceipt(response: Response, field: 'name' | 'msg_id' | 'id'): Promise<PushSendReceipt> {
+async function acceptedPushReceipt(response: Response, field: 'name' | 'msg_id' | 'id', accepted?: () => void): Promise<PushSendReceipt> {
+  accepted?.()
   if (!response.headers.get('content-type')?.toLowerCase().includes('application/json')) {
     try { await response.body?.cancel() }
     catch (error) { console.error('[gateway] accepted push response cleanup failed:', error) }
@@ -86,6 +87,8 @@ export interface PushDeviceView {
 
 /** One durable delivery row as exposed by the account and administrator read surfaces. */
 export interface PushDeliveryView {
+  /** Older deliveries may predate assignment of Runtime identities. */
+  runtimeId: RuntimeId | null
   sessionId: string
   eventSeq: number
   deviceId: string
@@ -110,6 +113,9 @@ export interface PushOverview {
     byProvider: Record<string, Record<string, number>>
   }
 }
+
+/** Local history belongs to the authenticated personal Runtime. A replay can only retry an existing claim. */
+type CompletionSource = { kind: 'personal'; userId: number } | { kind: 'retry' }
 
 /** Push capability consumed by the Gateway HTTP and runtime handlers. */
 export interface GatewayPushService {
@@ -150,10 +156,11 @@ export interface GatewayPushService {
    * @param runtimeId - authenticated owning Runtime, also carried by the notification.
    * @param sessionId - committed conversation id; recipient eligibility, inherited visibility and device ownership are checked at claim admission.
    * @param eventSeq - durable completed-turn event sequence used by the per-device delivery key.
+   * @param source - Personal JSONL owner or a repeated durable batch. Omit for a new database append.
    * @returns after eligible devices settle or skip existing claims. Provider work owns a deadline and no database transaction;
    * failed/expired claims may retry, and ambiguous provider outcomes may duplicate a remote delivery. Only the current attempt can settle or clean up a device.
    */
-  notifyCompleted(runtimeId: RuntimeId, sessionId: string, eventSeq: number): Promise<void>
+  notifyCompleted(runtimeId: RuntimeId, sessionId: string, eventSeq: number, source?: CompletionSource): Promise<void>
 }
 
 /** Provider-issued identifier for one accepted send, when the provider response supplies one. */
@@ -162,8 +169,8 @@ interface PushSendReceipt {
 }
 
 interface PushSender {
-  /** Without a signal the direct caller owns the deadline; the configured delivery service always supplies one. */
-  send(input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }, signal?: AbortSignal): Promise<PushSendReceipt>
+  /** Report HTTP acceptance before reading optional provider metadata. */
+  send(input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }, signal?: AbortSignal, accepted?: () => void): Promise<PushSendReceipt>
 }
 
 interface AccessTokenClient {
@@ -216,6 +223,7 @@ function timestampView(value: Date | string | null | undefined): string | null {
 
 function deliveryView(row: PushDeliveryRow): PushDeliveryView {
   return {
+    runtimeId: row.runtime_id ?? null,
     sessionId: row.session_id,
     eventSeq: Number(row.event_seq),
     deviceId: row.device_id,
@@ -282,7 +290,7 @@ export class FcmHttpV1Sender implements PushSender {
     private readonly request: typeof fetch = fetch,
   ) {}
 
-  async send(input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }, signal?: AbortSignal): Promise<PushSendReceipt> {
+  async send(input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }, signal?: AbortSignal, accepted?: () => void): Promise<PushSendReceipt> {
     signal?.throwIfAborted()
     const account = await this.loadAccount()
     signal?.throwIfAborted()
@@ -323,18 +331,19 @@ export class FcmHttpV1Sender implements PushSender {
         }),
       },
     )
-    if (response.ok) return acceptedPushReceipt(response, 'name')
+    if (response.ok) return acceptedPushReceipt(response, 'name', accepted)
     const body = await pushErrorBody(response)
-    let code: string | undefined
+    let invalidToken = false
     try {
-      const parsed = object(JSON.parse(body))
-      const error = object(parsed?.error)
-      code = nonEmptyString(error?.status)
+      const error = object(object(JSON.parse(body))?.error)
+      // A proxy or a missing project can also produce a 404. Only FCM can retire the registration.
+      invalidToken = error?.status === 'UNREGISTERED' || (Array.isArray(error?.details) && error.details.some((value: unknown) => {
+        const detail = object(value)
+        return detail?.['@type'] === 'type.googleapis.com/google.firebase.fcm.v1.FcmError' && detail.errorCode === 'UNREGISTERED'
+      }))
     } catch {
-      // The status code is enough for diagnostics when FCM does not return JSON.
+      // Non-JSON responses carry no confirmed registration status.
     }
-    const invalidToken = response.status === 404 || code === 'UNREGISTERED'
-      || (code === 'INVALID_ARGUMENT' && /token/i.test(body))
     throw new PushSendError(`FCM send failed with HTTP ${String(response.status)}`, invalidToken)
   }
 
@@ -375,7 +384,7 @@ export class JpushRestSender implements PushSender {
     private readonly endpoint = JPUSH_ENDPOINT,
   ) {}
 
-  async send(input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }, signal?: AbortSignal): Promise<PushSendReceipt> {
+  async send(input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }, signal?: AbortSignal, accepted?: () => void): Promise<PushSendReceipt> {
     signal?.throwIfAborted()
     const authorization = Buffer.from(`${this.appKey}:${this.masterSecret}`, 'utf8').toString('base64')
     const response = await this.request(this.endpoint, {
@@ -402,7 +411,7 @@ export class JpushRestSender implements PushSender {
         },
       }),
     })
-    if (response.ok) return acceptedPushReceipt(response, 'msg_id')
+    if (response.ok) return acceptedPushReceipt(response, 'msg_id', accepted)
     const body = await pushErrorBody(response)
     const invalidToken = response.status === 400
       && /(registration[_ -]?id|invalid audience|invalid registration|1003|1004)/i.test(body)
@@ -421,7 +430,7 @@ export class UnifiedPushEndpointSender implements PushSender {
     private readonly request: typeof fetch = fetch,
   ) {}
 
-  async send(input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }, signal?: AbortSignal): Promise<PushSendReceipt> {
+  async send(input: { token: string; runtimeId: RuntimeId; sessionId: string; eventSeq: number }, signal?: AbortSignal, accepted?: () => void): Promise<PushSendReceipt> {
     signal?.throwIfAborted()
     let endpoint: URL
     try {
@@ -447,7 +456,7 @@ export class UnifiedPushEndpointSender implements PushSender {
         eventSeq: String(input.eventSeq),
       }),
     })
-    if (response.ok) return acceptedPushReceipt(response, 'id')
+    if (response.ok) return acceptedPushReceipt(response, 'id', accepted)
     await pushErrorBody(response)
     throw new PushSendError(`UnifiedPush send failed with HTTP ${String(response.status)}`, response.status === 400)
   }
@@ -605,27 +614,15 @@ export class PostgresPushService implements GatewayPushService {
   async listDevices(userId: number): Promise<{ devices: PushDeviceView[] }> {
     return transaction(this.context.pool, async client => {
       const account = await lockActiveAccount(client, this.context, userId)
-      if (this.content === undefined) {
-        const result = await client.query<PushDeviceRow & { last_delivery: PushDeliveryRow | null }>(`SELECT
-          device.id::text,device.provider,device.device_id,device.app_version,device.created_at,device.updated_at,device.last_seen_at,
-          (SELECT row_to_json(latest) FROM (SELECT delivery.* FROM harness.push_deliveries delivery
-            JOIN harness.conversation_sessions session ON session.organization_id=delivery.organization_id
-              AND session.runtime_namespace=delivery.runtime_namespace AND session.id=delivery.session_id
-              AND session.creator_user_id=device.user_id
-            WHERE delivery.organization_id=device.organization_id AND delivery.device_id=device.id
-            ORDER BY delivery.updated_at DESC LIMIT 1) latest) last_delivery
-          FROM harness.push_devices device
-          WHERE device.organization_id=$1 AND device.user_id=$2
-          ORDER BY device.updated_at DESC`, [this.context.organizationId, account.id])
-        return { devices: result.rows.map(deviceView) }
-      }
       const devices = await client.query<PushDeviceRow & { last_delivery: PushDeliveryRow | null }>(`SELECT
         device.id::text,device.provider,device.device_id,device.app_version,device.created_at,device.updated_at,device.last_seen_at,
         (SELECT row_to_json(latest) FROM (SELECT delivery.* FROM harness.push_deliveries delivery
           LEFT JOIN harness.conversation_sessions session ON session.organization_id=delivery.organization_id
             AND session.runtime_namespace=delivery.runtime_namespace AND session.id=delivery.session_id
+          LEFT JOIN harness.runtime_environments personal ON session.id IS NULL AND personal.owner_kind='user'
+            AND personal.organization_id=delivery.organization_id AND personal.id=delivery.runtime_id
           WHERE delivery.organization_id=device.organization_id AND delivery.device_id=device.id
-            AND (session.creator_user_id=device.user_id
+            AND (session.creator_user_id=device.user_id OR personal.owner_id=device.user_id
               OR (session.id IS NULL AND delivery.runtime_id IS NOT NULL
                 AND EXISTS(SELECT 1 FROM harness.project_content_placement placement
                   WHERE placement.organization_id=delivery.organization_id AND placement.runtime_id=delivery.runtime_id)))
@@ -659,35 +656,21 @@ export class PostgresPushService implements GatewayPushService {
       [this.context.organizationId, input.provider, input.token, account.id])).rows[0]
       if (device === undefined) return 'missing'
       const identity = [this.context.organizationId, input.sessionId, input.eventSeq, device.id] as const
-      if (this.content === undefined) {
-        const deliveries = await client.query<Pick<PushDeliveryRow, 'delivered_at' | 'opened_at'> & { runtime_namespace: string }>(`
-          SELECT delivery.runtime_namespace,delivery.delivered_at,delivery.opened_at
-          FROM harness.push_deliveries delivery
-          JOIN harness.conversation_sessions session ON session.organization_id=delivery.organization_id
-            AND session.runtime_namespace=delivery.runtime_namespace AND session.id=delivery.session_id
-          WHERE delivery.organization_id=$1 AND delivery.session_id=$2 AND delivery.event_seq=$3 AND delivery.device_id=$4
-            AND ($5::text IS NULL OR delivery.runtime_namespace=$5) AND session.creator_user_id=$6
-          LIMIT 2 FOR UPDATE OF delivery`, [...identity, input.runtimeId ?? null, account.id])
-        const [delivery] = deliveries.rows
-        if (delivery === undefined || deliveries.rows.length !== 1) return 'missing'
-        if ((input.kind === 'opened' ? delivery.opened_at : delivery.delivered_at) !== null) return 'recorded'
-        await client.query(`UPDATE harness.push_deliveries SET delivered_at=COALESCE(delivered_at,clock_timestamp()),
-          opened_at=CASE WHEN $6::boolean THEN clock_timestamp() ELSE opened_at END,updated_at=clock_timestamp()
-          WHERE organization_id=$1 AND session_id=$2 AND event_seq=$3 AND device_id=$4 AND runtime_namespace=$5`,
-        [...identity, delivery.runtime_namespace, input.kind === 'opened'])
-        return 'recorded'
+      type Candidate = Pick<PushDeliveryRow, 'status' | 'delivered_at' | 'opened_at'> & {
+        runtime_id: RuntimeId | null; runtime_namespace: string; creator_user_id: string | null
       }
-      const candidates = await client.query<
-        Pick<PushDeliveryRow, 'delivered_at' | 'opened_at'> & { runtime_id: RuntimeId | null; runtime_namespace: string; creator_user_id: string | null }
-      >(`
-        SELECT delivery.runtime_namespace,delivery.runtime_id,delivery.delivered_at,delivery.opened_at,session.creator_user_id
+      const candidates = await client.query<Candidate>(`
+        SELECT delivery.runtime_namespace,delivery.runtime_id,delivery.status,delivery.delivered_at,delivery.opened_at,
+          COALESCE(session.creator_user_id,personal.owner_id) creator_user_id
         FROM harness.push_deliveries delivery
         LEFT JOIN harness.conversation_sessions session ON session.organization_id=delivery.organization_id
           AND session.runtime_namespace=delivery.runtime_namespace AND session.id=delivery.session_id
+        LEFT JOIN harness.runtime_environments personal ON session.id IS NULL AND personal.owner_kind='user'
+          AND personal.organization_id=delivery.organization_id AND personal.id=delivery.runtime_id
         WHERE delivery.organization_id=$1 AND delivery.session_id=$2 AND delivery.event_seq=$3 AND delivery.device_id=$4
           AND ($5::text IS NULL OR delivery.runtime_namespace=$5)
         FOR UPDATE OF delivery`, [...identity, input.runtimeId ?? null])
-      const owned: Array<Pick<PushDeliveryRow, 'delivered_at' | 'opened_at'> & { runtime_namespace: string }> = []
+      const owned: Candidate[] = []
       for (const candidate of candidates.rows) {
         if (candidate.creator_user_id !== null) {
           if (candidate.creator_user_id === account.id) owned.push(candidate)
@@ -698,7 +681,7 @@ export class PostgresPushService implements GatewayPushService {
         if (placed !== 'shared' && placed !== undefined && placed.creatorUserId === account.id) owned.push(candidate)
       }
       const [delivery] = owned
-      if (delivery === undefined || owned.length !== 1) return 'missing'
+      if (delivery === undefined || owned.length !== 1 || delivery.status !== 'sent') return 'missing'
       if ((input.kind === 'opened' ? delivery.opened_at : delivery.delivered_at) !== null) return 'recorded'
       await client.query(`UPDATE harness.push_deliveries SET delivered_at=COALESCE(delivered_at,clock_timestamp()),
         opened_at=CASE WHEN $6::boolean THEN clock_timestamp() ELSE opened_at END,updated_at=clock_timestamp()
@@ -778,7 +761,7 @@ export class PostgresPushService implements GatewayPushService {
   }
 
   /** Prepare one currently authorized device and acquire a retryable, attempt-fenced durable claim. */
-  private async claimDelivery(runtimeId: RuntimeId, sessionId: string, eventSeq: number, userId: number, deviceId: string): Promise<{
+  private async claimDelivery(runtimeId: RuntimeId, sessionId: string, eventSeq: number, userId: number, deviceId: string, source?: CompletionSource): Promise<{
     device: DeviceRow
     userId: string
     attempt: number
@@ -787,7 +770,9 @@ export class PostgresPushService implements GatewayPushService {
       return await transaction(this.context.pool, async client => {
         const account = await lockActiveAccount(client, this.context, userId)
         const placed = await this.contentSessionOwner(client, runtimeId, sessionId)
-        if (placed === 'shared') {
+        if (source?.kind === 'personal') {
+          if (placed !== 'shared' || !await this.readablePersonal(client, runtimeId, account.id)) return null
+        } else if (placed === 'shared') {
           const observed = (await client.query<{ project_id: string | null; root_session_id: string; runtime_id: RuntimeId | null }>(`SELECT c.project_id,c.root_session_id,c.runtime_id
             FROM harness.conversation_sessions c JOIN harness.conversation_sessions root
               ON root.organization_id=c.organization_id AND root.runtime_namespace=c.runtime_namespace AND root.id=c.root_session_id
@@ -828,12 +813,15 @@ export class PostgresPushService implements GatewayPushService {
         if (device === undefined) return null
         const claimed = await client.query<{ attempts: number }>(`INSERT INTO harness.push_deliveries(
           organization_id,runtime_id,session_id,event_seq,device_id,status,attempts,updated_at
-        ) VALUES($1,$6,$2,$3,$4,'pending',1,clock_timestamp())
+        ) SELECT $1,$6,$2,$3,$4,'pending',1,clock_timestamp()
+        WHERE NOT $7::boolean OR EXISTS (SELECT 1 FROM harness.push_deliveries prior
+          WHERE prior.organization_id=$1 AND prior.runtime_id=$6 AND prior.session_id=$2
+            AND prior.event_seq=$3 AND prior.device_id=$4)
         ON CONFLICT (organization_id,runtime_namespace,session_id,event_seq,device_id) DO UPDATE SET
           status='pending',attempts=harness.push_deliveries.attempts+1,updated_at=clock_timestamp(),last_error=NULL
         WHERE harness.push_deliveries.status='failed' OR (harness.push_deliveries.status='pending'
           AND harness.push_deliveries.updated_at<=clock_timestamp()-$5*interval '1 millisecond')
-        RETURNING attempts`, [this.context.organizationId, sessionId, eventSeq, device.id, this.leaseMs, runtimeId])
+        RETURNING attempts`, [this.context.organizationId, sessionId, eventSeq, device.id, this.leaseMs, runtimeId, source?.kind === 'retry'])
         const claim = claimed.rows[0]
         return claim === undefined ? null : { device, userId: account.id, attempt: claim.attempts }
       })
@@ -847,25 +835,38 @@ export class PostgresPushService implements GatewayPushService {
   private async send(device: DeviceRow, runtimeId: RuntimeId, sessionId: string, eventSeq: number): Promise<PushSendReceipt> {
     const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
-    const deadline = new Promise<never>((_resolve, reject) => {
+    let accepted = false
+    const deadline = new Promise<PushSendReceipt>((resolve, reject) => {
       timer = setTimeout(() => {
         const error = new PushSendError('Push delivery timed out', false)
         abort.abort(error)
-        reject(error)
+        if (accepted) resolve({})
+        else reject(error)
       }, this.timeoutMs)
     })
     try {
       return await Promise.race([
-        Promise.resolve().then(() => this.senders[device.provider].send({ token: device.token, runtimeId, sessionId, eventSeq }, abort.signal)),
+        Promise.resolve().then(() => this.senders[device.provider].send(
+          { token: device.token, runtimeId, sessionId, eventSeq }, abort.signal, () => { accepted = true },
+        )),
         deadline,
       ])
     } finally { clearTimeout(timer) }
   }
 
-  async notifyCompleted(runtimeId: RuntimeId, sessionId: string, eventSeq: number): Promise<void> {
+  async notifyCompleted(runtimeId: RuntimeId, sessionId: string, eventSeq: number, source?: CompletionSource): Promise<void> {
     const placed = await this.contentSessionOwner(this.context.pool, runtimeId, sessionId)
     let owner: { user_id: string; public_id: string } | undefined
-    if (placed === 'shared') {
+    if (source?.kind === 'personal') {
+      if (placed !== 'shared') return
+      owner = (await this.context.pool.query<{ user_id: string; public_id: string }>(`SELECT account.id user_id,account.public_id::text public_id
+        FROM harness.instances instance JOIN harness.users account ON account.organization_id=instance.organization_id
+          AND account.id=instance.user_id
+        WHERE instance.organization_id=$1 AND instance.runtime_id=$2 AND account.public_id=$3
+          AND NOT EXISTS (SELECT 1 FROM harness.conversation_sessions c
+            WHERE c.organization_id=$1 AND c.runtime_id=$2 AND c.id=$4)`,
+      [this.context.organizationId, runtimeId, source.userId, sessionId])).rows[0]
+    } else if (placed === 'shared') {
       const recipient = await this.context.pool.query<{ user_id: string; public_id: string }>(`SELECT
         c.creator_user_id user_id,account.public_id::text public_id FROM harness.conversation_sessions c
         JOIN harness.users account ON account.organization_id=c.organization_id AND account.id=c.creator_user_id
@@ -881,7 +882,7 @@ export class PostgresPushService implements GatewayPushService {
     const candidates = await this.context.pool.query<Pick<DeviceRow, 'id'>>(`SELECT id::text FROM harness.push_devices
       WHERE organization_id=$1 AND user_id=$2 ORDER BY updated_at DESC,id LIMIT $3`, [this.context.organizationId, owner.user_id, this.maxDevices])
     for (const candidate of candidates.rows) {
-      const claim = await this.claimDelivery(runtimeId, sessionId, eventSeq, publicNumber(owner.public_id, 'user'), candidate.id)
+      const claim = await this.claimDelivery(runtimeId, sessionId, eventSeq, publicNumber(owner.public_id, 'user'), candidate.id, source)
       if (claim === null) continue
       const { device, attempt } = claim
       let receipt: PushSendReceipt

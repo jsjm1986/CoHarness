@@ -715,13 +715,13 @@ export class PostgresDocumentCatalogService {
     })
   }
 
-  private async scopeIds(client: Pool | PoolClient, scope: DocumentCatalogScope): Promise<ScopeIds> {
+  private async scopeIds(client: Pool | PoolClient, scope: DocumentCatalogScope, nodeId = this.context.nodeId): Promise<ScopeIds> {
     if (scope.kind === 'personal') {
       const result = await client.query<{ id: string; public_id: string; display_name: string }>(`SELECT u.id,u.public_id::text,u.display_name
         FROM harness.users u JOIN harness.node_user_accounts account
           ON account.organization_id=u.organization_id AND account.user_id=u.id AND account.node_id=$3
         WHERE u.organization_id=$1 AND u.public_id=$2 AND u.status='active' AND u.deleted_at IS NULL`,
-      [this.context.organizationId, scope.userId, this.context.nodeId])
+      [this.context.organizationId, scope.userId, nodeId])
       const row = result.rows[0]
       if (row === undefined) throw new DocumentCatalogError('COLLABORATION_FORBIDDEN', 403, 'Personal document scope is unavailable.')
       return { kind: 'personal', userId: row.id, projectId: null, publicId: publicNumber(row.public_id, 'user'), label: '个人文档' }
@@ -729,7 +729,7 @@ export class PostgresDocumentCatalogService {
     const result = await client.query<{ id: string; public_id: string; name: string }>(`SELECT p.id,p.public_id::text,p.name::text
       FROM harness.projects p JOIN harness.instances i ON i.organization_id=p.organization_id AND i.project_id=p.id AND i.assigned_node_id=$3
       WHERE p.organization_id=$1 AND p.public_id=$2 AND p.status='active'`,
-    [this.context.organizationId, scope.projectId, this.context.nodeId])
+    [this.context.organizationId, scope.projectId, nodeId])
     const row = result.rows[0]
     if (row === undefined) throw new DocumentCatalogError('DOCUMENT_SCOPE_NOT_FOUND', 404, 'Project document scope is unavailable.')
     return { kind: 'project', userId: null, projectId: row.id, publicId: publicNumber(row.public_id, 'project'), label: row.name }
@@ -1464,16 +1464,18 @@ export class PostgresDocumentCatalogService {
       (extract(epoch FROM c.restored_at)*1000)::bigint::text restored_at_ms,
       (extract(epoch FROM c.purge_after)*1000)::bigint::text purge_after_ms,
       (extract(epoch FROM c.purged_at)*1000)::bigint::text purged_at_ms`
-    const [result, countResult, metricResult] = await Promise.all([
-      this.context.pool.query<CatalogDbRow>(`${select} ${from} ${where} ORDER BY ${orderBy} LIMIT ${limitArg} OFFSET ${offsetArg}`, rowValues),
-      this.context.pool.query<{ count: string }>(`SELECT COUNT(*)::text count ${from} ${where}`, values),
-      this.context.pool.query<{ total: string; personal: string; project: string; bytes: string }>(
+    const [result, countResult, metricResult] = await transaction(this.context.pool, async client => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+      const page = await client.query<CatalogDbRow>(`${select} ${from} ${where} ORDER BY ${orderBy} LIMIT ${limitArg} OFFSET ${offsetArg}`, rowValues)
+      const count = await client.query<{ count: string }>(`SELECT COUNT(*)::text count ${from} ${where}`, values)
+      const metrics = await client.query<{ total: string; personal: string; project: string; bytes: string }>(
         `SELECT COUNT(*)::text total,COUNT(*) FILTER (WHERE c.scope_kind='personal')::text personal,
           COUNT(*) FILTER (WHERE c.scope_kind='project')::text project,COALESCE(SUM(c.bytes),0)::text bytes
           ${from} ${visibilityWhere}`,
         baseValues,
-      ),
-    ])
+      )
+      return [page, count, metrics] as const
+    })
     const documents = result.rows.slice(0, limit).map(scopeRow)
     const totalDocuments = Number(countResult.rows[0]?.count ?? 0)
     const metricsRow = metricResult.rows[0]
@@ -1496,7 +1498,7 @@ export class PostgresDocumentCatalogService {
       operations24h: 0,
       failures24h: 0,
     }
-    const hasMore = offset + documents.length < totalDocuments
+    const hasMore = result.rows.length > limit
     return {
       version: 1,
       documents,
@@ -1892,7 +1894,7 @@ export class PostgresDocumentCatalogService {
     }
     return transaction(this.context.pool, async (client) => {
       const actor = await this.actorInternalId(client, input.actorUserId)
-      const sourceIds = await this.scopeIds(client, input.source)
+      const sourceIds = await this.scopeIds(client, input.source, input.sourceNodeId)
       const targetIds = await this.scopeIds(client, input.targetScope)
       let operationId = input.operationId
       if (operationId === undefined) {

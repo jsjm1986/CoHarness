@@ -90,6 +90,24 @@ it.each([false, true])('uses the probe budget independently of startupTimeoutMs 
   }
 })
 
+it('rejects a generation closed by its peer before local cancellation', async () => {
+  const [local, peer] = InMemoryTransport.createLinkedPair()
+  const serving = serveStdio(() => new McpServer({ name: 'fixture', version: '1' }), { transport: peer })
+  mockTransport.mockReturnValueOnce(local)
+  const client = new Client({ name: 'fixture', version: '1' }, { versionNegotiation: { mode: 'auto' } })
+  const generation = new McpGeneration(client, config.closeTimeoutMs, String)
+  onTestFinished(async () => {
+    await generation.close()
+    await serving.close()
+  })
+
+  await generation.connect(config, 1_000)
+  await peer.close()
+  expect(generation.lifetime.signal.aborted).toBe(false)
+  expect(() => { generation.assertOpen() }).toThrow('MCP transport closed')
+  expect(await generation.close()).toEqual({ closeConfirmed: true })
+})
+
 it('reports confirmed transport closure when local work outlives cleanup', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   onTestFinished(() => { vi.useRealTimers() })

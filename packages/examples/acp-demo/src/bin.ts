@@ -4,9 +4,10 @@
  * `dsh-acp-demo [--config path]`, defaulting to `./cordis.yml`. Shared env
  * loading, Loader guards, snapshot config selection, and settled-tree boot live
  * in dsh-app-boot. Replay skips `.env` and selects sibling
- * `cordis.snapshot.yml` so a stray key cannot trigger a model call. EOF disposes
- * and flushes snapshot runs; the calling automation owns process lifetime. Stdout is
- * reserved for JSON-RPC, so diagnostics go only to stderr.
+ * `cordis.snapshot.yml` so a stray key cannot trigger a model call. Snapshot
+ * runs flush after successful boot even when stdin ended during startup.
+ * Otherwise the calling automation owns process lifetime. Stdout is reserved
+ * for JSON-RPC, so diagnostics go only to stderr.
  * @module @deepseek-ai/dsh-acp-demo/bin
  */
 
@@ -30,8 +31,11 @@ const ctx = await boot(NAME, resolveConfigPath(values.config ?? './cordis.yml', 
   if (environment !== undefined) ctx.provide('launchEnvironment', environment)
 })
 if (snapshotMode !== undefined) {
-  process.stdin.on('end', () => {
-    void ctx.fiber.dispose().then(() => { process.exit(0) })
-  })
+  const disposeAndExit = async (): Promise<void> => {
+    await ctx.fiber.dispose()
+    process.exit(0)
+  }
+  if (process.stdin.readableEnded) await disposeAndExit()
+  else process.stdin.once('end', () => { void disposeAndExit() })
 }
 /* v8 ignore stop */

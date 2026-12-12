@@ -79,6 +79,29 @@ describePg('Gateway maintenance control', () => {
     await expect(maintenance.exitMaintenance(f.admin.id)).rejects.toMatchObject({ status: 409, message: 'not-in-maintenance' })
   })
 
+  it('reports the actual release heartbeat, keeps activation history and labels an older writer', async () => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    const node = async () => (await maintenance.administration(f.admin.id)).nodes.find(value => value.nodeId === f.context.nodeId)
+    const bootId = randomUUID()
+    const value = { releaseId: 'candidate', build: null, installation: null }
+    await maintenance.heartbeat(0n, 0, 1n, { bootId, value })
+    await maintenance.heartbeat(0n, 0, 1n, { bootId, value })
+    expect((await node())?.release).toMatchObject({ current: true, value })
+    expect((await maintenance.listOperations()).map(operation => operation.id)).toEqual([bootId])
+
+    await maintenance.heartbeat(0n, 0, 1n)
+    expect((await node())?.release).toMatchObject({ current: false, value })
+
+    const fallback = { ...value, releaseId: 'fallback' }
+    await maintenance.heartbeat(0n, 0, 1n, { bootId: randomUUID(), value: fallback })
+    expect((await node())?.release).toMatchObject({ current: true, value: fallback })
+    expect((await maintenance.listOperations()).map(operation => operation.kind)).toEqual(['apply', 'apply'])
+
+    await pool.query("UPDATE harness.compute_nodes SET last_heartbeat_at=now()-interval '2 minutes' WHERE id=$1", [f.context.nodeId])
+    expect((await node())?.release).toMatchObject({ current: false, value: fallback })
+  })
+
   it('gates writes by mode and fences a stale write epoch after restore', async () => {
     const f = await fixture()
     const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
@@ -243,6 +266,27 @@ describePg('Gateway maintenance control', () => {
     expect(await backups.list()).toEqual([{ ...metadata, hasManagedSnapshot: false }])
     expect((await backups.get(verified.id)).managedSnapshot).toBeNull()
     await expect(backups.get(randomUUID())).rejects.toMatchObject({ status: 404 })
+    await expect(backups.setVerified(randomUUID(), false)).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('invalidates stale verification without discarding restore history', async () => {
+    const f = await fixture()
+    const backups = new PostgresBackupService(f.context)
+    const record = await backups.record({
+      path: '/tmp/restored.dump', migrationVersion: 41, writeEpoch: 1n,
+      sizeBytes: 64, sha256: 'b'.repeat(64), actor: null,
+      managedSnapshot: { version: 1, roots: [], directories: [], files: [], absent: [] },
+    })
+    await pool.query("UPDATE harness.backup_records SET status='restored',restored_at=now(),verified_at=now() WHERE id=$1", [record.id])
+    const restored = await backups.get(record.id)
+    const attempt = await backups.verificationTarget(record.id)
+    const rejected = await backups.setVerified(record.id, false, 'short read')
+    expect(rejected).toMatchObject({ status: 'failed', verifiedAt: null, restoredAt: restored.restoredAt, error: 'short read' })
+    await expect(backups.setVerified(record.id, true, undefined, undefined, attempt.revision)).rejects.toMatchObject({ status: 409 })
+    expect(await backups.get(record.id)).toEqual(rejected)
+    const recovered = await backups.setVerified(record.id, true)
+    expect(recovered).toMatchObject({ status: 'restored', restoredAt: restored.restoredAt, error: null })
+    expect(recovered.verifiedAt).not.toBeNull()
   })
 
   it('rejects restore while the window is not in maintenance', async () => {

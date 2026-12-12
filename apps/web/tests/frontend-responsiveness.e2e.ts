@@ -689,6 +689,8 @@ it.each([
     })
     expect(scrollTop).toBeGreaterThan(0)
     const focusedAction = await clickVisibleRowMenus(target, tree)
+    const footer = region.locator('[data-workspace-list-footer]')
+    expect(await footer.evaluate(node => getComputedStyle(node).pointerEvents)).toBe('none')
     const before = await listGeometry(region)
     const workspaceReply = target.waitForResponse(response => new URL(response.url()).pathname === '/api/workspace.list')
     gates['workspace.list'].release.resolve(undefined)

@@ -21,9 +21,11 @@ The archive reader also keeps one in-process lineage/header index and rebuilds i
 
 The provider also registers a loopback-only `/api/internal/archive/read` route. Gateway-issued archive capabilities can read a personal root and its descendants on demand; the route never accepts browser-origin traffic or a non-administrator assertion.
 
+The reader applies `fromSeq` separately to each Session. A continuation resumes after the last event in millisecond timestamp order, with ties ordered by the UTF-8 bytes of the Session ID and then by event sequence.
+
 The provider is a runtime-only integration. Standalone local DSH compositions do not load it and keep their local archive registry unchanged.
 
-Permanent purge releases idle Host-owned handles before storage mutation and keeps their identity reservations through the Gateway acknowledgement. Reviews are removed first. Personal logs are removed deepest-first and root-last; project rows are removed only by the Gateway transaction. Busy refusal preserves data, while a later I/O failure remains an explicit partial-cleanup conflict for retry.
+Permanent purge releases idle Host-owned handles before storage mutation and keeps their identity reservations through the Gateway acknowledgement. Reviews are removed first. Personal logs are removed deepest-first and root-last. Each archived personal Session stays in the archive until its own log removal succeeds. The Gateway transaction removes project rows. Busy refusal preserves data, while a later I/O failure remains an explicit partial-cleanup conflict for retry.
 
 ## Summary
 

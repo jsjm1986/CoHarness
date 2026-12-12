@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
-import { lstat, mkdir, open, unlink, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute } from 'node:path'
+import { link, lstat, mkdir, open, unlink, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join } from 'node:path'
 import { privateFileState, tightenPrivateFileAcl } from './node-private-file.ts'
 import { MAX_PASSWORD_LENGTH, verifyPassword } from './password.ts'
 
@@ -8,9 +9,9 @@ import { MAX_PASSWORD_LENGTH, verifyPassword } from './password.ts'
 export const BOOTSTRAP_ADMIN_USERNAME = 'admin'
 
 /**
- * Create the owner-only file used to deliver a newly generated bootstrap
- * administrator password. Existing files are never overwritten: an operator
- * must inspect or remove a stale file explicitly before retrying bootstrap.
+ * Publish the owner-only delivery file with an exclusive hard link after
+ * the staged password has been flushed. A failed write leaves the delivery
+ * path available for another attempt. Existing files require operator review.
  *
  * @param path - absolute owner-private destination path.
  * @param password - freshly generated password to write once.
@@ -27,25 +28,30 @@ export async function writeBootstrapAdminPassword(path: string, password: string
     || (uid !== undefined && (parent.uid !== uid || (parent.mode & 0o022) !== 0))) {
     throw new Error(`bootstrap administrator password directory is not owner-private: ${dirname(path)}`)
   }
+  const staged = join(dirname(path), `.bootstrap-admin-${randomUUID()}.tmp`)
+  let phase: 'open' | 'protect' | 'write' | 'publish' = 'open'
   try {
-    await writeFile(path, `${password}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+    {
+      await using file = await open(staged, 'wx', 0o600)
+      phase = 'protect'
+      await tightenPrivateFileAcl(staged)
+      phase = 'write'
+      await writeFile(file, `${password}\n`, 'utf8')
+      await file.sync()
+    }
+    phase = 'publish'
+    await link(staged, path)
   } catch (error: unknown) {
-    const code = error instanceof Error && 'code' in error
-      ? (error as NodeJS.ErrnoException).code
-      : undefined
-    if (code === 'EEXIST') {
+    if (phase === 'publish' && (error as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new Error(
         `bootstrap administrator password file already exists: ${path}; inspect and remove it before retrying`,
         { cause: error },
       )
     }
-    throw new Error(`failed to write bootstrap administrator password file: ${path}`, { cause: error })
-  }
-  try {
-    await tightenPrivateFileAcl(path)
-  } catch (error) {
-    await removeBootstrapAdminPassword(path)
-    throw new Error(`failed to protect bootstrap administrator password file: ${path}`, { cause: error })
+    const operation = phase === 'protect' ? 'protect' : 'write'
+    throw new Error(`failed to ${operation} bootstrap administrator password file: ${path}`, { cause: error })
+  } finally {
+    if (phase !== 'open') await removeBootstrapAdminPassword(staged)
   }
 }
 

@@ -877,7 +877,7 @@ describe('session.search', () => {
     const cold = Array.from({ length: 16 }, (_, index) => header(`cold-${index}`, `/cold-${index}`))
     const statGates = cold.map(() => Promise.withResolvers<{ mtimeMs: number }>())
     const statMock = vi.mocked(stat)
-    statMock.mockClear()
+    statMock.mockReset()
     for (const gate of statGates) {
       statMock.mockImplementationOnce((() => gate.promise) as never)
     }
@@ -896,16 +896,19 @@ describe('session.search', () => {
     ).finally(() => {
       settled = true
     })
-    await vi.waitFor(() => {
-      expect(statMock).toHaveBeenCalledTimes(16)
-    })
-
-    controller.abort()
-    statGates[0]!.resolve({ mtimeMs: 101 })
-    await new Promise<void>(resolve => setImmediate(resolve))
-    expect(settled).toBe(false)
-
-    for (const gate of statGates.slice(1)) gate.resolve({ mtimeMs: 102 })
+    try {
+      await vi.waitFor(() => {
+        expect(statMock).toHaveBeenCalledTimes(16)
+      })
+      controller.abort()
+      statGates[0]!.resolve({ mtimeMs: 101 })
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(settled).toBe(false)
+    } finally {
+      controller.abort()
+      for (const gate of statGates) gate.resolve({ mtimeMs: 102 })
+      try { await responsePromise } finally { statMock.mockReset() }
+    }
     const response = await responsePromise
     expect(response.result).toMatchObject({
       ok: false,

@@ -65,15 +65,13 @@ export function apply(ctx: Context): void {
       remove: request => remote.memory.delete(request),
       subscribeChanged: listener => remote.$on('memory/changed', listener),
       subscribeReset: listener => transport.state.subscribe(listener),
-      // Entries attribute writes by Host Session id; the session list keys rows
-      // by the runtime-scoped client identity, so translate once at navigation.
-      openSource: (sourceSessionId: SessionId) => {
-        ctx.uiWorkspace.openSession(ctx.sessions.keyFor?.(sourceSessionId, runtime) ?? sourceSessionId)
-      },
+      sourceKey: id => ctx.sessions.keyFor?.(id, runtime) ?? id,
+      openSource: (id) => { ctx.uiWorkspace.openSession(id) },
       sessionDirectory: () => ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd,
     })
   }
   const card = new MemoryCardController(ctx.settingsScope.bind({ namespace: MEMORY_NS }))
+  ctx.effect(() => () => { card.dispose() }, 'ui-memory: settings card')
   ctx.effect(() => ctx.sidebarRightTabs.register({
     id: TAB_ID,
     kind: 'memory',

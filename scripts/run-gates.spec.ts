@@ -547,23 +547,22 @@ describe('gate graph validation', () => {
     }
   })
 
-  it('runs the plain unit inventory after the native build and leaves its budget to the inherited environment', () => {
+  it('runs the local unit inventory after both required builds with the inherited budget', () => {
     const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       scripts: Record<string, string>
     }
     expect(scripts['check:ci:unit']).toBe('tsx scripts/run-gates.ts ci-unit')
 
-    // The aggregate is the `test` package script's two segments, in order,
-    // so a step added to one cannot silently leave the other. The lane sets
-    // DSH_COVERAGE_TEST_TIMEOUT_MS; vitest.config.ts reads it per inline
-    // project (coverageTestTimeoutOptions), so the gate passes no budget flag.
-    const [nativeBuild, unitRun, ...rest] = (scripts.test ?? '').split(' && ')
+    // Both entry points need the same build artifacts. Vitest reads the
+    // inherited timeout per project, without a separate command-line flag.
+    const [nativeBuild, vendorBuild, unitRun, ...rest] = (scripts.test ?? '').split(' && ')
     expect(rest).toEqual([])
     for (const budget of ['15000', undefined]) {
       const gates = withEnv('DSH_COVERAGE_TEST_TIMEOUT_MS', budget, () =>
         withPnpmEntrypoint(() => gatesForMode('ci-unit')))
       expect(gates.map(gate => gate.id)).toEqual(['native-system', 'vendor-artifacts', 'unit'])
       expect(gates[0]).toMatchObject({ displayCommand: nativeBuild })
+      expect(gates[1]).toMatchObject({ displayCommand: vendorBuild })
       expect(gates[2]?.displayCommand).toBe(`pnpm exec ${unitRun}`)
       expect(gates[2]).toMatchObject({
         label: 'test',
@@ -1117,18 +1116,20 @@ describe('fail-fast scheduling', () => {
     try {
       const controller = new AbortController()
       const child = gate('traps-signal', {
-        args: ['-e', "process.stdout.write('ready\\n'); process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000)"],
+        args: ['-e', "process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000); process.stdout.write('trap-ready\\n')"],
         streamOutput: true,
       })
       const promise = runGate(child, controller.signal)
       // Wait for the child to register its SIGTERM trap before aborting, so
       // the signal is caught and the child really exits zero.
       const deadline = Date.now() + 5000
-      while (!writes.join('').includes('ready') && Date.now() < deadline) {
+      while (!writes.join('').includes('trap-ready') && Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 10))
       }
+      const armed = writes.join('').includes('trap-ready')
       controller.abort()
       const result = await promise
+      expect(armed).toBe(true)
 
       // The child trapped the signal and exited zero; the drain must not
       // report this gate passed, so the raw outcome carries the abort mark.

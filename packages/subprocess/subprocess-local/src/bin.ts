@@ -1,6 +1,6 @@
 /** Thin executable/importable entry for the provider-private runner core. */
 
-import { consumeRunnerSelection } from './runner-launch.ts'
+import { startRunnerEntry } from './runner-launch.ts'
 import { reportSpawnRunnerFailure, runSpawnRunner } from './spawn-runner.ts'
 
 /**
@@ -15,11 +15,4 @@ export async function runSelectedSubprocessRunner(selection: string): Promise<vo
   }
 }
 
-if (import.meta.main) {
-  const selection = consumeRunnerSelection()
-  if (selection === undefined) {
-    process.exitCode = 127
-  } else {
-    void runSelectedSubprocessRunner(selection)
-  }
-}
+startRunnerEntry(import.meta.main, process, runSelectedSubprocessRunner)

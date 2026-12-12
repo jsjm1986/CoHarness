@@ -236,6 +236,15 @@ describe('unknown assertion source discovery', () => {
     expect(verifyNoUnknownCasts(root)).toBe(0)
   })
 
+  it('scans authored VitePress code while a documentation build owns its temporary bundle', () => {
+    const root = fixture()
+    write(root, '.gitignore', readFileSync(new URL('../.gitignore', import.meta.url), 'utf8'))
+    write(root, 'website/.vitepress/.temp/app.js', assertion)
+    write(root, 'website/.vitepress/theme/client.ts', assertion)
+    expect(scanUnknownCasts(root).map(cast => cast.file)).toEqual(['website/.vitepress/theme/client.ts'])
+    expect(() => verifyNoUnknownCasts(root)).toThrow('website/.vitepress/theme/client.ts:1')
+  })
+
   it.each(['packages', 'apps', 'scripts', 'website'])('rejects discovery missing %s', (area) => {
     const root = fixture()
     unlinkSync(join(root, `${area}/seed.ts`))

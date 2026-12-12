@@ -1,5 +1,6 @@
 /** Closed private transports shared by the native subprocess runner. */
 
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -11,6 +12,11 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { privateTemporaryDirectory } from './tempdir.ts'
+
+/** Private bootstrap input, removed from the runner environment before dispatch. */
+export const LINUX_REQUEST_KEY_ENV = 'DSH_SUBPROCESS_REQUEST_KEY'
+const NONCE_BYTES = 12
+const TAG_BYTES = 16
 
 /** Target state restored by the Linux bootstrap after systemd establishes the scope. */
 export interface LinuxLaunchRequest {
@@ -99,9 +105,9 @@ function parseErrorResult(value: Record<string, unknown>): LinuxStartupError {
 /**
  * Create a private 0700 directory and one complete 0600 launch request.
  * @param request - target cwd and complete environment for the bootstrap.
- * @returns private paths owned by this launch.
+ * @returns private paths and a single-use key for the bootstrap environment.
  */
-export function createLinuxLaunchFiles(request: LinuxLaunchRequest): LinuxLaunchFiles {
+export function createLinuxLaunchFiles(request: LinuxLaunchRequest): LinuxLaunchFiles & { requestKey: string } {
   const directory = privateTemporaryDirectory('dsh-subprocess-launch-')
   const files = {
     directory,
@@ -110,8 +116,13 @@ export function createLinuxLaunchFiles(request: LinuxLaunchRequest): LinuxLaunch
   }
   try {
     chmodSync(directory, 0o700)
-    writeFileSync(files.requestPath, JSON.stringify(request), { flag: 'wx', mode: 0o600 })
-    return files
+    // Even abrupt host exit before bootstrap consumption must leave no target environment on disk.
+    const key = randomBytes(32)
+    const nonce = randomBytes(NONCE_BYTES)
+    const cipher = createCipheriv('aes-256-gcm', key, nonce)
+    const body = Buffer.concat([cipher.update(JSON.stringify(request), 'utf8'), cipher.final()])
+    writeFileSync(files.requestPath, Buffer.concat([nonce, cipher.getAuthTag(), body]), { flag: 'wx', mode: 0o600 })
+    return { ...files, requestKey: key.toString('base64') }
   } catch (error) {
     cleanupLinuxLaunchFiles(files)
     throw error
@@ -134,12 +145,26 @@ export function linuxLaunchFilesFromLocator(requestPath: string): LinuxLaunchFil
 /**
  * Strictly read and remove a one-shot Linux launch request.
  * @param requestPath - private launch-request path to consume.
+ * @param requestKey - single-use key delivered by the parent through the bootstrap environment.
  * @returns validated target cwd and environment.
  */
-export function consumeLinuxLaunchRequest(requestPath: string): LinuxLaunchRequest {
-  const text = readFileSync(requestPath, 'utf8')
+export function consumeLinuxLaunchRequest(requestPath: string, requestKey: string | undefined): LinuxLaunchRequest {
+  const bytes = readFileSync(requestPath)
   unlinkSync(requestPath)
-  const value: unknown = JSON.parse(text)
+  if (requestKey === undefined || bytes.length <= NONCE_BYTES + TAG_BYTES) throw new Error('invalid Linux launch request')
+  const nonce = bytes.subarray(0, NONCE_BYTES)
+  const decoder = createDecipheriv('aes-256-gcm', Buffer.from(requestKey, 'base64'), nonce, { authTagLength: TAG_BYTES })
+  decoder.setAuthTag(bytes.subarray(NONCE_BYTES, NONCE_BYTES + TAG_BYTES))
+  const body = Buffer.concat([decoder.update(bytes.subarray(NONCE_BYTES + TAG_BYTES)), decoder.final()])
+  return parseLinuxLaunchRequest(JSON.parse(body.toString('utf8')))
+}
+
+/**
+ * Decode the bootstrap payload after the parent request has been authenticated.
+ * @param value - decoded JSON.
+ * @returns validated cwd, target environment and descriptor settings.
+ */
+export function parseLinuxLaunchRequest(value: unknown): LinuxLaunchRequest {
   if (!isRecord(value) || !hasExactKeys(value, ['cwd', 'env'], ['control', 'pipeFds'])
     || (value.pipeFds !== undefined && !isStdioFdList(value.pipeFds))
     || typeof value.cwd !== 'string' || !isStringRecord(value.env)

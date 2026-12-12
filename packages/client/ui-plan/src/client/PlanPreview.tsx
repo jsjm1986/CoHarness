@@ -1,6 +1,6 @@
 /** Read-only Markdown viewer for logged plans and temporary review documents. */
 import { useEffect, useMemo } from 'react'
-import { FileTypeIcon, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, FileTypeIcon, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -52,8 +52,14 @@ export function PlanPreview({ useTabInfo, usePlanDocument, loadPlan, t }: PlanPr
   if (plan === undefined) return (
     <div className={css.message} role="status">
       {temporary ? t('preview.expired')
-        : read === undefined || read.status === 'loading' ? t('preview.loading')
-          : <>{t('preview.failed')}{read.status === 'failed' && <p>{planFailureLine(t, read.failure)}</p>}</>}
+        : read?.status !== 'failed' ? t('preview.loading')
+          : <>
+            {t('preview.failed')}
+            <p>{planFailureLine(t, read.failure)}</p>
+            {read.failure.code !== 'plan/invalid-address' && (
+              <Button type="button" variant="outline" onClick={() => { void loadPlan(address) }}>{t('preview.retry')}</Button>
+            )}
+          </>}
     </div>
   )
   return (

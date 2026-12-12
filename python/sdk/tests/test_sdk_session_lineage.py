@@ -61,7 +61,14 @@ def test_sdk_session_lineage(tmp_path: Path) -> None:
                 if event['type'] == 'assistant/message':
                     answers.extend(block['text'] for block in event['data']['message']['content'] if block['type'] == 'text')
             assert answers == ['GRANDCHILD_DONE', 'CHILD_DONE', 'SDK_LINEAGE_DONE']
-            assert len([item for item in received if item.method == 'subagent.started']) == 2
+            started = [item.payload for item in received if item.method == 'subagent.started']
+            assert len(started) == 2
+            child, grandchild = (item['childSessionId'] for item in started)
+            assert len({'lineage-root', child, grandchild}) == 3
+            assert [item['parentSessionId'] for item in started] == ['lineage-root', child]
+            assert [item.payload['childSessionId'] for item in received if item.method == 'subagent.finished'] == [
+                grandchild, child,
+            ]
             late = []
             closed.drain(late.append)
             assert late == []

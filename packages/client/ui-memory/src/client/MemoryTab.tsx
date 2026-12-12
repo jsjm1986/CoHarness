@@ -90,7 +90,7 @@ function timeOf(iso: string): string {
  * @returns the Memory tab body.
  */
 export function MemoryTab(props: MemoryTabProps) {
-  const { t, useMemory, useSessions, useWorkspaces, select, refresh, save, remove, openSource } = props
+  const { t, useMemory, useSessions, useWorkspaces, select, refresh, save, remove, sourceKey, openSource } = props
   const snapshot = useMemory(state => state)
   const sessions = useSessions(state => state)
   const workspaces = useWorkspaces(state => state)
@@ -103,8 +103,10 @@ export function MemoryTab(props: MemoryTabProps) {
   const pendingDelete = useRef<MemoryEntry | undefined>(undefined)
   const [deleteFailure, setDeleteFailure] = useState<{ key: string; message: string } | undefined>(undefined)
   const expandedToggle = useRef<HTMLButtonElement | null>(null)
+  const searchInput = useRef<HTMLInputElement | null>(null)
 
   const view = snapshot.scopes.find(item => scopeKeyOf(item.scope) === snapshot.selected)
+  const loadFailed = snapshot.status === 'error' || snapshot.entriesFailed
   const deleting = deletingEntry !== undefined && scopeKeyOf(deletingEntry.scope) === snapshot.selected
   const sections = useMemo(
     () => groupEntriesByDay(filterEntries(snapshot.entries ?? [], search)),
@@ -118,7 +120,7 @@ export function MemoryTab(props: MemoryTabProps) {
     setDeleteFailure(undefined)
   }
 
-  const removeEntry = async (entry: MemoryEntry, rowKey: string): Promise<void> => {
+  const removeEntry = async (entry: MemoryEntry, rowKey: string, trigger: HTMLButtonElement): Promise<void> => {
     const key = String(entry.key)
     pendingDelete.current = entry
     setDeletingEntry(entry)
@@ -129,6 +131,9 @@ export function MemoryTab(props: MemoryTabProps) {
       if (!result.ok) { setDeleteFailure({ key: rowKey, message: t('editor.deleteFailed') }); return }
       if (!result.value.ok) { setDeleteFailure({ key: rowKey, message: t(REFUSAL_KEYS[result.value.code]) }); return }
       setConfirmKey(current => current === rowKey ? undefined : current)
+      setExpanded(current => current === rowKey ? undefined : current)
+      const doc = trigger.ownerDocument
+      if (doc.activeElement === trigger || doc.activeElement === doc.body) searchInput.current?.focus()
     } catch {
       if (pendingDelete.current === entry) setDeleteFailure({ key: rowKey, message: t('editor.deleteFailed') })
     } finally {
@@ -153,6 +158,7 @@ export function MemoryTab(props: MemoryTabProps) {
       <MemoryEditor
         key={editor.requestId}
         editor={editor}
+        latest={editor.mode === 'edit' ? snapshot.entries?.find(entry => entry.key === editor.entry.key) : undefined}
         t={t}
         onSave={save}
         onDelete={remove}
@@ -161,10 +167,8 @@ export function MemoryTab(props: MemoryTabProps) {
     )
   } else if (snapshot.status === 'loading' && !snapshot.settled) {
     body = <div className={css.feedback}>{t('list.loading')}</div>
-  } else if (snapshot.status === 'error' || snapshot.entriesFailed) {
-    body = <div className={css.feedback}>{t('list.failed')}</div>
   } else if (snapshot.entries === undefined) {
-    body = <div className={css.feedback}>{t('list.loading')}</div>
+    body = <div className={css.feedback}>{t(loadFailed ? 'list.failed' : 'list.loading')}</div>
   } else if (snapshot.entries.length === 0) {
     body = <div className={css.feedback}>{t('list.empty')}</div>
   } else if (sections.length === 0) {
@@ -180,7 +184,7 @@ export function MemoryTab(props: MemoryTabProps) {
               const rowKey = `${scopeKeyOf(entry.scope)}/${key}`
               const open = expanded === rowKey
               const sourceId = entry.updated.sessionId
-              const link = sourceId === undefined ? 'unavailable' : sourceState(sourceId, sessions, workspaces)
+              const link = !open || sourceId === undefined ? 'unavailable' : sourceState(sourceKey(sourceId), sessions, workspaces)
               const srcClass = SOURCE_CLASS[entry.updated.source]
               return (
                 <article
@@ -241,7 +245,7 @@ export function MemoryTab(props: MemoryTabProps) {
                                     className={clsx(css.linkButton, css.danger)}
                                     disabled={deleting}
                                     aria-busy={deleting && deletingEntry.key === entry.key}
-                                    onClick={() => { void removeEntry(entry, rowKey) }}
+                                    onClick={(event) => { void removeEntry(entry, rowKey, event.currentTarget) }}
                                   >
                                     {t(deleting && deletingEntry.key === entry.key ? 'editor.deleting' : 'editor.confirmAction')}
                                   </button>
@@ -312,6 +316,7 @@ export function MemoryTab(props: MemoryTabProps) {
             <span className={css.scopeStatic}>{scopeName(view)}</span>
           )}
           <Input
+            ref={searchInput}
             className={clsx(css.search)}
             value={search}
             aria-label={t('search.placeholder')}
@@ -328,6 +333,7 @@ export function MemoryTab(props: MemoryTabProps) {
             </Button>
           ) : null}
         </div>
+        {loadFailed && snapshot.entries !== undefined ? <div role="alert" className={css.notice}>{t('list.failed')}</div> : null}
         <div className={css.scroll}>{body}</div>
         <div className={css.footer}>
           <span>{view === undefined ? '' : scopeName(view)}</span>
@@ -339,20 +345,21 @@ export function MemoryTab(props: MemoryTabProps) {
 }
 
 /**
- * Render the create/edit form. Keys lock after creation; the revision of
- * the edited entry fences both save and delete against concurrent writes.
+ * After a stale write, the member reviews the refreshed entry before retrying.
+ * Adopting its revision updates untouched fields and retains draft changes.
  * @param props - the editor session, copy, and write callbacks.
  * @returns the editor form.
  */
-function MemoryEditor({ editor, t, onSave, onDelete, onClose }: {
+function MemoryEditor({ editor, latest, t, onSave, onDelete, onClose }: {
   readonly editor: Editor
+  readonly latest: MemoryEntry | undefined
   readonly t: Translate
   readonly onSave: MemoryInjected['save']
   readonly onDelete: MemoryInjected['remove']
   readonly onClose: () => void
 }) {
   const fieldId = useId()
-  const editing = editor.mode === 'edit' ? editor.entry : undefined
+  const [editing, setEditing] = useState(editor.mode === 'edit' ? editor.entry : undefined)
   const scope = editor.mode === 'create' ? editor.scope : editor.entry.scope
   const [kind, setKind] = useState<MemoryKind>(editing?.kind ?? 'guidance')
   const [key, setKey] = useState(editing === undefined ? '' : String(editing.key))
@@ -361,7 +368,9 @@ function MemoryEditor({ editor, t, onSave, onDelete, onClose }: {
   const [operation, setOperation] = useState<'save' | 'delete' | undefined>(undefined)
   const saving = operation !== undefined
   const [deletePrompt, setDeletePrompt] = useState<'idle' | 'confirming' | 'cancelled'>('idle')
-  const [failure, setFailure] = useState<string | undefined>(undefined)
+  const [failure, setFailure] = useState<'editor.failed' | 'editor.deleteFailed' | `refusal.${MemoryRefusalCode}` | undefined>(undefined)
+  const stale = failure === 'refusal.memory_stale'
+  const canReview = stale && editing !== undefined && latest !== undefined && latest.revision !== editing.revision
 
   const submit = async (): Promise<void> => {
     setOperation('save')
@@ -376,12 +385,12 @@ function MemoryEditor({ editor, t, onSave, onDelete, onClose }: {
     }
     try {
       const result = await onSave(request)
-      if (!result.ok) { setFailure(t('editor.failed')); return }
+      if (!result.ok) { setFailure('editor.failed'); return }
       const write = result.value
       if (write.ok) { onClose(); return }
-      setFailure(t(REFUSAL_KEYS[write.code]))
+      setFailure(REFUSAL_KEYS[write.code])
     } catch {
-      setFailure(t('editor.failed'))
+      setFailure('editor.failed')
     } finally {
       setOperation(undefined)
     }
@@ -393,11 +402,11 @@ function MemoryEditor({ editor, t, onSave, onDelete, onClose }: {
     setFailure(undefined)
     try {
       const result = await onDelete({ scope: editing.scope, key: String(editing.key), expectedRevision: editing.revision })
-      if (!result.ok) { setFailure(t('editor.deleteFailed')); return }
-      if (!result.value.ok) { setFailure(t(REFUSAL_KEYS[result.value.code])); return }
+      if (!result.ok) { setFailure('editor.deleteFailed'); return }
+      if (!result.value.ok) { setFailure(REFUSAL_KEYS[result.value.code]); return }
       onClose()
     } catch {
-      setFailure(t('editor.deleteFailed'))
+      setFailure('editor.deleteFailed')
     } finally {
       setOperation(undefined)
     }
@@ -426,28 +435,45 @@ function MemoryEditor({ editor, t, onSave, onDelete, onClose }: {
         <label htmlFor={`${fieldId}-content`} className={css.editorLabel}>{t('editor.content')}</label>
         <textarea id={`${fieldId}-content`} className={css.contentArea} value={content} disabled={saving} onChange={(event) => { setContent(event.target.value) }} />
       </div>
-      {failure === undefined ? null : <span className={css.editorError} role="alert">{failure}</span>}
+      {failure === undefined ? null : <span className={css.editorError} role="alert">{t(failure)}</span>}
+      {canReview ? (
+        <div className={css.notice}>
+          <div role="status">{t('editor.changed')}</div>
+          <pre className={css.detail}>{t(KIND_KEYS[latest.kind])} · {latest.summary}</pre>
+          <pre className={css.detail}>{latest.content}</pre>
+          <div className={css.editorActions}>
+            <Button variant="outline" onClick={() => {
+              if (kind === editing.kind) setKind(latest.kind)
+              if (summary === editing.summary) setSummary(latest.summary)
+              if (content === editing.content) setContent(latest.content)
+              setEditing(latest)
+              setDeletePrompt('idle')
+              setFailure(undefined)
+            }}>{t('editor.keepDraft')}</Button>
+          </div>
+        </div>
+      ) : null}
       <div className={css.editorActions} data-memory-editor-delete-confirmation={deletePrompt === 'confirming' || undefined}>
         {deletePrompt === 'confirming' ? (
           <>
             <span id={`${fieldId}-confirm`} role="status" className={css.confirmText}>{t('editor.confirmDelete')}</span>
             <span className={css.confirmActions}>
-              <Button variant="outline" disabled={saving} aria-describedby={`${fieldId}-confirm`} aria-busy={saving} onClick={() => { void remove() }}>
+              <Button variant="outline" disabled={saving || stale} aria-describedby={`${fieldId}-confirm`} aria-busy={saving} onClick={() => { void remove() }}>
                 {t(saving ? 'editor.deleting' : 'editor.confirmAction')}
               </Button>
               <Button variant="ghost" autoFocus disabled={saving} aria-describedby={`${fieldId}-confirm`}
-                onClick={() => { setDeletePrompt('cancelled'); setFailure(undefined) }}>{t('editor.cancel')}</Button>
+                onClick={() => { setDeletePrompt('cancelled'); if (!stale) setFailure(undefined) }}>{t('editor.cancel')}</Button>
             </span>
           </>
         ) : (
           <>
-            <Button variant="primary" disabled={saving} onClick={() => { void submit() }}>
+            <Button variant="primary" disabled={saving || stale} onClick={() => { void submit() }}>
               {operation === 'save' ? t('editor.saving') : t('editor.save')}
             </Button>
             <Button variant="ghost" disabled={saving} onClick={onClose}>{t('editor.cancel')}</Button>
             <span className={css.spacer} />
             {editing === undefined ? null : (
-              <Button variant="ghost" autoFocus={deletePrompt === 'cancelled'} disabled={saving}
+              <Button variant="ghost" autoFocus={deletePrompt === 'cancelled'} disabled={saving || stale}
                 onClick={() => { setDeletePrompt('confirming'); setFailure(undefined) }}>{t('editor.delete')}</Button>
             )}
           </>

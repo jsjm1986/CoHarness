@@ -671,7 +671,7 @@
 
 .modelAdvanced {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 144px), 1fr));
   gap: var(--dsw-space-2);
   padding: var(--dsw-space-2) var(--dsw-space-1) 2px;
 }
@@ -690,10 +690,16 @@
   gap: 8px;
   align-self: end;
   min-height: 32px;
-  padding-bottom: 6px;
+  cursor: pointer;
+}
+
+.modelCheckboxField input {
+  margin: 0;
+  flex: none;
 }
 
 .modelField {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--dsw-space-1);
@@ -713,10 +719,23 @@
   grid-column: 1 / -1;
 }
 
+.modelReasoning > .modelField {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: var(--dsw-space-2);
+}
+
+.modelReasoning select.input {
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
 .reasoningLevels {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: var(--dsw-space-2);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--dsw-space-1) var(--dsw-space-4);
+  min-inline-size: 0;
   margin: 0;
   padding: var(--dsw-space-2);
   border: 0.5px solid var(--dsw-alias-border-l2);
@@ -731,10 +750,24 @@
 }
 
 .reasoningLevel {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(min-content, 5rem) minmax(0, 1fr);
+  align-items: center;
   min-width: 0;
-  flex-direction: column;
   gap: var(--dsw-space-1);
+}
+
+.reasoningLevel .modelCheckboxField {
+  align-self: stretch;
+}
+
+.reasoningLevel .modelFieldLabel {
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.reasoningLevel .input {
+  min-width: 0;
 }
 
 .modelEmpty {

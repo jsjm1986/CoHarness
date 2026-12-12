@@ -98,6 +98,11 @@ export type {
   UserDocTrashPage,
 }
 
+/** A committed restore can still require catalog reconciliation on a later listing. */
+interface RestoredDocument extends UserDocRef {
+  readonly catalogSyncPending?: true
+}
+
 /** Optional document route client; all paths are relative to the current host. */
 export interface UserDocClient {
   list(signal?: AbortSignal): Promise<UserDocListResponse>
@@ -147,7 +152,7 @@ export interface UserDocClient {
   trash(docId: UserDocIdType, signal?: AbortSignal): Promise<UserDocTrashRef>
   restore(
     docId: UserDocIdType, directoryId?: UserDocDirectoryIdType, name?: string, signal?: AbortSignal, trashId?: string,
-  ): Promise<UserDocRef>
+  ): Promise<RestoredDocument>
   purge(docId: UserDocIdType, signal?: AbortSignal, trashId?: string): Promise<void>
   listTrashInScope(
     scope: UserDocScope, signal?: AbortSignal,
@@ -158,7 +163,7 @@ export interface UserDocClient {
   trashInScope(scope: UserDocScope, docId: UserDocIdType, signal?: AbortSignal): Promise<UserDocTrashRef>
   restoreInScope(
     scope: UserDocScope, docId: UserDocIdType, directoryId?: UserDocDirectoryIdType, name?: string, signal?: AbortSignal, trashId?: string,
-  ): Promise<UserDocRef>
+  ): Promise<RestoredDocument>
   purgeInScope(scope: UserDocScope, docId: UserDocIdType, signal?: AbortSignal, trashId?: string): Promise<void>
   /** Copy snapshots between the current user's personal scope and one project scope. */
   transfer(request: UserDocTransferRequest, signal?: AbortSignal): Promise<UserDocTransferResponse>
@@ -486,6 +491,18 @@ export function createUserDocClient(privateResourceUrl: (url: string) => string 
   const requestAddress = (input: RequestInfo | URL): string => address(typeof input === 'string' ? input : 'href' in input ? input.href : input.url)
   const json = <T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> => requestJson<T>(requestAddress(input), init)
   const readJson = <T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> => requestReadJson<T>(requestAddress(input), init)
+  const restore = async (
+    scope: UserDocScope | undefined, docId: UserDocIdType, directoryId?: UserDocDirectoryIdType,
+    name?: string, signal?: AbortSignal, trashId?: string,
+  ): Promise<RestoredDocument> => {
+    const params: Record<string, string> = { id: String(docId) }
+    if (directoryId !== undefined) params.directory = String(directoryId)
+    if (name !== undefined) params.name = name
+    if (trashId !== undefined) params.trashId = trashId
+    const path = scope === undefined ? `${RESTORE_PATH}?${new URLSearchParams(params).toString()}` : scopedPath('/restore', scope, params)
+    const response = await json<{ version: 1; document: UserDocRef; catalogSyncPending?: true }>(path, requestInit('POST', signal))
+    return response.catalogSyncPending === true ? { ...response.document, catalogSyncPending: true } : response.document
+  }
   return {
     list: signal => readJson<UserDocListResponse>(ROOT, requestInit('GET', signal)),
     browse: (directoryId, signal, query) => readJson<UserDocDirectoryResponse>(
@@ -528,10 +545,8 @@ export function createUserDocClient(privateResourceUrl: (url: string) => string 
           })),
           documents: fallback.documents.map(document => ({ ...document, path: '' })),
           ...(fallback.limits === undefined ? {} : { limits: fallback.limits }),
-          ...(fallback.nextCursor === undefined ? {} : {
-            nextCursor: fallback.nextCursor,
-            ...(fallback.totalDocuments === undefined ? {} : { totalDocuments: fallback.totalDocuments }),
-          }),
+          ...(fallback.nextCursor === undefined ? {} : { nextCursor: fallback.nextCursor }),
+          ...(fallback.totalDocuments === undefined ? {} : { totalDocuments: fallback.totalDocuments }),
         }
       }
     },
@@ -600,16 +615,7 @@ export function createUserDocClient(privateResourceUrl: (url: string) => string 
       )
       return response.document
     },
-    restore: async (docId, directoryId, name, signal, trashId) => {
-      const params: Record<string, string> = { id: String(docId) }
-      if (directoryId !== undefined) params.directory = String(directoryId)
-      if (name !== undefined) params.name = name
-      if (trashId !== undefined) params.trashId = trashId
-      const response = await json<{ version: 1; document: UserDocRef }>(
-        `${RESTORE_PATH}?${new URLSearchParams(params).toString()}`, requestInit('POST', signal),
-      )
-      return response.document
-    },
+    restore: (...args) => restore(undefined, ...args),
     purge: async (docId, signal, trashId) => {
       const params = new URLSearchParams({ id: String(docId) })
       if (trashId !== undefined) params.set('trashId', trashId)
@@ -634,16 +640,7 @@ export function createUserDocClient(privateResourceUrl: (url: string) => string 
       )
       return response.document
     },
-    restoreInScope: async (scope, docId, directoryId, name, signal, trashId) => {
-      const params: Record<string, string> = { id: String(docId) }
-      if (directoryId !== undefined) params.directory = String(directoryId)
-      if (name !== undefined) params.name = name
-      if (trashId !== undefined) params.trashId = trashId
-      const response = await json<{ version: 1; document: UserDocRef }>(
-        scopedPath('/restore', scope, params), requestInit('POST', signal),
-      )
-      return response.document
-    },
+    restoreInScope: restore,
     purgeInScope: async (scope, docId, signal, trashId) => {
       await json<undefined>(scopedPath('/purge', scope, { id: String(docId), ...(trashId === undefined ? {} : { trashId }) }), requestInit('DELETE', signal))
     },

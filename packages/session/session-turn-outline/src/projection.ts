@@ -40,27 +40,19 @@ function prefix(value: string, length: number): string {
 /** Space-join text blocks, collapse whitespace, and cap at `limit` with a trailing ellipsis when clipped. */
 function preview(content: MessageContent, limit: number): string {
   let text = ''
-  let unread = false
   for (const block of content) {
     if (block.type !== 'text') continue
-    if (text.length >= limit * 2) {
-      unread = true
-      break
-    }
-    // Per-block bound: the fold runs on every message event, so a single
-    // multi-megabyte block must not be concatenated (and regex-normalized)
-    // whole for a preview this short.
-    const clipped = block.text.length > limit * 2
-    const chunk = clipped ? prefix(block.text, limit * 2) : block.text
-    text += text === '' ? chunk : ` ${chunk}`
-    if (clipped) {
-      unread = true
-      break
+    // Scan past whitespace without copying the block or materializing a
+    // multi-megabyte word. One extra visible character proves truncation.
+    let end = -1
+    for (const match of block.text.matchAll(/\S/gu)) {
+      if (text !== '' && match.index !== end) text += ' '
+      text += match[0]
+      if (text.length > limit) return `${prefix(text, limit - 1).trimEnd()}…`
+      end = match.index + match[0].length
     }
   }
-  const normalized = text.replace(/\s+/g, ' ').trim()
-  if (normalized.length > limit - 1) return `${prefix(normalized, limit - 1).trimEnd()}…`
-  return unread ? `${normalized}…` : normalized
+  return text
 }
 
 const turnOutlineEntriesSchema: ZodType<readonly TurnOutlineEntry[]> = z.array(z.object({
@@ -89,7 +81,7 @@ const EMPTY_OUTLINE: TurnOutlineState = { turns: [], draft: '' }
 /** The `turnOutline` unit registered on `ctx.sessionProjections` (exported for the unit spec). */
 export const turnOutlineProjectionDefinition = {
   key: 'turnOutline',
-  stateVersion: 2,
+  stateVersion: 3,
   stateSchema: turnOutlineStateSchema,
   init: () => EMPTY_OUTLINE,
   apply: (state, event) => {

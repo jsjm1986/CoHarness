@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { derive, derivePair } from '../src/client/session-actions/derived.ts'
 import type {
   SessionId, SessionListState, SessionSummary, WorkspaceId, WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
@@ -793,6 +794,28 @@ describe('createWorkspaceViewStore', () => {
     expect(snapshot.sessionUpdatedAtByAccount).toEqual({ alpha: { 'alpha-session': 2 } })
   })
 
+  it('preserves an absent computer’s expansion and order across a partial directory', () => {
+    const store = createWorkspaceViewStore().create()
+    const workspace = 'dsh-workspace:away:project'
+    const orderKey = `runtime:away:${FLAT_SESSION_ORDER_KEY}`
+    store.actions.setGroupExpanded(workspace, true)
+    store.actions.syncSessionOrderAccounts([
+      { accountKey: workspace, order: ['second', 'first'], updatedAt: { first: 1 } },
+      { accountKey: orderKey, order: ['first', 'second'], updatedAt: { second: 2 } },
+    ])
+    store.actions.retainAccountKeys(['here'])
+    const local = list(summary('local', 3))
+    store.actions.pinSessionOrder('local', ['here'], {
+      members: { here: local.ids }, summaries: local.byId,
+      rowState: { pinnedSessionIds: [sid('local')], archivedSessionIds: [] },
+    })
+    expect(store.getSnapshot().sessionOrderByAccount.here).toEqual(['local'])
+    expect(store.getSnapshot().groupExpansion[workspace]).toBe(true)
+    expect(store.getSnapshot().sessionOrderByAccount[workspace]).toEqual(['second', 'first'])
+    expect(store.getSnapshot().sessionOrderByAccount[orderKey]).toEqual(['first', 'second'])
+    expect(store.getSnapshot().sessionUpdatedAtByAccount[orderKey]).toEqual({ second: 2 })
+  })
+
   it('fronts a pinned Session in its accounts while reconciling every account', () => {
     const store = createWorkspaceViewStore().create()
     const sessions = list(
@@ -822,6 +845,26 @@ describe('createWorkspaceViewStore', () => {
   })
 })
 
+describe('row action derivation', () => {
+  it.each([false, true])('retries a failed projection and caches undefined (paired = %s)', (paired) => {
+    let revision = 0
+    const source = { getSnapshot: () => revision, subscribe: () => () => {} }
+    let count = 0
+    const project = (value: number): number | undefined => {
+      count++
+      if (count === 2) throw new Error('transient')
+      return value === 0 ? 1 : undefined
+    }
+    const view = paired ? derivePair(source, source, project) : derive(source, project)
+    expect(view.getSnapshot()).toBe(1)
+    revision++
+    expect(() => view.getSnapshot()).toThrow('transient')
+    expect(view.getSnapshot()).toBeUndefined()
+    expect(view.getSnapshot()).toBeUndefined()
+    expect(count).toBe(3)
+  })
+})
+
 describe('workspaceLabel', () => {
   it('uses the Ungrouped fallback and extracts POSIX and Windows basenames', () => {
     expect(workspaceLabel(undefined)).toBe('')
@@ -829,6 +872,7 @@ describe('workspaceLabel', () => {
     expect(workspaceLabel('/projects/demo/')).toBe('demo')
     expect(workspaceLabel('C:\\projects\\demo\\')).toBe('demo')
     expect(workspaceLabel('/')).toBe('/')
+    expect(workspaceLabel('/projects/foo\\bar/')).toBe('foo\\bar')
   })
 })
 

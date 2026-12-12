@@ -296,6 +296,7 @@ describe('CI workflow', () => {
     // Both Windows owners participate when selected; standby drills do not.
     expect(aggregate.needs).toContain('pr-scope')
     expect(aggregate.needs).toContain('windows')
+    expect(aggregate.needs).toContain('windows-native-coverage')
     expect(aggregate.needs).toContain('windows-native')
     expect(aggregate.needs).not.toContain('serial-windows')
 
@@ -590,7 +591,9 @@ describe('CI workflow', () => {
     // `pull_request` yet IS push-reachable, so matching on the event name alone
     // would silently misclassify it as gated.
     const NOT_PUSH_REACHABLE = new Set([
-      ...['release_pack', 'vendor_pack', 'native_pack', 'sandbox', 'provider', 'pi_ai'].map(proof =>
+      "!cancelled() && !failure() && github.event_name == 'pull_request' && needs.pr-scope.outputs.proof_provider == 'true'",
+      "!cancelled() && github.event_name == 'pull_request' && needs.provider-prerequisites.result == 'success'",
+      ...['release_pack', 'vendor_pack', 'native_pack', 'sandbox', 'pi_ai'].map(proof =>
         `github.event_name == 'pull_request' && needs.pr-scope.outputs.proof_${proof} == 'true'`),
       ...['compat', 'python', 'gateway', 'admin_ui'].map(mode =>
         `!cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.suite == 'full-audit') || (github.event_name == 'pull_request' && needs.pr-scope.outputs.${mode}_mode == 'full'))`),
@@ -714,12 +717,43 @@ describe('CI workflow', () => {
     expect(adminSweep['timeout-minutes']).toBe(120)
   })
 
-  it('gates multi-OS packaging, sandbox, and credentialed provider proofs on node-24 static acceptance', () => {
+  it('gates packaging, sandbox and pi-ai on node-24 static acceptance', () => {
     const workflow = loadWorkflow('.github/workflows/ci.yml')
-    for (const id of ['release-pack', 'vendor-pack', 'native-pack', 'sandbox-proof', 'provider-proof', 'pi-ai-proof']) {
+    for (const id of ['release-pack', 'vendor-pack', 'native-pack', 'sandbox-proof', 'pi-ai-proof']) {
       const job = workflowJob(workflow, id)
       expect(job.needs, id).toEqual(['pr-scope', 'node-24'])
     }
+  })
+
+  it('runs DeepSeek once after the other selected PR checks pass for the same commit', () => {
+    const workflow = loadWorkflow('.github/workflows/ci.yml')
+    const prerequisite = workflowJob(workflow, 'provider-prerequisites')
+    const provider = workflowJob(workflow, 'provider-proof')
+    const final = workflowJob(workflow, 'all-checks-passed')
+    if (!Array.isArray(final.needs)) throw new TypeError('The final verdict must declare its inputs')
+    expect(final.needs).toContain('provider-proof')
+    expect(prerequisite.needs).toEqual(final.needs.filter(id => id !== 'provider-proof'))
+    expect(prerequisite.if).toContain("github.event_name == 'pull_request'")
+    expect(prerequisite.if).toContain("needs.pr-scope.outputs.proof_provider == 'true'")
+    expect(prerequisite.if).toContain('!cancelled() && !failure()')
+    expect(prerequisite).not.toHaveProperty('secrets')
+    const inputs = {
+      DSH_PR_VALIDATION_PLAN: '${{ needs.pr-scope.outputs.validation_plan }}',
+      DSH_CI_RESULTS: '${{ toJSON(needs) }}',
+    }
+    for (const [job, command] of [
+      [prerequisite, 'node scripts/verify-pr-results.ts --before-deepseek'],
+      [final, 'node scripts/verify-pr-results.ts'],
+    ] as const) {
+      expect(job.steps).toContainEqual(expect.objectContaining({ env: inputs, run: command }))
+    }
+    expect(provider).toMatchObject({
+      needs: 'provider-prerequisites',
+      if: "!cancelled() && github.event_name == 'pull_request' && needs.provider-prerequisites.result == 'success'",
+      uses: './.github/workflows/e2e.yml',
+      with: { required_proof: true },
+      secrets: { DEEPSEEK_API_KEY_EXTERNAL: '${{ secrets.DEEPSEEK_API_KEY_EXTERNAL }}' },
+    })
   })
 
   it('keeps the post-merge consumer sweep bounded like the pull-request lane', () => {
@@ -1288,7 +1322,7 @@ function assertWorkflowPreflight(workflow: unknown): void {
   expect(selection).toBeGreaterThan(contracts)
   expect(steps[contracts]).toMatchObject({
     name: 'Validate workflow contracts before lane selection',
-    run: 'pnpm exec vitest run scripts/ci-workflow.spec.ts',
+    run: 'pnpm exec vitest run scripts/ci-workflow.spec.ts scripts/ci-pr-proofs.spec.ts scripts/e2e-tier-separation.spec.ts scripts/verify-pr-results.spec.ts',
   })
   expect(steps[contracts]?.if).toBeUndefined()
   expect(steps[contracts]?.['continue-on-error']).toBeUndefined()

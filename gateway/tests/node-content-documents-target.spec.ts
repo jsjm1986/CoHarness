@@ -202,6 +202,45 @@ it('returns local results under one foreground deadline when a connected HTTP pe
   }
 })
 
+it.each(['complete', 'error', 'oversize'] as const)('limits the full UTF-8 stream through the %s frame', async outcome => {
+  const page: MergedDocumentOverview = { version: 1, documents: [row('春季.txt', source)], metrics, totalDocuments: 1 }
+  const progressLine = JSON.stringify({ type: 'progress', page, pending: 1 }) + '\n'
+  const completeLine = JSON.stringify({ type: 'complete', page }) + '\n'
+  const responseLimit = outcome === 'complete' ? Buffer.byteLength(progressLine + completeLine) : 2 * Buffer.byteLength(progressLine)
+  const handler = createBrowserDocumentHandler({
+    transfer: {} as Parameters<typeof createBrowserDocumentHandler>[0]['transfer'],
+    organizationId: org, origin: 'https://synthetic.test', responseLimit,
+    locations: { page: async () => ({ items: [], nextCursor: null }), resolve: async () => { throw new Error('unexpected') } },
+    overview: { overview: async (_actor, _options, _all, _read, _signal, _parallel, progress) => {
+      await progress!(page, 1)
+      await progress!(page, 1)
+      if (outcome === 'error') throw new Error('directory unavailable')
+      return outcome === 'oversize' ? { ...page, nextCursor: 'x'.repeat(responseLimit) } : page
+    } },
+  })
+  const server = createServer((req, response) => {
+    void handler(req, actor, 'overview', {}, new AbortController().signal, { response, authorize: async () => true })
+      .catch(() => response.destroy())
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('loopback required')
+    const reply = await fetch('http://127.0.0.1:' + String(address.port))
+    const body = await reply.text()
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(responseLimit)
+    if (outcome === 'complete') expect(body).toBe(progressLine + completeLine)
+    else {
+      const lines = body.trimEnd().split('\n')
+      expect(lines).toHaveLength(2)
+      expect(JSON.parse(lines[1]!)).toMatchObject({ type: 'error', status: outcome === 'oversize' ? 502 : 503 })
+    }
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  }
+})
+
 it.each(['ready', 'revoked', 'cancelled'] as const)('streams a local first page while the remote read is %s', async outcome => {
   const local = row('z-local-report.txt', source)
   const remoteRow = row('a-remote-report.txt', target)

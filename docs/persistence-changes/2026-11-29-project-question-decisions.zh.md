@@ -76,7 +76,7 @@ changes:
 <a id="verification"></a>
 ## 验证
 
-gateway-execution/tests/pg-composition.e2e.ts 通过真实 PostgreSQL 和 Loader 在停机答复被撤回并替换后恢复原会话，核验一条带版本的答复、两份执行输入、一次只含最终答案的模型请求，以及一条项目纪要素材。
+gateway-execution/tests/pg-composition.e2e.ts 通过真实 PostgreSQL 和 Loader 在停机答复被撤回并替换后恢复原会话，核验一条带标记的答复、两份执行输入、一次包含最终答案的模型请求，以及一条项目纪要素材。
 
 <a id="dev-note"></a>
 ## 开发备注

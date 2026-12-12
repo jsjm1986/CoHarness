@@ -12,7 +12,7 @@ kind: "package-library"
 
 锁操作异步尝试 `LOCK_EX | LOCK_NB`。在完成前保持调用方拥有的描述符打开；竞争以 `EAGAIN`/`EWOULDBLOCK` 拒绝，其他系统调用失败也会拒绝，错误携带 code、值为正数的 errno 和 `syscall: 'flock'`。原生调用准备阶段的错误也会拒绝同一个 promise。关闭指向该打开文件描述的最后一个描述符即释放锁。绑定不打开、复制、关闭或显式解锁描述符。
 
-`DirectoryHandle.open(path)` 拥有目录描述符；`openChild(name)` 打开一个真实子目录而不跟随链接，`read(count)` 以每批至多65,536项的方式流式读取，`createDirectory(name)` 使用保留的父目录。绝对路径打开仅拒绝末段链接；需要排除祖先替换的调用方应从文件系统根句柄开始逐段遍历。调用按顺序执行，`close()` 等待先前已接收的工作。子目录拥有独立描述符；调用方必须关闭每个句柄。参见[目录行为约定](../../docs/directory-contract.md)。
+原生目录错误无论是否带路径，都使用 Node 的负 errno。`DirectoryHandle.open(path)` 拥有目录描述符；`openChild(name)` 打开一个真实子目录而不跟随链接，`read(count)` 以每批至多65,536项的方式流式读取，`createDirectory(name)` 使用保留的父目录。绝对路径打开仅拒绝末段链接；需要排除祖先替换的调用方应从文件系统根句柄开始逐段遍历。调用按顺序执行，`close()` 等待先前已接收的工作。子目录拥有独立描述符；调用方必须关闭每个句柄。参见[目录行为约定](../../docs/directory-contract.md)。
 
 `volumeIdentity()` 读取保留描述符对应的 macOS 文件系统 UUID 或 Linux Btrfs 子卷 UUID。不支持的文件系统、较旧的 Btrfs 内核和全零 UUID 返回缺失。其他原生调用失败会拒绝。持久化调用方仍须核验 inode 及目录归属。
 

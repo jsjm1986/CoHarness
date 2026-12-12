@@ -20,7 +20,9 @@ export interface MemorySourceDeps {
   readonly remove: (request: MemoryDeleteRequest) => Promise<RemoteResult<MemoryWriteResult>>
   readonly subscribeChanged: (listener: () => void) => () => void
   readonly subscribeReset: (listener: () => void) => () => void
-  /** Open one entry's source Session, when the row offers it. */
+  /** Map a Host Session id to the tab's Runtime in the browser session list. */
+  readonly sourceKey: (sessionId: SessionId) => SessionId
+  /** Open a source Session by its browser key. */
   readonly openSource: (sessionId: SessionId) => void
   /**
    * The on-screen Session's working directory, when it has one. A catalog
@@ -41,7 +43,7 @@ export interface MemorySnapshot {
   readonly scopes: MemoryScopeCatalog['scopes']
   /** Selection key from {@link scopeKeyOf}; undefined before the first catalog. */
   readonly selected: string | undefined
-  /** The selected scope's entries, in catalog order; undefined before its first read. */
+  /** Last successful list for this selection, retained through failed refreshes and cleared on scope change. */
   readonly entries: readonly MemoryEntry[] | undefined
   /** Whether the entry read of the selected scope failed. */
   readonly entriesFailed: boolean
@@ -60,7 +62,9 @@ export interface MemoryInjected {
   readonly save: (request: MemorySaveRequest) => Promise<RemoteResult<MemoryWriteResult>>
   /** Delete an entry; resolves the wire result for the editor to report. */
   readonly remove: (request: MemoryDeleteRequest) => Promise<RemoteResult<MemoryWriteResult>>
-  /** Open the source Session an entry attributes its last write to. */
+  /** Resolve a Host Session id for membership and archive checks. */
+  readonly sourceKey: (sessionId: SessionId) => SessionId
+  /** Open the attributed Host Session in the same Runtime used for membership checks. */
   readonly openSource: (sessionId: SessionId) => void
 }
 
@@ -98,7 +102,7 @@ export function createMemorySource(deps: MemorySourceDeps): MemoryInjected {
     if (current !== epoch || request !== entriesRequest || snapshot.selected !== key) return
     publish(result.ok
       ? { ...snapshot, entries: result.value, entriesFailed: false }
-      : { ...snapshot, entries: undefined, entriesFailed: true })
+      : { ...snapshot, entriesFailed: true })
   }
 
   const load = async (): Promise<void> => {
@@ -174,6 +178,7 @@ export function createMemorySource(deps: MemorySourceDeps): MemoryInjected {
     refresh: () => { void load() },
     save: request => write(() => deps.save(request)),
     remove: request => write(() => deps.remove(request)),
-    openSource: deps.openSource,
+    sourceKey: deps.sourceKey,
+    openSource: (id) => { deps.openSource(deps.sourceKey(id)) },
   }
 }

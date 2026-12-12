@@ -78,7 +78,10 @@ describe('SSH filesystem provider', () => {
     const { fs, dispatch } = await setup()
     const info = { version: 'v1', type: 'file', size: 7 }
     const link = { version: 'link-v1', type: 'symlink', size: 8 }
-    const entries = [{ name: 'file.txt', type: 'file', target, version: 'v1', size: 7 }]
+    const entries = [
+      { name: 'file.txt', type: 'file', target, version: 'v1', size: 7 },
+      { name: 'alias.txt', type: 'file', isLink: true, target, version: 'v1', size: 7 },
+    ]
     dispatch.mockResolvedValueOnce(info).mockResolvedValueOnce(null).mockResolvedValueOnce(link).mockResolvedValueOnce(null)
       .mockResolvedValueOnce(entries)
     expect(await fs.stat(target)).toEqual(info)

@@ -15,6 +15,7 @@ import { AuthService } from '../src/auth.ts'
 import { CollaborationDeniedError } from '../src/collaboration.ts'
 import { BackupError } from '../src/postgres/backup-service.ts'
 import { testConfig } from './test-config.ts'
+import { barrier, deferred } from './barrier.ts'
 import { openDb } from '../src/db.ts'
 import { InstanceManager, RuntimeStartBlockedError, RuntimeStopError, type RuntimeStopLease, type RuntimeStopReceipt, type RuntimeTargetInput } from '../src/instances.ts'
 import { RuntimeCapacityError } from '../src/runtime-capacity.ts'
@@ -23,6 +24,7 @@ import { LocalRuntimeOwnerEvidenceMissingError, LocalRuntimeRebootRequiredError 
 import { NodeResourceBudgetError } from '../src/node-resource-budget.ts'
 import { PostgresCheckoutQueueFullError } from '../src/postgres/database.ts'
 import { ModelGovernanceService } from '../src/model-governance.ts'
+import { discoverOrganizationModels } from '../src/organization-model-settings.ts'
 import { ProjectService } from '../src/projects.ts'
 import { createGatewayServer, type GatewayDeps } from '../src/server.ts'
 import { UserService } from '../src/users.ts'
@@ -334,6 +336,24 @@ describe('admin JSON API', () => {
     expect(response.status).toBe(503)
     expect(await response.json()).toEqual({ error: failure.message, code: 'LOCAL_RUNTIME_OWNER_EVIDENCE_MISSING' })
     expect(start).not.toHaveBeenCalled()
+  })
+
+  it('returns a fixed input error for an unsupported discovery protocol', async () => {
+    const { deps, base, cookie } = await setup()
+    deps.governance!.discoverOrganizationModels = request => discoverOrganizationModels({ ...request, allowPrivateNetwork: true })
+    const response = await fetch(`${base}/admin/api/model-settings/discover`, {
+      method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ api: 'custom', baseURL: 'https://models.example.test' }),
+    })
+    const body: unknown = await response.json()
+    expect({ status: response.status, body }).toMatchInlineSnapshot(`
+      {
+        "body": {
+          "error": "model-discovery-failed",
+        },
+        "status": 400,
+      }
+    `)
   })
 
   it('rejects an invalid organization provider id before invoking the storage service', async () => {
@@ -935,7 +955,20 @@ describe('admin JSON API', () => {
     ])
   })
 
-  it('returns 400 when applying grants fails before restart', async () => {
+  it('reports an unclassified storage error to the operator and returns a generic service error', async () => {
+    const { base, cookie, deps } = await setup()
+    const failure = new Error('database connection closed')
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      vi.spyOn(deps.users, 'list').mockRejectedValueOnce(failure)
+      const response = await fetch(`${base}/admin/api/users`, { headers: { cookie } })
+      expect(response.status).toBe(500)
+      expect(await response.json()).toEqual({ error: 'internal error' })
+      expect(report).toHaveBeenCalledWith('[gateway] admin api failed:', failure)
+    } finally { report.mockRestore() }
+  })
+
+  it('records a service error when applying grants fails before restart', async () => {
     const { base, cookie, root, member } = await setup()
     const shared = join(root, 'shared'); mkdirSync(shared)
     const created = await fetch(`${base}/admin/api/projects`, {
@@ -954,8 +987,8 @@ describe('admin JSON API', () => {
       method: 'PUT', headers: { cookie, origin: base, 'content-type': 'application/json' },
       body: JSON.stringify({ mode: 'rw' }),
     })
-    expect(res.status).toBe(400)
-    expect((await res.json() as { error: string }).error.length).toBeGreaterThan(0)
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'internal error' })
   })
 
   it('filters audit entries by userId and omits detail', async () => {
@@ -1220,6 +1253,16 @@ describe('admin desktop coordination API', () => {
     expect(detail.status).toBe(200)
     const snapshot = await detail.json() as { grants: Array<{ grantId: string; state: string }> }
     expect(snapshot.grants).toEqual([expect.objectContaining({ grantId: (acquired as { grantId: string }).grantId, state: 'held' })])
+    const read = vi.spyOn(desktops!, 'snapshot')
+    const history = new URL(detail.url)
+    history.searchParams.set('beforeFencing', '0')
+    expect((await fetch(history, { headers: { cookie } })).status).toBe(400)
+    expect(read).not.toHaveBeenCalled()
+    history.searchParams.set('beforePosition', '3')
+    const earlier = await fetch(history, { headers: { cookie } })
+    expect(earlier.status).toBe(200)
+    expect(await earlier.json()).toMatchObject({ grants: snapshot.grants })
+    expect(read).toHaveBeenCalledWith({ node: 'node-a', desktop: 'seat-1' }, { beforeFencing: 0, beforePosition: 3 })
   })
 
   it('revokes a held grant and writes an audit event', async () => {
@@ -1321,6 +1364,24 @@ describe('admin desktop coordination API', () => {
     }
   })
 
+  it('reports a failed stop after committing membership without attempting a restart', async () => {
+    const { deps, base, cookie, admin, member } = await setup()
+    const project = await deps.projects.create({ name: 'Stop', createdBy: admin.id })
+    deps.instances.stateOf = async () => 'ready'
+    deps.instances.stop = async () => { throw new RuntimeStopError(new Error('supervisor unavailable')) }
+    const restart = vi.spyOn(deps.instances, 'ensureRunning')
+    const res = await fetch(`${base}/admin/api/projects/${project.id}/members/${member.id}`, {
+      method: 'PUT', headers: { cookie, origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'rw' }),
+    })
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: 'runtime-stop-failed' })
+    expect(restart).not.toHaveBeenCalled()
+    expect((await deps.projects.membershipsFor?.(member.id))?.some(row => row.projectId === project.id)).toBe(true)
+    expect(await deps.audit.query({ action: 'admin.instances.stop-failed' })).toMatchObject([{ userId: admin.id }])
+    expect(await deps.audit.query({ action: 'admin.instances.restart-failed' })).toEqual([])
+  })
+
   it('keeps a committed membership change when the runtime restart is audited and fails', async () => {
     const { deps, base, cookie, admin, member, root } = await setup()
     const shared = join(root, 'shared-restart')
@@ -1374,7 +1435,7 @@ describe('admin desktop coordination API', () => {
       method: 'PUT', headers: { cookie, origin: base, 'content-type': 'application/json' },
       body: JSON.stringify({ mode: 'rw' }),
     })
-    expect(res.status).toBe(400)
+    expect(res.status).toBe(500)
   })
 })
 
@@ -1402,6 +1463,47 @@ it('admin plugin routes preserve target identity, stream bytes and deny ordinary
   expect(invoked).toHaveLength(1)
 })
 
+it('keeps the organization digest model when a client submits a non-object body', async () => {
+  const { deps, base, cookie, admin } = await setup()
+  const setDigestModel = vi.fn(async (model: string | null) => ({ model, candidates: [] }))
+  deps.progress = { setDigestModel, digestModelSettings: vi.fn(), progressForUser: vi.fn(), generateNow: vi.fn() }
+  const select = (body: unknown) => fetch(`${base}/admin/api/progress/digest-model`, {
+    method: 'POST', headers: { origin: base, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })
+  for (const body of [[], 42, 'shared/model', null]) {
+    const response = await select(body)
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'invalid json' })
+  }
+  expect(setDigestModel).not.toHaveBeenCalled()
+  expect((await select({ model: null })).status).toBe(200)
+  expect(setDigestModel).toHaveBeenCalledExactlyOnceWith(null, admin.id)
+})
+
+it('ends an in-flight backup preview when the browser closes the request', async () => {
+  const { deps, base, cookie } = await setup()
+  const entered = deferred<AbortSignal | undefined>()
+  const stopped = barrier()
+  const controller = new AbortController()
+  deps.backupWork = { create: vi.fn(), verify: vi.fn(), async previewNodeConfiguration(_id, _actor, signal) {
+    entered.resolve(signal)
+    if (signal) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+    stopped.resolve()
+    throw new BackupError(404, 'backup-not-found')
+  } }
+  const request = fetch(`${base}/admin/api/backups/node-configuration`, {
+    method: 'POST', headers: { origin: base, cookie, 'content-type': 'application/json' },
+    signal: controller.signal, body: JSON.stringify({ id: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA' }),
+  }).catch((error: unknown) => error)
+  try {
+    const lifetime = await Promise.race([entered.promise, request.then(() => { throw new Error('preview not started') })])
+    expect(lifetime?.aborted).toBe(false)
+    controller.abort()
+    await stopped.promise
+    expect(lifetime?.aborted).toBe(true)
+  } finally { controller.abort(); await request }
+})
+
 it.each(['verify', 'node-configuration'])('refuses malformed %s backup selections before invoking its service', async operation => {
   const { deps, base, cookie } = await setup()
   const lookup = vi.fn(async () => { throw new BackupError(404, 'backup-not-found') })
@@ -1420,7 +1522,7 @@ it.each(['verify', 'node-configuration'])('refuses malformed %s backup selection
   expect(response.status).toBe(404); expect(await response.json()).toEqual({ error: 'backup-not-found' })
   const administrator = (await deps.users.list()).find(user => user.username === 'boss')!
   if (operation === 'verify') expect(lookup).toHaveBeenCalledExactlyOnceWith(id, undefined, administrator.id)
-  else expect(lookup).toHaveBeenCalledExactlyOnceWith(id, administrator.id)
+  else expect(lookup).toHaveBeenCalledExactlyOnceWith(id, administrator.id, expect.any(AbortSignal))
 })
 
 it('aggregates requested deployment sections in one /admin/api/deployment/overview read with per-slice error isolation', async () => {

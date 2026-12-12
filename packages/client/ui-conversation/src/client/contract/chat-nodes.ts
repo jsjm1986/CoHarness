@@ -29,7 +29,7 @@ export interface AssistantChatData {
   readonly finalNode?: AssistantMessageNode
 }
 
-/** Settled or interrupted Assistant payload with its durable presentation node. */
+/** Assistant payload with a durable presentation node. Its status is tracked separately. */
 export type FinalAssistantChatData = AssistantChatData & {
   readonly finalNode: AssistantMessageNode
 }

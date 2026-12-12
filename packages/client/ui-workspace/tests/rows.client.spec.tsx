@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import type { WorkspaceId } from '@deepseek-ai/dsh-client-runtime/client'
@@ -8,7 +8,7 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { MenuItemButton } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
-import type { MenuOpenState, SessionRowOwnerProps } from '../src/client/contract/slots.ts'
+import type { MenuOpenState, SessionRowOwnerProps, SessionRowSlotName as RowSlotName, WorkspaceBrowserProps } from '../src/client/contract/slots.ts'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { RowDragProps } from '../src/client/rows/Rows.tsx'
 import {
@@ -16,6 +16,7 @@ import {
 } from '../src/client/rows/Rows.tsx'
 import type { GroupNode, SearchResultNode, SessionNode } from '../src/client/tree.ts'
 import { en, zh } from '../src/client/locales.ts'
+import { SessionArchiveConfirmDialog } from '../src/client/session-actions/ArchiveSession.tsx'
 
 afterEach(cleanup)
 
@@ -25,12 +26,55 @@ const tEn = makeTranslate(en, commonEn) as never
 const sid = (id: string) => id as SessionId
 const wid = (id: string) => id as WorkspaceId
 
-/** The row lists and child seats a Session row renders. */
-type RowSlotName =
-  | 'sidebar.workspaces.session.menu.item'
-  | 'sidebar.workspaces.session.row.action'
-  | 'sidebar.session.row.leading'
-  | 'sidebar.session.row.hover'
+describe('stop-and-archive confirmation', () => {
+  it('locks the active request, retains errors and retires callbacks on replacement and unmount', async () => {
+    const stop = vi.fn<(id: SessionId) => Promise<void>>()
+    const settle = vi.fn()
+    const unused = (() => { throw new Error('unused overlay hook') }) as never
+    const dialog = (requestId: number) => (
+      <SessionArchiveConfirmDialog
+        t={tEn}
+        useRemoteAccess={unused}
+        useWorkspaces={unused}
+        useSessions={unused}
+        usePanelInfo={unused}
+        useArchiveRequest={select => select({ requestId, sessionId: sid('abc'), displayTitle: 'Draft', activity: [] })}
+        settleSessionArchive={settle}
+        stopAndArchiveSession={stop}
+      />
+    )
+    const confirm = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Stop and archive' })
+    const first = Promise.withResolvers<undefined>()
+    stop.mockReturnValueOnce(first.promise)
+    const view = render(dialog(1))
+    fireEvent.click(confirm())
+    expect(confirm().disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true)
+    expect(screen.getByRole('status')).toBeTruthy()
+    await act(async () => { first.reject(new Error('Try again')) })
+    expect(screen.getByRole('alert').textContent).toBe('Try again')
+    expect(confirm().disabled).toBe(false)
+    const retry = Promise.withResolvers<undefined>()
+    stop.mockReturnValueOnce(retry.promise)
+    fireEvent.click(confirm())
+    view.rerender(dialog(2))
+    expect(confirm().disabled).toBe(false)
+    expect(screen.queryByRole('alert')).toBeNull()
+    await act(async () => { retry.resolve(undefined) })
+    expect(settle).not.toHaveBeenCalled()
+    stop.mockResolvedValueOnce(undefined)
+    await act(async () => { fireEvent.click(confirm()) })
+    expect(settle).toHaveBeenCalledExactlyOnceWith(2)
+    const last = Promise.withResolvers<undefined>()
+    view.rerender(dialog(3))
+    stop.mockReturnValueOnce(last.promise)
+    fireEvent.click(confirm())
+    view.unmount()
+    await act(async () => { last.resolve(undefined) })
+    expect(settle).toHaveBeenCalledTimes(1)
+  })
+})
+
 type RowRenderSlot = PropsRenderSlots<RowSlotName>['renderSlot']
 type SessionNodeItemProps = ComponentProps<typeof SessionNodeItemComponent>
 
@@ -999,6 +1043,14 @@ describe('session row schedule seats', () => {
     return render(<SessionNodeItem node={node} currentId={undefined} now={0} onOpen={vi.fn()}
       renderSlot={renderSlot} t={t} />)
   }
+
+  it('renders the trailing slot declared by the workspace browser for the same Session', () => {
+    expectTypeOf<'sidebar.session.row.trailing'>().toExtend<Parameters<WorkspaceBrowserProps['renderSlot']>[0]>()
+    const renderSlot = seatSpy()
+    renderRow(idle, renderSlot)
+    const row = screen.getByRole('treeitem')
+    expect(row.querySelector('[data-seat="sidebar.session.row.trailing"]')?.getAttribute('data-owner')).toBe(idle.id)
+  })
 
   it('offers the leading seat only while the row is idle, and no state dot beside it', () => {
     const renderSlot = seatSpy()

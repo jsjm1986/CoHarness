@@ -85,6 +85,9 @@ describe('AuditService', () => {
     expect(audit.query({ limit: 100000 }).length).toBe(5)
     expect(audit.query({ offset: -5 }).length).toBe(5)
     expect(audit.query({ actor: 'Root Admin' }).length).toBe(4)
+    expect(audit.count({ actor: 'Root Admin', limit: 1 })).toBe(4)
+    expect(audit.count({ userId: 99999 })).toBe(1)
+    expect(audit.count({ actor: 'Root Admin', userId: 99999 })).toBe(0)
     const named = audit.query({ actionPrefix: 'admin.users' })[0]
     expect(named?.username).toBe('root-admin')
     expect(named?.displayName).toBe('Root Admin')

@@ -302,6 +302,15 @@ async replace<const Namespace extends string>( ns: Namespace & SettingsNamespace
  * @throws {TypeError} when `ns` is not a lowercase hyphenated identifier.
  */
 async mutate<const Namespace extends string>( ns: Namespace & SettingsNamespaceInput<Namespace>, ops: readonly SettingsPathOp[], expectedRevision?: number, ): Promise<void>
+
+/**
+ * Remove a stored string reference only if it still names the deleted entry.
+ * The comparison uses the raw user section inside the provider transaction.
+ * @param ns - the registered namespace.
+ * @param key - a top-level field in its user section.
+ * @param expected - the reference to remove.
+ */
+async unsetIfEqual<const Namespace extends string>( ns: Namespace & SettingsNamespaceInput<Namespace>, key: string, expected: string, ): Promise<void>
 ```
 
 Source: [`packages/settings/settings/src/index.ts`](../../packages/settings/settings/src/index.ts)

@@ -6,7 +6,7 @@
  * question with a broadcast `cancelled`.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -22,6 +22,7 @@ import { createApiProxy } from '../src/api-proxy.ts'
 
 async function harness(): Promise<{ ctx: Context; api: ApiProxy }> {
   const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
   await ctx.plugin(SessionStore)
   await ctx.plugin(SystemPrompt, { personaPrefix: '' })
   await ctx.plugin(UserQuestionService)
@@ -43,7 +44,7 @@ function openMux(api: ApiProxy, abort: AbortController): { frames: MuxFrame[]; e
   const frames: MuxFrame[] = []
   const envelopes: RpcRequest<MuxFrame>[] = []
   const waiters: { type: MuxFrame['type']; resolve: (frame: MuxFrame) => void }[] = []
-  void (async () => {
+  const consuming = (async () => {
     for await (const envelope of api.events.mux({ rpcId: mintRpcId('t-mux'), payload: {} }, abort.signal)) {
       frames.push(envelope.payload)
       envelopes.push(envelope)
@@ -56,6 +57,7 @@ function openMux(api: ApiProxy, abort: AbortController): { frames: MuxFrame[]; e
       }
     }
   })()
+  onTestFinished(async () => { abort.abort(); await consuming })
   return {
     frames,
     envelopes,
@@ -144,7 +146,7 @@ describe('approval pending registry', () => {
     const abort = new AbortController()
     const mux = openMux(api, abort)
     const agent = agentOf(ctx)
-    void ctx.approval.request({ agent, toolName: 'bash' })
+    const asked = ctx.approval.request({ agent, toolName: 'bash' })
     const requested = requestedOf(await mux.waitFor('approval/requested'))
     const envelope = mux.envelopes.find(e => e.payload.type === 'approval/requested') as RpcRequest<MuxFrame>
 
@@ -160,6 +162,9 @@ describe('approval pending registry', () => {
     // Malformed payload shape.
     expect(await api.respond({ type: 'client-response', rpcId: envelope.rpcId, result: { ok: true, value: { nonsense: 1 } } }))
       .toEqual({ accepted: false, reason: 'bad-response' })
+    expect(await api.respond(answer(envelope.rpcId, requested.sessionId, requested.approvalId, 'rejected')))
+      .toEqual({ accepted: true })
+    await expect(asked).resolves.toBe('rejected')
     abort.abort()
   })
 
@@ -205,11 +210,13 @@ describe('approval pending registry', () => {
     // Nothing was published: a fresh mux open replays no approval frame.
     const abort2 = new AbortController()
     const mux2 = openMux(api, abort2)
-    await new Promise(resolve => setTimeout(resolve, 10))
-    expect(mux2.envelopes.some(e => e.payload.type === 'approval/requested')).toBe(false)
+    await mux2.waitFor('session/subscribed')
+    const marker = ctx.sessions.create()
+    await waitForCount(mux2, 'session/subscribed', 2)
+    expect(mux2.frames).toContainEqual(expect.objectContaining({ type: 'session/subscribed', sessionId: marker.id }))
+    for (const opened of [mux, mux2]) expect(opened.frames.some(frame => frame.type === 'approval/requested')).toBe(false)
     abort2.abort()
     abort.abort()
-    void mux
   })
 
   it('gateway teardown settles pending approvals as cancelled (question-provider parity)', async () => {

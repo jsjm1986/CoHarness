@@ -26,6 +26,21 @@ it('publishes personal roots, including ungrouped histories, without archived ro
   } finally { await ctx.fiber.dispose() }
 })
 
+it('republishes project workspace metadata after a temporary failure without a new workspace event', async () => {
+  const ctx = new Context()
+  ctx.provide('workspaceRegistry', { list: () => [] } as never)
+  await ctx.plugin(() => {}).await()
+  const request = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValue(Response.json({}))
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.useFakeTimers()
+  try {
+    publishWorkspaceCatalog(ctx, { identity: { generation: 1 }, request }, 1000)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(log).toHaveBeenCalledOnce()
+  } finally { vi.useRealTimers(); log.mockRestore(); await ctx.fiber.dispose() }
+})
+
 it('coalesces registry changes behind one publication and publishes only the latest metadata', async () => {
   const ctx = new Context()
   let title = 'First', resolve!: (value: Response) => void

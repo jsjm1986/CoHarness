@@ -232,6 +232,48 @@ describePg('PostgreSQL administrator model authority', () => {
     } finally { await f.close() }
   })
 
+  it('reads the organization revision and provider contents from the same snapshot', async () => {
+    const f = await fixture(), reader = createPostgresPool(databaseUrl!, { max: 1 })
+    try {
+      const initial = await f.governance.describeOrganizationModelSettings()
+      const service = new PostgresModelGovernanceService({ ...f.context, pool: reader }, new OrganizationModelCredentialCipher(Buffer.alloc(32, 9)))
+      let saved = false
+      reader.on('connect', (client) => {
+        client.query = new Proxy(client.query, {
+          apply(target, receiver, args: unknown[]) {
+            const run = () => Reflect.apply(target, receiver, args)
+            if (saved || typeof args[0] !== 'string' || !args[0].includes('FROM harness.model_providers')) return run()
+            saved = true
+            return Promise.resolve(operations(f, f.governance).settings()).then(run)
+          },
+        })
+      })
+      expect(await service.describeOrganizationModelSettings()).toEqual(initial)
+      expect(saved).toBe(true)
+      const latest = await service.describeOrganizationModelSettings()
+      expect(latest.namespaces[0]!.revision).toBe(initial.namespaces[0]!.revision + 1)
+      expect(latest.namespaces).not.toEqual(initial.namespaces)
+    } finally {
+      try { await reader.end() } finally { await f.close() }
+    }
+  })
+
+  it('counts one implied provider per user when multiple models have no explicit provider event', async () => {
+    const f = await fixture()
+    try {
+      const register = (id: number, model: string) => f.governance.ingestRegistration({ kind: 'user', id }, {
+        kind: 'model-registration', eventId: randomUUID(), occurredAt: 100, provider: 'personal',
+        action: 'model-created', scope: 'personal', model,
+      })
+      await register(f.member.id, 'one')
+      await register(f.member.id, 'two')
+      await register(f.actor.id, 'one')
+      const summary = async (userId?: number) => (await f.governance.registrationReport({ ...userId === undefined ? {} : { userId }, action: 'model-created' })).summary
+      expect(await summary(f.member.id)).toMatchObject({ providerCount: 1, modelCount: 2, eventCount: 2 })
+      expect(await summary()).toMatchObject({ providerCount: 2, modelCount: 3, eventCount: 3 })
+    } finally { await f.close() }
+  })
+
   it('serializes provider updates with organization editor saves without a lock-order deadlock', async () => {
     const f = await fixture(), key = randomUUID(), trigger = `model_write_${randomUUID().replaceAll('-', '')}`
     const firstName = `model-upsert-${randomUUID()}`, secondName = `model-editor-${randomUUID()}`

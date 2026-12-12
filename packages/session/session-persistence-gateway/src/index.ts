@@ -690,6 +690,11 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
     return this.readStoredRevision(id, signal)
   }
 
+  /** Use the same Runtime-scoped revision check as a cold handle reusing its committed prefix. */
+  override readAccessRevision(id: SessionId, signal?: AbortSignal): Promise<PersistenceRevision | undefined> {
+    return this.readStoredRevision(id, signal)
+  }
+
   /** Read the bounded turn navigation index from the authenticated Gateway. */
   override async readHistoryIndex(
     id: SessionId,

@@ -1,7 +1,7 @@
 /** Task-manager environment and timing states through real Web Hosts. */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Page } from 'playwright'
 import { describe, expect, it } from 'vitest'
@@ -17,6 +17,26 @@ import { auditWorkflowState, newWorkflowPage, workflowMatrixEnabled } from './wo
 import { connectFreshWorkspace, expandOwningTurnProcess, saveFailureDom, saveFailureShot } from './support.ts'
 
 const BUNDLE = fileURLToPath(new URL('../../../packages/experimental/schedule-bundle/cordis.patch.yml', import.meta.url))
+
+async function launchScheduleReplay(script: ReplayOverrideDoc, launch = launchWebScaffold) {
+  const temporary = await mkdtemp(join(tmpdir(), 'dsh-schedule-tool-states-'))
+  const remove = () => rm(temporary, { recursive: true, force: true })
+  try {
+    const override = join(temporary, 'replay.override.json')
+    await writeFile(override, JSON.stringify(script))
+    const world = await launch({ extraOverlayPath: BUNDLE,
+      replayFixture: join(temporary, 'override-only.jsonl'), replayOverride: override })
+    return {
+      world,
+      async [Symbol.asyncDispose]() {
+        try { await world.close() } finally { await remove() }
+      },
+    }
+  } catch (error) {
+    await remove()
+    throw error
+  }
+}
 
 async function openManager(page: Page): Promise<void> {
   const sidebar = page.getByRole('button', { name: 'Open sidebar', exact: true })
@@ -141,6 +161,10 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: Schedule environment a
       const runTime = detail.getByRole('region', { name: 'Run time', exact: true })
       const repeat = runTime.getByRole('button', { name: /^Repeat / })
       const save = detail.getByRole('button', { name: 'Save changes', exact: true })
+      let updates = 0
+      page.on('request', (request) => {
+        if (new URL(request.url()).pathname.endsWith('/api/schedule/update')) updates++
+      })
       const original = (await world.ctx.schedule.catalog()).find(item => item.id === task.id)
       await auditWorkflowState(page, 'schedule', 'timing-once', detail)
       await repeat.click()
@@ -168,6 +192,7 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: Schedule environment a
       // alert and nothing reaches the Host (same contract as the unit spec).
       await save.click()
       await detail.getByRole('alert').filter({ hasText: 'five-field cron expression' }).waitFor()
+      expect(updates).toBe(0)
       expect((await world.ctx.schedule.catalog()).find(item => item.id === task.id)).toEqual(original)
       await auditWorkflowState(page, 'schedule', 'cron-invalid', detail)
       await repeat.click()
@@ -176,6 +201,7 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: Schedule environment a
       await interval.fill('0')
       await save.click()
       await detail.getByRole('alert').filter({ hasText: 'at least 60 seconds' }).waitFor()
+      expect(updates).toBe(0)
       expect((await world.ctx.schedule.catalog()).find(item => item.id === task.id)).toEqual(original)
       await auditWorkflowState(page, 'schedule', 'interval-invalid', detail)
       await interval.fill('60')
@@ -183,6 +209,7 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: Schedule environment a
       expect(await interval.inputValue()).toBe('61')
       await save.click()
       await expect.poll(async () => (await world.ctx.schedule.catalog()).find(item => item.id === task.id)).toMatchObject({ kind: 'every', everySeconds: 61 })
+      expect(updates).toBe(1)
       await auditWorkflowState(page, 'schedule', 'interval-saved', detail)
     } finally {
       try { await browser?.close() }
@@ -244,8 +271,20 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: Schedule environment a
     }
   }, workflowMatrixEnabled ? 300_000 : 120_000)
 
+  it('removes the schedule replay directory when the Host cannot start', async () => {
+    const failure = new Error('fixture startup failed')
+    let temporary: string | undefined
+    await expect(launchScheduleReplay([], async (options) => {
+      if (!options?.replayOverride) throw new Error('missing schedule replay override')
+      temporary = dirname(options.replayOverride)
+      expect(await readFile(options.replayOverride, 'utf8')).toBe('[]')
+      throw failure
+    })).rejects.toBe(failure)
+    expect(temporary).toBeDefined()
+    await expect(stat(temporary!)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('exposes a real pending schedule call, its result and a refused tool call', async () => {
-    const temporary = await mkdtemp(join(tmpdir(), 'dsh-schedule-tool-states-'))
     const callId = ToolCallId('schedule-tool-visible-pending')
     const badId = ToolCallId('schedule-tool-visible-error')
     const calls = [
@@ -267,10 +306,8 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: Schedule environment a
         { type: 'finish', reason: { kind: 'stop' } },
       ] },
     ]
-    const override = join(temporary, 'replay.override.json')
-    await writeFile(override, JSON.stringify(script))
-    const world = await launchWebScaffold({ extraOverlayPath: BUNDLE,
-      replayFixture: join(temporary, 'override-only.jsonl'), replayOverride: override })
+    await using fixture = await launchScheduleReplay(script)
+    const { world } = fixture
     let browser: Browser | undefined
     const release = Promise.withResolvers<undefined>()
     const entered = Promise.withResolvers<undefined>()
@@ -348,9 +385,8 @@ describe.skipIf(webSnapshotMode() === 'record')('web e2e: Schedule environment a
       await pending.getByText(chinese, { exact: true }).waitFor()
       await panel.getByText(chinese, { exact: true }).waitFor()
     } finally {
-      release.resolve(undefined); stop()
-      try { await browser?.close() }
-      finally { try { await world.close() } finally { await rm(temporary, { recursive: true, force: true }) } }
+      release.resolve(undefined)
+      try { stop() } finally { await browser?.close() }
     }
   }, workflowMatrixEnabled ? 420_000 : 120_000)
 })

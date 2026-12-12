@@ -34,7 +34,9 @@ describe('Deque', () => {
     const deque = new Deque<number>()
     for (let value = 0; value < 8; value += 1) deque.pushBack(value)
     for (let value = 0; value < 6; value += 1) expect(deque.popFront()).toBe(value)
+    const storage = backingStorage(deque)
     for (let value = 8; value <= 16; value += 1) deque.pushBack(value)
+    expect(backingStorage(deque)).toBe(storage)
 
     for (const value of [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]) {
       expect(deque.popFront()).toBe(value)

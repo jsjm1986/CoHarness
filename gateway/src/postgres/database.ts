@@ -8,6 +8,7 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Pool, type PoolClient, type PoolConfig, type QueryResultRow } from 'pg'
 import { GatewayPostgresClient } from './client.ts'
+import { applyReleasedSql } from './historical-upgrades.ts'
 
 const MIGRATION_LOCK_KEY = 0x48475750
 const MAX_TIMER_DELAY_MS = 2_147_483_647
@@ -413,7 +414,7 @@ function waitForRetry(delayMs: number, signal: AbortSignal | undefined): Promise
   })
 }
 
-/** Retry only transient PostgreSQL startup failures until the dependency returns. */
+/** Retry transient PostgreSQL startup failures, checking cancellation before every attempt. */
 export async function withDatabaseStartupRetry<T>(
   operation: () => Promise<T>,
   options: DatabaseStartupRetryOptions,
@@ -427,6 +428,7 @@ export async function withDatabaseStartupRetry<T>(
   }
   let delayMs = options.initialDelayMs
   while (true) {
+    if (options.signal?.aborted) throw abortedStartup()
     try {
       return await operation()
     } catch (error) {
@@ -506,12 +508,14 @@ export async function transaction<T>(
     await client.query('COMMIT')
     return result
   } catch (error) {
-    try { await client.query('ROLLBACK') } catch { /* preserve the original failure */ }
-    failure = error instanceof Error ? error : new Error(String(error))
+    try {
+      await client.query('ROLLBACK')
+    } catch (rollback) {
+      failure = rollback instanceof Error ? rollback : new Error(String(rollback))
+    }
     throw error
   } finally {
-    // Releasing with the error destroys a dead connection (for example a
-    // backend killed mid-transaction) instead of lending it out again.
+    // Only a failed rollback leaves the connection in an unknown state.
     if (failure === null) client.release()
     else client.release(failure)
   }
@@ -658,7 +662,7 @@ export async function verifyReleaseMigrationLedger(pool: Pool, directory: string
 }
 
 async function applyMigration(client: PoolClient, migration: MigrationFile): Promise<void> {
-  await client.query(migration.sql)
+  await applyReleasedSql(client, migration)
   if (migration.version === 100) await backfillConversationQueryFieldsV1(client)
   await client.query(
     'INSERT INTO harness.schema_migrations(version,name,checksum) VALUES($1,$2,$3)',

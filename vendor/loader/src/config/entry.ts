@@ -133,6 +133,21 @@ export class Entry {
     }
     sortKeys(this.options)
 
+    if (this.fiber?.uid && (legacy.name !== this.options.name || this.ctx.fiber !== this.parent.ctx.fiber)) {
+      this.context.emit('loader/partial-dispose', this, legacy, true)
+      // A new specifier or owning fiber needs a fresh import after the old owner releases the plugin.
+      const previous = this.fiber
+      this.fiber = undefined
+      this.subtree = undefined
+      this.subgroup = undefined
+      this.moduleNamespace = undefined
+      this._initTask = previous.dispose().then(() => {
+        if (this.disabled || this.parent.tree.store[this.options.id] !== this) return
+        return this._init()
+      })
+      return this.init()
+    }
+
     // step 2: execute
     if (this.disabled) {
       this._initGeneration++
@@ -153,6 +168,7 @@ export class Entry {
       if (!pending.length && !force) return
       this.context.emit('loader/partial-dispose', this, legacy, true)
       this._patchContext(pending)
+      if (this.subgroup?._updating) await this.subgroup._updating
     } else {
       await this.init()
     }
@@ -210,10 +226,12 @@ export class Entry {
 
   /** Import and start the configured plugin if it is not already running. */
   async init() {
+    if (this.fiber?.uid) return
+    const task = this._initTask ??= this._init()
     try {
-      await (this._initTask ??= this._init())
+      await task
     } finally {
-      this._initTask = undefined
+      if (this._initTask === task) this._initTask = undefined
     }
     const notify = () => {
       if (this.loader.getTasks().length) return
@@ -222,20 +240,24 @@ export class Entry {
     this.fiber?.await().then(notify, notify)
   }
 
-  private async _init() {
+  private async _init(): Promise<void> {
     const wasDisabled = this.disabled
     const generation = this._initGeneration
+    const tree = this.parent.tree
+    const name = this.options.name
     let moduleNamespace: unknown
     try {
-      moduleNamespace = await this.parent.tree.import(this.options.name, this.getOuterStack)
+      moduleNamespace = await tree.import(name, this.getOuterStack)
     } catch (error) {
-      this.ctx.logger.error(error)
-      return
-    } finally {
-      this._initTask = undefined
+      if (tree === this.parent.tree && name === this.options.name) {
+        this.ctx.logger.error(error)
+        return
+      }
     }
     const superseded = this._initGeneration !== generation
     if ((this.disabled && (!wasDisabled || superseded)) || this.parent.tree.store[this.options.id] !== this || this.parent.ctx.fiber.uid === null) return
+    if (tree !== this.parent.tree || name !== this.options.name) return this._init()
+    this._initTask = undefined
     const plugin = this.loader.unwrapExports(moduleNamespace)
     this._patchContext([])
     this.loader.showLog(this, 'apply')

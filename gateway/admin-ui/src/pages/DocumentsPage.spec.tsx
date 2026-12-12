@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within, fireEvent, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, within, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../api.ts'
@@ -8,6 +8,7 @@ vi.mock('../api.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api.ts')>()
   return {
     ...actual,
+    applyAdminDocumentAction: vi.fn(),
     deleteAdminDocument: vi.fn(),
     getAdminDocument: vi.fn(),
     listAdminDocuments: vi.fn(),
@@ -42,7 +43,7 @@ describe('DocumentsPage', () => {
   afterEach(() => cleanup())
 
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
     vi.mocked(api.listAdminDocumentsPage).mockImplementation(async () => ({ documents: await api.listAdminDocuments() }))
     vi.mocked(api.listUsers).mockResolvedValue([])
     vi.mocked(api.listProjects).mockResolvedValue([])
@@ -173,5 +174,96 @@ describe('DocumentsPage', () => {
     await screen.findByText('第 1 页')
     expect(api.listAdminDocumentsPage).toHaveBeenLastCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
     expect(directions().next.disabled).toBe(false)
+  })
+
+  it('publishes the new catalog page while metrics are unavailable and clears the warning on retry', async () => {
+    vi.mocked(api.listAdminDocumentsPage)
+      .mockResolvedValueOnce({ documents: documentRows(1), nextCursor: 'more' })
+      .mockResolvedValueOnce({ documents: documentRows(2).slice(1) })
+    render(<DocumentsPage />)
+    await screen.findByText('第 1 页')
+    fireEvent.click(within(screen.getByRole('table')).getByRole('checkbox'))
+    vi.mocked(api.listDocumentMetrics).mockRejectedValueOnce(new Error('metrics-unavailable'))
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('文档统计暂时不可用')
+    expect(within(screen.getByRole('table')).getByText('文档-3.md')).toBeTruthy()
+    expect(screen.queryByText('文档-2.md')).toBeNull()
+    expect(screen.queryByRole('toolbar')).toBeNull()
+    expect(screen.getByText('第 2 页')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(api.listAdminDocumentsPage).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'more' }))
+  })
+
+  it('keeps the last successful filter and page when a catalog read fails', async () => {
+    vi.mocked(api.listAdminDocumentsPage)
+      .mockResolvedValueOnce({ documents: documentRows(1), nextCursor: 'more' })
+      .mockRejectedValueOnce(new Error('list-unavailable'))
+      .mockRejectedValueOnce(new Error('filter-unavailable'))
+    render(<DocumentsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('list-unavailable')
+    expect(screen.getByText('第 1 页')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('状态'), { target: { value: 'trash' } })
+    fireEvent.click(screen.getByRole('button', { name: '应用筛选' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('filter-unavailable'))
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+    await screen.findByRole('table')
+    expect(api.listAdminDocumentsPage).toHaveBeenLastCalledWith({ state: 'active', limit: 50 })
+  })
+
+  it('publishes the list before metrics settle and ignores a previous refresh failure', async () => {
+    const stale = Promise.withResolvers<api.AdminDocumentMetrics>()
+    vi.mocked(api.listDocumentMetrics).mockReturnValueOnce(stale.promise)
+    render(<DocumentsPage />)
+    await screen.findByRole('table')
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+    await screen.findByRole('table')
+    expect(api.listDocumentMetrics).toHaveBeenCalledTimes(2)
+    await act(async () => { stale.reject(new Error('stale response')) })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('drops a failed selection that is no longer on the refreshed page', async () => {
+    const rows = documentRows(2)
+    vi.mocked(api.listAdminDocumentsPage)
+      .mockResolvedValueOnce({ documents: rows })
+      .mockResolvedValueOnce({ documents: [] })
+    vi.mocked(api.applyAdminDocumentAction).mockResolvedValueOnce({ action: 'trash', results: [
+      { catalogId: rows[0]!.catalogId, ok: true }, { catalogId: rows[1]!.catalogId, ok: false },
+    ] })
+    render(<DocumentsPage />)
+    const table = await screen.findByRole('table')
+    for (const checkbox of within(table).getAllByRole('checkbox')) fireEvent.click(checkbox)
+    fireEvent.click(screen.getByRole('button', { name: '移入回收站' }))
+    await screen.findByText('没有匹配的文档')
+    expect(screen.queryByRole('toolbar')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toBe('1 条记录处理失败')
+  })
+
+  it.each([true, false])('retains only unsuccessful batch items for retry when refresh succeeds=%s', async (refreshed) => {
+    const rows = documentRows(2)
+    const success = rows[0]!
+    const failure = rows[1]!
+    vi.mocked(api.listAdminDocumentsPage).mockResolvedValueOnce({ documents: rows })
+    if (refreshed) vi.mocked(api.listAdminDocumentsPage).mockResolvedValueOnce({ documents: [failure] })
+    else vi.mocked(api.listAdminDocumentsPage).mockRejectedValueOnce(new Error('list-unavailable'))
+    vi.mocked(api.applyAdminDocumentAction).mockResolvedValueOnce({ action: 'trash', results: [
+      { catalogId: success.catalogId, ok: true }, { catalogId: failure.catalogId, ok: false },
+    ] }).mockResolvedValueOnce({ action: 'trash', results: [{ catalogId: failure.catalogId, ok: false }] })
+    render(<DocumentsPage />)
+    const table = await screen.findByRole('table')
+    for (const checkbox of within(table).getAllByRole('checkbox')) fireEvent.click(checkbox)
+    const trash = () => fireEvent.click(screen.getByRole('button', { name: '移入回收站' }))
+    trash()
+    const messages = () => screen.getAllByRole('alert').map(alert => alert.textContent)
+    await waitFor(() => expect(messages()).toContain('1 条记录处理失败'))
+    expect(api.listAdminDocumentsPage).toHaveBeenCalledTimes(2)
+    if (!refreshed) await waitFor(() => expect(messages()).toContain('list-unavailable'))
+    await screen.findByText('已选 1 条')
+    expect(screen.queryByText(success.name)).toBeNull()
+    expect(within(screen.getByRole('table')).getByRole('checkbox')).toHaveProperty('checked', true)
+    trash()
+    expect(api.applyAdminDocumentAction).toHaveBeenLastCalledWith('trash', [failure.catalogId])
   })
 })

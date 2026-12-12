@@ -10,6 +10,7 @@ const MOTION_STYLE =
   '.coh-mascot-ambient{--flap:13deg;--bob:2.6px}' +
   '.coh-mascot-wing-l{transform-box:fill-box;transform-origin:85% 75%}' +
   '.coh-mascot-wing-r{transform-box:fill-box;transform-origin:18% 90%}' +
+  '@media (prefers-reduced-motion:no-preference){' +
   '.coh-mascot-busy .coh-mascot-wing-l{animation:coh-mascot-flap-l .34s ease-in-out infinite}' +
   '.coh-mascot-busy .coh-mascot-wing-r{animation:coh-mascot-flap-r .34s ease-in-out infinite}' +
   '.coh-mascot-busy .coh-mascot-lamp{animation:coh-mascot-lamp 1.7s ease-in-out infinite}' +
@@ -17,12 +18,11 @@ const MOTION_STYLE =
   '.coh-mascot-ambient .coh-mascot-wing-l{animation:coh-mascot-flap-l .5s ease-in-out infinite}' +
   '.coh-mascot-ambient .coh-mascot-wing-r{animation:coh-mascot-flap-r .5s ease-in-out infinite}' +
   '.coh-mascot-ambient .coh-mascot-lamp{animation:coh-mascot-lamp 1.6s ease-in-out infinite}' +
-  '.coh-mascot-ambient{animation:coh-mascot-bob 1.6s ease-in-out infinite}' +
+  '.coh-mascot-ambient{animation:coh-mascot-bob 1.6s ease-in-out infinite}}' +
   '@keyframes coh-mascot-flap-l{0%,100%{transform:rotate(0deg)}50%{transform:rotate(calc(var(--flap) * -1))}}' +
   '@keyframes coh-mascot-flap-r{0%,100%{transform:rotate(0deg)}50%{transform:rotate(var(--flap))}}' +
   '@keyframes coh-mascot-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(calc(var(--bob) * -1))}}' +
-  '@keyframes coh-mascot-lamp{0%,100%{opacity:1}50%{opacity:.4}}' +
-  '@media (prefers-reduced-motion:reduce){.coh-mascot-wing-l,.coh-mascot-wing-r,.coh-mascot-lamp,.coh-mascot-busy,.coh-mascot-ambient{animation:none}}'
+  '@keyframes coh-mascot-lamp{0%,100%{opacity:1}50%{opacity:.4}}'
 
 /** Props for {@link CoHarnessMascot}: icon sizing plus the animation mode. */
 export interface CoHarnessMascotProps extends IconProps {

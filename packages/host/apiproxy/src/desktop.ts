@@ -30,13 +30,15 @@ export function createDesktopApi(ctx: Context, options: Options): DesktopApi {
     operation: (agent: Agent, signal: AbortSignal) => Promise<T>, liveOnly: true): Promise<RpcResponse<T | null>>
   async function invoke<T>(request: RpcRequest<{ sessionId: SessionId }>, external: AbortSignal | undefined,
     operation: (agent: Agent, signal: AbortSignal) => Promise<T>, liveOnly = false): Promise<RpcResponse<T | null>> {
-    let signal = external === undefined ? lifetime.signal : AbortSignal.any([external, lifetime.signal])
+    const completed = new AbortController()
+    let signal = AbortSignal.any([lifetime.signal, completed.signal, ...external === undefined ? [] : [external]])
     const work = (async (): Promise<RpcResponse<T | null>> => {
       try {
         signal.throwIfAborted()
         const authorized = await options.authorize(request.payload.sessionId)
         if ('error' in authorized) return { rpcId: request.rpcId, result: { ok: false, error: authorized.error } }
         signal = options.signal(signal, authorized.authority)
+        signal.throwIfAborted()
         let agent: Agent
         if (liveOnly) {
           const live = ctx.agents.get(request.payload.sessionId)
@@ -51,6 +53,7 @@ export function createDesktopApi(ctx: Context, options: Options): DesktopApi {
         const value = await operation(agent, signal)
         signal.throwIfAborted()
         const current = await options.authorize(request.payload.sessionId, authorized.authority)
+        signal.throwIfAborted()
         if ('error' in current) return { rpcId: request.rpcId, result: { ok: false, error: current.error } }
         return { rpcId: request.rpcId, result: { ok: true, value } }
       } catch (error) {
@@ -62,7 +65,7 @@ export function createDesktopApi(ctx: Context, options: Options): DesktopApi {
       }
     })()
     pending.add(work)
-    try { return await work } finally { pending.delete(work) }
+    try { return await work } finally { completed.abort(); pending.delete(work) }
   }
   return {
     status: (request, signal) => invoke<DesktopStatus>(request, signal, async (agent, abort) => {

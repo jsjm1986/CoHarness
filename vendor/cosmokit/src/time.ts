@@ -38,9 +38,9 @@ export namespace Time {
     's(?:ec(?:ond)?(?:s)?)?',
   ].map(unit => `(${numeric}${unit})?`).join('')}$`)
 
-  export function parseTime(source: string) {
+  function parseDuration(source: string) {
     const capture = timeRegExp.exec(source)
-    if (!capture) return 0
+    if (!capture) return undefined
     return (parseFloat(capture[1]) * week || 0)
       + (parseFloat(capture[2]) * day || 0)
       + (parseFloat(capture[3]) * hour || 0)
@@ -48,11 +48,22 @@ export namespace Time {
       + (parseFloat(capture[5]) * second || 0)
   }
 
+  /**
+   * @param source - Duration in weeks, days, hours, minutes or seconds.
+   * @returns Milliseconds, or zero for unrecognized input.
+   */
+  export function parseTime(source: string) {
+    return parseDuration(source) ?? 0
+  }
+
+  /**
+   * @param date - Relative duration or date string.
+   * @returns The resulting instant. A zero duration means now.
+   */
   export function parseDate(date: string) {
-    const parsed = parseTime(date)
-    if (parsed) {
-      date = Date.now() + parsed as any
-    } else if (/^\d{1,2}(:\d{1,2}){1,2}$/.test(date)) {
+    const parsed = parseDuration(date)
+    if (parsed !== undefined) return new Date(Date.now() + parsed)
+    if (/^\d{1,2}(:\d{1,2}){1,2}$/.test(date)) {
       date = `${new Date().toLocaleDateString()}-${date}`
     } else if (/^\d{1,2}-\d{1,2}-\d{1,2}(:\d{1,2}){1,2}$/.test(date)) {
       date = `${new Date().getFullYear()}-${date}`

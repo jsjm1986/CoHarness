@@ -52,6 +52,8 @@ describe('attachment rejection copy', () => {
   }
 
   it('renders megabytes without a trailing fraction unless one exists', () => {
+    expect(imageSizeText(512)).toBe('512B')
+    expect(imageSizeText(1024)).toBe('1KB')
     expect(imageSizeText(10 * 1024 * 1024)).toBe('10MB')
     expect(imageSizeText(2.5 * 1024 * 1024)).toBe('2.5MB')
   })

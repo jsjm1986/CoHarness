@@ -83,7 +83,8 @@ export interface WorkspaceFilesApi {
     entries: WorkspaceFileEntry[]
     truncated: boolean
   }>>
-  /** Read metadata without loading a Session body or activating an Agent.
+  /** Read file metadata. Local reads need only the Session header and do not activate an Agent.
+   * SSH-bound reads use the Agent's remote filesystem. Resuming a cold Session rechecks SSH access.
    * @param request - Session and relative path.
    * @param signal - caller cancellation.
    * @returns metadata or a typed access/path error.

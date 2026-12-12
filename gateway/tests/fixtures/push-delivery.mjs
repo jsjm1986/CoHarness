@@ -187,7 +187,9 @@ async function gatewayCompletion() {
     const aborted = await append(randomUUID(), 0, 'aborted'); assert.deepEqual(aborted, { status: 200, value: { result: 'inserted' } }); assert.equal(deliveries.length, 0)
     const batchId = randomUUID(), completed = await append(batchId, 1, 'completed'); assert.equal(completed.value.result, 'inserted'); assert.equal(completed.status, 200)
     await Promise.all(deliveries)
-    const duplicate = await append(batchId, 1, 'completed'); assert.deepEqual(duplicate, { status: 200, value: { result: 'duplicate' } }); assert.equal(deliveries.length, 1)
+    const duplicate = await append(batchId, 1, 'completed'); assert.deepEqual(duplicate, { status: 200, value: { result: 'duplicate' } })
+    assert.equal(deliveries.length, 2)
+    await Promise.all(deliveries)
     const denied = await append(randomUUID(), 2, 'completed', 'invalid-runtime-token'); assert.equal(denied.status, 401)
     assert.equal(calls, 1)
     const delivery = (await pool.query('SELECT status FROM harness.push_deliveries WHERE organization_id=$1', [organizationId])).rows[0]
@@ -195,6 +197,14 @@ async function gatewayCompletion() {
     assert.equal((await conversations.load(sessionId)).events.length, 2)
     console.log(JSON.stringify({ scenario: 'gateway-completion', aborted: aborted.value.result, completed: completed.value.result,
       duplicate: duplicate.value.result, invalidCredentialStatus: denied.status, outgoingCalls: calls, completedEventCommittedBeforeSend: committed, status: delivery.status }))
+    const personal = await fetch(`${origin}/internal/runtime/personal/completed`, {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'local-child', eventSeq: 7 }),
+    })
+    assert.deepEqual(await personal.json(), { accepted: true })
+    await Promise.all(deliveries)
+    assert.equal(calls, 2)
+    console.log(JSON.stringify({ scenario: 'personal-completion', response: personal.status, outgoingCalls: calls - 1 }))
   } catch (error) { primaryError = error; throw error }
   finally {
     const errors = [], close = async fn => { try { await fn() } catch (error) { errors.push(error) } }

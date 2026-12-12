@@ -72,18 +72,7 @@ function fakeApi(overrides: Partial<{ muxFrames: MuxFrame[]; hostFrames: HostFra
         if (overrides.crashOn === 'session.list') throw new Error('impl crashed')
         return { rpcId: request.rpcId, result: { ok: true, value: { items: [] } } }
       },
-      async search(request, signal) {
-        if (request.payload.query === 'hang') {
-          if (!signal.aborted) {
-            await new Promise<void>((resolve) => {
-              signal.addEventListener('abort', () => { resolve() }, { once: true })
-            })
-          }
-          return {
-            rpcId: request.rpcId,
-            result: { ok: false, error: { code: 'cancelled', message: 'aborted', details: {} } },
-          }
-        }
+      async search(request) {
         return {
           rpcId: request.rpcId,
           result: {
@@ -352,6 +341,67 @@ async function collect<F>(stream: AsyncIterable<RpcRequest<F>>): Promise<RpcRequ
   for await (const envelope of stream) out.push(envelope)
   return out
 }
+
+/** A local stream whose cancellation acknowledgement is held until after the caller settles. */
+function delayedCleanup(text: string) {
+  const release = Promise.withResolvers<undefined>()
+  const cancel = vi.fn(() => release.promise)
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new TextEncoder().encode(text)) },
+    cancel,
+  })
+  async function beforeCleanup<T>(operation: Promise<T>): Promise<T> {
+    // All bytes are already buffered. The next task leaves the stream and its consumer a full microtask drain.
+    const blocked = new Promise<never>((_resolve, reject) => {
+      setImmediate(() => { reject(new Error('caller is waiting for cancellation acknowledgement')) })
+    })
+    try { return await Promise.race([operation, blocked]) } finally { release.resolve(undefined) }
+  }
+  return { body, cancel, beforeCleanup }
+}
+
+describe('fetch completion with delayed stream cleanup', () => {
+  it.each([true, false])('returns the unary byte limit error before cleanup with declared length %s', async (declared) => {
+    const { body, cancel, beforeCleanup } = delayedCleanup('12345')
+    const client = new InProcessApiClient({
+      fetch: async () => new Response(body, declared ? { headers: { 'content-length': '5' } } : undefined),
+    }, undefined, 4)
+    await expect(beforeCleanup(client.sessions.list({}))).rejects.toBeInstanceOf(ApiResponseTooLargeError)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(body.locked).toBe(false)
+  })
+
+  it.each(['declared', 'streamed', 'disconnected'])('returns a final status for a %s upload before cleanup', async (kind) => {
+    const { body, cancel, beforeCleanup } = delayedCleanup('{"rpcId":')
+    const handler = toFetchHandler(fakeApi(), { requestBodyMaxBytes: kind === 'disconnected' ? 64 : 4 })
+    const headers = new Headers({ 'content-type': 'application/json' })
+    if (kind === 'declared') headers.set('content-length', '9')
+    const init = { method: 'POST', body, headers, duplex: 'half', ...kind === 'disconnected' ? { signal: AbortSignal.abort() } : {} }
+    const response = await beforeCleanup(handler.fetch(new Request('http://host/api/session.list', init)))
+    expect(response.status).toBe(kind === 'disconnected' ? 499 : 413)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(body.locked).toBe(false)
+  })
+
+  it.each(['return', 'abort'])('closes the SSE iterator on %s before the transport acknowledges cancellation', async (exit) => {
+    const frame = { type: 'server-request', rpcId: 'f0', method: 'session/subscribed', payload: { type: 'session/subscribed', sessionId: 's', lastSeq: -1 } }
+    const { body, cancel, beforeCleanup } = delayedCleanup('data: ' + JSON.stringify(frame) + '\n\n')
+    const client = new InProcessApiClient({ fetch: async () => new Response(body) })
+    const lifetime = new AbortController()
+    const consume = async () => {
+      for await (const request of client.events.mux({}, lifetime.signal)) {
+        if (exit === 'return') return request
+        lifetime.abort()
+      }
+      return undefined
+    }
+    const observed = beforeCleanup(consume())
+    if (exit === 'return') await expect(observed).resolves.toMatchObject({ rpcId: 'f0' })
+    else await expect(observed).rejects.toMatchObject({ name: 'AbortError' })
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(body.locked).toBe(false)
+  })
+})
 
 describe('optional unary server timing', () => {
   it('reports only elapsed time while preserving the response body and default headers', async () => {
@@ -882,51 +932,38 @@ describe('unary round trip (handler ⇄ client, no network)', () => {
     expect(list).not.toHaveBeenCalled()
   })
 
-  it('propagates the carrier Request signal into session.search', async () => {
-    const handler = toFetchHandler(fakeApi())
-    const controller = new AbortController()
-    const body = JSON.stringify({
-      type: 'client-request',
-      rpcId: 'r-search-sig',
-      method: 'session.search',
-      payload: { query: 'hang' },
-    })
-    const pending = handler.fetch(new Request(
-      'http://x/api/session.search',
-      { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: controller.signal },
-    ))
-    controller.abort()
-    const response = await pending
-    const parsed = await response.json() as {
-      rpcId: string
-      result: { error?: { code: string } }
-    }
-    expect(parsed.rpcId).toBe('r-search-sig')
-    expect(parsed.result.error?.code).toBe('cancelled')
-  })
-
-  it('propagates the carrier Request signal into host.pickDirectory', async () => {
+  it.each(['session.search', 'host.pickDirectory'] as const)('propagates the carrier Request signal to a running %s', async (method) => {
     const api = fakeApi()
-    api.host.pickDirectory = async (request, signal) => {
-      if (!signal.aborted) {
-        await new Promise<void>((resolve) => {
-          signal.addEventListener('abort', () => { resolve() }, { once: true })
-        })
-      }
+    const started = Promise.withResolvers<AbortSignal>()
+    const finish = Promise.withResolvers<undefined>()
+    const running = vi.fn(async (request: RpcRequest<unknown>, signal: AbortSignal) => {
+      started.resolve(signal)
+      await finish.promise
       return {
         rpcId: request.rpcId,
-        result: { ok: false, error: { code: 'cancelled', message: 'aborted', details: {} } },
+        result: { ok: false as const, error: { code: 'cancelled' as const, message: 'aborted', details: {} } },
       }
-    }
-    const handler = toFetchHandler(api)
+    })
+    if (method === 'session.search') api.sessions.search = running
+    else api.host.pickDirectory = running
     const controller = new AbortController()
-    const body = JSON.stringify({ type: 'client-request', rpcId: 'r-picker', method: 'host.pickDirectory', payload: {} })
-    const pending = handler.fetch(new Request('http://x/api/host.pickDirectory', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: controller.signal,
-    }))
-    controller.abort()
-    const parsed = await (await pending).json() as { result: { error?: { code: string } } }
-    expect(parsed.result.error?.code).toBe('cancelled')
+    const payload = method === 'session.search' ? { query: 'notes' } : {}
+    const req = new Request('http://x/api/' + method, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, signal: controller.signal,
+      body: JSON.stringify({ type: 'client-request', rpcId: 'in-progress', method, payload }),
+    })
+    const pending = toFetchHandler(api).fetch(req)
+    try {
+      const signal = await started.promise
+      expect(running).toHaveBeenCalledOnce()
+      expect(signal).toBe(req.signal)
+      expect(signal.aborted).toBe(false)
+      controller.abort(new Error('view closed'))
+      expect(signal.reason).toBe(controller.signal.reason)
+    } finally {
+      finish.resolve(undefined)
+    }
+    expect(await (await pending).json()).toMatchObject({ rpcId: 'in-progress', result: { error: { code: 'cancelled' } } })
   })
 })
 
@@ -991,6 +1028,19 @@ describe('handler carrier-layer statuses', () => {
     expect(response.status).toBe(200)
   })
 
+  it('applies method, headers, body and cancellation overrides to a Request', async () => {
+    const api = fakeApi()
+    const list = vi.spyOn(api.sessions, 'list')
+    const handler = toFetchHandler(api)
+    const base = new Request('http://host/api/session.list')
+    const init = { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', rpcId: 'override', method: 'session.list', payload: {} }) }
+    expect(await (await handler.fetch(base, init)).json()).toMatchObject({ rpcId: 'override', result: { ok: true } })
+    const cancelled = await handler.fetch(new Request(base, init), { signal: AbortSignal.abort() })
+    expect(await cancelled.json()).toMatchObject({ rpcId: 'override', result: { ok: false, error: { code: 'cancelled' } } })
+    expect(list).toHaveBeenCalledOnce()
+  })
+
   it('rejects an oversized unary request body before JSON parsing', async () => {
     const handler = toFetchHandler(fakeApi(), { requestBodyMaxBytes: 8 })
     const response = await handler.fetch(new Request('http://x/api/session.list', {
@@ -1003,6 +1053,24 @@ describe('handler carrier-layer statuses', () => {
 })
 
 describe('SSE streams through the carrier', () => {
+  it('skips inconsistent methods before delivering a frame to subscribers and envelope observers', async () => {
+    const payload = { type: 'session/subscribed', sessionId: 's', lastSeq: -1 }
+    const frame = { type: 'server-request', rpcId: 'current', method: payload.type, payload }
+    const events = [{ ...frame, rpcId: 'mismatch', method: 'session/event' }, frame]
+    const client = new InProcessApiClient({ fetch: async () => new Response(events.map(item => 'data: ' + JSON.stringify(item) + '\n\n').join('')) })
+    const messages: RpcMessage[] = []
+    const unsubscribe = client.subscribeEnvelopes((batch) => { messages.push(...batch) })
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(await collect(client.events.mux({}, new AbortController().signal))).toEqual([{ rpcId: 'current', payload }])
+      expect(messages).toEqual([frame])
+      expect(report).toHaveBeenCalledOnce()
+    } finally {
+      unsubscribe()
+      report.mockRestore()
+    }
+  })
+
   it('yields mux frames as ServerRequest narrow forms and completes', async () => {
     const ac = new AbortController()
     const frames = await collect(client().events.mux({}, ac.signal))
@@ -1292,11 +1360,22 @@ describe('envelope observation', () => {
   it('coalesces multiple calls in one microtask window into one flush', async () => {
     const c = client()
     const batches: (readonly RpcMessage[])[] = []
-    c.subscribeEnvelopes((batch) => { batches.push(batch) })
-    await Promise.all([c.sessions.list({}), c.host.describe({})])
-    await new Promise((resolve) => { setTimeout(resolve, 0) })
-    const total = batches.reduce((n, batch) => n + batch.length, 0)
-    expect(total).toBe(4)
+    const unsubscribe = c.subscribeEnvelopes((batch) => { batches.push(batch) })
+    try {
+      const calls = Promise.all([c.sessions.list({}), c.host.describe({})])
+      expect(batches).toHaveLength(0)
+      await Promise.resolve()
+      expect(batches).toMatchObject([[
+        { type: 'client-request', method: 'session.list' },
+        { type: 'client-request', method: 'host.describe' },
+      ]])
+      const results = await calls
+      const replies = batches.slice(1).flat()
+      expect(replies.map(message => message.type)).toEqual(['server-response', 'server-response'])
+      expect(replies.map(message => message.rpcId).sort()).toEqual(results.map(result => result.rpcId).sort())
+    } finally {
+      unsubscribe()
+    }
   })
 })
 

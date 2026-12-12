@@ -128,6 +128,10 @@ keyless [CI 工作流](../.github/workflows/ci.yml) 按影响范围选择 lane�
 
 依赖改动要先通过已执行的预检和 proof 选择，而不只是 manifest 评审：scope job 在 lane 选择之前运行 `pnpm run verify-dependency-cohorts`，Vitest 家族漂移会在分类之前失败；安装器或运行时输入继续保留其 workflow 所有者选中的 runtime、platform 与打包 proof。Dependabot 的节奏、分组与暂留策略归属见[受控的依赖升级](../.agents/notes/implemented/process/2026-10-08-controlled-dependency-upgrades.zh.md) Agent Note。
 
+名称含 `keyless` 的非浏览器测试需在 `scripts/keyless-e2e-suites.ts` 的集成测试或构建产物冒烟测试清单中登记，向本地服务传入占位密钥的测试也适用。PR 预检会报告漏登的文件。仅修改清单内的测试文件时，CI 执行无密钥检查。修改清单本身、共享运行时或提供方代码时，CI 仍按这些改动选择检查。
+
+CI 在选择 PR 任务前检查工作流依赖、提供方选择、测试分组和最终判定规则。`all checks passed` 摘要分开列出失败的任务与缺失、跳过或取消的任务。如果 Windows 覆盖率分组失败导致汇总跳过，先看对应分组。计划要求验证 DeepSeek 时，`DeepSeek prerequisites` 会先核对本次提交的其他必需检查，全部通过后 CI 才启动付费测试。若跳过 DeepSeek，请先处理前面失败的检查。若 DeepSeek 验证失败，请查看 `provider-proof / e2e` 中第一个失败的步骤。提供方的汇总检查反映同一次运行的结果。
+
 ### 日常命令
 
 运行 `pnpm run pr:preflight --base <verified-base-ref>`，一起检查已提交和工作区变更。只读报告列出选中的 CI 检查（涉及 Gateway 时包含 `gateway/test:postgres`）、生成文件、双语配对与缺失入口；它不表示产品检查已通过，也不要求在本地重复全部 CI 工作。`--check` 针对变更路径运行与 CI 同构的机械检查：登记的确定性目录与图谱生成器、双语配对、变更文件类型感知 Oxlint、`verify-no-unknown-casts`、`verify-export-jsdoc`、`check-workspace-constraints`、`verify-coverage-exclusions`、`verify-test-honesty` 以及活跃 Agent Note 检查。`--fix-generated` 显式修复登记的确定性输出并清理已退役的 `no-unknown-casts` 基线条目（存在新增 `unknown` 断言时仍会失败），留下可审查的差异；请手动更新译文，仅在审阅两种语言后确认指定配对。详见[验证提速决策](../.agents/notes/implemented/process/2026-09-22-pr-verification-throughput.zh.md)。

@@ -25,6 +25,8 @@ Use `@deepseek-ai/dsh-llm` to stream model calls through configured provider ada
 <a id="use-this-package"></a>
 ## Use this package
 
+Host editors read `ctx.llm.modelListing.protocols` and validate a selection with `ctx.llm.modelListing.supports(api)`. Both use the installed discovery implementation. Discovering models still requires a registered provider for the requested namespace.
+
 `listModels` describes models offered by catalog-driven interfaces. Core resolution and streaming can still accept unlisted ids. The GUI requires catalog membership for selection and submission; adapters intended for GUI use must implement `listModels` and advertise their available models. The base implementation returns an empty list and therefore offers no GUI models.
 
 Adapters doing asynchronous catalog work must observe the `listModels` signal and settle after their cleanup finishes. Unloading an adapter registration cancels its catalog reads and waits for their settlement.
@@ -46,7 +48,7 @@ Mount the service and at least one adapter, then select the provider by name in 
     apiKeyEnv: DEEPSEEK_API_KEY
 ```
 
-A stream returns token-level chunks and always ends with one terminal `finish` chunk. `BlockAssembler` turns the chunks into content blocks and messages; `AssistantStreamAccumulator` preserves their exact timestamps and token boundaries in a compact representation that the loop embeds in one durable attempt settlement:
+`BlockAssembler.interrupted()` retains only nonblank text and reasoning together with their matching replay entries. A stream returns token-level chunks and always ends with one terminal `finish` chunk. `BlockAssembler` turns the chunks into content blocks and messages; `AssistantStreamAccumulator` preserves their exact timestamps and token boundaries in a compact representation that the loop embeds in one durable attempt settlement:
 
 ```text
 for await (const chunk of ctx.llm.stream({
@@ -92,6 +94,8 @@ This section explains the design behind the service; the observable behavior is 
 ### Design philosophy
 
 The service is built on one separation: **the logical contract is provider-neutral, adapters own the wire.** It defines the canonical message, content-block, and stream-chunk vocabulary once, and every provider adapter translates only its own wire format into that vocabulary. The registry is the topology owner — adapter routes, configurable-provider entries, and discovery offers all register here and are disposed with their fiber — while an agent-loop request stays a pure function of the session log: loop-built requests arrive deep-frozen, so listeners and adapters read them and never rewrite them.
+
+The text stream preserves complete custom XML element names that share a prefix with a reserved name. The parser waits for the name to finish before classifying the element.
 
 Each `LlmRuntime` records the exact requests its loops assemble. The loop records the exact frozen object with `ctx.llm.markAgentLoopRequest(request)`; `ctx.llm.isAgentLoopRequest(request)` recognizes it only in that live service. Copies, foreign-service objects and requests retained after service withdrawal are unmarked. Marking through a retired service throws `MODEL_REQUEST_ORIGIN_UNAVAILABLE`. Global LLM waterfall listeners use their emitting `this: LlmRuntime` receiver to check the marker, including isolated providers. This marker distinguishes loop work from auxiliary calls; it grants no execution or billing authority. See the [ownership decision](../../../.agents/notes/implemented/bug-fix/2026-11-02-scoped-model-request-origin.md).
 

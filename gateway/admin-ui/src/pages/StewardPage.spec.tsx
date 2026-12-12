@@ -7,8 +7,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { StewardPage } from './StewardPage.tsx'
 
 vi.mock('../api.ts', () => ({
-  getStewardOverview: vi.fn(),
-  setStewardPolicy: vi.fn(),
+  getStewardOverview: vi.fn<typeof api.getStewardOverview>(),
+  setStewardPolicy: vi.fn<typeof api.setStewardPolicy>(),
 }))
 
 const admin = {
@@ -45,6 +45,7 @@ describe('StewardPage', () => {
   })
 
   beforeEach(() => {
+    vi.clearAllMocks()
     vi.mocked(api.getStewardOverview).mockResolvedValue(overview)
     vi.mocked(api.setStewardPolicy).mockResolvedValue({ kind: 'user', id: 2, enabled: true, revision: '1' })
   })
@@ -85,6 +86,28 @@ describe('StewardPage', () => {
     const dialog = screen.getByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: '撤销' }))
     expect(api.setStewardPolicy).toHaveBeenCalledWith({ kind: 'user', id: 3, enabled: false, revision: '2' })
+  })
+
+  it('withdraws the previous revision when a saved grant cannot be reread', async () => {
+    vi.mocked(api.getStewardOverview).mockResolvedValueOnce(overview)
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValue({ ...overview, members: [{ ...plainAdmin, qualified: true, effective: true, revision: '1' }] })
+    const user = userEvent.setup()
+    render(<MemoryRouter><StewardPage /></MemoryRouter>)
+    const table = within(await screen.findByRole('table'))
+    await user.click(table.getByRole('checkbox', { name: '授予 Ops' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '授予' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('授权变更已保存')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: '授予 Ops' })).toBeNull()
+    expect(screen.queryByText('暂无成员')).toBeNull()
+    expect(screen.queryByText('已授予 ops 维护空间准入。')).toBeNull()
+    await user.click(screen.getByRole('button', { name: '刷新' }))
+    const current = within(await screen.findByRole('table'))
+    expect(api.setStewardPolicy).toHaveBeenCalledTimes(1)
+    await user.click(current.getByRole('checkbox', { name: '撤销 Ops 的授权' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '撤销' }))
+    expect(api.setStewardPolicy).toHaveBeenLastCalledWith({ kind: 'user', id: 2, enabled: false, revision: '1' })
   })
 
   it('shows the rejected reason when the write fails', async () => {

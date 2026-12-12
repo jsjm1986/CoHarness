@@ -214,6 +214,8 @@ export interface RuntimeLaunchContext extends RuntimePolicyIdentity {
 /** Host facts embedded into each private runtime credential. */
 export interface RuntimeSecurityConfig {
   principalPublicKey: string
+  /** Derive the private reconnect challenge key for exactly one Runtime credential digest. */
+  reconnectProbeKey?: (credentialHash: string) => string
   /** Computer owning managed launches. Legacy launchers can omit the computer identity. */
   nodeId?: RuntimeNodeId
 }
@@ -331,6 +333,7 @@ interface RuntimeTerminationOptions {
   stoppedBeforeAdmission?: number | undefined
   administratorUserId?: number | undefined
   idleCutoff?: number
+  reconnect?: boolean
   drain?: {
     expired(): boolean
     terminated(outcome: RuntimeShutdownOutcome): void
@@ -1488,15 +1491,18 @@ export class InstanceManager {
         const previous = await this.repository.snapshotOf(target)
         if (previous !== null) {
           const key = targetKey(target)
-          if (previous.state !== 'ready' || (this.operationTotals.get(key) ?? 0) > 0 || (this.wsTotals.get(key) ?? 0) > 0
-            || await this.confirmHostIdle(target) !== previous.generation) {
+          const busy = () => (this.operationTotals.get(key) ?? 0) > 0 || (this.wsTotals.get(key) ?? 0) > 0
+          if (previous.state !== 'ready' || busy() || !this.stampCompatible(previous.launchStamp)
+            || await this.supervisedEndpoint(previous) === null
+            || await this.confirmHostIdle(target, previous.generation) !== previous.generation
+            || busy() || signal.aborted) {
             throw new RuntimeStartBlockedError('unavailable', 'The previous Runtime has not confirmed that its work has finished.')
           }
         }
         if (previous === null || !await this.repository.markExpiredConnectionStopping(target, previous.generation, administratorUserId, !recordActivity)) {
           throw new RuntimeStartBlockedError('unavailable')
         }
-        const stopped = await this.terminate(target, recordActivity ? 'access-change' : 'failed', { expectedGeneration: previous.generation, administratorUserId })
+        const stopped = await this.terminate(target, recordActivity ? 'access-change' : 'failed', { expectedGeneration: previous.generation, administratorUserId, reconnect: true })
         eligibility = stopped?.generation === previous.generation ? await this.repository.startEligibility(target) : null
         if (eligibility === null) {
           throw new RuntimeStartBlockedError('unavailable')
@@ -1928,6 +1934,7 @@ export class InstanceManager {
         } : {}),
         ...(this.security.nodeId === undefined ? {} : { nodeId: this.security.nodeId }),
         token: runtimeToken,
+        reconnectProbeKey: this.security.reconnectProbeKey?.(runtimeTokenHash.toString('hex')),
         principalPublicKey: this.security.principalPublicKey,
         ...(this.cfg.streamPrincipalRenewal.enabled ? { streamPrincipalRenewal: this.cfg.streamPrincipalRenewal } : {}),
       })
@@ -2298,16 +2305,24 @@ export class InstanceManager {
       ...(target.runtimeId === undefined ? {} : { runtimeId: target.runtimeId }) }
   }
 
-  private async confirmHostIdle(target: RuntimeTarget): Promise<number | undefined> {
+  private async confirmHostIdle(target: RuntimeTarget, expiredGeneration?: number): Promise<number | undefined> {
     const proc = this.procs.get(targetKey(target))
-    const token = proc === undefined ? undefined : this.procTokens.get(proc)
-    const generation = proc === undefined ? undefined : this.procGenerations.get(proc)
-    if (token === undefined || generation === undefined) return undefined
+    if (proc === undefined) return undefined
+    const generation = this.procGenerations.get(proc)
+    if (generation === undefined || (expiredGeneration !== undefined && generation !== expiredGeneration)) return undefined
     try {
       const snapshot = await this.repository.snapshotOf(target)
       if (snapshot === null || snapshot.state !== 'ready' || snapshot.generation !== generation) return undefined
+      const reconnect = expiredGeneration !== undefined && this.security.reconnectProbeKey !== undefined
+      let token = this.procTokens.get(proc)
+      if (reconnect) {
+        const digest = await this.repository.credentialHashOf(target, generation)
+        if (digest === null) return undefined
+        token = this.security.reconnectProbeKey?.(digest)
+      }
+      if (token === undefined) return undefined
       const identity = { kind: target.kind, id: target.id, generation }
-      const nonce = randomBytes(32).toString('base64url')
+      const nonce = (reconnect ? 'reconnect.' : '') + randomBytes(32).toString('base64url')
       const authority = `127.0.0.1:${String(snapshot.port)}`
       const response = await fetch(`http://${authority}${RUNTIME_READINESS_PATH}`, {
         redirect: 'error',
@@ -2322,8 +2337,9 @@ export class InstanceManager {
         idle?: { policy?: unknown; canStop?: unknown; proof?: unknown } }
       if (body.version !== 1 || body.runtime?.kind !== target.kind || body.runtime.id !== target.id
         || body.runtime.generation !== generation || body.runtime.runtimeId !== target.runtimeId
-        || body.idle?.policy !== 'on-demand' || body.idle.canStop !== true) return undefined
-      return sameRuntimeReadinessProof(runtimeIdleResponseProof(token, nonce, identity, 'on-demand', true), body.idle.proof)
+        || (body.idle?.policy !== 'on-demand' && !(reconnect && body.idle?.policy === 'resident'))
+        || body.idle.canStop !== true || this.procs.get(targetKey(target)) !== proc) return undefined
+      return sameRuntimeReadinessProof(runtimeIdleResponseProof(token, nonce, identity, body.idle.policy, true), body.idle.proof)
         ? generation : undefined
     } catch (error) {
       console.warn('[gateway] idle confirmation unavailable; retaining Runtime until a later successful check',
@@ -2539,7 +2555,7 @@ export class InstanceManager {
       throw new Error(`Runtime ${key} termination cannot be confirmed`)
     }
     if (drain?.expired() === true) return undefined
-    const graceMs = this.cfg.launcher === 'local' && (reason === 'manual' || reason === 'shutdown')
+    const graceMs = this.cfg.launcher === 'local' && (reason === 'manual' || reason === 'shutdown' || options.reconnect === true)
       ? this.cfg.localRuntimeShutdownGraceMs : STOP_GRACE_MS
     let shutdownOutcome: RuntimeShutdownOutcome = 'unconfirmed'
     let allocationRuledOut = false

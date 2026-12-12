@@ -50,8 +50,12 @@ def _resource_sidecars(executable: Path, native_targets: tuple[str, ...] = ("dar
     node.chmod(0o755)
     packages = python.parent if tag.startswith("win-") else python.parent.parent
     (packages / ("Lib/site-packages" if tag.startswith("win-") else "lib/python3.12/site-packages")).mkdir(parents=True)
-    for file in (f"office-{kind}/SKILL.md" for kind in ("docx", "pptx", "xlsx")):
-        path = resources / "office-skills" / file
+    pnpm = resources / "primary-runtime/dependencies/pnpm/bin/pnpm.mjs"
+    pnpm.parent.mkdir(parents=True)
+    pnpm.touch()
+    (node.parent.parent / "node_modules").mkdir()
+    for name in ("office", "office-docx", "office-pptx", "office-xlsx", "office-render", "office-recalculate", "office-export-pdf"):
+        path = resources / "office-skills" / name / "SKILL.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     return office
@@ -63,7 +67,10 @@ def test_unknown_explicit_mode_fails_loud() -> None:
 
 
 @pytest.mark.parametrize("target", ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "win-x64"])
-@pytest.mark.parametrize("invalid", [None, "manifest", "platform", "python", "skills", "packages", "mode", "node", "node-mode"])
+@pytest.mark.parametrize("invalid", [
+    None, "manifest", "platform", "python", "packages", "mode", "node", "node-mode", "pnpm", "node-packages",
+    "office", "office-docx", "office-pptx", "office-xlsx", "office-render", "office-recalculate", "office-export-pdf",
+])
 def test_authoring_resources_validate_installed_and_wheel_payloads(tmp_path: Path, target: str, invalid: str | None) -> None:
     executable = tmp_path / f"deepseek-harness-sdk-runtime-{target}"
     _resource_sidecars(executable)
@@ -85,8 +92,12 @@ def test_authoring_resources_validate_installed_and_wheel_payloads(tmp_path: Pat
         node.chmod(0o644)
     elif invalid == "python":
         python.unlink()
-    elif invalid == "skills":
-        (root / "office-skills/office-docx/SKILL.md").unlink()
+    elif invalid == "pnpm":
+        (root / "primary-runtime/dependencies/pnpm/bin/pnpm.mjs").unlink()
+    elif invalid == "node-packages":
+        (node.parent.parent / "node_modules").rmdir()
+    elif invalid and invalid.startswith("office"):
+        (root / "office-skills" / invalid / "SKILL.md").unlink()
     elif invalid == "packages":
         next(root.rglob("site-packages")).rmdir()
     elif invalid == "mode":
@@ -153,6 +164,22 @@ def test_windows_runtime_uses_exe_payload_and_exe_sidecar(
     monkeypatch.setattr(runtime, "_current_platform_tag", lambda: "win-x64")
 
     assert runtime.bundled_runtime_path() == executable
+
+
+@pytest.mark.parametrize("suffix", ["-rg", "-rg.exe"])
+def test_windows_rejects_sidecars_appended_to_the_exe_suffix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    executable = tmp_path / "runtime/deepseek-harness-sdk-runtime-win-x64.exe"
+    executable.parent.mkdir()
+    executable.touch()
+    Path(f"{executable}{suffix}").touch()
+    _resource_sidecars(executable)
+    monkeypatch.setattr(runtime, "bundled_package_dir", lambda: tmp_path)
+    monkeypatch.setattr(runtime, "_current_platform_tag", lambda: "win-x64")
+
+    with pytest.raises(FileNotFoundError, match="ripgrep sidecar"):
+        runtime.bundled_runtime_path()
 
 
 def test_current_platform_supports_windows_x64_only(monkeypatch: pytest.MonkeyPatch) -> None:

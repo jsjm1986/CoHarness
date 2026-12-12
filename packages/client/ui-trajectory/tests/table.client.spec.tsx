@@ -127,6 +127,25 @@ const FOLD_PROPS = {
 }
 
 describe('TrajectoryTable', () => {
+  it('keeps the system badge when opening a record without a prompt snapshot', () => {
+    const turns: readonly TrajectoryTurnModel[] = [{
+      turn: 1,
+      groups: [{
+        title: 'System',
+        cells: [{ index: 1, kind: 'system', text: 'System update', timeSeconds: null }],
+      }],
+    }]
+    const { container } = render(<TrajectoryTable turns={turns} {...FOLD_PROPS} />)
+    const row = screen.getByRole('row', { name: /SYSTEM/ })
+    fireEvent.click(row)
+    const badge = row.querySelector('[data-role-kind="system"]')
+    const detail = container.querySelector('[data-trajectory-details-kind]')
+    expect(badge).toBeTruthy()
+    expect(detail?.textContent).toBe(t('kind.system'))
+    expect(detail?.className).toBe(badge?.className)
+    expect(detail?.classList.contains('undefined')).toBe(false)
+  })
+
   it('isolates a compact inspector, cycles focus and restores its clicked record', () => {
     const view = render(<><button>Outside</button><TrajectoryTable compact turns={TURNS} {...FOLD_PROPS} /></>)
     const trigger = screen.getByRole('button', { name: /ASSISTANT, Checking files/ })

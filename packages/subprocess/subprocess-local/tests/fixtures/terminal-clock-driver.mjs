@@ -89,12 +89,25 @@ for (const scenario of selected === 'all' ? ['normal', 'frozen', 'recovery', 'pa
   const originalNow = Date.now, originalPath = process.env.PATH
   const originalReadDirectory = filesystem.readdirSync, originalReadFile = filesystem.readFileSync, originalCommand = childProcess.execFileSync
   let ctx, handle, descendant, sibling, siblingDescendant, termination, primaryError, retainedExits = [], unreadable = false
-  let windowsInput, assertCleanupTimeout
+  let windowsInput, assertCleanupTimeout, refusedIdentities = 0
   const failures = []
   const confirmed = new Set()
   const close = async operation => { try { await operation() } catch (error) { failures.push(error) } }
   try {
     ctx = await boot('terminal-clock', resolveConfigPath(config, undefined))
+    if (process.platform === 'darwin' && (scenario === 'recovery' || scenario === 'partial')) {
+      const { createProcessInspector } = await import(process.env.DSH_TERMINAL_CLOCK_POSIX_INSPECTOR_ENTRY)
+      const inspector = createProcessInspector(100)
+      const isAlive = inspector.isAlive.bind(inspector)
+      inspector.isAlive = identity => {
+        if (unreadable && identity.pid === (scenario === 'recovery' ? sibling?.pid : descendant)) {
+          refusedIdentities++
+          throw new Error('Owned terminal process identity is unavailable')
+        }
+        return isAlive(identity)
+      }
+      ctx.subprocess.terminalInspector = inspector
+    }
     if (scenario === 'windows-read') {
       const inspectorEntry = process.env.DSH_TERMINAL_CLOCK_WINDOWS_INSPECTOR_ENTRY
       const posixEntry = process.env.DSH_TERMINAL_CLOCK_POSIX_INSPECTOR_ENTRY
@@ -146,12 +159,8 @@ for (const scenario of selected === 'all' ? ['normal', 'frozen', 'recovery', 'pa
         if (unreadable && args[0] === '/bin/ps') { observationRefusals++; throw expected }
         return originalCommand(...args)
       }
-      // The failed unload's host-exit finalizer may force-stop live members
-      // where identity signalling survives the observation fault: /bin/ps is
-      // already refused on darwin, and on linux each signal's identity fence
-      // reads the target's own stat row — refuse the sibling's so its shell
-      // provably survives and stays unconfirmed for the retention checks
-      // below, instead of racing the kill's done→release() settle edge.
+      // The host-exit fallback checks each target independently. Keep the
+      // sibling's own identity unavailable until its explicit cleanup retry.
       if (process.platform === 'linux') {
         const siblingStat = `/proc/${sibling.pid}/stat`
         filesystem.readFileSync = (...args) => {
@@ -165,6 +174,7 @@ for (const scenario of selected === 'all' ? ['normal', 'frozen', 'recovery', 'pa
       const unavailable = error => error === expected || process.platform === 'linux'
         && error instanceof Error && error.message === 'Cannot inspect processes: /proc directory is unreadable'
       assert.ok(observationRefusals > 0, 'The owned process-table fault must reach cleanup')
+      if (process.platform === 'darwin') assert.ok(refusedIdentities > 0 && alive(sibling.pid))
       assert.ok(logged.some(error => unavailable(error) || error?.errors?.some(unavailable)))
       assert.ok(retainedExits.every(listener => process.listeners('exit').includes(listener)))
       unreadable = false
@@ -187,6 +197,7 @@ for (const scenario of selected === 'all' ? ['normal', 'frozen', 'recovery', 'pa
       process.kill(handle.pid, 'SIGKILL')
       await bounded(handle.done, 5000)
       await assert.rejects(bounded(handle.terminate(), 5000), /process observation is incomplete/u)
+      if (process.platform === 'darwin') assert.ok(refusedIdentities > 0)
       assert.equal(alive(descendant), true)
       const logged = []
       ctx.logger.error = error => { logged.push(error) }

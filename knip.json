@@ -1173,7 +1173,8 @@
     },
     "packages/host/apiproxy": {
       "entry": [
-        "tests/**/*.spec.ts"
+        "tests/**/*.spec.ts",
+        "tests/fixtures/desktop-copy-owner.ts"
       ],
       "project": [
         "src/**/*.ts",
@@ -1262,7 +1263,6 @@
         "tests/**/*.ts"
       ],
       "ignoreDependencies": [
-        "@deepseek-ai/cordis-plugin-timer",
         "metadata-lib",
         "resolution-lib",
         "real-name",

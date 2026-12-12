@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/deploy/node-configuration/README.md
 document:
-  en: 6875f6e0ec03a7d34112c993f09da6fe23d87cdc
-  zh: c5100bd6cc3b8d770cf07b0a9d361338369cc6b9
+  en: 721494a118f282a3e5990c86dc81f970b1835686
+  zh: 11d1e0dbbd2d2e499146bf8a052ca25bcec7875a
 /current-node-configuration:
   en: a2936bda2b7395d7
   zh: 46fafec3c8888f82
@@ -21,8 +21,8 @@ document:
   en: 3ccc60f9b74979c0
   zh: e6ebb69bacc7cd97
 /current-node-configuration/local-recovery:
-  en: d2003a4139340936
-  zh: 60a3f173a8cea9df
+  en: ff975e4291c213c9
+  zh: 7034b76251bb63ce
 /current-node-configuration/data-and-verification:
   en: 2cf5290848dde4b1
   zh: 61da9898db613149

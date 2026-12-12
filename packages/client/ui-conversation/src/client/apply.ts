@@ -672,6 +672,8 @@ export function apply(ctx: Context): void {
         projectPolicy: ctx.get('projectUiPolicy') ?? ABSENT_POLICY,
       },
       selectWorkspace: async (workspaceId, options: WorkspaceSelectionOptions = {}) => {
+        const from = sessionId === undefined ? undefined : inputHub.peek(sessionId)
+        const original = from?.snapshot
         const navigation = AbortSignal.any([sessions.beginNavigation(), lifetime.signal])
         const target = workspaces.runtimeForWorkspace?.(workspaceId)
         const select = async (): Promise<void> => {
@@ -689,6 +691,10 @@ export function apply(ctx: Context): void {
             if (archived(nextId)) throw new Error(t('placeholder.unavailable'))
             sessions.open(nextId)
             if (sessionId !== undefined && nextId !== sessionId) {
+              // A workspace selection only owns the draft that initiated it.
+              if (from === undefined || original === undefined || inputHub.peek(sessionId) !== from
+                || from.snapshot.draftRev !== original.draftRev || from.snapshot.claim?.token !== original.claim?.token
+                || from.snapshot.imageIds !== original.imageIds || from.snapshot.documentIds !== original.documentIds) return
               if (options.discardDraft === true) {
                 inputHub.discardDraft(sessionId)
               } else if (runtimeTargetKey(sessions.runtimeIdentityFor?.(sessionId) ?? { kind: 'personal' })
@@ -696,8 +702,14 @@ export function apply(ctx: Context): void {
               // Carry the draft with its structured references and settled
               // attachments into the opened session; an in-flight document
               // upload cannot move without aborting it, so those stay behind.
-                const from = inputHub.shell(sessionId)
                 const to = inputHub.shell(nextId)
+                const destination = to.snapshot
+                if (destination.draft !== '' || destination.claim !== undefined
+                  || destination.imageIds.length > 0 || destination.documentIds.length > 0) return
+                if (!to.hasDraftMirror) {
+                  const stored = readPersistedDraft(slots.bindStore(chatStore, nextId).store.getSnapshot().draft)
+                  if ((typeof stored === 'string' ? stored : stored.text) !== '') return
+                }
                 const draft = from.draftSnapshot()
                 const { documentIds } = from.snapshot
                 if (from.transferImagesTo(to)) {
@@ -992,7 +1004,8 @@ export function apply(ctx: Context): void {
           sessions.fork({ sessionId, atSeq: seq, increaseTitle: true })
             .then((childId) => { if (!navigation.aborted) sessions.open(childId) })
             .catch(() => {
-              // Fork or child-rename failure keeps the source view untouched.
+              // Renaming can fail after creation. Check the list before attempting another fork.
+              if (!navigation.aborted) inputHub.peek(sessionId)?.notify('error', t('message.branchUnconfirmed'))
             })
         },
       }

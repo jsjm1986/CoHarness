@@ -88,7 +88,7 @@ interface SessionTitleLlmRequestEventData {
 
 ## 提供方输入与输出
 
-服务会对截至某一修订的合格消息、以及在每次提供方调用前刚刚确保的回退和最新已接纳标题创建快照。提供方返回的 seq 仅可来自该请求；由服务负责的接纳流程会验证顺序、规范化标题、强制执行字节上限，并追加标题及其来源消息 seq 和来源类型。
+服务会为截至某一修订的合格消息创建快照。每次调用提供方前，服务还会把最新已接纳的标题放入可选字段 `currentTitle`。该标题可能是刚生成的回退标题。提供方返回的 seq 仅可来自该请求；由服务负责的接纳流程会验证顺序、规范化标题、强制执行字节上限，并追加标题及其来源消息 seq 和来源类型。
 
 ```ts type-equiv
 /** One eligible human text message exposed to title providers. */
@@ -171,7 +171,8 @@ Log-backed title fold plus asynchronous fallback generation.
 /**
  * Read the latest folded title from one live or replayed session.
  * @param session - session whose log is the title source of truth.
- * @returns latest title snapshot, or `undefined` before eligible input.
+ * @returns the latest recorded title, including a manual title set before any eligible message,
+ * or `undefined` if no title has been recorded.
  */
 get(session: Session): SessionTitleSnapshot | undefined
 

@@ -63,8 +63,12 @@ export async function locateArchiveFile(path:string,root?:string):Promise<Archiv
   return {path:join(canonical,basename(path)),parent:archiveDirectoryIdentity(await lstat(canonical,{bigint:true})),workspace}
 }
 
-/** @param path - canonical attachment path. @returns stable file identity and bytes, or null for an absent name. */
-export async function readArchiveFileEvidence(path:string):Promise<ArchiveFileEvidence|null> {
+/**
+ * @param path - canonical attachment path.
+ * @param progress - optional transaction check while hashing a file.
+ * @returns stable file identity and bytes, or null for an absent name.
+ */
+export async function readArchiveFileEvidence(path: string, progress?: () => Promise<void> | undefined): Promise<ArchiveFileEvidence | null> {
   const named=await lstat(path,{bigint:true}).catch((error:unknown)=>{
     if((error as NodeJS.ErrnoException).code==='ENOENT')return null
     throw error
@@ -77,7 +81,11 @@ export async function readArchiveFileEvidence(path:string):Promise<ArchiveFileEv
     const object=objectVersion(before),changed=String(before.ctimeNs)
     if(!before.isFile()||object!==objectVersion(named)||before.ctimeNs!==named.ctimeNs)throw new Error('Archive attachment changed before it could be opened.')
     const hash=createHash('sha256')
-    for await(const chunk of file.createReadStream({autoClose:false}))hash.update(chunk as Buffer)
+    for await (const chunk of file.createReadStream({ autoClose: false })) {
+      hash.update(chunk as Buffer)
+      const check = progress?.()
+      if (check) await check
+    }
     const after=await file.stat({bigint:true})
     if(object!==objectVersion(after)||changed!==String(after.ctimeNs))throw new Error('Archive attachment changed while it was read.')
     return {object,changed,bytes:String(before.size),digest:hash.digest('hex')}

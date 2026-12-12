@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { sessionBackedInbox } from '../../../core/agent-loop/tests/inbox-helpers.ts'
+import { promptReceipt, promptReceiptKey } from '../src/prompt-receipts.ts'
 /**
  * Web session model-directory and selection behavior: dynamic provider grouping,
  * provider-local catalog failures, logged-selection restoration without stale
@@ -16,7 +17,7 @@ import { SessionSeq } from '@deepseek-ai/dsh-session'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { agentEvents } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import AttachmentStore from '@deepseek-ai/dsh-attachment'
+import AttachmentStore, { AttachmentError } from '@deepseek-ai/dsh-attachment'
 import { CollaborationError, collaborationCapabilities } from '@deepseek-ai/dsh-collaboration'
 import type { CollaborationAuthority } from '@deepseek-ai/dsh-collaboration'
 import LlmRuntime, { LlmAdapter, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
@@ -212,6 +213,7 @@ describe('Web session model selection', () => {
     expect(result.result.ok).toBe(true)
     expect(validateImage.mock.calls.map(([input]) => [...input.data])).toEqual([[1], [2]])
     expect(saveImage.mock.calls.map(([input]) => [...input.data])).toEqual([[1], [2]])
+    expect(validateImage.mock.invocationCallOrder[1]).toBeLessThan(saveImage.mock.invocationCallOrder[0]!)
     expect((followup.mock.calls[0]?.[0] as UserMessage).content).toEqual([
       {
         type: 'image',
@@ -235,6 +237,21 @@ describe('Web session model selection', () => {
       error: { code: 'attachment-error', details: { reason: 'TOO_MANY_IMAGES' } },
     })
     expect(saveImage).toHaveBeenCalledTimes(2)
+
+    validateImage.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new AttachmentError('Invalid image', 'INVALID_IMAGE'))
+    const invalid = await api.sessions.prompt(request({
+      sessionId,
+      mode: 'queue' as const,
+      content: [
+        { type: 'image' as const, mediaType: 'image/png' as const, data: 'AQ==' },
+        { type: 'image' as const, mediaType: 'image/png' as const, data: 'Ag==' },
+      ],
+    }))
+    expect(invalid.result).toMatchObject({
+      ok: false, error: { code: 'attachment-error', details: { reason: 'INVALID_IMAGE' } },
+    })
+    expect(saveImage).toHaveBeenCalledTimes(2)
+    expect(followup).toHaveBeenCalledTimes(1)
     await ctx.fiber.dispose()
   })
 
@@ -909,7 +926,7 @@ it('verifies the exact durable inbox event while later Session events commit, an
     expect(receiptRead).toHaveBeenCalledTimes(1)
     expect(openOverride).not.toHaveBeenCalled()
     expect(advanced).toBe(true)
-    const [marker] = Object.values(ctx.sessionProjections.stateOf(agent.session, 'acceptedPromptReceipts')!)
+    const marker = promptReceipt(ctx.sessionProjections.stateOf(agent.session, 'acceptedPromptReceipts'), promptReceiptKey(sessionId, undefined, requestId))
     advanced = false
     await expect(ctx.sessionPersistence.readPage(sessionId, { direction: 'newer', fromSeq: marker!.seq, maxEvents: 1 }))
       .rejects.toMatchObject({ code: 'dependency', message: 'session persistence revision changed during page read' })

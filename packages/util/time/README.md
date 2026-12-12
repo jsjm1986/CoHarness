@@ -39,7 +39,7 @@ import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 
 | Export | Role |
 |---|---|
-| `canonicalClientTimeZone(value)` | Canonical `UTC` or IANA `Area/Location` name for an accepted zone, `undefined` for a blank, padded, abbreviated, single-segment, or platform-unsupported one. |
+| `canonicalClientTimeZone(value)` | Canonical `UTC` or IANA `Area/Location` name for an accepted zone, `undefined` for a blank, padded, abbreviated, single-segment (except `UTC`), or platform-unsupported one. |
 
 <a id="model-experience"></a>
 ## Model Experience

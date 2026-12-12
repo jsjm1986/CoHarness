@@ -106,9 +106,8 @@ export interface CreateAgentOptions {
    * setup after minting `agentCtx` but BEFORE inserting or announcing either
    * the session or agent, so observers can never see a partially configured
    * world. Setup may return an {@link AgentSetupCommit}; the factory invokes its
-   * synchronous `commit()` after every setup await settles and immediately
-   * before registry publication. This lets mutable provisioning revalidate at
-   * the exact publication boundary. Everything registered through `agentCtx`
+   * synchronous `commit()` after setup settles and before the first durable
+   * append or registry publication. Everything registered through `agentCtx`
    * (scoped tools, prompt sections/variables, `restrict()`, listeners, awaited
    * child plugins) exists before `session/created`, `agent/created`,
    * and the first prompt assembly. A setup

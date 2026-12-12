@@ -33,6 +33,27 @@ function deferred<T>() {
 }
 
 describe('SettingsDescribeMirror', () => {
+  it('ignores a late write response for an older namespace revision', async () => {
+    const mirror = new SettingsDescribeMirror({ settings: { describe: async () => described([view('theme', 10)]) } } as never)
+    await mirror.ensure()
+    mirror.acceptView(view('theme', 9))
+    expect(mirror.namespace('theme')?.revision).toBe(10)
+  })
+
+  it('retires the pending describe and its queued reload on disposal', async () => {
+    const first = deferred<RpcResponse<SettingsDescribeView>>()
+    const describe = vi.fn(() => first.promise)
+    const mirror = new SettingsDescribeMirror({ settings: { describe } } as never)
+    const reading = mirror.load()
+    await Promise.resolve()
+    const pending = mirror.load()
+    mirror.dispose()
+    first.resolve(described([view('theme', 1)]))
+    await Promise.all([reading, pending, mirror.load()])
+    expect(describe).toHaveBeenCalledOnce()
+    expect(mirror.getSnapshot().view).toBeUndefined()
+  })
+
   it('folds loads before the wire read into it, and mid-flight loads into one rerun', async () => {
     const gate = deferred<RpcResponse<SettingsDescribeView>>()
     const describeCall = vi.fn()

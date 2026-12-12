@@ -48,6 +48,8 @@ kind: "package-reference"
 <a id="surface"></a>
 ## 接口
 
+宿主消费者可以调用 `ctx.credentials.reference(name)`，使用当前服务的 `credentialRef` 函数校验环境变量引用并赋予品牌类型。校验过程不会读取密钥。
+
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'

@@ -1,3 +1,4 @@
+import { GatewayInputError } from '../input-error.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { decimalToMicros, microsToDecimal } from '../money.ts'
@@ -65,12 +66,12 @@ type OrganizationCredentialLookup = { verdict: 'open' | 'stale-epoch' | 'mainten
 
 const nonEmpty = (value: string, name: string): string => {
   const accepted = value.trim()
-  if (accepted === '') throw new Error(`${name} must not be empty`)
+  if (accepted === '') throw new GatewayInputError(`${name} must not be empty`)
   return accepted
 }
 
 const nonnegative = (value: number, name: string): number => {
-  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${name} must be a non-negative safe integer`)
+  if (!Number.isSafeInteger(value) || value < 0) throw new GatewayInputError(`${name} must be a non-negative safe integer`)
   return value
 }
 
@@ -141,11 +142,11 @@ function localMidnight(year: number, month: number, timeZone: string): number {
 }
 
 function monthBounds(month: string, timeZone: string): { start: number; end: number } {
-  if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('month must be YYYY-MM')
+  if (!/^\d{4}-\d{2}$/.test(month)) throw new GatewayInputError('month must be YYYY-MM')
   const [yearText, monthText] = month.split('-')
   const year = Number(yearText)
   const value = Number(monthText)
-  if (value < 1 || value > 12) throw new Error('month must be YYYY-MM')
+  if (value < 1 || value > 12) throw new GatewayInputError('month must be YYYY-MM')
   return {
     start: localMidnight(year, value, timeZone),
     end: localMidnight(value === 12 ? year + 1 : year, value === 12 ? 1 : value + 1, timeZone),
@@ -193,13 +194,13 @@ function providerBaseURL(value: string): string {
   try {
     parsed = new URL(accepted)
   } catch {
-    throw new Error('baseURL must be an absolute http or https URL')
+    throw new GatewayInputError('baseURL must be an absolute http or https URL')
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('baseURL must be an absolute http or https URL')
+    throw new GatewayInputError('baseURL must be an absolute http or https URL')
   }
   if (parsed.username !== '' || parsed.password !== '' || parsed.hash !== '') {
-    throw new Error('baseURL must not contain credentials or a fragment')
+    throw new GatewayInputError('baseURL must not contain credentials or a fragment')
   }
   return accepted.replace(/\/$/, '')
 }
@@ -240,7 +241,7 @@ function storedProviderEndpoint(row: {
 }
 
 function jsonObject(value: unknown, name: string): Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${name} must be an object`)
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new GatewayInputError(`${name} must be an object`)
   return value as Record<string, unknown>
 }
 
@@ -275,7 +276,7 @@ function runtimeManagedProfile(value: Record<string, unknown>): Record<string, u
 /** Reject object-prototype keys before applying a client-supplied JSON path. */
 function assertSafeJsonPath(path: readonly string[]): void {
   if (path.some(segment => segment === '__proto__' || segment === 'prototype' || segment === 'constructor')) {
-    throw new Error('settings path contains a reserved object key')
+    throw new GatewayInputError('settings path contains a reserved object key')
   }
 }
 
@@ -288,13 +289,13 @@ function setJsonPath(root: Record<string, unknown>, path: readonly string[], val
     cursor = cursor[segment] as Record<string, unknown>
   }
   const leaf = path[path.length - 1]
-  if (leaf === undefined) throw new Error('settings path must not be empty')
+  if (leaf === undefined) throw new GatewayInputError('settings path must not be empty')
   cursor[leaf] = cloneJson(value)
 }
 
 function unsetJsonPath(root: Record<string, unknown>, path: readonly string[]): void {
   assertSafeJsonPath(path)
-  if (path.length === 0) throw new Error('settings path must not be empty')
+  if (path.length === 0) throw new GatewayInputError('settings path must not be empty')
   let cursor: Record<string, unknown> | undefined = root
   for (const segment of path.slice(0, -1)) {
     const next = cursor[segment]
@@ -312,7 +313,7 @@ function apiKeyRefOf(profile: Record<string, unknown>): string | undefined {
 function profileModelsOf(profile: Record<string, unknown>): Array<Record<string, unknown>> {
   const value = profile.models
   if (value === undefined) return []
-  if (!Array.isArray(value)) throw new Error('provider models must be an array')
+  if (!Array.isArray(value)) throw new GatewayInputError('provider models must be an array')
   return value.map((model, index) => jsonObject(model, `models[${index}]`))
 }
 
@@ -632,15 +633,15 @@ export class PostgresModelGovernanceService {
   async upsertProvider(input: ModelProviderInput, actorUserId?: number): Promise<void> {
     const provider = nonEmpty(input.provider, 'provider')
     if (!ORGANIZATION_PROVIDER_PATTERN.test(provider)) {
-      throw new Error(`organization provider must match ${String(ORGANIZATION_PROVIDER_PATTERN)}`)
+      throw new GatewayInputError(`organization provider must match ${String(ORGANIZATION_PROVIDER_PATTERN)}`)
     }
     const displayName = nonEmpty(input.displayName, 'displayName')
-    if (input.driver !== 'pi-ai') throw new Error('organization provider driver must be pi-ai')
-    if (!PROVIDER_PROTOCOLS.has(input.protocol)) throw new Error(`unsupported provider protocol ${input.protocol}`)
+    if (input.driver !== 'pi-ai') throw new GatewayInputError('organization provider driver must be pi-ai')
+    if (!PROVIDER_PROTOCOLS.has(input.protocol)) throw new GatewayInputError(`unsupported provider protocol ${input.protocol}`)
     const baseURL = providerBaseURL(input.baseURL)
     const credentialRef = input.authMode === 'api-key' ? providerCredentialRef(provider) : null
     if (input.authMode === 'none' && typeof input.credential === 'string') {
-      throw new Error(`provider ${provider} does not accept an organization credential`)
+      throw new GatewayInputError(`provider ${provider} does not accept an organization credential`)
     }
     await this.configurationMutation(async (client) => {
       const existing = await client.query<{ id: string; source: 'managed' | 'legacy-catalog'; status: string }>(`SELECT
@@ -648,10 +649,10 @@ export class PostgresModelGovernanceService {
       [this.context.organizationId, provider])
       const current = existing.rows[0]
       if (current?.source === 'legacy-catalog') {
-        throw new Error(`legacy catalog provider ${provider} cannot be managed; create an org-* provider`)
+        throw new GatewayInputError(`legacy catalog provider ${provider} cannot be managed; create an org-* provider`)
       }
       if (current?.status === 'archived' && input.status !== 'archived') {
-        throw new Error(`archived provider ${provider} cannot be restored`)
+        throw new GatewayInputError(`archived provider ${provider} cannot be restored`)
       }
       const profile = {
         ...(input.profile ?? {}),
@@ -698,23 +699,26 @@ export class PostgresModelGovernanceService {
           FROM harness.model_catalog model WHERE model.organization_id=$1 AND model.provider_id=$2`,
         [this.context.organizationId, providerId])
         if (safeCount(readiness.rows[0]!.models, 'provider model count') === 0) {
-          throw new Error(`provider ${provider} cannot be enabled without a model`)
+          throw new GatewayInputError(`provider ${provider} cannot be enabled without a model`)
         }
         if (input.authMode === 'api-key' && !readiness.rows[0]!.credential_configured) {
-          throw new Error(`provider ${provider} cannot be enabled without an organization credential`)
+          throw new GatewayInputError(`provider ${provider} cannot be enabled without an organization credential`)
         }
       }
       await this.bumpConfigurationRevision(client)
     }, actorUserId)
   }
 
-  /** Return the organization pi-ai namespace in the same form as settings.describe. */
+  /** Read the organization revision, profiles, models and credential status from one database snapshot. */
   async describeOrganizationModelSettings(): Promise<OrganizationModelSettingsView> {
-    const revisionResult = await this.context.pool.query<{ revision: string }>(`SELECT model_configuration_revision::text revision
-      FROM harness.organizations WHERE id=$1`, [this.context.organizationId])
-    const revision = safeCount(revisionResult.rows[0]?.revision ?? '0', 'organization model configuration revision')
-    const profiles = await this.organizationProfiles(this.context.pool)
-    return this.organizationSettingsView(profiles, revision)
+    return transaction(this.context.pool, async (client) => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+      const revisionResult = await client.query<{ revision: string }>(`SELECT model_configuration_revision::text revision
+        FROM harness.organizations WHERE id=$1`, [this.context.organizationId])
+      const revision = safeCount(revisionResult.rows[0]?.revision ?? '0', 'organization model configuration revision')
+      const profiles = await this.organizationProfiles(client)
+      return this.organizationSettingsView(profiles, revision, client)
+    })
   }
 
   /** Apply path edits from the shared Models editor and synchronize governance rows. */
@@ -731,7 +735,7 @@ export class PostgresModelGovernanceService {
       const current = await this.organizationProfiles(client)
       const section: Record<string, unknown> = { providers: Object.fromEntries(current) }
       for (const op of ops) {
-        if (op.path.length < 2 || op.path[0] !== 'providers') throw new Error('organization settings path must address providers')
+        if (op.path.length < 2 || op.path[0] !== 'providers') throw new GatewayInputError('organization settings path must address providers')
         if (op.op === 'set') setJsonPath(section, op.path, op.value)
         else unsetJsonPath(section, op.path)
       }
@@ -824,7 +828,7 @@ export class PostgresModelGovernanceService {
     const accepted = nonEmpty(value, 'credential')
     await this.configurationMutation(async (client) => {
       const provider = await this.providerForCredential(client, ref)
-      if (provider === undefined) throw new Error(`unknown organization credential ${ref}`)
+      if (provider === undefined) throw new GatewayInputError(`unknown organization credential ${ref}`)
       const encrypted = this.credentialCipher.encrypt(this.context.organizationId, provider.id, accepted)
       await client.query(`INSERT INTO harness.organization_model_credentials(
         organization_id,provider_id,key_version,nonce,ciphertext,auth_tag
@@ -872,7 +876,7 @@ export class PostgresModelGovernanceService {
   /** List the active project-owned Provider rows without returning key values. */
   async listProjectProviders(projectId: number): Promise<ProjectModelProviderRow[]> {
     const project = await internalProjectId(this.context.pool, this.context.organizationId, projectId)
-    if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+    if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
     return this.projectProviderRows(this.context.pool, project, projectId)
   }
 
@@ -910,16 +914,19 @@ export class PostgresModelGovernanceService {
     return current.can_manage
   }
 
-  /** Describe the project-owned pi-ai namespace used by the project settings UI. */
+  /** Read the project revision, profiles, models and credential status from one database snapshot. */
   async describeProjectModelSettings(projectId: number): Promise<ProjectModelSettingsView> {
-    const project = await internalProjectId(this.context.pool, this.context.organizationId, projectId)
-    if (project === null) throw new Error(`unknown project ${String(projectId)}`)
-    const revisionResult = await this.context.pool.query<{ revision: string }>(`SELECT
-      project_model_configuration_revision::text revision FROM harness.projects
-      WHERE organization_id=$1 AND id=$2`, [this.context.organizationId, project])
-    const revision = safeCount(revisionResult.rows[0]?.revision ?? '0', 'project model configuration revision')
-    const profiles = await this.projectProfiles(this.context.pool, project)
-    return this.projectSettingsView(projectId, profiles, revision, this.context.pool, project)
+    return transaction(this.context.pool, async (client) => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+      const project = await internalProjectId(client, this.context.organizationId, projectId)
+      if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
+      const revisionResult = await client.query<{ revision: string }>(`SELECT
+        project_model_configuration_revision::text revision FROM harness.projects
+        WHERE organization_id=$1 AND id=$2`, [this.context.organizationId, project])
+      const revision = safeCount(revisionResult.rows[0]?.revision ?? '0', 'project model configuration revision')
+      const profiles = await this.projectProfiles(client, project)
+      return this.projectSettingsView(projectId, profiles, revision, client, project)
+    })
   }
 
   /** Apply path edits to a project-owned Provider dictionary atomically. */
@@ -942,7 +949,7 @@ export class PostgresModelGovernanceService {
       const section: Record<string, unknown> = { providers: Object.fromEntries(current) }
       for (const op of ops) {
         if (op.path.length < 2 || op.path[0] !== 'providers') {
-          throw new Error('project settings path must address providers')
+          throw new GatewayInputError('project settings path must address providers')
         }
         if (op.op === 'set') setJsonPath(section, op.path, op.value)
         else unsetJsonPath(section, op.path)
@@ -961,7 +968,7 @@ export class PostgresModelGovernanceService {
         const expectedCredential = projectProviderCredentialRef(projectId, provider)
         const credentialRef = apiKeyRefOf(profile)
         if (credentialRef !== undefined && credentialRef !== expectedCredential) {
-          throw new Error(`project provider ${provider} must use its generated credential reference`)
+          throw new GatewayInputError(`project provider ${provider} must use its generated credential reference`)
         }
         const displayName = typeof profile.displayName === 'string' && profile.displayName.trim() !== ''
           ? profile.displayName.trim() : provider
@@ -988,7 +995,7 @@ export class PostgresModelGovernanceService {
         RETURNING id`, [this.context.organizationId, project, provider, displayName, protocol, baseURL,
           credentialRef === undefined ? 'none' : 'api-key', credentialRef, status, profile])
         const providerId = stored.rows[0]?.id
-        if (providerId === undefined) throw new Error(`project provider ${provider} upsert returned no row`)
+        if (providerId === undefined) throw new GatewayInputError(`project provider ${provider} upsert returned no row`)
         if (old?.credential_ref !== null && old?.credential_ref !== undefined && old.credential_ref !== credentialRef) {
           await client.query(`DELETE FROM harness.project_model_credentials
             WHERE organization_id=$1 AND project_id=$2 AND provider_id=$3`, [this.context.organizationId, project, providerId])
@@ -1013,7 +1020,7 @@ export class PostgresModelGovernanceService {
   /** Describe project-owned credential state without exposing values. */
   async describeProjectCredentials(projectId: number, refs: string[]): Promise<Record<string, ProjectCredentialView>> {
     const project = await internalProjectId(this.context.pool, this.context.organizationId, projectId)
-    if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+    if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
     const accepted = [...new Set(refs)].filter(ref => PROJECT_CREDENTIAL_REF_PATTERN.test(ref))
     const result = await this.context.pool.query<{ credential_ref: string }>(`SELECT provider.credential_ref
       FROM harness.project_model_providers provider
@@ -1034,7 +1041,7 @@ export class PostgresModelGovernanceService {
     await this.configurationMutation(async (client) => {
       const project = await lockProjectManagement(client, this.context, projectId, actorUserId)
       const provider = await this.projectProviderForCredential(client, project, projectId, ref)
-      if (provider === undefined) throw new Error(`unknown project credential ${ref}`)
+      if (provider === undefined) throw new GatewayInputError(`unknown project credential ${ref}`)
       const encrypted = this.credentialCipher.encrypt(this.context.organizationId, provider.id, accepted)
       await client.query(`INSERT INTO harness.project_model_credentials(
         organization_id,project_id,provider_id,key_version,nonce,ciphertext,auth_tag
@@ -1144,11 +1151,11 @@ export class PostgresModelGovernanceService {
         FROM harness.model_providers WHERE organization_id=$1 AND provider_key=$2 FOR UPDATE`,
       [this.context.organizationId, provider])
       const configuredProvider = providerRow.rows[0]
-      if (configuredProvider === undefined) throw new Error(`unknown provider ${provider}`)
+      if (configuredProvider === undefined) throw new GatewayInputError(`unknown provider ${provider}`)
       if (configuredProvider.source !== 'managed') {
-        throw new Error(`legacy catalog provider ${provider} cannot accept model changes`)
+        throw new GatewayInputError(`legacy catalog provider ${provider} cannot accept model changes`)
       }
-      if (configuredProvider.status === 'archived') throw new Error(`provider ${provider} is archived`)
+      if (configuredProvider.status === 'archived') throw new GatewayInputError(`provider ${provider} is archived`)
       const catalog = await client.query<{ id: string }>(`INSERT INTO harness.model_catalog(
         organization_id,provider_id,provider_key,model_key,display_name,enabled
       ) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(organization_id,provider_key,model_key) DO UPDATE SET
@@ -1182,7 +1189,7 @@ export class PostgresModelGovernanceService {
     model = nonEmpty(model, 'model')
     await this.configurationMutation(async (client) => {
       const user = await this.mutationUser(client, userId)
-      if (user === null) throw new Error(`unknown user ${String(userId)}`)
+      if (user === null) throw new GatewayInputError(`unknown user ${String(userId)}`)
       const catalog = await client.query<{ id: string }>(`SELECT model.id FROM harness.model_catalog model
         JOIN harness.model_providers provider ON provider.id=model.provider_id
           AND provider.organization_id=model.organization_id
@@ -1190,7 +1197,7 @@ export class PostgresModelGovernanceService {
           AND provider.source='managed' AND provider.status <> 'archived'`,
       [this.context.organizationId, provider, model])
       const modelId = catalog.rows[0]?.id
-      if (modelId === undefined) throw new Error(`unknown model ${provider}/${model}`)
+      if (modelId === undefined) throw new GatewayInputError(`unknown model ${provider}/${model}`)
       if (allowed === null) {
         await client.query('DELETE FROM harness.model_user_access WHERE user_id=$1 AND model_id=$2', [user, modelId])
       } else {
@@ -1224,7 +1231,7 @@ export class PostgresModelGovernanceService {
     model = nonEmpty(model, 'model')
     await this.configurationMutation(async (client) => {
       const project = await this.mutationProject(client, projectId)
-      if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+      if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
       const catalog = await client.query<{ id: string }>(`SELECT model.id FROM harness.model_catalog model
         JOIN harness.model_providers provider ON provider.id=model.provider_id
           AND provider.organization_id=model.organization_id
@@ -1232,7 +1239,7 @@ export class PostgresModelGovernanceService {
           AND provider.source='managed' AND provider.status <> 'archived'`,
       [this.context.organizationId, provider, model])
       const modelId = catalog.rows[0]?.id
-      if (modelId === undefined) throw new Error(`unknown model ${provider}/${model}`)
+      if (modelId === undefined) throw new GatewayInputError(`unknown model ${provider}/${model}`)
       if (allowed === null) {
         await client.query('DELETE FROM harness.model_project_access WHERE project_id=$1 AND model_id=$2',
           [project, modelId])
@@ -1249,7 +1256,7 @@ export class PostgresModelGovernanceService {
   async setAllProjectAccess(projectId: number, allowed: true | null, actorUserId?: number): Promise<void> {
     await this.configurationMutation(async (client) => {
       const project = await this.mutationProject(client, projectId)
-      if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+      if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
       await client.query(`UPDATE harness.projects
         SET model_access_default_allowed=$3,updated_at=now()
         WHERE organization_id=$1 AND id=$2`, [this.context.organizationId, project, allowed === true])
@@ -1265,7 +1272,7 @@ export class PostgresModelGovernanceService {
 
   async projectOverrides(projectId: number): Promise<Array<{ provider: string; model: string; allowed: boolean }>> {
     const project = await internalProjectId(this.context.pool, this.context.organizationId, projectId)
-    if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+    if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
     const result = await this.context.pool.query<{ provider: string; model: string; allowed: boolean }>(`SELECT
       model.provider_key provider,model.model_key model,access.allowed
       FROM harness.model_project_access access
@@ -1303,7 +1310,7 @@ export class PostgresModelGovernanceService {
   async policyForProject(projectId: number): Promise<RuntimeModelPolicy> {
     return transaction(this.context.pool, async (client) => {
       const project = await internalProjectId(client, this.context.organizationId, projectId)
-      if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+      if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
       const version = await this.lockConfigurationRevision(client)
       const { rows } = await client.query<RuntimePolicyRow>(`SELECT ${runtimePolicyColumns},
         COALESCE(access.allowed,project.model_access_default_allowed) allowed,false project_owned
@@ -1517,7 +1524,7 @@ export class PostgresModelGovernanceService {
       await transaction(this.context.pool, async client => {
         const owner = subject.kind === 'user' ? await this.mutationUser(client, subject.id)
           : await internalProjectId(client, this.context.organizationId, subject.id)
-        if (owner === null) throw new Error(`unknown ${subject.kind} ${String(subject.id)}`)
+        if (owner === null) throw new GatewayInputError(`unknown ${subject.kind} ${String(subject.id)}`)
         const column = subject.kind === 'user' ? 'user_id' : 'project_id'
         const result = await client.query(`INSERT INTO harness.model_runtime_intake_tokens
           (organization_id,runtime_id,node_id,${column},token_hash)
@@ -1533,14 +1540,14 @@ export class PostgresModelGovernanceService {
     if (subject.kind === 'user') {
       await transaction(this.context.pool, async client => {
         const user = await this.mutationUser(client, subject.id)
-        if (user === null) throw new Error(`unknown user ${String(subject.id)}`)
+        if (user === null) throw new GatewayInputError(`unknown user ${String(subject.id)}`)
         await client.query(`INSERT INTO harness.model_intake_tokens(user_id,token_hash)
           VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET token_hash=excluded.token_hash,created_at=now()`,
         [user, tokenHash(token)])
       })
     } else {
       const project = await internalProjectId(this.context.pool, this.context.organizationId, subject.id)
-      if (project === null) throw new Error(`unknown project ${String(subject.id)}`)
+      if (project === null) throw new GatewayInputError(`unknown project ${String(subject.id)}`)
       await this.context.pool.query(`INSERT INTO harness.project_model_intake_tokens(project_id,token_hash)
         VALUES($1,$2) ON CONFLICT(project_id) DO UPDATE SET token_hash=excluded.token_hash,created_at=now()`,
       [project, tokenHash(token)])
@@ -1581,8 +1588,8 @@ export class PostgresModelGovernanceService {
     subjectId = nonEmpty(subjectId, 'subjectId')
     await this.configurationMutation(async client => {
       if (subjectType === 'role') {
-        if (subjectId !== 'admin' && subjectId !== 'user') throw new Error('role quota subject must be admin or user')
-        if (tokenLimit === 'inherit' || costLimit === 'inherit') throw new Error('role quotas cannot inherit')
+        if (subjectId !== 'admin' && subjectId !== 'user') throw new GatewayInputError('role quota subject must be admin or user')
+        if (tokenLimit === 'inherit' || costLimit === 'inherit') throw new GatewayInputError('role quotas cannot inherit')
         await client.query(`INSERT INTO harness.role_quotas(
           organization_id,role,token_limit,company_cost_limit
         ) VALUES($1,$2,$3,$4) ON CONFLICT(organization_id,role) DO UPDATE SET
@@ -1595,17 +1602,17 @@ export class PostgresModelGovernanceService {
       }
       const publicId = Number(subjectId)
       if (!Number.isSafeInteger(publicId) || publicId <= 0) {
-        throw new Error(`${subjectType} quota subject must be a positive ${subjectType} id`)
+        throw new GatewayInputError(`${subjectType} quota subject must be a positive ${subjectType} id`)
       }
       if (subjectType === 'project') {
         const project = await this.mutationProject(client, publicId)
-        if (project === null) throw new Error(`unknown project ${subjectId}`)
+        if (project === null) throw new GatewayInputError(`unknown project ${subjectId}`)
         if (tokenLimit === 'inherit' && costLimit === 'inherit') {
           await client.query('DELETE FROM harness.project_quotas WHERE project_id=$1', [project])
           return
         }
         if (tokenLimit === 'inherit' || costLimit === 'inherit') {
-          throw new Error('project quota fields must both inherit or both be explicit')
+          throw new GatewayInputError('project quota fields must both inherit or both be explicit')
         }
         await client.query(`INSERT INTO harness.project_quotas(
           project_id,token_limit,company_cost_limit
@@ -1618,7 +1625,7 @@ export class PostgresModelGovernanceService {
         return
       }
       const user = await this.mutationUser(client, publicId)
-      if (user === null) throw new Error(`unknown user ${subjectId}`)
+      if (user === null) throw new GatewayInputError(`unknown user ${subjectId}`)
       if (tokenLimit === 'inherit' && costLimit === 'inherit') {
         await client.query('DELETE FROM harness.user_quotas WHERE user_id=$1', [user])
         return
@@ -1638,7 +1645,7 @@ export class PostgresModelGovernanceService {
 
   async projectQuota(projectId: number): Promise<ProjectQuotaView> {
     const project = await internalProjectId(this.context.pool, this.context.organizationId, projectId)
-    if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+    if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
     const quota = await this.context.pool.query<{ token_limit: string | null; company_cost_limit: string | null }>(`SELECT
       token_limit::text,company_cost_limit::text FROM harness.project_quotas WHERE project_id=$1`, [project])
     const projectLimits = quota.rows[0]
@@ -1668,7 +1675,7 @@ export class PostgresModelGovernanceService {
 
   async userQuota(userId: number): Promise<UserQuotaView> {
     const user = await internalUserId(this.context.pool, this.context.organizationId, userId)
-    if (user === null) throw new Error(`unknown user ${String(userId)}`)
+    if (user === null) throw new GatewayInputError(`unknown user ${String(userId)}`)
     const result = await this.context.pool.query<{
       token_mode: 'inherit' | 'unlimited' | 'custom'
       token_limit: string | null
@@ -1911,13 +1918,13 @@ export class PostgresModelGovernanceService {
   async registrationReport(filter: ModelRegistrationFilter = {}): Promise<ModelRegistrationReport> {
     const offset = filter.offset ?? 0
     const limit = filter.limit ?? 100
-    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('registration offset must be a non-negative safe integer')
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new Error('registration limit must be from 1 through 500')
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new GatewayInputError('registration offset must be a non-negative safe integer')
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new GatewayInputError('registration limit must be from 1 through 500')
     const values: unknown[] = [this.context.organizationId]
     const clauses = ['e.organization_id=$1']
     const add = (sql: string, value: unknown): void => { values.push(value); clauses.push(sql.replace('?', `$${String(values.length)}`)) }
     if (filter.userId !== undefined) {
-      if (!Number.isSafeInteger(filter.userId) || filter.userId <= 0) throw new Error('userId must be a positive safe integer')
+      if (!Number.isSafeInteger(filter.userId) || filter.userId <= 0) throw new GatewayInputError('userId must be a positive safe integer')
       add('u.public_id=?', filter.userId)
     }
     if (filter.provider !== undefined) add('e.provider_key=?', nonEmpty(filter.provider, 'provider'))
@@ -1927,15 +1934,15 @@ export class PostgresModelGovernanceService {
         'provider-created', 'provider-modified', 'provider-deleted',
         'model-created', 'model-modified', 'model-deleted',
       ]
-      if (!actions.includes(filter.action)) throw new Error('invalid model registration action')
+      if (!actions.includes(filter.action)) throw new GatewayInputError('invalid model registration action')
       add('e.action=?', filter.action)
     }
     if (filter.fromMs !== undefined) {
-      if (!Number.isSafeInteger(filter.fromMs) || filter.fromMs < 0) throw new Error('fromMs must be a non-negative safe integer')
+      if (!Number.isSafeInteger(filter.fromMs) || filter.fromMs < 0) throw new GatewayInputError('fromMs must be a non-negative safe integer')
       add('e.occurred_at>=to_timestamp(?/1000.0)', filter.fromMs)
     }
     if (filter.toMs !== undefined) {
-      if (!Number.isSafeInteger(filter.toMs) || filter.toMs < 0) throw new Error('toMs must be a non-negative safe integer')
+      if (!Number.isSafeInteger(filter.toMs) || filter.toMs < 0) throw new GatewayInputError('toMs must be a non-negative safe integer')
       add('e.occurred_at<to_timestamp(?/1000.0)', filter.toMs)
     }
     const filtered = `FROM harness.model_registration_events e JOIN harness.users u
@@ -1958,7 +1965,7 @@ export class PostgresModelGovernanceService {
       ), effective_provider_state AS (
         SELECT user_id,provider_key,action FROM provider_state
         UNION ALL
-        SELECT state.user_id,state.provider_key,'provider-created'::text
+        SELECT DISTINCT state.user_id,state.provider_key,'provider-created'::text
         FROM model_state state
         WHERE state.action <> 'model-deleted'
           AND NOT EXISTS (
@@ -2023,7 +2030,7 @@ export class PostgresModelGovernanceService {
     const project = projectId === undefined
       ? undefined
       : await internalProjectId(this.context.pool, this.context.organizationId, projectId)
-    if (projectId !== undefined && project === null) throw new Error(`unknown project ${String(projectId)}`)
+    if (projectId !== undefined && project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
     const projectInternalId = project ?? undefined
     const rows = await this.contributorRows(this.context.pool, month, projectInternalId)
     const unattributed = await this.usageTotalsWhere(
@@ -2271,7 +2278,7 @@ export class PostgresModelGovernanceService {
         ON m.organization_id=u.organization_id AND m.user_id=u.id
       WHERE u.organization_id=$1 AND u.public_id=$2`, [this.context.organizationId, userId])
     const identity = user.rows[0]
-    if (identity === undefined) throw new Error(`unknown user ${String(userId)}`)
+    if (identity === undefined) throw new GatewayInputError(`unknown user ${String(userId)}`)
     const row = await this.usageTotals(queryable, { kind: 'user', id: userId }, identity.id, month)
     const userQuota = await queryable.query<{
       token_mode: 'inherit' | 'unlimited' | 'custom'
@@ -2313,7 +2320,7 @@ export class PostgresModelGovernanceService {
     const project = await queryable.query<{ id: string }>(`SELECT id FROM harness.projects
       WHERE organization_id=$1 AND public_id=$2`, [this.context.organizationId, projectId])
     const identity = project.rows[0]
-    if (identity === undefined) throw new Error(`unknown project ${String(projectId)}`)
+    if (identity === undefined) throw new GatewayInputError(`unknown project ${String(projectId)}`)
     const row = await this.usageTotals(queryable, { kind: 'project', id: projectId }, identity.id, month)
     const quota = await queryable.query<{ token_limit: string | null; company_cost_limit: string | null }>(`SELECT
       token_limit::text,company_cost_limit::text FROM harness.project_quotas WHERE project_id=$1`, [identity.id])
@@ -2630,7 +2637,7 @@ export class PostgresModelGovernanceService {
     const ids: string[] = []
     for (const [index, model] of models.entries()) {
       const id = typeof model.id === 'string' ? model.id.trim() : ''
-      if (id === '') throw new Error(`project provider ${provider} model ${String(index + 1)} must have an id`)
+      if (id === '') throw new GatewayInputError(`project provider ${provider} model ${String(index + 1)} must have an id`)
       const name = typeof model.name === 'string' && model.name.trim() !== '' ? model.name.trim() : id
       ids.push(id)
       await queryable.query(`INSERT INTO harness.project_model_catalog(
@@ -2745,7 +2752,7 @@ export class PostgresModelGovernanceService {
     const ids: string[] = []
     for (const [index, model] of models.entries()) {
       const id = typeof model.id === 'string' ? model.id.trim() : ''
-      if (id === '') throw new Error(`provider ${provider} model ${String(index + 1)} must have an id`)
+      if (id === '') throw new GatewayInputError(`provider ${provider} model ${String(index + 1)} must have an id`)
       const name = typeof model.name === 'string' && model.name.trim() !== '' ? model.name.trim() : id
       ids.push(id)
       const stored = await queryable.query<{ id: string }>(`INSERT INTO harness.model_catalog(

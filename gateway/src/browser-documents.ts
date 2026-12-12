@@ -52,15 +52,25 @@ async function writeOverviewStream(
   const unsubscribe = monitor?.subscribe(subject => {
     if (subject.userId === undefined || subject.userId === actorId) controller.abort(changed)
   })
-  let provisionalBytes = 0
+  const tooLarge = new DocumentCatalogError('DOCUMENT_RESPONSE_TOO_LARGE', 502, 'Document overview is too large.')
+  const failureFrame = (failure: DocumentCatalogError) => ({
+    type: 'error', status: failure.status, error: { code: failure.code, message: failure.message },
+  })
+  const encode = (frame: unknown) => `${JSON.stringify(frame)}\n`
+  const fallback = encode(failureFrame(tooLarge))
+  const reserve = Math.max(Buffer.byteLength(fallback), Buffer.byteLength(encode(failureFrame(changed))))
+  let remaining = limit
   const write = async (frame: unknown, lifetime: AbortSignal, provisional = false): Promise<void> => {
     lifetime.throwIfAborted()
-    const line = `${JSON.stringify(frame)}\n`
+    let line = encode(frame)
     const bytes = Buffer.byteLength(line)
-    if (provisional) {
-      if (provisionalBytes + bytes > limit) return
-      provisionalBytes += bytes
-    } else if (bytes > limit) throw new DocumentCatalogError('DOCUMENT_RESPONSE_TOO_LARGE', 502, 'Document overview is too large.')
+    // Once a progress line is visible the stream must still have room to terminate.
+    if (provisional && bytes + reserve > remaining) return
+    if (bytes > remaining) {
+      if (!response.headersSent) throw tooLarge
+      line = fallback
+    }
+    remaining -= Buffer.byteLength(line)
     if (!response.headersSent) response.writeHead(200, { 'content-type': BROWSER_DOCUMENT_OVERVIEW_STREAM,
       'cache-control': 'no-store, no-transform', 'x-accel-buffering': 'no' })
     if (!response.write(line)) await once(response, 'drain', { signal: lifetime })
@@ -82,7 +92,7 @@ async function writeOverviewStream(
     if (!response.headersSent) throw error
     const failure = error instanceof DocumentCatalogError ? error
       : new DocumentCatalogError('DOCUMENT_SCOPE_UNAVAILABLE', 503, 'The document directory is temporarily unavailable.')
-    await write({ type: 'error', status: failure.status, error: { code: failure.code, message: failure.message } }, browserSignal)
+    await write(failureFrame(failure), browserSignal)
   } finally {
     unsubscribe?.()
     controller.abort()

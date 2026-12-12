@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-web-e2e-managed-fixture-infrastructure.md
 document:
-  en: 39bab1e6e9e43284760d10423e28e89b86d8fe1b
-  zh: e68829e297d6b03402a01d457108d91ee56374df
+  en: 54d498e04c80883277fc3fb4b12135182f168061
+  zh: 2c3c1c7cfe2b93855cd067be5d272a26a0a18475
 /agent-note-rebuild-the-managed-composition-fixture-infrastructure-for-web-e2e:
   en: b19aa7ae08c09a1d
   zh: a30cf5f4e109a5ab
@@ -15,8 +15,8 @@ document:
   en: d8cc3843a5c4443e
   zh: af06a443ab4cda59
 /agent-note-rebuild-the-managed-composition-fixture-infrastructure-for-web-e2e/decision:
-  en: 2d8b35d86399cf49
-  zh: d5a50f839d93ddf5
+  en: babdcbcd9fdd649b
+  zh: fb3fc699e14046b8
 /agent-note-rebuild-the-managed-composition-fixture-infrastructure-for-web-e2e/consequences:
   en: 40ca6d7938e39f14
   zh: e7e4afd1ee694621

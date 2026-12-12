@@ -21,7 +21,7 @@ import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import type { MuxFrame, RpcRequest } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api/rpc'
-import { createApiProxy } from '@deepseek-ai/dsh-host-apiproxy'
+import { createApiProxy, InProcessApiClient, toFetchHandler } from '@deepseek-ai/dsh-host-apiproxy'
 import { sessionBackedInbox, unsupportedInbox } from '../../../core/agent-loop/tests/inbox-helpers.ts'
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
@@ -136,9 +136,10 @@ describe('session.history projections block', () => {
         frames.push(envelope.payload)
         if (frames.some(f => f.type === 'session/event')) abort.abort()
       }
-    })().catch(() => {})
+    })()
     seedMessages(session, 1)
     await drained
+    expect(frames).toContainEqual(expect.objectContaining({ type: 'session/event', sessionId: session.id }))
     expect(frames.some(f => f.type === 'session/projection' && f.key === 'imageLimits')).toBe(false)
   })
 
@@ -214,10 +215,11 @@ describe('session.history projections block', () => {
         frames.push(envelope.payload)
         if (envelope.payload.type === 'session/event') abort.abort()
       }
-    })().catch(() => {})
+    })()
 
     seedMessages(session, 1)
     await drained
+    expect(frames).toContainEqual(expect.objectContaining({ type: 'session/event', sessionId: session.id }))
 
     const history = await proxy.sessions.history(request({ sessionId: session.id }))
     if (!history.result.ok) throw new Error('history failed')
@@ -521,6 +523,32 @@ describe('session/projection push frame', () => {
     } finally {
       abort.abort()
       await stream.return?.()
+    }
+  })
+
+  it('keeps a slow Fetch SSE reader bounded while durable events arrive across separate tasks', async () => {
+    const { ctx, session } = await harness(false)
+    const abort = new AbortController()
+    const client = new InProcessApiClient(toFetchHandler(api(ctx)))
+    const stream = client.events.mux({}, abort.signal)[Symbol.asyncIterator]()
+    try {
+      expect(await nextFrame(stream)).toMatchObject({ type: 'session/subscribed', sessionId: session.id })
+      // One frame can fill the Fetch response's read-ahead slot while the reader is paused.
+      seedMessages(session, 1)
+      await new Promise<undefined>(resolve => setImmediate(resolve, undefined))
+      for (let batch = 0; batch < 9; batch++) {
+        seedMessages(session, 128)
+        await new Promise<undefined>(resolve => setImmediate(resolve, undefined))
+      }
+      expect(await nextFrame(stream)).toMatchObject({ type: 'session/event', event: { seq: 0 } })
+      expect(await nextFrame(stream)).toMatchObject({
+        type: 'stream/error', error: { code: 'internal', message: 'event stream queue limit exceeded' },
+      })
+      expect((await stream.next()).done).toBe(true)
+    } finally {
+      abort.abort()
+      await stream.return?.()
+      await ctx.fiber.dispose()
     }
   })
 

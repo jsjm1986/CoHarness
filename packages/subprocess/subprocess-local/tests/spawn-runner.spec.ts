@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -23,6 +24,8 @@ import {
   cleanupLinuxLaunchFiles,
   consumeLinuxLaunchRequest,
   createLinuxLaunchFiles,
+  LINUX_REQUEST_KEY_ENV,
+  parseLinuxLaunchRequest,
   deserializeRunnerError,
   isWindowsTerminateRequest,
   linuxLaunchFilesFromLocator,
@@ -86,7 +89,8 @@ class FakeRunnerHost extends EventEmitter {
   }
 }
 
-function hostArgument(host: FakeRunnerHost): Parameters<typeof runSpawnRunner>[2] {
+function hostArgument(host: FakeRunnerHost, files?: ReturnType<typeof createLinuxLaunchFiles>): Parameters<typeof runSpawnRunner>[2] {
+  if (files !== undefined) host.env[LINUX_REQUEST_KEY_ENV] = files.requestKey
   return host as unknown as Parameters<typeof runSpawnRunner>[2]
 }
 
@@ -127,20 +131,25 @@ async function runWindows(
 
 describe('closed runner protocol', () => {
   it.each([null, 'pipe', [1, 7], ['2']].map(pipeFds => ({ pipeFds })))('rejects invalid child-owned pipe descriptors: $pipeFds', ({ pipeFds }) => {
-    const files = track(createLinuxLaunchFiles({ cwd: '/work', env: {} }))
-    writeFileSync(files.requestPath, JSON.stringify({ cwd: '/work', env: {}, pipeFds }))
-    expect(() => consumeLinuxLaunchRequest(files.requestPath)).toThrow('invalid Linux launch request')
+    expect(() => parseLinuxLaunchRequest({ cwd: '/work', env: {}, pipeFds })).toThrow('invalid Linux launch request')
   })
 
   it('preserves the explicit control request and rejects other transport values', () => {
     const files = track(createLinuxLaunchFiles({ cwd: '/target', env: {}, control: 'pipe' }))
-    expect(consumeLinuxLaunchRequest(files.requestPath)).toEqual({ cwd: '/target', env: {}, control: 'pipe' })
+    expect(consumeLinuxLaunchRequest(files.requestPath, files.requestKey)).toEqual({ cwd: '/target', env: {}, control: 'pipe' })
     expect(parseWindowsStartRequest({ type: 'start', cwd: 'C:\\target', env: {}, control: 'pipe' }))
       .toEqual({ type: 'start', cwd: 'C:\\target', env: {}, control: 'pipe' })
-    const invalid = track(createLinuxLaunchFiles({ cwd: '/target', env: {} }))
-    writeFileSync(invalid.requestPath, JSON.stringify({ cwd: '/target', env: {}, control: 'ipc' }))
-    expect(() => consumeLinuxLaunchRequest(invalid.requestPath)).toThrow('invalid Linux launch request')
+    expect(() => parseLinuxLaunchRequest({ cwd: '/target', env: {}, control: 'ipc' })).toThrow('invalid Linux launch request')
     expect(() => parseWindowsStartRequest({ type: 'start', cwd: 'C:\\target', env: {}, control: 'ipc' })).toThrow()
+  })
+
+  it('keeps the target environment out of an unconsumed launch file', () => {
+    const env = { DSH_TEST_MARKER: 'unconsumed-test-process-environment' }
+    const files = track(createLinuxLaunchFiles({ cwd: '/temporary', env }))
+    const bytes = readFileSync(files.requestPath)
+    expect(bytes.includes(env.DSH_TEST_MARKER)).toBe(false)
+    expect(readdirSync(files.directory)).toEqual(['launch-request.json'])
+    expect(() => consumeLinuxLaunchRequest(files.requestPath, undefined)).toThrow('invalid Linux launch request')
   })
 
   it('creates, consumes, reports through, and cleans one private Linux exchange', () => {
@@ -149,8 +158,8 @@ describe('closed runner protocol', () => {
       expect(statSync(files.directory).mode & 0o777).toBe(0o700)
       expect(statSync(files.requestPath).mode & 0o777).toBe(0o600)
     }
-    expect(linuxLaunchFilesFromLocator(files.requestPath)).toEqual(files)
-    expect(consumeLinuxLaunchRequest(files.requestPath)).toEqual({ cwd: '/target', env: { A: '1' } })
+    expect(files).toMatchObject(linuxLaunchFilesFromLocator(files.requestPath))
+    expect(consumeLinuxLaunchRequest(files.requestPath, files.requestKey)).toEqual({ cwd: '/target', env: { A: '1' } })
     expect(existsSync(files.requestPath)).toBe(false)
 
     const failure = Object.assign(new Error('spawn missing'), {
@@ -194,8 +203,7 @@ describe('closed runner protocol', () => {
 
   it('strictly rejects malformed Linux and Windows messages', () => {
     const files = track(createLinuxLaunchFiles({ cwd: '/ok', env: {} }))
-    writeFileSync(files.requestPath, JSON.stringify({ cwd: '/ok', env: {}, extra: true }))
-    expect(() => consumeLinuxLaunchRequest(files.requestPath)).toThrow('invalid Linux launch request')
+    expect(() => parseLinuxLaunchRequest({ cwd: '/ok', env: {}, extra: true })).toThrow('invalid Linux launch request')
     expect(() => linuxLaunchFilesFromLocator('relative.json')).toThrow('invalid Linux launch-request locator')
     expect(readLinuxStartupError(files.startupErrorPath)).toBeUndefined()
     writeFileSync(files.startupErrorPath, 'null')
@@ -478,9 +486,10 @@ describe('Linux one-shot exec bootstrap', () => {
     const execve = vi.fn((_file: string, _argv: string[], _env: Record<string, string>) => {
       throw Object.assign(new Error('not found'), { code: 'ENOENT' })
     })
-    await runSpawnRunner(files.requestPath, ['--', 'tool', 'literal arg'], hostArgument(host), internals({ execve }))
+    await runSpawnRunner(files.requestPath, ['--', 'tool', 'literal arg'], hostArgument(host, files), internals({ execve }))
     expect(host.directory).toBe('/final/work')
     expect(host.env[SUBPROCESS_RUNNER_ENV]).toBeUndefined()
+    expect(host.env[LINUX_REQUEST_KEY_ENV]).toBeUndefined()
     expect(execve.mock.calls.map(call => call[0])).toEqual([
       '/final/work/relative/tool',
       '/final/work/tool',
@@ -507,7 +516,7 @@ describe('Linux one-shot exec bootstrap', () => {
     const execve = vi.fn((_file: string, _argv: string[], _env: Record<string, string>): never => {
       throw Object.assign(new Error('not found'), { code: 'ENOENT' })
     })
-    await runSpawnRunner(files.requestPath, ['--', 'tool'], hostArgument(host), internals({ execve }))
+    await runSpawnRunner(files.requestPath, ['--', 'tool'], hostArgument(host, files), internals({ execve }))
     expect(host.directory).toBe('/base/work')
     expect(execve.mock.calls.map(call => call[0])).toEqual([
       '/base/work/bin/tool',
@@ -521,7 +530,7 @@ describe('Linux one-shot exec bootstrap', () => {
     await runSpawnRunner(
       rootFiles.requestPath,
       ['--', 'tool'],
-      hostArgument(new FakeRunnerHost()),
+      hostArgument(new FakeRunnerHost(), rootFiles),
       internals({ execve: rootExecve }),
     )
     expect(rootExecve).toHaveBeenCalledWith('/tool', ['tool'], { PATH: '' }, undefined, undefined)
@@ -542,7 +551,7 @@ describe('Linux one-shot exec bootstrap', () => {
         code: existsSync(file) ? 'EIO' : 'ENOENT',
       })
     })
-    await runSpawnRunner(files.requestPath, ['--', 'tool'], hostArgument(new FakeRunnerHost()), internals({ execve }))
+    await runSpawnRunner(files.requestPath, ['--', 'tool'], hostArgument(new FakeRunnerHost(), files), internals({ execve }))
     expect(execve).toHaveBeenCalledWith(`${cwd}/link/../tool`, ['tool'], { PATH: 'link/..' }, undefined, undefined)
     expect(readLinuxStartupError(files.startupErrorPath)).toMatchObject({
       type: 'error', error: { code: 'EIO' },
@@ -557,7 +566,7 @@ describe('Linux one-shot exec bootstrap', () => {
     await runSpawnRunner(
       files.requestPath,
       ['--', 'tool', 'literal arg'],
-      hostArgument(new FakeRunnerHost()),
+      hostArgument(new FakeRunnerHost(), files),
       internals({ execve: execve as never }),
     )
     expect(execve.mock.calls).toEqual([
@@ -574,7 +583,7 @@ describe('Linux one-shot exec bootstrap', () => {
     const execve = vi.fn((_file: string) => {
       throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES', errno: -13 })
     })
-    await runSpawnRunner(files.requestPath, ['--', 'tool'], hostArgument(new FakeRunnerHost()), internals({ execve }))
+    await runSpawnRunner(files.requestPath, ['--', 'tool'], hostArgument(new FakeRunnerHost(), files), internals({ execve }))
     expect(execve.mock.calls.map(call => call[0])).toEqual(['/usr/bin/tool', '/bin/tool'])
     expect(readLinuxStartupError(files.startupErrorPath)).toMatchObject({
       type: 'error',
@@ -589,11 +598,11 @@ describe('Linux one-shot exec bootstrap', () => {
 
     const explicit = track(createLinuxLaunchFiles({ cwd: '/work', env: {} }))
     const fatal = vi.fn(() => { throw Object.assign(new Error('bad executable'), { code: 'EIO' }) })
-    await runSpawnRunner(explicit.requestPath, ['--', './tool'], hostArgument(new FakeRunnerHost()), internals({ execve: fatal }))
+    await runSpawnRunner(explicit.requestPath, ['--', './tool'], hostArgument(new FakeRunnerHost(), explicit), internals({ execve: fatal }))
     expect(fatal).toHaveBeenCalledOnce()
 
     const stackless = track(createLinuxLaunchFiles({ cwd: '/work', env: {} }))
-    await runSpawnRunner(stackless.requestPath, ['--', './tool'], hostArgument(new FakeRunnerHost()), internals({
+    await runSpawnRunner(stackless.requestPath, ['--', './tool'], hostArgument(new FakeRunnerHost(), stackless), internals({
       execve: vi.fn(() => { throw new Error('unclassified failure') }),
     }))
     expect(readLinuxStartupError(stackless.startupErrorPath)).toMatchObject({
@@ -604,7 +613,7 @@ describe('Linux one-shot exec bootstrap', () => {
     const searchedExecve = vi.fn()
       .mockImplementationOnce(() => { throw Object.assign(new Error('not a directory'), { code: 'ENOTDIR' }) })
       .mockImplementationOnce(() => { throw Object.assign(new Error('I/O failure'), { code: 'EIO' }) })
-    await runSpawnRunner(searched.requestPath, ['--', 'tool'], hostArgument(new FakeRunnerHost()), internals({
+    await runSpawnRunner(searched.requestPath, ['--', 'tool'], hostArgument(new FakeRunnerHost(), searched), internals({
       execve: searchedExecve as never,
     }))
     expect(readLinuxStartupError(searched.startupErrorPath)).toMatchObject({
@@ -615,7 +624,7 @@ describe('Linux one-shot exec bootstrap', () => {
   it('publishes request and early protocol failures through the single error branch', async () => {
     const files = track(createLinuxLaunchFiles({ cwd: '/work', env: {} }))
     writeFileSync(files.requestPath, '{')
-    await runSpawnRunner(files.requestPath, ['--', 'tool'], hostArgument(new FakeRunnerHost()), internals())
+    await runSpawnRunner(files.requestPath, ['--', 'tool'], hostArgument(new FakeRunnerHost(), files), internals())
     expect(readLinuxStartupError(files.startupErrorPath)).toMatchObject({ type: 'error' })
 
     const early = track(createLinuxLaunchFiles({ cwd: '/work', env: {} }))

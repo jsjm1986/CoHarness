@@ -1,4 +1,4 @@
-import { Context, Inject, Service, type Plugin } from '@deepseek-ai/cordis'
+import { Context, Inject, Service, type Fiber, type Plugin } from '@deepseek-ai/cordis'
 import type { Dict } from '@deepseek-ai/cosmokit'
 import { ModuleLoader, type ModuleJob, type ResolveResult } from '@deepseek-ai/cordis-plugin-loader'
 import type { Include } from '@deepseek-ai/cordis-plugin-include'
@@ -63,7 +63,7 @@ class Hmr extends Service {
    * Files that should be reloaded (accepted changes).
    * Includes all stashed files and their dependents.
    */
-  private accepted!: Set<string>
+  private accepted = new Set<string>()
 
   /**
    * Files that should NOT be reloaded.
@@ -73,6 +73,7 @@ class Hmr extends Service {
 
   /** Stashed file changes waiting to be processed */
   private stashed = new Set<string>()
+  private reloadTail = Promise.resolve()
 
   constructor(ctx: Context, public config: Hmr.Config) {
     super(ctx, 'hmr')
@@ -138,7 +139,7 @@ class Hmr extends Service {
       // Partial reload: the file is in the ESM loadCache
       // In Node 24, both CJS and ESM modules imported via import() end up
       // in loadCache, so this check covers all module formats.
-      if (loader.internal!.loadCache.has(url)) {
+      if (loader.internal!.loadCache.has(url) || this.accepted.has(url)) {
         this.stashed.add(url)
         return partialReload()
       }
@@ -194,15 +195,15 @@ class Hmr extends Service {
    * dependents are accepted. A file is declined if all its dependents are
    * declined or if it's an external.
    */
-  private async analyzeChanges() {
+  private async analyzeChanges(changes: Set<string>) {
     const pending: string[] = []
 
-    this.accepted = new Set(this.stashed)
+    this.accepted = new Set(changes)
     this.declined = new Set(this.externals)
 
     const isExcluded = (url: string) => url.startsWith('node:') || url.includes('/node_modules/')
 
-    await Promise.all([...this.stashed].map(async (url) => {
+    await Promise.all([...changes].map(async (url) => {
       const children = await this.getLinked(url)
       for (const child of children) {
         if (this.accepted.has(child) || this.declined.has(child) || isExcluded(child)) continue
@@ -249,8 +250,28 @@ class Hmr extends Service {
     }
   }
 
-  private async partialReload() {
-    await this.analyzeChanges()
+  private partialReload() {
+    const task = this.reloadTail.then(async () => {
+      const changes = this.stashed
+      if (!changes.size) return
+      this.stashed = new Set()
+      let committed = false
+      try {
+        committed = await this.reloadChanges(changes)
+      } finally {
+        this.accepted.clear()
+        if (!committed) {
+          for (const url of changes) this.stashed.add(url)
+        }
+      }
+    })
+    // The caller receives the failure. A later edit can still start a new batch.
+    this.reloadTail = task.catch(() => undefined)
+    return task
+  }
+
+  private async reloadChanges(changes: Set<string>) {
+    await this.analyzeChanges(changes)
 
     const pending = new Map<ModuleJob, Plugin>()
     const reloads = new Map<Plugin, Reload>()
@@ -348,56 +369,73 @@ class Hmr extends Service {
       }
     } catch (e) {
       handleError(this.ctx, e)
-      return rollback()
+      rollback()
+      return false
     }
 
-    const reload = (plugin: any, runtime: Plugin.Runtime) => {
-      if (!runtime) return
-      for (const oldFiber of runtime.fibers) {
-        const fiber = oldFiber.parent.registry.plugin(plugin, oldFiber._config, this.getOuterStack)
-        fiber.entry = oldFiber.entry
-        if (fiber.entry) fiber.entry.fiber = fiber
+    const reload = async (plugin: Plugin, originals: Fiber[], mounted: Fiber[]) => {
+      for (const oldFiber of originals) {
+        // A replaced parent owns the creation of its new children.
+        if (oldFiber.parent.fiber.uid === null) continue
+        const fiber = oldFiber.parent.registry.plugin(plugin, oldFiber._config, this.getOuterStack).ctx.fiber
+        mounted.push(fiber)
+        if (oldFiber.entry && oldFiber.entry !== oldFiber.parent.fiber.entry) {
+          fiber.entry = oldFiber.entry
+          fiber.entry.fiber = fiber
+        }
       }
+      await Promise.all(mounted.map(fiber => fiber.await()))
     }
 
+    const removed = new Map<Plugin, { path: string, originals: Fiber[], mounted: Fiber[] }>()
     try {
       for (const [plugin, { filename, runtime }] of reloads) {
-        if (!runtime) continue
+        if (!runtime || this.ctx.registry.get(plugin) !== runtime) continue
         const path = relative(this.baseDir, fileURLToPath(filename))
-
+        const originals = [...runtime.fibers]
+        const mounted: Fiber[] = []
+        removed.set(plugin, { path, originals, mounted })
         try {
           this.ctx.registry.delete(plugin)
-        } catch (err) {
-          this.ctx.logger.warn('failed to dispose plugin at %C', path)
-          this.ctx.logger.warn(err)
-        }
-
-        try {
-          reload(attempts[filename], runtime)
-          this.ctx.logger.info('reload plugin at %C', path)
+          // A disposed fiber retains any previous startup error.
+          await Promise.allSettled(originals.map(fiber => fiber.await()))
+          await reload(attempts[filename], originals, mounted)
         } catch (err) {
           this.ctx.logger.warn('failed to reload plugin at %C', path)
-          this.ctx.logger.warn(err)
           throw err
         }
       }
-    } catch {
-      // Rollback: restore caches and re-register old plugins
+      // A later provider can activate an earlier, pending replacement.
+      await this.ctx.loader.await()
+      for (const { mounted } of removed.values()) {
+        await Promise.all(mounted.map(fiber => fiber.await()))
+      }
+    } catch (error) {
+      this.ctx.logger.warn(error)
       rollback()
-      for (const [plugin, { filename, runtime }] of reloads) {
-        if (!runtime) continue
+      const replacements = [...removed.values()].flatMap(item => item.mounted)
+      for (const { runtime } of replacements) {
+        if (runtime && this.ctx.registry.get(runtime.callback) === runtime) {
+          this.ctx.registry.delete(runtime.callback)
+        }
+      }
+      await Promise.allSettled(replacements.map(fiber => fiber.await()))
+      for (const [plugin, { originals }] of removed) {
         try {
-          this.ctx.registry.delete(attempts[filename])
-          reload(plugin, runtime)
+          await reload(plugin, originals, [])
         } catch (err) {
           this.ctx.logger.warn(err)
         }
       }
-      return
+      await this.ctx.loader.await()
+      return false
     }
 
+    for (const { path } of removed.values()) {
+      this.ctx.logger.info('reload plugin at %C', path)
+    }
     this.ctx.emit('hmr/reload', reloads)
-    this.stashed = new Set()
+    return true
   }
 }
 

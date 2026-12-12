@@ -3,9 +3,12 @@ import type { PoolClient } from 'pg'
 import { transaction } from './database.ts'
 import { lockAdministrator } from './administrator-authority.ts'
 import type { PostgresRuntimeContext } from './runtime-context.ts'
+import { DESKTOP_HISTORY_LIMIT, desktopSnapshotPage } from '../desktop-coordinator.ts'
 import type {
   DesktopCoordinatorRepository,
   DesktopCoordinatorTx,
+  DesktopHistoryCursor,
+  DesktopSnapshot,
   DesktopGrantPatch,
   DesktopGrantRow,
   DesktopGrantState,
@@ -280,19 +283,25 @@ export class PostgresDesktopCoordinatorRepository implements DesktopCoordinatorR
     })
   }
 
-  async snapshot(resourceKey: string): Promise<{ resource: DesktopResourceRow | undefined; grants: DesktopGrantRow[]; queue: DesktopQueueRow[] }> {
+  async snapshot(resourceKey: string, cursor?: DesktopHistoryCursor): Promise<DesktopSnapshot> {
     const scoped = scopedKey(this.context.organizationId, resourceKey)
-    const { rows: resources } = await this.context.pool.query<PgResourceRow>(
-      `SELECT * FROM harness.desktop_resources WHERE resource_key = $1`, [scoped])
-    const { rows: grants } = await this.context.pool.query<PgGrantRow>(
-      `SELECT * FROM harness.desktop_grants WHERE resource_key = $1 ORDER BY acquired_at`, [scoped])
-    const { rows: queue } = await this.context.pool.query<PgQueueRow>(
-      `SELECT * FROM harness.desktop_queue WHERE resource_key = $1 ORDER BY position`, [scoped])
-    return {
-      resource: resources[0] === undefined ? undefined : resourceOf(this.context.organizationId, resources[0]),
-      grants: grants.map(row => grantOf(this.context.organizationId, row)),
-      queue: queue.map(row => queueOf(this.context.organizationId, row)),
-    }
+    return transaction(this.context.pool, async (client) => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+      const { rows: resources } = await client.query<PgResourceRow>(
+        `SELECT * FROM harness.desktop_resources WHERE resource_key = $1`, [scoped])
+      const { rows: grants } = await client.query<PgGrantRow>(
+        `SELECT * FROM harness.desktop_grants WHERE resource_key = $1 AND state <> 'released'
+         UNION ALL (SELECT * FROM harness.desktop_grants WHERE resource_key = $1 AND state = 'released'
+           AND ($2::bigint IS NULL OR fencing < $2) ORDER BY fencing DESC LIMIT $3) ORDER BY fencing`,
+        [scoped, cursor?.beforeFencing ?? null, DESKTOP_HISTORY_LIMIT + 1])
+      const { rows: queue } = await client.query<PgQueueRow>(
+        `SELECT * FROM harness.desktop_queue WHERE resource_key = $1 AND state = 'queued'
+         UNION ALL (SELECT * FROM harness.desktop_queue WHERE resource_key = $1 AND state <> 'queued'
+           AND ($2::bigint IS NULL OR position < $2) ORDER BY position DESC LIMIT $3) ORDER BY position`,
+        [scoped, cursor?.beforePosition ?? null, DESKTOP_HISTORY_LIMIT + 1])
+      return desktopSnapshotPage(resources[0] === undefined ? undefined : resourceOf(this.context.organizationId, resources[0]),
+        grants.map(row => grantOf(this.context.organizationId, row)), queue.map(row => queueOf(this.context.organizationId, row)))
+    })
   }
 
   async listResources(): Promise<DesktopResourceRow[]> {

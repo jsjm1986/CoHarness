@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/session-turn-outline/README.md
 document:
-  en: 615e52e307bf391e7f93ba9a95859c4179528498
-  zh: 5bf1ec326bd7050362e887ea0565d57ddd398cfb
+  en: fe168e921f4ac7ebcae840223ffd396e92270400
+  zh: c5b81728c519468603b97ec2b1fff0bf8cad44f8
 /:
   en: fe16836afda4a161
   zh: f8357b355323eff7
@@ -24,8 +24,8 @@ document:
   en: 1ff253c3946b4ebe
   zh: 103f66630a01e5f8
 /deepseek-ai-dsh-session-turn-outline/use-this-package/what-an-entry-means:
-  en: faf6f2af56847bd3
-  zh: fdf0e21dccde33d5
+  en: 6295a5932bf3e5b7
+  zh: b67f827f377d8dc2
 /deepseek-ai-dsh-session-turn-outline/use-this-package/failures-and-recovery:
   en: cdfa6afebdb1926a
   zh: d762a515be9de75f
@@ -52,7 +52,7 @@ document:
   zh: 10b529588772b11d
 /deepseek-ai-dsh-session-turn-outline/known-limitations-and-deferred-work:
   en: a304c63504adf171
-  zh: 8a76e726962c6fa4
+  zh: a4a120b6d5e2b9d3
 /deepseek-ai-dsh-session-turn-outline/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

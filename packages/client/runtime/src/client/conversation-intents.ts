@@ -28,9 +28,12 @@ export interface ConversationIntentsSnapshot {
 
 type Prepare = (intent: ConversationIntent, signal: AbortSignal, transfer: () => void) => Promise<void>
 
+type ObserveAttempt = (attempt: Promise<void>, editing: AbortSignal) => void
+
 interface Entry {
   intent: ConversationIntent
   readonly prepare: Prepare
+  readonly existingKey: SessionId | undefined
   controller?: AbortController
 }
 
@@ -48,17 +51,30 @@ export class ConversationIntents {
   }
 
   /** Set up an editable draft synchronously, before starting the exact target operation.
-   * @param target - captured allocation, Workspace and optional workbench pane.
+   * @param destination - captured allocation, Workspace and optional workbench pane.
    * @param prepare - authenticated operation; invokes transfer only after acquiring the real composer.
-   * @returns the identity for this action.
+   * @param existingKey - browser key of an existing Session, including its Runtime and project. Omit for new reservations.
+   * @param observe - receive this attempt even when it uses a saved draft’s original preparation.
+   * @returns the resumed draft identity or the identity for this action.
    */
-  begin(target: Pick<ConversationIntent, 'target' | 'workspaceId' | 'label' | 'paneId'>, prepare: Prepare): string {
+  begin(
+    destination: Pick<ConversationIntent, 'target' | 'workspaceId' | 'label' | 'paneId'>,
+    prepare: Prepare, existingKey?: SessionId, observe?: ObserveAttempt,
+  ): string {
     this.hide()
+    if (existingKey !== undefined && destination.target.runtimeId !== undefined) {
+      for (const { intent, existingKey: key } of this.entries.values()) {
+        if (key !== existingKey || intent.target.runtimeId !== destination.target.runtimeId
+          || intent.target.nodeId !== destination.target.nodeId) continue
+        this.resume(intent.id, observe)
+        return intent.id
+      }
+    }
     const id = randomUUID()
-    const intent: ConversationIntent = { ...target, id, sessionId: `session-${id}` as SessionId,
+    const intent: ConversationIntent = { ...destination, id, sessionId: `session-${id}` as SessionId,
       draftId: `draft-${id}` as SessionDraftId, phase: 'preparing', text: '' }
-    this.entries.set(id, { intent, prepare })
-    this.resume(id)
+    this.entries.set(id, { intent, prepare, existingKey })
+    this.resume(id, observe)
     return id
   }
 
@@ -75,8 +91,9 @@ export class ConversationIntents {
 
   /** Retry the same reservation or reopen an interrupted draft.
    * @param id - existing local intent.
+   * @param observe - observe only the preparation started by this call.
    */
-  resume(id: string): void {
+  resume(id: string, observe?: ObserveAttempt): void {
     const entry = this.entries.get(id)
     if (entry === undefined || entry.controller !== undefined) return
     if (this.active !== id) this.hide()
@@ -86,12 +103,13 @@ export class ConversationIntents {
     const { failure: _failure, ...previous } = entry.intent
     entry.intent = { ...previous, phase: 'preparing' }
     this.publish()
-    void entry.prepare(entry.intent, controller.signal, () => {
+    const attempt = entry.prepare(entry.intent, controller.signal, () => {
       if (this.active !== id || controller.signal.aborted) return
       this.entries.delete(id)
       this.active = undefined
       this.publish()
-    }).catch((error: unknown) => {
+    })
+    void attempt.catch((error: unknown) => {
       if (entry.controller !== controller || controller.signal.aborted) return
       const refusal = error instanceof Error && ('status' in error && (error.status === 401 || error.status === 403)
         || 'code' in error && error.code === 'access-revoked' || error.name === 'ProjectReadOnlyError')
@@ -105,6 +123,7 @@ export class ConversationIntents {
       entry.intent = { ...entry.intent, phase: 'unavailable' }
       this.publish()
     })
+    observe?.(attempt, controller.signal)
   }
 
   /** Leave the editor while preserving any input for this intent. */

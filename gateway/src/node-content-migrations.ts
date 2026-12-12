@@ -4,7 +4,7 @@ import { escapeIdentifier } from 'pg'
 import { transaction } from './postgres/database.ts'
 import { NodeContentUnavailable, proveNodeContentVolume, type NodeContentOptions } from './node-content-store.ts'
 
-/** Verify physical placement before applying any DDL. Existing checked migrations must match byte for byte.
+/** Verify physical placement before applying any DDL. Installed SQL must match a recognized release digest.
  * @param options - node database and host-visible volume proof settings.
  * @param directory - reviewed node-only migration directory from the same release.
  * @param applicationRole - optional separately provisioned Gateway role.

@@ -85,6 +85,11 @@ export async function nodeMaintenanceFixture(pool: Pool) {
       const text = await response.text()
       return { status: response.status, body: text ? JSON.parse(text) : null }
     }
+    async function deployment() {
+      const response = await fetch(`${base}/admin/api/deployment`, { headers: { cookie } })
+      expect(response.status).toBe(200)
+      return await response.json() as import('../src/postgres/maintenance-service.ts').ClusterState
+    }
     async function node(name: string, managed = true) {
       const ticket = await nodes.issue(admin, { name, requestId: randomUUID() })
       const token = `dsh_node_${randomBytes(32).toString('base64url')}`
@@ -98,7 +103,7 @@ export async function nodeMaintenanceFixture(pool: Pool) {
       await maintenance.heartbeat(BigInt(state.maintenanceEpoch), writes)
       return state
     }
-    return { pool, context, cfg, org, admin, nodes, maintenance, repository, baseline, deps, request, node, enter,
+    return { pool, context, cfg, org, admin, nodes, maintenance, repository, baseline, deps, request, deployment, node, enter,
       starts: () => starts, writes: () => writes, writerAdmissions: () => writerAdmissions,
       shutdown: () => { shutdown = true }, [Symbol.asyncDispose]: close }
   } catch (error) { await close(); throw error }
@@ -122,6 +127,33 @@ export async function nodeMaintenanceTranscript(pool: Pool): Promise<string> {
   }
   expect(f.writerAdmissions()).toBe(initialWriters)
   lines.push('Three authenticated heartbeats: HTTP 200; same node and connection epoch; no business writer admitted; writers quiesced.')
+  const commit = 'a'.repeat(40)
+  const releaseId = `coharness-v0.3.0-rc.1-linux-x64-${commit.slice(0, 12)}`
+  const build = {
+    version: '0.3.0-rc.1', tag: 'coharness-v0.3.0-rc.1', commit, releaseId, platform: 'linux', arch: 'x64',
+    repository: 'example/coharness', workflowRun: '101', runtimeSha256: 'b'.repeat(64),
+    migrations: { governance: { latest: 156, sha256: 'c'.repeat(64) }, nodeContent: { latest: 16, sha256: 'd'.repeat(64) } },
+  } as const
+  const value = {
+    releaseId, build, installation: {
+      package: { build, archive: { file: `${releaseId}.tar.gz`, sha256: 'e'.repeat(64), bytes: 1000 } },
+      verifiedAt: '2026-12-11T00:00:00Z',
+      rollback: {
+        releaseId: 'verified-bridge', version: '0.2.1-rc.1.coharness.1',
+        source: { kind: 'commit', commit: 'f'.repeat(40) },
+        archive: { file: 'verified-bridge.tar.gz', sha256: '0'.repeat(64), bytes: 900 },
+        verifiedAt: '2026-12-11T00:00:00Z', verificationSha256: '1'.repeat(64),
+      },
+    },
+  } as const
+  await f.maintenance.heartbeat(1n, f.writes(), f.baseline, { bootId: randomUUID(), value })
+  const running = (await f.deployment()).nodes.find(item => item.nodeId === f.context.nodeId)?.release
+  expect(running).toMatchObject({ current: true, value })
+  lines.push(`Deployment reports CoHarness ${running!.value.build!.version}, commit ${running!.value.build!.commit}, archive ${running!.value.installation!.package.archive.file}, and verified fallback ${running!.value.installation!.rollback!.releaseId}.`)
+  await f.maintenance.heartbeat(1n, f.writes(), f.baseline)
+  expect((await f.deployment()).nodes.find(item => item.nodeId === f.context.nodeId)?.release).toMatchObject({ current: false, value })
+  lines.push('An older Gateway heartbeat preserves the last release observation and clears the running indicator.')
+
   const disconnected = await f.request('/internal/nodes/disconnect', { connectionId: node.connectionId, epoch: node.lease!.epoch }, node.token)
   expect(disconnected.status).toBe(204)
   const connectionId = randomUUID()

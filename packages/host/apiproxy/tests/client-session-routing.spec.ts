@@ -3,6 +3,17 @@ import { Context } from '@deepseek-ai/cordis'
 import { expect, it } from 'vitest'
 import { lookupRemoteSessionPolicy, remoteSessionId } from '../src/api/remote-session-routing.ts'
 
+it.each([
+  ['commands/list', 'agentId'],
+  ['terminal/open', 'sessionId'],
+])('maps an overlapping %s scope and Session address exactly once', async (endpoint, field) => {
+  const { mapRemoteSessionIds } = await import('../src/api/remote-session-routing.ts')
+  const args = { [field]: 'address' }
+  const mapped = mapRemoteSessionIds(endpoint, args, id => `wire:${id}` as typeof id, field)
+  expect(mapped).toEqual({ [field]: 'wire:address' })
+  expect(args[field]).toBe('address')
+})
+
 it('keeps continued-question input attestation with its producer rather than a transient request scope', () => {
   expect(lookupRemoteSessionPolicy('userQuestions/answer')).toMatchObject({ action: 'write', execution: 'operation' })
   expect(lookupRemoteSessionPolicy('userQuestions/attachWait')).toMatchObject({ action: 'write', execution: 'none' })

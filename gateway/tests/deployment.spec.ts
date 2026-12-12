@@ -168,7 +168,7 @@ describe('deployment admin API', () => {
     expect(verify).toHaveBeenCalledExactlyOnceWith(backupId, undefined, expect.any(Number))
     expect((await post('/admin/api/backups/node-configuration', { id: 'not-a-uuid' })).status).toBe(400)
     expect((await post('/admin/api/backups/node-configuration', { id: backupId })).status).toBe(200)
-    expect(previewNodeConfiguration).toHaveBeenCalledExactlyOnceWith(backupId, expect.any(Number))
+    expect(previewNodeConfiguration).toHaveBeenCalledExactlyOnceWith(backupId, expect.any(Number), expect.any(AbortSignal))
     create.mockRejectedValueOnce(new MaintenanceError(409, 'writers-not-quiesced'))
     expect((await post('/admin/api/backups', {})).status).toBe(409)
     verify.mockRejectedValueOnce(new MaintenanceError(409, 'backup-manifest-differs-from-registry'))

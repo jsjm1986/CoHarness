@@ -1,5 +1,4 @@
-# PTC image overlay: mounts the worker runtime and durable attachment
-# store so a nested read_image result can cross the generic rich-result bridge.
+# Mount durable attachments so the base PTC runtime can return nested images.
 # The authored snapshot is replay-only; the live config retains the ordinary
 # exact provider route for manual use.
 - id: base
@@ -25,5 +24,3 @@
       - insert:
           - id: attachment-local
             name: '@deepseek-ai/dsh-attachment-local'
-          - id: ptc-runtime
-            name: '@deepseek-ai/dsh-ptc-runtime-node'

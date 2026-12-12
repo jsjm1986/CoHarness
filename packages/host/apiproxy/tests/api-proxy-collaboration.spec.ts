@@ -1,6 +1,7 @@
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -22,7 +23,8 @@ import { authorizeTypertRemote, createApiProxy, invokeTypertRemote } from '../sr
 
 // The Host canonicalizes the project root through realpath, so it must exist
 // on every platform; a bare `/tmp` gains a drive letter on Windows and does not.
-const PROJECT_ROOT = tmpdir()
+const PROJECT_ROOT = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-collaboration-test-')))
+afterAll(() => { rmSync(PROJECT_ROOT, { recursive: true, force: true }) })
 const PROJECT_DIR = join(PROJECT_ROOT, 'project')
 
 function request<P>(payload: P): RpcRequest<P> {
@@ -846,6 +848,33 @@ describe('project collaboration streams', () => {
     }
   })
 
+  it.each(['items', 'bytes'])('bounds host notifications by %s during the initial ACL read', async (limit) => {
+    const controlled = controlledAuthority()
+    const { ctx, api } = await harness(controlled.authority)
+    const session = ctx.sessions.create(SessionId('host-initial'))
+    const agent = stubAgent(ctx, session)
+    const abort = new AbortController()
+    const stream = api.events.host(request({}), abort.signal)[Symbol.asyncIterator]()
+    const first = stream.next()
+    expect(await controlled.firstReadStarted).toEqual([session.id])
+    try {
+      if (limit === 'items') {
+        for (let i = 0; i < 1025; i++) ctx.emit('agent/status', { agent, status: 'running' })
+      } else {
+        const error = new Error('界'.repeat(1_500_000))
+        for (let i = 0; i < 2; i++) ctx.emit('agent/error', { agent, turn: 1, step: i, error })
+      }
+      controlled.firstRead.resolve(new Set([session.id]))
+      await expect(first).resolves.toMatchObject({
+        value: { payload: { type: 'stream/error', error: { message: 'event stream admission queue limit exceeded' } } },
+      })
+      expect((await stream.next()).done).toBe(true)
+    } finally {
+      abort.abort()
+      await stream.return?.()
+    }
+  })
+
   it('delivers host additions created while the initial ACL batch is pending', async () => {
     const controlled = controlledAuthority()
     const { ctx, api } = await harness(controlled.authority)
@@ -920,6 +949,41 @@ describe('project collaboration streams', () => {
       firstAbort.abort()
       witnessAbort.abort()
       await Promise.all([firstConsumer, witnessConsumer])
+    }
+  })
+
+  it('settles a project approval once after reconnecting and retrying a lost acknowledgment', async () => {
+    const authority = controlledAuthority().authority
+    authority.readableSessionIds = ids => Promise.resolve(new Set(ids))
+    const claim = vi.fn<CollaborationAuthority['claimInteraction']>()
+      .mockRejectedValueOnce(new Error('reply lost after commit'))
+      .mockResolvedValueOnce(true)
+    authority.claimInteraction = claim
+    const { ctx, api } = await harness(authority)
+    const session = ctx.sessions.create(SessionId('retry-approval'))
+    session.append('turn/start', { turn: 1 })
+    const cancel = new AbortController()
+    const result = ctx.approval.request({ agent: stubAgent(ctx, session), toolName: 'bash', signal: cancel.signal })
+    const answer = async () => {
+      const stream = new AbortController()
+      try {
+        for await (const { rpcId, payload } of api.events.mux(request({}), stream.signal)) {
+          if (payload.type !== 'approval/requested') continue
+          const reply = { sessionId: session.id, approvalId: payload.approvalId, outcome: 'rejected' }
+          return await api.respond({ type: 'client-response', rpcId, result: { ok: true, value: reply } })
+        }
+        throw new Error('Missing pending approval')
+      } finally { stream.abort() }
+    }
+    try {
+      expect(await answer()).toEqual({ accepted: false, reason: 'bad-response' })
+      expect(await answer()).toEqual({ accepted: true })
+      expect(await result).toBe('rejected')
+      expect(claim).toHaveBeenCalledTimes(2)
+      expect(claim.mock.calls[1]).toEqual(claim.mock.calls[0])
+    } finally {
+      cancel.abort()
+      await ctx.fiber.dispose()
     }
   })
 
@@ -1059,24 +1123,34 @@ describe('project collaboration streams', () => {
   })
 
   it.each(['mux', 'host'] as const)('closes the %s stream when its principal expires', async (kind) => {
-    const authority: CollaborationAuthority = {
-      ...controlledAuthority().authority,
-      expiresAt: Date.now() + 25,
-    }
+    const authority = controlledAuthority().authority
     authority.readableSessionIds = sessionIds => Promise.resolve(new Set(sessionIds))
     const { api } = await harness(authority)
-    const stream = kind === 'mux'
-      ? api.events.mux(request({}), new AbortController().signal)
-      : api.events.host(request({}), new AbortController().signal)
-    const consuming = (async () => {
-      for await (const _frame of stream) {
-        // No initial frame is required; expiry itself must finish the iterator.
+    const abort = new AbortController()
+    vi.useFakeTimers()
+    try {
+      const remaining = authority.expiresAt - Date.now()
+      expect(remaining).toBeGreaterThan(1)
+      const stream = kind === 'mux'
+        ? api.events.mux(request({}), abort.signal)
+        : api.events.host(request({}), abort.signal)
+      let closed = false
+      const consuming = (async () => {
+        for await (const _frame of stream) { /* Only the completion time matters here. */ }
+        closed = true
+      })()
+      try {
+        await vi.advanceTimersByTimeAsync(remaining - 1)
+        expect(closed).toBe(false)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(closed).toBe(true)
+      } finally {
+        abort.abort()
+        await consuming
       }
-    })()
-    await expect(Promise.race([
-      consuming.then(() => 'closed'),
-      new Promise<string>(resolve => setTimeout(() => { resolve('timed-out') }, 1000)),
-    ])).resolves.toBe('closed')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

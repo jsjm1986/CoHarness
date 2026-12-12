@@ -36,6 +36,8 @@ The plugin takes no configuration. The retired `interrupt`, `freshProvider`, and
 <a id="tools-and-authority"></a>
 ## Tools and authority
 
+Confirm the checkout and base directory for each task that uses relative paths. Members can change their working directories independently.
+
 Task create/edit describe the [write-scope limits](../agent-team/README.md) in their parameter help. Existing task revisions retain their saved prefixes.
 
 The generated [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-experimental-tool-agent-team) owns exact schemas. The adapter supplies `team_task_create`, `team_task_list`, `team_task_get`, and `team_task_update`; every registration is conditional on `ctx.agentTeams.isEnabled(caller)`, so tool discovery and the policy section appear only in Team sessions.

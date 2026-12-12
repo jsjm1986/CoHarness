@@ -44,6 +44,7 @@ const PAGE_SIZE = 50
 /** Independent organization-wide document catalog dashboard for administrators. */
 export function DocumentsPage() {
   const [metrics, setMetrics] = useState<AdminDocumentMetrics | null>(null)
+  const [metricsUnavailable, setMetricsUnavailable] = useState(false)
   const [rows, setRows] = useState<AdminDocument[]>([])
   const [users, setUsers] = useState<AdminUser[]>([])
   const { projects, setProjects, readNames, moreNames } = useProjectChoices()
@@ -65,13 +66,24 @@ export function DocumentsPage() {
   const [ownerSaving, setOwnerSaving] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [batchAction, setBatchAction] = useState(false)
+  const [batchError, setBatchError] = useState('')
   const reloadGeneration = useRef(0)
   const t = useMemo(() => documentsCopy(), [])
 
-  const reload = useCallback(async (filter: Draft, showLoading = true, pageOffset = 0, cursor?: string) => {
+  const reload = useCallback(async (filter: Draft, showLoading = true, pageOffset = 0, cursor?: string, retryIds?: ReadonlySet<string>) => {
     const generation = reloadGeneration.current + 1
     reloadGeneration.current = generation
     if (showLoading) setLoading(true)
+    if (retryIds === undefined) setBatchError('')
+    void listDocumentMetrics().then(next => {
+      if (generation !== reloadGeneration.current) return
+      setMetrics(next)
+      setMetricsUnavailable(false)
+    }, () => {
+      if (generation !== reloadGeneration.current) return
+      setMetrics(null)
+      setMetricsUnavailable(true)
+    })
     try {
       const requestFilter = {
         ...(filter.scope === '' ? {} : { scope: filter.scope }),
@@ -92,23 +104,22 @@ export function DocumentsPage() {
         nextRows = await listAdminDocuments({ ...requestFilter, offset: pageOffset * PAGE_SIZE })
         receivedCursor = nextRows.length === PAGE_SIZE ? `offset:${String((pageOffset + 1) * PAGE_SIZE)}` : undefined
       }
-      const nextMetrics = await listDocumentMetrics()
       if (generation !== reloadGeneration.current) return
+      setActive(filter)
+      setPage(pageOffset)
       setRows(nextRows)
-      setSelectedIds(new Set())
-      setMetrics(nextMetrics)
+      setSelectedIds(new Set(nextRows.map(row => row.catalogId).filter(id => retryIds?.has(id))))
       setNextCursor(receivedCursor)
       setPageCursors(previous => {
-        const next = [...previous]
-        if (receivedCursor === undefined) next.length = Math.min(next.length, pageOffset + 1)
-        else next[pageOffset + 1] = receivedCursor
+        const next = previous.slice(0, pageOffset + 1)
+        if (receivedCursor !== undefined) next[pageOffset + 1] = receivedCursor
         return next
       })
       setError('')
     } catch (cause) {
       if (generation === reloadGeneration.current) setError(messageFrom(cause))
     } finally {
-      if (showLoading && generation === reloadGeneration.current) setLoading(false)
+      if (generation === reloadGeneration.current) setLoading(false)
     }
   }, [])
 
@@ -122,17 +133,12 @@ export function DocumentsPage() {
 
   function apply(event: FormEvent) {
     event.preventDefault()
-    setActive(draft)
-    setPage(0)
-    setPageCursors([])
+    if (batchAction) return
     void reload(draft, true, 0)
   }
 
   function reset() {
     setDraft(EMPTY)
-    setActive(EMPTY)
-    setPage(0)
-    setPageCursors([])
     void reload(EMPTY, true, 0)
   }
 
@@ -199,16 +205,20 @@ export function DocumentsPage() {
   }
 
   async function changeSelectedState(action: 'trash' | 'restore' | 'purge') {
-    if (selectedIds.size === 0) return
+    if (selectedIds.size === 0 || batchAction || loading) return
     setBatchAction(true)
+    setBatchError('')
     try {
       const result = await applyAdminDocumentAction(action, [...selectedIds])
-      const failed = result.results.filter(item => !item.ok)
-      if (failed.length > 0) throw new Error(t('errorBatchFailed', { count: String(failed.length) }))
-      setSelectedIds(new Set())
-      await reload(active, false, page, pageCursors[page])
+      const completed = new Set(result.results.filter(item => item.ok).map(item => item.catalogId))
+      const retryIds = new Set([...selectedIds].filter(id => !completed.has(id)))
+      if (retryIds.size > 0) setBatchError(t('errorBatchFailed', { count: String(retryIds.size) }))
+      if (completed.size === 0) return
+      setSelectedIds(retryIds)
+      setRows(previous => previous.filter(row => !completed.has(row.catalogId)))
+      await reload(active, false, page, pageCursors[page], retryIds)
     } catch (cause) {
-      setError(messageFrom(cause))
+      setBatchError(messageFrom(cause))
     } finally {
       setBatchAction(false)
     }
@@ -244,9 +254,10 @@ export function DocumentsPage() {
       <PageHeader
         title={t('pageTitle')}
         description={t('pageDescription')}
-        actions={<Button icon={RefreshCw} onClick={() => void reload(active, true, page, pageCursors[page])}>{t('refresh')}</Button>}
+        actions={<Button icon={RefreshCw} disabled={batchAction} onClick={() => void reload(active, true, page, pageCursors[page])}>{t('refresh')}</Button>}
       />
       <ErrorBanner message={detail === null && !detailLoading && !deleteOpen ? error : ''} />
+      <ErrorBanner message={metricsUnavailable ? t('metricsUnavailable') : ''} />
       <div className="metricGrid" aria-label={t('metricsAria')}>
         <Metric label={t('metricActive')} value={metrics?.active.toLocaleString() ?? '—'} />
         <Metric label={t('stateTrash')} value={metrics === null ? '—' : (metrics.trash ?? metrics.deleted ?? 0).toLocaleString()} tone={(metrics?.trash ?? 0) > 0 ? 'warning' : undefined} />
@@ -264,20 +275,21 @@ export function DocumentsPage() {
             <Field label={t('labelOwner')}><select className="select" value={draft.ownerUserId} onChange={event => setDraft({ ...draft, ownerUserId: event.target.value })}><option value="">{t('ownerAll')}</option>{users.map(user => <option key={user.id} value={user.id}>{t('entryWithId', { name: user.displayName, id: String(user.id) })}</option>)}</select></Field>
           <Field label={t('labelState')}><select className="select" value={draft.state} onChange={event => setDraft({ ...draft, state: event.target.value as Draft['state'] })}><option value="active">{t('stateActive')}</option><option value="trash">{t('stateTrash')}</option><option value="purged">{t('statePurged')}</option><option value="missing">{t('stateMissing')}</option><option value="all">{t('stateAll')}</option></select></Field>
           </div>
-          <div className="filterActions"><Button type="button" onClick={reset}>{t('reset')}</Button><Button type="submit" variant="primary" icon={Filter}>{t('applyFilters')}</Button></div>
+          <div className="filterActions"><Button type="button" disabled={batchAction} onClick={reset}>{t('reset')}</Button><Button type="submit" disabled={batchAction} variant="primary" icon={Filter}>{t('applyFilters')}</Button></div>
         </form>
       </Section>
       <Section flush className="responsiveSection" title={t('catalogSection')} meta={loading || (rows.length === 0 && error !== '') ? undefined : t('recordCount', { count: String(rows.length) })}>
-        {selectedIds.size > 0 && <div className="sectionBody filterActions" role="toolbar" aria-label={t('batchAria')}><span className="muted">{t('selectedCount', { count: String(selectedIds.size) })}</span><Button type="button" variant="danger" loading={batchAction} onClick={() => void changeSelectedState('trash')}>{t('trash')}</Button><Button type="button" loading={batchAction} onClick={() => void changeSelectedState('restore')}>{t('restore')}</Button><Button type="button" variant="danger" loading={batchAction} onClick={requestBatchPurge}>{t('purge')}</Button><Button type="button" disabled={batchAction} onClick={() => setSelectedIds(new Set())}>{t('clearSelection')}</Button></div>}
-        {loading ? <LoadingState label={t('loadingCatalog')} /> : rows.length === 0 && error !== '' ? null : rows.length === 0 ? <EmptyState icon={Archive} title={t('emptyTitle')} detail={t('emptyDetail')} /> : <>
+        <ErrorBanner message={batchError} />
+        {!loading && selectedIds.size > 0 && <div className="sectionBody filterActions" role="toolbar" aria-label={t('batchAria')}><span className="muted">{t('selectedCount', { count: String(selectedIds.size) })}</span><Button type="button" variant="danger" loading={batchAction} onClick={() => void changeSelectedState('trash')}>{t('trash')}</Button><Button type="button" loading={batchAction} onClick={() => void changeSelectedState('restore')}>{t('restore')}</Button><Button type="button" variant="danger" loading={batchAction} onClick={requestBatchPurge}>{t('purge')}</Button><Button type="button" disabled={batchAction} onClick={() => setSelectedIds(new Set())}>{t('clearSelection')}</Button></div>}
+        {loading || batchAction ? <LoadingState label={t('loadingCatalog')} /> : rows.length === 0 && error !== '' ? null : rows.length === 0 ? <EmptyState icon={Archive} title={t('emptyTitle')} detail={t('emptyDetail')} /> : <>
           <div className="tableWrap desktopOnly" role="region" aria-label={t('catalogSection')} tabIndex={0}><table className="dataTable documentsTable"><thead><tr><th><span className="visuallyHidden">{t('columnSelect')}</span></th><th>{t('columnDocument')}</th><th>{t('labelScope')}</th><th>{t('labelOwner')}</th><th>{t('labelSize')}</th><th>{t('labelState')}</th><th>{t('labelSource')}</th><th>{t('columnUpdated')}</th><th /></tr></thead><tbody>{rows.map(row => <DocumentTableRow key={row.catalogId} row={row} selected={selectedIds.has(row.catalogId)} onSelect={() => setSelectedIds(previous => { const next = new Set(previous); if (next.has(row.catalogId)) next.delete(row.catalogId); else next.add(row.catalogId); return next })} onOpen={() => void openDetail(row)} />)}</tbody></table></div>
           <div className="mobileList">{rows.map(row => <article className="mobileItem" key={row.catalogId} onClick={() => void openDetail(row)}><div className="mobileItemHeader"><label className="checkLabel checkboxTarget" onClick={event => event.stopPropagation()}><input type="checkbox" aria-label={t('selectRow', { name: row.name })} checked={selectedIds.has(row.catalogId)} onChange={event => { event.stopPropagation(); setSelectedIds(previous => { const next = new Set(previous); if (next.has(row.catalogId)) next.delete(row.catalogId); else next.add(row.catalogId); return next }) }} onClick={event => event.stopPropagation()} /></label><strong>{row.name}</strong><StatusBadge tone={row.scope.kind === 'project' ? 'info' : 'neutral'}>{row.scope.label}</StatusBadge></div><div className="mobileItemBody"><span className="muted">{row.owner?.displayName ?? t('unassigned')} · {formatBytes(row.bytes)}</span><span className="codeText">{row.catalogId}</span><Button aria-label={`${t('viewDetails')} ${row.name}`} onClick={event => { event.stopPropagation(); void openDetail(row) }}>{t('viewDetails')}</Button></div></article>)}</div>
         </>}
-        {!loading && (nextCursor !== undefined || page > 0) && (
+        {!loading && !batchAction && (nextCursor !== undefined || page > 0) && (
           <div className="sectionBody filterActions" aria-label={t('paginationAria')}>
-            <Button type="button" disabled={page === 0} onClick={() => { const next = page - 1; setPage(next); void reload(active, true, next, pageCursors[next]) }}>{t('prevPage')}</Button>
+            <Button type="button" disabled={page === 0} onClick={() => void reload(active, true, page - 1, pageCursors[page - 1])}>{t('prevPage')}</Button>
             <span className="muted">{t('pageIndicator', { page: String(page + 1) })}</span>
-            <Button type="button" disabled={nextCursor === undefined} onClick={() => { const next = page + 1; setPage(next); void reload(active, true, next, nextCursor) }}>{t('nextPage')}</Button>
+            <Button type="button" disabled={nextCursor === undefined} onClick={() => void reload(active, true, page + 1, nextCursor)}>{t('nextPage')}</Button>
           </div>
         )}
       </Section>

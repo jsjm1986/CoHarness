@@ -1,5 +1,4 @@
-# Add PTC and Cordis tools to the base spawn/workflow stack, exercising
-# all four boundaries in one ACP snapshot.
+# Use the base PTC provider and add Cordis tools to the spawn and workflow stack.
 - id: base
   name: '@deepseek-ai/cordis-plugin-include'
   config:
@@ -21,8 +20,6 @@
 
             Verify your work by running the code or tests. Keep answers brief and factual.
       - insert:
-          - id: ptc-runtime
-            name: '@deepseek-ai/dsh-ptc-runtime-node'
           - id: cordis-host-runner
             name: '@deepseek-ai/dsh-cordis-host-runner'
           - id: cordis-inspect-providers

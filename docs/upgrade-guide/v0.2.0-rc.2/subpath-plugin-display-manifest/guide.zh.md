@@ -14,12 +14,15 @@ description: "子路径插件不再从导出的 <子路径>/package.json 读取�
 ## 迁移
 
 1. 将子路径清单的 `name` 和 `description` 移到子路径 locale 文件的 `meta.title` 和 `meta.description`，并导出这些文件，例如 `"./search/locale/*.json": "./locale/search/*.json"`。
-2. 用图标导出替换子路径清单的 `icon`，并发布其目标文件：
+2. 将图标和 locale 条目合并到包内已有的 `exports` 和 `files` 中，保留其他公开入口。
 
    ```json
    {
-     "exports": { "./search/icon": "./assets/search.svg" },
-     "files": ["assets/search.svg"]
+     "exports": {
+       "./search/locale/*.json": "./locale/search/*.json",
+       "./search/icon": "./assets/search.svg"
+     },
+     "files": ["locale/search/*.json", "assets/search.svg"]
    }
    ```
 

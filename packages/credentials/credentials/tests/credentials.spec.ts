@@ -42,6 +42,8 @@ describe('isCredentialKeySegment', () => {
 describe('the credentials seam through the memory provider', () => {
   it('mounts as ctx.credentials and resolves a seeded reference with its source', async () => {
     const ctx = await boot({ DEEPSEEK_API_KEY: 'sk-seeded' })
+    expect(ctx.credentials.reference('DEEPSEEK_API_KEY')).toBe(REF)
+    expect(() => ctx.credentials.reference('invalid/name')).toThrow(TypeError)
     expect(await ctx.credentials.resolve(REF)).toEqual({ value: 'sk-seeded', source: 'memory' })
     expect(await ctx.credentials.describe(REF)).toEqual({ configured: true, source: 'memory', writable: true })
   })

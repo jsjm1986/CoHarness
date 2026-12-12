@@ -74,6 +74,8 @@ kind: "package-reference"
 
 ### 设计理念
 
+提前观察到 stdin 等待时，即使历史缓冲区已满，工具仍会跟进保留文本的变化。超时后工具返回部分输出并重置 Shell，不再发送请求。
+
 重置或卸载关闭持久 Shell 后，工具释放登记在其 Agent 上的缓存清理 effect。
 
 - **每个 owner 一个 shell，互不共享。** shell 注册表按调用方 `Agent` 为每个会话建键，因此并发 agent 永不共享状态，同一 agent 的命令通过按 owner 的队列串行化。

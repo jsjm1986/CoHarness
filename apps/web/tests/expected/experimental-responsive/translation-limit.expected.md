@@ -1,1 +1,1 @@
-- status: This reasoning exceeds the translation limit. Showing the full original.
+- status: Translation limit reached. Showing the full original.

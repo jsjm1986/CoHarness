@@ -143,7 +143,6 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
     expectedFinalResponse: 'ERROR_DETAILS_OK',
   },
   'ptc-turn': {
-    patches: [fileURLToPath(new URL('./ptc-turn/runtime.cordis.yml', import.meta.url))],
     expectedFinalResponse: 'CODE_ONE+CODE_TWO',
     expectedTools: { run_code: ['code', 'description'] },
   },
@@ -1168,6 +1167,13 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
           const system = assembledSystem(parent)
           for (const clause of assertions.runtimeContext.includes) expect(system).not.toContain(clause)
         }
+      }
+      if (scenario.name === 'subagent-spawn-in-process' || scenario.name === 'subagent-fork-in-process') {
+        const lifecycle = notifications.filter(entry => entry.method === 'subagent.started' || entry.method === 'subagent.finished')
+        expect(lifecycle.map(entry => [entry.method, entry.params.parentSessionId, entry.params.childSessionId])).toEqual([
+          ['subagent.started', ordered[0]!.header.id, ordered[1]!.header.id],
+          ['subagent.finished', ordered[0]!.header.id, ordered[1]!.header.id],
+        ])
       }
       if (ordered.length > 1 && assertions.dshSdkChild === undefined) {
         expect(observedMethods.has('subagent.started')).toBe(true)

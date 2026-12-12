@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-workflow-child-failures.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-workflow-child-failures.md
+document:
+  en: 5843f39f789ccd88bd3d6939cc836f72b73edcc9
+  zh: b99cf38c5d26ee4ab9084ba7a69ca339db2b7a29
+/agent-note-preserve-workflow-child-failures-through-cleanup:
+  en: 16a3039b0a1d6a8d
+  zh: d69547ba227a4068
+/agent-note-preserve-workflow-child-failures-through-cleanup/problem:
+  en: a42708ebad91a21c
+  zh: f34ade261dc9975d
+/agent-note-preserve-workflow-child-failures-through-cleanup/decision:
+  en: 7084e19cad40fd19
+  zh: a2f39a0ef9cffeab
+/agent-note-preserve-workflow-child-failures-through-cleanup/alternatives-considered:
+  en: fce5547230e595c9
+  zh: a1f551a273ad9762
+/agent-note-preserve-workflow-child-failures-through-cleanup/consequences:
+  en: 2f52112e2faeb89a
+  zh: 137550de2eb16071

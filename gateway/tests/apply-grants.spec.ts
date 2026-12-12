@@ -147,6 +147,37 @@ describe('applyGrantsToUser', () => {
     expect(audited[0]?.detail).toContain(String(alice.id))
   })
 
+  it('applies overlapping changes for the same owner in order and releases the queue after failure', async () => {
+    const { deps, alice, admin, root } = await setup()
+    const list = deps.instances.targetsForOwner.bind(deps.instances)
+    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+    const calls = vi.spyOn(deps.instances, 'targetsForOwner').mockImplementationOnce(async target => {
+      started.resolve()
+      await release.promise
+      return list(target)
+    })
+    deps.users.patch(alice.id, { role: 'admin' })
+    const first = applyGrantsToUser(deps, alice.id, admin.id)
+    await started.promise
+    deps.users.patch(alice.id, { role: 'user' })
+    const second = applyGrantsToUser(deps, alice.id, admin.id)
+    try {
+      await applyGrantsToUser(deps, admin.id, admin.id)
+      expect(calls.mock.calls.filter(([id]) => id === alice.id)).toHaveLength(1)
+    } finally {
+      release.resolve()
+      await Promise.all([first, second])
+    }
+    const path = join(root, 'users', 'alice', 'dsh', 'directory-grants.json')
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(await deps.projects.effectiveGrants(alice.id))
+    const failure = new Error('target registry unavailable')
+    calls.mockRejectedValueOnce(failure)
+    const failed = applyGrantsToUser(deps, alice.id, admin.id)
+    const retried = applyGrantsToUser(deps, alice.id, admin.id)
+    await expect(failed).rejects.toBe(failure)
+    await expect(retried).resolves.toBe('written')
+  })
+
   it('writes a filesystem-root rw grant for administrators', async () => {
     const { deps, admin, root } = await setup()
     expect(await applyGrantsToUser(deps, admin.id, admin.id)).toBe('written')

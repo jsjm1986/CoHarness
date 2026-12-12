@@ -90,6 +90,14 @@ describe('createSnapshotStore', () => {
     expect(() => { (store.getSnapshot().a).n = 9 }).toThrow()
   })
 
+  it('freezes children of a shallow-frozen root and handles cycles', () => {
+    const store = createSnapshotStore(init())
+    const next = init()
+    Object.assign(next.a, { owner: next })
+    store.set(Object.freeze(next))
+    expect(Object.isFrozen(next.a)).toBe(true)
+  })
+
   it('freezes update produce output outside production (immer dev freeze)', () => {
     const store = createSnapshotStore(init())
     store.update((d) => { d.a.n = 2 })

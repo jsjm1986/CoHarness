@@ -899,6 +899,72 @@ describe('CollaborationClient', () => {
     })
   })
 
+  it('separates reads across accounts in the same project, even when the first response arrives last', async () => {
+    const pending = deferred<ConversationDetail>()
+    const loadConversation = vi.fn().mockReturnValueOnce(pending.promise)
+      .mockResolvedValue({ access: { ...detail.access, canManage: false }, conversation: null })
+    const loadContext = vi.fn().mockResolvedValueOnce(projectContext)
+      .mockResolvedValue({ ...projectContext, user: { ...projectContext.user, id: 8 } })
+    const client = new CollaborationClient(transport({ loadContext, loadConversation }))
+    await client.load()
+    const first = client.matchesConversationVisibility('child', 'project')
+    await client.load(true)
+    await client.loadConversation('child')
+    pending.resolve(detail)
+    await expect(first).resolves.toBe(false)
+    expect(client.getSnapshot().conversations.child).toMatchObject({
+      status: 'ready', detail: { access: { canManage: false }, conversation: null },
+    })
+  })
+
+  it('ignores a refresh that started before the visibility change even if it finishes last', async () => {
+    const earlier = deferred<ConversationDetail>()
+    const loadConversation = vi.fn().mockResolvedValueOnce(detail).mockReturnValueOnce(earlier.promise)
+    const client = new CollaborationClient(transport({ loadConversation }))
+    try {
+      await client.load()
+      await client.loadConversation('child')
+      const read = client.loadConversation('child', { force: true })
+      await client.setVisibility('child', 'private')
+      earlier.resolve(detail)
+      await read
+      expect(client.getSnapshot().conversations.child).toMatchObject({
+        status: 'ready', saving: false, detail: { access: { visibility: 'private' }, conversation: { visibility: 'private' } },
+      })
+    } finally { client.dispose() }
+  })
+
+  it('drops a pending save and its queued refresh when a connection is replaced', async () => {
+    const pending = deferred<undefined>()
+    const loadConversation = vi.fn().mockResolvedValue(detail)
+    const client = new CollaborationClient(transport({ loadConversation, setVisibility: () => pending.promise }))
+    await client.load()
+    await client.loadConversation('child')
+    const save = client.setVisibility('child', 'private')
+    await client.loadConversation('child', { force: true })
+    client.invalidateContext()
+    expect(client.getSnapshot().conversations).toEqual({})
+    await client.loadConversation('child')
+    expect(loadConversation).toHaveBeenCalledTimes(1)
+    await client.load()
+    await client.loadConversation('child')
+    pending.resolve(undefined)
+    await save
+    expect(loadConversation).toHaveBeenCalledTimes(2)
+    expect(client.getSnapshot().conversations.child).toMatchObject({ detail: { access: { visibility: 'project' } } })
+  })
+
+  it('retains the last failed change through a refresh that still shows the original visibility', async () => {
+    const client = new CollaborationClient(transport({ setVisibility: vi.fn().mockRejectedValueOnce(new Error('offline')) }))
+    await client.load()
+    await client.loadConversation('child')
+    await client.setVisibility('child', 'private')
+    await client.loadConversation('child', { force: true })
+    expect(client.getSnapshot().conversations.child).toMatchObject({ error: 'update-failed' })
+    await client.setVisibility('child', 'private')
+    expect(client.getSnapshot().conversations.child).not.toHaveProperty('error')
+  })
+
   it('refreshes cached project conversations after reloading account context', async () => {
     const loadConversation = vi.fn().mockResolvedValue(detail)
     const loadContext = vi.fn().mockResolvedValue(projectContext)
@@ -914,12 +980,15 @@ describe('CollaborationClient', () => {
     const loadConversation = vi.fn()
       .mockResolvedValueOnce(detail)
       .mockRejectedValueOnce(new Error('stale refresh failed'))
+      .mockRejectedValueOnce(new Error('matching refresh failed'))
       .mockRejectedValueOnce(new Error('offline'))
     const client = new CollaborationClient(transport({ loadConversation }))
     await client.load()
 
     await expect(client.matchesConversationVisibility('matching', 'project')).resolves.toBe(true)
     await expect(client.matchesConversationVisibility('matching', 'private')).resolves.toBe(false)
+    await expect(client.matchesConversationVisibility('matching', 'project')).resolves.toBe(false)
+    expect(client.getSnapshot().conversations.matching).toMatchObject({ detail: { access: { visibility: 'project' } } })
     await expect(client.matchesConversationVisibility('failed', 'project')).resolves.toBe(false)
   })
 
@@ -1240,11 +1309,23 @@ describe('CollaborationClient', () => {
   })
 })
 
+it('stops a preferred environment batch when the directory repeats its cursor', async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [], nextCursor: 'same' }))
+    .mockResolvedValueOnce(Response.json({ items: [], nextCursor: 'same' }))
+    .mockResolvedValueOnce(Response.json({ items: [], nextCursor: null }))
+  const browser = createBrowserCollaborationTransport({ fetch: fetcher })
+  await expect(browser.loadPreferredEnvironments!(['test'], new AbortController().signal)).rejects.toThrow('repeated a cursor')
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
 it('loads sharing in a project pane from a personal page and sends its explicit project', async () => {
   const { clientSessionKey } = await import('@deepseek-ai/dsh-client-runtime/client')
   const key = clientSessionKey({ kind: 'project', projectId: 9 }, 'child' as never)
   const personal = clientSessionKey({ kind: 'personal' }, 'child' as never)
-  const api = transport({ loadContext: vi.fn().mockResolvedValue(personalContext) })
+  const loadConversation = vi.fn().mockResolvedValueOnce(detail)
+    .mockResolvedValueOnce({ access: { ...detail.access, visibility: 'private' }, conversation: null })
+  const api = transport({ loadContext: vi.fn().mockResolvedValue(personalContext), loadConversation })
   const client = new CollaborationClient(api)
   try {
     await client.load()
@@ -1254,7 +1335,11 @@ it('loads sharing in a project pane from a personal page and sends its explicit 
     expect(api.loadConversation).toHaveBeenCalledWith(key, expect.any(AbortSignal))
     expect(client.getSnapshot().conversations[key]?.status).toBe('ready')
     await client.refresh()
-    expect(client.getSnapshot().conversations[key]?.status).toBe('ready')
+    expect(loadConversation).toHaveBeenCalledTimes(2)
+    expect(loadConversation).toHaveBeenLastCalledWith(key, expect.any(AbortSignal))
+    expect(client.getSnapshot().conversations[key]).toMatchObject({
+      status: 'ready', detail: { access: { visibility: 'private' }, conversation: null },
+    })
     const fetcher = vi.fn().mockResolvedValue(Response.json(detail))
     const browser = createBrowserCollaborationTransport({ fetch: fetcher, reload: vi.fn() })
     await browser.loadConversation(key, new AbortController().signal)

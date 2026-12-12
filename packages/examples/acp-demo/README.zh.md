@@ -64,7 +64,7 @@ ACP（Agent Client Protocol）自动化服务器应用：默认 agent（智能�
 <a id="bin"></a>
 ## Bin
 
-`dsh-acp-demo [--config path-to-cordis.yml]`（短形式 `-c`；默认为 `./cordis.yml`）在回放以外的模式中使用 App Boot 校验过的工作区和 Harness home `.env` 层；`DSH_SNAPSHOT=replay` 选择同级 `cordis.snapshot.yml`；stdin EOF 会在退出前 dispose（资源释放）上下文并刷新会话。Loader 已安装的可选对等依赖（peer dependency）`node-addon-require-builtin` 使纯 Node 下构建后的 bin 可以解析裸插件说明符。诊断使用 stderr，因为 stdout 是 ACP wire。
+`dsh-acp-demo [--config path-to-cordis.yml]` 支持短选项 `-c`，默认路径为 `./cordis.yml`。回放模式以外，App Boot 会校验工作区和 Harness home 的 `.env` 层。`DSH_SNAPSHOT=replay` 选择同级 `cordis.snapshot.yml`。快照模式下，标准输入结束（EOF）后会先 dispose（资源释放）上下文并刷新会话，再退出。若启动期间收到 EOF，入口会等启动成功后再释放资源。快照模式以外，调用方管理进程生命周期。Loader 已安装的可选对等依赖（peer dependency）`node-addon-require-builtin` 使纯 Node 下构建后的 bin 可以解析裸插件说明符。诊断使用 stderr，因为 stdout 是 ACP wire。
 
 <a id="model-experience"></a>
 ## 模型体验

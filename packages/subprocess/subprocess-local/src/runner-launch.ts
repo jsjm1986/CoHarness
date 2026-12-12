@@ -97,6 +97,23 @@ export function consumeRunnerSelection(env: NodeJS.ProcessEnv = process.env): st
 }
 
 /**
+ * Only a directly executed runner owns the environment selector. Packaged hosts supply it separately.
+ * @param main - Whether Node executed the runner as the main module.
+ * @param host - Process supplying the selector and receiving exit code 127 when it is missing.
+ * @param run - Private runner that reports failures to the parent.
+ */
+export function startRunnerEntry(
+  main: boolean,
+  host: Pick<NodeJS.Process, 'env' | 'exitCode'>,
+  run: (selection: string) => Promise<void>,
+): void {
+  if (!main) return
+  const selection = consumeRunnerSelection(host.env)
+  if (selection === undefined) host.exitCode = 127
+  else void run(selection)
+}
+
+/**
  * Require the private argv delimiter and at least one target argv entry.
  * @param argv - private runner arguments.
  * @returns copied target argv after the private delimiter.

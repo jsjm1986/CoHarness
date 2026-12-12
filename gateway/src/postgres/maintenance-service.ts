@@ -16,6 +16,7 @@ import { parseManagedSnapshot } from '../managed-files.ts'
 import { lockAdministrator } from './administrator-authority.ts'
 import { assertRestoreMigrationVersion } from './restore-schema.ts'
 import { BackupError } from './backup-service.ts'
+import { coharnessReleaseSchema, type CoHarnessRelease } from '../coharness-release.ts'
 
 /** Database-wide exclusion shared by data snapshots, restores and maintenance exit. */
 export const DEPLOYMENT_DATA_LOCK = 'coharness:database-and-managed-files'
@@ -44,6 +45,8 @@ export interface ClusterNodeView {
   inflightWrites: number
   /** Instances whose process lifecycle has not confirmed a stopped state. */
   activeRuntimes: number
+  /** Last boot identity reported by this node and whether its heartbeat still owns that report. */
+  release?: { value: CoHarnessRelease; observedAt: string; current: boolean }
   /** Recorded physical isolation plus revoked admission; process observations remain unchanged. */
   externallyFenced?: true
   /**
@@ -247,20 +250,41 @@ export class PostgresMaintenanceService {
    * @param observedMaintenanceEpoch - epoch last returned by {@link writeGate}
    * @param inflightWrites - mutating requests and fenced background tasks
    *   currently executing on this node
-   * @param baselineWriteEpoch - optional data generation for this serving Gateway's heartbeat
+   * @param baselineWriteEpoch - optional data generation for this serving Gateway's heartbeat.
+   * @param release - running release and its process boot ID once Gateway startup completes.
    */
-  async heartbeat(observedMaintenanceEpoch: bigint, inflightWrites: number, baselineWriteEpoch?: bigint): Promise<void> {
-    const updated = await this.context.pool.query(
-      `UPDATE harness.compute_nodes
+  async heartbeat(
+    observedMaintenanceEpoch: bigint, inflightWrites: number, baselineWriteEpoch?: bigint,
+    release?: { bootId: string; value: CoHarnessRelease },
+  ): Promise<void> {
+    const heartbeat = `UPDATE harness.compute_nodes
        SET last_heartbeat_at=now(),
            status = CASE WHEN status = 'offline' THEN 'active' ELSE status END,
            maintenance_applied_epoch=GREATEST(maintenance_applied_epoch,$3),
            inflight_writes=$4
        WHERE organization_id=$1 AND id=$2
-         AND ($5::bigint IS NULL OR COALESCE((SELECT write_epoch FROM harness.cluster_control WHERE organization_id=$1),1)=$5)`,
-      [this.context.organizationId, this.context.nodeId, observedMaintenanceEpoch.toString(), inflightWrites,
-        baselineWriteEpoch?.toString() ?? null],
-    )
+         AND ($5::bigint IS NULL OR COALESCE((SELECT write_epoch FROM harness.cluster_control WHERE organization_id=$1),1)=$5)`
+    const args = [this.context.organizationId, this.context.nodeId, observedMaintenanceEpoch.toString(), inflightWrites,
+      baselineWriteEpoch?.toString() ?? null]
+    const updated = release === undefined
+      ? await this.context.pool.query(heartbeat, args)
+      : await this.context.pool.query(
+        `WITH heartbeat AS (${heartbeat} RETURNING last_heartbeat_at),
+          observed AS (
+            INSERT INTO harness.deployment_operations AS operation
+              (id,organization_id,kind,status,node_name,detail,started_at,finished_at)
+            SELECT $6,$1,'apply','completed',$8,jsonb_build_object(
+              'releaseNodeId',$2::uuid,'coharnessRelease',$7::jsonb,
+              'releaseObservedAt',last_heartbeat_at,'releaseHeartbeat',EXTRACT(EPOCH FROM last_heartbeat_at)
+            ),last_heartbeat_at,last_heartbeat_at
+            FROM heartbeat
+            ON CONFLICT (id) DO UPDATE SET detail=EXCLUDED.detail
+            WHERE operation.organization_id=EXCLUDED.organization_id AND operation.kind='apply'
+              AND operation.detail->'releaseNodeId'=EXCLUDED.detail->'releaseNodeId'
+          )
+          SELECT 1 FROM heartbeat`,
+        [...args, release.bootId, JSON.stringify(release.value), this.context.nodeName],
+      )
     if (updated.rowCount !== 1) throw new Error('maintenance heartbeat lost its compute node or write epoch')
   }
 
@@ -310,6 +334,9 @@ export class PostgresMaintenanceService {
       inflight_writes: string
       active_runtimes: number
       externally_fenced: boolean
+      release_report: unknown
+      release_observed_at: string | null
+      release_current: boolean | null
     }>(
       `SELECT n.id,n.name::text,n.status,n.last_heartbeat_at,
               (EXTRACT(EPOCH FROM (now()-n.last_heartbeat_at))*1000)::bigint heartbeat_age_ms,
@@ -317,8 +344,19 @@ export class PostgresMaintenanceService {
               (SELECT count(*)::integer FROM harness.instances i
                WHERE i.organization_id=n.organization_id AND i.assigned_node_id=n.id
                  AND (i.observed_state<>'stopped' OR i.desired_state<>'stopped')) active_runtimes,
-              ${physicalIsolation ? 'harness.node_physically_isolated(n.organization_id,n.id)' : 'false'} externally_fenced
-       FROM harness.compute_nodes n WHERE n.organization_id=$1 ORDER BY n.name`,
+              ${physicalIsolation ? 'harness.node_physically_isolated(n.organization_id,n.id)' : 'false'} externally_fenced,
+              observed.report AS release_report,observed.observed_at AS release_observed_at,observed.current AS release_current
+       FROM harness.compute_nodes n
+       LEFT JOIN LATERAL (
+         SELECT o.detail->'coharnessRelease' report,o.detail->>'releaseObservedAt' observed_at,
+                o.detail->'releaseHeartbeat'=to_jsonb(EXTRACT(EPOCH FROM n.last_heartbeat_at)) AS current
+         FROM harness.deployment_operations o
+         WHERE o.organization_id=n.organization_id AND o.kind='apply'
+           AND o.detail->'releaseNodeId'=to_jsonb(n.id) AND o.detail ? 'coharnessRelease'
+         ORDER BY current DESC NULLS LAST,o.detail->'releaseHeartbeat' DESC NULLS LAST,o.id DESC
+         LIMIT 1
+       ) observed ON true
+       WHERE n.organization_id=$1 ORDER BY n.name`,
       [this.context.organizationId],
     )
     const epoch = BigInt(control.maintenance_epoch)
@@ -332,6 +370,7 @@ export class PostgresMaintenanceService {
       const cold = row.last_heartbeat_at === null
       const nodeQuiesced = row.externally_fenced || row.active_runtimes === 0 && (row.status === 'offline' || cold || (fresh && applied && inflight === 0))
       if (!nodeQuiesced) quiesced = false
+      const report = coharnessReleaseSchema.safeParse(row.release_report)
       return {
         nodeId: row.id,
         name: row.name,
@@ -341,6 +380,10 @@ export class PostgresMaintenanceService {
         maintenanceAppliedEpoch: row.maintenance_applied_epoch,
         inflightWrites: inflight,
         activeRuntimes: row.active_runtimes,
+        ...(report.success && row.release_observed_at !== null ? { release: {
+          value: report.data, observedAt: row.release_observed_at,
+          current: fresh && row.status !== 'offline' && row.release_current === true,
+        } } : {}),
         ...(row.externally_fenced ? { externallyFenced: true as const } : {}),
         quiesced: nodeQuiesced,
       }

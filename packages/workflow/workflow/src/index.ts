@@ -116,6 +116,7 @@ export type WorkflowErrorCode =
   | 'ITEM_CAP'
   | 'AGENT_START'
   | 'AGENT_RESULT'
+  | 'AGENT_DISPOSE'
   | 'RESULT_UNSERIALIZABLE'
   | 'CANCELLED'
 

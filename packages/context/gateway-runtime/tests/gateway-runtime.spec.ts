@@ -135,6 +135,7 @@ describe('Gateway runtime credential', () => {
   it('accepts only a loopback HTTP origin and a positive runtime identity', () => {
     const { credential } = fixture()
     expect(parseGatewayRuntimeCredential(credential)).toEqual(credential)
+    expect(() => parseGatewayRuntimeCredential({ ...credential, reconnectProbeKey: '' })).toThrow('invalid Gateway runtime credential')
     expect(() => parseGatewayRuntimeCredential({ ...credential, gatewayUrl: 'https://127.0.0.1:8899' }))
       .toThrow(/loopback HTTP origin/)
     expect(() => parseGatewayRuntimeCredential({

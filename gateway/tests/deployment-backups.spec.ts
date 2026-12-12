@@ -2,7 +2,7 @@
 import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -27,13 +27,20 @@ import { TunnelCredentialCipher } from '../src/postgres/tunnel-access-service.ts
 import { prepareUserData } from '../src/user-data.ts'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
 
-const copyIo = vi.hoisted(() => ({ mode: 'normal' as 'normal' | 'short' | 'zero' | 'abort' | 'flush', calls: 0,
+const copyIo = vi.hoisted(() => ({ mode: 'normal' as 'normal' | 'short' | 'zero' | 'abort' | 'flush' | 'evidence', calls: 0,
   cancel: undefined as (() => void) | undefined }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   const path = await import('node:path')
   return { ...actual, async open(...args: Parameters<typeof actual.open>) {
     const handle = await actual.open(...args)
+    if (copyIo.mode === 'evidence' && args[1] === 'wx' && typeof args[0] === 'string'
+      && args[0].split(path.sep).includes('inventory-adoptions')) {
+      Object.defineProperty(handle, 'writeFile', { value: async (bytes: Buffer) => {
+        await handle.write(bytes.subarray(0, 2))
+        throw new Error('Interrupted inventory evidence write')
+      } })
+    }
     if (args[1] !== 'wx' || typeof args[0] !== 'string' || !/^[0-9]{8}\.data$/u.test(path.basename(args[0]))) return handle
     const write = handle.write.bind(handle), sync = handle.sync.bind(handle)
     Object.defineProperty(handle, 'write', { value: async (data: Uint8Array) => {
@@ -199,6 +206,27 @@ describePg('deployment backup completeness', () => {
     expect(candidateRoots.some(root => root.path === join(f.home, 'documents'))).toBe(true)
     expect(candidateRoots.some(root => root.path === join(f.nextDsh, '..', 'home', 'documents'))).toBe(false)
     expect(await readFile(f.cfg.nodeConfigFile)).toEqual(configuration)
+  })
+
+  it('retries adoption after an interrupted inventory evidence write without publishing partial bytes', async () => {
+    const f = await relocationFixture(), inventory = join(f.nextDsh, 'managed-data.jsonl')
+    const original = await readFile(inventory)
+    await using lease = await acquireDeploymentDataLock(pool)
+    const adopt = () => replaceCandidateDeploymentInventory(f.context, f.cfg, f.environment, f.runtime, 1, lease.signal)
+    copyIo.mode = 'evidence'
+    await expect(adopt()).rejects.toThrow('Interrupted inventory evidence write')
+    copyIo.mode = 'normal'
+    expect(await readFile(inventory)).toEqual(original)
+    const { evidence } = await adopt()
+    expect(await readFile(evidence)).toEqual(original)
+    expect(await readdir(dirname(evidence))).toHaveLength(1)
+    await writeFile(inventory, original)
+    expect((await adopt()).evidence).toBe(evidence)
+    await writeFile(inventory, original)
+    await writeFile(evidence, 'different')
+    await expect(adopt()).rejects.toThrow('inventory-evidence-content-mismatch')
+    expect(await readFile(inventory)).toEqual(original)
+    expect(await readFile(evidence, 'utf8')).toBe('different')
   })
 
   it('rejects incomplete reviewed lists, missing data and unproven absolute configuration paths', async () => {
@@ -479,6 +507,18 @@ describePg('deployment backup completeness', () => {
     await expect(f.backups.verify(id)).rejects.toThrow('lacks-complete-managed-data-manifest')
   })
 
+  it('records the installed migration when the package already offers the next upgrade', async () => {
+    const f = await fixture()
+    const installed = (await pool.query<{ version: number }>('SELECT MAX(version) version FROM harness.schema_migrations')).rows[0]!.version
+    const deployMigrationsDir = join(directory, 'candidate-migrations')
+    await cp(f.cfg.deployMigrationsDir, deployMigrationsDir, { recursive: true })
+    await writeFile(join(deployMigrationsDir, `${String(installed + 1).padStart(3, '0')}_pending.sql`), 'SELECT 1;\n')
+    const backups = new PostgresDeploymentBackups(f.context, { ...f.cfg, deployMigrationsDir }, databaseUrl!, f.commands, f.environment)
+    f.claim('@deepseek-ai/dsh-session-persistence-jsonl', 'directory', join(f.dsh, 'sessions'))
+    await f.maintenance.enterMaintenance(null)
+    expect((await backups.create(null)).migrationVersion).toBe(installed)
+  })
+
   it('previews only verified applied node settings and keeps pending operations out of the result', async () => {
     const f = await fixture()
     await pool.query("INSERT INTO harness.memberships(organization_id,user_id,role) VALUES($1,$2,'admin')", [f.context.organizationId, f.user.id])
@@ -492,6 +532,18 @@ describePg('deployment backup completeness', () => {
       appliedRevision: 0, values: expect.objectContaining({ HGW_USERS_ROOT: f.cfg.usersRoot }), incompatibleFields: [] })
     expect(Object.keys(preview)).not.toContain('operation')
     expect(Object.keys(preview.values!)).not.toContain('HGW_DATABASE_URL')
+    const cancelled = new Error('preview disconnected')
+    const controller = new AbortController()
+    const dump = vi.spyOn(f.commands, 'verifyDump').mockImplementationOnce(async (_path, signal) => {
+      controller.abort(cancelled)
+      signal?.throwIfAborted()
+      return record.sha256!
+    })
+    try {
+      await expect(f.backups.previewNodeConfiguration(record.id, actor, controller.signal)).rejects.toBe(cancelled)
+      expect(dump).toHaveBeenCalledWith(record.path, controller.signal, record.sha256)
+      expect((await new PostgresBackupService(f.context).get(record.id)).status).toBe('verified')
+    } finally { dump.mockRestore() }
     const member = record.managedSnapshot!.files.find(file => file.sourcePath === f.cfg.nodeConfigFile)!
     await writeFile(join(backupFilesDirectory(record.path), member.member), '{}')
     await expect(f.backups.previewNodeConfiguration(record.id, actor)).rejects.toThrow('digest mismatch')

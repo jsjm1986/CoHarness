@@ -712,6 +712,13 @@ describe('decorations: scanTextRefs', () => {
     expect(scanTextRefs('/commit-helper', new Map())).toEqual([])
   })
 
+  it('prefers the full directory over a mention sharing its prefix', () => {
+    expect(scanTextRefs('@worker-1/src/ @worker-1', LEX)).toEqual([
+      { start: 0, end: 14, trigger: '@', appearance: 'folder' },
+      { start: 15, end: 24, trigger: '@' },
+    ])
+  })
+
   it('recognizes directory paths independently of the dynamic lexicon', () => {
     expect(scanTextRefs('open @src/components/ or @"docs/design notes/', new Map())).toEqual([
       { start: 5, end: 21, trigger: '@', appearance: 'folder' },

@@ -318,7 +318,7 @@ describe('agent scope lifecycle', () => {
     await handle.dispose()
   })
 
-  it('announces the Session before setup and the Agent after setup completes', async () => {
+  it('keeps the new Session private through setup and its commit', async () => {
     const ctx = await harness()
     const gate = Promise.withResolvers<undefined>()
     const setupStarted = Promise.withResolvers<undefined>()
@@ -336,6 +336,7 @@ describe('agent scope lifecycle', () => {
       agentOptions: acceptedOptions,
       setup: async (agentCtx, preparedAgent) => {
         expect(preparedAgent.id).toBe(SessionId('atomic'))
+        agentCtx.on('session/created', () => void order.push('setup-listener:session/created'))
         agentCtx.on('agent/created', () => void order.push('setup-listener:agent/created'))
         order.push('setup:start')
         setupStarted.resolve(undefined)
@@ -344,7 +345,7 @@ describe('agent scope lifecycle', () => {
         return {
           commit: () => {
             expect(ctx.agents.get(SessionId('atomic'))).toBeUndefined()
-            expect(ctx.sessions.get(SessionId('atomic'))?.id).toBe(SessionId('atomic'))
+            expect(ctx.sessions.get(SessionId('atomic'))).toBeUndefined()
             order.push('setup:commit')
           },
         }
@@ -352,16 +353,17 @@ describe('agent scope lifecycle', () => {
     })
     await setupStarted.promise
     expect(ctx.agents.get(SessionId('atomic'))).toBeUndefined()
-    expect(ctx.sessions.get(SessionId('atomic'))?.id).toBe(SessionId('atomic'))
-    expect(order).toEqual(['session/created', 'setup:start'])
+    expect(ctx.sessions.get(SessionId('atomic'))).toBeUndefined()
+    expect(order).toEqual(['setup:start'])
     gate.resolve(undefined)
     const handle = await creating
     expect(handle.agent.options).toBe(acceptedOptions)
     expect(order).toEqual([
-      'session/created',
       'setup:start',
       'setup:end',
       'setup:commit',
+      'session/created',
+      'setup-listener:session/created',
       'agent/created',
       'setup-listener:agent/created',
     ])
@@ -382,8 +384,7 @@ describe('agent scope lifecycle', () => {
       },
     })
     await setupStarted.promise
-    const session = ctx.sessions.get(sessionId)
-    expect(session).toBeDefined()
+    expect(ctx.sessions.get(sessionId)).toBeUndefined()
     const secondSetup = vi.fn()
     await expect(ctx.agents.create({
       sessionId,
@@ -392,11 +393,11 @@ describe('agent scope lifecycle', () => {
     })).rejects.toThrow(/already exists/)
     expect(secondSetup).not.toHaveBeenCalled()
     expect(ctx.agents.list()).toEqual([])
-    expect(ctx.sessions.list()).toEqual([session])
+    expect(ctx.sessions.list()).toEqual([])
 
     gate.resolve(undefined)
     const handle = await first
-    expect(handle.agent.session).toBe(session)
+    expect(ctx.sessions.get(sessionId)).toBe(handle.agent.session)
     await handle.dispose()
     expect(ctx.agents.list()).toEqual([])
     expect(ctx.sessions.list()).toEqual([])
@@ -434,7 +435,7 @@ describe('agent scope lifecycle', () => {
     await live.dispose()
   })
 
-  it('owner unload aborts pending setup and disposes the announced Session', async () => {
+  it('owner unload aborts pending setup before Session publication', async () => {
     const ctx = await harness()
     const gate = Promise.withResolvers<undefined>()
     const setupStarted = Promise.withResolvers<undefined>()
@@ -458,7 +459,7 @@ describe('agent scope lifecycle', () => {
 
     await owner.dispose()
     await expect(creating).rejects.toThrow(/owner disposed during setup/)
-    expect(published).toEqual(['session/created', 'session/disposed'])
+    expect(published).toEqual([])
     expect(ctx.agents.get(SessionId('owner-race-s'))).toBeUndefined()
     expect(ctx.sessions.get(SessionId('owner-race-s'))).toBeUndefined()
     // Let the losing callback settle; Promise.race already observes it.
@@ -511,7 +512,7 @@ describe('agent scope lifecycle', () => {
 
     await loopFiber.dispose()
     await expect(creating).rejects.toThrow(/agent loop is not active/)
-    expect(published).toEqual(['session/created', 'session/disposed'])
+    expect(published).toEqual([])
     expect(ctx.agents.get(SessionId('factory-setup-race-s'))).toBeUndefined()
     expect(ctx.sessions.get(SessionId('factory-setup-race-s'))).toBeUndefined()
 
@@ -694,7 +695,7 @@ describe('agent scope lifecycle', () => {
     await ctx.fiber.dispose()
   })
 
-  it('keeps the Session live through reentrant session/created teardown without starting setup', async () => {
+  it('keeps the Session live through reentrant session/created teardown after setup', async () => {
     const ctx = await harness()
     let ownerCtx!: Context
     let creating!: ReturnType<typeof ctx.agents.create>
@@ -729,7 +730,7 @@ describe('agent scope lifecycle', () => {
 
     await expect(creating).rejects.toThrow(/owner disposed during setup/)
     await owner.dispose()
-    expect(setup).not.toHaveBeenCalled()
+    expect(setup).toHaveBeenCalledOnce()
     expect(lifecycle).toEqual([
       'session-created:dispose',
       'session-created:observer',
@@ -860,7 +861,7 @@ describe('agent scope lifecycle', () => {
     await ctx.fiber.dispose()
   })
 
-  it('a rejecting setup disposes the announced Session and unwinds the unpublished Agent scope', async () => {
+  it('a rejecting setup unwinds the unpublished Session and Agent scope', async () => {
     const ctx = await harness()
     const published: string[] = []
     ctx.on('session/created', () => void published.push('session/created'))
@@ -876,7 +877,7 @@ describe('agent scope lifecycle', () => {
     })).rejects.toThrow('boom setup')
 
     // Nothing leaked: no agent, no session, and the ids are reusable.
-    expect(published).toEqual(['session/created', 'session/disposed'])
+    expect(published).toEqual([])
     expect(ctx.agents.get(SessionId('bad-s'))).toBeUndefined()
     expect(ctx.sessions.get(SessionId('bad-s'))).toBeUndefined()
     const retry = await ctx.agents.create({ sessionId: SessionId('bad-s'), agentOptions: { provider: 'mock', model: 'mock' } })

@@ -12,6 +12,7 @@ const native = vi.hoisted(() => ({
   asyncError: undefined as Error | string | undefined, asyncMoveResult: undefined as number | undefined,
   placeholder: undefined as 'directory' | 'file' | undefined,
   source: undefined as 'directory' | 'file' | undefined,
+  sourceInfoFailure: false,
 }))
 
 vi.mock('node:fs/promises', () => ({ lstat: async (path: string) => {
@@ -47,6 +48,7 @@ vi.mock('koffi', () => ({ default: { load: () => ({
         const info = args[1]
         if (!Buffer.isBuffer(info)) throw new Error('The adapter must retain a native file-information buffer.')
         const opened = native.opened.get(Number(args[0]))
+        if (native.sourceInfoFailure && opened?.endsWith('source')) { native.code = 32; return 0 }
         const sourceFile = native.source === 'file' && opened !== undefined && opened.endsWith('source')
         info.writeUInt32LE(native.badAttributes ? 0x410 : sourceFile ? 0x20 : 0x10, 0)
         info.writeUInt32LE(1, 28); info.writeUInt32LE(0, 44); info.writeUInt32LE(Number(args[0]), 48)
@@ -80,7 +82,7 @@ beforeEach(() => {
   native.badAttributes = false; native.badIdentity = false; native.closeFailure = false; native.unloadFailure = false
   native.bindingFailure = false; native.callbackFailure = undefined
   native.asyncError = undefined; native.asyncMoveResult = undefined
-  native.placeholder = undefined; native.source = undefined
+  native.placeholder = undefined; native.source = undefined; native.sourceInfoFailure = false
 })
 
 function move<T>(operation: Parameters<typeof withWindowsDirectoryMove<T>>[3], expectedRoot?: { device: string; inode: string }) {
@@ -128,12 +130,35 @@ it('refuses a replacing move whose source is not a regular file', async () => {
   expectClosed()
 })
 
-it('transfers a source-handle close failure after a validated replacing move', async () => {
+it('reports the source information failure before a simultaneous handle close failure', async () => {
+  native.placeholder = 'file'
+  native.sourceInfoFailure = true
+  native.closeFailure = true
+  await expect(move(scope => scope.replaceFile())).rejects.toMatchObject({
+    errors: [
+      expect.objectContaining({ syscall: 'GetFileInformationByHandle', code: 'EBUSY' }),
+      expect.objectContaining({ syscall: 'CloseHandle', code: 'EACCES' }),
+    ],
+  })
+  expect(native.moveFlags).toEqual([])
+  expectClosed()
+})
+
+it('preserves a lone source information failure after closing its handle', async () => {
+  native.placeholder = 'file'
+  native.sourceInfoFailure = true
+  await expect(move(scope => scope.replaceFile())).rejects.toMatchObject({ syscall: 'GetFileInformationByHandle', code: 'EBUSY' })
+  expect(native.moveFlags).toEqual([])
+  expectClosed()
+})
+
+it('stops before replacing a file when the validated source handle fails to close', async () => {
   native.placeholder = 'file'
   native.source = 'file'
   native.closeFailure = true
-  await expect(move(scope => scope.replaceFile())).rejects.toThrow()
+  await expect(move(scope => scope.replaceFile())).rejects.toMatchObject({ syscall: 'CloseHandle', code: 'EACCES' })
   expect(native.moveFlags).toEqual([])
+  expectClosed()
 })
 
 it.each([false, true])('pins an independent private root and validates its identity: stale=%s', async (stale) => {

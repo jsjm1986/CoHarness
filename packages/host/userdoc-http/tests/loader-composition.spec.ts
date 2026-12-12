@@ -46,6 +46,7 @@ async function load(compression: 'none' | 'gzip' = 'none', catalog?: () => Promi
     "- name: '@deepseek-ai/dsh-userdoc-local'",
     '  config:',
     `    uploadRoot: ${JSON.stringify(uploads)}`,
+    '    uploadMinFreeBytes: 1048576',
     ...(catalog === undefined ? [] : ['- name: test-catalog']),
     "- name: '@deepseek-ai/dsh-host-userdoc-http'",
     '',
@@ -215,6 +216,7 @@ describe('real Loader composition', () => {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ version: 1, name: 'loader.txt', directory: '', bytes: 6, fingerprint: 'loader' }),
     })
+    expect(started.status).toBe(200)
     const session = await started.json() as { uploadId: string }
     const data = new TextEncoder().encode('loader')
     const digest = createHash('sha256').update(data).digest('hex')
@@ -254,6 +256,7 @@ describe('real Loader composition', () => {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ version: 1, name: 'loader.bin', directory: '', bytes: 6, fingerprint: 'loader' }),
     })
+    expect(started.status).toBe(200)
     const session = await started.json() as { uploadId: string }
     const data = new TextEncoder().encode('loader')
     const digest = createHash('sha256').update(data).digest('hex')

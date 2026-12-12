@@ -53,7 +53,7 @@ kind: "package-reference"
 
 - `prepare(id?, options?)` 校验并构造，但不发布。
 - `enter(session)` 执行冲突检查，在不通知的情况下发布，并返回一个绑定到该条目的幂等脱离函数。允许并发准备相同 id，但只有一个条目能够成功进入；陈旧的脱离函数无法移除其替代项。
-- `announce(session)` 发出唯一一次创建边，并拒绝重复或重入通知。该次分发期间请求的脱离操作会延后，之后再发出成对的释放边；未通知的条目不会发出任何生命周期边。
+- `announce(session, setupStart?)` 发出唯一一次创建通知，并拒绝重复或重入通知。若准备阶段追加了事件，监听器在会话参数后收到这些事件的冻结数组。数组排除继承和恢复的历史，所含事件不会经 `session/event` 重复发送。该次分发期间请求的脱离操作会延后，之后再发出成对的释放边；未通知的条目不会发出任何生命周期边。
 
 插件用 `@messageProjection` 声明修改内容的事件，并通过 `ctx.sessions.registerMessageProjection()` 注册纯处理器。Session 在接受事件前调用处理器，并缓存其不可变消息更新。缺少处理器时拒绝追加和恢复，卸载已经使用的处理器后也会拒绝读取缓存。独立构造函数和 `foldSurface(events, projections)` 必须显式接收处理器。重建函数将折叠结果的 `projectedMessages` 传给 `deriveEventMessage()`，实时实例方法自动应用相同的投影。[会话消息投影](../../../.agents/notes/implemented/architecture/2026-09-18-session-message-projections.zh.md)说明职责划分和离线装配。
 

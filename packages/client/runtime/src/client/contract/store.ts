@@ -164,11 +164,12 @@ function devFreeze<T>(value: T): T {
   return value
 }
 
-function deepFreeze(value: unknown): void {
-  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return
+function deepFreeze(value: unknown, seen = new WeakSet<object>()): void {
+  if (typeof value !== 'object' || value === null || seen.has(value)) return
+  seen.add(value)
   Object.freeze(value)
   for (const key of Reflect.ownKeys(value)) {
-    deepFreeze((value as Record<PropertyKey, unknown>)[key])
+    deepFreeze((value as Record<PropertyKey, unknown>)[key], seen)
   }
 }
 

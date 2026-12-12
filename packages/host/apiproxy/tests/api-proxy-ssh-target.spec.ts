@@ -5,7 +5,7 @@
  * identity under a different target.
  */
 
-import { mkdtempSync, realpathSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -16,7 +16,7 @@ import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import { RpcId, type RpcRequest } from '../src/api/rpc.ts'
 import { createApiProxy } from '../src/api-proxy.ts'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 let nextRpc = 0
 function request<P>(payload: P): RpcRequest<P> {
@@ -80,6 +80,10 @@ interface HarnessOptions {
 async function harness(options: HarnessOptions = {}) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-apiproxy-ssh-')))
   const ctx = new Context()
+  onTestFinished(async () => {
+    try { await ctx.fiber.dispose() }
+    finally { rmSync(cwd, { recursive: true, force: true }) }
+  })
   await ctx.plugin(SessionStore)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(UserQuestionService)

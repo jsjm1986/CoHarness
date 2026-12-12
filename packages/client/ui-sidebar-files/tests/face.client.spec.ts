@@ -319,6 +319,10 @@ describe('createList', () => {
 
 describe('directoryRelative', () => {
   it('maps the root, its children, and outside paths', () => {
+    expect(directoryRelative('/', '/')).toBe('')
+    expect(directoryRelative('/src', '/')).toBe('src')
+    expect(directoryRelative('src', '/')).toBeUndefined()
+    expect(directoryRelative('', '')).toBeUndefined()
     expect(directoryRelative(ROOT, ROOT)).toBe('')
     expect(directoryRelative(`${ROOT}/src`, ROOT)).toBe('src')
     expect(directoryRelative(`${ROOT}\\src`, ROOT)).toBe('src')

@@ -18,6 +18,7 @@ import type {
 import { loadLinuxExecve } from './linux-execve.ts'
 import {
   consumeLinuxLaunchRequest,
+  LINUX_REQUEST_KEY_ENV,
   isWindowsTerminateRequest,
   linuxLaunchFilesFromLocator,
   parseWindowsStartRequest,
@@ -183,7 +184,9 @@ function runLinux(
   const files = linuxLaunchFilesFromLocator(locator)
   let request: ReturnType<typeof consumeLinuxLaunchRequest>
   try {
-    request = consumeLinuxLaunchRequest(files.requestPath)
+    const requestKey = host.env[LINUX_REQUEST_KEY_ENV]
+    Reflect.deleteProperty(host.env, LINUX_REQUEST_KEY_ENV)
+    request = consumeLinuxLaunchRequest(files.requestPath, requestKey)
   } catch (error) {
     writeLinuxStartupError(files, { type: 'error', error: serializeRunnerError(error) })
     host.exitCode = 127

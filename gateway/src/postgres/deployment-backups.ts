@@ -74,7 +74,7 @@ export class PostgresDeploymentBackups {
         throw new MaintenanceError(409,'backup-project-name-key-location-changed')
       await verifyGatewayDocumentBackup(dump.managedSnapshot, backupFilesDirectory(dump.dumpPath), signal)
       const plan = await migrationPlan(this.context.pool, this.cfg.deployMigrationsDir)
-      const record = await this.records.record({ path: dump.dumpPath, migrationVersion: plan.current,
+      const record = await this.records.record({ path: dump.dumpPath, migrationVersion: plan.applied.at(-1) ?? 0,
         writeEpoch: BigInt(state.writeEpoch), sizeBytes: dump.sizeBytes, sha256: dump.sha256,
         managedSnapshot: dump.managedSnapshot, actor })
       const verified = await this.verify(record.id, signal, actor ?? undefined)
@@ -96,35 +96,42 @@ export class PostgresDeploymentBackups {
    * @returns the verified row; failure is recorded and propagated.
    */
   async verify(id: string, signal?: AbortSignal, actor?: number): Promise<BackupRecordView> {
-    const record = await this.records.get(id, actor)
+    signal?.throwIfAborted()
+    const { record, revision } = await this.records.verificationTarget(id, actor)
     try {
       if (record.managedSnapshot === null || record.sha256 === null) throw new BackupError(409, 'backup-lacks-complete-managed-data-manifest')
       const filesDir = backupFilesDirectory(record.path)
-      const stored = parseManagedSnapshot(JSON.parse(await readFile(join(filesDir, 'manifest.json'), 'utf8')))
+      const stored = parseManagedSnapshot(JSON.parse(await readFile(join(filesDir, 'manifest.json'), { encoding: 'utf8', signal })))
       if (JSON.stringify(stored) !== JSON.stringify(record.managedSnapshot)) throw new BackupError(409, 'backup-manifest-differs-from-registry')
       await this.authorize(actor)
       await this.commands.verifyDump(record.path, signal, record.sha256)
+      signal?.throwIfAborted()
+      await this.authorize(actor)
       await this.commands.verifyStoredFiles(filesDir, stored, signal)
       signal?.throwIfAborted()
-      return await this.records.setVerified(id, true, undefined, actor)
     } catch (error) {
+      signal?.throwIfAborted()
       if (error instanceof CollaborationDeniedError) throw error
-      await this.records.setVerified(id, false, error instanceof Error ? error.message : String(error), actor)
+      await this.records.setVerified(id, false, error instanceof Error ? error.message : String(error), actor, revision)
       throw error
     }
+    return this.records.setVerified(id, true, undefined, actor, revision)
   }
 
   /**
    * Read applied non-secret node settings only after the complete backup passes verification.
    * @param id - organization-scoped backup registry identity.
    * @param actor - initiating administrator rechecked after configuration preparation; omission permits trusted internal review.
+   * @param signal - lifetime of the preview request and its administrator access.
    * @returns settings for explicit review; the operation never saves or applies them.
    */
-  async previewNodeConfiguration(id: string, actor?: number): Promise<BackupNodeConfigurationView> {
-    const record = await this.verify(id, undefined, actor)
+  async previewNodeConfiguration(id: string, actor?: number, signal?: AbortSignal): Promise<BackupNodeConfigurationView> {
+    const record = await this.verify(id, signal, actor)
+    signal?.throwIfAborted()
     const result = await previewBackupNodeConfiguration(id, record.managedSnapshot!, backupFilesDirectory(record.path),
       this.context, this.cfg, this.environment)
     await this.authorize(actor)
+    signal?.throwIfAborted()
     return result
   }
 }

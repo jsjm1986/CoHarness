@@ -457,6 +457,7 @@ export class Session implements SessionFace {
     if (this.blankBit) this.firstPromptPendingTurn = true
     this.notifier.markDirty()
     let result: RpcResult<{ accepted: true }> | RemoteResult<{ accepted: true }>
+    let childAttempt: typeof this.uncertain
     try {
       if (this.address === undefined) {
         const payload = { sessionId: this.sessionId, mode, content, clientTimeZone: resolvedClientTimeZone(),
@@ -497,8 +498,11 @@ export class Session implements SessionFace {
       } else {
         // The preceding branch rejects document parts before the narrower
         // subagent wire type is used; this array is not filtered or reordered.
+        const inputKey = requestId === undefined ? JSON.stringify([mode, content]) : this.submissionKeys.get(requestId) ?? requestId
+        const id = requestId ?? (this.uncertain?.inputKey === inputKey ? this.uncertain.id : randomUUID() as RpcId)
+        childAttempt = { id, inputKey }
         const routed = await this.remote.subagents.prompt({
-          requestId: randomUUID() as SubagentPromptRequestId,
+          requestId: String(id) as SubagentPromptRequestId,
           parentSessionId: this.address.parentSessionId,
           childSessionId: this.address.childSessionId,
           mode: 'continuable',
@@ -510,6 +514,14 @@ export class Session implements SessionFace {
       }
     } catch (error) {
       result = transportError(error)
+    }
+    if (childAttempt !== undefined) {
+      if (!result.ok && (result.error.code === 'gateway/internal' || result.error.code === 'gateway/cancelled'
+        || result.error.code === 'internal')) {
+        this.uncertain = childAttempt
+      } else if (this.uncertain?.id === childAttempt.id) {
+        this.uncertain = undefined
+      }
     }
     if (requestId !== undefined) this.submissionKeys.delete(requestId)
     if (!result.ok) {

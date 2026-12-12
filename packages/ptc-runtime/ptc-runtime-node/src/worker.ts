@@ -125,7 +125,6 @@ export class ProgramWorker {
     this.stderr = new TextRetainer({ kind: 'tail', maxBytes: this.config.maxOutputBytes })
     const output = this.output()
     const logs: string[] = []
-    let overflowed = false
     const result = Promise.withResolvers<PtcRunResult>()
     const timer = spec.timeoutMs === null ? undefined : setTimeout(() => {
       const phase = evaluation.completion !== undefined ? 'during execution' : 'before code started'
@@ -147,9 +146,7 @@ export class ProgramWorker {
       },
       spec, bindings, invoke: AsyncLocalStorage.bind(invokeBinding), pending: 0, pendingBytes: 0,
       admit: (text) => {
-        if (overflowed) return
         if (!output.admit(text, logs)) {
-          overflowed = true
           logs.push(text)
           evaluation.finish({ kind: 'output-limit', message: 'output limit exceeded' }, undefined, true)
         }
@@ -159,7 +156,7 @@ export class ProgramWorker {
         evaluation.settled = true
         clearTimeout(timer)
         spec.signal?.removeEventListener('abort', onAbort)
-        const complete = (): PtcRunResult => overflowed || error?.kind === 'output-limit' ? output.limit(logs)
+        const complete = (): PtcRunResult => error?.kind === 'output-limit' ? output.limit(logs)
           : error ? output.failure(logs, error) : output.success(logs, value)
         const outcome = complete()
         const cleanup = async (): Promise<PtcRunResult> => {

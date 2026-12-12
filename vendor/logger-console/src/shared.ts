@@ -35,8 +35,8 @@ export class ConsoleExporter implements Exporter {
     showDiff: z.boolean().default(false),
     showTime: z.string().default('yyyy-MM-dd hh:mm:ss '),
     label: z.object({
-      width: z.number(),
-      margin: z.number(),
+      width: z.natural(),
+      margin: z.natural(),
       align: z.union(['left', 'right']),
     }),
   }) as z<ConsoleExporter.Config>
@@ -76,7 +76,7 @@ export class ConsoleExporter implements Exporter {
     let indent = 3 + space.length, output = ''
     if (this.showTime) {
       indent += this.showTime.length
-      output += Logger.color(this, 8, Time.template(this.showTime))
+      output += Logger.color(this, 8, Time.template(this.showTime, new Date(message.ts)))
     }
     const code = Logger.code(message.name, this.colors)
     const label = Logger.color(this, code, message.name, ';1')

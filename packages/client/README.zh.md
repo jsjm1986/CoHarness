@@ -56,9 +56,9 @@ dsh web GUI 的浏览器侧：shell 启动、浏览器与宿主通信、共享 U
 
 ## Bundle 输出
 
-共享 [Client 构建预设](tsdown.client.ts)会移除动态 `client.js` 入口及其惰性 chunk 的空白和普通文档注释，并关闭语义压缩与标识符改名。函数和类名、模块表请求、许可证声明以及包含原始源码的 source map 均保留。Node 和静态链接库产物继续使用各自的构建设置；[构建分层决策](../../.agents/notes/implemented/architecture/2026-08-15-client-shells-and-dynamic-packages.zh.md)解释了这一适用范围。
+共享 [Client 构建预设](tsdown.client.ts)会移除动态 `client.js` 入口及其惰性 chunk 的空白和普通文档注释，并关闭语义压缩与标识符改名。函数和类名、模块表请求、许可证声明以及包含原始源码的 source map 均保留。包检查通过预设标记识别静态链接，支持含禁用项的嵌套插件列表。Node 和静态链接库产物继续使用各自的构建设置。[构建分层决策](../../.agents/notes/implemented/architecture/2026-08-15-client-shells-and-dynamic-packages.zh.md)解释了这一适用范围。
 
-CSS Modules 作用域和样式注入键由包 id 与样式表在 `src/` 下的路径组成；`src/` 之外使用文件名。相同源码树在不同检出目录中产出相同样式，物理文件仍是监听依赖。[样式表标识决策](../../.agents/notes/implemented/bug-fix/2026-10-15-client-css-injector-dedup-key.zh.md)说明了包隔离和同名文件的处理。
+CSS Modules 作用域和样式注入键由包 id 与样式表在 `src/` 下的路径组成；`src/` 之外使用文件名。相同源码树在不同检出目录中产出相同样式，物理文件仍是监听依赖。CSS Modules 本地和全局组合都会保留每个类名。静态包的每轮构建各输出一次样式表，只改样式时也会更新。两种构建都监听包清单，并在下次构建时重新读取各自的依赖列表。[样式表标识决策](../../.agents/notes/implemented/bug-fix/2026-10-15-client-css-injector-dedup-key.zh.md)说明了包隔离和同名文件的处理。
 
 ## 概述
 

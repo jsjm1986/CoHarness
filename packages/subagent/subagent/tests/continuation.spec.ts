@@ -1410,6 +1410,38 @@ describe('continuable human steering delivery', () => {
     await waitNoActivation(ctx, started.childId)
   })
 
+  it('reuses the original receipt during a live retry and after cold disposal', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([
+      { chunks: textResponse('first'), gate: release.promise },
+      { chunks: textResponse('reply') },
+    ])
+    const { ctx, parent } = await setupWith(adapter)
+    parkParent(ctx, parent)
+    const { childId } = await ctx.subagents.startContinuable(startSpec(parent))
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    const submit = () => humanPrompt(ctx, parent, childId, 'repeat', 'queue')
+    const [first, repeated] = await Promise.all([submit(), submit()])
+    release.resolve(undefined)
+    expect(repeated).toEqual(first)
+    await waitNoActivation(ctx, childId)
+    await expect(submit()).resolves.toEqual(first)
+    expect(ctx.agents.get(childId)).toBeUndefined()
+    const loaded = await loadStoredSession(ctx.sessionPersistence, childId)
+    const ids = loaded.events.flatMap(event => event.type === 'agent/inbox/spliced'
+      ? event.data.inserted.map(input => input.id) : [])
+    expect(ids.filter(id => id === first.messageId)).toHaveLength(1)
+    expect(adapter.requests).toHaveLength(2)
+    await expect(ctx.subagents.prompt({
+      requestId: 'request-repeat' as SubagentPromptRequestId,
+      parentSessionId: parent.id,
+      childSessionId: childId,
+      mode: 'continuable',
+      delivery: 'queue',
+      content: message('a different request'),
+    }, testSignal)).rejects.toMatchObject({ code: 'gateway/bad-request' })
+  })
+
   it('cold-resumes steering into nextStep instead of inventing another queue', async () => {
     const { ctx, parent } = await setup([textResponse('first'), textResponse('steered')])
     parkParent(ctx, parent)

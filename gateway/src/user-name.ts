@@ -1,4 +1,5 @@
 /** Account names shared by persisted user records, managed paths and supervisor rendering. */
+import { GatewayInputError } from './input-error.ts'
 import type { GatewayConfig } from './config.ts'
 
 /** Lowercase account and supervisor names with a letter prefix and at most 31 characters. */
@@ -14,7 +15,7 @@ export function personalRuntimeSystemUser(config: GatewayConfig, username: strin
   const account = `harness-${username}`
   if (config.launcher === 'systemd' && (account === config.projectRuntimeUser
     || config.steward.enabled && account === config.steward.runtimeUser)) {
-    throw new Error(`personal runtime username is reserved by the local systemd configuration: ${username}`)
+    throw new GatewayInputError(`personal runtime username is reserved by the local systemd configuration: ${username}`)
   }
   return account
 }

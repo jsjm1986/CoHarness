@@ -2,6 +2,7 @@
 import { changeProjectDecision, readAccountDecisions, type ProjectDecisionMutation, type ProjectDecisionView } from './project-decisions.ts'
 import { decisionAccount, decisionParticipant, decisionWriterEligibility } from './project-decision-account.ts'
 import type { Pool, PoolClient } from 'pg'
+import { claimInteractionResponse } from './postgres/interaction-response.ts'
 import { CollaborationDeniedError, type AccountConversationView, type CollaborationAction, type ConversationAccess, type ConversationCollaborationView } from './collaboration.ts'
 import type { NodeContentBinding, NodeContentStore } from './node-content-store.ts'
 import { NodeContentUnavailable } from './node-content-store.ts'
@@ -287,14 +288,14 @@ export class NodeContentCollaboration {
 
   /** Claim one interaction response inside the owning content transaction. @param userId - responder. @param runtimeId - allocation.
    * @param sessionId - Session. @param kind - interaction kind. @param interactionId - idempotency identity.
-   * @param outcome - response bytes. @param callId - tool call identity. @returns true for the first response.
+   * @param outcome - response bytes. @param callId - tool call identity. @returns true for the first response or a matching approval retry.
    */
   claimInteraction(userId: number,runtimeId: RuntimeId,sessionId: string,kind: 'approval'|'question',interactionId: string,outcome: unknown,callId?: string): Promise<boolean> {
     this.checkRuntime(runtimeId)
-    return this.change(userId,sessionId,'approve',async (tx,actor,root) => (await tx.query(`INSERT INTO node_content.conversation_interaction_responses
-      (organization_id,runtime_id,interaction_kind,interaction_id,conversation_id,responder_user_id,outcome,call_id,has_answers)
-      VALUES($1,$2,$3,$4,$5,$6,$7::json,$8,$9) ON CONFLICT(organization_id,runtime_namespace,interaction_kind,interaction_id) DO NOTHING`,
-    [this.binding.organizationId,runtimeId,kind,interactionId,root.root_session_id,actor.id,JSON.stringify(outcome),callId??null,typeof outcome==='object' && outcome!==null && 'answers' in outcome && Array.isArray(outcome.answers)])).rowCount===1)
+    return this.change(userId, sessionId, 'approve', (tx, actor, root) => claimInteractionResponse(tx, 'node_content', {
+      organizationId: this.binding.organizationId, runtimeId, rootId: root.root_session_id, responderId: actor.id,
+      kind, interactionId, outcome, callId,
+    }))
   }
 
   /** Read one actor's project timeline without exposing private roots.
@@ -363,9 +364,11 @@ export class NodeContentCollaboration {
   }
 
   /** List visible roots and contributor metadata for one project. @param userId - account. @param runtimeId - allocation.
-   * @param projectId - public project id. @returns collaboration rows visible to the account.
+   * @param projectId - public project id.
+   * @param rootSessionId - optional root to select before reading participants.
+   * @returns collaboration rows visible to the account.
    */
-  async listConversations(userId:number,runtimeId:RuntimeId,projectId:number):Promise<ConversationCollaborationView[]> {
+  async listConversations(userId:number,runtimeId:RuntimeId,projectId:number,rootSessionId?:string):Promise<ConversationCollaborationView[]> {
     this.checkRuntime(runtimeId)
     return this.authorizedRead(userId,async (actor,read)=>{
     const b=this.binding
@@ -376,7 +379,8 @@ export class NodeContentCollaboration {
         ORDER BY p.last_contributed_at DESC,p.user_id) FROM node_content.conversation_participants p
         WHERE p.organization_id=r.organization_id AND p.runtime_id=r.runtime_id AND p.conversation_id=r.id),'[]'::json) participants
       FROM node_content.conversation_sessions r WHERE r.organization_id=$1 AND r.runtime_id=$2 AND r.parent_session_id IS NULL
-        AND ${visible} AND ${liveRoot} ORDER BY r.updated_at DESC,r.id`,[b.organizationId,runtimeId,actor.id,actor.administrator])).rows)
+        AND ($5::text IS NULL OR r.id=$5) AND ${visible} AND ${liveRoot} ORDER BY r.updated_at DESC,r.id`,
+    [b.organizationId,runtimeId,actor.id,actor.administrator,rootSessionId ?? null])).rows)
     const people=await this.people(rows.flatMap(row=>[row.creator_user_id,...row.participants.map(p=>p.id)]))
     return rows.map(row=>{
       const person=people.get(row.creator_user_id)

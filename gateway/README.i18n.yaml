@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/README.md
 document:
-  en: d42964d3d53730c83bb003dec7fe44315481a8b6
-  zh: e85354e1aecd2d06354fe52312c8de8b0bbccdee
+  en: 372b7abac9f3bca8b231dc2095591dfe0285a82d
+  zh: 1ad005fa4fb3eb7c322e6582f0c0c3b38ae0a7e5
 /harness-gateway:
   en: d06b73ef2a831bb8
   zh: 8a3e3f0d5c13677e
@@ -12,17 +12,17 @@ document:
   en: 8e1872d32b7ad4de
   zh: da7f579bb79e0a39
 /harness-gateway/configuration-environment-variables-see-src-config-ts:
-  en: 9ac792e17ee2895d
-  zh: 8e68537f68dc7af9
+  en: 334a80130827e9a4
+  zh: 92cbdad58b102bc3
 /harness-gateway/performance-and-runtime-admission:
-  en: e08775c716c6006e
-  zh: dd60a5b095d3a999
+  en: 447055a328e4ae75
+  zh: f1e38468e7780eb2
 /harness-gateway/public-access-tunnel:
   en: cb899eb32564dc68
   zh: c6d16f6215cb0aa8
 /harness-gateway/admin-console-and-project-grants:
-  en: 44af52736d7b9f76
-  zh: 523776bc7a35251c
+  en: cfd024d35f276037
+  zh: 30c703beacf5d773
 /harness-gateway/admin-console-and-project-grants/project-progress:
   en: 2311393694d0060e
   zh: 4c45009b9338236c
@@ -36,23 +36,23 @@ document:
   en: 30907f06c6d37f19
   zh: 6f75ee740b4f2c20
 /harness-gateway/android-shell-and-completion-notifications:
-  en: aad3a1fad785f83c
-  zh: ef2bf6eec585d874
+  en: 95426cf76de9ff78
+  zh: abc25a543641da4c
 /harness-gateway/project-collaborative-conversations:
   en: 2b0676a46b121499
   zh: 2ee34581b3385aa9
 /harness-gateway/model-governance-and-usage-accounting:
-  en: 8e4f8da8f0719837
-  zh: cc2580b3b051b82f
+  en: 0bdfc0dad343deef
+  zh: 28a8bcba29be6473
 /harness-gateway/postgresql-control-plane:
   en: d4d6b5d5acfa4e7e
   zh: f4decf82016f97f7
 /harness-gateway/deployment-maintenance-and-coordinated-restore:
-  en: 0fb37d728a343dd9
-  zh: 62bef2216b25b431
+  en: 3ec2e47c7d3d6195
+  zh: 3686ec9ab40f2239
 /harness-gateway/access-revocation-across-gateways:
-  en: 579b7e4a7ee376cc
-  zh: b621a6771c3e5b95
+  en: 067f9048133623f6
+  zh: df0de2659735bdd3
 /harness-gateway/layered-directory-enforcement:
   en: 68cd509f04ed857d
   zh: 710093383f3ea233

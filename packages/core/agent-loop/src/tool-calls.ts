@@ -41,7 +41,7 @@ export async function executeToolCalls(
       signal,
       agent,
       log: { turn, step },
-      maxParallelToolCalls: ctx.agentLoop.config.maxParallelToolCalls,
+      maxParallelToolCalls: () => ctx.agentLoop.config.maxParallelToolCalls,
       ...toolSet === undefined ? {} : { toolSet },
     })
     for (const context of result.additionalContexts) acceptContext(context)

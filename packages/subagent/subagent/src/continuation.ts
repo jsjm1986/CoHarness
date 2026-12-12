@@ -18,7 +18,7 @@
  * @module @deepseek-ai/dsh-subagent
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { executionAuthorityOf } from '@deepseek-ai/dsh-execution-authority'
@@ -67,6 +67,46 @@ import type {
   SubagentProvider,
   SubagentSendMessageOptions,
 } from './types.ts'
+
+interface PromptReceipt {
+  id: MessageId
+  digest: string
+}
+
+/** Only the originating participant can reuse a browser request in this child. */
+function promptKey(source: MessageSource & { rpcId?: string; participant?: { userId: number } }): string | undefined {
+  if (source.kind !== 'user' || !source.rpcId) return undefined
+  return JSON.stringify([source.participant?.userId ?? null, source.rpcId])
+}
+
+function inputDigest(content: UserMessage['content']): string {
+  return createHash('sha256').update(JSON.stringify(content)).digest('hex')
+}
+
+/** Fold only this child's inbox insertions, before any later history rewrites. */
+function promptReceipts(events: readonly SessionEvent[]): Map<string, PromptReceipt> {
+  const receipts = new Map<string, PromptReceipt>()
+  for (const event of events) {
+    if (event.type !== 'agent/inbox/spliced') continue
+    for (const input of event.data.inserted) {
+      const key = promptKey(input.source)
+      if (key !== undefined && !receipts.has(key)) {
+        receipts.set(key, { id: input.id, digest: inputDigest(input.content) })
+      }
+    }
+  }
+  return receipts
+}
+
+function acceptedPrompt(receipts: Map<string, PromptReceipt> | undefined, message: UserMessage): MessageId | undefined {
+  const key = promptKey(message.source)
+  const receipt = key === undefined ? undefined : receipts?.get(key)
+  if (receipt === undefined) return undefined
+  if (receipt.digest !== inputDigest(message.content)) {
+    throw new SubagentError('request id already accepted for different content', 'PROMPT_ID_CONFLICT')
+  }
+  return receipt.id
+}
 
 /** Inputs shared by model steering and human prompt delivery. */
 type ChildDeliveryOptions = { readonly message?: ReturnType<typeof createUserMessage> } & (
@@ -137,6 +177,7 @@ interface ContinuationHost {
  */
 export class SubagentContinuationManager {
   private readonly activations: ContinuableActivationRegistry
+  private readonly receipts = new WeakMap<Activation, Map<string, PromptReceipt>>()
   /** Sibling names held by creations that have not committed their catalog entry. */
   private readonly names = new SiblingNameReservations()
 
@@ -458,7 +499,10 @@ export class SubagentContinuationManager {
     const capturedOptions = { ...options, message }
     const releaseHold = this.activations.holdOwnership(parent, childId)
     try {
-      return await this.deliverFollowup(parent, childId, content, capturedOptions)
+      const accepted = await this.deliverFollowup(parent, childId, content, capturedOptions)
+      // A replay can return without materializing a child to release the hold.
+      if (accepted !== message.id) releaseHold()
+      return accepted
     } catch (error: unknown) {
       releaseHold()
       throw error
@@ -481,6 +525,13 @@ export class SubagentContinuationManager {
          * observe the transaction inside the same critical section that opened it. */
         if (disposal !== undefined) {
           return disposal.then(() => undefined, () => undefined)
+        }
+        if (options.message !== undefined && promptKey(options.message.source) !== undefined) {
+          options.signal.throwIfAborted()
+          this.activations.assertAdmitting(parent)
+          this.activations.authorizeLineage(parent, childId, activation.handle.agent.session.header.parentSession)
+          const receipt = acceptedPrompt(this.receipts.get(activation), options.message)
+          if (receipt !== undefined) return receipt
         }
         if (contentHasImage(content)) {
           await this.assertImageCapable(activation.handle.agent, options.signal)
@@ -681,6 +732,7 @@ export class SubagentContinuationManager {
       if (error instanceof SubagentError) throw error
       throw new SubagentError(`subagent "${childId}" is unavailable`, 'NOT_RESUMABLE', { cause: error })
     }
+    this.receipts.set(activation, promptReceipts(ownEvents))
     return activation
   }
 
@@ -879,6 +931,11 @@ export class SubagentContinuationManager {
         'NOT_RESUMABLE',
       )
     }
+    const receipts = promptReceipts(ownEvents)
+    if (options.message !== undefined) {
+      const receipt = acceptedPrompt(receipts, options.message)
+      if (receipt !== undefined) return receipt
+    }
     let activation: Activation
     try {
       const independentlySelected = hasIndependentPresetSelection(ownEvents)
@@ -912,6 +969,7 @@ export class SubagentContinuationManager {
       if (error instanceof SubagentError) throw error
       throw new SubagentError(`subagent "${childId}" is unavailable`, 'NOT_RESUMABLE', { cause: error })
     }
+    this.receipts.set(activation, receipts)
     return await this.submitMaterialized(activation, content, options, parent)
   }
 
@@ -955,13 +1013,14 @@ export class SubagentContinuationManager {
     if (authority !== undefined && message.source.kind === 'user' && !('gatewayExecutionScope' in message.source)) {
       message = await authority.stamp(activation.handle.agent.session, message)
     }
-    return this.activations.submitAdmitted(
-      activation,
-      message,
-      options.delivery,
-      parent,
-      options.signal,
-    )
+    const id = this.activations.submitAdmitted(activation, message, options.delivery, parent, options.signal)
+    const key = promptKey(message.source)
+    if (key !== undefined) {
+      const receipts = this.receipts.get(activation) ?? new Map<string, PromptReceipt>()
+      receipts.set(key, { id, digest: inputDigest(message.content) })
+      this.receipts.set(activation, receipts)
+    }
+    return id
   }
 
   /** Image deliveries also fail when the activation started closing before the capability check ran. */

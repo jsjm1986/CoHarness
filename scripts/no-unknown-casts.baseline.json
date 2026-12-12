@@ -219,7 +219,6 @@
     "fe253828aac689a136be6451c37ff9590ef8c67f7f7e9162686ec4457ff996c9": 2
   },
   "gateway/tests/conversation-archive-service.spec.ts": {
-    "1e1b7628047614ed41d5cb4b05c630ba7c3e66625c4fabe99995d40a27026cc8": 8,
     "3817b2bd50bf3ccdb11bee59828524baace18fd0a013c5390c591007d5eb863b": 5,
     "67cdfdf5cfdbd4c7c0298ff3cbc0954a9fc7eca1de454508d98bc9320c25a2bd": 2,
     "7fe58280287ff63d40e979e72329f975e11015a95e9a8eec207a5a78748d3c89": 1,
@@ -1074,7 +1073,6 @@
     "a9f5b4f03784fcdfeeadca516332280ebba38d80a3a2c03952bfdd9b383b4be7": 1
   },
   "packages/context/archive-gateway/tests/archive-gateway.spec.ts": {
-    "6cc32bbd9510cb7c4cdae7f0db4774b2f12a200cabdb022ebcd9d7c7a74b6e73": 5,
     "d690feb2980e68b3a5c5a8ec4a9c1708e01d7e84053ebb2007f0bd287504a8e5": 1
   },
   "packages/context/file-reference-local/tests/service.spec.ts": {
@@ -1546,7 +1544,6 @@
     "634ea12b67c444379693ac225d25f8e1ddd41da78a2d456a35e338cdcacaef6a": 1,
     "893eba2a3a0cb7242bc9060dc83316b79b7d3415c755f82d975acbc532244015": 1,
     "a288679a4dcd49ed1fea620d9f3442c1f518406ad8d2d49dba1fafe8a45fbcbd": 1,
-    "c91242106532428ca88ceb95e4b0632e7220fb992224bc740f1f21a1fad42e99": 1,
     "de07da784fbcd6aa63ca9178f06d4e4af9884002e44c17fe236ad13fc43c3b5f": 6
   },
   "packages/host/apiproxy/src/api/settings.schema.ts": {
@@ -1576,7 +1573,6 @@
   "packages/host/apiproxy/tests/api-proxy-cold.spec.ts": {
     "23129d43b519124d7c915c0f1dfd075c1d84579c176678fa8905d0ba02403406": 1,
     "4e05d4d65c076fff556c0dd813f53e90b8c98390825e7293033d8450a8f94ff0": 1,
-    "4e565fcac72f7a956604ede6a5f5f2226bfe2668b03accfe60f89529e6e621b0": 1,
     "526a22860f8bc330caf4a3f28a28948de5c04b4e17125f04b3738808cfbd4e3e": 1,
     "68584daa7fe9a6e3263a09d73bc479c63c9b40355aa6f429e5fc99c1e69ecaea": 1,
     "d99b3fae2fc9ba5191d343cdd2ed93420131ffcc76acc609dd5bb17d6f688f89": 1,
@@ -2542,13 +2538,8 @@
     "3e48e8a587158dbb8020f5ac5423e0982b8df35ecb72949bfcabb934672e55e3": 1,
     "416427f118cf3c2d67ab698603fe2b07ba78d55a6fb55648839a12ab57f5d221": 1,
     "5c99a7715c482c4ac75609c3770da0be5a6cb3b170c12fd70be19ab0019fcd0e": 1,
-    "609b9ad201cf6c5591856f02a53183cca897ad3b88f0e1b64a14441d142a305e": 1,
     "6a25678b631ac67122d26b6cf13b67adc0190c344a224fd5923c3756fd7b4502": 1,
     "c7d8f7a40efd6ff31a10617083557b5e652e91686780a6ccdd0ebfcd47642649": 1
-  },
-  "packages/subprocess/win32-process/tests/process.spec.ts": {
-    "0e5e16451a64b77aaf268f7b49fdf757fb1725cbe69901221c1db28689358eff": 1,
-    "f5b7ed19aea21153c86ef4e2596f39d1b667b3b8a1d1ba2b2a2a95bf90869b58": 1
   },
   "packages/subprocess/win32-process/tests/quote.spec.ts": {
     "26a543f86cf61f43512144e57f8c097c0df9bf924c2a40c6b149dd7f20d27830": 1,

@@ -9,16 +9,21 @@ export const evaluate = new Function('ctx', 'expr', `
 `) as ((ctx: object, expr: string) => any)
 
 /** Recursively replace YAML `!!js` expression nodes with evaluated values. */
-export function interpolate(ctx: object, value: any) {
-  if (isJsExpr(value)) {
-    return evaluate(ctx, value.__jsExpr)
-  } else if (!value || typeof value !== 'object') {
-    return value
-  } else if (Array.isArray(value)) {
-    return value.map(item => interpolate(ctx, item))
-  } else {
-    return valueMap(value, item => interpolate(ctx, item))
+export function interpolate(ctx: object, value: unknown) {
+  const ancestors = new Set<object>()
+  function visit(input: unknown, path: string): unknown {
+    if (isJsExpr(input)) return evaluate(ctx, input.__jsExpr)
+    if (!input || typeof input !== 'object') return input
+    if (ancestors.has(input)) throw new TypeError('Circular loader configuration at ' + path)
+    ancestors.add(input)
+    try {
+      if (Array.isArray(input)) return input.map((item, i) => visit(item, path + '[' + i + ']'))
+      return valueMap(input as Record<string, unknown>, (item, key) => visit(item, path + '.' + key))
+    } finally {
+      ancestors.delete(input)
+    }
   }
+  return visit(value, 'config')
 }
 
 /** Return true when a value is a serialized loader JavaScript expression. */

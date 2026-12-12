@@ -109,7 +109,7 @@ isEnabled(caller: Agent): boolean
  * @param agent - exact live root whose tree receives the selection.
  * @param enabled - selected Team mode.
  * @param signal - cancellation checked before changing the selection.
- * @returns fulfillment after the selection flushes.
+ * @returns fulfillment after a persistence listener confirms the selection.
  * @throws when called by a descendant or persistence fails. An appended selection remains active;
  * retrying the same selection flushes without a duplicate event.
  */

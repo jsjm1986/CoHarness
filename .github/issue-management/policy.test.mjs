@@ -350,6 +350,9 @@ test('deletes a stale audit comment after repairing its only violation', async (
     }
     if (url.endsWith('/labels/kind%2Fbug-fix')) return Response.json([{ name: 'area/web' }])
     if (url.endsWith('/issues/42/comments?per_page=100')) {
+      return Response.json(Array.from({ length: 100 }, (_, index) => ({ id: index + 101, user: { type: 'User' } })))
+    }
+    if (url.endsWith('/issues/42/comments?per_page=100&page=2')) {
       return Response.json([
         {
           id: 99,
@@ -377,6 +380,7 @@ test('deletes a stale audit comment after repairing its only violation', async (
         path: '/repos/jsjm1986/CoHarness/issues/42/comments?per_page=100',
         method: 'GET',
       },
+      { path: '/repos/jsjm1986/CoHarness/issues/42/comments?per_page=100&page=2', method: 'GET' },
       {
         path: '/repos/jsjm1986/CoHarness/issues/comments/99',
         method: 'DELETE',

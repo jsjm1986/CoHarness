@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { openDb, SCHEMA_VERSION } from '../src/db.ts'
 
@@ -11,6 +11,25 @@ function tables(db: Database.Database): string[] {
 }
 
 describe('SQLite schema migration', () => {
+  it('closes a newer SQLite database without changing its schema or journal mode', () => {
+    const root = mkdtempSync(join(tmpdir(), 'hgw-newer-'))
+    const file = join(root, 'g.sqlite')
+    try {
+      const seed = new Database(file)
+      try {
+        seed.exec('CREATE TABLE schema_meta(version INTEGER NOT NULL)')
+        seed.prepare('INSERT INTO schema_meta VALUES(?)').run(SCHEMA_VERSION + 1)
+      } finally { seed.close() }
+      const original = readFileSync(file)
+      const close = vi.spyOn(Database.prototype, 'close')
+      try {
+        expect(() => openDb(file).close()).toThrow(/newer than supported/)
+        expect(close).toHaveBeenCalledOnce()
+      } finally { close.mockRestore() }
+      expect(readFileSync(file)).toEqual(original)
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  })
+
   it('preserves stopped v8 instances as manual and retains explicit idle reasons across reopen', () => {
     const root = mkdtempSync(join(tmpdir(), 'hgw-v8-stop-'))
     const file = join(root, 'g.sqlite')

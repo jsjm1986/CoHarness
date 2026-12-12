@@ -19,14 +19,6 @@
   config:
     providerName: codex-secondary
 
-- id: tool-subagent-codex
-  name: '@deepseek-ai/dsh-tool-subagent'
-  config:
-    provider: codex
-    toolName: subagent_codex
-    backgroundMode: one-shot
-    maxDepth: 'provider-managed'
-
 - id: tool-subagent-codex-primary
   name: '@deepseek-ai/dsh-tool-subagent'
   config:

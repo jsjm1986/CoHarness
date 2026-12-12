@@ -9,7 +9,7 @@ import { readResponseJson, ResponseBodyTooLargeError } from './response-budget.t
 import type { ConversationArchiveRuntimeRead, ConversationArchiveRuntimeReader } from './postgres/conversation-archive-service.ts'
 
 interface Dependencies {
-  readonly cfg: Pick<GatewayConfig, 'readinessTimeoutMs' | 'upstreamResponseLimitBytes'>
+  readonly cfg: Pick<GatewayConfig, 'upstreamTimeoutMs' | 'upstreamResponseLimitBytes'>
   readonly users: Pick<GatewayUserService, 'getById'>
   readonly projects: Pick<GatewayProjectService, 'getById'>
   readonly instances: Pick<InstanceManager, 'ensureRunning' | 'operationRef'>
@@ -56,11 +56,12 @@ function archiveReadPayload(value: unknown): ConversationArchiveRuntimeRead {
 /**
  * Bind current administrator identity to Runtime startup, its read principal and the complete generation-owned operation.
  * @param deps - node-local account/project owners, Runtime supervisor and current administrator authority.
- * @returns a bounded reader; supplied administrators are rechecked after readiness and operation-lease admission.
+ * @returns a bounded reader. Without an administrator, callers keep the indexed archive and no Runtime starts.
  */
 export function createArchiveRuntimeReader(deps: Dependencies): ConversationArchiveRuntimeReader {
   const { cfg, users, projects, instances } = deps
-  return async (runtime, rootSessionId, fromSeq, limit, administratorUserId) => {
+  return async (runtime, rootSessionId, fromSeq, limit, administratorUserId, after) => {
+    if (administratorUserId === undefined) return undefined
     let subject: RuntimeSubject
     let scope: PrincipalScope
     if (runtime.kind === 'user') {
@@ -74,20 +75,11 @@ export function createArchiveRuntimeReader(deps: Dependencies): ConversationArch
       subject = { kind: 'project', id: project.id, name: project.name, path: project.path, runtimeId: runtime.runtimeId }
       scope = { kind: 'project', projectId: project.id, projectName: project.name, mode: 'ro' }
     }
-    const administrator = administratorUserId === undefined ? undefined : await users.getById(administratorUserId)
+    const administrator = await users.getById(administratorUserId)
     if (administrator === null) throw new CollaborationDeniedError('forbidden')
     const running = await instances.ensureRunning(subject, 'passive', administratorUserId)
     const assertion = deps.principals.issue({
-      user: administrator ?? {
-        id: 1,
-        username: 'gateway-archive-reader',
-        displayName: 'Gateway archive reader',
-        role: 'admin',
-        status: 'active',
-        homePath: '/',
-        mustChangePassword: false,
-        autoReviewEligible: false,
-      },
+      user: administrator,
       scope,
       runtime: { kind: runtime.kind, id: runtime.id, generation: running.generation,
         ...(running.runtimeId === undefined ? {} : { runtimeId: running.runtimeId }) },
@@ -105,19 +97,37 @@ export function createArchiveRuntimeReader(deps: Dependencies): ConversationArch
     }
     let failure: unknown
     try {
-      if (administratorUserId !== undefined) await deps.authorizeAdministrator(administratorUserId)
+      await deps.authorizeAdministrator(administratorUserId)
+      const query = new URLSearchParams({ sessionId: rootSessionId, fromSeq: String(fromSeq), limit: String(limit) })
+      if (after) {
+        query.set('afterTime', String(after.time))
+        query.set('afterSessionId', after.sessionId)
+        query.set('afterSeq', String(after.seq))
+      }
       const response = await fetch(
-        `http://${authority}/api/internal/archive/read?sessionId=${encodeURIComponent(rootSessionId)}&fromSeq=${String(fromSeq)}&limit=${String(limit)}`,
-        { headers: { host: authority, [PRINCIPAL_HEADER]: assertion }, signal: AbortSignal.timeout(cfg.readinessTimeoutMs) },
+        `http://${authority}/api/internal/archive/read?${query.toString()}`,
+        { headers: { host: authority, [PRINCIPAL_HEADER]: assertion }, signal: AbortSignal.timeout(cfg.upstreamTimeoutMs) },
       )
-      if (response.status === 404) return undefined
+      if (response.status === 404) {
+        // A peer closing the unread body does not change the missing-transcript result.
+        await response.body?.cancel().catch(() => undefined)
+        return undefined
+      }
       let value: unknown
       try { value = await readResponseJson(response, cfg.upstreamResponseLimitBytes) } catch (error) {
         if (error instanceof ResponseBodyTooLargeError) throw new Error('runtime archive reader response is too large')
-        throw new Error(`runtime archive reader returned HTTP ${String(response.status)}`)
+        if (response.ok) throw new Error('runtime archive reader could not read response body', { cause: error })
+        throw new Error(`runtime archive reader returned HTTP ${String(response.status)}`, { cause: error })
       }
       if (!response.ok) throw new Error(`runtime archive reader returned HTTP ${String(response.status)}`)
-      return archiveReadPayload(value)
+      const page = archiveReadPayload(value)
+      const first = page.events[0]
+      if (after && first && (first.time < after.time || first.time === after.time
+        && (Buffer.compare(Buffer.from(first.sessionId), Buffer.from(after.sessionId)) < 0
+          || first.sessionId === after.sessionId && first.seq <= after.seq))) {
+        throw new Error('runtime archive reader did not advance the requested page')
+      }
+      return page
     } catch (error) {
       failure = error
       throw error

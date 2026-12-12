@@ -105,13 +105,19 @@ Each LLM service records [requests assembled by its loops](../packages/llm/llm/R
 
 Recovery admission belongs to the root composition: the Agent registry and default driver reject historical identities before preset loading, Agent construction or inbox consumption. Read-only history requires no Agent. [The Agent service](../packages/core/agent/README.md#create-or-resume-an-agent) defines this extension point; [recovery composition](../packages/boot/app-boot/README.md) controls which plugins may mount.
 
+An exact configured Session ID waits only for the instance already shutting down. A live owner causes a startup failure. After an inbox limit decreases, the driver can still consume or remove restored messages while the backlog exceeds the new limit.
+
 Input reaches the driver through one inbox. Some messages wake it immediately, while injected context waits for another message to wake it. A tool waiting for background output can inspect pending user steering delivered with a wake. Releasing the wait leaves the producer running.
 
-The synchronous `agent/before-inbox-claim` hook can park a step with its inbox intact or enter it from committed Session history. A project decision uses the latter for its dedicated turn and leaves ordinary input queued. If a first step loses its waking input, the turn closes before claiming queued context or running pre-step plugins. The next waking input can claim the queued context.
+An interrupted assistant message keeps the replay metadata for its retained text and reasoning in stream order.
+
+The synchronous `agent/before-inbox-claim` hook can park a step with its inbox intact or enter it from committed Session history. A project decision uses the latter for its dedicated turn and leaves ordinary input queued. If a first step loses its waking input, the turn closes before claiming queued context or running pre-step plugins. The next waking input can claim the queued context. Removing input from both queues is atomic. If the initial message batch cannot enter history, the driver restores the claim immediately or on resume after an interrupted write.
 
 `agent/pre-step` decides what the model sees. Listeners may rewrite the claimed messages or reject them outright; a rejected or empty first claim still closes a durable turn that spent no step, so the log records the attempt. Each step reads the prompt sections and tool schemas that plugins registered, and each request-admission attempt refreshes registered runtime context — the accepted assembly's sections, schemas, and variables stay bound while provider-supplied context text is re-evaluated and committed as a fresh snapshot.
 
 Details: the [sequence diagram](agent-lifecycle.md), the [tool pipeline](tool-execution-pipeline.md), and [cancellation and error recovery](subsystems/core.md#the-agent-handle). AgentLoop publication awaits serial `agent/created` initialization within its rollback handler; this is the sole startup initialization event, and setup and publication hold waking input in maintenance until success. Unload retains resources through Agent teardown; [agent-loop](../packages/core/agent-loop/README.md#understand-the-implementation) defines ordering.
+
+Agent creation and resume follow the calling plugin from the initial storage request. The factory reserves the Session id during setup. It publishes the Session only after setup, its synchronous commit and the write of any private history succeed. Agent publication follows the Session announcement. If the owner unloads during acquisition, the factory releases the reserved Session identity and closes any late writer without publishing it.
 
 Planned process stop runs before profile unload. The launcher closes Agent execution admission and waits for the AgentLoop to drain scoped producers and verify final Session persistence while the storage provider is still mounted. The [managed launch reference](../apps/cli/reference/README.md#managed-launch) defines how the supervisor learns the outcome.
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { GatewayInputError } from './input-error.ts'
 import { createAdministratorResponse, AdministratorReadUnavailableError, type AdministratorResponse, type AdministratorResponseHeaders } from './admin-response.ts'
 import { sendCompressed } from './http-compression.ts'
 import { NodeMigrationConflict } from './node-content-migration-admin.ts'
@@ -124,8 +125,8 @@ function sendNoContent(res: ServerResponse): void {
 
 function parseObject(body: string): Record<string, unknown> {
   let value: unknown
-  try { value = JSON.parse(body) } catch { throw new Error('invalid json') }
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid json')
+  try { value = JSON.parse(body) } catch { throw new GatewayInputError('invalid json') }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new GatewayInputError('invalid json')
   return value as Record<string, unknown>
 }
 
@@ -252,9 +253,7 @@ function mapError(error: unknown): { status: number; error: string; code?: strin
   if (error instanceof Error && (error.message === 'owner-protected' || error.message === 'owner-must-be-rw')) {
     return { status: 409, error: error.message }
   }
-  if (error instanceof Error && error.message === 'invalid json') {
-    return { status: 400, error: 'invalid json' }
-  }
+  if (error instanceof GatewayInputError) return { status: 400, error: error.message }
   if (error instanceof Error && error.message.startsWith('duplicate ')) {
     return { status: 409, error: error.message }
   }
@@ -269,9 +268,6 @@ function mapError(error: unknown): { status: number; error: string; code?: strin
   }
   if (isCodedError(error) && error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
     return { status: 409, error: 'duplicate' }
-  }
-  if (error instanceof Error && /^[\w: .,/+-]{1,160}$/u.test(error.message)) {
-    return { status: 400, error: error.message }
   }
   return { status: 500, error: 'internal error' }
 }
@@ -770,17 +766,36 @@ async function dispatch(
   if (pathname === '/admin/api/backups/node-configuration' && method === 'POST') {
     if (deps.backupWork === undefined) { await reply.error(503, 'deployment-unavailable'); return true }
     const id = backupSelection(body)
-    await reply.readJson(200, await deps.backupWork.previewNodeConfiguration(id, admin.id))
+    const lifetime = new AbortController()
+    const close = () => { if (!res.writableFinished) lifetime.abort() }
+    const unsubscribe = deps.accessMonitor?.subscribe(async subject => {
+      if (subject.projectId !== undefined || subject.userId !== undefined && subject.userId !== admin.id) return
+      try {
+        const current = await deps.users.getById(admin.id)
+        if (!current || current.status !== 'active' || current.role !== 'admin' || current.mustChangePassword) {
+          lifetime.abort(new CollaborationDeniedError('forbidden'))
+        }
+      } catch (error) { lifetime.abort(new AdministratorReadUnavailableError(error)) }
+    })
+    res.once('close', close)
+    try {
+      if (res.destroyed) return true
+      const result = await deps.backupWork.previewNodeConfiguration(id, admin.id, lifetime.signal)
+      lifetime.signal.throwIfAborted()
+      await reply.readJson(200, result)
+    } catch (error) {
+      if (!res.destroyed) throw error
+    } finally { res.off('close', close); unsubscribe?.() }
     return true
   }
 
   const write = async (action: string, detail: Record<string, unknown>): Promise<void> =>
     deps.audit.write({ userId: admin.id, action, detail: JSON.stringify(detail), ip })
 
-  const refreshModelPolicies = async (): Promise<void> => {
+  const refreshModelPolicies = async (refresh: () => Promise<void> = () => refreshModelGovernance(deps)): Promise<void> => {
     if (deps.governance === undefined) return
     try {
-      await refreshModelGovernance(deps)
+      await refresh()
     } catch (error: unknown) {
       // The governance transaction is already durable. Keep the request
       // successful and hand the file cache to the bounded retry worker; ready
@@ -912,14 +927,15 @@ async function dispatch(
     if (deps.archives === undefined) { await reply.error(503, 'conversation-archive-unavailable'); return true }
     const archiveId = parseConversationArchiveId(archivePath[1])
     if (archiveId === undefined) { await reply.error(400, 'invalid archive identity'); return true }
-    const fromSeq = new URL(req.url ?? '/', 'http://admin').searchParams.get('fromSeq')
-    const limit = new URL(req.url ?? '/', 'http://admin').searchParams.get('limit')
+    const params = new URL(req.url ?? '/', 'http://admin').searchParams
+    const fromSeq = params.get('fromSeq')
+    const limit = params.get('limit')
     const parsedFrom = fromSeq === null ? 0 : Number(fromSeq)
     const parsedLimit = limit === null ? 200 : Number(limit)
     if (!Number.isSafeInteger(parsedFrom) || parsedFrom < 0 || !Number.isSafeInteger(parsedLimit) || parsedLimit < 1) {
       await reply.error(400, 'invalid archive detail pagination'); return true
     }
-    const detail = await deps.archives.detail(archiveId, parsedFrom, parsedLimit, admin.id)
+    const detail = await deps.archives.detail(archiveId, parsedFrom, parsedLimit, admin.id, params.get('cursor') ?? undefined)
     if (detail === null) { await reply.error(404, 'archive not found'); return true }
     await reply.json(200, detail)
     await write('admin.archives.view', { archiveId, rootSessionId: detail.record.rootSessionId })
@@ -975,7 +991,7 @@ async function dispatch(
     if (deps.progress === undefined) { await reply.error(503, 'progress unavailable'); return true }
     if (method === 'GET') { await reply.json(200, await deps.progress.digestModelSettings(admin.id)); return true }
     if (method === 'POST') {
-      const parsed = JSON.parse(body || '{}') as { model?: unknown }
+      const parsed = parseObject(body)
       if (parsed.model !== undefined && parsed.model !== null && typeof parsed.model !== 'string') {
         await reply.error(400, 'digest-model-format')
         return true
@@ -1209,7 +1225,13 @@ async function dispatch(
     if (node === null || node === '' || desktop === null || desktop === '') {
       await reply.error(400, 'invalid desktop detail request'); return true
     }
-    await reply.json(200, await deps.desktops.snapshot({ node, desktop }))
+    const bound = (name: string) => query.get(name) === '0' ? 0 : positiveId(query.get(name))
+    const beforeFencing = bound('beforeFencing'), beforePosition = bound('beforePosition')
+    const cursor = beforeFencing === null || beforePosition === null ? undefined : { beforeFencing, beforePosition }
+    if (cursor === undefined && (query.has('beforeFencing') || query.has('beforePosition'))) {
+      await reply.error(400, 'invalid desktop history cursor'); return true
+    }
+    await reply.json(200, await deps.desktops.snapshot({ node, desktop }, cursor))
     return true
   }
 
@@ -1448,17 +1470,17 @@ async function dispatch(
   }
 
   const settingsOps = (value: unknown): ModelSettingsPathOp[] => {
-    if (!Array.isArray(value) || value.length === 0) throw new Error('ops must be a non-empty array')
+    if (!Array.isArray(value) || value.length === 0) throw new GatewayInputError('ops must be a non-empty array')
     return value.map((raw, index) => {
-      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`ops[${String(index)}] must be an object`)
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new GatewayInputError(`ops[${String(index)}] must be an object`)
       const op = raw as Record<string, unknown>
       const path = op.path
       if (!Array.isArray(path) || path.some(segment => typeof segment !== 'string' || segment.length === 0)) {
-        throw new Error(`ops[${String(index)}].path must be a non-empty string array`)
+        throw new GatewayInputError(`ops[${String(index)}].path must be a non-empty string array`)
       }
       if (op.op === 'unset') return { op: 'unset', path: [...path] }
       if (op.op === 'set' && Object.hasOwn(op, 'value')) return { op: 'set', path: [...path], value: op.value }
-      throw new Error(`ops[${String(index)}] must be set or unset`)
+      throw new GatewayInputError(`ops[${String(index)}] must be set or unset`)
     })
   }
 
@@ -1629,14 +1651,14 @@ async function dispatch(
       const bool = (key: string, fallback: boolean): boolean => {
         const value = input[key]
         if (value === undefined) return fallback
-        if (typeof value !== 'boolean') throw new Error(`${key} must be boolean`)
+        if (typeof value !== 'boolean') throw new GatewayInputError(`${key} must be boolean`)
         return value
       }
       const integer = (key: string): number => {
         const value = input[key]
         if (value === undefined) return 0
         if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-          throw new Error(`${key} must be a non-negative safe integer`)
+          throw new GatewayInputError(`${key} must be a non-negative safe integer`)
         }
         return value
       }
@@ -1813,7 +1835,7 @@ async function dispatch(
       }
       if (await deps.users.getById(userId) === null) { await reply.error(404, 'user not found'); return true }
       await deps.governance.setUserAccess(userId, provider, model, allowed as boolean | null, admin.id)
-      await applyModelGovernanceToUser(deps, userId)
+      await refreshModelPolicies(() => applyModelGovernanceToUser(deps, userId))
       await write('admin.models.user-access', { userId, provider, model, allowed }); sendNoContent(res); return true
     }
     return false
@@ -1850,7 +1872,7 @@ async function dispatch(
           return true
         }
         await deps.governance.setAllProjectAccess(projectId, allowed, admin.id)
-        await applyModelGovernanceToProject(deps, projectId)
+        await refreshModelPolicies(() => applyModelGovernanceToProject(deps, projectId))
         await write('admin.models.project-access-all', { projectId, allowed })
         sendNoContent(res)
         return true
@@ -1862,7 +1884,7 @@ async function dispatch(
         return true
       }
       await deps.governance.setProjectAccess(projectId, provider, model, allowed as boolean | null, admin.id)
-      await applyModelGovernanceToProject(deps, projectId)
+      await refreshModelPolicies(() => applyModelGovernanceToProject(deps, projectId))
       await write('admin.models.project-access', { projectId, provider, model, allowed })
       sendNoContent(res)
       return true
@@ -1910,12 +1932,12 @@ async function dispatch(
       await reply.error(400, 'invalid quota subject'); return true
     }
     const nullable = (key: string): number | null | 'inherit' => {
-      if (!Object.hasOwn(input, key)) throw new Error(`${key} required`)
+      if (!Object.hasOwn(input, key)) throw new GatewayInputError(`${key} required`)
       const value = input[key]
       if (value === 'inherit') return 'inherit'
       if (value === null) return null
       if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-        throw new Error(`${key} must be a non-negative safe integer, null, or inherit`)
+        throw new GatewayInputError(`${key} must be a non-negative safe integer, null, or inherit`)
       }
       return value
     }
@@ -1972,7 +1994,7 @@ async function dispatch(
     let projectId: number | undefined
     if (rawProject !== null) {
       projectId = Number(rawProject)
-      if (!Number.isSafeInteger(projectId) || projectId <= 0) throw new Error('projectId must be a positive safe integer')
+      if (!Number.isSafeInteger(projectId) || projectId <= 0) throw new GatewayInputError('projectId must be a positive safe integer')
       if (await deps.projects.getById(projectId) === null) { await reply.error(404, 'project not found'); return true }
     }
     const month = query.get('month') ?? undefined
@@ -1994,17 +2016,17 @@ async function dispatch(
       const raw = query.get(name)
       if (raw === null || raw === '') return undefined
       const value = Number(raw)
-      if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${name} must be a non-negative safe integer`)
+      if (!Number.isSafeInteger(value) || value < 0) throw new GatewayInputError(`${name} must be a non-negative safe integer`)
       return value
     }
     const userId = integer('userId')
-    if (userId !== undefined && userId === 0) throw new Error('userId must be a positive safe integer')
+    if (userId !== undefined && userId === 0) throw new GatewayInputError('userId must be a positive safe integer')
     const action = query.get('action') as ModelRegistrationEvent['action'] | null
     const actions: readonly ModelRegistrationEvent['action'][] = [
       'provider-created', 'provider-modified', 'provider-deleted',
       'model-created', 'model-modified', 'model-deleted',
     ]
-    if (action !== null && !actions.includes(action)) throw new Error('invalid model registration action')
+    if (action !== null && !actions.includes(action)) throw new GatewayInputError('invalid model registration action')
     const from = integer('from')
     const to = integer('to')
     const filter: ModelRegistrationFilter = {
@@ -2196,7 +2218,7 @@ async function dispatch(
       const raw = q.get(key)
       if (raw === null || raw === '') return undefined
       const n = Number(raw)
-      if (!Number.isFinite(n)) throw new Error('invalid audit filter')
+      if (!Number.isFinite(n)) throw new GatewayInputError('invalid audit filter')
       return n
     }
     const text = (key: string): string | undefined => {
@@ -2204,9 +2226,9 @@ async function dispatch(
       return raw === null || raw.trim() === '' ? undefined : raw.trim()
     }
     const family = text('family')
-    if (family !== undefined && !AUDIT_FAMILIES.has(family)) throw new Error('invalid audit family')
+    if (family !== undefined && !AUDIT_FAMILIES.has(family)) throw new GatewayInputError('invalid audit family')
     const outcome = text('outcome')
-    if (outcome !== undefined && outcome !== 'success' && outcome !== 'failure') throw new Error('invalid audit outcome')
+    if (outcome !== undefined && outcome !== 'success' && outcome !== 'failure') throw new GatewayInputError('invalid audit outcome')
     const filter = {
       userId: num('userId'),
       actor: text('actor'),
@@ -2221,13 +2243,13 @@ async function dispatch(
       offset: num('offset'),
     }
     if (filter.userId !== undefined && (!Number.isInteger(filter.userId) || filter.userId <= 0)) {
-      throw new Error('invalid audit userId')
+      throw new GatewayInputError('invalid audit userId')
     }
     if ([filter.limit, filter.offset].some(value => value !== undefined && !Number.isSafeInteger(value))) {
-      throw new Error('invalid audit pagination')
+      throw new GatewayInputError('invalid audit pagination')
     }
     if (filter.fromMs !== undefined && filter.toMs !== undefined && filter.fromMs > filter.toMs) {
-      throw new Error('invalid audit time range')
+      throw new GatewayInputError('invalid audit time range')
     }
     const [rows, total] = await Promise.all([deps.audit.query(filter), deps.audit.count?.(filter)])
     const entries = rows.map(r => ({

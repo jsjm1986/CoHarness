@@ -2,12 +2,14 @@
  * Minimal Cloudflare API v4 client for the administrator-managed named tunnel:
  * account and zone resolution, remotely-configured tunnel creation, and the
  * CNAME that points a hostname at it. Every call takes the administrator's API
- * token explicitly; nothing is cached at module scope.
+ * token explicitly. Responses are limited to one MiB before JSON parsing.
  */
 import { z } from 'zod'
+import { readResponseJson, ResponseBodyTooLargeError } from './response-budget.ts'
 
 const CF_API = 'https://api.cloudflare.com/client/v4'
 const REQUEST_TIMEOUT_MS = 20_000
+const RESPONSE_LIMIT_BYTES = 1024 * 1024
 
 /** The Cloudflare API rejected a call; `detail` carries its first error message. */
 export class CloudflareApiError extends Error {
@@ -42,8 +44,14 @@ async function call<T>(
   }
   let value: unknown
   try {
-    value = await response.json()
-  } catch {
+    value = await readResponseJson(response, RESPONSE_LIMIT_BYTES)
+  } catch (error) {
+    if (error instanceof ResponseBodyTooLargeError) {
+      throw new CloudflareApiError('api-failed', `Cloudflare API response exceeds the ${error.limit}-byte limit`)
+    }
+    throw new CloudflareApiError('api-failed', `Cloudflare API response read failed with HTTP ${response.status}`)
+  }
+  if (value === undefined) {
     throw new CloudflareApiError('api-failed', `Cloudflare API returned HTTP ${response.status} with a non-JSON body`)
   }
   const parsed = envelopeSchema.safeParse(value)

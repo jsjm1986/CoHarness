@@ -1,32 +1,13 @@
 /** Restore one personal selection and refresh only directory sections visible in the document. */
-import { completionBarrier } from './support.ts'
+import { completionBarrier, selectComputerConversation } from './support.ts'
 import { writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
-import type { Locator } from 'playwright'
 import { computerBrowser } from './computer-browser.ts'
 import { launchPersonalComputersFixture, personalTargets } from './personal-computers-fixture.ts'
 import { clientSessionKey, type ClientRuntimeTarget } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { compareOrRefreshGolden, webSnapshotMode } from './scaffold.ts'
-
-async function selectComputerConversation(group: Locator, computer: string, workspace: string, title: string): Promise<void> {
-  const heading = group.getByRole('button', { name: computer, exact: true })
-  await heading.evaluate((button) => {
-    if (button instanceof HTMLButtonElement && button.getAttribute('aria-expanded') === 'false') button.click()
-  })
-  await expect.poll(() => heading.getAttribute('aria-expanded')).toBe('true')
-  const conversation = group.getByText(title, { exact: true })
-  const workspaceLabel = group.getByText(workspace, { exact: true })
-  await expect.poll(async () => await conversation.isVisible() || await workspaceLabel.isVisible()).toBe(true)
-  if (!await conversation.isVisible()) {
-    await workspaceLabel.evaluate((label) => {
-      const row = label.closest<HTMLElement>('[role="treeitem"]')
-      if (row?.getAttribute('aria-expanded') === 'false') row.click()
-    })
-  }
-  await conversation.click()
-}
 
 it('reloads two authenticated computer tabs without reading the other computer\'s raw conversation', async () => {
   const sessionIds = ['office-only-history', 'compute-only-history'] as const
@@ -56,7 +37,7 @@ it('reloads two authenticated computer tabs without reading the other computer\'
       })
       const url = new URL(fixture.url)
       url.searchParams.set('dshRuntime', target.runtimeId)
-      await page.goto(url.href, { waitUntil: 'networkidle' })
+      await page.goto(url.href, { waitUntil: 'domcontentloaded' })
       const group = page.getByRole('region', { name: target.nodeName, exact: true })
       await selectComputerConversation(group, target.nodeName,
         index === 0 ? 'Office work' : 'Compute work', index === 0 ? 'Office conversation' : 'Compute conversation')
@@ -103,7 +84,7 @@ it('keeps typed input in the same conversation while its authenticated connectio
   try {
     const url = new URL(fixture.url)
     url.searchParams.set('dshRuntime', target.runtimeId)
-    await page.goto(url.href, { waitUntil: 'networkidle' })
+    await page.goto(url.href, { waitUntil: 'domcontentloaded' })
     const computer = page.getByRole('region', { name: target.nodeName, exact: true })
     await selectComputerConversation(computer, target.nodeName, 'Office work', 'Office conversation')
     await page.locator('[data-conversation-intent]').waitFor({ state: 'hidden' })
@@ -158,9 +139,18 @@ it('restores the offline computer after reload and transfers input only to its o
     })
     await page.goto(fixture.url, { waitUntil: 'networkidle' })
     const group = page.getByRole('region', { name: 'Compute computer', exact: true })
-    await group.getByRole('button', { name: 'Compute computer', exact: true }).click()
-    await group.getByText('Compute work', { exact: true }).click()
-    await group.getByText('Compute conversation', { exact: true }).click()
+    // A visible editor can precede the destination's workspace refresh. Reload and
+    // teardown must let that POST finish, including when the browser still reports networkidle.
+    const switchAndRefresh = async (select: () => Promise<unknown>): Promise<void> => {
+      const [response] = await Promise.all([page.waitForResponse((item) => {
+        const url = new URL(item.url())
+        return item.request().method() === 'POST' && url.pathname === '/api/workspace.list'
+          && url.searchParams.get('dshRuntime') === remote!.runtimeId
+      }), select()])
+      expect(response.ok()).toBe(true)
+      expect(await response.finished()).toBeNull()
+    }
+    await switchAndRefresh(() => selectComputerConversation(group, 'Compute computer', 'Compute work', 'Compute conversation'))
     const stored = () => page.evaluate(key => sessionStorage.getItem(key), pointer)
     const exact = JSON.stringify({ sessionId: saved, nodeId: remote!.nodeId })
     await expect.poll(stored).toBe(exact)
@@ -191,7 +181,7 @@ it('restores the offline computer after reload and transfers input only to its o
     expect(fixture.receipts.some(row => row.path === '/api/admit/v1/session.prompt')).toBe(false)
     expect(await stored()).toBe(exact)
     unavailable = false
-    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await switchAndRefresh(() => page.evaluate(() => window.dispatchEvent(new Event('online'))))
     await editor.waitFor({ state: 'hidden' })
     await expect.poll(() => page.locator('textarea:enabled').last().inputValue()).toBe(unsent)
     expect(reads).toEqual([remote!.runtimeId, remote!.runtimeId])
@@ -224,9 +214,15 @@ it('refreshes only visible expanded computer sections on page focus without star
     await page.waitForLoadState('networkidle')
     const before = new Map(fixture.passive)
     const grants = page.waitForResponse(r => new URL(r.url()).pathname === '/account/api/runtimes')
+    const visibleRows = page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return url.pathname === '/account/api/workbench/rows' && url.searchParams.get('dshRuntime') === personalTargets[0]!.runtimeId
+    })
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-    await (await grants).finished()
-    await expect.poll(() => fixture.passive.get(personalTargets[0]!.runtimeId)!).toBeGreaterThan(before.get(personalTargets[0]!.runtimeId)!)
+    const [authority, rows] = await Promise.all([grants, visibleRows])
+    expect([authority.ok(), rows.ok()]).toEqual([true, true])
+    await Promise.all([authority.finished(), rows.finished()])
+    expect(fixture.passive.get(personalTargets[0]!.runtimeId)).toBe(before.get(personalTargets[0]!.runtimeId)! + 1)
     await page.waitForLoadState('networkidle')
     const counts = personalTargets.map(target => (fixture.passive.get(target.runtimeId) ?? 0) - (before.get(target.runtimeId) ?? 0))
     const file = process.env['DSH_BROWSER_FOCUS_RECEIPT']

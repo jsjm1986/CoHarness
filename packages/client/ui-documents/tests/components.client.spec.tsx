@@ -391,6 +391,32 @@ describe('DocumentsModal', () => {
     expect(screen.queryByRole('dialog', { name: '文档管理' })).toBeNull()
   })
 
+  it.each(['success', 'failure'])('ignores late history %s after switching projects', async (result) => {
+    const prior = Promise.withResolvers<{ version: 1; items: [] }>()
+    const history = vi.fn().mockReturnValueOnce(prior.promise).mockResolvedValue({ version: 1, items: [] })
+    const client = Object.assign(makeClient(), { history })
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({
+      scope: { kind: 'personal' }, projects: [{ projectId: 41, name: 'Compiler', mode: 'rw' }],
+    }) })))
+    createUserDocClient.mockReturnValue(client)
+    renderModal()
+    await screen.findByText('report.pdf')
+    fireEvent.click(screen.getByRole('button', { name: t('history.button') }))
+    expect(history).toHaveBeenCalledOnce()
+    fireEvent.click(await screen.findByRole('button', { name: /Compiler/ }))
+    await waitFor(() => { expect(client.browseScope).toHaveBeenCalledOnce() })
+    await waitFor(() => { expect(history.mock.calls[0]?.[0]).toMatchObject({ aborted: true }) })
+    await act(async () => {
+      if (result === 'success') prior.resolve({ version: 1, items: [] })
+      else prior.reject(new Error('Previous history unavailable'))
+    })
+    expect(screen.queryByRole('dialog', { name: t('history.title') })).toBeNull()
+    expect(screen.queryByText('Previous history unavailable')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('history.button') }))
+    expect(await screen.findByRole('dialog', { name: t('history.title') })).toBeTruthy()
+    expect(history).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({ projectId: 41 }))
+  })
+
   it('keeps a late history response closed and allows history on the next open', async () => {
     let finish!: (value: { version: 1; items: [] }) => void
     const history = vi.fn(() => new Promise<{ version: 1; items: [] }>((resolve) => { finish = resolve }))
@@ -2181,8 +2207,9 @@ describe('DocumentsModal', () => {
     await waitFor(() => { expect(client.trash).toHaveBeenCalledWith('2026-08-17/report.pdf') })
   })
 
-  it('opens the scope trash and restores a document', async () => {
+  it.each([true, false])('opens the scope trash and restores a document (catalog sync pending=%s)', async (pending) => {
     const client = makeClient()
+    if (pending) client.restore.mockImplementation(async () => ({ ...doc(), catalogSyncPending: true }))
     client.listTrash.mockResolvedValue({
       version: 1,
       documents: [{
@@ -2200,6 +2227,13 @@ describe('DocumentsModal', () => {
     fireEvent.click(await screen.findByRole('button', { name: t('trash.restoreNamed', { name: 'report.pdf' }) }))
     await waitFor(() => { expect(client.restore).toHaveBeenCalledWith('2026-08-17/report.pdf', undefined, undefined, undefined,
       '22222222-2222-4222-8222-222222222222') })
+    await screen.findByText(t('trash.empty'))
+    expect(screen.queryByRole('button', { name: t('trash.restoreNamed', { name: 'report.pdf' }) })).toBeNull()
+    const notice = screen.queryByText(t('trash.restore.pending'))
+    if (pending) expect(notice?.getAttribute('role')).toBe('status')
+    else expect(notice).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(client.restore).toHaveBeenCalledTimes(1)
   })
 
   it('keeps a permanent-delete failure visible inside the confirmation dialog', async () => {
@@ -2394,6 +2428,129 @@ describe('DocumentsModal', () => {
     fireEvent.click(within(trash).getByRole('button', { name: t('trash.back') }))
     await waitFor(() => { expect(screen.queryByRole('region', { name: t('trash.title') })).toBeNull() })
     expect(client.browse).toHaveBeenCalledOnce()
+  })
+
+  it('walks back past the bounded server page cache', async () => {
+    const client = makeClient()
+    client.browse.mockImplementation(async (directoryId = '' as UserDocDirectoryIdType, _signal, query) => {
+      const page = Number(query?.cursor ?? 1)
+      const name = `page-${page}.txt`
+      return { directoryId, directories: [], limits, documents: [doc({ docId: name, name })],
+        totalDocuments: 240, ...(page < 12 ? { nextCursor: String(page + 1) } : {}) }
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ scope: { kind: 'personal' } }) })))
+    createUserDocClient.mockReturnValue(client)
+    renderModal()
+    await screen.findByText('page-1.txt')
+    for (let page = 2; page <= 12; page++) {
+      fireEvent.click(screen.getByRole('button', { name: t('pager.next') }))
+      await screen.findByText(`page-${page}.txt`)
+    }
+    for (let page = 11; page >= 1; page--) {
+      fireEvent.click(screen.getByRole('button', { name: t('pager.prev') }))
+      await screen.findByText(`page-${page}.txt`)
+    }
+  })
+
+  it('activates the first cursor when opening an uncached project', async () => {
+    const client = makeClient()
+    client.browseScope.mockImplementation(async (_scope, directoryId, _signal, query) => {
+      const name = query?.cursor === '20' ? 'last.txt' : 'first.txt'
+      return { version: 1, directoryId, scope: { kind: 'project', label: 'Compiler' },
+        directories: [], documents: [doc({ docId: name, name })], totalDocuments: 21,
+        ...(query?.cursor === undefined ? { nextCursor: '20' } : {}) }
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({
+      scope: { kind: 'personal' }, projects: [{ projectId: 41, name: 'Compiler', mode: 'rw' }],
+    }) })))
+    createUserDocClient.mockReturnValue(client)
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: /Compiler/ }))
+    await screen.findByText('first.txt')
+    fireEvent.click(screen.getByRole('button', { name: t('pager.next') }))
+    await screen.findByText('last.txt')
+  })
+
+  it('only retries untrashed documents after a partial batch', async () => {
+    const client = makeClient()
+    const documents = ['a.pdf', 'b.pdf'].map(name => doc({ docId: name, name }))
+    client.browse.mockImplementation(async () => ({ directoryId: '' as UserDocDirectoryIdType, directories: [], documents, limits }))
+    const trash = client.trash.getMockImplementation()!
+    client.trash.mockImplementationOnce(trash).mockRejectedValueOnce(new Error('retry'))
+    createUserDocClient.mockReturnValue(client)
+    renderModal()
+    await screen.findByText('a.pdf')
+    for (const name of ['a.pdf', 'b.pdf']) fireEvent.click(screen.getByRole('checkbox', { name }))
+    fireEvent.click(screen.getByRole('button', { name: t('selection.delete') }))
+    const confirm = screen.getByRole('dialog', { name: t('delete.confirm.title') })
+    const submit = within(confirm).getByRole('button', { name: t('delete.confirm.button') })
+    fireEvent.click(submit)
+    await within(confirm).findByRole('alert')
+    fireEvent.click(submit)
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: t('delete.confirm.title') })).toBeNull() })
+    expect(client.trash.mock.calls.flat()).toEqual(['a.pdf', 'b.pdf', 'b.pdf'])
+  })
+
+  it.each([true, false])('attaches a retried copy from the chosen folder without copying it twice (ready=%s)', async (ready) => {
+    const target = doc({ docId: 'reports/report.pdf' })
+    const sibling = doc({ docId: 'reports/summary.pdf', name: 'summary.pdf' })
+    const retry = vi.fn(async () => ({ items: [{ status: 'copied', target }] }))
+    const client = { ...makeClient(), retry, listScopeDirectories: async () => ({ directories: [directory('reports')] }),
+      transfer: vi.fn(async () => ({ items: [{ status: 'failed' }, { status: 'copied', target: sibling }] })) }
+    client.browse.mockResolvedValue({
+      directoryId: '' as UserDocDirectoryIdType, directories: [], limits,
+      documents: [doc(), doc({ docId: '2026-08-17/summary.pdf', name: 'summary.pdf' })],
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({
+      scope: { kind: 'personal' }, projects: [{ projectId: 41, name: 'Compiler', mode: 'rw' }],
+    }) })))
+    createUserDocClient.mockReturnValue(client)
+    const attach = vi.fn(() => true).mockReturnValueOnce(true).mockReturnValueOnce(ready)
+    const close = vi.fn()
+    render(<DocumentsModal open t={t} mode="select" onClose={close} onAttachDocument={attach}
+      attachmentTargetId="conversation-A" attachmentScope={{ kind: 'project', projectId: 41 }} />)
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'report.pdf' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'summary.pdf' }))
+    fireEvent.click(screen.getByRole('button', { name: t('selection.copy') }))
+    const copy = await screen.findByRole('dialog', { name: t('copy.title') })
+    fireEvent.click(await within(copy).findByRole('radio', { name: 'reports' }))
+    fireEvent.click(within(copy).getByRole('button', { name: t('copy.confirm') }))
+    const retryButton = await within(copy).findByRole('button', { name: t('copy.retry.button') })
+    expect(attach).toHaveBeenCalledExactlyOnceWith({ ...sibling, path: '' })
+    expect(close).not.toHaveBeenCalled()
+    fireEvent.click(retryButton)
+    await waitFor(() => { expect(attach).toHaveBeenNthCalledWith(2, { ...target, path: '' }) })
+    expect(retry).toHaveBeenCalledWith(expect.objectContaining({
+      directory: 'reports', documents: [{ docId: '2026-08-17/report.pdf' }],
+    }))
+    if (!ready) {
+      expect(close).not.toHaveBeenCalled()
+      fireEvent.click(await screen.findByRole('button', { name: t('copy.retryAttachment') }))
+    }
+    expect(close).toHaveBeenCalledOnce()
+    expect(attach).toHaveBeenCalledTimes(ready ? 2 : 3)
+    expect(client.transfer).toHaveBeenCalledOnce()
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the chosen target folder on a failed copy retry', async () => {
+    const retry = vi.fn(async () => ({ items: [] }))
+    const client = { ...makeClient(), retry, listScopeDirectories: async () => ({ directories: [directory('reports')] }),
+      transfer: vi.fn(async () => ({ items: [{ status: 'failed' }] })) }
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({
+      scope: { kind: 'personal' }, projects: [{ projectId: 41, name: 'Compiler', mode: 'rw' }],
+    }) })))
+    createUserDocClient.mockReturnValue(client)
+    renderModal()
+    await screen.findByText('report.pdf')
+    fireEvent.click(screen.getByRole('button', { name: t('action.moreNamed', { name: 'report.pdf' }) }))
+    fireEvent.click(screen.getByRole('menuitem', { name: t('scope.copy') }))
+    const copy = await screen.findByRole('dialog', { name: t('copy.title') })
+    fireEvent.click(await within(copy).findByRole('radio', { name: 'reports' }))
+    fireEvent.click(within(copy).getByRole('button', { name: t('copy.confirm') }))
+    fireEvent.click(await within(copy).findByRole('button', { name: t('copy.retry.button') }))
+    expect(client.transfer).toHaveBeenCalledWith(expect.objectContaining({ directory: 'reports' }))
+    expect(retry).toHaveBeenCalledWith(expect.objectContaining({ directory: 'reports' }))
   })
 
   it('reports a delete failure', async () => {

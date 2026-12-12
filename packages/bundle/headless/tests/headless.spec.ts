@@ -1,5 +1,6 @@
 /** Direct one-shot Agent driving, exact Session adoption, machine-readable projection, and exit mapping. */
 
+import { once } from 'node:events'
 import { PassThrough, Readable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -331,6 +332,7 @@ describe('headless runner', () => {
 
   it('refuses errored stdin and reads nothing from an ended or destroyed stdin', async () => {
     const original = Object.getOwnPropertyDescriptor(process, 'stdin')
+    const ended = new PassThrough({ autoDestroy: false })
     try {
       const errored = new PassThrough()
       // destroy(err) also emits 'error' asynchronously; readStdin rejects from
@@ -341,16 +343,27 @@ describe('headless runner', () => {
       Object.defineProperty(process, 'stdin', { value: errored, configurable: true })
       await expect(originalInternals.readStdin(new AbortController().signal)).rejects.toThrow('stdin fault')
 
-      const ended = new PassThrough()
+      const drained = once(ended, 'end')
+      ended.resume()
       ended.end()
+      await drained
+      expect(ended.readableEnded).toBe(true)
+      expect(ended.destroyed).toBe(false)
       Object.defineProperty(process, 'stdin', { value: ended, configurable: true })
-      await expect(originalInternals.readStdin(new AbortController().signal)).resolves.toBe('')
+      const atEnd = originalInternals.readStdin(new AbortController().signal)
+      expect(ended.listenerCount('readable')).toBe(0)
+      await expect(atEnd).resolves.toBe('')
 
       const destroyed = new PassThrough()
       destroyed.destroy()
+      expect(destroyed.readableEnded).toBe(false)
+      expect(destroyed.destroyed).toBe(true)
       Object.defineProperty(process, 'stdin', { value: destroyed, configurable: true })
-      await expect(originalInternals.readStdin(new AbortController().signal)).resolves.toBe('')
+      const afterDestroy = originalInternals.readStdin(new AbortController().signal)
+      expect(destroyed.listenerCount('readable')).toBe(0)
+      await expect(afterDestroy).resolves.toBe('')
     } finally {
+      ended.destroy()
       if (original !== undefined) Object.defineProperty(process, 'stdin', original)
     }
   })

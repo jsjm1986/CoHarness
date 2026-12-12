@@ -6,7 +6,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { TeamError } from './error.ts'
 import type { TeamJournal } from './journal.ts'
-import type { TeamState } from './projection.ts'
+import { retiredTask, type TeamState } from './projection.ts'
 import { assertTaskGraphCandidate, TeamTaskGraphError } from './task-graph.ts'
 import type { TeamTaskGraphViolation } from './task-graph.ts'
 import { TeamTaskId } from './types.ts'
@@ -56,12 +56,11 @@ export class TeamTaskBoard {
     return this.journal.transact(root.id, async () => {
       signal?.throwIfAborted()
       const state = this.state(root)
-      const active = state.tasks.filter(task => task.status !== 'deleted').length
-      if (active >= this.maxTasks) {
+      if (state.tasks.length >= this.maxTasks) {
         throw new TeamError(`Team task limit ${this.maxTasks} reached`, 'TEAM_TASK_LIMIT')
       }
       const id = TeamTaskId(`task-${state.nextTaskNumber}`)
-      if (state.tasks.some(task => task.id === id)) {
+      if (state.tasks.some(task => task.id === id) || retiredTask(state, id)) {
         throw new TeamError('Team task id space exhausted', 'TEAM_TASK_LIMIT')
       }
       const task: TeamTaskSnapshot = {
@@ -89,7 +88,7 @@ export class TeamTaskBoard {
    */
   get(root: Agent, id: TeamTaskId): TeamTaskView {
     const state = this.state(root)
-    const task = state.tasks.find(candidate => candidate.id === id)
+    const task = state.tasks.find(candidate => candidate.id === id) ?? retiredTask(state, id)
     if (task === undefined) throw new TeamError(`team task "${id}" not found`, 'TEAM_TASK_NOT_FOUND')
     return projectTaskView(state, task)
   }
@@ -101,9 +100,7 @@ export class TeamTaskBoard {
    */
   list(root: Agent): TeamTaskView[] {
     const state = this.state(root)
-    return state.tasks
-      .filter(task => task.status !== 'deleted')
-      .map(task => projectTaskView(state, task))
+    return state.tasks.map(task => projectTaskView(state, task))
   }
 
   /**
@@ -123,7 +120,7 @@ export class TeamTaskBoard {
     return this.journal.transact(root.id, async () => {
       signal?.throwIfAborted()
       const state = this.state(root)
-      const current = state.tasks.find(task => task.id === request.taskId)
+      const current = state.tasks.find(task => task.id === request.taskId) ?? retiredTask(state, request.taskId)
       if (current === undefined) throw new TeamError(`team task "${request.taskId}" not found`, 'TEAM_TASK_NOT_FOUND')
       if (current.revision !== request.expectedRevision) {
         throw new TeamError(

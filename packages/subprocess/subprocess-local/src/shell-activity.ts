@@ -98,7 +98,7 @@ export function prepareShellActivity(
         '  if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a "* ]]; then',
         '    PROMPT_COMMAND+=(__dsh_shell_idle)',
         '  else',
-        '    PROMPT_COMMAND="${PROMPT_COMMAND}"$\'\\n\'"__dsh_shell_idle"',
+        '    PROMPT_COMMAND="${PROMPT_COMMAND-}"$\'\\n\'"__dsh_shell_idle"',
         '  fi',
         `  PS0+=${quote(`$(builtin printf '%s:%s:busy' "$__dsh_shell_pid" "$__dsh_shell_sequence" >| ${state})`)}`,
         'fi',

@@ -16,6 +16,7 @@ import { sessionLogQuerySchema } from '../api/downloads.schema.ts'
 import type { RequestPayload, ResponseValue, RpcMethodMap } from '../api/rpc-map.ts'
 import type { ClientRequest, RpcError, RpcRequest, RpcResponse, ServerResponse } from '../api/rpc.ts'
 import { RpcId, serverRequestJson } from '../api/rpc.ts'
+import { cancelBody } from './cancel-body.ts'
 import type { Wire } from '../api/rpc.schema.ts'
 import { clientRequestSchema, clientResponseSchema } from '../api/rpc.schema.ts'
 import type { PromptAdmissionObserver, PromptAdmissionPhase } from '../api/sessions.ts'
@@ -379,7 +380,7 @@ function readRequestChunk(
       callback()
     }
     const rejectAborted = (): void => {
-      void reader.cancel().catch(() => {})
+      cancelBody(reader)
       finish(() => { reject(requestAbortError(signal)) })
     }
     const onAbort = (): void => {
@@ -405,7 +406,7 @@ async function readRequestBody(request: Request, limit: number, signal: AbortSig
   if (declared !== null) {
     const length = Number(declared)
     if (!Number.isSafeInteger(length) || length < 0 || length > limit) {
-      await request.body?.cancel().catch(() => {})
+      cancelBody(request.body)
       throw new RequestBodyTooLargeError('request body exceeds configured limit')
     }
   }
@@ -419,7 +420,7 @@ async function readRequestBody(request: Request, limit: number, signal: AbortSig
       if (next.done) break
       total += next.value.byteLength
       if (total > limit) {
-        await reader.cancel().catch(() => {})
+        cancelBody(reader)
         throw new RequestBodyTooLargeError('request body exceeds configured limit')
       }
       chunks.push(next.value)
@@ -427,7 +428,7 @@ async function readRequestBody(request: Request, limit: number, signal: AbortSig
         // Do not keep consuming a disconnected upload. The already-buffered
         // prefix is enough for the usual JSON envelope and the route receives
         // the same aborted signal for cooperative cancellation.
-        await reader.cancel().catch(() => {})
+        cancelBody(reader)
         break
       }
     }
@@ -447,7 +448,7 @@ async function readRequestBody(request: Request, limit: number, signal: AbortSig
  * Wraps an ApiProxy into a pure fetch function (isomorphic point: feed the returned fetch straight to InProcessApiClient).
  * @param api - the host-side ApiProxy implementation.
  * @param options - carrier construction options.
- * @returns an object holding `fetch(Request)`; paths outside /api/ return 404.
+ * @returns a Fetch handler applying standard RequestInit overrides to URLs and Requests. Paths outside /api/ return 404.
  */
 export function toFetchHandler(
   api: ApiProxy,
@@ -471,7 +472,7 @@ export function toFetchHandler(
     // Signature matches global fetch: the isomorphic point hands this function to InProcessApiClient as its transport aspect,
     // Clients call in (url, init) form — normalize to Request before handling.
     async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-      const req = input instanceof Request ? input : new Request(input, init)
+      const req = input instanceof Request && init === undefined ? input : new Request(input, init)
       const url = new URL(req.url)
       // Older Hosts reject this versioned route before they can create an unbound draft.
       const prepared = req.method === 'POST' && /^\/api\/prepare\/v1\/session\.(?:create|history)$/u.test(url.pathname)

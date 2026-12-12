@@ -358,6 +358,16 @@ describe('LocalSubprocessRuntime', () => {
     await fiber.dispose()
   })
 
+  it.skipIf(process.platform === 'win32')('reports unexpected filesystem failures during executable lookup', async () => {
+    const ctx = new Context()
+    const fiber = await ctx.plugin(LocalSubprocessRuntime)
+    try {
+      await expect(ctx.subprocess.resolveExecutable(join(tmpdir(), 'a'.repeat(5000)))).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
+    } finally {
+      await fiber.dispose()
+    }
+  })
+
   it('resolves absolute and PATH executables and honors lookup cancellation', async () => {
     const ctx = new Context()
     const fiber = await ctx.plugin(LocalSubprocessRuntime)

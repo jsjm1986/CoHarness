@@ -47,7 +47,7 @@ DEEPSEEK_API_KEY=mock-key \
 pnpm dsh --profile headless "test provider recovery"
 ```
 
-The repository script writes JSONL to stdout: a `ready` record carries the `/v1` base URL and random seed, followed by request/result records that name both the scripted behavior and the concrete behavior selected. The package exposes no installable binary.
+The repository script writes JSONL to stdout. With `connection_refused`, the initial `unavailable` record announces the same `/v1` base URL as the later `ready` record. Both enclose IPv6 addresses in brackets. The `ready` record includes the random seed, and request/result records name both the scripted and selected behaviors. The package exposes no installable binary.
 
 ### Scripting behaviors
 

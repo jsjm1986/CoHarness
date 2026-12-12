@@ -609,3 +609,53 @@ it('serves non-draft cold sessions as visible when a stale blank cache hint cann
   expect(listedIds).toContain(f.first)
   expect(listedIds).not.toContain(draftId)
 })
+
+it('checks large drafts one at a time and keeps blank drafts hidden despite a stale projection', async () => {
+  const f = await fixture()
+  const chat = f.add('draft-chat')
+  const blank = f.add('draft-blank')
+  for (const id of [chat, blank]) {
+    const record = f.records.get(id)!
+    record.header = { ...record.header, draft: true }
+  }
+  f.records.get(blank)!.events = []
+  f.ctx.provide('sessionProjectionCache', {
+    cachedSnapshot: () => ({ asOfSeq: 0, values: { sessionListMetadata: { blank: true, visibleContentSeq: null, lastPromptAt: null } } }),
+  } as never)
+  await writeFile(join(f.root, 'fixture.log'), 'x'.repeat(2048))
+  const read = f.readFrom.getMockImplementation()!
+  const entered = Promise.withResolvers<undefined>()
+  const pending = Promise.withResolvers<undefined>()
+  f.readFrom.mockImplementationOnce(async (id) => {
+    entered.resolve(undefined)
+    await pending.promise
+    return read(id)
+  })
+  const listing = f.list()
+  try {
+    await entered.promise
+    expect(f.readFrom).toHaveBeenCalledOnce()
+    expect(f.readFrom.mock.calls[0]![0]).toBe(chat)
+  } finally { pending.resolve(undefined) }
+  const items = await listing
+  expect(items).toContainEqual(expect.objectContaining({ sessionId: chat, blank: false, updatedAt: 100 }))
+  expect(items.map(item => item.sessionId)).toEqual([chat, f.first])
+  expect(f.readFrom).toHaveBeenCalledTimes(2)
+})
+
+it('retries an unreadable draft and a mismatched header before retaining its conversation', async () => {
+  const f = await fixture()
+  const record = f.records.get(f.first)!
+  record.header = { ...record.header, draft: true }
+  await writeFile(join(f.root, 'fixture.log'), 'x'.repeat(2048))
+  f.readFrom.mockRejectedValueOnce(new Error('retry later'))
+    .mockResolvedValueOnce({ meta: { ...record.header, createdAt: 2 }, events: [] })
+  const reader = f.api.openPersonalSessionCatalog()
+  try {
+    expect((await reader.read(undefined)).items).toEqual([])
+    expect((await reader.read([])).items).toEqual([])
+    expect((await reader.read([])).items).toMatchObject([{ sessionId: f.first, blank: false }])
+    expect((await reader.read([])).items).toEqual([])
+    expect(f.readFrom).toHaveBeenCalledTimes(3)
+  } finally { reader.dispose() }
+})

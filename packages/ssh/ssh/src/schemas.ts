@@ -39,7 +39,7 @@ export const policySchema = z.object({
   sessionId: z.string().optional(),
 }).strict()
 /** Complete directory entries. */
-export const entriesSchema = z.array(z.object({ name: z.string(), type: z.enum(['file', 'directory', 'other']), target: targetSchema, version: z.string().optional(), size: z.number().nonnegative().optional() }).strict())
+export const entriesSchema = z.array(z.object({ name: z.string(), isLink: z.boolean().optional(), type: z.enum(['file', 'directory', 'other']), target: targetSchema, version: z.string().optional(), size: z.number().nonnegative().optional() }).strict())
 /** Guarded write intent. */
 export const intentSchema = z.discriminatedUnion('kind', [z.object({ kind: z.literal('createIfAbsent') }).strict(), z.object({ kind: z.literal('replaceIfVersion'), version: z.string() }).strict()])
 /** Literal text edit. */

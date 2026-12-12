@@ -15,7 +15,7 @@ import { NodeContentUnavailable, type NodeContentStore } from './node-content-st
 import { ConversationArchiveService, type ConversationArchiveAdminFilter, type ConversationArchiveRow,
   type ConversationArchiveState } from './postgres/conversation-archive-service.ts'
 
-type ArchiveStore = Pick<NodeContentStore,'read'|'write'|'readVolume'>
+type ArchiveStore = Pick<NodeContentStore,'read'|'write'|'readVolume'> & Partial<Pick<NodeContentStore,'writeVolume'>>
 type RuntimeArchive = Pick<ConversationArchiveService,'syncRuntimeSnapshot'|'hasPendingCommands'|'acknowledgeCommand'>
 const noOwner = () => new NodeContentUnavailable('The selected archive has no available writer on this computer.')
 
@@ -23,12 +23,22 @@ const noOwner = () => new NodeContentUnavailable('The selected archive has no av
 export class NodeArchiveRouter extends ConversationArchiveService {
   constructor(private readonly owner:PostgresRuntimeContext, private readonly days:number, private readonly store:ArchiveStore,
     private readonly staging?:ArchiveFileStaging) {
-    super(owner,days,undefined,true,async (paths,client)=>{
+    super(owner,days,undefined,true,async (paths,client,whileUnused)=>{
       const volumes=await client.query('SELECT FROM harness.node_content_volumes WHERE organization_id=$1 AND node_id=$2 LIMIT 1',[owner.organizationId,owner.nodeId])
-      if (!volumes.rowCount) return new Set()
-      const kept=await store.readVolume(async local=>(await local.query<{local_path:string}>(
-        'SELECT DISTINCT local_path FROM node_content.content_files WHERE organization_id=$1 AND local_path=ANY($2::text[])',[owner.organizationId,paths])).rows)
-      return new Set(kept.map(row=>row.local_path))
+      if (!volumes.rowCount) {
+        await whileUnused?.()
+        return new Set()
+      }
+      const check=async (local:PoolClient)=>{
+        if(whileUnused)await local.query('LOCK TABLE node_content.content_files IN SHARE MODE NOWAIT')
+        const kept=await local.query<{local_path:string}>(
+          'SELECT DISTINCT local_path FROM node_content.content_files WHERE organization_id=$1 AND local_path=ANY($2::text[])',[owner.organizationId,paths])
+        if(!kept.rows.length)await whileUnused?.()
+        return new Set(kept.rows.map(row=>row.local_path))
+      }
+      if(!whileUnused)return store.readVolume(check)
+      if(!store.writeVolume)throw noOwner()
+      return store.writeVolume(check)
     },undefined,staging)
   }
 
@@ -123,8 +133,8 @@ export class NodeArchiveRouter extends ConversationArchiveService {
   override async status(id:ConversationArchiveId,actor?:number) {
     return await super.status(id,actor) ?? await this.byId(id,actor,false,svc=>svc.status(id,actor)) ?? null
   }
-  override async detail(id:ConversationArchiveId,from=0,limit=200,actor?:number) {
-    return await super.detail(id,from,limit,actor) ?? await this.byId(id,actor,false,svc=>svc.detail(id,from,limit,actor)) ?? null
+  override async detail(id:ConversationArchiveId,from=0,limit=200,actor?:number,cursor?:string) {
+    return await super.detail(id,from,limit,actor,cursor) ?? await this.byId(id,actor,false,svc=>svc.detail(id,from,limit,actor,cursor)) ?? null
   }
   override async exportDetail(id:ConversationArchiveId,actor?:number) {
     return await super.exportDetail(id,actor) ?? await this.byId(id,actor,false,svc=>svc.exportDetail(id,actor)) ?? null
@@ -137,9 +147,9 @@ export class NodeArchiveRouter extends ConversationArchiveService {
     if (await super.status(id,actor)) return super.settle(id,actor)
     return await this.byId(id,actor,true,svc=>svc.settle(id,actor)) ?? null
   }
-  override async purge(id:ConversationArchiveId,actor?:number,key?:string) {
-    if (await super.status(id,actor)) return super.purge(id,actor,key)
-    return await this.byId(id,actor,true,svc=>svc.purge(id,actor,key)) ?? false
+  override async purge(id:ConversationArchiveId,actor?:number,key?:string,intent:'manual'|'expired'='manual') {
+    if (await super.status(id,actor)) return super.purge(id,actor,key,intent)
+    return await this.byId(id,actor,true,svc=>svc.purge(id,actor,key,intent)) ?? false
   }
 
   override async adminList(filter:ConversationArchiveAdminFilter={},actor?:number):Promise<readonly ConversationArchiveRow[]> {
@@ -219,13 +229,19 @@ export class NodeArchiveRouter extends ConversationArchiveService {
       if(!candidates.length)continue
       const checked=new Map<string,NodeArchiveFileProof>()
       for(const row of candidates)checked.set(row.id,await verifyNodeArchiveFile(row,row.root_path))
-      const acknowledged:(()=>Promise<void>)[]=[]
+      const acknowledged:((current?:ConversationArchiveService)=>Promise<void>)[]=[]
       completed+=await transaction(this.owner.pool,async control=>{
         const current=await this.placements(control,{runtime:b.runtimeId,volume:b.volumeId,epoch:b.writerEpoch})
         if(current.length!==1 || current[0]!.projectId!==b.projectId)return 0
         return this.store.write(b,async local=>(await this.service(local,control,current,checked)).cleanupDue(checked.size,acknowledged))
       })
-      await Promise.allSettled(acknowledged.map(discard=>discard()))
+      for(const acknowledge of acknowledged){
+        await transaction(this.owner.pool,async control=>{
+          const current=await this.placements(control,{runtime:b.runtimeId,volume:b.volumeId,epoch:b.writerEpoch})
+          if(current.length!==1 || current[0]!.projectId!==b.projectId)return
+          await this.store.write(b,async local=>acknowledge(await this.service(local,control,current,checked)))
+        })
+      }
     }
     return completed
   }
@@ -234,7 +250,7 @@ export class NodeArchiveRouter extends ConversationArchiveService {
     const count=await super.purgeDue(limit)
     const due=await this.page(undefined,undefined,svc=>svc.dueIds(limit))
     let localCount=0
-    for (const id of due??[]) if (await this.purge(id)) localCount++
+    for (const id of due??[]) if (await this.purge(id,undefined,undefined,'expired')) localCount++
     return count+localCount
   }
 }

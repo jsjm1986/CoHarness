@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/cordis-api/context.md
 document:
-  en: 320b23de1c8d19e2dacdf0ec9f2361037bcf8048
-  zh: b97fe51eb8afdd5c2235ac9cf8586c3ff68830d4
+  en: f2474d30132a23fc0a1bd277448600dd36b4640b
+  zh: 68b5390b0e7cdb76347b814482874f9e8f1c1a26
 /:
   en: d2c0c5bce430d1be
   zh: a317d7ff7fc9f112
@@ -66,11 +66,11 @@ document:
   en: a04668f00e1cbe91
   zh: 8e8444e6b393358e
 /context/service-store-and-mixins/ctx-provide-name-value:
-  en: 5887dc4233a37a5b
-  zh: 810dcde64664170b
+  en: 8dd241c79da389d1
+  zh: 17f5dca740d3ca8e
 /context/service-store-and-mixins/ctx-accessor-name-options:
-  en: 82ccb33229d3cf32
-  zh: d969904f023380b4
+  en: 731bb2358ea70f70
+  zh: 50cea5ef4d333259
 /context/service-store-and-mixins/ctx-mixin-name-mixins:
-  en: 777f36aed85fa512
-  zh: 47b809ad5f799134
+  en: 1687b5e9ec5edaf6
+  zh: c69b697e62753da0

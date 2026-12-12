@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/terminal/terminal/README.md
 document:
-  en: cd96fb0ecd2a5509992476fc3edafa8986891928
-  zh: de04564b0df03f0cff06944fa6cee59cf506aff8
+  en: 001d6095f687746eb675632f2ed39e2e35033654
+  zh: e0ba21b287e502bd87f81ee50ef3e7a0a817ceca
 /:
   en: 3d90ab1819787962
   zh: d5279e899341168a
 /deepseek-ai-dsh-terminal:
-  en: 764b207e02c251b3
-  zh: 6d5fe3b8d9a445fd
+  en: 354ad79a1e9ac199
+  zh: e4edbbb9daa3d550
 /deepseek-ai-dsh-terminal/summary:
   en: b275cca5aa0ccbd6
   zh: 0452420c4b45c7db
@@ -48,8 +48,8 @@ document:
   en: a2adfa2708882e19
   zh: 002f257fd8c4addb
 /deepseek-ai-dsh-terminal/understand-the-implementation/ownership-and-cleanup-rules:
-  en: e359f5509d1f20b6
-  zh: a70d3fb6fec16892
+  en: bdc81d3b4f8d5562
+  zh: 445e0d6c7d190eca
 /deepseek-ai-dsh-terminal/understand-the-implementation/send-reservation:
   en: 5815723cd0c6089c
   zh: 0c612ffa4b8c466c

@@ -12,6 +12,21 @@ const entry = path => path === 'subprocess/subprocess-local' && artifactRoot !==
   : new URL(`packages/${path}/${mode === 'src' ? 'src/index.ts' : 'lib/index.js'}`, root).href
 const { boot } = await import(entry('boot/app-boot'))
 const { ResourceAdmissionError } = await import(entry('context/resource-budget'))
+// Keep the target alive until the provider has returned a handle and recorded its process identity.
+function markerTarget(marker) {
+  return [process.execPath, '-e', `
+    const fs = require('node:fs')
+    const path = ${JSON.stringify(marker)}
+    fs.writeFileSync(path, 'created')
+    const deadline = setTimeout(() => process.exit(1), 20000)
+    const check = setInterval(() => {
+      if (!fs.existsSync(path + '.allocated')) return
+      clearInterval(check)
+      clearTimeout(deadline)
+    }, 10)
+  `]
+}
+
 let ctx
 try {
   const config = join(process.cwd(), 'cordis.yml')
@@ -26,7 +41,7 @@ try {
     const entered = Promise.withResolvers(), grant = Promise.withResolvers(), released = Promise.withResolvers()
     let admissions = 0, releases = 0, uncertainties = 0, replacementAdmissions = 0, withdraw
     const lease = { signal: new AbortController().signal,
-      release: async () => { releases++; released.resolve() }, uncertain: async () => { uncertainties++ } }
+      release: async () => { releases++; released.resolve() }, uncertain: async () => { uncertainties++; released.resolve() } }
     const registration = ctx.effect(() => {
       withdraw = ctx.provide('resourceBudget', { async acquire() { admissions++; entered.resolve(); return grant.promise } })
       return withdraw
@@ -38,13 +53,16 @@ try {
         async acquire() { replacementAdmissions++; return lease },
       }))
     }
-    const argv = [process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'created')`]
-    const spec = { argv, cwd: process.cwd(), graceMs: 100 }
+    const argv = markerTarget(marker)
+    const spec = { argv, cwd: process.cwd(), graceMs: 1000 }
     const allocation = kind === 'process'
       ? ctx.subprocess.spawn({ ...spec, stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' } })
       : ctx.subprocess.spawnTerminal({ ...spec, rows: 24, cols: 80, terminalType: 'xterm' })
     const result = allocation.then(async (handle) => {
-      await handle.done; await released.promise; return null
+      await writeFile(marker + '.allocated', '')
+      await handle.done
+      await released.promise
+      return null
     }, error => error.reason ?? error.name)
     try {
       await Promise.race([entered.promise, result.then(() => { throw new Error('The process must reach its admission wait.') })])
@@ -74,7 +92,7 @@ try {
         uncertain: async () => { entry.uncertain = true } }
     } }))
     try {
-      const base = { argv: [process.execPath, '-e', ''], cwd: process.cwd(), graceMs: 100 }
+      const base = { argv: [process.execPath, '-e', ''], cwd: process.cwd(), graceMs: 1000 }
       const spec = field === 'empty-argv' ? { ...base, argv: [] }
         : field === 'program' ? { ...base, argv: ['bad\0program'] }
         : field === 'argument' ? { ...base, argv: [process.execPath, 'bad\0argument'] }
@@ -87,8 +105,9 @@ try {
       const afterFailure = { ...leases[0] }
       try {
         const handle = await ctx.subprocess.spawn({ ...base,
-          argv: [process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'created')`],
+          argv: markerTarget(marker),
           stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' } })
+        await writeFile(marker + '.allocated', '')
         handle.stdout?.resume(); handle.stderr?.resume()
         await handle.done; await handle.waitForExit()
       } catch (error) { nextRefusal = error.reason ?? error.name }

@@ -1,3 +1,4 @@
+import { GatewayInputError } from './input-error.ts'
 import { mkdirSharedProjectSync } from './shared-project-directory.ts'
 import { realpathSync, rmSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -100,7 +101,7 @@ export function normalizeProjectName(name: string): string {
     || normalized.length > 120
     || /[\\/\u0000-\u001f\u007f]/u.test(normalized)
   ) {
-    throw new Error('project-name-invalid')
+    throw new GatewayInputError('project-name-invalid')
   }
   return normalized
 }
@@ -137,10 +138,10 @@ export function isProjectPathIsolated(path: string, roots: readonly string[]): b
 
 function rethrowProjectPathFailure(error: unknown): never {
   if (isCodedError(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
-    throw new Error('project-path-not-found', { cause: error })
+    throw new GatewayInputError('project-path-not-found', { cause: error })
   }
   if (isCodedError(error) && (error.code === 'EACCES' || error.code === 'EPERM')) {
-    throw new Error('project-path-inaccessible', { cause: error })
+    throw new GatewayInputError('project-path-inaccessible', { cause: error })
   }
   throw error
 }
@@ -151,7 +152,7 @@ function rethrowProjectPathFailure(error: unknown): never {
  * @returns canonical directory path stored for grants and mounts
  */
 export function resolveProjectDirectory(path: string): string {
-  if (!isAbsolute(path)) throw new Error('project-path-not-absolute')
+  if (!isAbsolute(path)) throw new GatewayInputError('project-path-not-absolute')
   let canonical: string
   try {
     canonical = realpathSync(path)
@@ -165,7 +166,7 @@ export function resolveProjectDirectory(path: string): string {
   } catch (error) {
     rethrowProjectPathFailure(error)
   }
-  if (!isDirectory) throw new Error('project-path-not-directory')
+  if (!isDirectory) throw new GatewayInputError('project-path-not-directory')
   return canonical
 }
 
@@ -183,7 +184,7 @@ export function ensureManagedProjectDirectory(cfg: GatewayConfig, name: string):
     mkdirSharedProjectSync(root, true)
   } catch (error) {
     if (isCodedError(error) && (error.code === 'EACCES' || error.code === 'EPERM')) {
-      throw new Error('project-path-inaccessible', { cause: error })
+      throw new GatewayInputError('project-path-inaccessible', { cause: error })
     }
     if (isCodedError(error) && (error.code === 'EEXIST' || error.code === 'ENOTDIR')) {
       throw new Error('project-root-not-directory', { cause: error })
@@ -199,14 +200,14 @@ export function ensureManagedProjectDirectory(cfg: GatewayConfig, name: string):
     // project-path-not-directory diagnostic; existing directories are reusable.
     if (!isCodedError(error) || error.code !== 'EEXIST') {
       if (isCodedError(error) && (error.code === 'EACCES' || error.code === 'EPERM')) {
-        throw new Error('project-path-inaccessible', { cause: error })
+        throw new GatewayInputError('project-path-inaccessible', { cause: error })
       }
       throw error
     }
   }
   const canonical = resolveProjectDirectory(candidate)
   if (canonical === canonicalRoot || canonical !== candidate || dirname(canonical) !== canonicalRoot) {
-    throw new Error('project-path-outside-root')
+    throw new GatewayInputError('project-path-outside-root')
   }
   return { name: normalized, path: canonical }
 }
@@ -351,7 +352,7 @@ export class ProjectService {
               role: 'admin' | 'user'; status: 'active' | 'disabled'; ownerUserId: number | null; member: number
             } | undefined
           if (actor === undefined && this.db.prepare('SELECT 1 FROM projects WHERE id=?').get(id) === undefined) {
-            throw new Error(`unknown project ${String(id)}`)
+            throw new GatewayInputError(`unknown project ${String(id)}`)
           }
           if (actor === undefined || actor.status !== 'active'
             || actor.role !== 'admin' && (actor.ownerUserId !== actorUserId || !actor.member)) {
@@ -404,7 +405,7 @@ export class ProjectService {
       this.assertAdministrator(actorUserId)
       const owner = this.db.prepare(`SELECT owner_user_id AS ownerUserId FROM projects WHERE id = ?`)
         .get(projectId) as { ownerUserId: number | null } | undefined
-      if (owner === undefined) throw new Error(`unknown project ${String(projectId)}`)
+      if (owner === undefined) throw new GatewayInputError(`unknown project ${String(projectId)}`)
       if (owner.ownerUserId === userId && mode !== 'rw') throw new Error('owner-must-be-rw')
       this.db.prepare(
         `INSERT INTO project_members(project_id, user_id, mode) VALUES(?, ?, ?)
@@ -536,13 +537,13 @@ export class ProjectService {
 
   private actor(id: number): ProjectActor {
     const row = this.db.prepare(`SELECT id,username,display_name AS displayName FROM users WHERE id=?`).get(id) as ProjectActor | undefined
-    if (row === undefined) throw new Error(`unknown user ${String(id)}`)
+    if (row === undefined) throw new GatewayInputError(`unknown user ${String(id)}`)
     return row
   }
 
   private allocateManagedDirectory(name: string): string {
     const trimmed = name.trim()
-    if (trimmed === '' || trimmed.length > 120) throw new Error('invalid project name')
+    if (trimmed === '' || trimmed.length > 120) throw new GatewayInputError('invalid project name')
     const slug = trimmed.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'project'
     const root = this.cfg.userProjectsRoot
     mkdirSharedProjectSync(root, true)
@@ -582,12 +583,12 @@ export class ProjectService {
     for (const user of users) {
       const home = realpathIfPresent(user.home_path) ?? user.home_path
       if (projectPathsOverlap(canonical, home)) {
-        throw new Error('project-path-reserved')
+        throw new GatewayInputError('project-path-reserved')
       }
       const dsh = join(this.cfg.usersRoot, user.username, 'dsh')
       const canonicalDsh = realpathIfPresent(dsh) ?? dsh
       if (projectPathsOverlap(canonical, canonicalDsh)) {
-        throw new Error('project-path-reserved')
+        throw new GatewayInputError('project-path-reserved')
       }
     }
     const projects = this.db.prepare(`SELECT path FROM projects`).all() as Array<{ path: string }>

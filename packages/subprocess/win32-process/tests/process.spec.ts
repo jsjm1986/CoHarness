@@ -53,12 +53,13 @@ function inheritedApi(overrides: Partial<Win32ProcessBindings> = {}): {
     assignProcessToJobObject,
     resumeThread,
     terminateProcess: vi.fn(() => 1),
+    waitForSingleObject: vi.fn(() => 0),
     closeHandle: vi.fn((handle: NativePtr) => { events.push(`close:${handle}`); return 1 }),
     getLastError: vi.fn(() => 5),
     formatMessageW: vi.fn(() => 0),
     ...overrides,
     createProcessAsUserW,
-  } as unknown as Win32ProcessBindings
+  } as Win32ProcessBindings
   return {
     api,
     events,
@@ -184,9 +185,11 @@ describe('spawnInheritedJobProcess', () => {
   it('terminates the suspended process and closes the Job when CreateProcessAsUserW returns a null thread handle', () => {
     const closeHandle = vi.fn((_handle: NativePtr) => 1)
     const terminateProcess = vi.fn(() => 1)
+    const waitForSingleObject = vi.fn(() => 0)
     const { api } = inheritedApi({
       closeHandle,
       terminateProcess,
+      waitForSingleObject,
       createProcessAsUserW: vi.fn((_token, _app, _line, _pa, _ta, _inherit, _flags, _env, _cwd, _startup, info) => {
         koffi.encode(info, processInformationType(), {
           hProcess: 60n,
@@ -204,6 +207,7 @@ describe('spawnInheritedJobProcess', () => {
       token,
     })).toThrow('null process/thread handles')
     expect(terminateProcess).toHaveBeenCalledWith(60n, 1)
+    expect(waitForSingleObject).toHaveBeenCalledExactlyOnceWith(60n, 0)
     expect(closeHandle).toHaveBeenCalledWith(50n)
     expect(closeHandle).toHaveBeenCalledWith(60n)
   })
@@ -216,7 +220,7 @@ describe('wait and pipe cleanup', () => {
   it('waits when a pipe is temporarily empty before observing EOF', async () => {
     const closeHandle = vi.fn(() => 1)
     let peeks = 0
-    const api = {
+    const api: Partial<Win32ProcessBindings> = {
       peekNamedPipe: vi.fn((_handle, _buffer, _size, _read, available) => {
         peeks += 1
         if (peeks === 1) {
@@ -227,13 +231,14 @@ describe('wait and pipe cleanup', () => {
       }),
       getLastError: vi.fn(() => 109),
       closeHandle,
-    } as unknown as Win32ProcessBindings
-    await expect(drainPipe(api, 80n as NativePtr)).resolves.toEqual(Buffer.alloc(0))
+    }
+    await expect(drainPipe(api as Win32ProcessBindings, 80n as NativePtr)).resolves.toEqual(Buffer.alloc(0))
     expect(closeHandle).toHaveBeenCalledWith(80n)
   })
 
   it('terminates a piped child when CreateProcess returns a null thread handle', () => {
     let nextPipe = 10n
+    const waitForSingleObject = vi.fn(() => 0)
     const terminateProcess = vi.fn(() => 1)
     const closeHandle = vi.fn(() => 1)
     const api: Partial<Win32ProcessBindings> = {
@@ -255,6 +260,7 @@ describe('wait and pipe cleanup', () => {
         return 1
       }),
       terminateProcess,
+      waitForSingleObject,
       closeHandle,
     }
     expect(() => spawnPipedProcess(api as Win32ProcessBindings, {
@@ -264,5 +270,6 @@ describe('wait and pipe cleanup', () => {
       token,
     })).toThrow('null process/thread handles')
     expect(terminateProcess).toHaveBeenCalledWith(60n, 1)
+    expect(waitForSingleObject).toHaveBeenCalledExactlyOnceWith(60n, 0)
   })
 })

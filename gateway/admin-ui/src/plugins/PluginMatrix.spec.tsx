@@ -8,6 +8,7 @@ import { PluginMatrix } from './PluginMatrix.tsx'
 import { usePluginComposition } from './composition.ts'
 import { useEffect } from 'react'
 import { PluginManagerController } from './manager-store.ts'
+import { runtimeFixture } from '../components/runtime-fixture.ts'
 
 vi.mock('../api.ts', async (importOriginal) => {
   const original = await importOriginal<typeof import('../api.ts')>()
@@ -34,6 +35,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const stopped: PluginManagementTarget = { nodeId: 'node-a', target: { kind: 'user', id: 7 }, generation: null }
 const running: PluginManagementTarget = { ...stopped, generation: 3 }
+const selected = { ...stopped.target, runtimeId: runtimeFixture('user', 7).id }
 
 function view(overrides: Partial<PluginManagementState> = {}): PluginManagementState {
   return {
@@ -134,13 +136,14 @@ describe('PluginMatrix', () => {
     api.pluginManagementSaveState.mockRejectedValue(new AdminRequestError(409, 'plugin state changed'))
     api.pluginManagementState.mockResolvedValueOnce(view())
       .mockResolvedValue(view({ revision: '6', state: { entries: [], bundles: ['core'] } }))
-    render(<Harness kind="user" id={7} target={stopped} />)
+    render(<Harness kind="user" id={7} target={{ ...stopped, target: selected }} />)
     await waitFor(() => expect(screen.getByText(/已存启动配置 · 版本 3/)).toBeTruthy())
     fireEvent.click(screen.getByLabelText('启动时启用 extra'))
     fireEvent.click(screen.getByRole('button', { name: '保存插件组成' }))
     await waitFor(() => expect(screen.getByText(/并发修改/)).toBeTruthy())
     expect(screen.getByText(/已存启动配置 · 版本 6/)).toBeTruthy()
     expect(api.pluginManagementState).toHaveBeenCalledTimes(2)
+    expect(api.pluginManagementState).toHaveBeenLastCalledWith('user', 7, expect.any(AbortSignal), selected.runtimeId)
   })
 
   it('clears the saved state', async () => {
@@ -158,11 +161,12 @@ describe('PluginMatrix', () => {
     api.pluginManagementState.mockResolvedValue(view())
     api.pluginManagementState.mockResolvedValueOnce(view())
       .mockResolvedValue(view({ revision: '4', appliedRevision: '4', generation: 3 }))
-    render(<Harness kind="user" id={7} target={running} />)
+    render(<Harness kind="user" id={7} target={{ ...running, target: selected }} />)
     await waitFor(() => expect(screen.getByText('语言模型')).toBeTruthy())
     fireEvent.click(screen.getByLabelText('当前启用 llm'))
     await waitFor(() => expect(calls.setPluginEnabled).toHaveBeenCalledWith('include:llm', false))
     await waitFor(() => expect(api.pluginManagementState).toHaveBeenCalledTimes(2))
+    expect(api.pluginManagementState).toHaveBeenLastCalledWith('user', 7, expect.any(AbortSignal), selected.runtimeId)
     expect(await screen.findByText(/写回插件组成/)).toBeTruthy()
   })
 

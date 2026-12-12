@@ -71,7 +71,8 @@ export async function nodeRemovalBindings(
     ['node-access/removal-in-use', [`EXISTS (SELECT FROM harness.deployment_operations WHERE organization_id=$1::uuid
       AND status IN ('pending','running') AND lower(node_name)=lower($3))`]],
     ['node-access/removal-other-bindings', [`EXISTS (SELECT FROM harness.desktop_resources
-      WHERE starts_with(resource_key,$1::uuid::text||'/') AND (node=$2::uuid::text OR lower(node)=lower($3)))`]],
+      WHERE node=$1::uuid::text||'/'||$2::uuid::text
+        OR (starts_with(resource_key,$1::uuid::text||'/') AND (node=$2::uuid::text OR lower(node)=lower($3))))`]],
   ])
   for (const reference of references) {
     const { schema_name: schema, table_name: table, node_column: nodeColumn, organization_column: organizationColumn } = reference

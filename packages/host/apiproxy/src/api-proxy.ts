@@ -183,14 +183,15 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import { approvalResponsePayloadSchema } from './api/approvals.schema.ts'
 import { promptInputJson, promptProofJson } from './api/prompt-wire.ts'
 import type { ResponseValue } from './api/rpc-map.ts'
-import { promptFingerprint, promptReceiptKey, promptReceiptProjection } from './prompt-receipts.ts'
+import { promptFingerprint, promptReceipt, promptReceiptKey, promptReceiptProjection } from './prompt-receipts.ts'
 import { inboxProjectionDefinition } from './inbox-projection.ts'
 import { modelSelectionProjectionDefinition } from './model-selection-projection.ts'
 import { imageLimitsProjectionSchema, sessionListMetadataProjectionSchema } from './api/sessions.schema.ts'
 import type { PromptAdmissionObserver, PromptAdmissionPhase } from './api/sessions.ts'
 import { questionResponsePayloadSchema } from './api/questions.schema.ts'
 import type { ClientResponse, RpcError, RpcReceipt, RpcRequest, RpcResponse } from './api/rpc.ts'
-import { RpcId, serverRequestJson } from './api/rpc.ts'
+import { RpcId } from './api/rpc.ts'
+import { snapshotQueuedFrame } from './queued-frame.ts'
 import { requestInteractions } from './api/request-scope.ts'
 import type { ConnectionInteractions } from './api/interactions.ts'
 import type {
@@ -232,7 +233,7 @@ const SESSION_SEARCH_PROVIDER_CALL_LIMIT = 100
 
 /** Bound cold-log stat fan-out and settle each started batch before cancellation returns. */
 const COLD_SUMMARY_BATCH_SIZE = 16
-/** Default maximum artifact size eligible for one cold blankness read. */
+/** Default byte limit for optional blankness probes of ordinary cold Sessions. */
 export const DEFAULT_COLD_BLANK_PROBE_MAX_BYTES = 1024
 
 
@@ -927,7 +928,7 @@ class FrameQueue<F extends RpcRequest<{ type: string }>> {
 /** Wire envelope bytes of one frame; an unserializable payload counts as over budget. */
 function frameBytes(frame: RpcRequest<{ type: string }>): number {
   try {
-    return Buffer.byteLength(serverRequestJson(frame))
+    return Buffer.byteLength(snapshotQueuedFrame(frame))
   } catch {
     return FrameQueue.MAX_BYTES + 1
   }
@@ -1280,11 +1281,9 @@ function hasListedRevision(snapshot: CatalogSnapshot): snapshot is SessionPersis
 }
 
 /**
- * Verify a possibly blank cold Session only when its physical artifact passes
- * the configured per-Session size check. A stale `blank: true`, an
- * absent cache row, a large or location-less artifact, and read failures all
- * resolve to visible (`false`); listing must never hide a conversation on a
- * cache hint or an unavailable optimization.
+ * Ordinary logs have a size ceiling and stay visible on a probe miss. A draft
+ * header can predate the first visible message. Without authoritative content
+ * metadata the stored events decide whether to publish that row.
  */
 async function probeColdSessionMetadata(
   ctx: Context,
@@ -1300,8 +1299,9 @@ async function probeColdSessionMetadata(
   const location = persistence.locate(meta)
   if (location === undefined) return undefined
   try {
-    let prefix = hasListedRevision(snapshot) && snapshot.sizeBytes !== undefined && snapshot.sizeBytes <= maxBytes
-      ? await persistence.readListedPrefix?.(snapshot, maxBytes, signal) : undefined
+    const limit = meta.draft === true && snapshot.sizeBytes !== undefined ? Math.max(maxBytes, snapshot.sizeBytes) : maxBytes
+    let prefix = hasListedRevision(snapshot) && snapshot.sizeBytes !== undefined && snapshot.sizeBytes <= limit
+      ? await persistence.readListedPrefix?.(snapshot, limit, signal) : undefined
     if (prefix === undefined) {
       signal?.throwIfAborted()
       let size: number
@@ -1312,7 +1312,7 @@ async function probeColdSessionMetadata(
         retry?.add(meta.id)
         return undefined
       }
-      if (size > maxBytes) return undefined
+      if (size > maxBytes && meta.draft !== true) return undefined
       prefix = await persistence.readFrom(meta.id, SessionLogOffset(0), signal)
     }
     signal?.throwIfAborted()
@@ -1320,7 +1320,7 @@ async function probeColdSessionMetadata(
   } catch (error) {
     signal?.throwIfAborted()
     retry?.add(meta.id)
-    ctx.logger.warn(`session.list: blank probe for "${meta.id}" failed (serving it as visible): ${String(error)}`)
+    ctx.logger.warn(`session.list: blank probe for "${meta.id}" failed: ${String(error)}`)
     return undefined
   }
 }
@@ -1408,7 +1408,7 @@ export interface ApiProxyDefaults {
   promptReceiptLookupTimeoutMs?: number
   /** Validated DEFLATE level for session-log ZIP entries; defaults to 6. */
   sessionExportCompressionLevel?: SessionLogCompressionLevel
-  /** Maximum artifact size eligible for one cold blankness read. */
+  /** Byte limit for ordinary cold probes. Zero disables all probes, including draft verification. */
   coldBlankProbeMaxBytes?: number
   /** Maximum verified cold summaries retained per ApiProxy; zero disables reuse. */
   coldSummaryCacheMaxEntries?: number
@@ -1428,6 +1428,8 @@ export interface ApiProxyDefaults {
   desktopCopyMaxBytes?: number
   /** Maximum number of active and retained desktop copies. */
   desktopCopyMaxFiles?: number
+  /** Minimum time before quota pressure may retire an unchanged copy. */
+  desktopCopyMinRetentionMs?: number
   /** Maximum lines in a Workspace text page. */
   workspaceFileMaxLines?: number
   /** Maximum direct directory entries processed in a Workspace listing. */
@@ -2017,7 +2019,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   const coldSummaryCacheMaxBytes = defaults.coldSummaryCacheMaxBytes ?? DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES
   const coldSummaries = new ColdSummaryCache(coldSummaryCacheMaxEntries, coldSummaryCacheMaxBytes)
   const desktopCopies = new DesktopDocumentCopies(defaults.desktopCopyMaxBytes ?? DEFAULT_DESKTOP_COPY_MAX_BYTES,
-    defaults.desktopCopyMaxFiles ?? DEFAULT_DESKTOP_COPY_MAX_FILES)
+    defaults.desktopCopyMaxFiles ?? DEFAULT_DESKTOP_COPY_MAX_FILES, defaults.desktopCopyMinRetentionMs)
   const catalogLifetime = new AbortController()
   const activeEventStreams = new Set<Promise<void>>()
   const backgroundWork = new Set<Promise<unknown>>()
@@ -2269,7 +2271,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
    * bound to 'none' narrows interaction traffic below.
    */
   function captureInteractions(): ConnectionInteractions {
-    return requestInteractions()
+    return requestInteractions(ctx)
   }
 
   /** Capture the request principal when collaboration is composed. */
@@ -2366,7 +2368,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   /** Verify the committed inbox insertion while later events may still be appending to the same log. */
   async function confirmPromptReceipt(session: Session, key: string, signal?: AbortSignal,
     observe?: PromptAdmissionObserver): Promise<boolean> {
-    const marker = ctx.get('sessionProjections')?.stateOf(session, 'acceptedPromptReceipts')?.[key]
+    const marker = promptReceipt(ctx.get('sessionProjections')?.stateOf(session, 'acceptedPromptReceipts'), key)
     const persistence = ctx.get('sessionPersistence')
     if (marker === undefined || persistence === undefined
       || !await timeAdmission(observe, 'flushReceipt', () => ctx.sessions.flush(session))) return false
@@ -3806,11 +3808,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                 const commit = await composition.setup(agentCtx, agent)
                 const target = composition.agentPreset
                 if (target !== undefined && resolveSessionPreset(agent.session) !== target) {
+                  // Resume persists the setup suffix through its writer before publishing
+                  // the Session. The live flush service cannot accept an unpublished Session.
                   agent.session.append('agent-preset/selected', { agentPreset: target })
-                  // The reuse contract records the new composition durably with
-                  // the operation: an inspecting reader must not observe the
-                  // stored preset still naming the old composition.
-                  await ctx.sessions.flush(agent.session)
                 }
                 return commit
               },
@@ -3971,14 +3971,19 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         coldSummaryCacheMaxBytes,
       )
       try {
-        for (let offset = 0; offset < cold.length; offset += COLD_SUMMARY_BATCH_SIZE) {
+        for (let offset = 0; offset < cold.length;) {
           signal?.throwIfAborted()
           const batch = cold.slice(offset, offset + COLD_SUMMARY_BATCH_SIZE)
+          // A draft may need a full provider read. Isolate large or unsized
+          // drafts so a single list cannot start a batch of full log reads.
+          const largeDraft = batch.findIndex(row => row.header.draft === true && row.content === undefined
+            && (row.sizeBytes === undefined || row.sizeBytes > coldBlankProbeMaxBytes))
+          if (largeDraft >= 0) batch.length = Math.max(1, largeDraft)
+          offset += batch.length
           const settled = await Promise.allSettled(
             batch.map(async (snapshot) => {
               const meta = snapshot.header
-              // Projection hints remain optional. Blank verification may read
-              // this Session's artifact only when it passes the configured size check.
+              // Only the provider's snapshot can certify a blank draft without reading its log.
               const projections = listProjectionsFor(ctx, meta, undefined, false, selection?.retry)
               const metadata = snapshot.content ?? projections?.values.sessionListMetadata
               let summary = metadata?.blank === false ? undefined : coldSummaries.get(snapshot)
@@ -4152,28 +4157,35 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   }
 
   /** Open one Host-resolved target and map native failures onto the wire vocabulary. */
-  async function openTarget(
-    request: RpcRequest<unknown>, path: string, signal: AbortSignal,
+  function openTarget(
+    request: RpcRequest<unknown>, path: string, caller: AbortSignal,
     open: (path: string, signal: AbortSignal) => Promise<void>,
   ): Promise<RpcResponse<{ opened: true }>> {
-    try {
-      if (!canOpenPaths()) throw new Error('native path opening is disabled for this deployment')
-      await open(path, signal)
-      return ok(request, { opened: true as const })
-    } catch (error: unknown) {
-      if (signal.aborted) {
+    const signal = AbortSignal.any([caller, catalogLifetime.signal])
+    return trackBackground(Promise.resolve().then(run))
+
+    async function run(): Promise<RpcResponse<{ opened: true }>> {
+      try {
+        signal.throwIfAborted()
+        if (!canOpenPaths()) throw new Error('native path opening is disabled for this deployment')
+        await open(path, signal)
+        signal.throwIfAborted()
+        return ok(request, { opened: true as const })
+      } catch (error: unknown) {
+        if (signal.aborted) {
+          return err(request, {
+            code: 'cancelled',
+            message: 'path open was aborted',
+            details: {},
+          })
+        }
+        if (error instanceof DesktopDocumentRefusal) return err(request, { code: 'bad-request', message: error.message, details: { issues: [] } })
         return err(request, {
-          code: 'cancelled',
-          message: 'path open was aborted',
+          code: 'internal',
+          message: `path open failed: ${error instanceof Error ? error.message : String(error)}`,
           details: {},
         })
       }
-      if (error instanceof DesktopDocumentRefusal) return err(request, { code: 'bad-request', message: error.message, details: { issues: [] } })
-      return err(request, {
-        code: 'internal',
-        message: `path open failed: ${error instanceof Error ? error.message : String(error)}`,
-        details: {},
-      })
     }
   }
 
@@ -4196,15 +4208,14 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           : (target: string, openSignal: AbortSignal) => openNativeFileApplication(target, application, openSignal)
         : defaults.openPath ?? ((target: string, openSignal: AbortSignal) => openNativePath(target, openSignal))
     if (document === undefined) return openTarget(request, path, signal, open)
-    const control = AbortSignal.any([signal, catalogLifetime.signal])
-    return trackBackground(openTarget(request, path, control, async () => {
+    return openTarget(request, path, signal, async (_, control) => {
       await desktopCopies.open(path, document, control, async () => {
         const current = await verifyDesktopPath(ctx, defaults.cwd, path, false, control)
         if ('error' in current || current.document === undefined || !sameDesktopDocument(document, current.document)) {
           throw new DesktopDocumentRefusal('Workspace access or the selected document changed. Select it again.')
         }
       }, open)
-    }))
+    })
   }
 
   /** Open one Host-resolved text document in a native editor. */
@@ -4777,7 +4788,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             }
           }
         }
-        if (workspace !== undefined && draftRequested) {
+        // A retry joins the first write's pending attachment or retries its failed commit.
+        if (workspace !== undefined && draftRequested && !draftSessions.has(sessionId)) {
           draftSessions.set(sessionId, { workspace, draftId, materialized: false })
         }
         const reuseRequested = request.payload.reuseWorkspaceBlank === true
@@ -5541,7 +5553,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           if (receipt !== undefined) {
             const state = ctx.get('sessionProjections')?.stateOf(agent.session, 'acceptedPromptReceipts')
             if (state === undefined || ctx.get('sessionPersistence') === undefined) return unavailable()
-            const previous = state[receipt.key]
+            const previous = promptReceipt(state, receipt.key)
             if (previous !== undefined) return previous.digest === receipt.digest ? confirm()
               : err(request, { code: 'bad-request', message: 'This request ID already belongs to different input.', details: { issues: [] } })
           }
@@ -5651,7 +5663,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           if (attached !== undefined) {
             const state = ctx.get('sessionProjections')?.stateOf(attached, 'acceptedPromptReceipts')
             if (state === undefined) return unavailable()
-            const marker = state[key]
+            const marker = promptReceipt(state, key)
             if (marker === undefined) return ok(request, { state: 'unknown' as const })
             if (!await confirmPromptReceipt(attached, key, signal)) return unavailable()
             return await accepted(marker.digest)
@@ -6857,10 +6869,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           // a wrong endpoint, a rejected key, or a protocol with no listing all
           // end at the same place — fill the models in by hand. The details
           // repeat only what the caller already sent, never the credential.
+          const diagnostic = error instanceof Error ? error.message : String(error)
+          const redact = (value: string) => apiKey ? value.replaceAll(apiKey, '[redacted]') : value
           return err(request, {
             code: 'model-discovery-failed',
-            message: error instanceof Error ? error.message : String(error),
-            details: { settingsNs, ...baseURL === undefined ? {} : { baseURL } },
+            message: redact(diagnostic),
+            details: { settingsNs: redact(settingsNs), ...baseURL === undefined ? {} : { baseURL: redact(baseURL) } },
           })
         }
       },
@@ -7164,16 +7178,27 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           let archiveRevision = ctx.workspaceRegistry.archiveRevision
           let pinnedSessionIds = ctx.workspaceRegistry.pinnedSessionIds
           const initializationPublications: Array<() => void> = []
+          let initializationBytes = 0
+          let overflowed = false
+          const stagingClosed = (): boolean => overflowed || streamSignal.aborted
           let initializing = true
           const fail = createReadStreamFailure(queue, streamErrorFrame)
           const { readable, ensureReadable } = createSessionReadTracker(authority, fail)
 
-          const publish = (operation: () => void): void => {
-            if (initializing) {
-              initializationPublications.push(operation)
+          const publish = (retained: unknown, operation: () => void): void => {
+            if (stagingClosed()) return
+            if (!initializing) {
+              operation()
               return
             }
-            operation()
+            initializationBytes += Buffer.byteLength(JSON.stringify(retained))
+            if (initializationPublications.length >= FrameQueue.MAX_ITEMS || initializationBytes > FrameQueue.MAX_BYTES) {
+              overflowed = true
+              initializationPublications.length = 0
+              queue.fail(frame({ type: 'stream/error', error: { code: 'internal', message: 'event stream admission queue limit exceeded', details: {} } }))
+              return
+            }
+            initializationPublications.push(operation)
           }
 
           const pushSessionAdded = (session: Session): void => {
@@ -7212,10 +7237,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
           const pushPinned = async (sessionIds: readonly SessionId[]): Promise<void> => {
             try {
-              queue.push(frame({
-                type: 'host/pinned-sessions-changed',
-                pinnedSessionIds: await readableSessionList(sessionIds, authority),
-              }))
+              const visible = await readableSessionList(sessionIds, authority)
+              if (pinnedSessionIds !== sessionIds) return
+              queue.push(frame({ type: 'host/pinned-sessions-changed', pinnedSessionIds: visible }))
             } catch (error: unknown) {
               fail(error)
             }
@@ -7228,44 +7252,40 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             validateRoot: resolveProjectPath,
           })
           const disposers = [
-            ctx.on('session/created', (session: Session) => {
-              publish(() => {
-                void ensureReadable(session.id).then((allowed) => {
-                  if (allowed) pushSessionAdded(session)
+            ctx.on('session/created', ({ id }: Session) => {
+              publish(id, () => {
+                void ensureReadable(id).then((allowed) => {
+                  const session = ctx.sessions.get(id)
+                  if (allowed && session !== undefined) pushSessionAdded(session)
                 })
               })
             }),
-            ctx.on('session/disposed', (session: Session) => {
-              publish(() => {
-                if (!readable.delete(session.id)) return
-                queue.push(frame({ type: 'host/session-removed', sessionId: session.id }))
+            ctx.on('session/disposed', ({ id }: Session) => {
+              publish(id, () => {
+                if (!readable.delete(id)) return
+                queue.push(frame({ type: 'host/session-removed', sessionId: id }))
               })
             }),
             ctx.on('agent/status', ({ agent, status }: { agent: Agent; status: AgentStatus }) => {
-              publish(() => {
-                if (readable.has(agent.id)) {
-                  queue.push(frame({ type: 'host/session-status', sessionId: agent.id, running: status === 'running' }))
-                  return
-                }
-                void ensureReadable(agent.id).then((allowed) => { if (allowed) {
-                  queue.push(frame({ type: 'host/session-status', sessionId: agent.id, running: status === 'running' }))
-                } })
+              const sessionId = agent.id
+              publish([sessionId, status], () => {
+                const send = (): void => { queue.push(frame({ type: 'host/session-status', sessionId, running: status === 'running' })) }
+                if (readable.has(sessionId)) send()
+                else void ensureReadable(sessionId).then((allowed) => { if (allowed) send() })
               })
             }),
             ctx.on('agent/error', ({ agent, error }: { agent: Agent; error: unknown }) => {
-              publish(() => {
-                if (readable.has(agent.id)) {
-                  queue.push(frame({ type: 'host/agent-error', sessionId: agent.id, message: errorChain(error) }))
-                  return
-                }
-                void ensureReadable(agent.id).then((allowed) => { if (allowed) {
-                  queue.push(frame({ type: 'host/agent-error', sessionId: agent.id, message: errorChain(error) }))
-                } })
+              const sessionId = agent.id
+              const message = errorChain(error)
+              publish([sessionId, message], () => {
+                const send = (): void => { queue.push(frame({ type: 'host/agent-error', sessionId, message })) }
+                if (readable.has(sessionId)) send()
+                else void ensureReadable(sessionId).then((allowed) => { if (allowed) send() })
               })
             }),
             ctx.on('domain/changed', (change) => {
-              publish(() => {
-                if (change.domain !== 'workspace') return
+              if (change.domain !== 'workspace') return
+              publish(change, () => {
                 if (change.table === '') {
                   if (change.operation !== 'put') return
                   const state = workspaceDomainState.parse(change.value)
@@ -7330,7 +7350,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                 name,
                 ((...args: unknown[]) => {
                   const jsonArgs = assertJsonArgs(name, args)
-                  publish(() => {
+                  publish([name, jsonArgs], () => {
                     const sessionId = remoteNotificationSession(name, jsonArgs)
                     if (sessionId === 'invalid') return
                     if (sessionId === undefined) {
@@ -7367,7 +7387,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             streamSignal.throwIfAborted()
             for (const operation of initializationPublications.splice(0)) operation()
             initializing = false
-            if (inspectUser !== undefined) {
+            if (!stagingClosed() && inspectUser !== undefined) {
               const binding = ctx.inject(['cordisInspectStreams'], (scope) => {
                 if (streamSignal.aborted) return
                 const forward = (event: string, payload: unknown): void => {
@@ -7470,7 +7490,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       // A 'none' connection was never shown the interaction, so from its
       // view the echoed rpcId is simply not pending — refuse before any
       // registry lookup and before the claiming ladder can run.
-      if (requestInteractions() === 'none') return { accepted: false, reason: 'not-pending' }
+      if (captureInteractions() === 'none') return { accepted: false, reason: 'not-pending' }
       // Route by the echoed rpcId (the wire correlation): approvals first,
       // then questions — the two registries share one id space of UUIDs.
       const approval = pendingApprovals.get(message.rpcId)

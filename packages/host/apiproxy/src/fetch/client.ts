@@ -16,6 +16,7 @@ import type { RequestPayload, ResponseValue, RpcMethodMap } from '../api/rpc-map
 import type { ClientRequest, ClientResponse, RpcError, RpcMessage, RpcReceipt, RpcRequest, RpcResponse, ServerRequest } from '../api/rpc.ts'
 import { RpcId } from '../api/rpc.ts'
 import { addressRuntimeUrl } from '../api/client-session.ts'
+import { cancelBody } from './cancel-body.ts'
 import type { Wire } from '../api/rpc.schema.ts'
 import { rpcReceiptSchema, serverRequestSchema, serverResponseSchema } from '../api/rpc.schema.ts'
 import { hostFrameSchema, muxFrameSchema } from '../api/events.schema.ts'
@@ -394,7 +395,7 @@ async function readResponseChunk(
 ): Promise<ReadableStreamReadResult<Uint8Array>> {
   if (signal === undefined) return reader.read()
   if (signal.aborted) {
-    await reader.cancel().catch(() => {})
+    cancelBody(reader)
     throw abortError(signal)
   }
   return new Promise((resolve, reject) => {
@@ -408,7 +409,7 @@ async function readResponseChunk(
     }
     const onAbort = (): void => {
       if (!finish()) return
-      void reader.cancel().catch(() => {})
+      cancelBody(reader)
       reject(abortError(signal))
     }
     signal.addEventListener('abort', onAbort, { once: true })
@@ -437,7 +438,7 @@ async function readBoundedBytes(response: Response, limit: number, signal?: Abor
   if (declared !== null) {
     const length = Number(declared)
     if (!Number.isSafeInteger(length) || length < 0 || length > limit) {
-      await body?.cancel().catch(() => {})
+      cancelBody(body)
       throw new ApiResponseTooLargeError(limit)
     }
   }
@@ -459,7 +460,7 @@ async function readBoundedBytes(response: Response, limit: number, signal?: Abor
       if (next.done) break
       total += next.value.byteLength
       if (!Number.isSafeInteger(total) || total > limit) {
-        await reader.cancel().catch(() => {})
+        cancelBody(reader)
         throw new ApiResponseTooLargeError(limit)
       }
       chunks.push(next.value)
@@ -577,13 +578,6 @@ function preparedOperationId(path: string, body: ClientRequest | ClientResponse)
   const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu
   if (typeof stable === 'string' && uuid.test(stable)) return stable
   return uuid.test(body.rpcId) ? body.rpcId : undefined
-}
-
-/** Request body release without delaying the primary HTTP or callback failure. */
-function cancelRejectedResponseBody(body: Response['body']): void {
-  void body?.cancel().catch(() => {
-    // A rejected cancellation acknowledgement cannot replace the primary failure.
-  })
 }
 
 /**
@@ -710,7 +704,7 @@ export abstract class AbstractApiClient implements IApiClient {
         ...lease.signal === undefined ? {} : { signal: lease.signal },
       })
       if (!response.ok) {
-        cancelRejectedResponseBody(response.body)
+        cancelBody(response.body)
         throw new ApiTransportError(response.status, path)
       }
       return { response, signal: lease.signal, dispose: () => { lease.dispose() } }
@@ -782,13 +776,13 @@ export abstract class AbstractApiClient implements IApiClient {
   ): AsyncGenerator<RpcRequest<F>> {
     const response = await this.doFetch(this.resolveUrl(path), { signal })
     if (!response.ok || response.body === null) {
-      cancelRejectedResponseBody(response.body)
+      cancelBody(response.body)
       throw new ApiTransportError(response.status, path)
     }
     try {
       onOpen?.()
     } catch (error) {
-      cancelRejectedResponseBody(response.body)
+      cancelBody(response.body)
       throw error
     }
     const reader = response.body.getReader()
@@ -800,6 +794,7 @@ export abstract class AbstractApiClient implements IApiClient {
       try {
         const full = serverRequestSchema.parse(JSON.parse(data))
         const frame = frameSchema.parse(full.payload)
+        if (full.method !== frame.type) throw new Error('SSE method does not match the payload type')
         return { message: full, request: { rpcId: full.rpcId, payload: frame } }
       } catch (error) {
         console.error(`[apiproxy] dropping malformed SSE frame on ${path}:`, error)
@@ -828,7 +823,8 @@ export abstract class AbstractApiClient implements IApiClient {
         }
       }
     } finally {
-      await reader.cancel().catch(() => undefined)
+      cancelBody(reader)
+      reader.releaseLock()
     }
   }
 
@@ -995,7 +991,7 @@ export class InProcessApiClient extends AbstractApiClient {
         if (settled) return
         settled = true
         cleanup()
-        void response?.body?.cancel().catch(() => {})
+        cancelBody(response?.body)
         reject(abortError(signal))
       }
       signal.addEventListener('abort', onAbort, { once: true })
@@ -1013,7 +1009,7 @@ export class InProcessApiClient extends AbstractApiClient {
         (value) => {
           response = value
           if (settled) {
-            void value.body?.cancel().catch(() => {})
+            cancelBody(value.body)
             return
           }
           settled = true

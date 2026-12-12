@@ -68,7 +68,7 @@ function tokenHash(token: string): string {
   return createHash('sha256').update(token).digest('hex')
 }
 
-/** Use one lock bucket for equivalent login spellings across case-insensitive stores. */
+/** Case variants share the queue. SQLite still looks up each username with its original case. */
 function loginKey(username: string): string {
   return username.toLowerCase()
 }
@@ -162,12 +162,15 @@ export class AuthService {
     return this.db.transaction(() => {
       const now = Date.now()
       const session = this.db.prepare(`SELECT * FROM auth_sessions WHERE token_hash = ?`).get(tokenHash(token)) as
-        { id: number; user_id: number; expires_at: number; absolute_expires_at: number } | undefined
+        { id: number; user_id: number; expires_at: number; absolute_expires_at: number; last_seen_at: number } | undefined
       if (session === undefined || session.expires_at <= now || session.absolute_expires_at <= now) return null
-      this.db.prepare(`UPDATE auth_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?`)
-        .run(now, Math.min(now + this.cfg.sessionTtlMs, session.absolute_expires_at), session.id)
       const user = this.db.prepare(`SELECT * FROM users WHERE id = ?`).get(session.user_id) as DbUser | undefined
       if (user === undefined || user.status !== 'active' || user.deleted_at !== null) return null
+      const interval = Math.min(this.cfg.sessionRenewIntervalMs, this.cfg.sessionTtlMs / 2)
+      if (session.last_seen_at <= now - interval || session.expires_at > session.absolute_expires_at) {
+        this.db.prepare(`UPDATE auth_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?`)
+          .run(now, Math.min(now + this.cfg.sessionTtlMs, session.absolute_expires_at), session.id)
+      }
       return toUserRow(user)
     })()
   }

@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/host/apiproxy/README.md
 document:
-  en: 2e48d7b809a236efd2d57b74449cb658e5b48883
-  zh: 983510497d19ac5c699c8288f4415e9e581e3c00
+  en: f1b7d1fed9b357f0418274e85b04e662d80fe4f8
+  zh: 93f96dbcd1771adb9139b6acd3ef77d605a13e3c
 /:
   en: 58a220bf8b4cd5b4
   zh: 61495d48365178df
 /deepseek-ai-dsh-host-apiproxy:
-  en: 94bb3ae7f41a26ec
-  zh: b8d7f3e0a22dd1fe
+  en: 4131669b3f02128e
+  zh: 18458482b11b43d5
 /deepseek-ai-dsh-host-apiproxy/summary:
   en: aa261052146068ab
   zh: c81e85c2c46889e5
@@ -18,14 +18,14 @@ document:
   en: 47311dafe56a999e
   zh: cbde81c74bf6990d
 /deepseek-ai-dsh-host-apiproxy/the-shared-agent-default-agent-default-model-settings-section:
-  en: fc8be113271938cc
-  zh: fbbc3369b9b88279
+  en: 9d22725372a187b5
+  zh: 359e47d88a0b5906
 /deepseek-ai-dsh-host-apiproxy/contract-layer-api:
-  en: 6ed855287797258a
-  zh: 5b9a70f61da620c1
+  en: ece6609b4774b63e
+  zh: 1dbad7a7c3f123ba
 /deepseek-ai-dsh-host-apiproxy/carrier-layer-client-root:
-  en: e75a779f079c67fc
-  zh: 212bfd9534dc1a1f
+  en: 883971b7ace22122
+  zh: 69b74cf0c2df8f5a
 /deepseek-ai-dsh-host-apiproxy/model-experience:
   en: beb77664ef00a70c
   zh: 29b02408678bc172
@@ -33,8 +33,8 @@ document:
   en: 47f982e326fe77fd
   zh: 10b529588772b11d
 /deepseek-ai-dsh-host-apiproxy/known-limitations-and-deferred-work:
-  en: 25df99ac03d12b17
-  zh: c249e06f81040574
+  en: 89ca01ecb6e69e1c
+  zh: 014df54e3d10eef0
 /deepseek-ai-dsh-host-apiproxy/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

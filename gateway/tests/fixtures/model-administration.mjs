@@ -15,10 +15,11 @@ const base = artifactRoot === undefined ? new URL(`../../${mode}/`, import.meta.
 const [{ openDb }, { UserService }, { ProjectService }, { AuthService }, { AuditService }, { ModelGovernanceService },
   { InstanceManager }, { loadConfig }, { createGatewayServer }, { createAdminApiHandler }, { createPostgresPool, runMigrations },
   { resolvePostgresRuntimeContext }, { PostgresUserService }, { PostgresProjectService }, { PostgresAuthService },
-  { PostgresAuditService }, { PostgresModelGovernanceService }, { PostgresInstanceRepository }, { OrganizationModelCredentialCipher }] = await Promise.all([
+  { PostgresAuditService }, { PostgresModelGovernanceService }, { PostgresInstanceRepository }, { OrganizationModelCredentialCipher },
+  { closeModelGovernanceRefresh }] = await Promise.all([
   'db', 'users', 'projects', 'auth', 'audit', 'model-governance', 'instances', 'config', 'server', 'admin-api',
   'postgres/database', 'postgres/runtime-context', 'postgres/user-service', 'postgres/project-service', 'postgres/auth-service',
-  'postgres/audit-service', 'postgres/model-governance-service', 'postgres/instance-repository', 'organization-model-credentials',
+  'postgres/audit-service', 'postgres/model-governance-service', 'postgres/instance-repository', 'organization-model-credentials', 'apply-model-governance',
 ].map(name => import(new URL(`${name}.${mode === 'src' ? 'ts' : 'js'}`, base))))
 const listen = server => new Promise((done, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', done) })
 const closeServer = server => new Promise((done, fail) => { server.closeAllConnections(); server.close(error => error ? fail(error) : done()) })
@@ -27,6 +28,8 @@ const operations = ['model', 'user-access', 'role-quota', 'user-quota', ...(back
 const scenarios = [
   ...operations.flatMap(operation => ['role', 'current'].map(change => ({ operation, change }))),
   ...operations.map(operation => ({ operation, change: 'password-reset' })),
+  ...operations.filter(operation => operation.endsWith('-access') || operation === 'project-access-all')
+    .map(operation => ({ operation, change: 'projection-pending' })),
   ...['user-access', 'user-quota'].map(operation => ({ operation, change: 'deleted-target' })),
   { operation: 'user-quota', change: 'numeric-alias' },
   ...(backend === 'postgres' ? ['project-access', 'project-access-all', 'project-quota'].map(operation => ({ operation, change: 'archived-target' })) : []),
@@ -47,7 +50,7 @@ try {
   for (const { operation, change } of scenarios) {
     if (selected !== undefined && `${operation}-${change}` !== selected) continue
     const root = await mkdtemp(join(tmpdir(), 'model-admin-http-'))
-    let db, context, manager, gateway, probe, pending, release, primaryError
+    let db, context, manager, gateway, probe, pending, release, primaryError, deps
     let discoveries = 0, decryptions = 0
     const lateRead = change.startsWith('late-')
     try {
@@ -98,7 +101,7 @@ try {
         await governance.setProjectAccess(project.id, provider, 'chat', false)
       }
       manager = new InstanceManager(context === undefined ? db : new PostgresInstanceRepository(context, cfg.instancePortBase), cfg)
-      const deps = { cfg, users, projects, audit, governance, instances: manager,
+      deps = { cfg, users, projects, audit, governance, instances: manager,
         auth: context === undefined ? new AuthService(db, cfg) : new PostgresAuthService(context, cfg) }
       const routes = {
         model: ['models', 'PUT', { provider, model: 'chat', displayName: 'Updated' }, 'upsertModel', 'admin.models.upsert'],
@@ -119,10 +122,20 @@ try {
       let entered
       const observed = new Promise(done => { entered = done })
       const gate = new Promise(done => { release = done })
+      let projectionFailed = false
       const mutate = governance[member].bind(governance)
       governance[member] = async (...args) => {
         if (!lateRead) { entered(); await gate }
-        return mutate(...args)
+        const result = await mutate(...args)
+        if (change === 'projection-pending') {
+          const targets = manager.targetsForOwner.bind(manager)
+          manager.targetsForOwner = async () => {
+            manager.targetsForOwner = targets
+            projectionFailed = true
+            throw new Error('Policy directory temporarily unavailable')
+          }
+        }
+        return result
       }
       gateway = createGatewayServer(deps, { admin: createAdminApiHandler(deps) }); await listen(gateway)
       cfg.port = gateway.address().port
@@ -169,6 +182,10 @@ try {
       if (change === 'role' || change === 'password-reset' || lateRead) assert.equal(code, 'forbidden')
       if (lateRead) assert.equal(response.body.includes('fixture-discovered'), false)
       const changed = before !== await state()
+      if (change === 'projection-pending') {
+        assert.equal(projectionFailed, true)
+        assert.equal(changed, true)
+      }
       if (response.status >= 400) assert.equal(changed, false)
       assert.equal(discoveries, discovery && (change === 'current' || lateRead) ? 1 : 0)
       if (change === 'role' || change === 'password-reset') assert.equal(decryptions, 0)
@@ -187,6 +204,7 @@ try {
       const failures = [], close = async work => { try { await work() } catch (error) { failures.push(error) } }
       release?.()
       await close(async () => { await pending })
+      if (deps) await close(() => closeModelGovernanceRefresh(deps))
       await close(async () => { await manager?.stopAll() })
       if (gateway?.listening) await close(() => closeServer(gateway))
       if (probe?.listening) await close(() => closeServer(probe))

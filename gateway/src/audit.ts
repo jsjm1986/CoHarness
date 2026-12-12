@@ -125,8 +125,9 @@ export class AuditService {
   count(filter: AuditQueryFilter = {}): number {
     const { clauses, params } = whereClauses(filter)
     const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
+    const actor = filter.actor === undefined ? '' : 'JOIN users ON users.id = audit_log.user_id'
     const row = this.db.prepare(
-      `SELECT count(*) n FROM audit_log LEFT JOIN users ON users.id = audit_log.user_id ${where}`,
+      `SELECT count(*) n FROM audit_log ${actor} ${where}`,
     ).get(...params) as { n: number }
     return row.n
   }

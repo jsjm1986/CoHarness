@@ -56,7 +56,7 @@ const GROUPS = [{
 }]
 
 /** Boot the plugin over fake faces + a stateful fake host (current moves on selectModel). */
-async function bench() {
+async function bench(groups = GROUPS, failures: { id: string; name: string; message: string }[] = []) {
   const ctx = new Context()
   let current: ModelSelection = { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
   let selectionFailure: RpcError | undefined
@@ -67,7 +67,7 @@ async function bench() {
       calls.models += 1
       if (offline) return Promise.reject(new Error('offline'))
       return Promise.resolve({
-        result: { ok: true as const, value: { current, routable, groups: GROUPS, failures: [] } },
+        result: { ok: true as const, value: { current, routable, groups, failures } },
       })
     },
     selectModel: (payload: { provider: string; model: string; reasoningEffort?: string }) => {
@@ -163,6 +163,21 @@ describe('ui-model-selection dual entry', () => {
     expect(b.seat().inject).toBeTypeOf('function')
     // Copy rides the standard locale seat.
     expect(b.seat().locale).toBe('model')
+  })
+
+  it('separates slash-bearing provider and model ids and disables catalog errors', async () => {
+    const groups = [['a/b', 'c'], ['a', 'b/c']].map(([id, model]) => ({
+      id: id!, name: id!, models: [{ ...GROUPS[0]!.models[0]!, id: model! }],
+    }))
+    const b = await bench(groups, [{ id: 'missing', name: 'Missing', message: 'offline' }])
+    b.mint('s1')
+    const face = b.seat().inject!(sid('s1'))
+    const items = await b.contribution().ui.options(projection('s1'), new AbortController().signal)
+    const row = items.find((item: SelectOption) => item.group?.name === 'a')!
+    await b.contribution().ui.onSelect(row, projection('s1'))
+    expect(face.hooks.modelDirectory.getSnapshot().current).toMatchObject({ provider: 'a', model: 'b/c' })
+    expect(new Set(items.map((item: SelectOption) => item.id)).size).toBe(3)
+    expect(items.find((item: SelectOption) => item.label === 'Missing')?.disabled).toBe(true)
   })
 
   it('popup options group rows under provider headings and mark the host current', async () => {
@@ -266,6 +281,24 @@ describe('ui-model-selection dual entry', () => {
     expect(faceA.hooks.modelDirectory).not.toBe(faceB.hooks.modelDirectory)
     // The service face resolves the same instance the seat inject handed out.
     expect(b.ctx.modelDirectories.directoryFor(sid('a')).store).toBe(faceA.hooks.modelDirectory)
+  })
+
+  it.each(['adapters', 'settings'] as const)('keeps a write busy and reports its rejection across a %s refresh', async (event) => {
+    const b = await bench()
+    b.mint('s1')
+    const face = b.seat().inject!(sid('s1'))
+    const selection = { provider: 'deepseek-official', model: 'deepseek-v4-pro' }
+    b.setSelectionFailure({ code: 'model-unavailable', message: 'Model unavailable', details: selection })
+    const result = face.select(selection)
+    if (event === 'adapters') b.ctx.remote.$dispatch('llm/adapters-updated', [])
+    else b.ctx.remote.$dispatch('settings/document-updated', ['llm-deepseek', 1])
+    expect(face.hooks.modelDirectory.getSnapshot()).toMatchObject({ status: 'selecting', pending: selection })
+    await expect(face.select(selection)).resolves.toBe(false)
+    expect(b.calls.select).toBe(1)
+    await expect(result).resolves.toBe(false)
+    const snapshot = face.hooks.modelDirectory.getSnapshot()
+    expect(snapshot).toMatchObject({ status: 'error', pending: null })
+    expect(snapshot.error).toMatch(/\S/)
   })
 
   it('drops a pending selection on connection reset and ignores its late settlement', async () => {

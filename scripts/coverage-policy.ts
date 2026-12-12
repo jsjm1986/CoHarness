@@ -12,6 +12,8 @@ export interface CoveragePolicy extends CoverageSelection {
 
 /**
  * Resolve the same source policy for full, partitioned and changed-source runs.
+ * Importable runtime modules are eligible under any filename. The repository
+ * scan excludes type-only sources by syntax and compiler output.
  * @param platform - operating system whose source is measured.
  * @param pwshAvailable - whether the real PowerShell probe succeeded.
  * @returns coverage and test exclusions for that environment.
@@ -153,9 +155,16 @@ export function resolveCoveragePolicy(platform: NodeJS.Platform, pwshAvailable: 
   return {
     include: ['packages/*/*/src/**/*.{ts,tsx}'],
     exclude: [
-      'packages/*/*/src/types.ts',
-      'packages/*/*/src/bin.ts',
-      'packages/*/*/src/worker.ts',
+      // These entries boot a stdio application or a standalone server on import.
+      // The stdio startup and mock-server CLI tests launch them in child processes.
+      'packages/examples/acp-demo/src/bin.ts',
+      'packages/examples/jsonrpc-demo/src/bin.ts',
+      'packages/test-support/llm-mock-server/src/bin.ts',
+      // The index parser and migration verifier read workerData at startup.
+      'packages/boot/plugin-market/src/worker.ts',
+      'packages/session/session-persistence-jsonl/src/worker.ts',
+      // The recognizer starts a native model server in its dedicated child process.
+      'packages/experimental/speech-to-text-sensevoice/src/worker.ts',
       // The built Node entry invokes the independently covered process bootstrap through fd 7.
       'packages/ptc-runtime/ptc-runtime-node/src/process-entry.ts',
       'packages/ptc-runtime/ptc-runtime-node/src/persistent-process-entry.ts',

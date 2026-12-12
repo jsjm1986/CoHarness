@@ -193,6 +193,9 @@ declare module '@deepseek-ai/cordis' {
  * one lock).
  */
 export abstract class CredentialProvider extends Service {
+  /** Validate a settings reference with the grammar of the installed credential provider. */
+  readonly reference: (value: string) => CredentialRef = credentialRef
+
   private readonly readOnlyLayers = new Map<string, ReadOnlyCredentialLayer>()
 
   constructor(ctx: Context) {

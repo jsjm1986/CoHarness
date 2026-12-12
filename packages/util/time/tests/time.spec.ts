@@ -13,6 +13,7 @@ describe('canonicalClientTimeZone', () => {
     // an alias must not survive the boundary. Which name each alias group
     // resolves to is the runtime's ICU data, not this library's choice.
     const canonical = canonicalClientTimeZone('Asia/Chongqing')
+    expect(canonical).toBeDefined()
     expect(canonical).not.toBe('Asia/Chongqing')
     expect(canonicalClientTimeZone(canonical ?? '')).toBe(canonical)
   })

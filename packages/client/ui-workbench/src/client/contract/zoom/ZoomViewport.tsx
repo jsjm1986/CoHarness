@@ -17,12 +17,15 @@ interface PointerAnchor {
   readonly clientY: number
 }
 
-function pointerAnchor(clientX: number, clientY: number): PointerAnchor | undefined {
+function pointerAnchor(scrollport: HTMLElement, clientX: number, clientY: number): PointerAnchor | undefined {
   const lookup: unknown = Reflect.get(document, 'elementFromPoint')
   if (typeof lookup !== 'function') return undefined
   const hit: unknown = Reflect.apply(lookup, document, [clientX, clientY])
-  const surface = hit instanceof Element ? hit.closest<HTMLElement>('[data-document-zoom-surface]') : null
-  if (surface === null) return undefined
+  if (!(hit instanceof Element) || !scrollport.contains(hit)) return undefined
+  // A page margin shares its row's vertical scale. Virtual spacers outside the row stay fixed.
+  const surface = hit.closest<HTMLElement>('[data-document-zoom-surface]')
+    ?? hit.closest('[data-document-zoom-row]')?.querySelector<HTMLElement>('[data-document-zoom-surface]:not([hidden])')
+  if (surface == null) return undefined
   const bounds = surface.getBoundingClientRect()
   return { surface, x: clientX - bounds.left, y: clientY - bounds.top, clientX, clientY }
 }
@@ -115,7 +118,7 @@ export function ZoomViewport(props: ZoomViewportProps): ReactNode {
     const bounds = node.getBoundingClientRect()
     const x = clientX === undefined ? node.clientWidth / 2 : clientX - bounds.left
     const y = clientY === undefined ? node.clientHeight / 2 : clientY - bounds.top
-    const anchor = pointerAnchor(bounds.left + x, bounds.top + y)
+    const anchor = pointerAnchor(node, bounds.left + x, bounds.top + y)
     const previousScrollLeft = node.scrollLeft
     const previousScrollTop = node.scrollTop
     const ratio = next / previous

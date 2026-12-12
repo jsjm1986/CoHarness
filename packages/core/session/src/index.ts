@@ -66,9 +66,10 @@ declare module '@deepseek-ai/cordis' {
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners
      * receive only sessions entered through that agent's context.
      * @param session - the session just entered and announced.
+     * @param setupEvents - events appended during private setup, omitted when empty. They do not repeat on `session/event`.
      * @mode emit
      */
-    'session/created'(this: Scoped<Session>, session: Session): void
+    'session/created'(this: Scoped<Session>, session: Session, setupEvents?: readonly SessionEvent[]): void
     /**
      * Emitted once when an announced session leaves the store, including
      * publication rollback, but never for an entry whose creation announcement
@@ -555,6 +556,9 @@ function assertPluginRecordEvent(value: unknown): asserts value is SessionEvent 
 
 /** Module-private access to {@link Session}'s record commit, assigned once by its static block. */
 let commitPluginRecord: (session: Session, type: PluginRecordType, data: unknown) => SessionSeq
+
+/** Capture the private setup suffix once for creation listeners, excluding inherited and restored history. */
+let setupEventsSince: (session: Session, start: SessionLogOffset) => readonly SessionEvent[]
 
 /**
  * Append one experimental plugin record: an event marked `ignorable` whose
@@ -1097,6 +1101,7 @@ export class Session {
 
   static {
     commitPluginRecord = (session, type, data) => session.#appendRecord(type, data)
+    setupEventsSince = (session, start) => Object.freeze(session.log.slice(start))
   }
 
   /**
@@ -1574,9 +1579,10 @@ export class SessionStore extends Service {
    * caller can yield the detach disposer first (rollback safety — see
    * {@link enter}).
    * @param session - the entered session to announce to listeners.
+   * @param setupStart - log offset at the start of private setup. Omit when no setup events need publication.
    * @throws if the session is not live or its announcement already began,
    *   including a reentrant call from a creation listener. */
-  announce(session: Session): void {
+  announce(session: Session, setupStart: SessionLogOffset = session.seq): void {
     const entry = this.liveEntryFor(session)
     if (entry.announcement !== 'pending') {
       throw new Error(`session "${entry.id}" was already announced`)
@@ -1585,6 +1591,7 @@ export class SessionStore extends Service {
     // throw. Rollback must still pair that partial creation with disposal, and
     // a listener cannot recursively create a second lifecycle edge.
     const callbackArgs: unknown[] = [session]
+    if (setupStart < session.seq) callbackArgs.push(setupEventsSince(session, setupStart))
     entry.announcement = 'dispatching'
     try {
       const callbacks = collectSessionCallbacks(this.ctx, [entry.carrier, 'session/created', session])

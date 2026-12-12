@@ -153,6 +153,7 @@ export function apply(ctx: ClientContext): void {
     const face = { catalog: source, actions: {
       ...detailFor({ ...catalog, source }),
       onNewTask: (signal?: AbortSignal) => {
+        signal?.throwIfAborted()
         const target = key === 'base'
           ? environments.getSnapshot().choices.find(item => item.key === 'base')?.target : choice.target
         if (target === undefined) {
@@ -168,7 +169,10 @@ export function apply(ctx: ClientContext): void {
         const owner = current === undefined ? undefined : ctx.sessions.runtimeIdentityFor?.(current)
         const workspace = current === undefined || owner?.runtimeId !== target.runtimeId ? undefined
           : ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(current))
-        return ctx.uiWorkspace.startRuntimeSession(target, workspace?.workspaceId, signal)
+        // Opening the draft unmounts this page. The editor owns cancellation and retry
+        // after the handoff. Direct creation still belongs to the task page.
+        const editor = ctx.sessions.preparedOperationsAvailable?.(target) && ctx.get('conversationIntents') !== undefined
+        return ctx.uiWorkspace.startRuntimeSession(target, workspace?.workspaceId, editor ? undefined : signal)
       },
     } }
     pageSources.set(key, face)

@@ -20,7 +20,10 @@ export interface PlanOpenInjected {
 export interface PlanReviewOpenInjected {
   /**
    * Open the logged plan, or the request's temporary document when no invocation exists.
-   * @returns whether the open reached the mounted Sidebar; callers retry while it is false.
+   * @param review - logged plan or temporary document to open.
+   * @param requestKey - identity of this pending review.
+   * @returns false when no Session is mounted or the target has no Sidebar store. True after placement.
+   * @throws if the Sidebar rejects the resource or its owning Session.
    */
   openReview: (review: PropsRuntime<'conversation.plan-review.actions'>['review'], requestKey: string) => boolean
   readonly hooks: {
@@ -69,9 +72,9 @@ export function PlanReviewOpen({ review, requestKey, openReview, useSidebarMount
   & PropsLocale<'plan'> & PropsStore<ReturnType<typeof createPlanReviewStore>>) {
   const identity = review.callId === undefined ? `review:${requestKey}` : `call:${review.callId}`
   const opened = useStore(state => state.opened[identity] === true)
-  const mounted = useSidebarMounted(session => session !== undefined)
+  const mounted = useSidebarMounted(session => session)
   useEffect(() => {
-    if (opened || !mounted) return
+    if (opened || mounted === undefined) return
     if (openReview(review, requestKey)) actions.markOpened(identity)
   }, [identity, opened, mounted, openReview, review, requestKey, actions])
   return <button type="button" className={css.reviewLink} title={t('preview.open')} aria-label={t('preview.open')}

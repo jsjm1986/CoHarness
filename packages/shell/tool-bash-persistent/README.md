@@ -74,6 +74,8 @@ This section explains the design decisions behind the tool and points at the cod
 
 ### Design philosophy
 
+After an early stdin wait, the tool follows changes to the retained text even when scrollback rolls over. On timeout it returns the partial output and resets the shell without sending another request.
+
 The tool releases the cache cleanup effect from its Agent after a reset or plugin removal closes the owned shell.
 
 - **One shell per owner, nothing shared.** The shell registry keys every session by the calling `Agent`, so concurrent agents never share state, and commands for the same agent are serialized through a per-owner queue.

@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+宿主编辑器通过 `ctx.llm.modelListing.protocols` 读取协议列表，用 `ctx.llm.modelListing.supports(api)` 校验选择。这两项都复用已安装的模型发现实现。查询模型仍要求目标命名空间已注册提供方。
+
 `listModels` 描述目录驱动界面提供的模型。核心解析与流式调用仍可接受未列出的 ID。GUI 的模型选择与提交要求模型出现在目录中；供 GUI 使用的适配器必须实现 `listModels`，公布其可用模型。基类实现返回空列表，因此不向 GUI 提供模型。
 
 异步读取模型目录的适配器必须处理 `listModels` 的取消信号，并在清理结束后结算。卸载适配器注册时会取消其目录读取，并等待这些读取结算。
@@ -46,7 +48,7 @@ kind: "package-reference"
     apiKeyEnv: DEEPSEEK_API_KEY
 ```
 
-流会返回 token 级分片，并始终以一个终止 `finish` 分片结束。`BlockAssembler` 把分片组装为内容块与消息；`AssistantStreamAccumulator` 在紧凑表示中保留其精确时间戳与 token 边界，loop 再把它嵌入一个持久 attempt settlement：
+`BlockAssembler.interrupted()` 只保留非空白文本、推理和对应的重放条目。流会返回 token 级分片，并始终以一个终止 `finish` 分片结束。`BlockAssembler` 把分片组装为内容块与消息；`AssistantStreamAccumulator` 在紧凑表示中保留其精确时间戳与 token 边界，loop 再把它嵌入一个持久 attempt settlement：
 
 ```text
 for await (const chunk of ctx.llm.stream({
@@ -92,6 +94,8 @@ for await (const chunk of ctx.llm.stream({
 ### 设计理念
 
 本服务基于一项职责分离原则：**逻辑约定是提供方无关的，适配器拥有协议。** 它一次性地定义规范消息、内容块与流式分片词汇，每个提供方适配器只把自己的协议格式翻译为该词汇。注册表是拓扑的拥有者——适配器路由、可配置提供方条目与发现 offer 都在这里注册，并随其 fiber 一起 dispose（资源释放）——而 agent loop 的请求始终是会话日志的纯函数：loop 构建的请求以深度冻结状态到达，因此监听器与适配器只能读取，绝不能改写。
+
+文本流保留与保留名称前缀相同的完整自定义 XML 元素名。解析器等到名称完整后再判定元素类型。
 
 主请求归属由派发请求的 `LlmRuntime` 持有。循环通过 `ctx.llm.markAgentLoopRequest(request)` 记录精确的冻结对象；`ctx.llm.isAgentLoopRequest(request)` 仅在该服务存活期间识别它。副本、其他服务的对象及服务撤回后保留的请求均不带此标记。通过已退役服务标记请求会抛出 `MODEL_REQUEST_ORIGIN_UNAVAILABLE`。全局 LLM waterfall 监听器通过发出事件的 `this: LlmRuntime` 接收者检查归属，包括隔离的提供方。此标记区分循环工作与辅助调用，不授予执行或计费权限。参见[归属决策](../../../.agents/notes/implemented/bug-fix/2026-11-02-scoped-model-request-origin.zh.md)。
 

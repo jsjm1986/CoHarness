@@ -27,7 +27,10 @@ from typing import TYPE_CHECKING, Callable, Literal
 from unittest import mock
 
 if TYPE_CHECKING:
-    from deepseek_harness import RunResult
+    from deepseek_harness import DeepSeekHarnessConfig, RunResult
+
+
+runtime_workspace = runpy.run_path(Path(__file__).resolve().parent / "fixtures/runtime-workspace.py")["runtime_workspace"]
 
 
 EXPECTED_TEXT = "runtime smoke ok"
@@ -292,7 +295,6 @@ def write_advanced_profile_patch(
             },
         },
         {"insert": [
-            {"id": "ptc-runtime", "name": "@deepseek-ai/dsh-ptc-runtime-node"},
             {"id": "cordis-host-runner", "name": "@deepseek-ai/dsh-cordis-host-runner"},
             {"id": "cordis-tool", "name": "@deepseek-ai/dsh-tool-cordis"},
         ]},
@@ -968,8 +970,7 @@ def smoke_sdk_authoring(base_url: str, executable: Path, update_snapshots: bool)
     resources = executable.with_name(executable.name.removeprefix("deepseek-harness-sdk-runtime-").removesuffix(".exe"))
     manifest = json.loads((resources / "primary-runtime/runtime.json").read_text())
     for mode in ("default", "replacement", "disabled"):
-        with tempfile.TemporaryDirectory(prefix="dsh-sdk-authoring-") as temporary:
-            root = Path(temporary).resolve()
+        with runtime_workspace(prefix="dsh-sdk-authoring-") as root:
             home = root / "home"
             if mode == "replacement":
                 skill = home / "skills/office-docx/SKILL.md"
@@ -1189,8 +1190,7 @@ def smoke_sdk_live() -> None:
     if not base_url:
         raise AssertionError("sdk-live requires an explicit DEEPSEEK_BASE_URL")
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-live-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-live-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         marker = root / "live-api-marker.txt"
@@ -1243,7 +1243,7 @@ def smoke_sdk_live() -> None:
                     raise AssertionError(f"verify turn wrote unexpected bytes to receipt {receipt}")
                 if not marker.is_file() or marker.read_bytes() != challenge:
                     raise AssertionError(f"verify turn changed source file {marker}")
-        assert_zstd_session_log(sessions)
+        assert_zstd_session_log(sessions, harness.config, created, verified)
 
 
 def assert_live_turn(label: str, result: RunResult) -> None:
@@ -1295,8 +1295,7 @@ def safe_turn_end(value: object) -> object:
 def smoke_sdk_default(base_url: str) -> None:
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-default-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-default-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         with DeepSeekHarness(
@@ -1315,7 +1314,7 @@ def smoke_sdk_default(base_url: str) -> None:
             f"events={json.dumps(result.events[-8:])}; "
             f"notifications={json.dumps([n.payload for n in result.notifications[-8:]], default=str)}"
         )
-        assert_zstd_session_log(sessions)
+        assert_zstd_session_log(sessions, harness.config, result)
 
 
 def smoke_sdk_custom(base_url: str, executable: Path) -> None:
@@ -1326,8 +1325,7 @@ def smoke_sdk_custom(base_url: str, executable: Path) -> None:
         ("ptc", ((CODE_PROMPT, CODE_WORKER_TEXT),)),
     )
     for mode, turns in cases:
-        with tempfile.TemporaryDirectory(prefix=f"dsh-sdk-custom-{mode}-") as temporary:
-            root = Path(temporary).resolve()
+        with runtime_workspace(prefix=f"dsh-sdk-custom-{mode}-") as root:
             dsh_home = root / "home"
             sessions = dsh_home / "sessions"
             patch = write_advanced_profile_patch(root, "custom.patch.yml", sessions, mode)
@@ -1361,8 +1359,7 @@ def smoke_sdk_minimal(
 
     # One mock model serves every scenario of a run, so the snapshot takes this turn's slice.
     first_request = len(MockModelHandler.requests)
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-minimal-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-minimal-") as root:
         editor_path = root / "created.txt"
         prompt = MINIMAL_PROMPT if in_history else f"{MINIMAL_PROMPT}\n{MINIMAL_EDITOR_PATH_PREFIX}{editor_path}"
         dsh_home = root / "home"
@@ -1428,8 +1425,7 @@ def smoke_sdk_dynamic_tools(base_url: str, executable: Path, update_snapshots: b
     from deepseek_harness import DeepSeekHarness
 
     first_request = len(MockModelHandler.requests)
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-dynamic-tools-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-dynamic-tools-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         task = root / "dynamic-tool-task.txt"
@@ -1469,8 +1465,7 @@ def smoke_sdk_fs_search(base_url: str, executable: Path) -> None:
     """Exercise real grep and glob spawns through the packaged executable."""
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-fs-search-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-fs-search-") as root:
         (root / "needle.txt").write_text(f"{FS_SEARCH_MARKER}\n")
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
@@ -1499,8 +1494,7 @@ def smoke_sdk_spawn_node(base_url: str, executable: Path) -> None:
     """A shell command starting with `node` must reach the machine's Node, not the executable."""
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-spawn-node-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-spawn-node-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         patch = write_profile_patch(root, "spawn-node.patch.yml", sessions, [])
@@ -1529,8 +1523,7 @@ def smoke_sdk_mcp(base_url: str, executable: Path | None) -> None:
     """Discover and call an external stdio MCP tool through the packaged client."""
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-mcp-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-mcp-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         server_script = root / "mcp_server.py"
@@ -1566,8 +1559,7 @@ def smoke_sdk_profile_plugin(base_url: str) -> None:
     """Install an external bundle through Python's dsh command and load it in the SDK."""
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-profile-plugin-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-profile-plugin-") as root:
         dsh_home = root / "home"
         plugin = root / "plugin"
         plugin.mkdir()
@@ -1641,7 +1633,7 @@ def smoke_sdk_profile_plugin(base_url: str) -> None:
             ) from error
 
         assert result.final_response == PROFILE_PLUGIN_TEXT, result.final_response
-        assert_zstd_session_log(dsh_home / "sessions")
+        assert_zstd_session_log(dsh_home / "sessions", harness.config, result)
 
 
 def smoke_sdk_snapshot(base_url: str, executable: Path, update_snapshots: bool) -> None:
@@ -1656,8 +1648,7 @@ def smoke_sdk_snapshot_mode(
     """Drive one supported presentation through the SDK and persistent Session log."""
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-snapshot-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-snapshot-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         patch = write_advanced_profile_patch(root, "snapshot.patch.yml", sessions, mode)
@@ -1737,8 +1728,7 @@ def smoke_sdk_restart_snapshot(base_url: str, executable: Path, update_snapshots
     """Check isolated sessions and explicit history restoration across runtime restarts."""
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-restart-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-restart-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         patch = write_advanced_profile_patch(root, "restart.patch.yml", sessions)
@@ -1845,8 +1835,7 @@ def smoke_sdk_scheduler_recovery(base_url: str, executable: Path, update_snapsho
     from deepseek_harness import DeepSeekHarness
 
     first_request = len(MockModelHandler.requests)
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-scheduler-recovery-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-scheduler-recovery-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         base_patch = write_advanced_profile_patch(root, "base.patch.yml", sessions)
@@ -1932,8 +1921,7 @@ def smoke_sdk_scheduler_recovery(base_url: str, executable: Path, update_snapsho
 
 
 def smoke_direct(base_url: str, executable: Path) -> None:
-    with tempfile.TemporaryDirectory(prefix="dsh-direct-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-direct-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         patch = write_advanced_profile_patch(root, "custom.patch.yml", sessions)
@@ -1971,45 +1959,56 @@ def smoke_direct(base_url: str, executable: Path) -> None:
 
 def smoke_packaged_runner(executable: Path) -> None:
     """Exercise the private subprocess runner through the single-file entry."""
-    with tempfile.TemporaryDirectory(prefix="dsh-packaged-runner-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-packaged-runner-") as root:
         target_script = (
             "import os,sys; "
             "ok = (os.getcwd() == os.environ['PACKAGED_RUNNER_EXPECTED_CWD'] "
-            "and os.environ.get('DSH_SUBPROCESS_RUNNER') == 'target-collision-restored'); "
+            "and os.environ.get('DSH_SUBPROCESS_RUNNER') == 'target-collision-restored' "
+            "and 'DSH_SUBPROCESS_REQUEST_KEY' not in os.environ); "
             "sys.exit(7 if ok else 9)"
         )
+        node = shutil.which("node")
+        if node is None:
+            raise AssertionError("packaged runner smoke requires node on PATH")
         if not IS_WINDOWS:
-            request_path = root / "launch-request.json"
-            target_env = dict(os.environ)
-            target_env["DSH_SUBPROCESS_RUNNER"] = "target-collision-restored"
-            target_env["PACKAGED_RUNNER_EXPECTED_CWD"] = str(root)
-            request_path.write_text(
-                json.dumps({"cwd": str(root), "env": target_env}),
-                encoding="utf-8",
-            )
-            request_path.chmod(0o600)
-            environment = dict(os.environ)
-            environment["DSH_SUBPROCESS_RUNNER"] = str(request_path)
+            # Use the same one-shot request writer as the Host. Keep its key inside
+            # the parent process and verify that the executable consumes the file.
             result = subprocess.run(
-                [str(executable), "--", sys.executable, "-c", target_script],
-                cwd=root,
-                env=environment,
+                [node, "--import", "tsx/esm", "--input-type=module", "-", str(executable), sys.executable, str(root), target_script],
+                cwd=Path(__file__).resolve().parents[1],
+                input="""import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { cleanupLinuxLaunchFiles, createLinuxLaunchFiles, LINUX_REQUEST_KEY_ENV } from './packages/subprocess/subprocess-local/src/runner-protocol.ts'
+const [runtime, target, cwd, script] = process.argv.slice(2)
+const env = { ...process.env, DSH_SUBPROCESS_RUNNER: 'target-collision-restored', PACKAGED_RUNNER_EXPECTED_CWD: cwd }
+delete env[LINUX_REQUEST_KEY_ENV]
+const files = createLinuxLaunchFiles({ cwd, env })
+try {
+  const child = spawnSync(runtime, ['--', target, '-c', script], {
+    cwd,
+    env: { ...process.env, DSH_SUBPROCESS_RUNNER: files.requestPath, [LINUX_REQUEST_KEY_ENV]: files.requestKey },
+    stdio: ['ignore', 'inherit', 'inherit'],
+    timeout: 30000,
+  })
+  if (child.error) throw child.error
+  if (existsSync(files.requestPath) || existsSync(files.startupErrorPath)) throw new Error('runner did not consume the launch request successfully')
+  process.exitCode = child.status ?? 1
+} finally {
+  cleanupLinuxLaunchFiles(files)
+}
+""",
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=40,
                 check=False,
             )
-            if result.returncode != 7 or request_path.exists() or (root / "startup-error.json").exists():
+            if result.returncode != 7:
                 raise AssertionError(
                     "packaged POSIX runner failed: "
                     f"exit={result.returncode}; stdout={result.stdout!r}; stderr={result.stderr!r}"
                 )
             return
 
-        node = shutil.which("node")
-        if node is None:
-            raise AssertionError("packaged Windows runner smoke requires node on PATH")
         helper = root / "windows-runner-smoke.mjs"
         helper.write_text(
             """import { spawn } from 'node:child_process'
@@ -2034,6 +2033,7 @@ const result = await new Promise((resolve, reject) => {
       cwd,
       env: {
         ...process.env,
+        DSH_SUBPROCESS_REQUEST_KEY: undefined,
         DSH_SUBPROCESS_RUNNER: 'target-collision-restored',
         PACKAGED_RUNNER_EXPECTED_CWD: cwd,
       },
@@ -2201,7 +2201,7 @@ def assert_current_session_version(version: int, label: str) -> None:
 
 def assert_persisted_session_version(path: Path, content: str) -> int:
     """Require generated persistence filenames and headers to use the current generation."""
-    filename_version = persisted_session_filename_version(path)
+    filename_version = persisted_session_filename_version(path, compressed=path.suffix == ".zstd")
     if filename_version is None:
         raise AssertionError(f"non-canonical Session persistence filename: {path.name}")
     header_version = session_header_version(content, path.name)
@@ -2271,12 +2271,71 @@ def assert_session_log(sessions: Path, cwd: Path, *expected_texts: str) -> None:
             raise AssertionError(f"session log has no {expected!r} response: {logs[0]}")
 
 
-def assert_zstd_session_log(sessions: Path) -> None:
+def read_zstd_session_log(path: Path) -> str:
+    """Decode each complete frame using the selected runtime's Node, including in a clean wheel environment."""
+    from deepseek_harness_runtime import resolve_bundled_launch_args
+
+    carrier, *bootstrap = resolve_bundled_launch_args()
+    node = Path(carrier)
+    if not bootstrap:
+        resources = node.with_name(node.name.removeprefix("deepseek-harness-sdk-runtime-").removesuffix(".exe"))
+        node = resources / "primary-runtime/dependencies/node/bin" / ("node.exe" if IS_WINDOWS else "node")
+    # Node's one-shot decoder consumes one frame and may return a prefix at EOF.
+    # A complete frame stops before the extra byte, even at the end of the log.
+    decode = """
+import { readFileSync } from 'node:fs'
+import { zstdDecompressSync } from 'node:zlib'
+const input = Buffer.concat([readFileSync(0), Buffer.of(0)])
+for (let offset = 0; offset < input.length - 1;) {
+  const { buffer, engine } = zstdDecompressSync(input.subarray(offset), { info: true })
+  offset += engine.bytesWritten
+  if (!engine.bytesWritten || offset >= input.length) throw Error('incomplete frame')
+  process.stdout.write(buffer)
+}
+"""
+    with path.open("rb") as source:
+        result = subprocess.run(
+            [str(node), "--input-type=module", "--eval", decode],
+            stdin=source, capture_output=True, timeout=30, check=False,
+            env={key: value for key, value in os.environ.items() if key.upper() == "SYSTEMROOT"},
+        )
+    if result.returncode or not result.stdout.endswith(b"\n"):
+        raise AssertionError(f"incomplete or unreadable Zstandard Session log: {path.name}")
+    return result.stdout.decode("utf-8")
+
+
+def assert_zstd_session_log(sessions: Path, config: DeepSeekHarnessConfig, first: RunResult, *later: RunResult) -> None:
+    """Check the original generation and completed replies before independently resuming without a prompt."""
+    from deepseek_harness import DeepSeekHarness
+    from deepseek_harness.api import final_response, finish_reason
+
     logs = latest_persisted_session_paths(sessions, compressed=True)
     if len(logs) != 1:
         raise AssertionError(f"expected one Zstandard JSONL session log under {sessions}, found {logs}")
-    if not logs[0].read_bytes().startswith(bytes.fromhex("28b52ffd")):
-        raise AssertionError(f"session log has no Zstandard magic: {logs[0]}")
+    content = read_zstd_session_log(logs[0])
+    assert_persisted_session_version(logs[0], content)
+    header, *events = (json.loads(line) for line in content.split("\n") if line)
+    turns = (first, *later)
+    session_id = first.session_id
+    if header.get("id") != session_id or header.get("cwd") != config.cwd:
+        raise AssertionError("persisted Session identity or working directory changed")
+    boundaries = [(event["type"], event["data"]["turn"]) for event in events if event["type"] in ("turn/start", "turn/end")]
+    if boundaries != [(kind, index) for index in range(1, len(turns) + 1) for kind in ("turn/start", "turn/end")]:
+        raise AssertionError("persisted Session has an incomplete or unexpected turn sequence")
+    ends = [i + 1 for i, event in enumerate(events) if event["type"] == "turn/end"]
+    start = 0
+    for index, (turn, end) in enumerate(zip(turns, ends, strict=True), 1):
+        stored = events[start:end]
+        if turn.session_id != session_id or turn.finish_reason != "completed" or finish_reason(stored) != "completed":
+            raise AssertionError(f"persisted turn {index} did not complete in the expected Session")
+        if final_response(stored) != turn.final_response:
+            raise AssertionError(f"persisted turn {index} has a different final response")
+        if any(e.get("type") == "tool/call" for e in turn.events) and not any(e["type"] == "tool/call" for e in stored):
+            raise AssertionError(f"persisted turn {index} has no recorded tool call")
+        start = end
+    with DeepSeekHarness(config) as fresh:
+        if fresh.resume_session(session_id).id != session_id:
+            raise AssertionError("resume changed the persisted Session identity")
 
 
 def read_session_logs(sessions: Path) -> dict[str, list[dict[str, object]]]:

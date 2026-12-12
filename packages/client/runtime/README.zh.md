@@ -11,6 +11,8 @@ kind: "package-reference"
 
 受管多电脑入口分别读取已授权的 Runtime 列表和会话、工作区分页。展开电脑只读取对应 Runtime 的目录，此操作无需启动 Host。打开或新建对话时，客户端固定目标 Runtime，核验原生回执，并合并此次确认的工作区成员。用户重试同一次新建操作时，沿用原会话和预留标识。 经验证的新建回执可以直接用所属电脑的实际历史尾页初始化该会话。较早的 Host 或过大的尾页会对同一会话单独发起授权读取。首次连接时用事件流的订阅水位核对该尾页，出现缺口或后续重新连接时补读。
 
+可继续的子会话丢失发送回执时，已打开的 Session 会为相同草稿和投递模式的重试保留请求 ID。收到确认后，再次发送会使用新 ID。
+
 冷新建与历史准备只续等经核验的 Gateway 待启动凭据，保留原载荷和确切目标。每次请求沿用普通超时；第一份凭据给出总等待上限，后续响应不能延长。取消、网络响应丢失、凭据无效或变化以及普通 HTTP 失败均不自动重放。热准备仍为一次请求，标签页草稿和选择继续由现有 Session runtime 持有。 对话意图失败时只发布安全类别（`denied`、`preset-unavailable` 或 `unavailable`），并保留原操作 ID 和预约身份。Host 诊断消息和详情不进入展示状态；显式重试会清除类别并复用同一意图。 排队消息恢复按连接退避查询原回执，原所属 Host 确认就绪后可立即查询。
 
 账户工作台在此对象层上增加惰性的 `SessionRuntimePool`。池只为当前账户聚合列表和标准 props 查询，每个目标运行时仍保留自己的 API client、ConnectionController、SessionManager、事件流和 scope 资源。运行时组装提供镜像工厂，为每个目标连接创建自己的工作区镜像。目标只有在 Gateway 校验成员关系并签发绑定 generation 的 principal 后才会接入；移除面板只释放其引用，不会停止 Host 任务。独立消费方持有引用期间，目标连接继续保留。 Runtime 的来源快照、目标和可见会话集合都未变化时，复用该 Runtime 的会话列表。工作区通知只在草稿变化或前次写入需要重试时保存标签页恢复索引。
@@ -29,7 +31,7 @@ kind: "package-reference"
 
 `Session.readCallHistory(callId, signal)` 通过已注册的 Conversation 定义组装独立聊天快照。它使用该 Session 的普通传输或带父地址的子会话传输，不改变可见历史，并随读取者或 Session 生命周期取消。调用者持有读取结果，不另建 Session 或持久缓存。
 
-池化浏览器 Session 键编码所属 runtime 与原始 Host ID。列表、作用域 store、Workbench 窗格、保留的 binding、文件观察及已声明的 Remote 事件地址使用该键；runtime 保留原始 wire ID 和持久事件。多个 runtime 共有的裸 ID 会被拒绝，不会任意选择归属。`host.describe.runtimeTarget` 在打开历史前固定引导连接身份。已保留的 generation 不能改标为另一个 runtime。
+池化浏览器 Session 键编码所属 runtime 与原始 Host ID。列表、作用域 store、Workbench 窗格、保留的 binding、文件观察及已声明的 Remote 事件地址使用该键；runtime 保留原始 wire ID 和持久事件。多个 runtime 共有的裸 ID 会被拒绝，不会任意选择归属。`host.describe.runtimeTarget` 在打开历史前固定引导连接身份。已保留的 generation 不能改标为另一个 runtime。同一页面只在浏览器 Session 键、Runtime 和电脑均相符时才复用被中断的打开草稿。每个新建请求保留独立标识。即使编辑器复用了已保存的草稿，调用方仍能获知本次选择触发的准备操作何时结束。
 
 `runtimeEnvironments` 只发布已授权的管理目标，不打开连接。显式管理页面只准备并保留所选 Runtime。工作区资源提供者、文件元数据缓存和变更观察器都包含 Runtime UUID，因此不同电脑上同名的个人 Session ID 与路径保持独立。
 
@@ -85,7 +87,7 @@ Session 权限目录要求存在当前所有者。撤下 runtime 时，先移除
 <a id="workspace-file-resources"></a>
 ## Workspace 文件资源
 
-`WorkspaceResourceRegistry` 按明确的 runtime 目标和 Session 相对资源地址保留元数据。启动连接使用独立的 `base` 身份；各项目连接在 Host 握手声明支持文件后，以自己的 API client 注册 `workspaceResourceProvider(api)`。文件请求不从当前焦点面板推导目标。Host 的 `workspaceFileMaxResources` 配置限制每个 runtime 保留的记录数；空闲记录按使用顺序淘汰，全部记录活跃时拒绝超限接入。在本机用系统应用打开文件时，调用方明确指定启动连接，即使界面已切到另一台电脑。
+`WorkspaceResourceRegistry` 按明确的 runtime 目标和 Session 相对资源地址保留元数据。启动连接使用独立的 `base` 身份；各项目连接在 Host 握手声明支持文件后，以自己的 API client 注册 `workspaceResourceProvider(api)`。文件请求不从当前焦点面板推导目标。Host 的 `workspaceFileMaxResources` 配置限制每个 runtime 保留的记录数；空闲记录按使用顺序淘汰，全部记录活跃时拒绝超限接入。在本机用系统应用打开文件时，调用方明确指定启动连接，即使界面已切到另一台电脑。客户端重新导出 `supportsDesktopDocument(path)` 供界面检查文件扩展名。Host 会在每次收到打开请求时核验文件和工作区。
 
 订阅与 pin 共用元数据读取，最后一个持有者释放时取消未完成读取。文件变化由现有 Host 流交付，打开更多文件不会增加流。重连取消旧代次请求并复核活跃元数据；空闲资源若保留连接不可用的失败，在连接恢复后再次被订阅或 pin 时复核。版本不同则标记 changed，直到显式重新加载。临时失败保留元数据，权限拒绝、provider 移除或 runtime 移除会清除它。权限失败使用稳定错误代码，包括 HTTP 401/403 对应的 `access-revoked`；未收到 HTTP 响应的请求不能授权另一次读取。预览内容只保存在视图中，通过有界且带版本保护的 RPC 读取。
 
@@ -177,7 +179,7 @@ Sessions Pool 保存当前账号下已连接且已核验的 Runtime 和电脑组
 
 新建的 Session 仍为空白时，列表行会携带仅客户端使用的 `workspaceId` 提示，因此 Host 刷新期间占位行仍留在目标 Workspace 下；首条可见内容或移除后提示会清掉，且不会发送到 wire。
 
-`WorkspaceRuntime.connectWorkspace(workspaceId)` 解析 Workspace 重连最终落入的会话——`openWorkspace` 的历史回退以及携带草稿的新会话启动：它从列表镜像收集该 Workspace 的既有空会话（`blank && cwd == workspace.path && sessionIds.includes(id)`——Host 自己的成员规则，绝不只按 cwd，避免劫持 cwd 匹配但未入账的空白会话），排除已归档行，再让 `SessionRuntime.createOrReuse()` 返回首个与插件创建选项兼容的候选项，或者创建新会话。新建分支携带稳定的 draft id 和预分配 Session id；收到可见消息前，这对身份会保存在受限浏览器存储中，因此刷新或并发的草稿启动操作会复用同一 reservation，但不会保存凭据。草稿预留保存原始 Host ID；仅对池化创建返回值解码回该表示，避免再次创建时把浏览器键预留为新的 Session。共享的 `startSession` 操作优先使用明确指定的 Workspace，其次使用当前 Session 所属 Workspace，再其次使用派生的最近活跃 Workspace；一个 Workspace 都没有时则清空选择，进入空白 New Session 页面。不带草稿选项的 `startSession` 调用始终新建 Session+Agent：只携带 Workspace 身份发送 `session.create`，不提供成员空会话，也不采用该 Workspace 未完成的草稿预留——预留 Session 会按其记录的组合恢复，因此裸调用将其留给草稿流程复用或退役。同一 Workspace 的并发裸调用合并到进行中的创建；重连复用尝试与已完成的创建各自只服务自己的调用方。携带草稿初始化的 `startSession(workspaceId?, options?)` 仍走重连分支：`prompt` 为最终保留的 Session 预填编辑器（不发送），`clearPreviousDraft` 先丢弃其草稿文字；`conversation/draft-initialize` 事件只作用于已提交导航所保留的 Session，被取代的导航不会写稿。`SessionSummary.blank` 镜像 Host 的“没有可见内容”位：由 `session.list`／`host/session-added` 帧播种，只有收到非空对话事件才转为非 blank，因此已受理但最终为空的轮次仍可复用；列表重拉会在合并本地已观测证据后重新对齐。列表界面隐藏 blank 行；store 保留每一行。`SessionRuntime.create` 接受可选的、由调用方预先分配的 SessionId，失败时抛出 `SessionCreateError`（携带 `requestedSessionId`）。
+浏览器拒绝访问存储对象时，草稿预留保存在内存中。`WorkspaceRuntime.connectWorkspace(workspaceId)` 解析 Workspace 重连最终落入的会话——`openWorkspace` 的历史回退以及携带草稿的新会话启动：它从列表镜像收集该 Workspace 的既有空会话（`blank && cwd == workspace.path && sessionIds.includes(id)`——Host 自己的成员规则，绝不只按 cwd，避免劫持 cwd 匹配但未入账的空白会话），排除已归档行，再让 `SessionRuntime.createOrReuse()` 返回首个与插件创建选项兼容的候选项，或者创建新会话。新建分支携带稳定的 draft id 和预分配 Session id；收到可见消息前，这对身份会保存在受限浏览器存储中，因此刷新或并发的草稿启动操作会复用同一 reservation，但不会保存凭据。草稿预留保存原始 Host ID；仅对池化创建返回值解码回该表示，避免再次创建时把浏览器键预留为新的 Session。共享的 `startSession` 操作优先使用明确指定的 Workspace，其次使用当前 Session 所属 Workspace，再其次使用派生的最近活跃 Workspace；一个 Workspace 都没有时则清空选择，进入空白 New Session 页面。不带草稿选项的 `startSession` 调用始终新建 Session+Agent：只携带 Workspace 身份发送 `session.create`，不提供成员空会话，也不采用该 Workspace 未完成的草稿预留——预留 Session 会按其记录的组合恢复，因此裸调用将其留给草稿流程复用或退役。同一 Workspace 的并发裸调用合并到进行中的创建；重连复用尝试与已完成的创建各自只服务自己的调用方。携带草稿初始化的 `startSession(workspaceId?, options?)` 仍走重连分支：`prompt` 为最终保留的 Session 预填编辑器（不发送），`clearPreviousDraft` 先丢弃其草稿文字；`conversation/draft-initialize` 事件只作用于已提交导航所保留的 Session，被取代的导航不会写稿。`SessionSummary.blank` 镜像 Host 的“没有可见内容”位：由 `session.list`／`host/session-added` 帧播种，只有收到非空对话事件才转为非 blank，因此已受理但最终为空的轮次仍可复用；列表重拉会在合并本地已观测证据后重新对齐。列表界面隐藏 blank 行；store 保留每一行。`SessionRuntime.create` 接受可选的、由调用方预先分配的 SessionId，失败时抛出 `SessionCreateError`（携带 `requestedSessionId`）。
 
 `WorkspaceRuntime.openWorkspace(workspaceId)` 从现有列表快照中选择该 Workspace 最新的、当前用户可见、非空、未归档的根 Session，不额外请求列表；没有符合条件的历史 Session 时委托 `connectWorkspace`，因此调用方仍会得到正常复用或新建的空会话。启动流程与 Hero 工作区选择器使用历史优先入口，明确的新会话操作走 `startSession` 的两个分支。
 
@@ -198,6 +200,8 @@ Sessions Pool 保存当前账号下已连接且已核验的 Runtime 和电脑组
 
 <a id="conversation-assembly"></a>
 ## Conversation 组装
+
+会话重放与[模型流](../../llm/llm/README.zh.md)一致，保留使用完整自定义元素名的普通 XML 示例。
 
 每个 `Session` 都把连续事件窗口交给 `ConversationNodeAssembler`。`open()` 与 `loadOlder()` 在该会话尚未补全时请求 `detail: 'conversation'`；`ensureHistoryDetail()` 拉取 `detail: 'full'` 并按 seq 合并。窗口的 `baseSeq` 与尾部包含 `omittedSpans`，因此 conversation 档空洞不是 mux 缺口（[两档会话历史传输](../../../.agents/notes/implemented/architecture/2026-08-18-conversation-history-tier.zh.md)）。处于舞台的会话从 `historyWindowMode: 'tail'` 开始；接受 prompt 或观察到 `running` 后在后台最多补齐 `LIVE_HISTORY_RETAINED_PAGES` 页更早页面（[有界活动窗口](../../../.agents/notes/implemented/bug-fix/2026-09-03-bounded-live-window-and-incremental-reconnect.zh.md)），空闲且处于舞台的阅读器接近顶部时会自动请求一页更早历史。较早历史控件在自动分页失败或触及上限时保留为无障碍重试入口。释放最后一个引用会销毁浏览器窗口；再次获取引用时重新读取尾页。模型请求和实时事件流不等待补齐。普通会话在第一页完成后还会异步请求有界的 `session.historyIndex`；索引只包含轮次范围和简短预览，尚未驻留的标记会先读取所需的更早页面再跳转。插件注册业务 Definition，把单个事件映射为稳定的 `{kind, id}`，在唯一 start 事件处创建 State，折叠有关联的 update，再为已注册的视图目标构造最终节点。Assembler 负责 Context 索引、只读前序 Context 查询，以及引用稳定的 Turn/Step Location 索引。实时 append 只对每个 Definition 求值一次，并且只更新命中的 Context；加载更早分页时保留已有 Context 与节点身份，只匹配新 prepend 的事件，并重放前序依赖或 Location 事实发生变化的 Context。恢复尾页的序号与已打开窗口相接时，重连会将尾页合并进窗口。两者不相接时，处于舞台的会话最多向前读取三页，只有这些页连续接上已加载窗口才一起合并。读取的页面无法在上限内接上窗口，或会话不在舞台上时，恢复会安装已读到的尾页。
 

@@ -56,11 +56,15 @@ function identityKey(identity: TranslationIdentity): string {
 /** Default maximum UTF-16 code units retained for a live or most recently queried cold Session. */
 export const DEFAULT_MAX_INDEX_CHARS = 2 * 1024 * 1024
 
+/** Default event count per history slice returned to the translator. */
+export const DEFAULT_INDEX_READ_EVENTS = 256
+
 interface TranslationIndex {
   revision: SessionPersistenceRevision
   end: number
   chars: number
-  requests: Map<SessionSeq, string>
+  /** A null entry validates a request reference without retaining another fragment's source. */
+  requests: Map<SessionSeq, string | null>
   results: Map<string, string>
 }
 
@@ -70,13 +74,24 @@ interface IndexSlot {
   index?: TranslationIndex
 }
 
-function fold(index: TranslationIndex, events: readonly SessionEvent[]): void {
+function fold(index: TranslationIndex, events: readonly SessionEvent[], budget: number, wanted: string): void {
+  const enforceBudget = (): void => {
+    if (index.chars <= budget || index.chars === Infinity) return
+    index.chars = Infinity
+    for (const [seq, key] of index.requests) {
+      if (key !== wanted) index.requests.set(seq, null)
+    }
+    for (const key of index.results.keys()) {
+      if (key !== wanted) index.results.delete(key)
+    }
+  }
   for (const event of events) {
     const record = pluginRecordOf(event)
     if (record?.type === 'plugin:translator/request') {
       const key = identityKey(requestData(record.data))
-      index.requests.set(record.seq, key)
+      index.requests.set(record.seq, index.chars > budget && key !== wanted ? null : key)
       index.chars += key.length
+      enforceBudget()
     }
     if (record?.type !== 'plugin:translator/result') continue
     const data = record.data
@@ -84,8 +99,10 @@ function fold(index: TranslationIndex, events: readonly SessionEvent[]): void {
       || data.requestSeq < 0 || Object.is(data.requestSeq, -0) || typeof data.text !== 'string') throw invalid()
     const key = index.requests.get(SessionSeq(data.requestSeq))
     if (key === undefined) throw invalid()
+    if (key === null) continue
     index.chars += data.text.length - (index.results.get(key)?.length ?? 0)
     index.results.set(key, data.text)
+    enforceBudget()
   }
   index.end += events.length
 }
@@ -93,14 +110,17 @@ function fold(index: TranslationIndex, events: readonly SessionEvent[]): void {
 /** Saved results need no live Session; uncached translations use its existing writer. */
 export class TranslationStorage {
   private readonly liveIndexes = new WeakMap<Session, IndexSlot>()
+  private readonly unconfirmed = new WeakSet<Session>()
   private cold?: { id: SessionId; slot: IndexSlot }
   private readonly translations = new Map<string, Promise<void>>()
 
   /**
    * @param ctx - translator context with optional live Sessions and durable persistence.
    * @param maxIndexChars - maximum retained identity and result code units per Session.
+   * @param indexReadEvents - maximum event count requested per read.
    */
-  constructor(private readonly ctx: Context, private readonly maxIndexChars = DEFAULT_MAX_INDEX_CHARS) {
+  constructor(private readonly ctx: Context, private readonly maxIndexChars = DEFAULT_MAX_INDEX_CHARS,
+    private readonly indexReadEvents = DEFAULT_INDEX_READ_EVENTS) {
     ctx.effect(() => async () => { await Promise.all(this.translations.values()) })
   }
 
@@ -141,7 +161,14 @@ export class TranslationStorage {
       }
       try {
         current()
-        const slot = this.slot(id, this.ctx.get('sessions')?.get(id), held)
+        const initial = this.ctx.get('sessions')?.get(id)
+        // A buffered result can be readable before a durability listener has accepted the write.
+        if (initial !== undefined && this.unconfirmed.has(initial)) {
+          await this.checkpoint(initial)
+          current()
+          if (this.ctx.get('sessions')?.get(id) !== initial) throw required()
+        }
+        const slot = this.slot(id, initial, held)
         const read = async (start: number, count?: number): Promise<SessionHandleReadResult> => {
           current()
           reader ??= persistence.open(id, 'read', { signal })
@@ -170,17 +197,18 @@ export class TranslationStorage {
               const previous = slot.index
               const snapshot = deepFreeze(structuredClone(data))
               const seq = appendPluginRecord(session, type, snapshot)
-              await sessions.flush(session)
+              await this.checkpoint(session)
               live()
-              const start = previous !== undefined && previous.end <= seq ? previous.end : seq
-              const { events, revision, appendedToRevision } = await read(start)
+              const start = previous !== undefined && previous.end <= seq && seq - previous.end < this.indexReadEvents
+                ? previous.end : seq
+              const { events, revision, appendedToRevision } = await read(start, this.indexReadEvents)
               live()
               const stored = events[seq - start]
               if (stored === undefined || pluginRecordOf(stored)?.type !== type || !deepEqualJson(stored.data, snapshot)) throw invalid()
               if (previous !== undefined && slot.index === previous && previous.end === start
-                && revision !== undefined && appendedToRevision === previous.revision) {
+                && events.length < this.indexReadEvents && revision !== undefined && appendedToRevision === previous.revision) {
                 delete slot.index
-                fold(previous, events)
+                fold(previous, events, this.maxIndexChars, identityKey(identity))
                 previous.revision = revision
                 this.retain(slot, previous)
               }
@@ -217,6 +245,16 @@ export class TranslationStorage {
     return task
   }
 
+  private async checkpoint(session: Session): Promise<void> {
+    try {
+      if (!await this.ctx.get('sessions')?.flush(session)) throw invalid()
+    } catch (error) {
+      this.unconfirmed.add(session)
+      throw error
+    }
+    this.unconfirmed.delete(session)
+  }
+
   private slot(id: SessionId, session: Session | undefined, owner: unknown): IndexSlot {
     if (session === undefined) {
       if (this.cold?.id !== id || this.cold.slot.owner !== owner) this.cold = { id, slot: { owner } }
@@ -242,17 +280,29 @@ export class TranslationStorage {
     const task = (slot.reading ?? Promise.resolve()).then(async () => {
       current()
       const saved = slot.index
-      const witness = saved === undefined ? undefined : await read(saved.end, 0)
-      const revision = witness?.revision ?? (await persistence.stat(id, { signal }))?.revision
+      let revision: SessionPersistenceRevision | undefined
+      if (saved !== undefined && persistence.readAccessRevision !== undefined) {
+        revision = await persistence.readAccessRevision(id, signal)
+      } else {
+        const witness = saved === undefined ? undefined : await read(saved.end, 0)
+        revision = witness?.revision ?? (await persistence.stat(id, { signal }))?.revision
+      }
       current()
       if (revision === undefined) throw required()
       if (saved?.revision === revision) return saved.results.get(key)
       delete slot.index
-      const slice = await read(0)
-      const index: TranslationIndex = { revision: slice.revision ?? revision,
-        end: 0, chars: 0, requests: new Map(), results: new Map() }
-      fold(index, slice.events)
-      if (slice.revision !== undefined || (await persistence.stat(id, { signal }))?.revision === revision) this.retain(slot, index)
+      const index: TranslationIndex = { revision, end: 0, chars: 0, requests: new Map(), results: new Map() }
+      let needsWitness = false
+      for (;;) {
+        const slice = await read(index.end, this.indexReadEvents)
+        if (slice.revision === undefined) needsWitness = true
+        else if (index.end === 0) index.revision = slice.revision
+        else if (slice.revision !== index.revision) throw invalid()
+        fold(index, slice.events, this.maxIndexChars, key)
+        if (slice.events.length < this.indexReadEvents) break
+      }
+      if (needsWitness && (await persistence.stat(id, { signal }))?.revision !== index.revision) throw invalid()
+      this.retain(slot, index)
       current()
       return index.results.get(key)
     })

@@ -12,6 +12,17 @@
 - 运行文件监听器的宿主（HMR profile 或 `watch` 会话）需要覆盖被监听树的文件描述符上限：chokidar 监听器已在 macOS 26（arm64）`1048575` 软上限下验证无 `EMFILE`（errno -24）；启动时报 `EMFILE` 表示需要调大 `ulimit -n`，而非监听器缺陷。
 - 仅当 profile 挂载实验性 `@deepseek-ai/dsh-experimental-ptc-runtime-python` 时，需要 `PATH` 上的 CPython 3.10+ 或绝对路径 `pythonBin`；运行时在加载时探测解释器并拒绝非 CPython 或低于 3.10 的二进制，老版本系统 `python3` 不会被静默选中（已验证：宿主 `python3` 3.9.6 被拒，3.12.13 通过运行时套件）。
 
+<a id="coharness-product-releases"></a>
+## CoHarness 产品发布
+
+`VERSION` 为发布标签、Gateway 构建标识和通用设置中的「当前版本」提供 CoHarness 产品版本。发版 PR 更新它，并在 `gateway/deploy/releases/<version>.md` 添加发布说明。`master` 的准确提交通过 CI 后，创建并推送带注释的标签 `coharness-v<version>`。[CoHarness Release 工作流](../../.github/workflows/coharness-release.yml) 验证标签，为 macOS arm64、Linux x64 和 Windows x64 构建，在空目录暂存并验证每个包。GitHub Release 草稿包含同一批包和 `release-manifest.json`。核对草稿产物并完成发布验收后，从草稿发布。
+
+下载与节点平台和架构匹配的包及发布清单。在已安装依赖的工具 checkout 中运行 `pnpm exec tsx scripts/coharness-release.ts stage <manifest> <archive> <releases> <rollback-record> <rollback-archive> <evidence>`。暂存会校验压缩包、安装锁定的依赖、验证完整 Runtime 和 Gateway 产物，并写入安装回执。暂存期间现有服务继续运行。`status <release-directory>` 输出暂存构建及安装回执。
+
+发布文件清单包含治理库和节点内容库的全部 SQL 迁移。回退版本须支持候选版本迁移后的完整台账。回退记录固定目标的发布标识、版本、来源、归档包及演练摘要。演练 JSON 绑定新旧两个归档包的摘要、已安装回退包的 Gateway 与 Runtime 摘要，以及治理库台账、节点内容台账、历史 Session 和文档任务的通过结果。候选包应用迁移后，在目标数据的隔离副本上演练。激活时指定已验证的回退目录，服务重启后核对实际运行的发布标识。
+
+管理后台的**部署与迁移**显示各个 Gateway 实际报告的版本。详情包含完整提交、构建记录、已安装包和已演练的回退包。旧 Gateway 发来心跳或节点离线时，保留上一次报告及其观察时间。
+
 <a id="install"></a>
 ## 安装
 
@@ -187,6 +198,8 @@ RELEASE_NAME=coharness-REVISION
 ```
 
 维护期间，数据库写入纪元一致时，Gateway 接收持有额度的 Runtime 代次发来的已认证资源完成回执。Runtime 可在退出前结算预留额度。
+
+升级会保留已删除账户中没有归属的数据，不将其分配给任何 Runtime。无法确认所属计算机的归档清理保持暂停。活跃账户或项目缺少归属时仍会阻止升级。治理迁移 158 将个人文档摘要的时区固定为 UTC。若既有批准使用其他时区，请在原时区执行迁移，以便逐份核对保留的来源。校验失败时升级会停止，原批准保持不变。
 
 激活会拒绝仍在运行的 Gateway、留存的 release Runtime 进程或无法读取的进程清单。控制器持有激活锁，对照候选携带的迁移文件核对治理库的实时版本和校验和，再切换 `current`。已应用的记录与迁移序列前缀一致时，候选可在启动时执行后续向前迁移。配置的[节点内容卷](node-content/README.zh.md)须事先与其单独的迁移序列完全一致。通过检查后启用并启动已注册的 Gateway，再核对精确 release、PID 和 cwd。
 

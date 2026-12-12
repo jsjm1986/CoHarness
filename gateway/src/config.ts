@@ -1215,7 +1215,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     desktopDriverArgs,
     steward: {
       enabled: stewardEnabled,
-      ...(env.HGW_STEWARD_RESCUE_URLS === undefined ? {} : { rescueUrls: parseStewardRescueUrls(env.HGW_STEWARD_RESCUE_URLS) }),
+      ...(env.HGW_STEWARD_RESCUE_URLS === undefined && env.HGW_STEWARD_RESCUE_CONSOLE_URL === undefined
+        ? {} : { rescueUrls: parseStewardRescueUrls(env.HGW_STEWARD_RESCUE_URLS, env.HGW_STEWARD_RESCUE_CONSOLE_URL) }),
       ...stewardReaderFile === undefined ? {} : { readerDatabaseUrlFile: stewardReaderFile },
       projectName: env.HGW_STEWARD_PROJECT_NAME ?? '维护中枢',
       root: stewardRoot,

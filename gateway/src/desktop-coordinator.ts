@@ -100,6 +100,45 @@ export interface DesktopQueueRow {
 export type DesktopGrantPatch = Partial<Pick<DesktopGrantRow, 'state' | 'reason' | 'heartbeatAt' | 'stoppingAt' | 'releasedAt'>>
 export type DesktopQueuePatch = Partial<Pick<DesktopQueueRow, 'state' | 'settledAt' | 'grantId'>>
 
+/** Desktop detail includes this many settled rows per list in addition to all current work. */
+export const DESKTOP_HISTORY_LIMIT = 100
+
+/** Exclusive upper bounds per resource. Zero skips an exhausted history. */
+export interface DesktopHistoryCursor {
+  beforeFencing: number
+  beforePosition: number
+}
+
+/** Current work and a bounded page of previously settled grants and queue entries. */
+export interface DesktopSnapshot {
+  resource: DesktopResourceRow | undefined
+  grants: DesktopGrantRow[]
+  queue: DesktopQueueRow[]
+  older?: DesktopHistoryCursor
+}
+
+/**
+ * Convert the extra settled row in each ordered result to a continuation.
+ * @param resource - selected desktop.
+ * @param grants - retained grants ordered by fencing sequence.
+ * @param queue - retained entries ordered by FIFO position.
+ * @returns the current work and up to one page of history per list.
+ */
+export function desktopSnapshotPage(
+  resource: DesktopResourceRow | undefined, grants: DesktopGrantRow[], queue: DesktopQueueRow[],
+): DesktopSnapshot {
+  const released = grants.filter(grant => grant.state === 'released')
+  const settled = queue.filter(entry => entry.state !== 'queued')
+  const beforeFencing = released.length > DESKTOP_HISTORY_LIMIT ? released[1]!.fencing : 0
+  const beforePosition = settled.length > DESKTOP_HISTORY_LIMIT ? settled[1]!.position : 0
+  return {
+    resource,
+    grants: beforeFencing === 0 ? grants : grants.filter(row => row !== released[0]),
+    queue: beforePosition === 0 ? queue : queue.filter(row => row !== settled[0]),
+    ...beforeFencing === 0 && beforePosition === 0 ? {} : { older: { beforeFencing, beforePosition } },
+  }
+}
+
 /** Transactional view over one coordination operation. */
 export interface DesktopCoordinatorTx {
   resource(resourceKey: string): Promise<DesktopResourceRow | undefined>
@@ -128,7 +167,7 @@ export interface DesktopCoordinatorRepository {
   /** Run `fn` holding the coordinator-wide lock (cross-resource sweeps). */
   transactAll<T>(fn: (tx: DesktopCoordinatorTx) => Promise<T>): Promise<T>
   /** Consistent snapshot for admin/listing reads; no lock held. */
-  snapshot(resourceKey: string): Promise<{ resource: DesktopResourceRow | undefined; grants: DesktopGrantRow[]; queue: DesktopQueueRow[] }>
+  snapshot(resourceKey: string, cursor?: DesktopHistoryCursor): Promise<DesktopSnapshot>
   listResources(): Promise<DesktopResourceRow[]>
 }
 
@@ -446,9 +485,13 @@ export class DesktopCoordinator {
     return this.repository.listResources()
   }
 
-  /** Admin-facing per-resource detail. */
-  async snapshot(resource: DesktopResourceRef): Promise<{ resource: DesktopResourceRow | undefined; grants: DesktopGrantRow[]; queue: DesktopQueueRow[] }> {
-    return this.repository.snapshot(desktopResourceKey(resource))
+  /**
+   * @param resource - assigned desktop.
+   * @param cursor - upper bounds from this resource's previous page.
+   * @returns live work and the selected page of settled desktop activity.
+   */
+  async snapshot(resource: DesktopResourceRef, cursor?: DesktopHistoryCursor): Promise<DesktopSnapshot> {
+    return this.repository.snapshot(desktopResourceKey(resource), cursor)
   }
 
   /** Timeout pass: heartbeat loss → stopping, confirm deadline → pending-confirm, queue expiry. */
@@ -793,12 +836,19 @@ export class SqliteDesktopCoordinatorRepository implements DesktopCoordinatorRep
     return this.locked(() => fn(new SqliteCoordinatorTx(this.db)))
   }
 
-  async snapshot(resourceKey: string): Promise<{ resource: DesktopResourceRow | undefined; grants: DesktopGrantRow[]; queue: DesktopQueueRow[] }> {
-    const tx = new SqliteCoordinatorTx(this.db)
-    const resource = await tx.resource(resourceKey)
-    const grants = (this.db.prepare(`SELECT * FROM desktop_grants WHERE resource_key = ? ORDER BY acquired_at`).all(resourceKey) as SqliteGrantRow[]).map(grantRowOf)
-    const queue = (this.db.prepare(`SELECT * FROM desktop_queue WHERE resource_key = ? ORDER BY position`).all(resourceKey) as SqliteQueueRow[]).map(queueRowOf)
-    return { resource, grants, queue }
+  async snapshot(resourceKey: string, cursor?: DesktopHistoryCursor): Promise<DesktopSnapshot> {
+    return this.db.transaction(() => {
+      const resource = this.db.prepare('SELECT * FROM desktop_resources WHERE resource_key = ?').get(resourceKey) as SqliteResourceRow | undefined
+      const grants = this.db.prepare(`SELECT * FROM desktop_grants WHERE resource_key = ? AND state <> 'released'
+        UNION ALL SELECT * FROM (SELECT * FROM desktop_grants WHERE resource_key = ? AND state = 'released'
+          AND (? IS NULL OR fencing < ?) ORDER BY fencing DESC LIMIT ?) history ORDER BY fencing`)
+        .all(resourceKey, resourceKey, cursor?.beforeFencing ?? null, cursor?.beforeFencing ?? null, DESKTOP_HISTORY_LIMIT + 1) as SqliteGrantRow[]
+      const queue = this.db.prepare(`SELECT * FROM desktop_queue WHERE resource_key = ? AND state = 'queued'
+        UNION ALL SELECT * FROM (SELECT * FROM desktop_queue WHERE resource_key = ? AND state <> 'queued'
+          AND (? IS NULL OR position < ?) ORDER BY position DESC LIMIT ?) history ORDER BY position`)
+        .all(resourceKey, resourceKey, cursor?.beforePosition ?? null, cursor?.beforePosition ?? null, DESKTOP_HISTORY_LIMIT + 1) as SqliteQueueRow[]
+      return desktopSnapshotPage(resource === undefined ? undefined : resourceRowOf(resource), grants.map(grantRowOf), queue.map(queueRowOf))
+    })()
   }
 
   async listResources(): Promise<DesktopResourceRow[]> {

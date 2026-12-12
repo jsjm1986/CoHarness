@@ -117,7 +117,7 @@ jobs:
         run: pnpm run verify-dependency-cohorts
 
       - name: Validate workflow contracts before lane selection
-        run: pnpm exec vitest run scripts/ci-workflow.spec.ts
+        run: pnpm exec vitest run scripts/ci-workflow.spec.ts scripts/ci-pr-proofs.spec.ts scripts/e2e-tier-separation.spec.ts scripts/verify-pr-results.spec.ts
 
       - name: Classify pull-request scope
         id: scope
@@ -2232,13 +2232,37 @@ jobs:
     with:
       required_proof: true
 
+  # Optional lanes can be skipped. Check the selected ones against this
+  # commit's plan before granting the reusable workflow its provider secret.
+  provider-prerequisites:
+    name: DeepSeek prerequisites
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [pr-scope, node-24, node-24-coverage, node-24-bench, node-24-consumers, web-verification, node-compat, python-sdk, python-runtime, windows, gateway, gateway-admin-ui, gateway-windows, windows-native-coverage, windows-native, release-pack, vendor-pack, native-pack, sandbox-proof, pi-ai-proof, android-build]
+    if: >-
+      !cancelled() && !failure() && github.event_name == 'pull_request'
+      && needs.pr-scope.outputs.proof_provider == 'true'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+      - name: Check other required jobs for this commit
+        env:
+          DSH_PR_VALIDATION_PLAN: ${{ needs.pr-scope.outputs.validation_plan }}
+          DSH_CI_RESULTS: ${{ toJSON(needs) }}
+        run: node scripts/verify-pr-results.ts --before-deepseek
+
   provider-proof:
-    needs: [pr-scope, node-24]
-    if: github.event_name == 'pull_request' && needs.pr-scope.outputs.proof_provider == 'true'
+    needs: provider-prerequisites
+    if: "!cancelled() && github.event_name == 'pull_request' && needs.provider-prerequisites.result == 'success'"
     uses: ./.github/workflows/e2e.yml
     with:
       required_proof: true
-    secrets: inherit
+    secrets:
+      DEEPSEEK_API_KEY_EXTERNAL: ${{ secrets.DEEPSEEK_API_KEY_EXTERNAL }}
 
   pi-ai-proof:
     needs: [pr-scope, node-24]
@@ -2265,7 +2289,7 @@ jobs:
           && github.event.pull_request.user.login != 'dependabot[bot]'
           && fromJSON('["self-hosted", "linux", "x64", "vm-backup"]')
           || 'ubuntu-latest' }}
-    needs: [pr-scope, node-24, node-24-coverage, node-24-bench, node-24-consumers, web-verification, node-compat, python-sdk, python-runtime, windows, gateway, gateway-admin-ui, gateway-windows, windows-native, release-pack, vendor-pack, native-pack, sandbox-proof, provider-proof, pi-ai-proof, android-build]
+    needs: [pr-scope, node-24, node-24-coverage, node-24-bench, node-24-consumers, web-verification, node-compat, python-sdk, python-runtime, windows, gateway, gateway-admin-ui, gateway-windows, windows-native-coverage, windows-native, release-pack, vendor-pack, native-pack, sandbox-proof, provider-proof, pi-ai-proof, android-build]
     if: always() && github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v7

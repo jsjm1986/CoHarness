@@ -90,7 +90,8 @@ describe('CoHarnessMascot', () => {
     expect(container.querySelector('.coh-mascot-lamp')).not.toBeNull()
     const style = container.querySelector('style')!.innerHTML
     expect(style).toContain('coh-mascot-flap-l')
-    expect(style).toContain('prefers-reduced-motion')
+    expect(style).toContain('@media (prefers-reduced-motion:no-preference){.coh-mascot-busy .coh-mascot-wing-l')
+    expect(style).toContain('coh-mascot-ambient{animation:coh-mascot-bob 1.6s ease-in-out infinite}}')
   })
 
   it('gives the ambient variant the same wing/lamp rig at the slower tempo', () => {

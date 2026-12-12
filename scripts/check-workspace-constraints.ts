@@ -293,9 +293,9 @@ function sameStringList(actual: readonly string[] | undefined, expected: readonl
 }
 
 /**
- * Compute canonical publication patterns, including declared and exported icon paths and exported locale JSON resources.
+ * Compute canonical publication patterns, including icons, locales and exported example directories.
  * @param manifest - workspace package manifest.
- * @returns the icon and deduplicated locale targets followed by runtime and declaration payloads.
+ * @returns the ordered resources, runtime entries and declaration payloads.
  */
 export function expectedDshPackageFiles(manifest: PackageManifest): readonly string[] {
   const localeFiles = new Set<string>()
@@ -308,6 +308,7 @@ export function expectedDshPackageFiles(manifest: PackageManifest): readonly str
   const bundleFiles = bundle === undefined ? [] : bundlePatchFiles(bundle).map(file => file.replace(/^\.\//, ''))
   const extras = [
     ...bundleFiles,
+    ...exportDefault(manifest, './examples/*') === './examples/*' ? ['examples'] : [],
     ...(manifest.name ? packageFileExtras[manifest.name] ?? [] : []),
   ]
   const targets = (value: ExportTarget | undefined): string[] => typeof value === 'string' ? [value]

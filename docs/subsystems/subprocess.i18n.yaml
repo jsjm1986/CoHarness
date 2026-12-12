@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/subprocess.md
 document:
-  en: 3d04640b261110bbe738bf993ce7c7797958e891
-  zh: 9713411c8fc472425e7748bcbc09cf46f7d53926
+  en: 76b0cfdb8f0d5ca2b03e66226b510869905c8414
+  zh: 8b67dbceee7c0a0c0e3242c2d893c45f801f7cb0
 /subprocess:
   en: c69213d20e09877f
   zh: d4a53675e93774d3

@@ -8,6 +8,7 @@ import {
   assertClientBuildEnvironment,
   clientBuildEnvironmentDefines,
   clientBuildProcessEnvironment,
+  coharnessClientBuildEnvironment,
   officialClientBuildEnvironment,
   readClientBuildRecord,
   repositoryClientBuildEnvironment,
@@ -211,6 +212,18 @@ describe('client build environment', { timeout: 15_000 }, () => {
     expect(repositoryGitDirty(fixtureRoot)).toBe(false)
     write(join(fixtureRoot, 'submodule/tracked.txt'), 'modified submodule\n')
     expect(repositoryGitDirty(fixtureRoot)).toBe(true)
+  })
+
+  it('embeds the product version in CoHarness and the workspace version in the official profile', () => {
+    const fixtureRoot = repositoryFixture()
+    const path = join(fixtureRoot, 'VERSION')
+    write(path, '0.3.0-rc.1\n')
+
+    expect(coharnessClientBuildEnvironment(fixtureRoot).DSH_CLIENT_VERSION).toBe('0.3.0-rc.1')
+    expect(officialClientBuildEnvironment(fixtureRoot).DSH_CLIENT_VERSION).toBe('1.2.3-rc.4')
+
+    write(path, '0.3.0-rc.0\n')
+    expect(() => { coharnessClientBuildEnvironment(fixtureRoot) }).toThrow('invalid CoHarness product version')
   })
 
   it('omits dirty metadata when repository metadata is unavailable', () => {

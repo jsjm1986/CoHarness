@@ -16,7 +16,7 @@ import { intentsFor } from '../src/client/shell/SidebarRight.tsx'
 import type { SidebarRightTabInfo, SidebarRightTabMenuOwnerProps } from '../src/client/contract/slots.ts'
 import type { createSidebarRightStore } from '../src/client/stores.ts'
 
-declare module '../src/client/contract/params.ts' {
+declare module '../src/client/index.ts' {
   interface SidebarRightResourceParamsMap {
     test: { line?: number; x?: number }
   }

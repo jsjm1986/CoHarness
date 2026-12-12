@@ -54,6 +54,8 @@ describe('public network fetch', () => {
     const error = await discoverOrganizationModels({ baseURL, api: 'openai-completions', allowPrivateNetwork: false })
       .then(() => undefined, (failure: unknown) => failure)
     expect(causes(error).some(cause => cause instanceof NonPublicNetworkTargetError)).toBe(true)
+    expect(error).toMatchObject({ name: 'GatewayInputError', message: 'model-discovery-failed' })
+    expect(JSON.stringify(error)).not.toContain(baseURL)
     expect(requests()).toBe(0)
     await expect(discoverOrganizationModels({ baseURL, api: 'openai-completions', allowPrivateNetwork: true }))
       .resolves.toEqual([{ id: 'internal-model', name: 'internal-model' }])

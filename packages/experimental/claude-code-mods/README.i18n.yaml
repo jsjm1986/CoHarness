@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/claude-code-mods/README.md
 document:
-  en: f0789debbbd39caa71b47e65069bc2fac1dcf9a4
-  zh: acf6422a88e56a3cb2deefae9ed7e0c735c4eef3
+  en: 46517352a00744c803df2e7d90857ff647fe6d8b
+  zh: e76e3f0386a7043d040ef10ee7b256bc74770e95
 /:
   en: 2330eeb4e52d6577
   zh: bcd3e315c445acb6
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-experimental-claude-code-mods/use-this-package:
-  en: a2d263f1f8546099
-  zh: f7cc9f701cd06eb1
+  en: 6e581732e4415887
+  zh: 2438d5c17d9f5ef7
 /deepseek-ai-dsh-experimental-claude-code-mods/use-this-package/which-events-your-mod-receives:
   en: d2d735b07524c08a
   zh: 6b90dc578d61ab22
@@ -27,14 +27,14 @@ document:
   en: 638604b4ffe31d6f
   zh: d4a046558e036369
 /deepseek-ai-dsh-experimental-claude-code-mods/use-this-package/which-members-your-mod-can-call:
-  en: bf4f9f971aeb1d17
-  zh: 83804163ca9039d5
+  en: 05031ad60c46a37c
+  zh: 393f9d62373c9617
 /deepseek-ai-dsh-experimental-claude-code-mods/use-this-package/test-a-mod:
   en: 5848fccf79f41e0a
   zh: 62bb20c4d7e4d8c2
 /deepseek-ai-dsh-experimental-claude-code-mods/understand-the-implementation:
-  en: 42b15ac6321706aa
-  zh: cfcb757213648bd9
+  en: da49544e714e5f83
+  zh: a0b40dcc8fc56a95
 /deepseek-ai-dsh-experimental-claude-code-mods/understand-the-implementation/loading:
   en: 7b48e62da7d73a85
   zh: a7f8e46cecb726cf

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/shell/tool-bash-persistent/README.md
 document:
-  en: b209ea5484fbc3bc759678b674e733892357dad9
-  zh: 58c4f71b4a0ddf99ce1f163afecb88a30afce118
+  en: a12ff41451d5828f1d9e862a37cf2e0955c45213
+  zh: 7ec64cd7de2525a2b9830103233e8f1ca7070d7e
 /:
   en: 1516a333e77ca54a
   zh: 53ef80da9cefd884
@@ -36,8 +36,8 @@ document:
   en: 8d94a7381bca3fa9
   zh: f4bd2866fff6fa8d
 /deepseek-ai-dsh-tool-bash-persistent/understand-the-implementation/design-philosophy:
-  en: b5d4952ce540eb51
-  zh: 2fc7c6736a93f19d
+  en: 0c290d0e3b24db9d
+  zh: e475089aa5cbe6ef
 /deepseek-ai-dsh-tool-bash-persistent/understand-the-implementation/source-map:
   en: 857e036f41c913ac
   zh: e9f383f7ee384c59

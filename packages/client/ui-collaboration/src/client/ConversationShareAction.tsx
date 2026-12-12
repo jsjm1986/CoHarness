@@ -60,10 +60,11 @@ export function ConversationShareAction({
   const [open, setOpen] = useState(false)
   const projectScoped = conversationProject(state, sessionId) !== undefined
   const detailState = state.conversations[sessionId]
+  const needsDetail = projectScoped && state.contextVerified && detailState === undefined
 
   useEffect(() => {
-    if (projectScoped) void load()
-  }, [projectScoped, load])
+    if (needsDetail) void load()
+  }, [needsDetail, sessionId, load])
 
   useEffect(() => {
     const previous = previousContributionSeq.current
@@ -149,7 +150,9 @@ export function ConversationShareAction({
       }))),
   )
 
-  const triggerTitle = access.canManage ? t('conversation.aria') : t('conversation.manageDenied')
+  const failure = detailState.error === undefined ? undefined : errorText
+  const visibilityLabel = t(`visibility.${access.visibility}`)
+  const triggerTitle = failure ?? (access.canManage ? t('conversation.aria') : t('conversation.manageDenied'))
   return (
     <Menu
       className={css.shareAction ?? ''}
@@ -168,24 +171,22 @@ export function ConversationShareAction({
         <button
           type="button"
           className={css.trigger}
-          aria-label={t('conversation.aria')}
+          aria-label={`${visibilityLabel} · ${t('conversation.aria')}`}
           aria-haspopup="menu"
           aria-expanded={open}
           title={triggerTitle}
           onClick={() => {
-            setOpen((value) => {
-              if (!value) void refresh()
-              return !value
-            })
+            setOpen(!open)
+            if (!open) void refresh()
           }}
         >
           {access.visibility === 'project'
             ? <IconGlobeOutline14 size={14} />
             : <IconUserOutline16 size={14} />}
-          <span className={css.triggerLabel}>
-            {access.visibility === 'project' ? t('visibility.project') : t('visibility.private')}
-          </span>
-          {participants.length > 0 && <span className={css.count}>{participants.length}</span>}
+          <span className={css.triggerLabel}>{visibilityLabel}</span>
+          {failure !== undefined && !open
+            ? <span role="alert" className={css.failure}>{failure}</span>
+            : participants.length > 0 && <span className={css.count}>{participants.length}</span>}
           <IconChevronDownOutline14 className={css.chevron} />
         </button>
       )}

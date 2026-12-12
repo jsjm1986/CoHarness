@@ -63,7 +63,9 @@ pnpm --dir gateway exec tsx --tsconfig tsconfig.run.json scripts/steward-rescue.
 
 ## 配置独立访问
 
-在救援 home 的设置和私有凭据文档中配置直连上游的模型连接，参见[模型配置](providers.zh.md)。不要指向主 Gateway 的模型代理。需要维护源码时，将 Harness 源码检出目录添加为工作区。工作区之外的文件仍遵循普通 Agent 权限与审批规则；交互终端使用维护账号的操作系统权限。
+每台电脑的救援服务独立保存密钥并直连上游。请勿使用主 Gateway 的模型代理。维护源码时可把 Harness 检出目录添加为工作区。工作区外的文件遵循 Agent 审批规则。交互终端使用维护账号的操作系统权限。
+
+登录这台电脑的 HTTPS 救援页，打开**设置 → 模型 → 添加提供方**。填写提供方 ID、API 地址、协议和密钥。使用 HTTPS 地址，本机回环地址也可使用 HTTP。点击**获取可用模型**，勾选后点击**添加所选**，也可以手动填写模型 ID。展开每个模型的容量设置，按上游实际支持情况配置上下文窗口、最大输出、图片输入和思考等级。点击**创建提供方**，在新对话中选择模型。提供方 ID 会自动加上 `rescue-` 前缀。可在此页编辑或删除提供方，更换地址或协议时需要重新输入密钥。新安装不预选提供方。未配置模型时仍可使用终端。
 
 由主机管理员审查并注册生成的 launchd daemon、systemd unit 或两个 Windows 计划任务。POSIX 监督器在进程退出后重启服务。在 Windows 上，把 `<serviceName>.xml` 以准确的 `serviceName` 注册到任务计划程序根目录，再以同一维护账号注册 `<serviceName>-watchdog.xml`。该账号需要启动后端任务的权限。停止启动任务会请求其 Web 进程关闭。看门狗每分钟请求启动后端，正常退出后也能恢复。运行中的后端忽略重复启动。HTTPS 代理和隧道需要各自的监督。安装和升级服务是独立运维操作。
 
@@ -78,6 +80,10 @@ pnpm --dir gateway exec tsx --tsconfig tsconfig.run.json scripts/steward-rescue.
 ## 发布发现入口
 
 可在主 Gateway 上将 `HGW_STEWARD_RESCUE_URLS` 设置为 JSON 对象，把其计算节点 UUID 映射到 HTTPS 根地址字符串，或 `{ "publicUrl": "https://192.0.2.10:19099/", "fallbackUrl": "https://node.rescue.example.test/" }` 条目。每个主地址与备用地址的源必须唯一；凭据、查询串、片段和路径前缀均会被拒绝。只有已获准进入的管理员维护项目会在账号上下文中得到 `rescueUrl`。现有 `/?environments=1` 页面复用该授权展示直连与备用链接，不启动或切换受管 Runtime；普通成员不会收到这两个地址。
+
+在主 Gateway 设置 `HGW_STEWARD_RESCUE_CONSOLE_URL`，取承载救援台的节点主要救援 HTTPS 地址下的 `/console/`。升级时将原有的 `consoleUrl` 从节点映射中移到这个独立配置项，确保回退时旧版本仍能读取映射。拥有该节点维护项目访问权限的管理员可在「选择工作环境」中打开独立救援台。主 Gateway 故障时，使用收藏的直达地址和独立救援登录。
+
+使用 `node gateway/scripts/render-rescue-console.mjs INVENTORY.json NEW_DIRECTORY` 生成静态救援台。只允许受信任的运维人员维护清单，清单本身不公开。`machines` 数组中每台电脑填写名称 `name`、HTTPS 根地址 `url`、部署目录 `directory` 和线路 `routes`。每条线路填写唯一的 `id`、标题 `title`、地址 `address` 以及 SSH 参数数组 `standard` 和 `mac`。只填可公开的连接信息，禁止写入密码、私钥或令牌。使用 Mac 主机别名时填入独立核验的 SHA256 指纹 `fingerprint`，可用 `macKnownHosts` 指向 `~/.ssh/` 下的主机记录。仅对外提供 `index.html`，在服务器应用 `manifest.json` 中的策略，并保留这两个文件供回退。部署目录变更后重新生成，开启主机密钥校验实测复制的命令。
 
 现有空间选择器将已配置的目标标为独立入口，在新标签页打开，不准备或切换受管 Runtime。未配置的节点保留受管维护入口。此发现设置不授予救援访问权限，也不根据主节点心跳断言救援服务可用。已有受管历史留在原运行时；独立服务拥有另一套本地历史。
 

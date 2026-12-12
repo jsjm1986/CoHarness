@@ -6,7 +6,7 @@ import { createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { expect, it, onTestFinished } from 'vitest'
 import AgentLoop from '../src/index.ts'
-import { MockAdapter, textResponse } from './mock-adapter.ts'
+import { MockAdapter, textResponse, toolCallResponse } from './mock-adapter.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface ContentBlockMap {
@@ -86,6 +86,25 @@ it('retains adapter replay state when cancellation interrupts final stream clean
   const message = agent.session.snapshotEvents().find(event => event.type === 'assistant/message')
   expect(message).toMatchObject({ data: { interrupted: true, message: { source: { replayState } } } })
   expect(agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+})
+
+it('keeps only the visible text replay entry when cancellation drops an undispatched call', async () => {
+  const replayState = { response: { id: 'response' }, blocks: ['text-signature', 'call-signature'] }
+  const response = toolCallResponse('call', 'echo', {}, 'Visible partial reply')
+  response[response.length - 1] = { type: 'finish', reason: { kind: 'tool-calls' }, replayState }
+  const { ctx, agent, prompt } = await fixture([response])
+  ctx.on('llm/stream', (_options, next) => (async function* () {
+    for await (const chunk of next()) {
+      yield chunk
+      if (chunk.type === 'finish') agent.cancel({ kind: 'user' })
+    }
+  })())
+  prompt()
+  await agent.whenIdle()
+  const message = agent.session.snapshotEvents().find(event => event.type === 'assistant/message')
+  expect(message?.data.message.content).toEqual([{ type: 'text', text: 'Visible partial reply' }])
+  expect(message?.data.message.source.replayState).toEqual({ response: replayState.response, blocks: ['text-signature'] })
+  expect(agent.session.snapshotEvents().some(event => event.type === 'tool/call')).toBe(false)
 })
 
 it('abandons an attempt when an extension block ends without a closing value and accepts the next turn', async () => {

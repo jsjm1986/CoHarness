@@ -8,32 +8,44 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionInteractions } from './interactions.ts'
 
-interface RequestScope {
-  readonly interactions: ConnectionInteractions
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Interaction mode propagated only within this Host's asynchronous dispatches. */
+    requestInteractionScope: AsyncLocalStorage<ConnectionInteractions>
+  }
 }
-
-const scopeStorage = new AsyncLocalStorage<RequestScope>()
 
 /**
  * Bind one request's interaction mode for the duration of its dispatch.
+ * @param ctx - Connection context sharing the target Host's root.
  * @param scope - the admitted connection's interaction mode.
- * @param next - the downstream dispatch (must be invoked to continue).
+ * @param next - the downstream dispatch.
  * @returns the next callback's completion.
  */
-export function bindRequestInteractions(
+export function bindRequestInteractions<T>(
+  ctx: Context,
   scope: ConnectionInteractions,
-  next: () => Promise<void>,
-): Promise<void> {
-  return scopeStorage.run({ interactions: scope }, next)
+  next: () => Promise<T>,
+): Promise<T> {
+  const root = ctx.root
+  const existing = root.get('requestInteractionScope')
+  if (existing !== undefined) return existing.run(scope, next)
+  const storage = new AsyncLocalStorage<ConnectionInteractions>()
+  root.effect(function* () {
+    yield root.provide('requestInteractionScope', storage)
+    yield () => { storage.disable() }
+  }, 'Host request interaction mode')
+  return storage.run(scope, next)
 }
 
 /**
- * Read the interaction mode bound to the current request dispatch.
- * @returns the bound mode, or `'answer'` outside a bound request — the
- *   full-participation behavior every pre-scope caller had.
+ * Read the interaction mode bound to this Host's current request.
+ * @param ctx - context of the local API handler.
+ * @returns the bound mode, or `'answer'` outside this Host's request.
  */
-export function requestInteractions(): ConnectionInteractions {
-  return scopeStorage.getStore()?.interactions ?? 'answer'
+export function requestInteractions(ctx: Context): ConnectionInteractions {
+  return ctx.root.get('requestInteractionScope')?.getStore() ?? 'answer'
 }

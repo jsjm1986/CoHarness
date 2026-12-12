@@ -118,86 +118,98 @@ export function SshPage() {
   const [acting, setActing] = useState(false)
   const [reload, setReload] = useState(0)
   usePendingEdits(acting || editing !== null)
-  const generation = useRef(0)
+  const lifetime = useRef<AbortSignal | null>(null)
 
   useEffect(() => {
-    let disposed = false
-    setLoadingProjects(true); setProjectsError('')
-    const projectRead = listProjects(undefined, 'directory').then(rows => {
-      if (!disposed) setProjects(rows)
-      return rows
+    const controller = new AbortController()
+    const { signal } = controller
+    lifetime.current = signal
+    void listProjects(undefined, 'directory', signal).then(rows => {
+      if (!signal.aborted) setProjects(rows)
     }).catch((cause: unknown) => {
-      if (!disposed) setProjectsError(messageOf(cause))
-      throw cause
-    }).finally(() => { if (!disposed) setLoadingProjects(false) })
-    void Promise.all([listSshTargets(), projectRead]).then(([ssh]) => {
-      if (disposed) return
+      if (signal.aborted) return
+      setProjects([])
+      setProjectsError(messageOf(cause))
+    }).finally(() => { if (!signal.aborted) setLoadingProjects(false) })
+    void listSshTargets().then(ssh => {
+      if (signal.aborted) return
       setTargets(ssh.targets)
-      readNames(ssh.targets.flatMap(target => target.sharedProjects))
       setError('')
-    }).catch((cause: unknown) => { if (!disposed) setError(messageOf(cause)) })
-    return () => { disposed = true; generation.current++ }
-  }, [reload])
+    }).catch((cause: unknown) => { if (!signal.aborted) setError(messageOf(cause)) })
+    return () => { controller.abort() }
+  }, [reload, setProjects])
 
-  const refresh = () => { setReload(value => value + 1) }
+  useEffect(() => {
+    if (targets !== null && !loadingProjects && projectsError === '') readNames(targets.flatMap(target => target.sharedProjects))
+  }, [targets, loadingProjects, projectsError, readNames])
+
+  const refresh = () => {
+    setLoadingProjects(true)
+    setProjectsError('')
+    setReload(value => value + 1)
+  }
   const patchDraft = (patch: Partial<TargetDraft>) => {
     setEditing(current => current === null ? current : { ...current, draft: { ...current.draft, ...patch } })
   }
 
   async function save(): Promise<void> {
     if (editing === null || acting) return
-    const attempt = generation.current
+    const signal = lifetime.current
+    if (signal === null) return
     setActing(true); setError(''); setNotice('')
     try {
       const fields = fieldsOf(editing.draft)
       if (editing.target === null) await createSshTarget(fields)
       else await updateSshTarget(editing.target.publicId, editing.target.revision, fields)
-      if (attempt !== generation.current) return
+      if (signal.aborted) return
       setNotice(editing.target === null ? t('noticeCreated') : t('noticeUpdated'))
       setEditing(null); refresh()
     } catch (cause) {
-      if (attempt === generation.current) setError(messageOf(cause))
-    } finally { if (attempt === generation.current) setActing(false) }
+      if (!signal.aborted) setError(messageOf(cause))
+    } finally { if (!signal.aborted) setActing(false) }
   }
 
   async function toggle(target: AdminSshTarget): Promise<void> {
     if (acting) return
-    const attempt = generation.current
+    const signal = lifetime.current
+    if (signal === null) return
     setActing(true); setError(''); setNotice('')
     try {
       await mutateSshTarget(target.publicId, target.revision, target.enabled ? 'disable' : 'enable')
-      if (attempt !== generation.current) return
+      if (signal.aborted) return
       setNotice(target.enabled ? t('noticeDisabled', { name: target.name }) : t('noticeEnabled', { name: target.name }))
       refresh()
     } catch (cause) {
-      if (attempt === generation.current) setError(messageOf(cause))
-    } finally { if (attempt === generation.current) setActing(false) }
+      if (!signal.aborted) setError(messageOf(cause))
+    } finally { if (!signal.aborted) setActing(false) }
   }
 
   async function remove(): Promise<void> {
     if (removing === null || acting) return
-    const attempt = generation.current
+    const signal = lifetime.current
+    if (signal === null) return
     setActing(true); setError(''); setNotice('')
     try {
       await mutateSshTarget(removing.publicId, removing.revision, 'remove')
-      if (attempt !== generation.current) return
+      if (signal.aborted) return
       setNotice(t('noticeRemoved', { name: removing.name })); setRemoving(null); refresh()
     } catch (cause) {
-      if (attempt === generation.current) setError(messageOf(cause))
-    } finally { if (attempt === generation.current) setActing(false) }
+      if (!signal.aborted) setError(messageOf(cause))
+    } finally { if (!signal.aborted) setActing(false) }
   }
 
   async function toggleShare(projectId: number, shared: boolean): Promise<void> {
     if (sharing === null || acting) return
-    const attempt = generation.current
+    const signal = lifetime.current
+    if (signal === null) return
     setActing(true); setError('')
     try {
       const updated = await shareSshTarget(sharing.publicId, projectId, shared)
-      if (attempt !== generation.current) return
+      if (signal.aborted) return
       setSharing(updated); refresh()
     } catch (cause) {
-      if (attempt === generation.current) setError(messageOf(cause))
-    } finally { if (attempt === generation.current) setActing(false) }
+      if (!signal.aborted) setError(messageOf(cause))
+    } finally { if (!signal.aborted) setActing(false) }
   }
 
   return (
@@ -209,7 +221,7 @@ export function SshPage() {
         flush
         title={t('sectionTargets')}
         actions={<>
-          <IconButton label={t('refresh')} icon={RefreshCw} onClick={refresh} />
+          <IconButton label={t('refresh')} icon={RefreshCw} disabled={acting} onClick={refresh} />
           <Button icon={Plus} onClick={() => { setError(''); setEditing({ target: null, draft: EMPTY_DRAFT }) }}>{t('registerTarget')}</Button>
         </>}
       >
@@ -229,7 +241,7 @@ export function SshPage() {
                     <td><StatusBadge tone={target.enabled ? 'success' : 'neutral'}>{target.enabled ? t('statusEnabled') : t('statusDisabled')}</StatusBadge></td>
                     <td className="tableActionCell">
                       <IconButton label={t('edit')} icon={Pencil} onClick={() => { setError(''); setEditing({ target, draft: draftOf(target) }) }} />
-                      <IconButton label={t('shareAction')} icon={Share2} onClick={() => { setError(''); setSharing(target); readNames() }} />
+                      <IconButton label={t('shareAction')} disabled={loadingProjects || projectsError !== ''} icon={Share2} onClick={() => { setError(''); setSharing(target); readNames() }} />
                       <Button variant="ghost" onClick={() => void toggle(target)} disabled={acting}>{target.enabled ? t('disable') : t('enable')}</Button>
                       <IconButton label={t('delete')} icon={Trash2} onClick={() => { setError(''); setRemoving(target) }} />
                     </td>
@@ -277,8 +289,9 @@ export function SshPage() {
         description={t('shareDescription')}
         onClose={() => { if (!acting) setSharing(null) }}
       >
-        <ErrorBanner message={error} />
-        {sharing === null ? null : projects.length === 0 ? <EmptyState title={t('shareEmpty')} /> : (
+        <ErrorBanner message={projectsError || error} />
+        {sharing === null || projectsError !== '' ? null : loadingProjects ? <LoadingState label={t('loadingProjects')} />
+          : projects.length === 0 ? <EmptyState title={t('shareEmpty')} /> : (
           projects.map(project => (
             <Switch
               key={project.id}
@@ -289,7 +302,7 @@ export function SshPage() {
             />
           ))
         )}
-        {sharing && moreNames()}
+        {sharing && !loadingProjects && projectsError === '' && moreNames()}
       </Dialog>
       <ConfirmDialog
         open={removing !== null}

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/session-persistence/README.md
 document:
-  en: f5c7ff6922bf5469395fc6ee89e11e67f1b6e0f2
-  zh: 01a9e3bbad89615055d82e0be05da3810e4838fe
+  en: aa6e6a3c94495cdf8943a195f62ffd5c520da0ed
+  zh: dfa1750b16d6391c1c4a7e9c56170a108430c83d
 /:
   en: 79f97239370fedab
   zh: 61495d48365178df
@@ -12,20 +12,20 @@ document:
   en: 9446a32a50d55cef
   zh: f9bad7b35196157d
 /deepseek-ai-dsh-session-persistence/summary:
-  en: 31d5eec7694aa83f
-  zh: b91ea5b6daaec8a5
+  en: 21f6a66a88bd2043
+  zh: ae16a79d26ab5584
 /deepseek-ai-dsh-session-persistence/table-of-contents:
   en: 3a5d1af52c15115f
   zh: 2f745eeef88ffde8
 /deepseek-ai-dsh-session-persistence/service-api-ctx-sessionpersistence:
-  en: 857526df1d374e64
-  zh: 90818fe1bcf921d1
+  en: 1e9c443a36a04a5d
+  zh: 18059bd04f54a8a9
 /deepseek-ai-dsh-session-persistence/invariants-every-backend-must-honor:
   en: 128e836e1daedb2d
   zh: 69f77c3c24834a60
 /deepseek-ai-dsh-session-persistence/the-write-coordinator:
-  en: cbc2840e630dd56d
-  zh: 88b084d028864134
+  en: 4334e6d91558ee24
+  zh: 074bb197c30aa86b
 /deepseek-ai-dsh-session-persistence/metadata-and-location-types:
   en: 6ae7dbaf569a41cb
   zh: aedcad620959681b
@@ -45,8 +45,8 @@ document:
   en: 70a8139de5fd1cec
   zh: cce5e5371d8e8bcd
 /deepseek-ai-dsh-session-persistence/known-limitations-and-deferred-work:
-  en: 244b39d1ddb60e8f
-  zh: 01a9c2a855510d8e
+  en: 54abada5434be562
+  zh: e5da8b6d22b04dd4
 /deepseek-ai-dsh-session-persistence/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

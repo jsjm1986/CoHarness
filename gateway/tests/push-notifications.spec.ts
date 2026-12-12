@@ -150,7 +150,7 @@ describe('PostgresPushService', () => {
     expect(fixture.sender.send).toHaveBeenCalledOnce()
     expect(fixture.sender.send).toHaveBeenCalledWith({ runtimeId: RUNTIME_ID,
       token: 'device-token', sessionId: SESSION_ID, eventSeq: 17,
-    }, expect.any(AbortSignal))
+    }, expect.any(AbortSignal), expect.any(Function))
     expect(fixture.queries.filter(query => query.text.includes('INSERT INTO harness.push_deliveries')))
       .toHaveLength(2)
   })
@@ -177,7 +177,13 @@ describe('PostgresPushService', () => {
     } finally { report.mockRestore() }
   })
 
-  it('deletes an FCM token when FCM reports it as unregistered', async () => {
+  it.each([
+    { status: 'UNREGISTERED', details: [], invalid: true },
+    { status: 'NOT_FOUND', details: [{ '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', errorCode: 'UNREGISTERED' }], invalid: true },
+    { status: 'NOT_FOUND', details: [], invalid: false },
+    { status: 'NOT_FOUND', details: [{ '@type': 'other', errorCode: 'UNREGISTERED' }], invalid: false },
+    { status: 'PROXY', details: [], invalid: false },
+  ])('removes only confirmed unregistered FCM devices on HTTP 404 ($status, $details)', async ({ status, details, invalid }) => {
     const directory = await mkdtemp(join(tmpdir(), 'hgw-fcm-'))
     const credentials = join(directory, 'service-account.json')
     await writeFile(credentials, JSON.stringify({
@@ -185,7 +191,7 @@ describe('PostgresPushService', () => {
       client_email: 'sender@example.test',
       private_key: 'not-used-by-the-mock',
     }))
-    const request = vi.fn(async () => new Response(JSON.stringify({ error: { status: 'UNREGISTERED' } }), {
+    const request = vi.fn(async () => new Response(status === 'PROXY' ? 'Not found' : JSON.stringify({ error: { status, details } }), {
       status: 404,
       headers: { 'content-type': 'application/json' },
     }))
@@ -201,7 +207,7 @@ describe('PostgresPushService', () => {
     try {
       await push.notifyCompleted(RUNTIME_ID, SESSION_ID, 18)
       expect(request).toHaveBeenCalledOnce()
-      expect(fixture.queries.some(query => query.text.includes('DELETE FROM harness.push_devices'))).toBe(true)
+      expect(fixture.queries.some(query => query.text.includes('DELETE FROM harness.push_devices'))).toBe(invalid)
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
@@ -242,7 +248,7 @@ describe('PostgresPushService', () => {
     await push.registerDevice(42, { token: 'jpush-registration', platform: 'android', provider: 'jpush' })
     await push.notifyCompleted(RUNTIME_ID, SESSION_ID, 20)
 
-    expect(sender.send).toHaveBeenCalledWith({ runtimeId: RUNTIME_ID, token: 'device-token', sessionId: SESSION_ID, eventSeq: 20 }, expect.any(AbortSignal))
+    expect(sender.send).toHaveBeenCalledWith({ runtimeId: RUNTIME_ID, token: 'device-token', sessionId: SESSION_ID, eventSeq: 20 }, expect.any(AbortSignal), expect.any(Function))
   })
 
   it('routes a UnifiedPush device through the UnifiedPush sender', async () => {
@@ -258,7 +264,7 @@ describe('PostgresPushService', () => {
     await push.registerDevice(42, { token: 'https://ntfy.example.com/upDevice', platform: 'android', provider: 'unifiedpush' })
     await push.notifyCompleted(RUNTIME_ID, SESSION_ID, 20)
 
-    expect(sender.send).toHaveBeenCalledWith({ runtimeId: RUNTIME_ID, token: 'device-token', sessionId: SESSION_ID, eventSeq: 20 }, expect.any(AbortSignal))
+    expect(sender.send).toHaveBeenCalledWith({ runtimeId: RUNTIME_ID, token: 'device-token', sessionId: SESSION_ID, eventSeq: 20 }, expect.any(AbortSignal), expect.any(Function))
   })
 
   it('preserves confirmed provider acceptance when the response body has no parseable msg_id', async () => {
@@ -511,6 +517,7 @@ describe('PostgresPushService node-content project sessions', () => {
           rows: [{
             runtime_namespace: RUNTIME_ID,
             runtime_id: RUNTIME_ID,
+            status: 'sent',
             delivered_at: null,
             opened_at: null,
             creator_user_id: null,

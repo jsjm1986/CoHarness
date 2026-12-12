@@ -97,10 +97,11 @@ export function installWorkspaceShortcuts(
       const reason = addReason()
       return reason === null ? { status: 'handled', run: controls.add } : { status: 'blocked', reason }
     })
-  register('session.rename', () => t('rename.session.title'), ['rename session'], 'KeyR', ['primary', 'alt'], ['primary', 'shift'], () => {
+  register('session.rename', () => t('rename.session.title'), ['rename session'], 'KeyR', ['primary', 'alt'], ['primary', 'alt', 'shift'], () => {
     const target = current()
-    return target === undefined ? { status: 'blocked', reason: t('shortcut.noSession') }
-      : { status: 'handled', run: () => { controls.rename(target.id, target.title?.trim() ?? '') } }
+    if (target === undefined) return { status: 'blocked', reason: t('shortcut.noSession') }
+    if (target.blank) return { status: 'blocked', reason: t('shortcut.blankSession') }
+    return { status: 'handled', run: () => { controls.rename(target.id, target.title?.trim() ?? '') } }
   })
   register('session.fork', () => t('menu.fork'), ['fork session'], 'KeyF', ['primary', 'alt'], ['primary', 'shift'], () => {
     const target = current()
@@ -118,9 +119,8 @@ export function installWorkspaceShortcuts(
   })
   register('session.archive', () => t('menu.archiveSession'), ['archive session'], 'KeyA', ['primary', 'shift'], ['primary', 'alt'], () => {
     const target = current()
-    return target === undefined ? { status: 'blocked', reason: t('shortcut.noSession') }
-      : { status: 'handled', run: () => {
-        archiveSession(target.id)
-      } }
+    if (target === undefined) return { status: 'blocked', reason: t('shortcut.noSession') }
+    if (target.blank) return { status: 'blocked', reason: t('shortcut.blankSession') }
+    return { status: 'handled', run: () => { archiveSession(target.id) } }
   })
 }

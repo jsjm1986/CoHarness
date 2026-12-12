@@ -76,6 +76,8 @@ This section explains the design decisions behind the tool and points at the cod
 
 ### Design philosophy
 
+After an early stdin wait, the tool follows changes to the retained text even when scrollback rolls over. On timeout it returns the partial output and resets the shell without sending another request.
+
 The tool releases the cache cleanup effect from its Agent after a reset or plugin removal closes the owned shell.
 
 - **A deliberate twin of `dsh-tool-bash-persistent`.** The session registry, polling loop, and reset contract mirror the persistent bash tool by design ([pwsh persistent PTY Agent Note](../../../.agents/notes/archived/architecture/2026-08-11-pwsh-persistent-pty.md)).

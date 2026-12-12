@@ -195,6 +195,7 @@ it('refreshes the shared catalog and startup state after an advanced live write'
   await waitFor(() => expect(remoteFixture.pluginManager.catalog).toHaveBeenCalledTimes(2))
   expect(screen.getByLabelText('当前启用 advanced')).toHaveProperty('checked', false)
   expect(api.pluginManagementState).toHaveBeenCalledTimes(2)
+  expect(api.pluginManagementState).toHaveBeenLastCalledWith('user', 1, expect.any(AbortSignal), target.target.runtimeId)
   expect(remoteFixture.pluginManager.listPlugins).not.toHaveBeenCalled()
   expect(remoteFixture.pluginManager.listBundles).not.toHaveBeenCalled()
 })

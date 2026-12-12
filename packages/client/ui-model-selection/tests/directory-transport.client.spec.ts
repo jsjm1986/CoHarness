@@ -128,8 +128,9 @@ it.each(['load', 'select'] as const)('retains structured %s refusals', async (op
   })
 })
 
-it.each(['load', 'select'] as const)('ignores a rejected old %s after a newer read or disposal', async (operation) => {
+it.each(['load', 'select'] as const)('ignores a rejected old %s after reset or disposal and obsolete reads after refresh', async (operation) => {
   for (const replace of ['read', 'reset', 'dispose'] as const) {
+    if (operation === 'select' && replace === 'read') continue
     const f = fixture()
     await f.directory.load()
     const pending = Promise.withResolvers<Response>()
@@ -154,7 +155,23 @@ it.each(['load', 'select'] as const)('ignores a rejected old %s after a newer re
   }
 })
 
-it('clears an older selection when a directory read takes ownership', async () => {
+it('reflects an acknowledged model change after a background read saw the previous model', async () => {
+  const f = fixture()
+  await f.directory.load()
+  const gate = Promise.withResolvers<undefined>()
+  f.next(async (request) => {
+    await gate.promise
+    f.commit(SELECTED)
+    return Response.json({ type: 'server-response', rpcId: request.rpcId, result: { ok: true, value: { selected: SELECTED } } })
+  })
+  const selecting = f.directory.select(SELECTED)
+  await f.directory.load()
+  gate.resolve(undefined)
+  await selecting
+  expect(f.directory.store.getSnapshot()).toMatchObject({ status: 'ready', current: SELECTED })
+})
+
+it('preserves a selection failure when an overlapping advisory read also fails', async () => {
   const f = fixture()
   await f.directory.load()
   const selection = Promise.withResolvers<Response>()
@@ -168,13 +185,13 @@ it('clears an older selection when a directory read takes ownership', async () =
     read.resolve(new Response('ended', { status: 503 }))
     await Promise.all([selecting, loading])
   })
-  expect(f.directory.store.getSnapshot()).toMatchObject({ status: 'loading', pending: null })
-  selection.reject(new TypeError('Synthetic old selection failure'))
+  expect(f.directory.store.getSnapshot()).toMatchObject({ status: 'selecting', pending: SELECTED })
+  selection.reject(new TypeError('Synthetic selection failure'))
   await selecting
-  expect(f.directory.store.getSnapshot()).toMatchObject({ status: 'loading', pending: null, error: null })
-  read.reject(new TypeError('Synthetic current read failure'))
+  expect(f.directory.store.getSnapshot()).toMatchObject({ status: 'error', pending: null, error: MESSAGES.select })
+  read.reject(new TypeError('Synthetic read failure'))
   await loading
-  expect(f.directory.store.getSnapshot()).toMatchObject({ status: 'error', pending: null, error: MESSAGES.load })
+  expect(f.directory.store.getSnapshot()).toMatchObject({ status: 'error', pending: null, error: MESSAGES.select })
 })
 
 it('keeps the newer selection pending when an older directory read rejects', async () => {

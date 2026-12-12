@@ -7,6 +7,8 @@ export class EntryGroup {
   static readonly key = Symbol.for('cordis.group')
 
   public data: EntryOptions[] = []
+  /** Pending child updates for an entry whose group handles configuration in place. */
+  _updating?: Promise<void>
 
   constructor(public ctx: Context, public tree: EntryTree) {
     const entry = ctx.fiber.entry
@@ -38,19 +40,26 @@ export class EntryGroup {
     const entry = this.tree.store[id]
     if (!entry) return
     entry._initGeneration++
-    entry.fiber?.dispose()
+    delete this.tree.store[id]
+    this.tree._trackTask(entry.fiber?.dispose() ?? entry.fiber?.inertia ?? entry._initTask)
     if (!isDispose) {
       this.unlink(entry.options)
     }
-    delete this.tree.store[id]
     this.context.emit('loader/partial-dispose', entry, entry.options, false)
   }
 
   async update(config: EntryOptions[]) {
-    const oldConfig = this.data as EntryOptions[]
-    this.data = config
-    const oldMap = Object.fromEntries(oldConfig.map(options => [options.id, options]))
     const newMap = Object.fromEntries(config.map(options => [options.id ?? Symbol('anonymous'), options]))
+    if (Reflect.ownKeys(newMap).length !== config.length) {
+      const seen = new Set<string>()
+      for (const { id } of config) {
+        if (id == null) continue
+        if (seen.has(id)) throw new Error(`Duplicate child entry id: ${id}`)
+        seen.add(id)
+      }
+    }
+    const oldMap = Object.fromEntries(this.data.map(options => [options.id, options]))
+    this.data = config
 
     // update inner plugins
     const ids = Reflect.ownKeys({ ...oldMap, ...newMap }) as string[]
@@ -80,7 +89,13 @@ export class Group extends EntryGroup {
   constructor(public ctx: Context, public config: EntryOptions[]) {
     super(ctx, ctx.fiber.entry!.parent.tree)
     ctx.on('internal/update', (config) => {
-      this.update(config)
+      const task = this.update(config).then(() => {
+        if (this._updating === task) ctx.fiber._config = ctx.fiber.config = this.config = config
+      }).finally(() => {
+        if (this._updating === task) this._updating = undefined
+      })
+      this._updating = task
+      this.tree._trackTask(task)
     })
   }
 

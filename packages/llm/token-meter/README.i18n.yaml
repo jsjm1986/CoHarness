@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/token-meter/README.md
 document:
-  en: f463da774da58702b592f42b5402ca5a7db4b963
-  zh: 566829b3ce83a6cab083d0469ab44b7a91f3cb89
+  en: 47f38c30c9fd93f9cf1e4c0ffe5e8be83d256c64
+  zh: 7d56bcfbaf1f71bcc1c3fbea77dfbe5f620fcf92
 /:
   en: e339c8f5a31bd544
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: ec738cc4550e05f9
   zh: 43372e3907e2468c
 /deepseek-ai-dsh-token-meter/measurement-contract:
-  en: 165a9f6d4d5c0f25
-  zh: a684ba47e3868b3f
+  en: 36e3ade7f278ed50
+  zh: 5b1128e6bb382ee2
 /deepseek-ai-dsh-token-meter/session-projections:
   en: ec71d7c9d503da52
   zh: 59ed09f5164c16bf
@@ -39,8 +39,8 @@ document:
   en: 40294c1c31b74824
   zh: 978b71935a6641ef
 /deepseek-ai-dsh-token-meter/known-limitations-and-deferred-work:
-  en: 1f950d7c899dc1a1
-  zh: 321447c110324d98
+  en: a0783874be2a3e5f
+  zh: 5f31c309428860c7
 /deepseek-ai-dsh-token-meter/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

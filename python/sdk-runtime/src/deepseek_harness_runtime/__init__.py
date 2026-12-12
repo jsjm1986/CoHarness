@@ -63,12 +63,7 @@ def bundled_runtime_path() -> Path:
             f"deepseek-harness-runtime-bin is missing the runtime executable at {path}. "
             + _EXE_ACQUISITION_HINT
         )
-    ripgrep_candidates = (
-        [path.with_name(f"{path.stem}-rg.exe"), Path(f"{path}-rg.exe"), Path(f"{path}-rg")]
-        if tag.startswith("win-")
-        else [Path(f"{path}-rg")]
-    )
-    ripgrep = next((candidate for candidate in ripgrep_candidates if candidate.is_file()), ripgrep_candidates[0])
+    ripgrep = path.with_name(f"{path.stem}-rg{extension}")
     if not ripgrep.is_file():
         raise FileNotFoundError(
             f"deepseek-harness-runtime-bin is missing the ripgrep sidecar at {ripgrep}. "

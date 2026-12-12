@@ -28,6 +28,12 @@ import { canOpenNativePath, nativeFileManager, revealNativePath, openNativeAssoc
 
 const signal = () => new AbortController().signal
 
+function ambientWsl(): boolean {
+  return [process.env.WSL_DISTRO_NAME, process.env.WSL_INTEROP]
+    .some(value => value !== undefined && value !== '')
+    || osRelease().toLowerCase().includes('microsoft')
+}
+
 beforeEach(() => { execFileMock.mockReset() })
 
 describe('native path opener', () => {
@@ -68,6 +74,29 @@ describe('native path opener', () => {
     const run = vi.fn<PathOpenerRunner>(async () => ({ stdout: '', stderr: '' }))
     await openNativeTextFile('/Users/test/settings.yaml', signal(), { platform: 'darwin', run })
     expect(run).toHaveBeenCalledWith('open', ['-t', '/Users/test/settings.yaml'], expect.any(AbortSignal), 'hidden')
+  })
+
+  it.each(['darwin', 'linux'] as const)('hands a leading-hyphen relative filename to the %s opener as a path', async (platform) => {
+    const run = vi.fn<PathOpenerRunner>(async () => ({ stdout: '', stderr: '' }))
+    const facts = { platform, env: { BROWSER: 'browser' }, osRelease: 'generic', run }
+    const control = signal()
+    const command = platform === 'darwin' ? 'open' : 'xdg-open'
+    await openNativePath('-notes.txt', control, facts)
+    expect(run).toHaveBeenLastCalledWith(command, ['./-notes.txt'], control, 'hidden')
+    await openNativeTextFile('-drafts/report.txt', control, facts)
+    expect(run).toHaveBeenLastCalledWith(command, [...(platform === 'darwin' ? ['-t'] : []), './-drafts/report.txt'], control, 'hidden')
+    await openNativeAssociatedPath('-notes.html', control, facts)
+    expect(run).toHaveBeenLastCalledWith(command, ['./-notes.html'], control, 'hidden')
+    await openNativePath('-notes.html', control, facts)
+    expect(run).toHaveBeenLastCalledWith(platform === 'darwin' ? command : 'browser', ['./-notes.html'], control, 'hidden')
+  })
+
+  it('preserves the relative filename during translation on WSL', async () => {
+    const run = vi.fn<PathOpenerRunner>(async () => ({ stdout: 'C:\\work\\-notes.txt\n', stderr: '' }))
+    const control = signal()
+    await openNativePath('-notes.txt', control, { platform: 'linux', env: { WSL_INTEROP: 'test' }, run })
+    expect(run).toHaveBeenNthCalledWith(1, 'wslpath', ['-w', './-notes.txt'], control, 'hidden')
+    expect(run).toHaveBeenLastCalledWith('explorer.exe', ['file:///C:/work/-notes.txt'], control, 'visible')
   })
 
   it('uses the Linux desktop association for text documents', async () => {
@@ -210,14 +239,11 @@ describe('native path opener', () => {
   })
 
   it('samples ambient WSL markers and kernel release when no fact overrides are supplied', async () => {
-    const ambientWsl = [process.env.WSL_DISTRO_NAME, process.env.WSL_INTEROP]
-      .some(value => value !== undefined && value !== '')
-      || osRelease().toLowerCase().includes('microsoft')
     const run = vi.fn<PathOpenerRunner>(async command => command === 'wslpath'
       ? { stdout: 'C:\\settings.yaml\n', stderr: '' }
       : { stdout: '', stderr: '' })
     await openNativePath('/tmp/ambient-facts.yaml', signal(), { platform: 'linux', run })
-    expect(run.mock.calls[0]?.[0]).toBe(ambientWsl ? 'wslpath' : 'xdg-open')
+    expect(run.mock.calls[0]?.[0]).toBe(ambientWsl() ? 'wslpath' : 'xdg-open')
   })
 
   it.each([
@@ -450,15 +476,23 @@ describe('native file manager', () => {
     await expect(revealNativePath('/file', AbortSignal.abort(new Error('cancelled')), { run })).rejects.toThrow('cancelled')
     expect(run).not.toHaveBeenCalled()
     await expect(revealNativePath('/file', signal(), { platform: 'darwin', run })).rejects.toThrow('desktop failed')
-    expect(nativeFileManager()).toBe(process.platform === 'darwin' ? 'finder' : process.platform === 'win32' ? 'explorer' : 'directory')
+  })
+
+  it('uses the desktop of the current host for the default file manager', () => {
+    const explorer = process.platform === 'win32' || (process.platform === 'linux' && ambientWsl())
+    expect(nativeFileManager()).toBe(process.platform === 'darwin' ? 'finder' : explorer ? 'explorer' : 'directory')
   })
 })
 
 
 it('uses the native runner for a file-manager handoff when none is injected', async () => {
-  execFileMock.mockImplementation((_command, _args, _options, callback) => { callback(null, '', '') })
+  execFileMock.mockImplementation((command, _args, _options, callback) => {
+    callback(null, command === 'wslpath' ? 'C:\\work\\report.txt\n' : '', '')
+  })
   await revealNativePath('/tmp/report.txt', signal())
-  expect(execFileMock).toHaveBeenCalled()
+  const commands = execFileMock.mock.calls.map(([command]) => command)
+  if (process.platform === 'linux' && ambientWsl()) expect(commands).toEqual(['wslpath', 'explorer.exe'])
+  else expect(commands).toEqual([process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer.exe' : 'xdg-open'])
 })
 
 

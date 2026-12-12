@@ -39,6 +39,7 @@ export function DesktopsPage() {
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<AdminDesktopResource | null>(null)
   const [detail, setDetail] = useState<AdminDesktopDetail | null>(null)
+  const [showingHistory, setShowingHistory] = useState(false)
   const [detailLoading, setDetailLoading] = useState(false)
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
   const [acting, setActing] = useState(false)
@@ -58,18 +59,19 @@ export function DesktopsPage() {
   }, [])
 
   const detailSeq = useRef(0)
-  const openDetail = useCallback(async (resource: AdminDesktopResource) => {
+  const openDetail = useCallback(async (resource: AdminDesktopResource, cursor?: AdminDesktopDetail['older']) => {
     const attempt = ++detailSeq.current
     setSelected(resource)
     setDetailLoading(true)
     try {
-      const value = await getDesktopDetail(resource.node, resource.desktop)
+      const value = await getDesktopDetail(resource.node, resource.desktop, cursor)
       if (attempt !== detailSeq.current) return
       setDetail(value)
+      setShowingHistory(cursor !== undefined)
       setError('')
     } catch (cause) {
       if (attempt !== detailSeq.current) return
-      setDetail(null)
+      if (cursor === undefined) setDetail(null)
       setError(messageFrom(cause))
     } finally {
       if (attempt === detailSeq.current) setDetailLoading(false)
@@ -205,6 +207,14 @@ export function DesktopsPage() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+              )}
+              {detail.older === undefined && !showingHistory ? null : (
+                <div className="sectionBody filterActions">
+                  {showingHistory ? <Button type="button" variant="secondary" onClick={() => void openDetail(selected)}>{t('latestHistory')}</Button> : null}
+                  {detail.older === undefined ? null : (
+                    <Button type="button" variant="secondary" onClick={() => void openDetail(selected, detail.older)}>{t('olderHistory')}</Button>
+                  )}
                 </div>
               )}
             </>

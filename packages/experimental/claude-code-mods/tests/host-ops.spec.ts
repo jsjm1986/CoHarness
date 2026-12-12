@@ -13,7 +13,7 @@ import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { ModsEngine } from '../src/engine.ts'
 import type { OpContext } from '../src/engine.ts'
-import { createHostOps, FS_MAX_BYTES, STORE_MAX_BYTES, toolCallResultOf } from '../src/host-ops.ts'
+import { createHostOps, FS_MAX_BYTES, ModRegistrations, STORE_MAX_BYTES, toolCallResultOf } from '../src/host-ops.ts'
 import type { AgentBinding } from '../src/host-ops.ts'
 import type { LoadedMod } from '../src/chain.ts'
 import { createToolNameAliases } from '../src/tool-names.ts'
@@ -36,7 +36,7 @@ const mod: LoadedMod = { name: 'unit-mod', version: undefined, root: '/mods/unit
 
 function setup(ctx = new Context()) {
   contexts.push(ctx)
-  const registrations = new Map<string, Set<() => void>>()
+  const registrations = new ModRegistrations()
   const ops = createHostOps({
     ctx,
     aliases: createToolNameAliases(),
@@ -44,8 +44,6 @@ function setup(ctx = new Context()) {
     maxProcessTimeoutMs: 10_000,
     registrations,
     callOrigins: new Map(),
-    modCommands: new Set(),
-    modTools: new Set(),
   })
   const engine = new ModsEngine<AgentBinding>({ ops: op => ops[op], stateKey: () => 's', budgetMs: 1000, catchBudgetMs: 100, report: () => {} })
   const context = (agent?: Agent): OpContext<AgentBinding> => ({ mod, binding: { agent }, signal: new AbortController().signal, engine })
@@ -153,6 +151,20 @@ describe('session facts from the agent', () => {
 })
 
 describe('files through the filesystem seam', () => {
+  it('limits the delivered bytes even when the provider has no size estimate', async () => {
+    const { ctx, call } = setup()
+    const read = async function* () {
+      yield 'x'.repeat(FS_MAX_BYTES - 2)
+      yield '界'
+      throw new Error('read continued beyond the limit')
+    }
+    ctx.provide('fs', {
+      resolve: async () => ({}), stat: async () => ({ type: 'file' }),
+      readText: async () => 'oversized', streamText: async () => read(),
+    } as never)
+    await expect(call('fs.read', { path: 'growing.txt' })).rejects.toThrow(/larger than/)
+  })
+
   it('resolves against the session cwd or the filesystem cwd, enforces the size limits, and reports links', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-cc-mods-fs-'))
     dirs.push(root)
@@ -174,7 +186,11 @@ describe('files through the filesystem seam', () => {
     expect(await call('fs.stat', { path: 'small.txt' }, fakeAgent(ctx, { cwd: root }))).toMatchObject({ kind: 'file', isLink: false })
     expect(await call('fs.stat', { path: '.' })).toMatchObject({ kind: 'dir', isLink: false })
     const listed = await call('fs.list', { path: '.' }) as { name: string; kind: string }[]
-    expect(listed.map(entry => entry.kind)).toContain('file')
+    expect(listed).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'small.txt', kind: 'file', isLink: false }),
+      expect.objectContaining({ name: 'link.txt', kind: 'file', isLink: true }),
+      expect.objectContaining({ name: 'dangling.txt', kind: 'other', isLink: true }),
+    ]))
     expect(await call('fs.exists', { path: 'nope' })).toBe(false)
   })
 })
@@ -288,6 +304,36 @@ describe('the store limit', () => {
     expect(await call('store.keys', {})).toEqual([])
   })
 
+  it('finishes admitted store writes in order before closing the storage domain', async () => {
+    const { ctx, call } = setup()
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const order: string[] = []
+    let data: Record<string, unknown> = {}
+    const table = {
+      get: () => data,
+      put: async (_name: string, next: Record<string, unknown>) => {
+        entered.resolve(undefined)
+        await release.promise
+        data = next
+        order.push(Object.keys(next).join(','))
+      },
+    }
+    ctx.provide('storageDomain', { open: async () => ({
+      table: () => table,
+      close: async () => { order.push('close') },
+    }) } as never)
+    const first = call('store.set', { key: 'a', value: 1 })
+    await entered.promise
+    const second = call('store.set', { key: 'b', value: 2 })
+    await Promise.resolve()
+    const closing = ctx.fiber.dispose()
+    await new Promise(resolve => setImmediate(resolve))
+    release.resolve(undefined)
+    await Promise.all([first, second, closing])
+    expect(order).toEqual(['a', 'a,b', 'close'])
+  })
+
   it('recovers after a transient storageDomain.open failure and disposes cleanly', async () => {
     const ctx = new Context()
     const table = new Map<string, Record<string, unknown>>()
@@ -348,10 +394,10 @@ describe('registrations outside a session', () => {
     expect((await call('tool.list', {}) as { name: string }[]).map(tool => tool.name)).toContain('mcp__unit-mod__global_tool')
     const agent = fakeAgent(ctx)
     expect((await call('command.list', {}, agent) as { name: string; source: string }[])).toEqual([{ name: 'global', description: 'global command', source: 'plugin' }])
-    expect([...registrations.keys()]).toEqual([''])
-    expect(registrations.get('')?.size).toBe(2)
+    expect(registrations.has('command', 'global', undefined)).toBe(true)
+    expect(registrations.has('tool', 'mcp__unit-mod__global_tool', undefined)).toBe(true)
     void engine
-    for (const dispose of registrations.get('') ?? []) dispose()
+    registrations.release()
     expect(ctx.tools.schemas().map(tool => tool.name)).not.toContain('mcp__unit-mod__global_tool')
   })
 })

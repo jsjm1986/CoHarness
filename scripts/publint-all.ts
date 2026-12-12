@@ -89,6 +89,7 @@ function publicationFiles(target: ReleaseMember, paths: readonly string[]): Pack
 }
 
 interface RelativeImport {
+  commonJs: boolean
   specifier: string
   line: number
 }
@@ -102,8 +103,10 @@ function publicationClosureViolations(target: ReleaseMember, files: readonly Pac
     const bytes = file.data instanceof ArrayBuffer ? new Uint8Array(file.data) : file.data
     const source = typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('utf8')
     for (const imported of relativeImports(file.name, source)) {
-      const resolved = posix.normalize(posix.join(posix.dirname(file.name), imported.specifier))
-      if (resolutionCandidates(resolved).some(candidate => published.has(candidate))) continue
+      const resolved = imported.commonJs
+        ? posix.join(posix.dirname(file.name), imported.specifier)
+        : decodeURIComponent(new URL(imported.specifier, 'file:///' + file.name).pathname.slice(1))
+      if (resolutionCandidates(resolved, imported.commonJs).some(candidate => published.has(candidate))) continue
       violations.push(
         `${target.directory}/${file.name.slice('package/'.length)}:${String(imported.line)}`
         + ` imports ${JSON.stringify(imported.specifier)}, but ${target.name}`
@@ -115,11 +118,12 @@ function publicationClosureViolations(target: ReleaseMember, files: readonly Pac
 }
 
 /** Paths a relative JavaScript module request can resolve to in a published package. */
-function resolutionCandidates(target: string): string[] {
+function resolutionCandidates(target: string, commonJs: boolean): string[] {
+  if (!commonJs) return [target]
   const base = target.replace(/\/+$/, '')
   return [
     target,
-    ...['.js', '.mjs', '.cjs', '/index.js', '/index.mjs', '/index.cjs'].map(suffix => base + suffix),
+    ...['.js', '.json', '.node', '/index.js', '/index.json', '/index.node'].map(suffix => base + suffix),
   ]
 }
 
@@ -130,6 +134,7 @@ function relativeImports(file: string, sourceText: string): RelativeImport[] {
   const record = (node: ts.Node, literal: ts.Expression | undefined): void => {
     if (literal === undefined || !ts.isStringLiteralLike(literal) || !literal.text.startsWith('.')) return
     imports.push({
+      commonJs: ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require',
       specifier: literal.text,
       line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
     })

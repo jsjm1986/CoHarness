@@ -1,3 +1,4 @@
+import { GatewayInputError } from './input-error.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import type { UserRow } from './auth.ts'
@@ -402,12 +403,12 @@ export interface RoleQuotaView {
 
 const nonEmpty = (value: string, name: string): string => {
   const accepted = value.trim()
-  if (accepted === '') throw new Error(`${name} must not be empty`)
+  if (accepted === '') throw new GatewayInputError(`${name} must not be empty`)
   return accepted
 }
 
 const nonnegative = (value: number, name: string): number => {
-  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${name} must be a non-negative safe integer`)
+  if (!Number.isSafeInteger(value) || value < 0) throw new GatewayInputError(`${name} must be a non-negative safe integer`)
   return value
 }
 
@@ -444,10 +445,10 @@ function localMidnight(year: number, month: number, timeZone: string): number {
 }
 
 function monthBounds(month: string, timeZone: string): { start: number; end: number } {
-  if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('month must be YYYY-MM')
+  if (!/^\d{4}-\d{2}$/.test(month)) throw new GatewayInputError('month must be YYYY-MM')
   const [yearText, monthText] = month.split('-')
   const year = Number(yearText); const value = Number(monthText)
-  if (value < 1 || value > 12) throw new Error('month must be YYYY-MM')
+  if (value < 1 || value > 12) throw new GatewayInputError('month must be YYYY-MM')
   const nextYear = value === 12 ? year + 1 : year
   const nextMonth = value === 12 ? 1 : value + 1
   return { start: localMidnight(year, value, timeZone), end: localMidnight(nextYear, nextMonth, timeZone) }
@@ -590,10 +591,10 @@ export class ModelGovernanceService {
     model = nonEmpty(model, 'model')
     this.administration(actorUserId, () => {
       if (this.db.prepare('SELECT 1 FROM users WHERE id=? AND deleted_at IS NULL').get(userId) === undefined) {
-        throw new Error(`unknown user ${String(userId)}`)
+        throw new GatewayInputError(`unknown user ${String(userId)}`)
       }
       if (this.db.prepare(`SELECT 1 FROM model_catalog WHERE provider=? AND model=?`).get(provider, model) === undefined) {
-        throw new Error(`unknown model ${provider}/${model}`)
+        throw new GatewayInputError(`unknown model ${provider}/${model}`)
       }
       if (allowed === null) this.db.prepare(`DELETE FROM model_user_access WHERE user_id=? AND provider=? AND model=?`).run(userId, provider, model)
       else this.db.prepare(`INSERT INTO model_user_access(user_id,provider,model,allowed) VALUES(?,?,?,?)
@@ -697,10 +698,10 @@ export class ModelGovernanceService {
   ): void {
     subjectId = nonEmpty(subjectId, 'subjectId')
     if (subjectType === 'project') throw new Error('SQLite model governance has no project runtime support')
-    if (subjectType === 'role' && subjectId !== 'admin' && subjectId !== 'user') throw new Error('role quota subject must be admin or user')
-    if (subjectType === 'user' && (!Number.isSafeInteger(Number(subjectId)) || Number(subjectId) <= 0)) throw new Error('user quota subject must be a positive user id')
+    if (subjectType === 'role' && subjectId !== 'admin' && subjectId !== 'user') throw new GatewayInputError('role quota subject must be admin or user')
+    if (subjectType === 'user' && (!Number.isSafeInteger(Number(subjectId)) || Number(subjectId) <= 0)) throw new GatewayInputError('user quota subject must be a positive user id')
     if (subjectType === 'role' && (tokenLimit === 'inherit' || costLimit === 'inherit')) {
-      throw new Error('role quotas cannot inherit')
+      throw new GatewayInputError('role quotas cannot inherit')
     }
     const stored = (value: number | null | 'inherit', name: string): number | null =>
       value === 'inherit' ? -1 : value === null ? null : nonnegative(value, name)
@@ -708,7 +709,7 @@ export class ModelGovernanceService {
       if (subjectType === 'user') {
         subjectId = String(Number(subjectId))
         if (this.db.prepare('SELECT 1 FROM users WHERE id=? AND deleted_at IS NULL').get(Number(subjectId)) === undefined) {
-          throw new Error(`unknown user ${subjectId}`)
+          throw new GatewayInputError(`unknown user ${subjectId}`)
         }
         clearSqliteUserQuotaAliases(this.db, Number(subjectId))
       }
@@ -835,12 +836,12 @@ export class ModelGovernanceService {
   registrationReport(filter: ModelRegistrationFilter = {}): ModelRegistrationReport {
     const offset = filter.offset ?? 0
     const limit = filter.limit ?? 100
-    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('registration offset must be a non-negative safe integer')
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new Error('registration limit must be from 1 through 500')
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new GatewayInputError('registration offset must be a non-negative safe integer')
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new GatewayInputError('registration limit must be from 1 through 500')
     const clauses: string[] = []
     const values: unknown[] = []
     if (filter.userId !== undefined && (!Number.isSafeInteger(filter.userId) || filter.userId <= 0)) {
-      throw new Error('userId must be a positive safe integer')
+      throw new GatewayInputError('userId must be a positive safe integer')
     }
     if (filter.userId !== undefined) { clauses.push('user_id=?'); values.push(filter.userId) }
     if (filter.provider !== undefined) { clauses.push('provider=?'); values.push(nonEmpty(filter.provider, 'provider')) }
@@ -850,14 +851,14 @@ export class ModelGovernanceService {
         'provider-created', 'provider-modified', 'provider-deleted',
         'model-created', 'model-modified', 'model-deleted',
       ]
-      if (!actions.includes(filter.action)) throw new Error('invalid model registration action')
+      if (!actions.includes(filter.action)) throw new GatewayInputError('invalid model registration action')
       clauses.push('action=?'); values.push(filter.action)
     }
     if (filter.fromMs !== undefined && (!Number.isSafeInteger(filter.fromMs) || filter.fromMs < 0)) {
-      throw new Error('fromMs must be a non-negative safe integer')
+      throw new GatewayInputError('fromMs must be a non-negative safe integer')
     }
     if (filter.toMs !== undefined && (!Number.isSafeInteger(filter.toMs) || filter.toMs < 0)) {
-      throw new Error('toMs must be a non-negative safe integer')
+      throw new GatewayInputError('toMs must be a non-negative safe integer')
     }
     if (filter.fromMs !== undefined) { clauses.push('occurred_at>=?'); values.push(filter.fromMs) }
     if (filter.toMs !== undefined) { clauses.push('occurred_at<?'); values.push(filter.toMs) }

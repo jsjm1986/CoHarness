@@ -6,6 +6,39 @@ import { fileURLToPath } from 'node:url'
 import type { Browser, Locator, Page } from 'playwright'
 import { expect } from 'vitest'
 
+/**
+ * Open a conversation after the computer directory delivers its rows. Expanding
+ * an already open workspace during a refresh would hide the requested row.
+ * @param group - computer region.
+ * @param computer - accessible heading name.
+ * @param workspace - workspace label.
+ * @param title - conversation title.
+ * @returns after a pointer click on the conversation.
+ */
+export async function selectComputerConversation(group: Locator, computer: string, workspace: string, title: string): Promise<void> {
+  const heading = group.getByRole('button', { name: computer, exact: true })
+  const conversation = group.getByText(title, { exact: true })
+  const label = group.getByText(workspace, { exact: true })
+  try {
+    // Restoring the active computer can expand it during Playwright's actionability wait.
+    // Read and toggle in one browser task so a stale click cannot close the restored tree.
+    await heading.evaluate((button) => {
+      if (button instanceof HTMLButtonElement && button.getAttribute('aria-expanded') === 'false') button.click()
+    })
+    await expect.poll(() => heading.getAttribute('aria-expanded')).toBe('true')
+    const first = conversation.or(label).filter({ visible: true }).first()
+    await first.evaluate((item) => {
+      const row = item.closest('[role="treeitem"][data-row-key^="workspace:"]')
+      if (item instanceof HTMLElement && row?.getAttribute('aria-expanded') === 'false') item.click()
+    })
+    await conversation.click()
+  } catch (error) {
+    const name = 'web-e2e-conversation-' + (expect.getState().currentTestName ?? 'selection').replace(/[^a-z0-9]+/giu, '-').slice(0, 64)
+    await Promise.allSettled([saveFailureShot(group.page(), name), saveFailureDom(group.page(), name)])
+    throw error
+  }
+}
+
 /** The built page under test; `pnpm run test:web` rebuilds it before running. */
 export const DIST_INDEX = fileURLToPath(new URL('../dist/index.html', import.meta.url))
 
@@ -143,7 +176,7 @@ export async function saveFailureDom(page: Page, name: string): Promise<void> {
   try {
     const dump = await page.evaluate(() => {
       const entries: string[] = [`viewport: ${window.innerWidth}x${window.innerHeight}`]
-      for (const el of document.querySelectorAll('[data-composer-seat], [data-queue-dock], [data-question-key], [role="treeitem"], [role="dialog"], [class*="composerStack"], [class*="centerCol"]')) {
+      for (const el of document.querySelectorAll('[role="region"] button[aria-expanded], [data-composer-seat], [data-queue-dock], [data-question-key], [role="treeitem"], [role="dialog"], [class*="composerStack"], [class*="centerCol"]')) {
         const rect = el.getBoundingClientRect()
         const style = getComputedStyle(el)
         entries.push(

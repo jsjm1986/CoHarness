@@ -6,17 +6,15 @@
  * share from the return type.
  */
 import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-runtime/client'
-import type { SessionId, SessionListState } from '@deepseek-ai/dsh-client-runtime/client'
-import { reconcileManualOrder, type ArchivedFilter, type SessionRowState } from './tree.ts'
+import type { PinOrderSource } from './pin-order.ts'
+import { reconcileManualOrder, type ArchivedFilter } from './tree.ts'
 
 /** Browser-local order account for the hierarchy-free flat Session list. */
 export const FLAT_SESSION_ORDER_KEY = '__flat_session_order__'
 
-/** What `pinSessionOrder` reconciles a pinned Session's accounts against. */
-type SessionOrderSource = {
-  members: Readonly<Record<string, readonly SessionId[]>>
-  summaries: SessionListState['byId']
-  rowState: Pick<SessionRowState, 'pinnedSessionIds' | 'archivedSessionIds'>
+/** A local Workspace baseline cannot retire another computer's paged accounts. */
+function computerAccount(key: string): boolean {
+  return key.startsWith('runtime:') || key.startsWith('dsh-workspace:')
 }
 
 /** One account's reconciled order and activity baseline, committed with its sibling accounts. */
@@ -87,7 +85,7 @@ type WorkspaceViewActions = {
     draft: WorkspaceViewState,
     sessionId: string,
     accountKeys: readonly string[],
-    source: SessionOrderSource,
+    source: PinOrderSource,
   ) => void
   setArchivedFilter: (draft: WorkspaceViewState, filter: ArchivedFilter) => void
 }
@@ -114,14 +112,15 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
       setGroupExpanded: (d, key: string, expanded: boolean) => { d.groupExpansion[key] = expanded },
       retainAccountKeys: (d, workspaceKeys: readonly string[]) => {
         const retained = new Set(workspaceKeys)
+        const keep = ([key]: [string, unknown]): boolean => retained.has(key) || computerAccount(key)
         d.groupExpansion = Object.fromEntries(
-          Object.entries(d.groupExpansion).filter(([key]) => retained.has(key)),
+          Object.entries(d.groupExpansion).filter(keep),
         )
         d.sessionOrderByAccount = Object.fromEntries(
-          Object.entries(d.sessionOrderByAccount).filter(([key]) => retained.has(key)),
+          Object.entries(d.sessionOrderByAccount).filter(keep),
         )
         d.sessionUpdatedAtByAccount = Object.fromEntries(
-          Object.entries(d.sessionUpdatedAtByAccount).filter(([key]) => retained.has(key)),
+          Object.entries(d.sessionUpdatedAtByAccount).filter(keep),
         )
       },
       syncSessionOrderAccounts: (d, updates) => {
@@ -139,10 +138,13 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
       },
       pinSessionOrder: (d, sessionId, accountKeys, source) => {
         const selected = new Set(accountKeys)
-        d.sessionOrderByAccount = Object.fromEntries(Object.entries(source.members).map(([key, members]) => {
+        const updated = Object.fromEntries(Object.entries(source.members).map(([key, members]) => {
           const order = reconcileManualOrder(members, d.sessionOrderByAccount[key], source.summaries, source.rowState)
           return [key, selected.has(key) ? [sessionId, ...order.filter(id => id !== sessionId)] : order]
         }))
+        const previous = source.partial ? d.sessionOrderByAccount
+          : Object.fromEntries(Object.entries(d.sessionOrderByAccount).filter(([key]) => computerAccount(key)))
+        d.sessionOrderByAccount = { ...previous, ...updated }
       },
       setArchivedFilter: (d, filter: ArchivedFilter) => { d.archivedFilter = filter },
     },

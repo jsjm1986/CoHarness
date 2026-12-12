@@ -95,6 +95,8 @@ describe('createWatch', () => {
     h.push('srcfile')
     expect(h.listeners.size).toBe(1)
     const next = h.iterator.next()
+    const stillWaiting = new Promise<'waiting'>((resolve) => { setImmediate(() => { resolve('waiting') }) })
+    await expect(Promise.race([next, stillWaiting])).resolves.toBe('waiting')
     h.push('src/deep/c.ts')
     await expect(next).resolves.toEqual({ done: false, value: 'change' })
   })

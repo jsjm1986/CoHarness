@@ -1,8 +1,8 @@
 /**
  * Models settings and product-onboarding plugin, browser half. It registers
  * the Models page plus the conditional official-DeepSeek onboarding dialog,
- * whose UI shares this package's modal wrapper. The Host settings and
- * credential contracts stay behind their existing wire APIs.
+ * whose UI shares this package's modal wrapper. The public rescue page
+ * uses the same editors with scoped access and skips general onboarding.
  * Export discipline:
  * packages/client/AGENTS.md.
  */
@@ -112,6 +112,7 @@ export function apply(ctx: ClientContext): void {
     subscribe: (listener: () => void) => (deferOnboarding ? ctx.get('workspaces')?.list.subscribe(listener) : undefined) ?? (() => {}),
   }
   const injected = (): ModelsSectionInjected => ({
+    rescueModels: ctx.settingsScope.rescueModels,
     controller,
     hooks: { snapshot: controller.store },
     api: connection.api,
@@ -173,6 +174,7 @@ export function apply(ctx: ClientContext): void {
       'settings.models.footer': { kind: 'list', scope: 'root' },
     },
   }, ModelsSection))
+  if (ctx.settingsScope.rescueModels) return
   ctx.slots.inject('settings.onboarding', () => ctx.slots.register({
     name: 'settings.onboarding',
     id: 'deepseek-official',

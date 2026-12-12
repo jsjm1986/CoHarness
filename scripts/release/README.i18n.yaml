@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write scripts/release/README.md
 document:
-  en: 0ca5b2b6b370944e04f21e743173c08c2dde1bbf
-  zh: 6ce6fee39ce27985981555f4b6c48f1cad7ee318
+  en: 3c146eb4f6346e07bafa8ba88d36d008ca83ab9a
+  zh: e740351762fc9018bdf57289e8efcda63441196e
 /release-evidence:
   en: bd1d180b077f32e7
   zh: f46a3736cbaf597a
@@ -15,8 +15,8 @@ document:
   en: 8262641c886a2b45
   zh: 86f8912a576c0eb3
 /release-evidence/candidate-and-evidence:
-  en: 2881dc2c0dee7b78
-  zh: 7e062f9cebeebd72
+  en: 17fa8da483fe01ea
+  zh: cc60b7fa0b8fc20e
 /release-evidence/failures-and-recovery:
   en: 6bf70effc0ef91d2
   zh: 5b11b6b56bd335f0

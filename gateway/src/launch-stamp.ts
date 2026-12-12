@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import type { GatewayConfig } from './config.ts'
 import { readReleaseRuntimeDigest, runtimeDependencyDigest, runtimeTreeDigest } from './runtime-dependency-fingerprint.ts'
 import { readSystemdProjectSupervisor } from './systemd-project-supervisor.ts'
@@ -103,7 +103,7 @@ function supervisorDigest(cfg: GatewayConfig): string | undefined {
   const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js'
   const modules = ['local-runtime-supervisor', 'local-runtime-protocol', 'local-runtime-owner', 'local-runtime-owner-win32-acl',
     'local-runtime-control', 'local-runtime-darwin', 'local-runtime-linux', 'local-runtime-win32-job', 'runtime-shutdown', 'runtime-log',
-    'node-private-file', 'child-command', 'child-environment']
+    'node-private-file', 'child-command', 'child-environment', 'windows-system-executable']
   return createHash('sha256').update(JSON.stringify(modules.map(name =>
     [name, fileDigest(fileURLToPath(new URL(`./${name}.${extension}`, import.meta.url)))],
   ))).digest('hex')
@@ -117,16 +117,35 @@ function packageContaining(entry: string): string | undefined {
   }
 }
 
-function preloadAt(command: readonly string[], index: number): boolean {
-  return ['--import', '--require', '-r'].includes(command[index - 1] ?? '')
+const NODE_PRELOADS = new Set(['--import', '--require', '-r', '--loader', '--experimental-loader'])
+const NODE_FILE_INPUTS = new Set([...NODE_PRELOADS, '--env-file', '--env-file-if-exists', '--experimental-config-file', '--openssl-config'])
+
+// These Node options can precede the entry and take a separate argument.
+// With --name=value the entire option already occupies one argv element.
+const NODE_VALUE_OPTIONS = new Set([
+  ...NODE_FILE_INPUTS, '--conditions', '-C', '--title', '--diagnostic-dir', '--redirect-warnings',
+  '--report-dir', '--report-directory', '--report-filename', '--allow-fs-read', '--allow-fs-write',
+])
+
+/** The application owns every argument after the entry, including paths it writes during startup. */
+function entryIndex(command: readonly string[]): number {
+  const executable = command[0] ?? ''
+  if (executable !== process.execPath && !/^node(?:js|\.exe)?$/iu.test(basename(executable))) return 1
+  for (let index = 1; index < command.length; index++) {
+    const arg = command[index]!
+    if (arg === '--') return index + 1
+    if (NODE_VALUE_OPTIONS.has(arg)) index++
+    else if (!arg.startsWith('-')) return index
+  }
+  return command.length
 }
 
-function configuredCli(command: readonly string[]): string | undefined {
+function configuredCli(command: readonly string[], index: number): string | undefined {
   const executable = command[0]
   const direct = executable === 'dsh'
     ? (process.env.PATH ?? '').split(delimiter).filter(Boolean).map(path => join(path, executable)).find(existsSync)
     : executable
-  for (const entry of [direct, command[1]]) {
+  for (const entry of [direct, command[index]]) {
     const root = entry === undefined ? undefined : packageContaining(entry)
     if (root === undefined) continue
     const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { name?: string }
@@ -135,22 +154,23 @@ function configuredCli(command: readonly string[]): string | undefined {
   return undefined
 }
 
-function codeDigest(cfg: GatewayConfig): string | undefined {
+function codeDigest(cfg: GatewayConfig, entry: number): string | undefined {
   if (cfg.releaseRoot !== undefined) {
     const recorded = readReleaseRuntimeDigest(cfg.releaseRoot)
     if (recorded !== undefined) return recorded
   }
   const workspaceCli = join(cfg.dshRepoRoot, 'apps', 'cli')
-  const configured = cfg.releaseRoot === undefined ? configuredCli(cfg.dshCommand) : undefined
+  const configured = cfg.releaseRoot === undefined ? configuredCli(cfg.dshCommand, entry) : undefined
   const external = configured !== undefined && (!existsSync(workspaceCli) || realpathSync(workspaceCli) !== configured)
   const cli = external ? configured : workspaceCli
   if (!existsSync(join(cli, 'package.json')) && cfg.releaseRoot === undefined) return undefined
-  const source = cfg.releaseRoot === undefined && !external && !cfg.dshCommand.includes(join(cli, 'lib', 'bin.js'))
+  const source = cfg.releaseRoot === undefined && !external && cfg.dshCommand[entry] !== join(cli, 'lib', 'bin.js')
   const roots = [cli]
   const web = join(cfg.dshRepoRoot, 'apps', 'web')
   if (cfg.releaseRoot !== undefined || !external && existsSync(join(web, 'package.json'))) roots.push(web)
   for (const [index, argument] of cfg.dshCommand.entries()) {
-    if (!preloadAt(cfg.dshCommand, index)) continue
+    if (index >= entry) break
+    if (!NODE_PRELOADS.has(cfg.dshCommand[index - 1] ?? '')) continue
     const preload = packageContaining(argument)
     if (preload !== undefined) roots.push(preload)
   }
@@ -161,14 +181,15 @@ function codeDigest(cfg: GatewayConfig): string | undefined {
  * Use the shipped CLI path within the installation. Preserve custom argv and
  * include bytes for an explicit executable, entry script, or runtime preload.
  */
-function commandSignature(cfg: GatewayConfig): string[] {
+function commandSignature(cfg: GatewayConfig, entry: number): string[] {
   const cli = join(cfg.dshRepoRoot, 'apps', 'cli')
   const commands = new Map([[join(cli, 'lib', 'bin.js'), 'apps/cli/lib/bin.js'], [join(cli, 'src', 'bin.ts'), 'apps/cli/src/bin.ts']])
   return cfg.dshCommand.map((element, index) => {
     if (index === 0 && element === process.execPath) return `node:${process.version}`
+    if (index > entry || (index !== 0 && index !== entry && !NODE_FILE_INPUTS.has(cfg.dshCommand[index - 1] ?? ''))) return element
     const shipped = commands.get(element)
     if (shipped !== undefined) return `${shipped}:${fileDigest(element)}`
-    if ((index <= 1 || preloadAt(cfg.dshCommand, index)) && isAbsolute(element) && statSync(element, { throwIfNoEntry: false })?.isFile()) {
+    if (isAbsolute(element) && statSync(element, { throwIfNoEntry: false })?.isFile()) {
       return `sha256:${fileDigest(element)}`
     }
     return element
@@ -294,12 +315,13 @@ export function computeLaunchStamps(
   cfg: GatewayConfig, principalPublicKey: string, profile: string, nodeId?: string,
 ): LaunchStampSet {
   const guardPatch = cfg.guardPatch
+  const entry = entryIndex(cfg.dshCommand)
   const inputs = {
     format: LAUNCH_STAMP_FORMAT,
-    code: codeDigest(cfg),
+    code: codeDigest(cfg, entry),
     sourceResolution: cfg.releaseRoot === undefined ? fileDigest(join(cfg.dshRepoRoot, 'tsconfig.base.json')) : undefined,
     supervisor: supervisorDigest(cfg),
-    command: commandSignature(cfg),
+    command: commandSignature(cfg, entry),
     launcher: cfg.launcher,
     execPath: process.execPath,
     node: [process.version, process.platform, process.arch],

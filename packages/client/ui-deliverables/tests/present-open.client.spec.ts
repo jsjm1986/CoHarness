@@ -95,7 +95,7 @@ describe('PresentedOpenController', () => {
     await controller.dispose()
   })
 
-  it('ignores stale overlapping application reads so the latest request wins and ignores resetHost after dispose', async () => {
+  it.each(['success', 'failure'] as const)('keeps the newest application read’s %s when an older response arrives late', async (outcome) => {
     const first = Promise.withResolvers<readonly { id: string; name: string; default: boolean; icon: string | null }[]>()
     const second = Promise.withResolvers<readonly { id: string; name: string; default: boolean; icon: string | null }[]>()
     const listApplications = vi.fn()
@@ -109,19 +109,14 @@ describe('PresentedOpenController', () => {
     const key = presentedFileUrl(SESSION, 1, 0)
     controller.loadApplications(key, 'report.txt')
     controller.loadApplications(key, 'report.txt')
-    second.resolve([{ id: 'new.app', name: 'New', default: true, icon: null }])
-    await vi.waitFor(() => {
-      expect(controller.apps.getSnapshot()[key]).toEqual({
-        applications: [{ id: 'new.app', name: 'New', default: true, icon: null }],
-        loading: false,
-        failed: false,
-      })
-    })
-    // Resolving the older first read later must not overwrite the newer result.
+    const apps = [{ id: 'new.app', name: 'New', default: true, icon: null }]
+    if (outcome === 'success') second.resolve(apps)
+    else second.reject(new Error('Association lookup failed'))
+    const expected = { applications: outcome === 'success' ? apps : [], loading: false, failed: outcome === 'failure' }
+    await vi.waitFor(() => { expect(controller.apps.getSnapshot()[key]).toEqual(expected) })
     first.resolve([{ id: 'old.app', name: 'Old', default: true, icon: null }])
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(controller.apps.getSnapshot()[key]?.applications.map(app => app.id)).toEqual(['new.app'])
+    await first.promise
+    expect(controller.apps.getSnapshot()[key]).toEqual(expected)
 
     await controller.dispose()
     const hostUpdates = vi.fn()

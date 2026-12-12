@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/core/session/README.md
 document:
-  en: 918f1b58fa97b36affa79c940908a2dc1e202a35
-  zh: dbdd1fa321d7304042213f9e5ee55d33e37f2235
+  en: 526816584ede0d2e3a183e7c01e2bdfd807b2415
+  zh: 9f5e6c52bd2f208e79533a99a04476870249a179
 /:
   en: 1c8be05e4c02cbd0
   zh: 61495d48365178df
@@ -30,8 +30,8 @@ document:
   en: 2f305357954b125d
   zh: 133ffb121edd69f2
 /dsh-session/service-sessionstore-ctx-key-sessions/public-api/advanced-ordered-teardown-lifecycle-primitives:
-  en: 7b9c4b4c811c8fc1
-  zh: c86261fafc4ba806
+  en: 273a8359c7d51a5a
+  zh: df25dab731007276
 /dsh-session/service-sessionstore-ctx-key-sessions/live-service-events:
   en: 95c3def8eaf41d84
   zh: be0c22a91a0188d8

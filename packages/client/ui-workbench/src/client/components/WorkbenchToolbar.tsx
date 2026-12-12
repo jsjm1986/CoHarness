@@ -360,6 +360,8 @@ export function WorkbenchToolbar({
   }
   /* v8 ignore next -- the picker CSS module class is always defined */
   const pickerClass = css.picker ?? ''
+  const pendingIdentity = viewport.pendingIdentity === true
+  const cannotEditCurrent = pendingIdentity || currentWorkbench?.() === undefined
   return (
     <div className={css.toolbar} data-workbench-toolbar="" data-inline={inline || undefined} data-tabbed={tabbed || undefined}>
       <div className={css.toolbarTitle}>
@@ -372,12 +374,15 @@ export function WorkbenchToolbar({
           else if (id === '__exit') setMode('single')
           else { setMode('workbench'); switchWorkbench?.(id) }
         }} items={[
-          ...(listWorkbenches?.() ?? [{ id: 'default', name: '', paneIds: [], updatedAt: Date.now() }]).map(item => ({ id: item.id, label: `${item.name || t('defaultWorkbenchName')} · ${item.paneIds.length}/4` })),
+          ...(listWorkbenches?.() ?? [{ id: 'default', name: '', paneIds: [] }]).map(item => ({
+            id: item.id, label: `${item.name || t('defaultWorkbenchName')} · ${item.paneIds.length}/4`,
+            disabled: listWorkbenches !== undefined && switchWorkbench === undefined,
+          })),
           { type: 'separator' as const, id: 'workbench-actions-separator' },
-          { id: '__new', label: t('newWorkbench'), icon: <IconPlusOutline16 />, disabled: viewport.pendingIdentity === true },
-          { id: '__rename', label: t('renameWorkbench'), icon: <IconEditOutline16 />, disabled: viewport.pendingIdentity === true },
-          { id: '__duplicate', label: t('duplicateWorkbench'), icon: <IconCopyOutline16 />, disabled: viewport.pendingIdentity === true },
-          { id: '__delete', label: t('deleteWorkbench'), icon: <IconTrashOutline16 />, danger: true, disabled: viewport.pendingIdentity === true },
+          { id: '__new', label: t('newWorkbench'), icon: <IconPlusOutline16 />, disabled: pendingIdentity || createWorkbench === undefined },
+          { id: '__rename', label: t('renameWorkbench'), icon: <IconEditOutline16 />, disabled: cannotEditCurrent || renameWorkbench === undefined },
+          { id: '__duplicate', label: t('duplicateWorkbench'), icon: <IconCopyOutline16 />, disabled: cannotEditCurrent || duplicateWorkbench === undefined },
+          { id: '__delete', label: t('deleteWorkbench'), icon: <IconTrashOutline16 />, danger: true, disabled: cannotEditCurrent || deleteWorkbench === undefined },
           { type: 'separator' as const, id: 'workbench-exit-separator' },
           { id: '__exit', label: t('exitWorkbench'), icon: <IconLogoutOutline16 /> },
         ]} selectedId={viewport.mode === 'workbench' ? currentWorkbench?.()?.id : undefined} anchor={<button type="button" className={css.workbenchTrigger} aria-label={t('select')} aria-haspopup="menu" aria-expanded={workbenchMenuOpen} onClick={() => { actions.toggleWorkbenchMenu() }}><span className={css.workbenchTriggerLabel}>{viewport.mode === 'workbench' ? currentWorkbench?.()?.name || t('defaultWorkbenchName') : t('mode')}</span><IconChevronDownOutline14 /></button>} />
@@ -639,7 +644,8 @@ export function WorkbenchToolbar({
       </Modal>
       <Modal open={deleteWorkbenchOpen} onClose={() => { setDeleteWorkbenchOpen(false) }} title={t('deleteWorkbench')} closeLabel={t('dismiss')}
         footer={<><Button variant="outline" onClick={() => { setDeleteWorkbenchOpen(false) }}>{t('cancel')}</Button><Button variant="primary" onClick={() => {
-          deleteWorkbench?.(currentWorkbench?.()?.id ?? '')
+          const current = currentWorkbench?.()
+          if (current !== undefined) deleteWorkbench?.(current.id)
           setDeleteWorkbenchOpen(false)
         }}>{t('confirm')}</Button></>}
       >

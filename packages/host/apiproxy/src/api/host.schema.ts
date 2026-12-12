@@ -53,7 +53,7 @@ export const directoryEntrySchema = z.object({
   hidden: z.boolean(),
 }) satisfies z.ZodType<Wire<DirectoryEntry>>
 
-/** host.listDirectory request payload; an absent path lists the home directory. */
+/** Omit `path` to list the project root in project scope or use the browse backend's default elsewhere. */
 export const hostListDirectoryRequestSchema = z.object({
   path: z.string().optional(),
 }) satisfies z.ZodType<Wire<RequestPayload<'host.listDirectory'>>>

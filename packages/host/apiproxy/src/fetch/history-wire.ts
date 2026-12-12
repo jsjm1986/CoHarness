@@ -87,9 +87,6 @@ function omittedPrefix(entries: readonly HistoryEntry[], cutSeq: number): boolea
   return entries.some(entry => entry.event.seq < cutSeq)
 }
 
-/** Maximum suffix candidates inspected for one physical history response. */
-const MAX_SUFFIX_CANDIDATES = 512
-
 function candidate(
   rpcId: RpcId,
   value: HistoryValue,
@@ -137,13 +134,11 @@ export function encodeHistoryServerResponse(
   const starts = appendGroupStarts(value.events)
   if (starts.length === 0) return fullBody
 
-  // Collect up to MAX_SUFFIX_CANDIDATES strictly decreasing cut seqs backwards.
-  // Because each suffix is a strict superset of the prior one, serialized UTF-8
-  // byte length is monotonically non-decreasing across `cutSeqs`, allowing
-  // O(log K) binary search instead of O(K^2) linear serialization.
+  // Every distinct cut adds a complete group. Earlier cuts can still fit
+  // even when a page contains hundreds of short messages.
   const cutSeqs: number[] = []
   let runningCut = Number.POSITIVE_INFINITY
-  for (let index = starts.length - 1; index >= 0 && cutSeqs.length < MAX_SUFFIX_CANDIDATES; index -= 1) {
+  for (let index = starts.length - 1; index >= 0; index -= 1) {
     const nextCut = Math.min(runningCut, starts[index] as number)
     if (nextCut === runningCut) continue
     runningCut = nextCut

@@ -33,6 +33,7 @@ export function nodePrincipalKeyQuery(issuerParameter: 2 | 5): string {
  */
 export class NodePrincipalDirectory {
   private readonly keys = new Map<string, { pem: string | null; expiresAt: number }>()
+  private generation = 0
 
   constructor(
     private readonly context: PostgresRuntimeContext,
@@ -41,8 +42,11 @@ export class NodePrincipalDirectory {
     if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0) throw new Error('principal directory ttl must be a positive safe integer')
   }
 
-  /** Drop every memoized key; access invalidation wakes call this. */
-  invalidate(): void { this.keys.clear() }
+  /** Clear the directory. Earlier reads can finish for their callers but cannot refill the cache. */
+  invalidate(): void {
+    this.generation++
+    this.keys.clear()
+  }
 
   /**
    * Read previously published key bytes for signature verification pending fresh admission.
@@ -64,9 +68,12 @@ export class NodePrincipalDirectory {
     if (cached !== undefined && cached.expiresAt > Date.now()) {
       return cached.pem === null ? null : createPublicKey(cached.pem)
     }
+    const generation = this.generation
     const result = await this.context.pool.query<{ pem: string | null; lease_exp: Date | null }>(nodePrincipalKeyQuery(2),
       [this.context.organizationId, nodeId])
     const pem = result.rows[0]?.pem ?? null
+    const key = pem === null ? null : createPublicKey(pem)
+    if (generation !== this.generation) return key
     // Negative verdicts are memoized too: the forward header is client-settable,
     // so an unknown issuer would otherwise cost a database read per request.
     // Enrollment clears the entry through the access monitor's invalidate().
@@ -81,6 +88,6 @@ export class NodePrincipalDirectory {
     // direct gateways carry no agent row and stay bounded by the plain TTL.
     const leaseExpiry = row?.lease_exp === null || row?.lease_exp === undefined ? Infinity : row.lease_exp.getTime()
     this.keys.set(nodeId, { pem, expiresAt: Math.min(Date.now() + this.ttlMs, leaseExpiry) })
-    return pem === null ? null : createPublicKey(pem)
+    return key
   }
 }

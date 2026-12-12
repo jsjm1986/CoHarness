@@ -116,9 +116,8 @@ function runDisposable(dispose: Disposable) {
   return effectInertia.get(dispose)?.() ?? result
 }
 
-/** Notify plugin teardown without allowing one observer to break ownership cleanup. */
-function emitPluginDisposed(context: Context, fiber: Fiber) {
-  const args: any[] = ['internal/plugin', fiber]
+/** Committed lifecycle changes must reach every observer even when one fails. */
+function emitLifecycle(context: Context, ...args: ['internal/plugin', Fiber] | ['internal/status', Fiber, FiberState]) {
   let callbacks: Function[]
   try {
     callbacks = context.events.dispatch('emit', args)
@@ -129,7 +128,7 @@ function emitPluginDisposed(context: Context, fiber: Fiber) {
   for (const callback of callbacks) {
     try {
       const returned = callback(...args)
-      void Promise.resolve(returned).catch(error => context.logger.error(error))
+      if (returned !== undefined) void Promise.resolve(returned).catch(error => context.logger.error(error))
     } catch (error) {
       context.logger.error(error)
     }
@@ -190,7 +189,7 @@ export class Fiber {
   public config: any
   /** The raw plugin config, re-resolved before each activation. */
   public _config: any
-  /** Current lifecycle state; transitions emit `internal/status`. */
+  /** State transitions emit `internal/status`. Observer errors are logged independently. */
   public state = FiberState.PENDING
   /** Dispose this fiber: unload the plugin, then settle once cleanup finished. */
   public readonly dispose: () => Promise<void>
@@ -268,7 +267,7 @@ export class Fiber {
         const remove = runtime.fibers.push(this)
         return async () => {
           this.uid = null
-          emitPluginDisposed(this.context, this)
+          emitLifecycle(this.context, 'internal/plugin', this)
           if (this.ctx.registry.has(runtime.callback)) {
             remove()
             if (!runtime.fibers.length) {
@@ -388,9 +387,17 @@ export class Fiber {
           // force async stack trace
           await Promise.resolve()
           info.error = new Error()
+          let closing = false
           while (true) {
-            if (runner.epoch !== oldEpoch) return
-            const result = await iter.next()
+            let result: IteratorResult<Disposable, void>
+            if (!closing && runner.epoch !== oldEpoch) {
+              if (!iter.return) return
+              // A generator may yield additional disposers inside finally.
+              closing = true
+              result = await iter.return()
+            } else {
+              result = await iter.next()
+            }
             safeCollect(result.value)
             if (result.done) return
           }
@@ -407,7 +414,9 @@ export class Fiber {
    * `execute` runs immediately; the disposers it produces are collected and
    * run (in reverse order) either when the returned disposer is called or
    * when the fiber unloads, whichever comes first. Calling the disposer twice
-   * is a no-op. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is
+   * is a no-op. Cancellation waits for an in-flight async iterator step,
+   * closes the iterator when it supports `return()`, then runs the collected
+   * disposers. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is
    * already disposed, and `TypeError` if `execute` returns an invalid shape.
    *
    * @param execute — the effect body; see {@link Effect} for accepted shapes.
@@ -597,7 +606,7 @@ export class Fiber {
     this.state = callback() ?? this._getState()
     if (oldState === this.state) return
     // FIXME internal/fiber-info
-    this.context.emit('internal/status', this, oldState)
+    emitLifecycle(this.context, 'internal/status', this, oldState)
 
     // only notify changes between ACTIVE and NON-ACTIVE states
     if (oldState !== FiberState.ACTIVE && this.state !== FiberState.ACTIVE) return
@@ -610,7 +619,12 @@ export class Fiber {
 
   _checkImpl(name: string) {
     const impl = this.ctx.reflect._getImpl(name, true)
-    if (!impl) return delete this._store[name]
+    if (!impl) {
+      // A provider can withdraw and retry with the same uid before the
+      // current load reads its captured implementation.
+      if (this.state === FiberState.LOADING && this._store[name]) this._generation++
+      return delete this._store[name]
+    }
     try {
       if (impl.check && !impl.check.call(getTraceable(this.ctx, impl.value))) {
         return delete this._store[name]
@@ -744,8 +758,9 @@ export class Fiber {
   /**
    * Validate and apply new config, then restart the plugin.
    *
-   * Runs the `internal/update` waterfall first, so update hooks (and HMR)
-   * can veto or replace the restart.
+   * On an active fiber, validation and the `internal/update` waterfall
+   * precede the raw config change. A hook that handles an update without
+   * delegating owns any config it wants to retain for a future restart.
    *
    * @param config — the new raw config; validated before anything restarts.
    * @param noSave — hint for persistence hooks not to write the change back.
@@ -755,19 +770,20 @@ export class Fiber {
   update(config: any, noSave = false) {
     const fiber = this.ctx.fiber
     fiber.assertActive()
-    fiber._config = config
     if (fiber.state !== FiberState.ACTIVE) {
       // Config resolution may access injected services, so defer it until the
       // fiber can activate.
+      fiber._config = config
       fiber._error = undefined
       fiber._generation++
       fiber._setEpoch(INACTIVE)
       fiber._refresh()
       return
     }
-    config = fiber._resolveConfig(config)
-    fiber.context.waterfall(fiber, 'internal/update', config, noSave, () => {
-      fiber.config = config
+    const resolved = fiber._resolveConfig(config)
+    fiber.context.waterfall(fiber, 'internal/update', resolved, noSave, () => {
+      fiber._config = config
+      fiber.config = resolved
       fiber._error = undefined
       // Background restart failures are logged and retained by the fiber;
       // await() remains the caller's way to retrieve the activation error.

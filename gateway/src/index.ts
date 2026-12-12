@@ -147,7 +147,9 @@ import { PostgresDocumentCatalogService } from './postgres/document-catalog-serv
 import { PostgresDocumentLocations } from './postgres/document-locations.ts'
 import { runtimeDirectoryGrants } from './runtime-directory-grants.ts'
 import { createGatewayServer, scopeCookie, type GatewayAccessInvalidation, type GatewayDeps } from './server.ts'
+import { randomUUID } from 'node:crypto'
 import { ReleaseAssets } from './release-assets.ts'
+import { readCoHarnessRelease } from './coharness-release.ts'
 import { releaseComboReader } from './release-combos.ts'
 import { GatewayPerformanceObserver } from './performance-observer.ts'
 import { createUsageIntakeServer } from './usage-intake.ts'
@@ -158,6 +160,8 @@ import type { GatewayModelGovernanceService } from './services.ts'
 const effectiveEnvironment = await loadManagedNodeEnvironment(process.env)
 /** Consumed nonces of accepted forwarded assertions: nonce → expiresAt. */
 const cfg = loadConfig(effectiveEnvironment)
+const activeRelease = readCoHarnessRelease(cfg.releaseRoot, cfg.releaseId)
+const releaseObservation = activeRelease === undefined ? undefined : { bootId: randomUUID(), value: activeRelease }
 if (cfg.releaseId !== undefined) console.log(`[gateway] release ${cfg.releaseId}`)
 const databaseUrl = await databaseUrlFromFile(effectiveEnvironment)
 const controlDatabaseUrl = databaseControlUrl(databaseUrl, effectiveEnvironment.HGW_DATABASE_CONTROL_TUNNEL_PORT)
@@ -395,6 +399,7 @@ const progress = new PostgresProgressService(context, { nodeContent: contentVolu
 }, cfg.progress)
 const instances = new InstanceManager(instanceRepository, cfg, launcher, {
   principalPublicKey: principalKeys.publicKeyPem,
+  reconnectProbeKey: digest => principalKeys.signer.reconnectProbeKey(digest),
   nodeId: context.nodeId as RuntimeNodeId,
 }, resourceBudget, gatewayModelBudget)
 instances.prepareRecovery = async () => { throw new RuntimeStartBlockedError('unavailable') }
@@ -476,7 +481,10 @@ const heartbeatTimer = setInterval(() => {
   heartbeatInFlight = (async () => {
     const previous = heartbeatVerdict
     const verdict = await refreshNodeControlGate()
-    if (verdict !== 'stale-epoch') await controlMaintenance.heartbeat(observedMaintenanceEpoch, writersInFlight, baselineWriteEpoch)
+    if (verdict !== 'stale-epoch') {
+      await controlMaintenance.heartbeat(observedMaintenanceEpoch, writersInFlight, baselineWriteEpoch,
+        startupComplete ? releaseObservation : undefined)
+    }
     heartbeatVerdict = verdict
     if (previous !== 'open' && verdict === 'open') onWritesReopened()
   })().catch((error: unknown) => {
@@ -608,6 +616,7 @@ const remoteDesktopBroker = managedRemoteDesktop === undefined ? undefined : new
   }
 })
 const deps: GatewayDeps = {
+  ...(activeRelease === undefined ? {} : { activeRelease }),
   revalidateOnComputer:token=>auth.validateOnComputer(token),
   qualifyStreamOnComputer: token => auth.qualifyForStreamOnComputer(token, pool),
   streamPrincipalAuthority: {

@@ -14,10 +14,11 @@ import type { RuntimeId } from '../src/runtime-catalog.ts'
 import { LocalLauncher, RuntimeLaunchCleanupError, type InstanceProc } from '../src/launcher.ts'
 import { CollaborationDeniedError } from '../src/collaboration.ts'
 import { RUNTIME_PORT_PUBLISHER, runtimeRelay } from './runtime-relay.ts'
+import { loadPrincipalKeys } from '../src/principal.ts'
 import { UserService } from '../src/users.ts'
 import { barrier } from './barrier.ts'
 
-const FAKE_DSH = `const fs=require('fs'),crypto=require('crypto'),http=require('http');const c=JSON.parse(fs.readFileSync(3,'utf8'));const material=(kind,nonce)=>'dsh-gateway-readiness-v1\\0'+kind+'\\0'+nonce+'\\0'+c.runtime.kind+'\\0'+String(c.runtime.id)+'\\0'+String(c.runtime.generation);const proof=(kind,nonce)=>crypto.createHmac('sha256',c.token).update(material(kind,nonce)).digest('base64url');http.createServer((q,s)=>{if(q.url==='/exit'){s.end('bye');process.exit(0);return}if(q.url==='/api/internal/gateway/readiness'){const nonce=q.headers['x-dsh-gateway-readiness-nonce'];const request=q.headers['x-dsh-gateway-readiness-request'];if(typeof nonce!=='string'||request!==proof('request',nonce)){s.statusCode=403;s.end();return}s.setHeader('content-type','application/json');const file=process.env.DSH_HOME+'/idle-state.json';const state=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{policy:'on-demand',canStop:true};const idle=state.legacy?undefined:{...state,proof:state.forged?'invalid':crypto.createHmac('sha256',c.token).update(['dsh-gateway-idle-v1',nonce,c.runtime.kind,String(c.runtime.id),String(c.runtime.generation),state.policy,String(state.canStop)].join('\\0')).digest('base64url')};s.end(JSON.stringify({version:1,runtime:c.runtime,proof:proof('response',nonce),idle}));return}s.end('ok')}).listen(0,'127.0.0.1',function(){${RUNTIME_PORT_PUBLISHER}(process.env.DSH_HOME+'/child-port',this.address().port)})`
+const FAKE_DSH = `const fs=require('fs'),crypto=require('crypto'),http=require('http');const c=JSON.parse(fs.readFileSync(3,'utf8'));const material=(kind,nonce)=>'dsh-gateway-readiness-v1\\0'+kind+'\\0'+nonce+'\\0'+c.runtime.kind+'\\0'+String(c.runtime.id)+'\\0'+String(c.runtime.generation);const key=nonce=>nonce.startsWith('reconnect.')?c.reconnectProbeKey:c.token;const proof=(kind,nonce)=>crypto.createHmac('sha256',key(nonce)).update(material(kind,nonce)).digest('base64url');http.createServer((q,s)=>{if(q.url==='/exit'){s.end('bye');process.exit(0);return}if(q.url==='/api/internal/gateway/readiness'){const nonce=q.headers['x-dsh-gateway-readiness-nonce'];const request=q.headers['x-dsh-gateway-readiness-request'];if(typeof nonce!=='string'||request!==proof('request',nonce)){s.statusCode=403;s.end();return}s.setHeader('content-type','application/json');const file=process.env.DSH_HOME+'/idle-state.json';const state=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{policy:'on-demand',canStop:true};const idle=state.legacy?undefined:{...state,proof:state.forged?'invalid':crypto.createHmac('sha256',key(nonce)).update(['dsh-gateway-idle-v1',nonce,c.runtime.kind,String(c.runtime.id),String(c.runtime.generation),state.policy,String(state.canStop)].join('\\0')).digest('base64url')};s.end(JSON.stringify({version:1,runtime:c.runtime,proof:proof('response',nonce),idle}));return}s.end('ok')}).listen(0,'127.0.0.1',function(){${RUNTIME_PORT_PUBLISHER}(process.env.DSH_HOME+'/child-port',this.address().port)})`
 
 let manager: InstanceManager | undefined
 const isolatedCleanup: Array<() => void | Promise<void>> = []
@@ -2501,7 +2502,11 @@ describe('InstanceManager', () => {
     }
   })
 
-  it.each([false, true])('recovers an expired node binding only after its native process is confirmed stopped (stop failure=%s)', async failStop => {
+  it.each([
+    { failStop: false, restart: false },
+    { failStop: true, restart: false },
+    { failStop: false, restart: true },
+  ])('recovers an expired node binding only after its native process is confirmed stopped ($failStop, $restart)', async ({ failStop, restart }) => {
     const { root, cfg, manager: unused } = await setup()
     const projectPath = join(root, 'renewed-connection')
     mkdirSync(projectPath)
@@ -2521,15 +2526,30 @@ describe('InstanceManager', () => {
       return repository.markStopping(selected, generation, 'failed')
     }
     const launcher = new LocalLauncher(cfg), starts = vi.spyOn(launcher, 'start')
-    const owned = new InstanceManager(repository, cfg, launcher)
+    function createManager() {
+      const keys = loadPrincipalKeys(join(root, 'reconnect-keys'), 'fixture', 5000)
+      return new InstanceManager(repository, cfg, launcher, {
+        principalPublicKey: keys.publicKeyPem, reconnectProbeKey: digest => keys.signer.reconnectProbeKey(digest),
+      })
+    }
+    let owned = createManager()
     manager = owned
     const first = await owned.ensureRunning(project, 'explicit')
+    const firstHash = await repository.credentialHashOf(target, first.generation)
     const oldProcess = await starts.mock.results[0]!.value
     await owned.operationRef(target, 1, first.generation)
     currentBinding = false
     await expect(owned.ensureRunning(project)).rejects.toBeInstanceOf(RuntimeStartBlockedError)
     await owned.operationRef(target, -1, first.generation)
+    if (restart) {
+      await owned.stopAll(true)
+      repository.activeTargets = async () => [target]
+      manager = owned = createManager()
+    }
     const idleEvidence = join(dshHome, 'idle-state.json')
+    writeFileSync(idleEvidence, JSON.stringify({ policy: 'resident', canStop: true, forged: true }))
+    await expect(owned.ensureRunning(project)).rejects.toBeInstanceOf(RuntimeStartBlockedError)
+    expect(await oldProcess.isAlive!()).toBe(true)
     for (const policy of ['on-demand', 'resident']) {
       writeFileSync(idleEvidence, JSON.stringify({ policy, canStop: false }))
       await expect(owned.ensureRunning(project)).rejects.toBeInstanceOf(RuntimeStartBlockedError)
@@ -2537,7 +2557,7 @@ describe('InstanceManager', () => {
       expect(starts).toHaveBeenCalledOnce()
       expect(await oldProcess.isAlive!()).toBe(true)
     }
-    writeFileSync(idleEvidence, JSON.stringify({ policy: 'on-demand', canStop: true }))
+    writeFileSync(idleEvidence, JSON.stringify({ policy: restart ? 'resident' : 'on-demand', canStop: true }))
     if (failStop) {
       const stopping = vi.spyOn(oldProcess, 'terminate').mockRejectedValueOnce(new Error('termination not confirmed'))
       try {
@@ -2553,6 +2573,7 @@ describe('InstanceManager', () => {
     expect(await owned.reconcile()).toMatchObject({ warmed: 1 })
     const renewed = await owned.liveEndpoint(target)
     expect(renewed?.generation).toBe(first.generation + 1)
+    expect(await repository.credentialHashOf(target, first.generation + 1)).not.toBe(firstHash)
     expect(await oldProcess.isAlive!()).toBe(false)
     expect(await owned.isLive(target)).toBe(true)
     expect(readFileSync(retainedFile, 'utf8')).toBe('connection recovery preserves workspace\n')

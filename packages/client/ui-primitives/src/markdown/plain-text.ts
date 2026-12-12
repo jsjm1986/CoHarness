@@ -27,6 +27,7 @@ interface MarkdownNode {
 function inlineText(node: MarkdownNode): string {
   switch (node.type) {
     case 'text':
+      return node.value?.replace(/\r?\n/g, ' ') ?? ''
     case 'inlineCode':
     case 'code':
       return node.value ?? ''
@@ -46,26 +47,27 @@ function compactInline(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
 
-function blockText(node: MarkdownNode): string {
+function blockText(node: MarkdownNode, preserveBreaks: boolean): string {
+  const children = () => node.children?.map(child => blockText(child, preserveBreaks)) ?? []
   switch (node.type) {
     case 'root':
     case 'blockquote':
-      return node.children?.map(blockText).filter(Boolean).join('\n\n') ?? ''
+      return children().filter(Boolean).join('\n\n')
     case 'paragraph':
     case 'heading':
-      return compactInline(inlineText(node))
+    case 'tableCell': {
+      const text = inlineText(node)
+      return preserveBreaks ? text.split('\n').map(compactInline).join('\n') : compactInline(text)
+    }
     case 'code':
-      return node.value?.trim() ?? ''
+      return node.value ?? ''
     case 'list':
-      return node.children?.map(blockText).filter(Boolean).join('\n') ?? ''
-    case 'listItem':
-      return node.children?.map(blockText).filter(Boolean).join(' ') ?? ''
     case 'table':
-      return node.children?.map(blockText).filter(Boolean).join('\n') ?? ''
+      return children().filter(Boolean).join('\n')
+    case 'listItem':
+      return children().filter(Boolean).join(' ')
     case 'tableRow':
-      return node.children?.map(blockText).join('\t') ?? ''
-    case 'tableCell':
-      return compactInline(inlineText(node))
+      return children().join('\t')
     case 'html':
       return node.value ?? ''
     case 'thematicBreak':
@@ -88,17 +90,13 @@ function findFirstParagraph(node: MarkdownNode): string | undefined {
   return undefined
 }
 
-function fullText(root: MarkdownNode): string {
-  return blockText(root)
-    .split('\n')
-    .map(line => line.trim())
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
+function firstVisibleLine(root: MarkdownNode): string {
+  return blockText(root, true).split('\n').find(line => line.trim() !== '') ?? ''
 }
 
 /**
  * Parse GFM Markdown, remove its presentation markup, and preserve raw HTML literally.
+ * Titles stop at hard breaks. Complete summaries keep code indentation and empty table columns.
  * @param markdown - Markdown source.
  * @param options - Optional extraction boundary.
  * @returns Plain text for the whole document, first visible line, or first semantic paragraph.
@@ -109,13 +107,12 @@ export function extractMarkdownPlainText(
 ): string {
   const { mode = 'all' } = options
   const root = parseGfm(markdown) as MarkdownNode
-  const all = fullText(root)
   switch (mode) {
     case 'all':
-      return all
+      return blockText(root, false)
     case 'first-line':
-      return all.split('\n').find(line => line !== '') ?? ''
+      return firstVisibleLine(root)
     case 'first-paragraph':
-      return findFirstParagraph(root) ?? all.split('\n').find(line => line !== '') ?? ''
+      return findFirstParagraph(root) ?? firstVisibleLine(root)
   }
 }

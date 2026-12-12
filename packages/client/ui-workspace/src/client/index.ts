@@ -39,6 +39,7 @@ import {
 import { pinOrderAccounts, pinOrderSource } from './pin-order.ts'
 import { createWorkspaceShortcutControls, installWorkspaceShortcuts } from './shortcuts.ts'
 import { createWorkspaceViewStore } from './stores.ts'
+import { workspaceLabel } from './tree.ts'
 import { derive, derivePair } from './session-actions/derived.ts'
 import { observeInputDraftSessions } from './draft-sessions.ts'
 import { bindStartupDraft } from './startup-draft.ts'
@@ -188,10 +189,36 @@ export function apply(ctx: ClientContext): void {
   })
   const browserFlowSource = flowSource('sidebar.workspaces.directoryFlow')
   const pickerFlowSource = flowSource('conversation.hero.workspace.directoryFlow')
+  // Only the first creation attempt inherits the caller’s cancellation. A reopened draft keeps its original preparation.
+  type Preparation = Parameters<ClientContext['conversationIntents']['begin']>
+  const beginPreparation = (
+    intents: ClientContext['conversationIntents'], target: Preparation[0], prepare: Preparation[1],
+    { caller, existingKey }: { caller: AbortSignal | undefined; existingKey?: never } | { existingKey: SessionId; caller?: never },
+  ): Promise<void> => {
+    const completion = Promise.withResolvers<void>()
+    let initial = true
+    intents.begin(target, (intent, editing, transfer) => {
+      if (!initial) return prepare(intent, editing, transfer)
+      initial = false
+      const cancel = () => {
+        if (!editing.aborted && intents.snapshot.getSnapshot().active?.id === intent.id) intents.hide()
+      }
+      if (caller?.aborted) cancel()
+      else caller?.addEventListener('abort', cancel, { once: true, signal: editing })
+      const attempt = editing.aborted ? Promise.resolve() : prepare(intent, editing, transfer)
+      return attempt.finally(() => { caller?.removeEventListener('abort', cancel) })
+    }, existingKey, (attempt, editing) => {
+      completion.resolve(attempt.catch((error: unknown) => {
+        if (!editing.aborted && !lifetime.signal.aborted) throw error
+      }))
+    })
+    return completion.promise
+  }
   const openSession = async (
     sessionId: SessionId,
     navigation = AbortSignal.any([ctx.sessions.beginNavigation(), lifetime.signal]),
   ): Promise<void> => {
+    if (navigation.aborted) return
     ctx.get('conversationIntents')?.hide()
     const address = parseClientSessionKey(sessionId)
     const ensure = ctx.sessions.ensureSession?.bind(ctx.sessions)
@@ -203,7 +230,7 @@ export function apply(ctx: ClientContext): void {
       const target = summary?.runtime ?? address.runtime
       const pane = viewport?.snapshot.getSnapshot()
       ctx.layout.selectPanel(null)
-      intents.begin({ target, label: [summary?.displayTitle, target.nodeName].filter(Boolean).join(' · '),
+      return beginPreparation(intents, { target, label: [summary?.displayTitle, target.nodeName].filter(Boolean).join(' · '),
         ...(pane?.mode === 'workbench' && pane.activePaneId ? { paneId: pane.activePaneId } : {}) },
       async (intent, editing, transferred) => {
         // The intent's own `editing` signal carries its death (hide/clear);
@@ -213,6 +240,7 @@ export function apply(ctx: ClientContext): void {
         const perform = async (active: AbortSignal): Promise<void> => {
           if (!ctx.sessions.preparedOperationsAvailable?.(target)) throw new Error('The original managed Runtime is unavailable')
           if (!await ensure(target, address.sessionId, active)) throw new Error('Session is unavailable')
+          active.throwIfAborted()
           if (await ctx.bail('conversation/prepare-input', sessionId) !== true) throw new Error('Saved draft is unavailable')
           await commitOpen(sessionId, active, () => {
             const pending = intents.snapshot.getSnapshot().active
@@ -223,8 +251,7 @@ export function apply(ctx: ClientContext): void {
         }
         if (ctx.sessions.usingRuntime === undefined) return perform(current)
         await ctx.sessions.usingRuntime(target, current, perform)
-      })
-      return
+      }, { existingKey: sessionId })
     }
     if (address !== undefined && ctx.sessions.runtimeIdentityFor?.(sessionId) === undefined
       && ctx.sessions.usingRuntime !== undefined && ensure !== undefined) {
@@ -306,16 +333,14 @@ export function apply(ctx: ClientContext): void {
       if (create === undefined) throw new Error('Runtime conversation creation is unavailable')
       const workspace = ctx.workspaces.list.getSnapshot().items.find(item => item.workspaceId === workspaceId)
       const pane = viewport?.snapshot.getSnapshot()
-      ctx.layout.selectPanel(null)
-      intents.begin({ target, ...(workspaceId === undefined ? {} : { workspaceId }),
+      // Keep a view-owned request mounted until commitOpen can switch panels.
+      if (signal === undefined) ctx.layout.selectPanel(null)
+      return beginPreparation(intents, { target, ...(workspaceId === undefined ? {} : { workspaceId }),
         ...(pane?.mode === 'workbench' && pane.activePaneId !== undefined ? { paneId: pane.activePaneId } : {}),
         label: [workspace?.title, target.nodeName].filter(Boolean).join(' · ') }, async (intent, editing, transferred) => {
         // `editing` owns intent death; a view navigation supersede (renewal
         // re-open included) must not abort the pending create — commitOpen's
         // transfer check decides whether the intent still owns the landing.
-        // The caller's `signal` dies with its own view once `selectPanel`
-        // above hands the surface to the intent, so it is checked at entry
-        // only and never joined into this navigation.
         const navigation = AbortSignal.any([editing, lifetime.signal])
         const perform = async (active: AbortSignal): Promise<void> => {
           const id = await create(target, workspaceId, active, intent)
@@ -329,8 +354,7 @@ export function apply(ctx: ClientContext): void {
         }
         if (ctx.sessions.usingRuntime === undefined) return perform(navigation)
         await ctx.sessions.usingRuntime(target, navigation, perform)
-      })
-      return
+      }, { caller: signal })
     }
     const navigation = AbortSignal.any([ctx.sessions.beginNavigation(), lifetime.signal, ...signal === undefined ? [] : [signal]])
     const create = ctx.workspaces.createRuntimeSession?.bind(ctx.workspaces)
@@ -383,15 +407,19 @@ export function apply(ctx: ClientContext): void {
     unarchiveSession: sessionId => withSessionTarget(sessionId, () => ctx.workspaces.unarchiveSession(sessionId)),
     pinSession: async (sessionId) => {
       await withSessionTarget(sessionId, () => ctx.workspaces.pinSession(sessionId))
+      if (lifetime.signal.aborted) return
       // Front the Session in the saved orders of the accounts it leads;
       // the pin-set echo partitions the rendered rows independently.
-      const { items, pinnedSessionIds, archivedSessionIds } = ctx.workspaces.list.getSnapshot()
-      const runtimeId = ctx.workspaces.list.getSnapshot().computerGroups === undefined
-        ? undefined : ctx.sessions.runtimeIdentityFor?.(sessionId)?.runtimeId
+      const { items, pinnedSessionIds, archivedSessionIds, computerGroups, workspaceRuntimeIds } = ctx.workspaces.list.getSnapshot()
+      const sessions = ctx.sessions.list.getSnapshot()
+      const runtimeId = computerGroups === undefined ? undefined
+        : ctx.sessions.runtimeIdentityFor?.(sessionId)?.runtimeId ?? sessions.byId[sessionId]?.runtime?.runtimeId
+      if (computerGroups !== undefined && runtimeId === undefined) return
+      const owned = runtimeId === undefined ? items : items.filter(item => workspaceRuntimeIds?.[item.workspaceId] === runtimeId)
       viewInstance.actions.pinSessionOrder(
         sessionId,
-        pinOrderAccounts(items, sessionId, runtimeId),
-        pinOrderSource(items, ctx.sessions.list.getSnapshot(), { pinnedSessionIds, archivedSessionIds }, runtimeId),
+        pinOrderAccounts(owned, sessionId, runtimeId),
+        pinOrderSource(owned, sessions, { pinnedSessionIds, archivedSessionIds }, runtimeId),
       )
     },
     unpinSession: sessionId => withSessionTarget(sessionId, () => ctx.workspaces.unpinSession(sessionId)),
@@ -417,11 +445,23 @@ export function apply(ctx: ClientContext): void {
   let latestArchiveRefusal = 0
   const pendingArchives = new Map<number, SessionId>()
   const requestSessionRename = shortcutControls.rename
-  const unarchiveSession = (sessionId: SessionId): void => {
-    uiWorkspace.unarchiveSession(sessionId).catch((reason: unknown) => {
-      console.warn('session unarchive rejected:', reason)
-    })
+  const retireArchiveRequests = (sessionId: SessionId, through: number): void => {
+    for (const [requestId, target] of pendingArchives) {
+      if (target === sessionId && requestId <= through) pendingArchives.delete(requestId)
+    }
+    const prompt = archiveRequest.getSnapshot()
+    if (prompt?.sessionId === sessionId && prompt.requestId <= through) archiveRequest.set(null)
   }
+  const restoreArchivedSession = async (sessionId: SessionId): Promise<void> => {
+    try {
+      await uiWorkspace.unarchiveSession(sessionId)
+    } catch (reason) {
+      if (lifetime.signal.aborted) return
+      console.warn('session unarchive rejected:', reason)
+      notify({ kind: 'unarchiveFailed' })
+    }
+  }
+  const unarchiveSession = (sessionId: SessionId): void => { void restoreArchivedSession(sessionId) }
   const renameSession: SessionRenameDialogInjected['renameSession'] = async (sessionId, title) => {
     await withSessionTarget(sessionId, () => ctx.sessions.using(sessionId, { source: 'controllerOperation' }, async (reference) => {
       const result = await reference.binding.session.rename(title)
@@ -449,24 +489,22 @@ export function apply(ctx: ClientContext): void {
       const requestId = ++archiveRequestId
       pendingArchives.set(requestId, sessionId)
       uiWorkspace.archiveSession(sessionId).then(() => {
-        if (lifetime.signal.aborted) return
-        for (const [older, target] of pendingArchives) {
-          if (target === sessionId && older < requestId) pendingArchives.delete(older)
-        }
-        const prompt = archiveRequest.getSnapshot()
-        if (prompt?.sessionId === sessionId && prompt.requestId < requestId) archiveRequest.set(null)
+        if (lifetime.signal.aborted || !pendingArchives.has(requestId)) return
+        retireArchiveRequests(sessionId, requestId)
         notify({ kind: 'archived', sessionId })
       }).catch((reason: unknown) => {
         if (lifetime.signal.aborted || !pendingArchives.has(requestId)) return
         const activity = activeSessionRefusal(reason)
         if (activity === undefined) {
           console.warn('session archive rejected:', reason)
+          notify({ kind: 'archiveFailed' })
           return
         }
         if (requestId < latestArchiveRefusal) return
         latestArchiveRefusal = requestId
         const list = ctx.sessions.list.getSnapshot()
-        const displayTitle = (list.byId[sessionId] ?? list.archivedById[sessionId])?.title ?? sessionId
+        const session = list.byId[sessionId] ?? list.archivedById[sessionId]
+        const displayTitle = session?.title?.trim() || workspaceLabel(session?.cwd) || sessionId
         archiveRequest.set({ requestId, sessionId, displayTitle, activity })
       }).finally(() => { pendingArchives.delete(requestId) })
     },
@@ -480,6 +518,8 @@ export function apply(ctx: ClientContext): void {
     },
     stopAndArchiveSession: async (sessionId) => {
       await uiWorkspace.archiveSession(sessionId, { stopActivity: true })
+      if (lifetime.signal.aborted) return
+      retireArchiveRequests(sessionId, archiveRequestId)
       notify({ kind: 'stoppedAndArchived', sessionId })
     },
   })
@@ -529,7 +569,7 @@ export function apply(ctx: ClientContext): void {
     insertWorkspaceBefore: async (workspaceId, beforeWorkspaceId) => {
       await ctx.workspaces.insertBefore(workspaceId, beforeWorkspaceId)
     },
-    unarchiveSession: async (sessionId) => { await uiWorkspace.unarchiveSession(sessionId) },
+    unarchiveSession: restoreArchivedSession,
     insertSessionBefore: async (workspaceId, sessionId, beforeSessionId) => {
       await ctx.workspaces.insertSessionBefore(workspaceId, sessionId, beforeSessionId)
     },

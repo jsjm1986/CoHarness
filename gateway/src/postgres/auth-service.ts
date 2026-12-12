@@ -45,11 +45,6 @@ function tokenHash(token: string): Buffer {
   return createHash('sha256').update(token).digest()
 }
 
-/** Use one advisory-lock bucket for case-insensitive PostgreSQL usernames. */
-function loginKey(username: string): string {
-  return username.toLowerCase()
-}
-
 function userRow(row: Omit<PostgresAuthUser, 'password_hash'>): UserRow {
   return {
     id: publicNumber(row.public_id, 'user'),
@@ -194,10 +189,8 @@ export class PostgresAuthService {
       await client.query(`DELETE FROM harness.login_attempts
         WHERE organization_id=$1 AND username=$2 AND ${SAME_SOURCE} AND succeeded=false`,
       [this.context.organizationId, username, source.bucket])
-      // The identity was re-read under the transaction lock above. Password
-      // verification happened before the lock; a concurrent role, display
-      // name, membership, or credential change must not be reflected by the
-      // token returned from this login attempt.
+      // The locked row supplies the current role and display name. The earlier
+      // password check requires unchanged credentials and active membership.
       if (current === undefined || current.status !== 'active' || current.membership_status !== 'active'
         || current.deleted_at !== null || current.password_hash !== row.password_hash) {
         await client.query(`INSERT INTO harness.login_attempts(
@@ -220,24 +213,26 @@ export class PostgresAuthService {
   private async validateSession(token: string, requireComputer: boolean): Promise<UserRow | null> {
     const hash = tokenHash(token)
     await this.context.pool.query(`WITH locked AS MATERIALIZED (
-        SELECT id,expires_at,absolute_expires_at FROM harness.auth_sessions
-        WHERE organization_id=$1 AND token_hash=$2 AND revoked_at IS NULL
-          AND expires_at > clock_timestamp() AND absolute_expires_at > clock_timestamp()
-          AND (last_seen_at <= clock_timestamp() - ($4::double precision * interval '1 millisecond')
-            OR expires_at > absolute_expires_at)
-        FOR UPDATE
+        SELECT s.id,s.expires_at,s.absolute_expires_at FROM harness.auth_sessions s
+        JOIN harness.users u ON u.id=s.user_id AND u.organization_id=s.organization_id
+        JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id
+        JOIN harness.password_credentials c ON c.user_id=u.id
+        WHERE s.organization_id=$1 AND s.token_hash=$2 AND s.revoked_at IS NULL
+          AND s.expires_at > clock_timestamp() AND s.absolute_expires_at > clock_timestamp()
+          AND (s.last_seen_at <= clock_timestamp() - ($4::double precision * interval '1 millisecond')
+            OR s.expires_at > s.absolute_expires_at)
+          AND u.status='active' AND u.deleted_at IS NULL AND m.status='active'
+          AND (SELECT status FROM harness.organizations WHERE id=$1)='active'
+          AND (NOT $5::boolean OR harness.computer_use_allowed($1,u.id,$6) AND harness.entry_node_visible($1,$6,$6))
+        FOR UPDATE OF s
       ) UPDATE harness.auth_sessions s
         SET last_seen_at=clock_timestamp(),
           expires_at=LEAST(clock_timestamp()+($3::double precision * interval '1 millisecond'),s.absolute_expires_at)
-        FROM harness.users u
-        JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id
-        JOIN harness.password_credentials c ON c.user_id=u.id
-        CROSS JOIN locked
-        WHERE s.organization_id=$1 AND s.id=locked.id AND s.user_id=u.id AND u.organization_id=s.organization_id
-          AND s.revoked_at IS NULL AND locked.expires_at > clock_timestamp() AND locked.absolute_expires_at > clock_timestamp()
-          AND u.status='active' AND u.deleted_at IS NULL AND m.status='active'
-          AND (SELECT status FROM harness.organizations WHERE id=$1)='active'`,
-      [this.context.organizationId, hash, this.cfg.sessionTtlMs, Math.min(this.cfg.sessionRenewIntervalMs, this.cfg.sessionTtlMs / 2)])
+        FROM locked
+        WHERE s.organization_id=$1 AND s.id=locked.id AND s.revoked_at IS NULL
+          AND locked.expires_at > clock_timestamp() AND locked.absolute_expires_at > clock_timestamp()`,
+      [this.context.organizationId, hash, this.cfg.sessionTtlMs, Math.min(this.cfg.sessionRenewIntervalMs, this.cfg.sessionTtlMs / 2),
+        requireComputer, this.context.nodeId])
     // Authority comes from a fresh snapshot after renewal releases the session lock.
     const result = await this.context.pool.query<PostgresAuthUser>(`SELECT
         u.public_id::text,u.username::text,u.display_name,u.status,u.deleted_at,u.home_path,

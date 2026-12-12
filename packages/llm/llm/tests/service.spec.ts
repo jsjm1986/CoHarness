@@ -9,6 +9,7 @@ import LlmRuntime, {
   isQuotaExceededError,
   LlmAdapter,
   LlmError,
+  MODEL_LISTING_PROTOCOLS,
   ProviderRequestId,
   ReasoningEffortId,
   resolveRetryPolicy,
@@ -125,6 +126,9 @@ describe('LlmRuntime', () => {
       { id: 'vision', inputModalities: ['text', 'image'] as const },
       { id: 'text-only' },
     ]))
+    expect(runtime.modelListing.protocols).toEqual(MODEL_LISTING_PROTOCOLS)
+    expect(runtime.modelListing.supports('openai-completions')).toBe(true)
+    expect(runtime.modelListing.supports('unregistered')).toBe(false)
     const discovered = await runtime.discoverModels('modalities', { baseURL: 'https://models.example' })
     expect(discovered).toEqual([
       { id: 'vision', inputModalities: ['text', 'image'] },

@@ -171,7 +171,8 @@ Log-backed title fold plus asynchronous fallback generation.
 /**
  * Read the latest folded title from one live or replayed session.
  * @param session - session whose log is the title source of truth.
- * @returns latest title snapshot, or `undefined` before eligible input.
+ * @returns the latest recorded title, including a manual title set before any eligible message,
+ * or `undefined` if no title has been recorded.
  */
 get(session: Session): SessionTitleSnapshot | undefined
 

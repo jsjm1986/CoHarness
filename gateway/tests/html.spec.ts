@@ -5,11 +5,13 @@ import type { RuntimeId } from '../src/runtime-catalog.ts'
 describe('Gateway entry documents', () => {
   it('reuses the environment directory for independent links without managed startup forms', () => {
     const page = environmentsPage({ items: [], nextCursor: null }, 'en', true,
-      [{ name: '<Mac mini>', publicUrl: 'https://192.0.2.10:19099/', fallbackUrl: 'https://tunnel.example.test/' }])
+      [{ name: '<Mac mini>', publicUrl: 'https://192.0.2.10:19099/', fallbackUrl: 'https://tunnel.example.test/',
+        consoleUrl: 'https://192.0.2.10:19099/console/' }])
     expect(page).toContain('Choose an environment')
     expect(page).toContain('Independent maintenance')
     expect(page).toContain('&lt;Mac mini&gt;')
-    expect(page.match(/rel="noopener noreferrer"/gu)).toHaveLength(2)
+    expect(page.match(/rel="noopener noreferrer"/gu)).toHaveLength(3)
+    expect(page).toContain('href="https://192.0.2.10:19099/console/" target="_blank" rel="noopener noreferrer">Open rescue console (new tab)</a>')
     expect(page).toContain('href="https://tunnel.example.test/"')
     expect(page).not.toContain('<form')
     expect(page).not.toContain('/account/runtime/start')

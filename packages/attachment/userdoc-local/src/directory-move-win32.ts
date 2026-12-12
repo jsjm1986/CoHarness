@@ -26,7 +26,7 @@ function windowsError(syscall: string, nativeCode: number, path: string): NodeJS
  * @param expectedRoot - managed root identity, or the root opened by this operation when absent.
  * @param targetRoot - destination root; absence uses the source root.
  * @param expectedTargetRoot - optional managed destination-root identity.
- * @returns the callback result after native handles and library close; independent failures are aggregated.
+ * @returns the callback result after native handles and library close. Aggregate errors list the operation failure before cleanup failures.
  */
 export async function withWindowsDirectoryMove<T>(
   root: string, source: string, target: string, operation: (move: DocumentDirectoryMove) => Promise<T>,
@@ -113,16 +113,21 @@ export async function withWindowsDirectoryMove<T>(
         const sourceHandle = native(create,
           [toNamespacedPath(source), 0, 7, null, 3, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, 0],
           'CreateFileW', source, result => BigInt(result) === -1n)
-        let sourceAttributes: number
+        const sourceFailures: unknown[] = []
         try {
           const info = Buffer.alloc(52)
           native(inspect, [sourceHandle, info], 'GetFileInformationByHandle', source, result => result === 0)
-          sourceAttributes = info.readUInt32LE(0)
-        } finally {
+          const attributes = info.readUInt32LE(0)
+          if ((attributes & FILE_ATTRIBUTE_DIRECTORY) !== 0 || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) !== 0) {
+            throw new Error('A regular private move source is required.')
+          }
+        } catch (error) { sourceFailures.push(error) }
+        try {
           if (close(sourceHandle) === 0) throw windowsError('CloseHandle', lastError(), source)
-        }
-        if ((sourceAttributes & FILE_ATTRIBUTE_DIRECTORY) !== 0 || (sourceAttributes & FILE_ATTRIBUTE_REPARSE_POINT) !== 0) {
-          throw new Error('A regular private move source is required.')
+        } catch (error) { sourceFailures.push(error) }
+        if (sourceFailures.length === 1) throw sourceFailures[0]
+        if (sourceFailures.length > 1) {
+          throw new AggregateError(sourceFailures, 'Document source inspection and Windows handle cleanup failed.')
         }
       }
       const sourcePath = toNamespacedPath(source), targetPath = toNamespacedPath(target)

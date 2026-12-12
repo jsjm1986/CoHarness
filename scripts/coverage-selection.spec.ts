@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { COVERAGE_LINT_PROBE, isPureTypeSource, selectCoverageSources, staleCoverageExclusions } from './coverage-selection.ts'
+import { COVERAGE_LINT_PROBE, isPureTypeSource, pureTypeCoverageSources, selectCoverageSources, staleCoverageExclusions } from './coverage-selection.ts'
 import { resolveCoveragePolicy } from './coverage-policy.ts'
 
 const roots: string[] = []
@@ -82,9 +82,44 @@ describe('coverage measurement selection', () => {
       expect(isPureTypeSource('index.ts', source), source).toBe(false)
     }
   })
+  it('measures importable runtime code and keeps process-only entry points separate', () => {
+    const measured = [
+      'packages/core/session/src/types.ts',
+      'packages/experimental/browser-use-stagehand-native/src/worker.ts',
+      'packages/ptc-runtime/ptc-runtime-node/src/worker.ts',
+      'packages/util/native-command/src/types.ts',
+    ]
+    const runner = 'packages/subprocess/subprocess-local/src/bin.ts'
+    const entries = [
+      'packages/boot/plugin-market/src/worker.ts',
+      'packages/examples/acp-demo/src/bin.ts',
+      'packages/examples/jsonrpc-demo/src/bin.ts',
+      'packages/experimental/speech-to-text-sensevoice/src/worker.ts',
+      'packages/session/session-persistence-jsonl/src/worker.ts',
+      'packages/test-support/llm-mock-server/src/bin.ts',
+    ]
+    for (const platform of ['linux', 'darwin', 'win32'] as const) {
+      const expected = platform === 'win32' ? measured : [...measured, runner].sort()
+      expect(selectCoverageSources([...measured, runner, ...entries], resolveCoveragePolicy(platform, true))).toEqual(expected)
+    }
+  })
+  it('measures types, bin and worker modules as soon as they contain runtime statements', () => {
+    const root = mkdtempSync(join(tmpdir(), 'coverage-runtime-'))
+    roots.push(root)
+    const policy = resolveCoveragePolicy('linux', false)
+    const paths = ['bin', 'types', 'worker'].map(name => `packages/core/a/src/${name}.ts`)
+    mkdirSync(join(root, 'packages/core/a/src'), { recursive: true })
+    const measured = () => selectCoverageSources(paths, {
+      include: policy.include, exclude: [...policy.exclude, ...pureTypeCoverageSources(root, policy)],
+    })
+    for (const path of paths) writeFileSync(join(root, path), 'export interface Value { count: number }\n')
+    expect(measured()).toEqual([])
+    for (const path of paths) writeFileSync(join(root, path), 'export const count = 1\n')
+    expect(measured()).toEqual(paths)
+  })
   const include = ['packages/*/*/src/**/*.{ts,tsx}']
-  it('shares exclusions for pure types, separate entries, and recorded debt', () => {
-    const exclude = ['**/types.ts', '**/worker.ts', '**/debt.ts']
+  it('normalizes source paths and applies literal and glob exclusions', () => {
+    const exclude = ['packages/core/a/src/types.ts', 'packages/core/a/src/worker.ts', '**/debt.ts']
     expect(selectCoverageSources([
       'packages/core/a/src/types.ts', 'packages/core/a/src/worker.ts',
       'packages/core/a/src/debt.ts', 'packages/core/a/src/index.d.ts',

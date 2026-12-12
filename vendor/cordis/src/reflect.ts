@@ -35,7 +35,9 @@ declare module './context.ts' {
      * The service becomes visible to dependents in the same isolation scope
      * once the fiber is active; it is unregistered (waking dependents) when
      * the returned disposer runs or the fiber unloads. Throws if the name is
-     * already provided in this scope or declared as an accessor.
+     * already provided in this scope or declared as an accessor. If a
+     * synchronous notification fails during registration, the implementation
+     * is withdrawn before the exception reaches the caller.
      *
      * @param name — the service name.
      * @param value — the service value.
@@ -289,17 +291,32 @@ export class ReflectService {
       if (this.store[key]) {
         throw new Error(`service "${name}" has been registered at <${this.store[key].fiber.name}>`)
       }
+      const owner = this.ctx.fiber.store!
+      owner[name] = impl
       this.store[key] = impl
-      this.ctx.fiber.store![name] = impl
       if (this.ctx.fiber.state === FiberState.ACTIVE) {
-        this.notify([name])
+        try {
+          this.notify([name])
+        } catch (error) {
+          delete this.store[key]
+          delete owner[name]
+          try {
+            this.notify([name])
+          } catch (reason) {
+            this.ctx.logger.error(reason)
+          }
+          throw error
+        }
       }
       return async () => {
         delete this.store[key]
-        const fibers = this.notify([name])
-        await Promise.allSettled(fibers.map(fiber => fiber.await()))
-        // ensure self access before dependencies cleanup
-        delete this.ctx.fiber.store![name]
+        try {
+          const fibers = this.notify([name])
+          await Promise.allSettled(fibers.map(fiber => fiber.await()))
+        } finally {
+          // Dependents may still need the old implementation during cleanup.
+          if (owner[name] === impl) delete owner[name]
+        }
       }
     }, `ctx.provide(${JSON.stringify(name)})`)
   }
@@ -365,28 +382,25 @@ export class ReflectService {
     const self = this
     return this.ctx.fiber.effect(function* () {
       const entries = Array.isArray(mixins) ? mixins.map(key => [key, key]) : Object.entries(mixins)
-      const getTarget = (ctx: Context, error: Error) => {
-        // TODO enhance error message
-        return ctx[source]
-      }
+      const getTarget = (ctx: Context) => typeof source === 'string' ? ctx[source] : source
       for (const [key, value] of entries) {
         yield self.accessor(value, {
-          get(receiver, error) {
-            const service = getTarget(this, error)
+          get(receiver) {
+            const service = getTarget(this)
             if (isNullable(service)) return service
             const mixin = receiver ? withProps(receiver, service) : service
             const value = Reflect.get(service, key, mixin)
             if (typeof value !== 'function') return value
             return value.bind(mixin ?? service)
           },
-          set(value, receiver, error) {
-            const service = getTarget(this, error)
+          set(value, receiver) {
+            const service = getTarget(this)
             const mixin = receiver ? withProps(receiver, service) : service
             return Reflect.set(service, key, value, mixin)
           },
         })
       }
-    }, `ctx.mixin(${JSON.stringify(source)})`)
+    }, `ctx.mixin(${typeof source === 'string' ? JSON.stringify(source) : 'object'})`)
   }
 
   /**

@@ -280,9 +280,11 @@ describe('session/jobs change pushes', () => {
     for (const frame of frames) expect(frame.jobs[0]?.label).toBe('open to every caller')
   })
 
-  it('serves a cold session the unowned set without resuming it', async () => {
-    const { ctx } = await harness(true)
+  it('publishes the unowned roster to a subscribed Session without an Agent or a log read', async () => {
+    const { ctx, session } = await harness(true)
     const coldId = SessionId('session-cold-tasks')
+    ctx.sessions.create(coldId)
+    expect(ctx.agents.get(coldId)).toBeUndefined()
     let loaded = false
     ctx.provide('sessionPersistence', {
       list: async () => [{ version: 0, id: coldId, createdAt: 5, cwd: '/tmp' }].map(header => ({ header })),
@@ -293,10 +295,13 @@ describe('session/jobs change pushes', () => {
     const proxy = api(ctx)
     const abort = new AbortController()
     const stream = proxy.events.mux({ rpcId: RpcId('t-tasks-cold'), payload: {} }, abort.signal)
-    const collected = collect(stream, 1, abort)
-
-    ctx.jobs.start(producer().spec)
-    await collected
+    const collected = collect(stream, 2, abort)
+    const jobId = ctx.jobs.start(producer('unowned for both sessions').spec)
+    const frames = await collected
+    expect(new Set(frames.map(frame => frame.sessionId))).toEqual(new Set([session.id, coldId]))
+    expect(frames.find(frame => frame.sessionId === coldId)?.jobs).toMatchObject([
+      { id: jobId, label: 'unowned for both sessions' },
+    ])
     expect(loaded).toBe(false)
     expect(ctx.agents.get(coldId)).toBeUndefined()
   })

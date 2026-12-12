@@ -211,9 +211,13 @@ describe('PlanReviewOpen', () => {
   })
 
   it('leaves the review pending while the open cannot reach a seat', async () => {
-    const { openReview, store } = setup({ reaches: false })
-    await waitFor(() => { expect(openReview).toHaveBeenCalled() })
+    const { openReview, store, mountedStore } = setup({ mounted: 's-2' as SessionId, reaches: false })
+    await waitFor(() => { expect(openReview).toHaveBeenCalledOnce() })
     expect(store.getSnapshot().opened['review:req-1']).toBeUndefined()
+    openReview.mockReturnValueOnce(true)
+    act(() => { mountedStore.set('s-1' as SessionId) })
+    await waitFor(() => { expect(store.getSnapshot().opened['review:req-1']).toBe(true) })
+    expect(openReview).toHaveBeenCalledTimes(2)
   })
 
   it('does not reopen a review the user already dismissed', async () => {
@@ -269,6 +273,14 @@ describe('PlanPreview', () => {
     state.update((draft) => { draft['dsh-resource://plan/s-1/c-1'] = { status: 'ready', plan: PLAN } })
     expect(await screen.findByText('body')).toBeTruthy()
     expect(document.querySelector('[data-plan-preview="c-1"]')).not.toBeNull()
+  })
+
+  it('retries only on a user gesture after a read error', () => {
+    const address = 'dsh-resource://plan/s-1/c-1'
+    const { loadPlan } = setup(address, { [address]: { status: 'failed', failure: { code: 'plan/read-failed', message: 'offline' } } })
+    expect(loadPlan).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(loadPlan).toHaveBeenCalledWith(address)
   })
 
   it('shows loading, then a localized failure line', async () => {

@@ -119,7 +119,8 @@ registerBackend(backend: TerminalBackend): () => Promise<void>
 listBackends(): string[]
 
 /**
- * Create and publish one owner-scoped session after backend setup succeeds.
+ * Publish one owner-scoped session after backend setup and the initial snapshot succeed.
+ * A failed initial read joins backend rollback before the owner can reuse the name.
  * @param owner - exact registered Agent that owns access and cleanup.
  * @param request - backend type plus optional owner-local name and cwd.
  * @param signal - cancellation of unpublished setup.
@@ -171,7 +172,7 @@ signal(owner: Agent, id: TerminalSessionId, signal: TerminalSignal): Promise<Ter
 async kill(owner: Agent, id: TerminalSessionId, reason: string = 'model request'): Promise<boolean>
 
 /**
- * List fresh snapshots for exactly one owner.
+ * List sessions of a live owner. Removal reservations and teardown hide the list immediately.
  * @param owner - exact owner whose sessions are visible.
  * @returns owner-visible snapshots in publication order.
  */

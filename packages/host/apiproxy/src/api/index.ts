@@ -93,7 +93,7 @@ export type {
   SessionSearchItem, SessionsApi, SessionSummary,
 } from './sessions.ts'
 export type { DesktopApi, DesktopConfirmation, DesktopStatus } from './desktop.ts'
-export type { DirectoryEntry, DirectoryListing, HostApi } from './host.ts'
+export { supportsDesktopDocument, type DirectoryEntry, type DirectoryListing, type HostApi } from './host.ts'
 export type {
   SubagentAddress, SubagentCatalog, SubagentInterruptReceipt, SubagentListEntry,
   SubagentPromptContentPart, SubagentPromptReceipt,

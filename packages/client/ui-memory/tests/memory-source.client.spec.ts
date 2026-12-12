@@ -34,6 +34,7 @@ function harness(overrides: Partial<MemorySourceDeps> = {}) {
     remove: vi.fn(async () => ({ ok: true as const, value: { ok: true as const, operation: 'delete' as const, entry: entry('personal', 'a') } })),
     subscribeChanged: (listener) => { listeners.changed.add(listener); return () => { listeners.changed.delete(listener) } },
     subscribeReset: (listener) => { listeners.reset.add(listener); return () => { listeners.reset.delete(listener) } },
+    sourceKey: id => id,
     openSource: vi.fn(),
     ...overrides,
   }
@@ -166,6 +167,22 @@ describe('createMemorySource', () => {
     })
     await subscribed(test, () => {
       expect(test.hook.getSnapshot().status).toBe('error')
+    })
+  })
+
+  it('retains the last successful list through a failed refresh only in the selected scope', async () => {
+    const list = vi.fn<MemorySourceDeps['list']>().mockResolvedValueOnce({ ok: true, value: [entry('personal', 'a')] })
+      .mockRejectedValue(new Error('offline'))
+    const test = harness({ list })
+    await subscribed(test, async () => {
+      const loaded = test.hook.getSnapshot().entries
+      expect(loaded).toHaveLength(1)
+      test.source.refresh()
+      await vi.waitFor(() => { expect(test.hook.getSnapshot().entriesFailed).toBe(true) })
+      expect(test.hook.getSnapshot().entries).toBe(loaded)
+      test.source.select('project')
+      await vi.waitFor(() => { expect(test.hook.getSnapshot().entriesFailed).toBe(true) })
+      expect(test.hook.getSnapshot().entries).toBeUndefined()
     })
   })
 

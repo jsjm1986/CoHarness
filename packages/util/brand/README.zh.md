@@ -1,5 +1,5 @@
 ---
-description: "English | 中文"
+description: "字符串与数字标识符的名义类型及恒等函数"
 kind: "package-library"
 ---
 
@@ -7,7 +7,7 @@ kind: "package-library"
 
 [English](README.md) | 中文
 
-`Branded<B>` 与 `BrandedNumber<B>` 名义类型原语：一个微小的**仅类型**包，无运行时代码，也不依赖其他 harness 包；所有拥有易混淆跨边界值的包都会共享它。
+`Branded<B>` 与 `BrandedNumber<B>` 在编译期区分标识符。`brandString()` 和 `brandNumber()` 在运行时原样返回输入值。本包不依赖其他 harness 包。
 
 ## 概述
 

@@ -634,6 +634,13 @@ describe('directory header', () => {
     ])
   })
 
+  it('keeps an absolute directory on breadcrumb navigation', async () => {
+    const { source } = await bench()
+    const crumbs = source.header?.(session, { query: '/project/src/', quoted: false, drilled: true })
+    expect(crumbs?.map(crumb => (JSON.parse(crumb.value) as { mention: string }).mention))
+      .toEqual(['@', '@/project/', '@/project/src/'])
+  })
+
   it('keeps an open quote across every crumb of a quoted descent', async () => {
     const { source } = await bench()
     const crumbs = source.header?.(session, { query: 'my dir/sub/', quoted: true, drilled: true })

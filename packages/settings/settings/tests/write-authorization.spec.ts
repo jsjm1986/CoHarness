@@ -33,6 +33,12 @@ describe('write-only settings authorization', () => {
     await ctx.settings.mutate(ns, [{ op: 'set', path: ['mode'], value: 'accepted' }])
     expect(calls).toEqual([{ mode: 'accepted', count: 1 }])
     expect(provider.doc[ns]).toEqual({ mode: 'accepted' })
+    await ctx.settings.unsetIfEqual(ns, 'mode', 'previous')
+    expect(calls).toHaveLength(1)
+    expect(provider.doc[ns]).toEqual({ mode: 'accepted' })
+    await ctx.settings.unsetIfEqual(ns, 'mode', 'accepted')
+    expect(calls[1]).toEqual({ mode: 'ordinary', count: 1 })
+    expect(provider.doc[ns]).toEqual({})
   })
 
   it('authorizes resolved writes while registration and provider reload remain pure validation', async () => {

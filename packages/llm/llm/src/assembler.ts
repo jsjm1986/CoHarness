@@ -152,15 +152,15 @@ export class BlockAssembler {
       ? all.map(block => block.type !== 'tool-call')
       : undefined
     const blocks = kept === undefined ? all : all.filter((_, position) => kept[position])
+    return { blocks, replay: this.replayFor(kept) }
+  }
+
+  private replayFor(kept: readonly boolean[] | undefined): ReplayEnvelope | undefined {
     const envelope = this._replayState
-    if (envelope?.blocks === undefined) return { blocks, replay: envelope }
-    if (envelope.blocks.length !== all.length) return { blocks, replay: undefined }
-    return {
-      blocks,
-      replay: kept === undefined || blocks.length === all.length
-        ? envelope
-        : { response: envelope.response, blocks: envelope.blocks.filter((_, position) => kept[position]) },
-    }
+    if (envelope?.blocks === undefined) return envelope
+    if (envelope.blocks.length !== this.order.length) return undefined
+    if (kept === undefined || kept.every(Boolean)) return envelope
+    return { response: envelope.response, blocks: envelope.blocks.filter((_, position) => kept[position]) }
   }
 
   /**
@@ -181,15 +181,25 @@ export class BlockAssembler {
    * @returns the kept blocks; empty when nothing streamed before the interruption.
    */
   interruptedBlocks(): ContentBlock[] {
-    return this.order
-      .map((index) => {
-        const partial = this.mustGet(index)
-        const type = partial.block?.type ?? partial.blockType
-        if (type !== 'text' && type !== 'reasoning') return undefined
-        return this.assemble(partial, index)
-      })
-      .filter((block): block is ContentBlock =>
-        (block?.type === 'text' || block?.type === 'reasoning') && block.text.trim() !== '')
+    return this.interrupted().blocks
+  }
+
+  /**
+   * Assemble the interrupted content with the corresponding replay metadata.
+   * @returns Visible text and reasoning with only their own adapter entries in stream order.
+   */
+  interrupted(): { blocks: ContentBlock[]; replay: ReplayEnvelope | undefined } {
+    const blocks: ContentBlock[] = []
+    const kept = this.order.map((index) => {
+      const partial = this.mustGet(index)
+      const type = partial.block?.type ?? partial.blockType
+      if (type !== 'text' && type !== 'reasoning') return false
+      const block = this.assemble(partial, index)
+      if ((block.type !== 'text' && block.type !== 'reasoning') || block.text.trim() === '') return false
+      blocks.push(block)
+      return true
+    })
+    return { blocks, replay: this.replayFor(kept) }
   }
 
   /** Usage from the `usage` chunk; undefined until one arrives. */

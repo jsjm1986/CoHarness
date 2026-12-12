@@ -31,11 +31,11 @@ const zoomLabels = {
   controls: 'Zoom controls', menu: 'Choose zoom', out: 'Zoom out', into: 'Zoom in',
   fitWidth: 'Fit width', value: (percent: number) => `${String(percent)}%`,
 }
-function harness(value: { version: string; bytes: number } = { version: 'v1', bytes: 10 }) {
+function harness(value: { version: string; bytes: number } = { version: 'v1', bytes: 10 }, path = request.path) {
   const resources = new WorkspaceResourceRegistry()
   let current = value
   resources.register({ kind: 'base' }, {
-    stat: async () => ({ sessionId, path: request.path, type: 'file', ...current, changed: false }),
+    stat: async () => ({ sessionId, path, type: 'file', ...current, changed: false }),
   }, 5)
   return {
     resources,
@@ -52,19 +52,24 @@ function renderPreview(
     request: { resource: WorkspaceResourceOpenRequest; offset: number; version: string }, signal: AbortSignal,
   ) => Promise<WorkspaceFileTextPage>,
   options: {
+    path?: string
+    bytes?: number
+    nativeOpen?: (action: 'open' | 'reveal') => Promise<void>
     readBytes?: (
       request: { resource: WorkspaceResourceOpenRequest; offset: number; length: number; version: string },
       signal: AbortSignal,
     ) => Promise<WorkspaceFileByteWindow>
   } = {},
 ) {
-  const h = harness()
+  const path = options.path ?? request.path
+  const file = { ...request, path, address: workspaceResourceAddress(sessionId, path) }
+  const h = harness({ version: 'v1', bytes: options.bytes ?? 10 }, path)
   const view: { zoom?: ZoomPreference } = {}
   return {
     ...h,
     view,
-    ...render(<PreviewResourceBinding resources={h.resources} request={request}>{resource =>
-      <WorkspaceFilePreview request={request} read={read} readBytes={options.readBytes}
+    ...render(<PreviewResourceBinding resources={h.resources} request={file}>{resource =>
+      <WorkspaceFilePreview request={file} read={read} readBytes={options.readBytes} nativeOpen={options.nativeOpen}
         resource={resource} close={vi.fn()} labels={labels} zoomLabels={zoomLabels} view={view} />
     }</PreviewResourceBinding>),
   }
@@ -204,12 +209,7 @@ describe('WorkspaceFilePreview', () => {
     const read = vi.fn(async () => { throw new WorkspaceResourceError('workspace-file/not-text', 'binary') })
     const readBytes = vi.fn(async () => ({ path: request.path, offset: 0, bytes: 'AAEC', eof: true, version: 'v1' }))
     const nativeOpen = vi.fn(async () => {})
-    const h = harness()
-    const view: { zoom?: ZoomPreference } = {}
-    const rendered = render(<PreviewResourceBinding resources={h.resources} request={request}>{resource =>
-      <WorkspaceFilePreview request={request} read={read} readBytes={readBytes} nativeOpen={nativeOpen}
-        resource={resource} close={vi.fn()} labels={labels} zoomLabels={zoomLabels} view={view} />
-    }</PreviewResourceBinding>)
+    const rendered = renderPreview(read, { readBytes, nativeOpen })
     await waitFor(() => { expect(rendered.getByText(/AAEC/)).toBeTruthy() })
     fireEvent.click(rendered.getByRole('button', { name: 'Open a copy in the default app' }))
     fireEvent.click(rendered.getByRole('button', { name: labels.revealOriginal }))
@@ -222,16 +222,69 @@ describe('WorkspaceFilePreview', () => {
     expect(plain.queryByRole('button', { name: labels.revealOriginal })).toBeNull()
   })
 
+  it.each(['media/voice.ogg', 'media/README'])('offers only file location for an unsupported binary %s', async (path) => {
+    const read = vi.fn(async () => { throw new WorkspaceResourceError('workspace-file/not-text', 'binary') })
+    const readBytes = vi.fn(async () => ({ path, offset: 0, bytes: 'AAEC', eof: true, version: 'v1' }))
+    const nativeOpen = vi.fn(async () => {})
+    const view = renderPreview(read, { path, readBytes, nativeOpen })
+    await view.findByText(/AAEC/)
+    expect(view.queryByRole('button', { name: labels.openNative })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: labels.revealOriginal }))
+    expect(nativeOpen).toHaveBeenCalledExactlyOnceWith('reveal')
+  })
+
+  it.each(['media/voice.MP3', 'media/voice.ogg', 'images/photo.png'])('keeps available desktop actions after %s exceeds the byte window', async (path) => {
+    const read = vi.fn(async () => { throw new WorkspaceResourceError('workspace-file/not-text', 'binary') })
+    const bytes = 2 * 1024 * 1024 + 1
+    const readBytes = vi.fn(async () => { throw new WorkspaceResourceError('workspace-file/too-large', 'Window limit exceeded') })
+    const nativeOpen = vi.fn().mockRejectedValueOnce(new Error('Application unavailable')).mockResolvedValue(undefined)
+    const view = renderPreview(read, { path, bytes, readBytes, nativeOpen })
+    await view.findByText('Window limit exceeded')
+    expect(readBytes).toHaveBeenCalledWith(expect.objectContaining({ length: bytes }), expect.any(AbortSignal))
+    expect(view.container.querySelector('[data-workspace-file-bytes]')).toBeNull()
+    if (path.endsWith('.ogg')) {
+      expect(view.queryByRole('button', { name: labels.openNative })).toBeNull()
+      fireEvent.click(view.getByRole('button', { name: labels.revealOriginal }))
+      expect(nativeOpen).toHaveBeenCalledExactlyOnceWith('reveal')
+    } else {
+      fireEvent.click(view.getByRole('button', { name: labels.openNative }))
+      expect(nativeOpen).toHaveBeenCalledExactlyOnceWith('open')
+    }
+    await view.findByText('Application unavailable')
+    fireEvent.click(view.getByRole('button', { name: labels.revealOriginal }))
+    expect(nativeOpen).toHaveBeenLastCalledWith('reveal')
+    expect(view.getByRole('alert').textContent).toBe('Window limit exceeded')
+  })
+
+  it('keeps an oversized preview without local desktop support read-only', async () => {
+    const read = vi.fn(async () => { throw new WorkspaceResourceError('workspace-file/too-large', 'Page limit exceeded') })
+    const view = renderPreview(read)
+    await view.findByText('Page limit exceeded')
+    expect(view.queryByRole('button', { name: labels.openNative })).toBeNull()
+    expect(view.queryByRole('button', { name: labels.revealOriginal })).toBeNull()
+  })
+
+  it('returns to a text preview after reloading a smaller file following a desktop failure', async () => {
+    const read = vi.fn<Parameters<typeof renderPreview>[0]>()
+      .mockRejectedValueOnce(new WorkspaceResourceError('workspace-file/too-large', 'Page limit exceeded'))
+      .mockResolvedValueOnce({ path: request.path, offset: 1, limit: 2, text: 'Shorter text', eof: true, version: 'v2' })
+    const nativeOpen = vi.fn(async () => { throw new Error('Viewer unavailable') })
+    const view = renderPreview(read, { nativeOpen })
+    fireEvent.click(await view.findByRole('button', { name: labels.openNative }))
+    await view.findByText('Viewer unavailable')
+    view.setVersion('v2')
+    fireEvent.click(view.getByRole('button', { name: labels.reload }))
+    await view.findByText('Shorter text')
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(view.queryByRole('button', { name: labels.openNative })).toBeNull()
+    expect(view.queryByRole('button', { name: labels.revealOriginal })).toBeNull()
+  })
+
   it('surfaces a native-open failure as the preview alert', async () => {
     const read = vi.fn(async () => { throw new WorkspaceResourceError('workspace-file/not-text', 'binary') })
     const readBytes = vi.fn(async () => ({ path: request.path, offset: 0, bytes: 'AAEC', eof: true, version: 'v1' }))
     const nativeOpen = vi.fn(async () => { throw new Error('path open failed: no handler') })
-    const h = harness()
-    const view: { zoom?: ZoomPreference } = {}
-    const rendered = render(<PreviewResourceBinding resources={h.resources} request={request}>{resource =>
-      <WorkspaceFilePreview request={request} read={read} readBytes={readBytes} nativeOpen={nativeOpen}
-        resource={resource} close={vi.fn()} labels={labels} zoomLabels={zoomLabels} view={view} />
-    }</PreviewResourceBinding>)
+    const rendered = renderPreview(read, { readBytes, nativeOpen })
     await waitFor(() => { expect(rendered.getByText(/AAEC/)).toBeTruthy() })
     fireEvent.click(rendered.getByRole('button', { name: 'Open a copy in the default app' }))
     await waitFor(() => { expect(rendered.getByRole('alert').textContent).toBe('path open failed: no handler') })
@@ -357,9 +410,11 @@ describe('WorkspaceFilePreview failure paths', () => {
   it('contains a failed binary access fallback and retains the error', async () => {
     const read = vi.fn(async () => { throw new WorkspaceResourceError('workspace-file/not-text', 'binary') })
     const readBytes = vi.fn(async () => { throw new WorkspaceResourceError('collaboration-forbidden', 'denied') })
-    const view = renderPreview(read, { readBytes })
+    const view = renderPreview(read, { readBytes, nativeOpen: vi.fn() })
     await waitFor(() => { expect(view.resources.source(request).getSnapshot()).toMatchObject({ status: 'failed', error: { code: 'access-revoked' } }) })
     expect(view.getByRole('alert').textContent).toBe('denied')
+    expect(view.queryByRole('button', { name: labels.openNative })).toBeNull()
+    expect(view.queryByRole('button', { name: labels.revealOriginal })).toBeNull()
   })
 
   it('ignores a binary fallback rejection after unmount', async () => {

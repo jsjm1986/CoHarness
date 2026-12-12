@@ -3,35 +3,15 @@
 from __future__ import annotations
 
 import json
+import runpy
 import shutil
 import subprocess
-import sys
-import tempfile
-import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
 
-def remove_tree(root: Path) -> None:
-    """Remove a tree, tolerating the lag with which Windows releases process handles.
-
-    A native Office engine executable can still hold its image file briefly after
-    the harness reports termination, so a locked-file failure retries for a bounded
-    window instead of failing cleanup; POSIX deletion is immediate and unchanged.
-    """
-    if sys.platform != "win32":
-        shutil.rmtree(root)
-        return
-    deadline = time.monotonic() + 30
-    while True:
-        try:
-            shutil.rmtree(root)
-            return
-        except (PermissionError, NotADirectoryError):
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(0.5)
+runtime_workspace = runpy.run_path(Path(__file__).with_name("runtime-workspace.py"))["runtime_workspace"]
 
 
 @contextmanager
@@ -39,9 +19,7 @@ def workspace(artifacts: Path | None = None, *, prefix: str = "dsh-office-render
     """Retain only Office inputs, PNG batches, and errors before cleaning the temporary root."""
     if artifacts is not None:
         artifacts.mkdir(parents=True, exist_ok=False)
-    temporary = tempfile.mkdtemp(prefix=prefix)
-    try:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix=prefix) as root:
         try:
             yield root
         except Exception as error:
@@ -64,8 +42,6 @@ def workspace(artifacts: Path | None = None, *, prefix: str = "dsh-office-render
                             for file in batch.iterdir():
                                 if file.is_file() and (file.suffix == ".png" or file.name == "manifest.json"):
                                     shutil.copy2(file, destination / file.name)
-    finally:
-        remove_tree(Path(temporary))
 
 
 def copy_documents(directory: Path) -> dict[str, Path]:

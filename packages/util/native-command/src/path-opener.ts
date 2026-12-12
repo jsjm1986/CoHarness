@@ -166,7 +166,7 @@ async function openWslPath(path: string, signal: AbortSignal, run: PathOpenerRun
 
 /** Dispatch one shell-free platform command for the requested open intent. */
 async function openNativePathWithIntent(
-  path: string,
+  target: string,
   signal: AbortSignal,
   intent: PathOpenIntent,
   internals: PathOpenerInternals = {},
@@ -175,6 +175,8 @@ async function openNativePathWithIntent(
   const run = internals.run ?? runNativeCommand
   const env = internals.env ?? process.env
   const wsl = platform === 'linux' && isWsl(internals)
+  // Keep the relative path intact across symlinks while distinguishing it from a launcher option.
+  const path = platform !== 'win32' && target.startsWith('-') ? `./${target}` : target
 
   if (!wsl && intent === 'default' && BROWSER_DOCUMENTS.has(extname(path).toLowerCase())
     && await openInBrowser(path, signal, platform, run, env)) return
@@ -223,7 +225,7 @@ export function canOpenNativePath(internals: PathOpenerInternals = {}): boolean 
 /**
  * Open a filesystem path with the operating system's default application, or
  * with the default browser when the path names a document a browser renders.
- * @param path - absolute or host-resolvable path (caller owns resolution).
+ * @param path - absolute or host-resolvable path. Leading hyphens in relative filenames are preserved.
  * @param signal - caller/connection lifetime; abort terminates the native command.
  * @param internals - Platform, environment, and runner hooks for deterministic tests.
  */

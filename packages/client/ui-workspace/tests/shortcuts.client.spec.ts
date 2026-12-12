@@ -93,8 +93,10 @@ describe('workspace shortcut ownership', () => {
     ])
     expect(b.registry.catalog.getSnapshot().every(row => row.keys.length > 0)).toBe(true)
     expect(b.registry.catalog.getSnapshot().map(row => row.aria)).toEqual([
-      'Alt+Meta+N', 'Alt+Meta+K', 'Alt+Meta+O', 'Shift+Meta+R', 'Shift+Meta+F', 'Alt+Meta+A',
+      'Alt+Meta+N', 'Alt+Meta+K', 'Alt+Meta+O', 'Alt+Shift+Meta+R', 'Shift+Meta+F', 'Alt+Meta+A',
     ])
+    expect(b.registry.dispatch(key('KeyR', { shift: true }), context, vi.fn()).status).toBe('pass')
+    expect(b.registry.dispatch(key('KeyR', { shift: true, alt: true }), context, vi.fn()).status).toBe('handled')
     await b.fiber.dispose()
     expect(b.registry.catalog.getSnapshot()).toEqual([])
   })
@@ -119,6 +121,18 @@ describe('workspace shortcut ownership', () => {
     b.controls.directoryBusy(false)
     b.directory.set(false)
     expect(b.registry.dispatch(key('KeyO'), context, consume).status).toBe('blocked')
+  })
+
+  it('blocks rename and archive of a blank Session in command and shortcut dispatch', async () => {
+    const b = await bench()
+    b.list.set({ ...b.list.getSnapshot(), byId: { [sid('a')]: { ...row('a'), blank: true } } })
+    for (const id of ['session.rename', 'session.archive']) {
+      expect(b.commands.get(id)!.resolve(context)).toMatchObject({ status: 'blocked' })
+    }
+    expect(b.registry.dispatch(key('KeyR', { alt: true }), context, vi.fn()).status).toBe('blocked')
+    expect(b.registry.dispatch(key('KeyA', { shift: true }), context, vi.fn()).status).toBe('blocked')
+    expect(b.controls.state.getSnapshot().renameTarget).toBeNull()
+    expect(b.archiveSession).not.toHaveBeenCalled()
   })
 
   it('captures rename and archive targets while the current Session changes', async () => {

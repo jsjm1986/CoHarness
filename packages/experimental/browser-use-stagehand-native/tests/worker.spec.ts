@@ -2,6 +2,7 @@
 
 import type { MessagePort } from 'node:worker_threads'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { NativeBrowserConfig } from '../src/native.ts'
 import { answer, request } from '../src/worker-rpc.ts'
 
 const transport = vi.hoisted(() => ({ port: null as MessagePort | null, data: {} as unknown }))
@@ -19,13 +20,13 @@ vi.mock('@browserbasehq/stagehand', async importActual => ({
 let peer: MessagePort | undefined
 afterEach(() => { transport.port?.close(); peer?.close(); transport.port = null; peer = undefined })
 
-async function prepare() {
+async function prepare(connection: Pick<NativeBrowserConfig, 'mode' | 'cdpEndpoint' | 'extensionId' | 'executablePath'> = { mode: 'attach', cdpEndpoint: 'http://fixture' }) {
   vi.resetModules()
   const { MessageChannel } = await vi.importActual<typeof import('node:worker_threads')>('node:worker_threads')
   const channel = new MessageChannel()
   transport.port = channel.port1
   peer = channel.port2
-  transport.data = { model: { provider: 'browser-fixture', model: 'browser-model' }, mode: 'attach', cdpEndpoint: 'http://fixture', headless: true, operationTimeoutMs: 30000, shutdownGraceMs: 5000 }
+  transport.data = { model: { provider: 'browser-fixture', model: 'browser-model' }, ...connection, headless: true, operationTimeoutMs: 30000, shutdownGraceMs: 5000 }
   const { fixture, resetFixture } = await import('@browserbasehq/stagehand') as unknown as typeof import('./fixtures/stagehand.ts')
   resetFixture()
   return { fixture, peer }
@@ -53,6 +54,38 @@ it('reports initialization failure without closing an external browser', async (
   await import('../src/worker.ts')
   await expect(request(peer, 'ready')).rejects.toThrow('Fixture extension unavailable')
   expect(fixture.browsers[0]?.closed).toBe(false)
+})
+
+it('attaches to the extension selected by the host', async () => {
+  const { fixture, peer } = await prepare({ mode: 'attach', cdpEndpoint: 'http://fixture', extensionId: 'fixture-extension' })
+  await import('../src/worker.ts')
+  await request(peer, 'ready')
+  expect(fixture.browsers[0]?.options).toEqual({ cdpUrl: 'http://fixture', extensionId: 'fixture-extension' })
+  await request(peer, 'close')
+})
+
+it('requires the host to supply the endpoint of a launched browser', async () => {
+  const { fixture, peer } = await prepare({ mode: 'launch', executablePath: '/fixture/chromium' })
+  await import('../src/worker.ts')
+  await expect(request(peer, 'ready')).rejects.toThrow(/expected string/i)
+  expect(fixture.browsers).toHaveLength(0)
+})
+
+it('reports a missing reply port and stops the worker', async () => {
+  const { peer } = await prepare()
+  await import('../src/worker.ts')
+  await request(peer, 'ready')
+  const stopped = Promise.withResolvers<number>()
+  const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.stubGlobal('process', { ...process, exit: stopped.resolve })
+  try {
+    peer.postMessage({ method: 'close', args: undefined })
+    expect(await stopped.promise).toBe(1)
+    expect(diagnostic).toHaveBeenCalledWith('Stagehand Worker protocol failed:', expect.objectContaining({ name: 'ZodError' }))
+  } finally {
+    vi.unstubAllGlobals()
+    diagnostic.mockRestore()
+  }
 })
 
 it('rejects startup outside a Worker', async () => {

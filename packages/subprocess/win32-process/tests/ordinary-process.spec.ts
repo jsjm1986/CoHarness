@@ -249,6 +249,31 @@ describe('ordinary Job process operations', () => {
     expect(isJobEmpty(exited, 50n as NativePtr)).toBe(true)
   })
 
+  it('keeps observing an unassigned ordinary child until its exit is confirmed', () => {
+    vi.useFakeTimers()
+    try {
+      const resumeThread = vi.fn(() => 1)
+      const closeHandle = vi.fn(() => 1)
+      const terminateProcess = vi.fn(() => 0)
+      const bindings = api({
+        assignProcessToJobObject: vi.fn(() => 0),
+        resumeThread, closeHandle, terminateProcess,
+        waitForSingleObject: vi.fn(() => 0).mockReturnValueOnce(WAIT_TIMEOUT).mockReturnValueOnce(WAIT_TIMEOUT),
+      })
+      expect(() => spawnCurrentTokenJobProcess(bindings, options())).toThrow('Child exit remains unconfirmed')
+      expect(resumeThread).not.toHaveBeenCalled()
+      expect(closeHandle).not.toHaveBeenCalledWith(60n)
+      vi.advanceTimersToNextTimer()
+      expect(terminateProcess).toHaveBeenCalledTimes(2)
+      expect(closeHandle).not.toHaveBeenCalledWith(60n)
+      vi.advanceTimersToNextTimer()
+      expect(closeHandle).toHaveBeenLastCalledWith(60n)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('reports wait and exit-code query failures', () => {
     const processWait = api({ waitForSingleObject: vi.fn(() => 0xFFFFFFFF) })
     expect(() => pollProcessExit(processWait, 60n as NativePtr)).toThrow(Win32Error)

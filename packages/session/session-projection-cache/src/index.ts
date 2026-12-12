@@ -85,9 +85,9 @@ interface DirtyState {
  * domain at init, checkpoints live sessions on a throttled write-behind
  * (count/interval triggers from {@link Config}) plus three mandatory points —
  * session creation, `turn/end`, and session disposal (the live-to-cold
- * moment) — and serves the
- * cached rows for a session header. Every durable write is fail-soft:
- * failures log a warning and the cache self-heals on the next write.
+ * moment) — and serves cached rows for a session header. Background checkpoint
+ * failures log a warning and leave the cache stale until a later successful
+ * write. Explicit `write(session)` calls reject on storage failure.
  */
 export class SessionProjectionCache extends Service {
   static inject = ['storageDomain', 'sessionProjections', 'sessions']

@@ -9,7 +9,7 @@
 - **Gateway 插件测试**（`pnpm run test:plugins`）运行与 Runtime CI 相同的源码测试套件。插件变更也会触发 Gateway 集成检查（[详情](../.agents/notes/implemented/testing/2026-09-17-required-gateway-plugin-tests.zh.md)）。
 
 - **单元测试**（`pnpm run test`）：Vitest 运行位于所属代码旁的包／示例 `tests/**` 与 `scripts/**/*.spec.ts`。每个注册表需要 HMR（热模块替换）安全测试：释放贡献内容的 fiber 并断言清理完成。优先覆盖边界情况、失败、顺序、竞态与永久回归；见 `packages/core/agent-loop/tests/contract-regressions.spec.ts`。
-- **覆盖率门禁**（`pnpm run test:coverage`）：门禁级运行，对 `packages/*/*/src` 按文件 100% 覆盖。未覆盖的行可能是应删除的死代码。覆盖率是必要条件，但不能证明交付行为。`packages/shell/pwsh-local/src` 需要真实的 `pwsh`：无 `pwsh` 的主机上执行器套件自动跳过且 `vitest.config.ts` 豁免该文件；CI 自带 pwsh 并按完整标准执行门禁。
+- **覆盖率门禁**（`pnpm run test:coverage`）：[覆盖率策略](../scripts/coverage-policy.ts)要求 `packages/*/*/src` 中入选的每个文件达到 100%。策略排除指定路径、[已登记的缺口](../scripts/coverage-baseline.ts)，以及受平台或缺少 `pwsh` 等工具限制的文件。分区执行在替换 `coverage/` 前会独占锁定工作树。同一工作树内请依次执行。
 - **无密钥 e2e**（`pnpm run test:e2e:keyless`）：无密钥 Loader／进程集成套件（`scripts/keyless-e2e-suites.ts`），在无密钥 CI 中与 `test:expected` 和 `built-bin-smoke` 并行运行（[层级拆分](../.agents/notes/implemented/testing/2026-12-06-separate-keyless-e2e-from-provider-proof.zh.md)）。
 - **真实 API e2e**（`pnpm run test:e2e`）：带密钥的真实提供方测试（DeepSeek、`EXA_API_KEY`、`PERPLEXITY_API_KEY` 等），缺密钥时自动跳过并排除无密钥套件（[真实 API e2e](../.agents/notes/implemented/testing/2026-06-19-real-api-e2e-ci.zh.md)）。
 - **快照**（`pnpm run test:snapshot`）：无密钥预期输出覆盖传输约定与呈现；持久化日志固定组装后的后端行为。ACP 启动自动化服务器示例、回放录制会话，并对归一化 JSON-RPC 与重新持久化的日志执行 diff（[ACP 快照 Agent Note](../.agents/notes/implemented/testing/2026-06-19-acp-snapshot-tests.zh.md)）；headless 场景通过未导出的 JSONL 测试 driver 启动各自显式的示例组装，`apps/cli` 负责产品 CLI（命令行界面）`dsh --profile headless` 的验收。transcript（文本记录）变化时使用 `test:snapshot:record`，回放输入仍有效时使用 `test:snapshot:refresh`；请审查每一处 JSONL 与预期差异。一个 ACP 场景（`text-turn`）固定完整的系统提示词与工具 schema 内容；其他 fixture（测试前置数据）将其 token 化，因此修改只会扰动一行（[pinned-header Agent Note](../.agents/notes/archived/testing/2026-07-06-pin-request-header-content-in-one-scenario.md)）。
@@ -21,7 +21,9 @@
 
 ## spec 如何执行
 
-分叉（fork）worker 并发运行 spec 文件，覆盖率门禁拆分为并发分区，自托管运行器共享一台主机与一个卷。被隔离的只有进程：端口、可预测路径、外部命名空间与被继承的子进程都不在隔离范围内。每个获取的资源都必须经清理释放；一个只有单独运行才能通过的 spec 是缺陷，而非不稳定的运行器。[dsh-ci-test-reliability](../.agents/skills/dsh-ci-test-reliability/SKILL.md) 负责分配、恢复、同步、超时预算、平台与清理规则；其[故障诊断工作流](../.agents/skills/dsh-ci-test-reliability/references/ci-flake-diagnosis.md)用于对概率性失败进行分类。
+分叉（fork）worker 并发执行 spec。覆盖率按分区并行运行。自托管运行器共享主机和卷。被隔离的只有进程：端口、可预测路径、外部命名空间与被继承的子进程都不在隔离范围内。每个获取的资源都必须经清理释放；一个只有单独运行才能通过的 spec 是缺陷，而非不稳定的运行器。[dsh-ci-test-reliability](../.agents/skills/dsh-ci-test-reliability/SKILL.md) 负责分配、恢复、同步、超时预算、平台与清理规则；其[故障诊断工作流](../.agents/skills/dsh-ci-test-reliability/references/ci-flake-diagnosis.md)用于对概率性失败进行分类。
+
+分布式覆盖率先分配 spec，再均衡各运行器内的分区。
 
 ## 带密钥策略：推理（inference）在这里很便宜
 

@@ -212,7 +212,7 @@ describe('ensureSshRealm', () => {
     } finally { error.mockRestore() }
   })
 
-  it('treats a grant revoked before readiness settled as a mount failure', async () => {
+  it('rejects an already revoked grant before constructing a connection', async () => {
     const controller = new AbortController()
     const release = vi.fn()
     const grants = new Map<number, ResolvedGrant>([
@@ -229,6 +229,36 @@ describe('ensureSshRealm', () => {
     // The dead generation unwinds through ensureStanding's own rollback; the
     // revoke listener never fired, so no explicit realm retirement ran.
     expect(invalidated).toEqual([])
+  })
+
+  it('retires a connection revoked while readiness is pending without mounting providers', async () => {
+    const ready: PromiseWithResolvers<void> = Promise.withResolvers()
+    shared.nextReady = ready.promise
+    const controller = new AbortController()
+    const release = vi.fn()
+    const { ctx, scopeCtx } = await realmHost(new Map([
+      [7, { config: { host: 'h' }, signal: controller.signal, userId: 9, release }],
+    ]))
+    const { hooks, invalidated, presets } = roster()
+    ensureSshRealm(presets as never, 'ssh-target/7/u9', 7)
+    const mounting = hooks.get('ssh-target/7/u9')!(scopeCtx)
+    const reason = new Error('grant ended during connection setup')
+    try {
+      await vi.waitFor(() => { expect(shared.connections).toHaveLength(1) })
+      expect(shared.connections[0]?.ready).toBe(ready.promise)
+      expect(providersOrder()).toEqual([])
+      controller.abort(reason)
+      expect(invalidated).toEqual(['ssh-target/7/u9'])
+      expect(shared.dispose).toHaveBeenCalledOnce()
+    } finally {
+      ready.resolve()
+      await Promise.allSettled([mounting])
+    }
+    await expect(mounting).rejects.toMatchObject({ stage: 'connect', targetId: 7, cause: reason })
+    expect(providersOrder()).toEqual([])
+    expect(release).toHaveBeenCalledOnce()
+    await ctx.fiber.dispose()
+    expect(release).toHaveBeenCalledOnce()
   })
 
   it('passes through ssh/forbidden authorization denials without re-wrapping', async () => {

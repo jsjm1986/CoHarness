@@ -101,6 +101,8 @@ interface GatewayRuntimeCredential {
   /** Registered computer supplied by the launcher. Legacy launch credentials omit it. */
   nodeId?: Branded<'RuntimeNodeId'>
   token: string
+  /** Generation-specific key for authenticated reconnect checks after the Gateway restarts. */
+  reconnectProbeKey?: string
   principalPublicKey: string
   /** Present only when this managed release enables private event-connection renewal. */
   streamPrincipalRenewal?: StreamPrincipalRenewalConfig
@@ -274,7 +276,7 @@ interface CollaborationAuthority {
    * @param interactionId - stable approval or question request id.
    * @param outcome - exact response payload being committed.
    * @param callId - tool call id when the pending interaction carries one.
-   * @returns true for the first accepted responder; false after another responder won.
+   * @returns true for the first response or the same responder's identical approval retry after a lost receipt.
    */
   claimInteraction(
     sessionId: SessionId,

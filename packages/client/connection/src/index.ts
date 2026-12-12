@@ -317,7 +317,7 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
   // request-context plugins use, so API handlers read the admitted mode
   // synchronously through `requestInteractions`.
   const unbind = ctx.on('connection/request', (request, next) =>
-    bindRequestInteractions(browserAuth.scopeInteractions(request), next))
+    bindRequestInteractions(ctx, browserAuth.scopeInteractions(request), next))
   const ingress = ctx.plugin((scope) => {
     const connection = new HostConnectionService(
       scope,

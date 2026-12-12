@@ -5,6 +5,8 @@ import { join, resolve } from 'node:path'
 import { load as parseYaml } from 'js-yaml'
 import { describe, expect, it } from 'vitest'
 import { classifyCiPrProofs, parseProviderAcceptance } from './ci-pr-proofs.ts'
+import { classifyCiPrScope } from './ci-pr-scope.ts'
+import { BUILT_BIN_SMOKE_SUITES, KEYLESS_INTEGRATION_E2E_SUITES } from './keyless-e2e-suites.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const callees = ['sandbox.yml', 'e2e.yml', 'pi-ai-provider-e2e.yml', 'release.yml', 'release-vendor.yml', 'landlock-run.yml']
@@ -61,6 +63,20 @@ describe('additional PR proof selection', () => {
     expect(proofs(['native/system/src/index.ts'])).toMatchObject({ releasePack: true, nativePack: true, sandbox: true, nativeWindows: true })
     expect(proofs(['vendor/cordis/src/index.ts'])).toMatchObject({ releasePack: true, vendorPack: true, nativePack: true, provider: true, piAi: false })
     expect(proofs(['scripts/release/pack.ts'])).toMatchObject({ releasePack: true, vendorPack: true })
+  })
+
+  it('routes registered keyless suites to consumers without dropping any other input from provider selection', () => {
+    const suites = [...BUILT_BIN_SMOKE_SUITES, ...KEYLESS_INTEGRATION_E2E_SUITES]
+    for (const suite of suites) expect(classifyCiPrScope([suite], '').runExpensive, suite).toBe(true)
+    expect(proofs(suites)).toMatchObject({ provider: false, piAi: false, reasons: { provider: [], piAi: [] } })
+    const cli = 'apps/cli/tests/profiles/sdk/keyless-smoke.e2e.ts'
+    expect(proofs([cli])).toMatchObject({ nativeWindows: true, sandbox: true })
+    for (const other of ['apps/cli/tests/profiles/sdk/new.e2e.ts', 'scripts/keyless-e2e-suites.ts',
+      'packages/llm/llm/src/index.ts', 'apps/cli/tests/profiles/sdk/shared.ts', 'future-runtime.unknown']) {
+      const mixed = proofs([cli, other])
+      expect(mixed.provider, other).toBe(true)
+      expect(mixed.reasons.provider).toEqual(proofs([other]).reasons.provider)
+    }
   })
 
   it('requires DeepSeek and records unsupported provider impact without claiming successful acceptance', () => {

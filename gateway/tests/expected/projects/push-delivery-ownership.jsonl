@@ -6,6 +6,7 @@
 {"scenario":"invalid-after-reassign","outgoingCalls":1,"status":"failed","attempts":1,"currentOwner":"other","transportAborted":null}
 {"scenario":"timeout","outgoingCalls":1,"status":"failed","attempts":1,"currentOwner":"creator","transportAborted":true}
 {"scenario":"gateway-completion","aborted":"inserted","completed":"inserted","duplicate":"duplicate","invalidCredentialStatus":401,"outgoingCalls":1,"completedEventCommittedBeforeSend":true,"status":"sent"}
+{"scenario":"personal-completion","response":200,"outgoingCalls":1}
 {"scenario":"personal-source-current","secondComputerAllowed":true,"outgoingCalls":1,"claimed":1}
 {"scenario":"device-delivery-receipt","wrongOwner":"missing","opened":"recorded","repeated":"recorded","delivered":true}
 {"scenario":"personal-child-current","secondComputerAllowed":true,"outgoingCalls":1,"claimed":1}

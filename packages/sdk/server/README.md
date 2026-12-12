@@ -36,6 +36,8 @@ The `jsonrpc` plugin serves newline-delimited JSON-RPC over stdio so out-of-proc
 
 `maxTokensAsSuccess` defaults to `false` and affects only the deployment-mapped status on `subagent.finished`; root-session prompts have no prompt-level status. `JsonRpcConfig.input`, `output`, and `exit` are runtime-only transport hooks; production uses process stdio and `process.exit`. The JSON-RPC transport defaults to 1 MiB input lines, 1,000 pending requests, 100 concurrent inbound handlers, and 8 MiB queued output. The server additionally limits live sessions to 1,000, prompt content to 4 MiB and 1,000 content blocks; all bounds are configurable positive integers and reject excess work.
 
+A successful child setup publishes `subagent.started` before its setup events. Each setup event reaches the SDK once, in log order. Setup failure emits neither the child start nor its private events.
+
 <a id="stdout-is-the-protocol"></a>
 ## stdout is the protocol
 

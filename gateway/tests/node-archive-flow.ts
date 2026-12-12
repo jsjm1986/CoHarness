@@ -80,6 +80,23 @@ export async function verifyPublishedArchive(ctx:PostgresRuntimeContext, content
     const conversations = new PostgresConversationStore(ctx.pool, store).forRuntime(scope, subject)
     await conversations.create({ ...scope, id: discarded, projectId: b.projectId, creatorUserId: user.id,
       sessionFormatVersion: 1, createdAt: 1000, visibility: 'project', cwd: workspace })
+    const direct = randomUUID(), directPath = join(workspace, direct + '.bin')
+    await conversations.create({ ...scope, id: direct, projectId: b.projectId, creatorUserId: user.id,
+      sessionFormatVersion: 1, createdAt: 1000, visibility: 'project', cwd: workspace })
+    await writeFile(directPath, data)
+    try {
+      await content.query(`INSERT INTO node_content.content_files(organization_id,runtime_id,project_id,owner_user_id,session_id,kind,local_path,sha256,byte_length,media_type)
+        VALUES($1,$2,$3,$4,$5,'attachment',$6,$7,$8,'text/plain')`,
+      [b.organizationId, b.runtimeId, b.projectId, user.id, direct, directPath, digest, Buffer.byteLength(data)])
+      await conversations.removeTree(b.organizationId, direct)
+      await expect(readFile(directPath, 'utf8')).resolves.toBe(data)
+      expect((await ctx.pool.query('SELECT FROM harness.conversation_archive_file_cleanup WHERE local_path=$1', [directPath])).rowCount).toBe(0)
+      expect(await owner.cleanupDue()).toBe(1)
+      await expect(stat(directPath)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await owner.cleanupDue()).toBe(0)
+    } finally {
+      await rm(directPath, { force: true })
+    }
     const discardedSnapshot = { runtime: target, revision: 4, archivedSessionIds: [discarded], sessions: [{ sessionId: discarded, header: {} }] }
     await runtime.syncRuntimeSnapshot(discardedSnapshot, target)
     const { archive_id: discardedArchive } = (await content.query<{ archive_id: ConversationArchiveId }>(`SELECT archive_id

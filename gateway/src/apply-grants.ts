@@ -1,4 +1,5 @@
-import { closeSync, constants, fchmodSync, fchownSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, realpathSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fchmodSync, fchownSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { GatewayConfig } from './config.ts'
 import type { EffectiveGrant } from './projects.ts'
@@ -23,18 +24,18 @@ export function writeGrantsFile(cfg: GatewayConfig, username: string, grants: Ef
 }
 
 /**
- * Write one Runtime's complete directory grant projection.
+ * Publish the complete directory grant projection by replacing a verified sibling file.
  * @param dshHome - assigned private Runtime directory.
  * @param grants - effective grants for this exact Runtime.
  * @param containmentRoot - managed root under which an ordinary directory may be provisioned.
- * @param options - use the existing home for a verified recovery binding, and retain directory descriptors for systemd preparation.
+ * @param options - retained and systemd homes must already exist. Account provisioning owns systemd directory creation.
  * @returns absolute path of the written projection.
  */
 export function writeRuntimeGrantsFile(dshHome: string, grants: EffectiveGrant[], containmentRoot?: string, options?: GrantProjectionOptions): string {
   const resolvedHome = resolve(dshHome)
   if (options?.systemd === true) {
     if (!options.existingHome && containmentRoot !== undefined) managedSubpath(resolve(containmentRoot), resolvedHome)
-    const directory = LinuxRuntimeDirectory.open(dshHome, !options.existingHome)
+    const directory = LinuxRuntimeDirectory.open(dshHome)
     try {
       const existing = lstatSync(directory.entry('directory-grants.json'), { throwIfNoEntry: false })
       if (existing !== undefined && (!existing.isFile() || existing.nlink !== 1)) throw new Error('Runtime grants projection must be a regular file with one link')
@@ -66,17 +67,37 @@ export function writeRuntimeGrantsFile(dshHome: string, grants: EffectiveGrant[]
   const entry = lstatSync(path, { throwIfNoEntry: false })
   if (entry?.isSymbolicLink()) throw new Error(`runtime grants file must not be a symbolic link: ${path}`)
   if (entry !== undefined && !entry.isFile()) throw new Error(`runtime grants path is not a file: ${path}`)
-  const noFollow = constants.O_NOFOLLOW ?? 0
-  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | noFollow, 0o600)
+  if (entry && entry.nlink !== 1) throw new Error('Runtime grants file identity changed')
+  const temporary = join(resolvedHome, '.directory-grants-' + randomUUID() + '.tmp')
+  const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600)
+  let published = false
   try {
-    const opened=fstatSync(fd),currentHome=lstatSync(resolvedHome)
-    if(!opened.isFile()||opened.nlink!==1||entry!==undefined&&(opened.dev!==entry.dev||opened.ino!==entry.ino))throw new Error('Runtime grants file identity changed')
-    if(currentHome.dev!==homeEntry.dev||currentHome.ino!==homeEntry.ino||options?.existingHome&&realpathSync(resolvedHome)!==resolvedHome)throw new Error('Runtime home identity changed')
-    ftruncateSync(fd,0)
-    writeFileSync(fd, JSON.stringify(grants, null, 2), { encoding: 'utf8' })
-    if (process.platform !== 'win32') { fchownSync(fd, homeEntry.uid, homeEntry.gid); fchmodSync(fd, 0o600) }
+    let opened: ReturnType<typeof fstatSync>
+    try {
+      opened = fstatSync(fd)
+      writeFileSync(fd, JSON.stringify(grants, null, 2), { encoding: 'utf8' })
+      if (process.platform !== 'win32') {
+        fchownSync(fd, homeEntry.uid, homeEntry.gid)
+        fchmodSync(fd, 0o600)
+      }
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    const currentHome = lstatSync(resolvedHome)
+    if (currentHome.dev !== homeEntry.dev || currentHome.ino !== homeEntry.ino || options?.existingHome && realpathSync(resolvedHome) !== resolvedHome) {
+      throw new Error('Runtime home identity changed')
+    }
+    const staged = lstatSync(temporary)
+    const current = lstatSync(path, { throwIfNoEntry: false })
+    if (!staged.isFile() || staged.nlink !== 1 || staged.dev !== opened.dev || staged.ino !== opened.ino ||
+      current?.dev !== entry?.dev || current?.ino !== entry?.ino || current && current.nlink !== 1) {
+      throw new Error('Runtime grants file identity changed')
+    }
+    renameSync(temporary, path)
+    published = true
   } finally {
-    closeSync(fd)
+    if (!published) rmSync(temporary, { force: true })
   }
   return path
 }
@@ -126,9 +147,15 @@ export class GrantRestartError extends Error {
   }
 }
 
+type GrantServices = Pick<GatewayDeps, 'cfg' | 'projects' | 'users' | 'instances' | 'audit'>
+type GrantResult = 'restarted' | 'written' | 'deleted'
+const pendingByManager = new WeakMap<GrantServices['instances'], Map<number, Promise<void>>>()
+
 /**
+ * Serialize owner reads, grant writes and restarts for each user on this instance manager.
  * Recompute a user's grants file; restart an active owner's instance when it is `ready` or `starting`; disabled owners stop without restarting.
- * Restart failure writes `admin.instances.restart-failed` (actor as `userId`) then rethrows
+ * Stop failure writes `admin.instances.stop-failed` and propagates because the old grants may remain active.
+ * Start failure writes `admin.instances.restart-failed` (actor as `userId`) then rethrows
  * as {@link GrantRestartError}; an audit-write failure replaces the restart error instead.
  * @param deps - cfg, projects, users, instances, audit
  * @param userId - user whose grants changed
@@ -136,10 +163,27 @@ export class GrantRestartError extends Error {
  * @returns `'restarted'` after stop+start, `'written'` for a stopped instance or disabled owner after stop, or `'deleted'` after a confirmed concurrent account deletion.
  */
 export async function applyGrantsToUser(
-  deps: Pick<GatewayDeps, 'cfg' | 'projects' | 'users' | 'instances' | 'audit'>,
+  deps: GrantServices,
   userId: number,
   actorId: number,
-): Promise<'restarted' | 'written' | 'deleted'> {
+): Promise<GrantResult> {
+  let pending = pendingByManager.get(deps.instances)
+  if (!pending) {
+    pending = new Map()
+    pendingByManager.set(deps.instances, pending)
+  }
+  const prior = pending.get(userId) ?? Promise.resolve()
+  const current = prior.then(() => projectUserGrants(deps, userId, actorId))
+  const tail = current.then(() => undefined, () => undefined)
+  pending.set(userId, tail)
+  try {
+    return await current
+  } finally {
+    if (pending.get(userId) === tail) pending.delete(userId)
+  }
+}
+
+async function projectUserGrants(deps: GrantServices, userId: number, actorId: number): Promise<GrantResult> {
   const user = await deps.users.getById(userId)
   if (user === null) {
     if (await confirmedDeleted(deps.users, userId)) return 'deleted'
@@ -161,16 +205,19 @@ export async function applyGrantsToUser(
       const address = target.runtimeId === undefined ? userId : target
       const state = await deps.instances.stateOf(address)
       if (state !== 'ready' && state !== 'starting') continue
+      let stopped = false
       try {
         await deps.instances.stop(address, 'access-change')
+        stopped = true
         if (user.status !== 'active') continue
         await deps.instances.ensureRunning(subject)
         restarted = true
       } catch (error) {
         if (await confirmedDeleted(deps.users, userId, { error })) return 'deleted'
-        await deps.audit.write({ userId: actorId, action: 'admin.instances.restart-failed',
+        await deps.audit.write({ userId: actorId, action: stopped ? 'admin.instances.restart-failed' : 'admin.instances.stop-failed',
           detail: JSON.stringify({ userId, runtimeId: target.runtimeId, error: String(error) }) })
-        restartFailures.push(error)
+        if (stopped) restartFailures.push(error)
+        else projectionFailures.push(error)
       }
     } catch (error) {
       if (await confirmedDeleted(deps.users, userId, { error })) return 'deleted'

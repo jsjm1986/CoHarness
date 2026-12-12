@@ -33,6 +33,22 @@ function fixture() {
 }
 
 describe('SQLite stream login qualification', () => {
+  it('renews a due login once and reads it without a write until the next interval', () => {
+    const f = fixture()
+    expect(f.auth.validate(TOKEN)?.id).toBe(1)
+    expect(f.snapshot()).toMatchObject([{ last_seen_at: NOW, expires_at: NOW + 60_000 }])
+    f.db.pragma('query_only = ON')
+    expect(f.auth.validate(TOKEN)?.id).toBe(1)
+  })
+
+  it('leaves the previous activity and both deadlines unchanged during account suspension', () => {
+    const f = fixture()
+    f.db.prepare("UPDATE users SET status='disabled'").run()
+    const before = f.snapshot()
+    expect(f.auth.validate(TOKEN)).toBeNull()
+    expect(f.snapshot()).toEqual(before)
+  })
+
   it('reads an active login under SQLite query-only mode without touching either deadline or last-seen activity', () => {
     const f = fixture()
     const before = f.snapshot()

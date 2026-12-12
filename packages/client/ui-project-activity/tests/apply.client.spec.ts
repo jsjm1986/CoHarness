@@ -1,8 +1,9 @@
 /** Activity tab type, keyed seats, scope gating, and fiber teardown over the real registries. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { clientSessionKey, createSnapshotStore, ProjectUiPolicyRuntime, type SessionId, type SessionRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
+import { clientSessionKey, createSnapshotStore, ProjectUiPolicyRuntime, SlotRegistry, type SessionId, type SessionRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
 import { SidebarRightTabRegistry } from '@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tab-registry.ts'
+import { tabInfoFactory } from '@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tab-info.ts'
 import { ActivityBody, type ActivityInjected } from '../src/client/ActivityBody.tsx'
 import { ActivityTitle } from '../src/client/ActivityTitle.tsx'
 import { ACTIVITY_ID, ACTIVITY_KIND } from '../src/client/definition.tsx'
@@ -11,35 +12,24 @@ import { en, zh } from '../src/client/locales.ts'
 import { apply as hostApply } from '../src/index.ts'
 import { requestUrl } from './fetch-input.ts'
 
-interface Recorded {
-  name: string
-  key: string
-  locale?: string
-  store?: unknown
-  inject?: unknown
-  component: unknown
-}
-
 const contexts: Context[] = []
 afterEach(async () => {
   try { await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose())) }
   finally { vi.useRealTimers(); vi.restoreAllMocks() }
 })
 
-async function boot() {
+async function boot(declareFirst = true) {
   const ctx = new Context()
   contexts.push(ctx)
   const tabs = new SidebarRightTabRegistry(ctx)
   const policy = new ProjectUiPolicyRuntime()
-  const registered: Recorded[] = []
-  const slots = {
-    inject: vi.fn((_name: string, register: () => () => void) => register()),
-    register: vi.fn((options: Omit<Recorded, 'component'>, component: unknown) => {
-      const entry: Recorded = { ...options, component }
-      registered.push(entry)
-      return () => { registered.splice(registered.indexOf(entry), 1) }
-    }),
-  }
+  await ctx.plugin(SlotRegistry).await()
+  const slots = ctx.get('slots') as SlotRegistry
+  const declare = () => slots.register({ name: 'root', children: {
+    'sidebar.right.pane.tab': { kind: 'keyed', scope: 'session', inject: { hooks: { tabInfo: tabInfoFactory } } },
+    'sidebar.right.pane.tab.title': { kind: 'keyed', scope: 'session', inject: { hooks: { tabInfo: tabInfoFactory } } },
+  } }, (_props: { renderSlot?: unknown }) => null)
+  const removeRoot = declareFirst ? declare() : undefined
   const dictionaries = new Map<string, unknown>()
   const locale = {
     bind: vi.fn(() => (key: string) => key),
@@ -63,17 +53,21 @@ async function boot() {
     ctx.provide('conversationViewport', viewport as never)
   } })
   await viewportProvider.await()
-  ctx.provide('slots', slots as never)
   ctx.provide('locale', locale as never)
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { ctx, tabs, policy, registered, dictionaries, fiber, viewport, viewportProvider, sessions }
+  const release = removeRoot ?? declare()
+  const entries = () => [...slots.entries('sidebar.right.pane.tab'), ...slots.entries('sidebar.right.pane.tab.title')]
+  return { ctx, tabs, policy, slots, entries, release, declare, dictionaries, fiber, viewport, viewportProvider, sessions }
 }
 
 function body(fixture: Awaited<ReturnType<typeof boot>>, sessionId = 'session') {
   const actions = { loading: vi.fn(), refreshed: vi.fn(), appended: vi.fn(), failed: vi.fn(),
     filtered: vi.fn(), progressLoaded: vi.fn(), progressFailed: vi.fn(), progressTracking: vi.fn() }
-  const face = (fixture.registered[0]?.inject as (id: string, actions: unknown) => ActivityInjected)(sessionId, actions)
+  const injectBody = fixture.slots.entries('sidebar.right.pane.tab')[0]?.inject
+  if (!injectBody) throw new Error('Activity tab has no injected controller')
+  const invoke: (...args: never[]) => object = injectBody
+  const face = (invoke as (id: string, controls: typeof actions) => ActivityInjected)(sessionId, actions)
   const open = (signal = new AbortController().signal) => face.attach(signal, null)
   return { face, actions, open }
 }
@@ -405,12 +399,14 @@ describe('ui-project-activity apply', () => {
   })
 
   it('mounts the keyed body and title seats while the type follows project scope', async () => {
-    const { tabs, policy, registered, dictionaries } = await boot()
-    expect(registered.map(entry => [entry.name, entry.key, entry.locale, entry.component])).toEqual([
-      ['sidebar.right.pane.tab', ACTIVITY_ID, 'projectActivity', ActivityBody],
-      ['sidebar.right.pane.tab.title', ACTIVITY_ID, 'projectActivity', ActivityTitle],
-    ])
-    expect(registered[0]?.store).toBeDefined()
+    const { tabs, policy, slots, dictionaries } = await boot()
+    for (const [slot, component] of [['sidebar.right.pane.tab', ActivityBody], ['sidebar.right.pane.tab.title', ActivityTitle]] as const) {
+      const [seat] = slots.entries(slot)
+      expect(seat?.options.key).toBe(ACTIVITY_ID)
+      expect(seat?.locale).toBe('projectActivity')
+      expect(seat?.component).toBe(component)
+    }
+    expect(slots.entries('sidebar.right.pane.tab')[0]?.store).toBeDefined()
     expect(dictionaries.get('projectActivity')).toEqual({ zh, en })
 
     expect(tabs.get(ACTIVITY_KIND)).toBeUndefined()
@@ -424,22 +420,32 @@ describe('ui-project-activity apply', () => {
     expect(tabs.get(ACTIVITY_KIND)).toBeDefined()
   })
 
+  it('withdraws and reinstalls keyed activity seats when the declaring root changes', async () => {
+    const { entries, release, declare, fiber } = await boot(false)
+    expect(entries().map(entry => entry.component)).toEqual([ActivityBody, ActivityTitle])
+    release()
+    expect(entries()).toEqual([])
+    const removeNext = declare()
+    expect(entries().map(entry => entry.component)).toEqual([ActivityBody, ActivityTitle])
+    await fiber.dispose()
+    expect(entries()).toEqual([])
+    removeNext()
+  })
+
   it('scopes the tab type back out on fiber teardown (HMR safety)', async () => {
-    const { tabs, policy, fiber } = await boot()
+    const { tabs, policy, fiber, entries } = await boot()
     policy.set('project', 'follow-user', { projectId: 9 })
     expect(tabs.get(ACTIVITY_KIND)).toBeDefined()
     await fiber.dispose()
     expect(tabs.get(ACTIVITY_KIND)).toBeUndefined()
+    expect(entries()).toEqual([])
   })
 
   it('routes reveal through the viewport, translating the wire id to the project-scoped key', async () => {
-    const { registered, viewport, policy } = await boot()
-    const actions = {
-      loading: vi.fn(), refreshed: vi.fn(), appended: vi.fn(), failed: vi.fn(),
-      grouped: vi.fn(), filtered: vi.fn(),
-    }
+    const fixture = await boot()
+    const { viewport, policy } = fixture
     policy.set('project', 'follow-user', { projectId: 9 })
-    const face = (registered[0]?.inject as (sessionId: string, actions: unknown) => ActivityInjected)('session', actions)
+    const { face } = body(fixture)
     face.reveal('session-x', 12)
     expect(viewport.reveal).toHaveBeenCalledWith('project:9:session-x', 12)
     face.reveal('session-y', null)

@@ -111,6 +111,7 @@ export type WorkspaceFilesListApi = Pick<IApiClient['workspaceFiles'], 'list'>
  * @returns `''` for the workspace root, the relative path, or `undefined` when outside the root.
  */
 export function directoryRelative(path: string, cwd: string | undefined): string | undefined {
+  if (cwd === '/') return path.startsWith('/') ? path.slice(1).replace(/\/+$/, '') : undefined
   const root = cwd?.replace(/[/\\]+$/, '')
   if (root === undefined || root === '') return undefined
   const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '')

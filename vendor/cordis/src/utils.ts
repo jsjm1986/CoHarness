@@ -5,28 +5,41 @@ import type { Context, Service } from './index.ts'
 export class DisposableList<T extends WeakKey> {
   private sn = 0
   private map = new Map<number, T>()
-  private weak = new WeakMap<T, number>()
+  private weak = new WeakMap<T, number[]>()
 
   get length() {
     return this.map.size
   }
 
-  push(value: T) {
+  /**
+   * Register one value in iteration order.
+   * @param value — the entry to retain.
+   * @param prepend — place the entry before previous registrations.
+   * @returns a disposer for this registration.
+   */
+  push(value: T, prepend = false) {
     const sn = ++this.sn
-    this.map.set(sn, value)
-    this.weak.set(value, sn)
-    return () => this.map.delete(sn)
+    if (prepend) this.map = new Map([[sn, value], ...this.map])
+    else this.map.set(sn, value)
+    const registrations = this.weak.get(value) ?? []
+    registrations.push(sn)
+    this.weak.set(value, registrations)
+    return () => {
+      if (!this.map.delete(sn)) return false
+      registrations.splice(registrations.indexOf(sn), 1)
+      return true
+    }
   }
 
   delete(value: T) {
-    const sn = this.weak.get(value)
-    if (!sn) return false
-    return this.map.delete(sn)
+    const sn = this.weak.get(value)?.pop()
+    return sn !== undefined && this.map.delete(sn)
   }
 
   clear() {
     const values = [...this.map.values()]
     this.map.clear()
+    this.weak = new WeakMap()
     return values.reverse()
   }
 

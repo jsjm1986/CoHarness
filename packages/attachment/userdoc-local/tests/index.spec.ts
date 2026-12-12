@@ -192,15 +192,17 @@ describe('local user-document service', () => {
   })
 
   it('refuses an identifier that escapes the upload root through the service face', async () => {
-    const service = await store()
-    const outside = join(service.root, '..', 'outside.txt')
-    await writeFile(outside, 'secret')
-    roots.push(outside)
+    const scratch = await mkdtemp(join(tmpdir(), 'dsh-userdoc-sibling-'))
+    roots.push(scratch)
+    const service = new LocalUserDocStore(new Context(), { uploadRoot: join(scratch, 'documents') })
+    const outside = join(scratch, 'outside.txt')
+    await writeFile(outside, 'fixture')
     const outsideId = UserDocId('../outside.txt')
     await expect(service.stat(outsideId)).rejects.toMatchObject({ code: INVALID_DOCUMENT_REF_CODE })
     await expect(service.read(outsideId)).rejects.toMatchObject({ code: INVALID_DOCUMENT_REF_CODE })
     await expect(service.openRead(outsideId)).rejects.toMatchObject({ code: INVALID_DOCUMENT_REF_CODE })
     await expect(service.remove(outsideId)).rejects.toMatchObject({ code: INVALID_DOCUMENT_REF_CODE })
+    expect((await lstat(outside)).isFile()).toBe(true)
   })
 
   it('cuts off a stream that exceeds the configured single-file limit', async () => {

@@ -16,7 +16,9 @@ export const KEYLESS_INTEGRATION_E2E_SUITES: readonly string[] = [
   'examples/acp-agent/tests/cleanup.e2e.ts',
   'examples/headless-agent/tests/keyless-smoke.e2e.ts',
   'examples/headless-agent/tests/memory-keyless.e2e.ts',
+  'examples/jsonrpc-agent/tests/keyless-smoke.e2e.ts',
   'packages/context/time-context/tests/time-context.e2e.ts',
+  'packages/examples/acp-demo/tests/load-path.e2e.ts',
   'packages/experimental/browser-use-runtime/tests/mcp-cleanup.e2e.ts',
   'packages/experimental/inspector/tests/debugger.e2e.ts',
   'packages/experimental/ptc-runtime-python/tests/protocol-mirror.e2e.ts',
@@ -42,7 +44,9 @@ export const KEYLESS_INTEGRATION_E2E_SUITES: readonly string[] = [
  * (`vitest.keyless-e2e.config.ts --project built-smoke`) with `DSH_EXAMPLE_MODE=lib`.
  */
 export const BUILT_BIN_SMOKE_SUITES: readonly string[] = [
+  'apps/cli/tests/headless-shutdown.e2e.ts',
   'apps/cli/tests/profiles/headless/tests/keyless-smoke.e2e.ts',
+  'apps/cli/tests/profiles/sdk/keyless-smoke.e2e.ts',
   'apps/cli/tests/built-bin.e2e.ts',
   'apps/cli/tests/profiles/web/tests/web-default-isolation.expected.e2e.ts',
   'apps/cli/tests/profiles/web/tests/steward-rescue.expected.e2e.ts',
@@ -59,3 +63,23 @@ export const BUILT_BIN_SMOKE_SUITES: readonly string[] = [
   'packages/session/session-persistence-jsonl/tests/built-migration-worker.e2e.ts',
   'packages/lsp/lsp-stdio/tests/built-lib.e2e.ts',
 ]
+
+const keylessSuites = new Set([...KEYLESS_INTEGRATION_E2E_SUITES, ...BUILT_BIN_SMOKE_SUITES])
+
+/**
+ * @param path - repository-relative path with forward slashes.
+ * @returns whether the keyless consumer job owns this exact test file.
+ */
+export function isRegisteredKeylessSuite(path: string): boolean {
+  return keylessSuites.has(path)
+}
+
+/**
+ * @param path - repository-relative path with forward slashes.
+ * @returns whether a suite named keyless would otherwise run only with provider credentials.
+ */
+export function isUnroutedKeylessSuite(path: string): boolean {
+  return /^(?:packages\/[^/]+\/[^/]+|apps\/cli|examples\/[^/]+)\/tests\//.test(path)
+    && path.endsWith('.e2e.ts') && !path.endsWith('.expected.e2e.ts')
+    && /(?:^|[./_-])keyless[._-]/i.test(path) && !isRegisteredKeylessSuite(path)
+}

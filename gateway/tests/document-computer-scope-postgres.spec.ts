@@ -9,6 +9,8 @@ import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { PostgresDocumentLocations } from '../src/postgres/document-locations.ts'
 import type { RuntimeNodeId } from '../src/runtime-catalog.ts'
 import { PostgresDocumentCatalogService } from '../src/postgres/document-catalog-service.ts'
+import { PostgresProjectService } from '../src/postgres/project-service.ts'
+import { PostgresInstanceRepository } from '../src/postgres/instance-repository.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { PostgresUserService } from '../src/postgres/user-service.ts'
 import { removeFixtureOrganization } from './postgres-fixture-cleanup.ts'
@@ -62,6 +64,12 @@ describePg('computer-local document metadata', () => {
       await pool.query('UPDATE harness.computer_use_permissions SET enabled=true WHERE organization_id=$1 AND node_id=$2 AND user_id=$3', [organizationId, b.nodeId, account])
       await expect(locations.resolve(owner.id, { kind: 'personal', nodeId: b.nodeId as RuntimeNodeId }, 'write')).resolves.toMatchObject({ mode: 'rw', scope: { nodeId: b.nodeId } })
       expect((await catalogA.overview(owner.id, {}, true)).documents).toHaveLength(2)
+      const page = await catalogA.overview(owner.id, { limit: 1, sort: 'size-asc' }, true)
+      expect(page).toMatchObject({ totalDocuments: 2, documents: [{ bytes: 4 }], metrics: { total: 2, bytes: 12 } })
+      expect(page.nextCursor).toBeTruthy()
+      const last = await catalogA.overview(owner.id, { limit: 1, sort: 'size-asc', cursor: page.nextCursor }, true)
+      expect(last.documents.map(row => row.bytes)).toEqual([8])
+      expect(last.nextCursor).toBeUndefined()
       const [first] = await catalogA.adminList(), [second] = await catalogB.adminList()
       expect(first).toMatchObject({ bytes: 4, scope: { nodeId: a.nodeId } })
       expect(second).toMatchObject({ bytes: 8, scope: { nodeId: b.nodeId } })
@@ -70,6 +78,9 @@ describePg('computer-local document metadata', () => {
       expect(await catalogB.detail(first!.catalogId)).toBeNull()
       await expect(catalogA.adminTrash(owner.id, second!.catalogId)).rejects.toMatchObject({ status: 404 })
       await catalogB.adminTrash(owner.id, second!.catalogId)
+      const emptied = await catalogA.overview(owner.id, { limit: 1, sort: 'size-asc', cursor: page.nextCursor }, true)
+      expect(emptied).toMatchObject({ totalDocuments: 1, documents: [], metrics: { total: 1, bytes: 4 } })
+      expect(emptied.nextCursor).toBeUndefined()
       expect((await catalogA.detail(first!.catalogId))?.document.state).toBe('active')
       expect((await catalogB.detail(second!.catalogId))?.document.state).toBe('trash')
       const rootA = randomUUID(), rootB = randomUUID()
@@ -80,6 +91,22 @@ describePg('computer-local document metadata', () => {
       expect((await catalogB.overview(owner.id)).documents).toHaveLength(0)
       expect(await catalogA.adminMetrics()).toMatchObject({ active: 1, trash: 0 })
       expect(await catalogB.adminMetrics()).toMatchObject({ active: 0, trash: 1 })
+
+      const cfg = testConfig(root)
+      await new PostgresUserService(a, cfg).changeOwnPassword(owner.id, 'fixture-password')
+      const project = await new PostgresProjectService(a, cfg).create({ name: 'Project on A', createdBy: owner.id })
+      await new PostgresInstanceRepository(a, cfg.instancePortBase).initialize()
+      const projectScope = { kind: 'project' as const, projectId: project.id }
+      const original = { docId: 'source.txt', name: 'source.txt', bytes: 9, mediaType: 'text/plain', modifiedAt: Date.now() }
+      await catalogA.sync({ actorUserId: owner.id, scope: projectScope, documents: [original] })
+      const source = (await catalogA.adminList()).find(row => row.docId === original.docId)!
+      const transfer = await catalogA.recordCopy({ actorUserId: owner.id, source: projectScope, sourceNodeId: a.nodeId as RuntimeNodeId,
+        sourceDocId: original.docId, sourceName: original.name, targetScope: scope, targetNodeId: b.nodeId as RuntimeNodeId,
+        target: { ...original, docId: 'copy.txt', name: 'copy.txt' } })
+      const copied = (await catalogB.adminList()).find(row => row.catalogId === transfer.targetCatalogId)
+      expect(copied).toMatchObject({ docId: 'copy.txt', lineageRootId: source.catalogId })
+      expect(await catalogA.history(owner.id, projectScope)).toContainEqual(expect.objectContaining({ operationId: transfer.operationId, eventKind: 'copied-out' }))
+      expect(await catalogB.history(owner.id, scope)).toContainEqual(expect.objectContaining({ operationId: transfer.operationId, eventKind: 'copied-in' }))
     } finally { await removeFixtureOrganization(pool, organizationId); await rm(root, { recursive: true, force: true }) }
   })
 })

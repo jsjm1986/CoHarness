@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, createEvent, fireEvent, render } from '@testing-library/react'
 import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
-import type { SessionId, SessionListState, WorkspaceListState } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ConversationIntent, ConversationIntentsSnapshot, SessionId, SessionListState, WorkspaceListState } from '@deepseek-ai/dsh-client-runtime/client'
 import { createConversationViewportStore } from '../src/client/viewport.ts'
 import { ConversationRoot, type ConversationRootProps } from '../src/client/skeleton/ConversationRoot.tsx'
 import { zh } from '../src/client/locales.ts'
@@ -20,7 +20,7 @@ const t = makeTranslate(zh, commonZh) as ConversationRootProps['t']
 afterEach(() => { cleanup() })
 
 /** Render the root in workbench mode over a writable viewport store. */
-function grid(paneIds: SessionId[] = [A, B], collapsed: SessionId[] = []) {
+function grid(paneIds: SessionId[] = [A, B], collapsed: SessionId[] = [], available = true) {
   const store = createConversationViewportStore().create()
   store.actions.replace({
     mode: 'workbench', paneIds, paneRatios: paneIds.map(() => 1 / paneIds.length),
@@ -46,16 +46,18 @@ function grid(paneIds: SessionId[] = [A, B], collapsed: SessionId[] = []) {
     if (key === 'conversation.pane') return <div data-testid="pane-body" />
     return null
   }) as ConversationRootProps['renderSlot']
+  const intents = createSnapshotStore<ConversationIntentsSnapshot>({ saved: [] })
+  const retry = vi.fn()
   const view = render(<ConversationRoot
     SessionProvider={({ sessionId, children }) => <>{children(sessionId as SessionId)}</>}
     useStore={bindSnapshotSelector(store)}
     actions={store.actions}
     renderSlot={renderSlot}
     renderFactorySlot={((_key: string, owner: Record<string, unknown>) => { contentOwners.push(owner); return null }) as ConversationRootProps['renderFactorySlot']}
-    onIntentInput={() => {}} onIntentRetry={() => {}} onIntentHide={() => {}} onRetryNodeDraft={() => {}}
-    useConversationIntents={bindSnapshotSelector(createSnapshotStore<import('@deepseek-ai/dsh-client-runtime/client').ConversationIntentsSnapshot>({ saved: [] }))}
+    onIntentInput={() => {}} onIntentRetry={retry} onIntentHide={() => {}} onRetryNodeDraft={() => {}}
+    useConversationIntents={bindSnapshotSelector(intents)}
     useDraftFailures={bindSnapshotSelector(createSnapshotStore<readonly { sessionId: SessionId; versionUnavailable: boolean }[]>([]))}
-    useViewportAvailable={bindSnapshotSelector({ getSnapshot: () => true, subscribe: () => () => {} })}
+    useViewportAvailable={bindSnapshotSelector({ getSnapshot: () => available, subscribe: () => () => {} })}
     useSessions={bindSnapshotSelector(createSnapshotStore<SessionListState>(
       { ids: [], byId: {}, archivedById: {}, current: undefined, phase: 'ready',
         state: 'idle', error: null, subagentsByParent: {}, jobsBySession: {}, observedJobs: {}, currentAddress: undefined }))}
@@ -73,10 +75,25 @@ function grid(paneIds: SessionId[] = [A, B], collapsed: SessionId[] = []) {
     t={t}
   />)
   const headers = (): Record<string, unknown>[] => headerOwners.slice(-store.getSnapshot().paneIds.length)
-  return { view, store, calls, headers, toolbarOwner: () => toolbarOwner, lastContent: () => contentOwners.at(-1) }
+  return { view, store, calls, headers, intents, retry, toolbarOwner: () => toolbarOwner, lastContent: () => contentOwners.at(-1) }
 }
 
 describe('workbench grid', () => {
+  it.each([true, false])('retains interrupted drafts in single mode with toolbar availability %s', (available) => {
+    const { intents, store, view, retry, toolbarOwner } = grid([A], [], available)
+    act(() => {
+      store.actions.replace({ mode: 'single', paneIds: [], paneRatios: [], collapsedIds: [] })
+      intents.set({ saved: [{
+        id: 'interrupted', sessionId: B, draftId: 'reservation' as ConversationIntent['draftId'],
+        label: 'Compute', text: 'pending', phase: 'unavailable', target: { kind: 'personal' },
+      }] })
+    })
+    fireEvent.click(view.getByRole('button', { name: '继续草稿 · Compute' }))
+    expect(retry).toHaveBeenCalledExactlyOnceWith('interrupted')
+    expect(view.container.querySelector('[data-workbench]')).toBeNull()
+    if (available) expect(toolbarOwner()).toMatchObject({ inline: true })
+  })
+
   it('keeps both pane headers addressable without element size observation', () => {
     vi.stubGlobal('ResizeObserver', undefined)
     try {

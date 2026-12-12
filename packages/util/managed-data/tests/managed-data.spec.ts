@@ -19,6 +19,17 @@ function fixture() {
   return { root, file: join(root, 'private', 'managed-data.jsonl') }
 }
 
+it('uses only the inventory revision that the caller reviewed', () => {
+  const { root, file } = fixture()
+  const entry: ManagedDataPath = { owner: 'settings', kind: 'file', path: join(root, 'settings.yaml') }
+  registerManagedDataPath(entry, file)
+  const approved = fs.lstatSync(file)
+  expect(readManagedDataPaths(file, approved)).toEqual([entry])
+  registerManagedDataPath({ ...entry, owner: 'project' }, file)
+  expect(() => readManagedDataPaths(file, approved)).toThrow('Managed-data inventory changed')
+  expect(readManagedDataPaths(file, fs.lstatSync(file))).toHaveLength(2)
+})
+
 it('normalizes an absolute inventory path before creating and flushing its directories', () => {
   const { root, file } = fixture()
   const aliased = [root, 'other', '..', 'private', 'managed-data.jsonl'].join(sep)

@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -19,6 +20,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createHash, randomUUID } from 'node:crypto'
 import { describe, expect, it, onTestFinished } from 'vitest'
+import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { createPostgresPool, runMigrations, verifyReleaseMigrationLedger } from '../src/postgres/database.ts'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 
@@ -731,12 +733,22 @@ printf '%s\n' "$*" > "$CAPTURE"
     else expect(readFileSync(capture, 'utf8')).toBe(`${realpathSync(candidate)}/gateway/lib/index.js\n`)
   })
 
+  it.each(['node-content', 'postgres'])('requires every %s migration in the release manifest', database => {
+    const directory = `gateway/deploy/${database}/migrations/`
+    const sql = readdirSync(new URL(`../../${directory}`, import.meta.url))
+      .filter(name => name.endsWith('.sql')).sort().map(name => directory + name)
+    const manifest = readFileSync(new URL('../deploy/required-release-files.txt', import.meta.url), 'utf8')
+    expect(manifest.split('\n').filter(path => path.startsWith(directory))).toEqual(sql)
+  })
+
   it.each([
     'gateway/lib/local-runtime-darwin.js',
     'gateway/lib/local-runtime-supervisor.js',
     'gateway/deploy/postgres/migrations/149_quiescent_node_resource_completion.sql',
     'gateway/deploy/postgres/migrations/150_project_decisions.sql',
+    'gateway/deploy/postgres/migrations/159_desktop_owner_generations.sql',
     'gateway/deploy/node-content/migrations/019_project_decisions.sql',
+    'gateway/deploy/node-content/migrations/020_retryable_project_decisions.sql',
     'gateway/lib/access-invalidation.js',
     'gateway/lib/execution-identity.js',
     'gateway/lib/project-handoff-page.js',
@@ -903,6 +915,59 @@ printf '%s\n' "$*" > "$CAPTURE"
     expect(realpathSync(join(f.root, 'current'))).toBe(realpathSync(f.fallback))
     expect(readFileSync(join(f.state, 'started'), 'utf8')).toBe('release-candidate\nrelease-compatible\n')
     expect(f.actions()).not.toMatch(/kill |kickstart -k(?!.*-config)/)
+  })
+
+  it('shares activation ownership with the configuration writer and recovers an exited controller', async () => {
+    const f = activationFixture()
+    const resource = join(f.root, '.activation')
+    const lock = resource + '.lock'
+    const prune = () => spawnSync('/bin/bash', [control, 'prune', f.previous], {
+      encoding: 'utf8', env: f.env, timeout: 5_000,
+    })
+    await withFileLock(resource, async () => {
+      expect(prune().stderr).toContain('another release operation holds')
+      expect(readFileSync(lock, 'utf8')).toBe(String(process.pid) + '\n')
+    })
+    const exited = spawnSync(process.execPath, ['-e', ''], { encoding: 'utf8' })
+    expect(exited.status).toBe(0)
+    writeFileSync(lock, String(exited.pid) + '\n')
+    expect(prune().stderr).toContain('refusing to delete current release')
+    expect(existsSync(lock)).toBe(false)
+
+    mkdirSync(lock)
+    expect(prune().stderr).toContain('another release operation holds')
+    expect(lstatSync(lock).isDirectory()).toBe(true)
+  })
+
+  it('records the shell pid so a configuration write can recover after an interrupted release', async () => {
+    const f = activationFixture()
+    const resource = join(f.root, '.activation')
+    const lock = resource + '.lock'
+    const ready = join(f.state, 'lock-ready')
+    const resume = join(f.state, 'resume')
+    executable(join(f.bin, 'ps'), `#!/bin/bash
+touch "$FAKE_STATE/lock-ready"
+for i in {1..200}; do
+  [[ ! -f "$FAKE_STATE/resume" ]] || exit 1
+  sleep 0.02
+done
+exit 1
+`)
+    const child = spawn('/bin/bash', [control, 'prune', f.fallback], { stdio: 'ignore', env: f.env })
+    const done = once(child, 'close')
+    try {
+      await expect.poll(() => existsSync(ready), { timeout: 5000 }).toBe(true)
+      expect(readFileSync(lock, 'utf8')).toBe(String(child.pid) + '\n')
+      await expect(withFileLock(resource, async () => {}, { waitMs: 0 })).rejects.toThrow(/writer lock/)
+    } finally {
+      child.kill('SIGKILL')
+      writeFileSync(resume, '')
+      await done
+    }
+    await withFileLock(resource, async () => {
+      expect(readFileSync(lock, 'utf8')).toBe(String(process.pid) + '\n')
+    }, { waitMs: 0 })
+    expect(existsSync(lock)).toBe(false)
   })
 
   it('keeps the previous release available for rollback while activation checks health', async () => {

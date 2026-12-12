@@ -54,9 +54,8 @@ export interface ProjectionDefinition<
   /** Validates persisted state before it seeds a fold. */
   stateSchema: ZodType<S>
   /**
-   * State for the empty log and its immutable Session metadata. The registry
-   * always supplies the header; the optional parameter keeps standalone fold
-   * tests and pure domain consumers source-compatible.
+   * Initialize state from the Session header and its inherited event count.
+   * Both arguments are required, including for a log with no inherited events.
    * @param header - immutable metadata for the Session being projected.
    * @param inheritedEventCount - exact fork-inherited prefix length.
    * @returns the initial state.
@@ -332,7 +331,7 @@ export class SessionProjectionRegistry extends Service {
   /**
    * Subscribe to the change feed. The registration is an effect on the
    * calling context's fiber.
-   * @param listener - called once per client-visible unit whose state reference changed, per committed event.
+   * @param listener - called once per committed event for each client-visible unit whose state and raw view both change by `Object.is`.
    * @returns the exact disposer that unsubscribes.
    */
   onChanged(listener: ProjectionChangeListener): () => void {

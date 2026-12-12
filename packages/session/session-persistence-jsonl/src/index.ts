@@ -16,7 +16,7 @@ import {
   createCoharnessJsonlFormatCatalogWithChildren,
 } from '@deepseek-ai/dsh-session-format-catalog'
 import { constants, readdirSync, type Dirent } from 'node:fs'
-import { open, lstat, mkdir, readdir, realpath, link, rm, stat, truncate, type FileHandle } from 'node:fs/promises'
+import { open, lstat, mkdir, readdir, realpath, link, rm, stat, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { StringDecoder } from 'node:string_decoder'
@@ -36,7 +36,8 @@ import {
   type SessionPersistenceRevision as PersistenceRevision,
   type SessionRawArtifact,
 } from '@deepseek-ai/dsh-session-persistence'
-import { JsonlBackendTracker, JsonlSessionHandle, type StorageHandleState } from './storage.ts'
+import { JsonlBackendTracker, JsonlSessionHandle, type StorageHandleState, type TornTail } from './storage.ts'
+import { encodeTailRepair, readTailRepair, type TailRepair } from './tail-repair.ts'
 import { LEASE_FILENAME, SessionWriteLease } from './lease.ts'
 import {
   assertJsonlReadSize, DEFAULT_JSONL_READ_BYTES, MAX_JSONL_HEADER_BYTES, MAX_JSONL_READ_BYTES,
@@ -64,6 +65,7 @@ import {
   type JsonlGenerationFormatAdapter,
   type JsonlPhysicalIdentity,
   type PreparedJsonlMigration,
+  type StablePhysicalFile,
 } from './generation.ts'
 
 export type { JsonlCompression } from './format.ts'
@@ -538,8 +540,9 @@ class JsonlSessionPersistence extends SessionPersistence {
       return this.tracker.adopt(new JsonlSessionHandle(this, id, stored.meta, 'write', {
         cursor: stored.events.length,
         materialized: true,
-        tornTruncateTo: stored.tornTruncateTo,
-        recoveredTail: stored.recoveredTail,
+        tornTail: stored.tornTruncateTo === undefined ? undefined : {
+          offset: stored.tornTruncateTo, events: stored.recoveredTail, revision: stored.revision,
+        },
         inheritedEventCount: stored.inheritedEventCount,
         primed: stored,
       }, lease, this.tracker.retention))
@@ -677,20 +680,21 @@ class JsonlSessionPersistence extends SessionPersistence {
       throw error
     })
     if (handle === undefined) return undefined
-    let bytes: Buffer
+    let current: StablePhysicalFile
     try {
       signal?.throwIfAborted()
       const before = await handle.stat({ bigint: true })
       signal?.throwIfAborted()
       if (!before.isFile() || !(before.size <= Math.min(maxBytes, this.maxReadBytes)) || fileRevision(before) !== revision) return undefined
-      bytes = Buffer.allocUnsafe(Number(before.size))
+      const bytes = Buffer.allocUnsafe(Number(before.size))
       const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0)
       signal?.throwIfAborted()
       if (bytesRead !== bytes.length || fileRevision(await handle.stat({ bigint: true })) !== revision) return undefined
+      current = { bytes, identity: before }
     } finally {
       await handle.close()
     }
-    const stored = await this.decodeStoredLog(path, id, bytes, revision, signal)
+    const stored = await this.decodeStoredLog(path, id, current, signal)
     return {
       meta: stored.meta,
       inheritedEventCount: stored.inheritedEventCount,
@@ -840,13 +844,7 @@ class JsonlSessionPersistence extends SessionPersistence {
       return memoized
     }
     const current = await readStableJsonlFile(selected.sourcePath, signal, this.maxReadBytes)
-    return this.decodeStoredLog(
-      selected.sourcePath,
-      id,
-      current.bytes,
-      fileRevision(current.identity),
-      signal,
-    )
+    return this.decodeStoredLog(selected.sourcePath, id, current, signal)
   }
 
   /** Probe the memo and otherwise decode one historical generation under backend cancellation. */
@@ -1043,7 +1041,7 @@ class JsonlSessionPersistence extends SessionPersistence {
       if (memoized.tornTruncateTo === undefined) this.rememberCompletePrefix(expectedId, revision, bytes)
       return memoized
     }
-    return this.decodeStoredLog(path, expectedId, bytes, revision, signal)
+    return this.decodeStoredLog(path, expectedId, { bytes, identity }, signal)
   }
 
   private rememberCompletePrefix(id: SessionId, revision: PersistenceRevision, bytes: Buffer): PersistenceRevision | undefined {
@@ -1066,11 +1064,15 @@ class JsonlSessionPersistence extends SessionPersistence {
   private async decodeStoredLog(
     path: string,
     expectedId: SessionId,
-    buffer: Buffer,
-    revision: PersistenceRevision,
+    current: StablePhysicalFile,
     signal?: AbortSignal,
     onCompleteFrame?: (plaintext: Buffer) => void,
   ): Promise<CurrentStoredLog> {
+    const buffer = current.bytes
+    const revision = fileRevision(current.identity)
+    const repair = this.compression === 'zstd'
+      ? await readTailRepair(path + '.repair-v1', current, this.maxReadBytes, signal)
+      : undefined
     let parsed: {
       meta: SessionHeader
       inheritedEventCount: SessionLogOffsetType
@@ -1080,7 +1082,7 @@ class JsonlSessionPersistence extends SessionPersistence {
     }
     try {
       if (this.compression === 'zstd') {
-        parsed = await this.readZstdPrefix(buffer, signal, onCompleteFrame)
+        parsed = await this.readZstdPrefix(buffer, signal, onCompleteFrame, repair)
       } else {
         signal?.throwIfAborted()
         const headerEnd = buffer.indexOf(0x0A)
@@ -1183,7 +1185,7 @@ class JsonlSessionPersistence extends SessionPersistence {
     const text = this.compression === 'zstd' ? new StringDecoder('utf8') : undefined
     const chunks: string[] = []
     const onCompleteFrame = text === undefined ? undefined : (plaintext: Buffer) => { chunks.push(text.write(plaintext)) }
-    const stored = await this.decodeStoredLog(path, id, bytes, fileRevision(identity), signal, onCompleteFrame)
+    const stored = await this.decodeStoredLog(path, id, { bytes, identity }, signal, onCompleteFrame)
     const content = text === undefined ? bytes.toString('utf8') : chunks.join('') + text.end()
     return {
       meta: stored.meta,
@@ -1344,13 +1346,76 @@ class JsonlSessionPersistence extends SessionPersistence {
   }
 
   /**
-   * Truncate a torn physical tail durably before this session's first new append.
-   * @param header - the session's stored header.
-   * @param truncateTo - the byte offset the artifact is truncated to.
+   * Repair only uncommitted bytes of the selected generation under the handle's writer lease.
+   * @param header - stored session header
+   * @param tail - physical cut and complete events from the write-open snapshot
    */
-  async truncateTornTail(header: SessionHeader, truncateTo: number): Promise<void> {
+  async repairTornTail(header: SessionHeader, tail: TornTail): Promise<void> {
     this.coldLogMemo.delete(header.id)
-    await this.repair(header, truncateTo)
+    const changed = new Error(`session "${header.id}": generation changed during tail repair`)
+    const path = await this.resolveCurrentLog(header.id)
+    if (path === undefined) throw changed
+    await this.assertStoredIdentity(path, SESSION_FORMAT_VERSION, header, header.id)
+    const record = path + '.repair-v1'
+    let revision = tail.writtenRevision ?? tail.revision
+    let repair: TailRepair | undefined
+    if (tail.events.length > 0) {
+      const source = await readStableJsonlFile(path, undefined, this.maxReadBytes)
+      revision = fileRevision(source.identity)
+      repair = await readTailRepair(record, source, this.maxReadBytes)
+      if (repair === undefined) {
+        if (revision === tail.writtenRevision) {
+          if (process.platform !== 'win32') await this.syncDirPosix(dirname(path))
+          return
+        }
+        if (revision !== tail.revision) throw changed
+        const frame = await compressZstdFrame(eventLines(tail.events) + '\n')
+        assertJsonlReadSize(tail.offset + frame.length, this.maxReadBytes, 'JSONL repaired artifact')
+        await this.publishTailRepair(record, encodeTailRepair(source, tail.offset, frame), async () => {
+          if (await this.resolveCurrentLog(header.id) !== path || fileRevision(await stat(path, { bigint: true })) !== revision) {
+            throw changed
+          }
+        })
+        repair = { offset: tail.offset, frame, complete: false }
+      }
+      if (repair.offset !== tail.offset) throw changed
+      if (process.platform !== 'win32') await this.syncDirPosix(dirname(path))
+    }
+    // Windows append-only handles deny truncation. Keep the revision check and
+    // the repair on one non-creating handle, with writes positioned after the committed prefix.
+    const handle = await open(path, 'r+')
+    let written: JsonlPhysicalIdentity
+    try {
+      const selected = await this.resolveCurrentLog(header.id)
+      if (selected !== path || fileRevision(await stat(path, { bigint: true })) !== revision
+        || fileRevision(await handle.stat({ bigint: true })) !== revision) throw changed
+      if (!repair?.complete && tail.writtenRevision === undefined) {
+        await handle.truncate(tail.offset)
+        if (repair !== undefined) {
+          const { frame } = repair
+          let offset = 0
+          while (offset < frame.length) {
+            const { bytesWritten } = await handle.write(frame, offset, frame.length - offset, tail.offset + offset)
+            if (bytesWritten === 0) throw new Error(`session "${header.id}": tail repair made no progress`)
+            offset += bytesWritten
+          }
+        }
+      }
+      written = await handle.stat({ bigint: true })
+      if (written.size !== BigInt(tail.offset + (repair?.frame.length ?? 0))) throw changed
+      tail.writtenRevision = fileRevision(written)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    const current = await stat(path, { bigint: true })
+    if (await this.resolveCurrentLog(header.id) !== path || current.dev !== written.dev || current.ino !== written.ino
+      || current.size !== written.size) throw changed
+    tail.writtenRevision = fileRevision(current)
+    if (repair !== undefined) {
+      await rm(record)
+      if (process.platform !== 'win32') await this.syncDirPosix(dirname(path))
+    }
     this.ctx.logger.warn(`${this.name}: session "${header.id}" recovered from a torn tail; incomplete tail bytes were discarded`)
   }
 
@@ -1402,6 +1467,7 @@ class JsonlSessionPersistence extends SessionPersistence {
     buffer: Buffer,
     signal?: AbortSignal,
     onCompleteFrame?: (plaintext: Buffer) => void,
+    repair?: TailRepair,
   ): Promise<{
     meta: SessionHeader
     inheritedEventCount: SessionLogOffsetType
@@ -1410,7 +1476,8 @@ class JsonlSessionPersistence extends SessionPersistence {
     recoveredTail: SessionEvent[]
   }> {
     signal?.throwIfAborted()
-    const { frames, tornStart } = scanZstdFrames(buffer)
+    const { frames, tornStart: partial } = scanZstdFrames(buffer.subarray(0, repair?.offset))
+    const tornStart = repair?.offset ?? partial
     signal?.throwIfAborted()
     if (frames.length === 0) throw new Error('empty or header-less Zstandard session log')
 
@@ -1462,9 +1529,12 @@ class JsonlSessionPersistence extends SessionPersistence {
         signal?.throwIfAborted()
         const remaining = this.maxReadBytes - complete.inputBytes
         assertJsonlReadSize(1, remaining, 'JSONL recovery tail')
-        recoveredPlaintext = await decompressZstdPrefix(buffer.subarray(tornStart), remaining)
+        recoveredPlaintext = repair === undefined
+          ? await decompressZstdPrefix(buffer.subarray(tornStart), remaining)
+          : await decompressZstdFrame(repair.frame, remaining)
+        if (repair?.complete) onCompleteFrame?.(recoveredPlaintext)
       } catch (error: unknown) {
-        if (error instanceof SessionPersistenceReadError) throw error
+        if (repair !== undefined || error instanceof SessionPersistenceReadError) throw error
         /* v8 ignore next -- decoder failure plus concurrent abort is timing-dependent */
         if (signal?.aborted) signal.throwIfAborted()
         // A structurally incomplete final frame may end before Node's decoder
@@ -1798,10 +1868,15 @@ class JsonlSessionPersistence extends SessionPersistence {
     const tmp = `${finalPath}.${randomBytes(6).toString('hex')}.tmp`
     const handle = await open(tmp, 'wx', 0o600)
     try {
-      await handle.writeFile(content)
-      await handle.sync()
-    } finally {
-      await handle.close()
+      try {
+        await handle.writeFile(content)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
+    } catch (error) {
+      await rm(tmp, { force: true })
+      throw error
     }
     return tmp
   }
@@ -1887,15 +1962,15 @@ class JsonlSessionPersistence extends SessionPersistence {
     }
   }
 
-  /** Truncate the log file to `offset` bytes and fsync (discard the crash tail). */
-  private async repair(meta: SessionHeader, offset: number): Promise<void> {
-    const path = logPath(this.root, meta.cwd, meta.id, this.compression)
-    await truncate(path, offset)
-    const handle = await open(path, 'r+')
+  /** Publish a complete recovery record without replacing another writer's preparation. */
+  private async publishTailRepair(path: string, record: Buffer, validateSource: () => Promise<void>): Promise<void> {
+    const tmp = await this.writeSyncedTempFile(path, record)
     try {
-      await handle.sync()
+      await validateSource()
+      if (process.platform === 'win32') await publishNewFileWin32(tmp, path)
+      else await link(tmp, path)
     } finally {
-      await handle.close()
+      await rm(tmp, { force: true })
     }
   }
 

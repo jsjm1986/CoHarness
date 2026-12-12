@@ -9,7 +9,7 @@ import type { RuntimeId } from '../src/runtime-catalog.ts'
 import { ConversationArchiveService } from '../src/postgres/conversation-archive-service.ts'
 import { ArchiveFileStaging } from '../src/archive-file-staging.ts'
 import { ConversationRepository } from '../src/postgres/conversation-repository.ts'
-import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
+import { createPostgresPool, runMigrations, transaction } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 
@@ -94,7 +94,9 @@ describePg('archive file cleanup task ownership', () => {
       lane.connect = (async () => {
         const client = await db.connect()
         const original = client.query.bind(client)
-        client.query = new Proxy(original, {
+        const interrupted = Object.create(client) as PoolClient
+        interrupted.release = client.release.bind(client)
+        interrupted.query = new Proxy(original, {
           apply(target, _receiver, args: Parameters<PoolClient['query']>) {
             if (args[0] !== 'COMMIT') return target(...args)
             return (async () => {
@@ -103,16 +105,48 @@ describePg('archive file cleanup task ownership', () => {
             })()
           },
         })
-        return client
+        return interrupted
       }) as Pool['connect']
       const interrupted = new ConversationArchiveService({ ...a!.context, pool: lane }, 30, undefined, false, undefined, undefined, new ArchiveFileStaging(directory))
       await expect(interrupted.cleanupDue()).rejects.toThrow('cleanup commit acknowledgement interrupted')
       await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect((await readdir(join(directory, 'archive-file-staging'))).some(name => name.endsWith('.attachment'))).toBe(true)
       await writeFile(path, 'next attachment')
       expect(await a!.service.cleanupDue()).toBe(committed ? 0 : 1)
       await expect(readFile(path, 'utf8')).resolves.toBe('next attachment')
     }
-    expect((await readdir(join(directory, 'archive-file-staging'))).filter(name => name.endsWith('.attachment'))).toEqual([])
+    const staging = join(directory, 'archive-file-staging')
+    expect(await readdir(staging)).toEqual([])
+
+    for (const pendingUpload of [false, true]) {
+      const file = join(directory, `restored-${String(pendingUpload)}.bin`), content = 'original attachment'
+      await writeFile(file, content)
+      await enqueueFile(file, content)
+      const callbacks: ((current?: ConversationArchiveService) => Promise<void>)[] = []
+      await transaction(db, async client => {
+        const service = new ConversationArchiveService(a!.context, 30, undefined, false, undefined, client, new ArchiveFileStaging(directory))
+        expect(await service.cleanupDue(1, callbacks)).toBe(1)
+      })
+      expect(callbacks).toHaveLength(1)
+      const payload = (await readdir(staging)).find(name => name.endsWith('.attachment'))!
+      expect(await readFile(join(staging, payload), 'utf8')).toBe(content)
+      await transaction(db, async client => {
+        await client.query(`INSERT INTO harness.content_files(organization_id,runtime_id,owner_user_id,session_id,kind,local_path,sha256,byte_length,media_type)
+          VALUES($1,$2,$3,$4,'attachment',$5,$6,$7,'text/plain')`, [organizationId, a!.runtimeId, account.id, a!.sessionId,
+          file, createHash('sha256').update(content).digest('hex'), Buffer.byteLength(content)])
+        if (pendingUpload) await callbacks[0]!(a!.service)
+      })
+      if (pendingUpload) {
+        expect(await readFile(join(staging, payload), 'utf8')).toBe(content)
+        expect((await db.query(`UPDATE harness.conversation_archive_file_cleanup SET lease_until=NULL
+          WHERE organization_id=$1 AND local_path=$2 AND lease_until>now()`, [organizationId, file])).rowCount).toBe(1)
+        expect(await a!.service.cleanupDue()).toBe(0)
+      } else await callbacks[0]!(a!.service)
+      expect(await readFile(file, 'utf8')).toBe(content)
+      expect(await readdir(staging)).toEqual([])
+      expect((await db.query('SELECT FROM harness.conversation_archive_file_cleanup WHERE organization_id=$1 AND local_path=$2',
+        [organizationId, file])).rowCount).toBe(0)
+    }
 
     const predecessor = join(directory, 'predecessor.bin')
     await db.query('INSERT INTO harness.conversation_archive_file_cleanup(organization_id,archive_id,node_id,local_path) VALUES($1,$2,$3,$4)',

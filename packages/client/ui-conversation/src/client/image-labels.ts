@@ -5,11 +5,13 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ConversationKey } from './locales.ts'
 
 /**
- * Byte count as user-facing megabytes (`10MB`, `2.5MB`).
+ * Display the image budget in megabytes, with smaller units for sub-megabyte limits.
  * @param bytes - the byte count.
- * @returns the rounded megabyte text.
+ * @returns the formatted size.
  */
 export function imageSizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes}B`
+  if (bytes < 1024 * 1024) return `${Number((bytes / 1024).toFixed(1))}KB`
   const mb = bytes / (1024 * 1024)
   return `${Number.isInteger(mb) ? String(mb) : mb.toFixed(1)}MB`
 }

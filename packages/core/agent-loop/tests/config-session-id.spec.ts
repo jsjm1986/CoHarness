@@ -164,6 +164,23 @@ describe('config-driven session id', () => {
     await ctx.fiber.dispose()
   })
 
+  it('reports a live exact-id conflict without waiting for the independent session to leave', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-cfg-exact-live-'))
+    dirs.push(root)
+    const ctx = await makeCoreContext()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(JsonlSessionPersistence, { root })
+    const sessionId = SessionId('config-exact-live')
+    const session = ctx.sessions.create(sessionId)
+    const failures: unknown[] = []
+    ctx.on('agent-loop/config-start-failed', ({ error }) => { failures.push(error) })
+    await ctx.plugin(AgentLoop, { agents: [{ id: 'main', sessionId, model: 'mock' }] })
+    await expect.poll(() => failures).toHaveLength(1)
+    expect(failures[0]).toEqual(new Error(`session "${sessionId}" already exists`))
+    expect(ctx.sessions.get(sessionId)).toBe(session)
+    expect(ctx.agents.get(sessionId)).toBeUndefined()
+  })
+
   it('waits for a draining exact-id lifecycle during an overlapping reload', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-cfg-exact-overlap-'))
     dirs.push(root)

@@ -68,7 +68,9 @@ it('bounds Session media reads and checks participant access again before return
   const input = { sessionId: session.id, path: file, maxBytes: 5, head: false }
   const signal = new AbortController().signal
   const read = vi.spyOn(ctx.fs, 'readByteRange')
-  await expect(media({ ...input, maxBytes: 4 }, signal)).resolves.toMatchObject({ ok: false, error: { code: 'workspace-file/too-large' } })
+  await expect(media({ ...input, maxBytes: 4 }, signal)).resolves.toMatchObject({
+    ok: false, error: { code: 'workspace-file/too-large', details: { limit: 4 } },
+  })
   await expect(media({ ...input, head: true }, signal)).resolves.toEqual({ ok: true, value: { path: 'preview.png', size: 5 } })
   expect(read).not.toHaveBeenCalled()
   await expect(media(input, signal)).resolves.toEqual({ ok: true, value: { path: 'preview.png', size: 5, bytes: Buffer.from('media') } })
@@ -109,7 +111,7 @@ it('handles media providers with no byte count and stops a read beyond the limit
   await expect(media({ ...input, path, head: true }, signal)).resolves.toEqual({ ok: true, value: { path: 'preview' } })
   expect(read).not.toHaveBeenCalled()
   await expect(media({ ...input, path }, signal)).resolves.toMatchObject({
-    ok: false, error: { code: 'workspace-file/too-large' },
+    ok: false, error: { code: 'workspace-file/too-large', details: { limit: 6 } },
   })
   expect(read).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ length: 7 }), expect.any(AbortSignal))
 })
@@ -229,7 +231,60 @@ function authority(mode: 'ro' | 'rw'): CollaborationAuthority {
   }
 }
 
+it('publishes only the latest complete pin order when a previous project read finishes late', async () => {
+  const access = authority('rw')
+  const { api, ctx, session } = await harness({ authority: access })
+  const next = ctx.sessions.create(SessionId('second-pinned-session'))
+  const reading = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  access.readableSessionIds = async (ids) => {
+    if (ids.length === 1 && ids[0] === session.id) {
+      reading.resolve(undefined)
+      await release.promise
+    }
+    return new Set(ids)
+  }
+  const owner = new AbortController()
+  const stream = api.events.host(request({}), owner.signal)[Symbol.asyncIterator]()
+  try {
+    const published = stream.next()
+    await ctx.workspaceRegistry.pinSession(session.id)
+    await reading.promise
+    await ctx.workspaceRegistry.pinSession(next.id)
+    expect((await published).value).toMatchObject({ payload: { type: 'host/pinned-sessions-changed', pinnedSessionIds: [next.id, session.id] } })
+    release.resolve(undefined)
+    await new Promise<undefined>(resolve => setImmediate(resolve, undefined))
+    await ctx.workspaceRegistry.unpinSession(session.id)
+    expect((await stream.next()).value).toMatchObject({ payload: { type: 'host/pinned-sessions-changed', pinnedSessionIds: [next.id] } })
+  } finally {
+    release.resolve(undefined)
+    owner.abort()
+    await stream.return?.()
+  }
+})
+
 describe('workspaceFiles RPC', () => {
+  it.each(['stat', 'changes', 'desktop'] as const)('releases the deadline after a successful %s call on a live connection', async (method) => {
+    const access = authority('rw')
+    const { api, root, session } = await harness({ authority: access })
+    const sessionId = session.id
+    const caller = new AbortController()
+    writeFileSync(join(root, 'notes.txt'), 'notes')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const initial = vi.getTimerCount()
+      if (method === 'stat') expectOk(await api.workspaceFiles.stat(request({ sessionId, path: 'notes.txt' }), caller.signal))
+      else if (method === 'changes') expectOk(await api.workspaceChanges.summary(request({ sessionId, seq: 0 }), caller.signal))
+      else expectOk(await api.desktop.status(request({ sessionId }), caller.signal))
+      expect(caller.signal.aborted).toBe(false)
+      expect(access.signal.aborted).toBe(false)
+      expect(vi.getTimerCount()).toBe(initial)
+    } finally {
+      caller.abort()
+      vi.useRealTimers()
+    }
+  })
+
   it('lists and reads bounded text and byte windows without exposing a host path', async () => {
     const { api, root, session } = await harness()
     writeFileSync(join(root, 'notes.txt'), 'one\ntwo\nthree\n')
@@ -775,9 +830,8 @@ describe('workspaceFiles RPC', () => {
     })
     ctx.emit('fs/observed', { targetKey: '/tmp/no-fs', displayPath: '/tmp/no-fs' } as never,
       { kind: 'absent' }, { agent: { session } })
-    await new Promise<void>((resolve) => { setTimeout(resolve, 10) })
-    expect(failed).not.toHaveBeenCalled()
     await stop()
+    expect(failed).not.toHaveBeenCalled()
     await ctx.fiber.dispose()
   })
 
@@ -847,23 +901,24 @@ describe('workspaceFiles RPC', () => {
       authority: undefined, signal: new AbortController().signal,
       publish: (frame) => { frames.push(frame) }, fail: vi.fn(), validateRoot: async cwd => cwd,
     })
+    const contains = vi.spyOn(ctx.fs, 'contains')
     ctx.emit('fs/observed', outside, { kind: 'absent' }, { agent: { session } })
-    await new Promise<void>((resolve) => { setTimeout(resolve, 10) })
+    await vi.waitFor(() => { expect(contains).toHaveBeenCalledWith(expect.anything(), outside) })
     expect(frames).toHaveLength(0)
     const processPath = vi.spyOn(ctx.fs, 'processPath').mockImplementation(target =>
       target.targetKey === inside.targetKey ? 'C:\\workspace\\file' : 'C:\\workspace')
-    vi.spyOn(ctx.fs, 'contains').mockReturnValue(true)
+    contains.mockReturnValue(true)
     ctx.emit('fs/observed', inside, { kind: 'absent' }, { agent: { session } })
     await vi.waitFor(() => { expect(frames).toHaveLength(1) })
     expect(frames[0]).toMatchObject({ path: 'file', present: false })
-    processPath.mockImplementation(() => 'C:\\workspace')
+    processPath.mockClear().mockImplementation(() => 'C:\\workspace')
     ctx.emit('fs/observed', inside, { kind: 'present', version: FsVersion('same') }, { agent: { session } })
-    await Promise.resolve()
+    await vi.waitFor(() => { expect(processPath).toHaveBeenCalledWith(inside) })
     expect(frames).toHaveLength(1)
-    processPath.mockImplementation(target =>
+    processPath.mockClear().mockImplementation(target =>
       target.targetKey === inside.targetKey ? 'C:\\workspace\\..\\escape' : 'C:\\workspace')
     ctx.emit('fs/observed', inside, { kind: 'present', version: FsVersion('escape') }, { agent: { session } })
-    await new Promise<void>((resolve) => { setTimeout(resolve, 10) })
+    await vi.waitFor(() => { expect(processPath).toHaveBeenCalledWith(inside) })
     expect(frames).toHaveLength(1)
     await stop()
   })
@@ -1019,7 +1074,8 @@ describe('workspaceFiles RPC', () => {
     // Two Host streams backed by one committed ACL row: a revoke committed
     // through either instance is re-read at drain time, so the peer stream
     // converges within the coalesced batch without an invalidation bus.
-    const granted = new Set<SessionId>([session.id])
+    const marker = ctx.sessions.create(SessionId('observations-after-change'), { meta: { cwd: root } })
+    const granted = new Set<SessionId>([session.id, marker.id])
     const actorFor = (): CollaborationAuthority => ({
       ...authority('ro'),
       readableSessionIds: async ids => new Set(ids.filter(id => granted.has(id))),
@@ -1037,18 +1093,25 @@ describe('workspaceFiles RPC', () => {
       publish: (frame) => { publishedB.push(frame) }, fail: vi.fn(),
       validateRoot: async cwd => cwd,
     })
-    ctx.emit('fs/observed', target, { kind: 'present', version: FsVersion('v1') }, { agent: { session } })
-    await vi.waitFor(() => {
-      expect(publishedA).toHaveLength(1)
-      expect(publishedB).toHaveLength(1)
-    })
-    granted.clear()
-    ctx.emit('fs/observed', target, { kind: 'present', version: FsVersion('v2') }, { agent: { session } })
-    await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
-    expect(publishedA).toHaveLength(1)
-    expect(publishedB).toHaveLength(1)
-    await stopA()
-    await stopB()
+    try {
+      ctx.emit('fs/observed', target, { kind: 'present', version: FsVersion('v1') }, { agent: { session } })
+      await vi.waitFor(() => {
+        expect(publishedA).toHaveLength(1)
+        expect(publishedB).toHaveLength(1)
+      })
+      granted.delete(session.id)
+      ctx.emit('fs/observed', target, { kind: 'present', version: FsVersion('v2') }, { agent: { session } })
+      // The other Session uses a distinct coalescing key. Its frame follows the preceding observation on both streams.
+      ctx.emit('fs/observed', target, { kind: 'absent' }, { agent: { session: marker } })
+      await vi.waitFor(() => {
+        for (const frames of [publishedA, publishedB]) expect(frames.at(-1)).toMatchObject({ sessionId: marker.id })
+      })
+      for (const frames of [publishedA, publishedB]) {
+        expect(frames).toMatchObject([{ sessionId: session.id, present: true }, { sessionId: marker.id, present: false }])
+      }
+    } finally {
+      await Promise.all([stopA(), stopB()])
+    }
   })
 
 })

@@ -9,6 +9,7 @@ import { load as parseYaml } from 'js-yaml'
 import { readChangeScope, type ChangeScopeReport } from './change-scope.ts'
 import { resolveCiPrScopePlans, type CiPrScope, type CiPrScopePlans } from './ci-pr-scope.ts'
 import { classifyCiPrProofs, type CiPrProofs } from './ci-pr-proofs.ts'
+import { isUnroutedKeylessSuite } from './keyless-e2e-suites.ts'
 import { verifyConsumerReferences } from './ci-consumer-relations.ts'
 import { loadWebTestPolicy, WEB_TESTS_ROOT } from './web-test-policy.ts'
 import { pairAnchorOfArgument, parseTranslationPairingManifest, translationPairSourcePredicate } from './translation-pairing.ts'
@@ -107,8 +108,9 @@ const GENERATORS = [
       || ['docs/dependency-catalog.json', 'scripts/gen-dependency-catalog.ts'].includes(path) },
   { id: 'workflow-guest', script: 'scripts/gen-workflow-guest.ts',
     outputs: ['packages/workflow/workflow-ptc/src/guest-source.ts'],
-    matches: (path: string): boolean => ['packages/workflow/workflow-ptc/src/guest.ts',
-      'packages/workflow/workflow-ptc/src/guest-source.ts', 'scripts/gen-workflow-guest.ts'].includes(path) },
+    matches: (path: string): boolean =>
+      /^packages\/(?:workflow\/workflow(?:-ptc)?|llm\/llm|core\/tools|util\/(?:brand|values))\/src\/.+\.ts$/.test(path)
+      || path === 'scripts/gen-workflow-guest.ts' },
   { id: 'doc-graphs', script: 'scripts/gen-doc-graphs.ts',
     outputs: ['docs/agent-lifecycle.md', 'docs/capability-seams.md', 'docs/event-producer-consumer.md', 'docs/graph-atlas.md', 'docs/tool-execution-pipeline.md'],
     matches: (path: string): boolean => /^packages\/core\/agent-loop\/src\/.+\.ts$/.test(path)
@@ -320,6 +322,9 @@ export function planPrPreflight(base: string, cwd: string, environment: NodeJS.P
     runtimeSelection = selectionPlans.execution
     proofs = classifyCiPrProofs(paths, root)
   } catch (error) { diagnostics.push({ code: 'selection-policy', path: 'scripts/web-test-policy.json', message: message(error) }) }
+  for (const path of paths) if (isUnroutedKeylessSuite(path) && existsSync(resolve(root, path))) {
+    diagnostics.push({ code: 'unrouted-keyless-suite', path, message: 'Register this test in scripts/keyless-e2e-suites.ts.' })
+  }
   const commands = runtimeSelection === null ? [] : plannedCommands(runtimeSelection, paths, environment)
   if (proofs !== null) commands.push(...proofCommands(proofs, commands))
   for (const command of commands) {

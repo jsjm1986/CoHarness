@@ -1,7 +1,7 @@
 /** Explicit replacement of copied inventories for a reviewed, unapplied node configuration revision. */
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { mkdir, open, rename, rm } from 'node:fs/promises'
+import { link, mkdir, open, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { readManagedDataPaths } from '@deepseek-ai/dsh-managed-data'
 import { loadConfig, type GatewayConfig } from '../config.ts'
@@ -32,7 +32,7 @@ async function inventoryBytes(path: string) {
 }
 
 /**
- * Replace one copied manifest with the complete approved candidate list, preserving its original bytes.
+ * Replace one copied manifest with the complete approved candidate list, publishing the complete original bytes without replacing earlier evidence.
  * @param context - current database identity; the caller holds its data-operation lease.
  * @param cfg - currently applied settings, retained until a separate explicit configuration application.
  * @param environment - effective current deployment environment.
@@ -73,14 +73,16 @@ export async function replaceCandidateDeploymentInventory(context: PostgresRunti
   const evidence = join(evidenceDirectory, `revision-${revision}-${digest}.jsonl`)
   signal.throwIfAborted()
   const firstCreated = await mkdir(evidenceDirectory, { recursive: true, mode: 0o700 })
-  let archive
-  try { archive = await open(evidence, 'wx', 0o600) } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    if (!(await inventoryBytes(evidence)).bytes.equals(bytes)) throw new MaintenanceError(409, 'inventory-evidence-content-mismatch')
-  }
-  if (archive !== undefined) {
+  const staged = join(evidenceDirectory, `.inventory-${randomUUID()}.tmp`)
+  const archive = await open(staged, 'wx', 0o600)
+  try {
     try { await archive.writeFile(bytes); await archive.sync() } finally { await archive.close() }
-  }
+    signal.throwIfAborted()
+    try { await link(staged, evidence) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if (!(await inventoryBytes(evidence)).bytes.equals(bytes)) throw new MaintenanceError(409, 'inventory-evidence-content-mismatch')
+    }
+  } finally { await rm(staged, { force: true }) }
   let directory = evidenceDirectory
   const last = firstCreated === undefined ? directory : dirname(firstCreated)
   for (;;) {

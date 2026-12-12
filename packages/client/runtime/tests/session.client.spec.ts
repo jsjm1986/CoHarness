@@ -916,6 +916,25 @@ describe('prompt and cancel errors', () => {
     })
   })
 
+  it('keeps a child request id after a lost response and renews it after acceptance', async () => {
+    const api = new FakeApiClient()
+    const session = new Session(SID, api, fakeRemote(api), {
+      address: { parentSessionId: PARENT, childSessionId: SID, mode: 'continuable' },
+      parentAvailable: true,
+    })
+    await session.open()
+    const content = [{ type: 'text' as const, text: 'retry' }]
+    const send = api.onSubagentPrompt
+    api.onSubagentPrompt = () => Promise.reject(new Error('response lost'))
+    await expect(session.prompt(content, 'queue')).resolves.toMatchObject({ ok: false })
+    api.onSubagentPrompt = send
+    await expect(session.prompt(content, 'queue')).resolves.toMatchObject({ ok: true })
+    await expect(session.prompt(content, 'queue')).resolves.toMatchObject({ ok: true })
+    const calls = api.callsOf('subagent.prompt') as { requestId: string }[]
+    expect(calls[1]!.requestId).toBe(calls[0]!.requestId)
+    expect(calls[2]!.requestId).not.toBe(calls[0]!.requestId)
+  })
+
   it('forwards upload-shaped image parts to a continuable child', async () => {
     const api = new FakeApiClient()
     const session = new Session(SID, api, fakeRemote(api), {

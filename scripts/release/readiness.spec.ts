@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { assertEvidenceEnvironment, assertReleaseReadiness, githubEvidenceAuthority, type EvidenceAuthority, type ReleaseCandidate } from './readiness.ts'
 import { resolveUpgradeRecord } from './records.ts'
-import { requiredReleaseChecks } from './requirements.ts'
+import { matchesPythonRuntimeTarget, requiredReleaseChecks } from './requirements.ts'
 
 const upstream = 'a'.repeat(40)
 
@@ -94,6 +94,66 @@ function fixture() {
 }
 
 describe('publication readiness', () => {
+  it('requires a matching job and native host for each Python runtime even in a different release family', async () => {
+    const f = fixture()
+    f.record.decisions[0]!.commitScope.push('python/sdk')
+    f.write('upgrades/manifests/current.json', f.record)
+    f.write('python/sdk/probe.py', 'value = 1\n')
+    f.updateHead()
+    const candidate = { ...f.candidate, phase: 'preflight' as const }
+    const targets = [
+      ['node24-linux-x64', 'Linux', 'linux', 'x64'],
+      ['node24-linux-arm64', 'Linux', 'linux', 'arm64'],
+      ['node24-macos-arm64', 'macOS', 'darwin', 'arm64'],
+      ['node24-macos-x64', 'macOS', 'darwin', 'x64'],
+      ['node24-win-x64', 'Windows', 'win32', 'x64'],
+    ] as const
+    const jobs = ['ci-linux-primary', 'npm-pack', 'python-sdk', ...targets.map(([target]) => 'Build / ' + target)]
+    f.authority.jobs = async () => ({ jobs: jobs.map(name => ({ name, conclusion: 'success' })) })
+    f.authority.report = async (_repo, _id, _artifact, name) => readFileSync(join(f.root, '.artifacts/proofs', name), 'utf8')
+    const add = (mode: string, job: string, runnerOS: string, processPlatform: string, architecture: string) => {
+      const proof = structuredClone(f.source)
+      proof.stable.mode = mode
+      proof.stable.checks[0]!.id = mode
+      Object.assign(proof.stable.environment, { runnerOS, processPlatform, architecture })
+      proof.observations.producer.job = job
+      proof.observations.producer.artifact = 'gate-evidence-' + job
+      f.write(`.artifacts/proofs/${job}.json`, proof)
+      return { mode, check: mode, environment: job, report: job + '.json' }
+    }
+    const sdk = add('python-sdk', 'python-sdk', 'Linux', 'linux', 'x64')
+    const runtime = targets.map(([job, os, platform, arch]) => add('python-runtime', job, os, platform, arch))
+    f.report.requirements.push({ ...sdk, environment: 'source' }, { ...runtime[0]!, environment: 'source' })
+    f.save()
+    await expect(assertReleaseReadiness(candidate, f.authority)).rejects.toThrow('missing required policy check python-runtime')
+    f.report.requirements.pop()
+    f.report.requirements.push(...runtime)
+    f.save()
+    await expect(assertReleaseReadiness(candidate, f.authority)).resolves.toBeUndefined()
+    await expect(assertReleaseReadiness(f.candidate, f.authority)).resolves.toBeUndefined()
+    const arm = runtime[1]!
+    arm.report = runtime[0]!.report
+    f.save()
+    await expect(assertReleaseReadiness(candidate, f.authority)).rejects.toThrow('node24-linux-arm64')
+    arm.report = add('python-runtime', arm.environment, 'Linux', 'linux', 'x64').report
+    f.save()
+    await expect(assertReleaseReadiness(candidate, f.authority)).rejects.toThrow('node24-linux-arm64')
+  })
+
+  it('keeps vendor npm pack evidence separate from the harness release on the same commit', async () => {
+    const f = fixture()
+    const workflow = '.github/workflows/release-vendor.yml'
+    f.packed.observations.producer.workflow = workflow
+    f.save()
+    const authority: EvidenceAuthority = {
+      ...f.authority,
+      run: async (repository, id) => id === 2
+        ? { repository: { full_name: repository }, head_sha: f.report.subject.commit, status: 'in_progress', path: workflow }
+        : f.authority.run(repository, id),
+    }
+    await expect(assertReleaseReadiness(f.candidate, authority)).rejects.toThrow('pack workflow')
+  })
+
   it('reads every authoritative job page and rejects incomplete GitHub responses', async () => {
     const fetcher = vi.fn(async (url: string) => Response.json(url.includes('page=2')
       ? { jobs: [{ name: 'last', conclusion: 'success' }], total_count: 101 }
@@ -212,6 +272,22 @@ describe('publication readiness', () => {
 })
 
 describe('release environment requirements', () => {
+  it('selects the native Python runtime matrix by job, process platform and architecture', () => {
+    const targets = (paths: string[], family: string) => requiredReleaseChecks(paths, family, 'preflight')
+      .filter(check => check.mode === 'python-runtime').map(check => check.environment)
+    const matrix = targets([], 'python')
+    expect(matrix).toEqual(['node24-linux-x64', 'node24-linux-arm64', 'node24-macos-arm64', 'node24-macos-x64', 'node24-win-x64'])
+    expect(targets(['python/sdk/probe.py'], 'vendor')).toEqual(matrix)
+    expect(targets([], 'vendor')).toEqual([])
+    const job = 'node24-macos-arm64'
+    const host = { runnerOS: 'macOS', processPlatform: 'darwin', architecture: 'arm64', execution: 'native' }
+    expect(matrix.filter(target => matchesPythonRuntimeTarget(target, host, job))).toEqual([job])
+    expect(matchesPythonRuntimeTarget(job, host, 'node24-macos-x64')).toBe(false)
+    expect(matchesPythonRuntimeTarget(job, { ...host, processPlatform: 'linux' }, job)).toBe(false)
+    expect(matchesPythonRuntimeTarget(job, { ...host, runnerOS: 'Linux' }, job)).toBe(false)
+    expect(matchesPythonRuntimeTarget(job, { ...host, execution: 'wine' }, job)).toBe(false)
+  })
+
   it('distinguishes native Windows, real providers and the ordinary Android bridge', () => {
     expect(() =>{  assertEvidenceEnvironment('windows-native', { runnerOS: 'Linux', execution: 'wine' }, { labels: ['ubuntu-latest'] }, '.github/workflows/ci.yml') }).toThrow('Wine')
     expect(() =>{  assertEvidenceEnvironment('real-provider', { runnerOS: 'Linux' }, {}, '.github/workflows/ci.yml') }).toThrow('mocked or replayed')

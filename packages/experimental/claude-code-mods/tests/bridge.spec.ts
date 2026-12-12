@@ -41,8 +41,14 @@ const FIXTURES = resolve(import.meta.dirname, 'fixtures')
 const dirs: string[] = []
 const fibers: Fiber[] = []
 afterEach(async () => {
-  for (const fiber of fibers.splice(0)) await fiber.dispose()
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  const failures: unknown[] = []
+  for (const fiber of fibers.splice(0)) {
+    try { await fiber.dispose() } catch (error) { failures.push(error) }
+  }
+  for (const dir of dirs.splice(0)) {
+    try { rmSync(dir, { recursive: true, force: true }) } catch (error) { failures.push(error) }
+  }
+  if (failures.length) throw new AggregateError(failures, 'Could not dispose all bridge fixtures')
 })
 
 function scratch(prefix = 'dsh-cc-mods-'): string {
@@ -167,6 +173,66 @@ async function waitFor(predicate: () => boolean, timeout = 5000): Promise<void> 
 }
 
 describe('first-mod: the tutorial mod on the real loop', () => {
+  it('uses the replacement provider after a session releases its command and tool registrations', async () => {
+    const name = 'mcp__owner-mod__local'
+    const mod = writeMod('owner-mod', `
+      export function register(on) {
+        let first = true
+        on('session.start', async ($, e, next) => {
+          if (first) {
+            first = false
+            await $.command.register({ name: 'local', description: 'temporary command' })
+            await $.tool.register({ name: 'local', description: 'temporary tool' })
+          }
+          return next(e)
+        })
+        on('tool.call', { tool: 'mcp__owner-mod__local' }, async ($) => {
+          const command = (await $.command.list()).find(c => c.name === 'local')
+          return { result: 'source ' + command.source }
+        })
+      }
+    `)
+    const h = await harness([mod], new MockAdapter([toolCallResponse('replacement', name, { command: 'sample' }), textResponse('done')]))
+    const open = () => h.ctx.agentLoop.createAgent(h.ctx, {
+      sessionId: SessionId('reused-registration'), agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const first = await open()
+    expect(h.ctx.tools.schemas(scopeOf(first.agent.ctx)).some(tool => tool.name === name)).toBe(true)
+    expect(h.ctx.commands.list(first.agent).some(command => command.name === 'local')).toBe(true)
+    await first.dispose()
+    h.ctx.tools.register(echoTool(name))
+    h.ctx.commands.register({ name: 'local', description: 'replacement command', handler: () => ({ kind: 'success' }) })
+    const next = await open()
+    try {
+      await h.turn(next.agent, 'check the replacement')
+      expect(toolResult(next.agent)).toEqual({ isError: true, text: 'source builtin' })
+      const result = events(next.agent).find(event => event.type === 'tool/result')
+      expect(JSON.stringify(result?.data)).toContain('MOD_ANSWERED')
+    } finally { await next.dispose() }
+  })
+
+  it('releases only the departing mod’s commands and tools on active agents', async () => {
+    const h = await harness(['first-mod'], new MockAdapter([]))
+    const plugin = await writeMod('one-mod', `
+      export function register(on) {
+        on('session.start', async ($, e, next) => {
+          await $.command.register({ name: 'local', description: 'local command' })
+          await $.tool.register({ name: 'local', description: 'local tool' })
+          return next(e)
+        })
+      }
+    `)
+    const fiber = await h.ctx.plugin(plugin)
+    const agent = await h.agent()
+    const commands = () => h.ctx.commands.list(agent).map(command => command.name).sort()
+    const tools = () => h.ctx.tools.schemas(scopeOf(agent.ctx)).map(tool => tool.name)
+    expect(commands()).toEqual(['local', 'tally'])
+    expect(tools()).toContain('mcp__one-mod__local')
+    await fiber.dispose()
+    expect(commands()).toEqual(['tally'])
+    expect(tools()).not.toContain('mcp__one-mod__local')
+  })
+
   it('registers /tally at session start, counts the turn\'s tool calls, prints the count without a model turn, and unregisters on dispose', async () => {
     const adapter = new MockAdapter([toolCallResponse('c1', 'echo', { command: 'ls' }), textResponse('done')])
     const h = await harness(['first-mod'], adapter)
@@ -441,6 +507,11 @@ describe('tool.call: answers and rewrites', () => {
 
 describe('the mods API over harness services', () => {
   it('serves files, processes, session facts, the store, env, http, commands, and tools', async () => {
+    const original = process.env.CC_MODS_PROBE
+    onTestFinished(() => {
+      if (original === undefined) delete process.env.CC_MODS_PROBE
+      else process.env.CC_MODS_PROBE = original
+    })
     const mod = writeMod('api-mod', `
       export function register(on) {
         on('command.run', { command: 'probe' }, async ($, e) => {
@@ -830,6 +901,50 @@ describe('turn.complete reasons and sessions the bridge did not follow from the 
     expect(lines()).toHaveLength(4)
   })
 
+  it.each(['direct', 'rejected'] as const)('finishes session.end before reusing an Agent id after a %s reopen', async (mode) => {
+    const order: string[] = []
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const mod = defineMod({
+      name: 'ordered-mod',
+      register(on) {
+        on('session.start', (_api, event, next) => {
+          order.push('start')
+          return next(event)
+        })
+        on('session.end', async (_api, event, next) => {
+          entered.resolve(undefined)
+          await release.promise
+          order.push('end')
+          return next(event)
+        })
+      },
+    })
+    const h = await harness([mod], new MockAdapter([]))
+    const create = () => h.ctx.agentLoop.createAgent(h.ctx, {
+      sessionId: SessionId('reused'), agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const first = await create()
+    await first.dispose()
+    await entered.promise
+    onTestFinished(() => { release.resolve(undefined) })
+    if (mode === 'rejected') {
+      const reject = h.ctx.on('agent/created', () => { throw new Error('setup refused') }, { prepend: true })
+      try {
+        await expect(create()).rejects.toThrow('setup refused')
+      } finally { reject() }
+    }
+    const admitted = Promise.withResolvers<undefined>()
+    h.ctx.on('agent/created', () => { admitted.resolve(undefined) }, { prepend: true })
+    const resuming = create()
+    await admitted.promise
+    await Promise.race([resuming, new Promise(resolve => setTimeout(resolve, 150))])
+    release.resolve(undefined)
+    const second = await resuming
+    expect(order).toEqual(['start', 'end', 'start'])
+    await second.dispose()
+  })
+
   it('forgets a session\'s state and raises session.end when its agent is disposed', async () => {
     const mod = writeMod('end-mod', `
       export function register(on) {
@@ -911,6 +1026,11 @@ describe('loading diagnostics and configuration', () => {
       fibers.push(ctx.fiber)
       return ctx
     }
+    for (const field of ['hookTimeoutMs', 'catchTimeoutMs'] as const) {
+      for (const delay of [1.5, 2 ** 31]) {
+        expect(() => new ClaudeCodeMods(fresh(), { [field]: delay })).toThrow(field)
+      }
+    }
     expect(() => new ClaudeCodeMods(fresh(), { hookTimeoutMs: 0 })).toThrow(/hookTimeoutMs must be a positive number/)
     expect(() => new ClaudeCodeMods(fresh(), { catchTimeoutMs: -1 })).toThrow(/catchTimeoutMs must be a positive number/)
     const invalidTimeouts = [
@@ -928,17 +1048,18 @@ describe('loading diagnostics and configuration', () => {
     const mod = writeMod('sleeper-mod', `
       export function register(on) {
         on('session.start', async ($, e, next) => {
-          $.clock.after(1, async () => { await $.clock.sleep(60_000) })
+          $.clock.after(1, async () => {
+            $.ui.log('sleep started')
+            await $.clock.sleep(60_000)
+          })
           return next(e)
         })
       }
     `)
     const h = await harness([mod], new MockAdapter([]))
     await h.agent()
-    await new Promise(resolve => setTimeout(resolve, 20))
-    const started = Date.now()
+    await waitFor(() => h.info.mock.calls.some(call => call[0] === 'sleeper-mod: sleep started'))
     await h.mods.dispose()
-    expect(Date.now() - started).toBeLessThan(5_000)
     expect(h.warn).toHaveBeenCalledWith('claude-code-mods: sleeper-mod: timer callback failed: claude-code-mods disposed')
   })
 

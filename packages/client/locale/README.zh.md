@@ -1,5 +1,5 @@
 ---
-description: "English | 中文"
+description: "客户端语言选择、偏好持久化和翻译字典注册"
 kind: "package-reference"
 ---
 
@@ -13,7 +13,7 @@ locale 插件：LocaleRuntime——偏好以 `locale.preference` 存储在 `$DSH
 
 ## 概述
 
-使用 `dsh-client-locale` 可在 web GUI 中切换内置的英文和中文 locale，或 client 插件添加的语言。用户选择会立即生效；loopback 页面把选择持久化到 `$DSH_HOME/settings.yaml`，非 loopback 页面则只为当前进程保留选择。全新浏览器会使用浏览器请求的第一个受支持语言，直到允许读取的已存储偏好到达。插件作者可添加类型化命名空间字典，并通过公开 locale API 翻译；经 slot 渲染的文案无需重新加载即可随语言切换更新。
+使用 `dsh-client-locale` 可在 web GUI 中切换内置的英文和中文 locale，或 client 插件添加的语言。用户选择会立即生效。经认证的 Gateway 按账户保存偏好。账户路由不支持时，本地 Host 可将偏好保存在 `$DSH_HOME/settings.yaml` 中。全新浏览器会使用浏览器请求的第一个受支持语言，直到允许读取的已存储偏好到达。插件作者可添加类型化命名空间字典，并通过公开 locale API 翻译；经 slot 渲染的文案无需重新加载即可随语言切换更新。
 
 ## 目录
 
@@ -27,6 +27,8 @@ locale 插件：LocaleRuntime——偏好以 `locale.preference` 存储在 `$DSH
 
 <a id="language-pack-registration"></a>
 ## 语言包注册
+
+同一命名空间中的语言标识不区分大小写。一批字典中出现重复标识，或标识与已注册字典冲突时，整批注册失败，订阅者不会收到变更通知。
 
 语言包插件把语言定义和每个已翻译命名空间注册为自身拥有的 effect：
 

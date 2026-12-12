@@ -30,6 +30,25 @@ it('rejects ambiguous node identities and shared cookie origins', () => {
   expect(() => parseStewardRescueUrls(JSON.stringify({ [node]: 'https://rescue.example.test/', [other]: 'https://rescue.example.test:443/' }))).toThrow('own HTTPS origin')
 })
 
+it('publishes a console on the primary rescue origin', () => {
+  const entries = parseStewardRescueUrls(JSON.stringify({ [node]: {
+    publicUrl: 'https://rescue.example.test/',
+    consoleUrl: 'https://RESCUE.example.test:443/console/',
+  } }))
+  expect([...entries]).toEqual([[node, {
+    publicUrl: 'https://rescue.example.test/', consoleUrl: 'https://rescue.example.test/console/',
+  }]])
+})
+
+it.each(['/console/', 'http://rescue.example.test/console/', 'https://tunnel.example.test/console/',
+  'https://operator:password@rescue.example.test/console/', 'https://rescue.example.test/',
+  'https://rescue.example.test/console/?token=secret', 'https://rescue.example.test/console/#token',
+])('rejects an invalid rescue console destination: %s', consoleUrl => {
+  expect(() => parseStewardRescueUrls(JSON.stringify({ [node]: {
+    publicUrl: 'https://rescue.example.test/', fallbackUrl: 'https://tunnel.example.test/', consoleUrl,
+  } }))).toThrow()
+})
+
 it('uses the database UUID spelling and rejects duplicates across case variants', () => {
   const id = 'a0000000-0000-4000-8000-000000000001'
   const upper = id.toUpperCase()

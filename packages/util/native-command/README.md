@@ -47,6 +47,8 @@ The `NativeCommandRunner` type is the injectable command boundary for host integ
 
 ### Opening a Host path
 
+On macOS and Linux, including WSL, the opener prefixes a relative filename starting with a hyphen with `./` so the launcher receives a filename. It preserves the remaining path components, including symlinks and `..`.
+
 `openNativePath(path, signal)` hands a path to the default application and prefers the named default browser for HTML and SVG where the platform can identify one. `openNativeAssociatedPath(path, signal)` always uses the file-type association, without a browser override. `openNativeTextFile(path, signal)` selects text-editor intent; on macOS it uses `open -t`. Windows hands every intent to Explorer, so the shell's own default-application resolution — the one a double-click uses — picks the application; Explorer receives the target as an encoded file URI and its exit code 1 counts as a delegated handoff, while cancellation, missing executables, and other exit codes still reject. This acknowledgement does not prove that an application opened the file. WSL paths are translated with `wslpath -w` before the Windows desktop receives them. `canOpenNativePath()` reports whether the current Host plausibly has a desktop target.
 
 `inspectDesktopEnvironment()` reads display environment values, OS login-session records and local display sockets without starting a driver, capturing a screen or requesting OS permissions. It returns `detected`, `not-detected` or `unknown`; unreadable records stay unknown. Detection establishes neither desktop authorization nor VNC reachability. A Wayland compositor without an announced display or a login-session record may need an explicit provider configuration.

@@ -1,3 +1,4 @@
+import { GatewayInputError } from './input-error.ts'
 import { readdirSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import type { GatewayConfig } from './config.ts'
@@ -64,16 +65,16 @@ function canonicalIfPresent(path: string): string {
 
 function rethrowDirectoryFailure(error: unknown): never {
   if (isCodedError(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
-    throw new Error('project-directory-path-not-found', { cause: error })
+    throw new GatewayInputError('project-directory-path-not-found', { cause: error })
   }
   if (isCodedError(error) && (error.code === 'EACCES' || error.code === 'EPERM')) {
-    throw new Error('project-directory-path-inaccessible', { cause: error })
+    throw new GatewayInputError('project-directory-path-inaccessible', { cause: error })
   }
   throw error
 }
 
 function resolveBrowsableDirectory(path: string): string {
-  if (!isAbsolute(path)) throw new Error('project-directory-path-not-absolute')
+  if (!isAbsolute(path)) throw new GatewayInputError('project-directory-path-not-absolute')
   let canonical: string
   try {
     canonical = realpathSync(path)
@@ -81,7 +82,7 @@ function resolveBrowsableDirectory(path: string): string {
     rethrowDirectoryFailure(error)
   }
   try {
-    if (!statSync(canonical).isDirectory()) throw new Error('project-directory-path-not-directory')
+    if (!statSync(canonical).isDirectory()) throw new GatewayInputError('project-directory-path-not-directory')
   } catch (error) {
     if (error instanceof Error && error.message === 'project-directory-path-not-directory') throw error
     rethrowDirectoryFailure(error)
@@ -234,18 +235,18 @@ export function assertProjectImportPathAllowed(
   if (cfg.launcher === 'systemd' && !configuredRoots(cfg).some(root => {
     return canonical !== root && containedBy(root, canonical)
   })) {
-    throw new Error('project-path-outside-root')
+    throw new GatewayInputError('project-path-outside-root')
   }
 
   const projectsRoot = canonicalIfPresent(cfg.projectsRoot)
-  if (containedBy(canonical, projectsRoot)) throw new Error('project-path-reserved')
+  if (containedBy(canonical, projectsRoot)) throw new GatewayInputError('project-path-reserved')
 
   const userProjectsRoot = canonicalIfPresent(cfg.userProjectsRoot)
   const userRootAllowed = options.allowUserProjectsRoot === true
     && canonical !== userProjectsRoot
     && containedBy(userProjectsRoot, canonical)
   if (!userRootAllowed && pathsOverlap(canonical, userProjectsRoot)) {
-    throw new Error('project-path-reserved')
+    throw new GatewayInputError('project-path-reserved')
   }
 
   const stateRoot = canonicalIfPresent(cfg.stateRoot)
@@ -257,7 +258,7 @@ export function assertProjectImportPathAllowed(
     steward: assignedSteward,
   })
   for (const reserved of blocked) {
-    if (pathsOverlap(canonical, reserved)) throw new Error('project-path-reserved')
+    if (pathsOverlap(canonical, reserved)) throw new GatewayInputError('project-path-reserved')
   }
 }
 
@@ -300,10 +301,10 @@ export function listProjectDirectories(
     ? roots.find(root => containedBy(root, current))
     : undefined
   if (scope === 'configured-roots' && configuredRoot === undefined) {
-    throw new Error('project-directory-path-outside-root')
+    throw new GatewayInputError('project-directory-path-outside-root')
   }
   if (blockedForBrowsing(current, browsingBlockedRoots)) {
-    throw new Error('project-directory-path-reserved')
+    throw new GatewayInputError('project-directory-path-reserved')
   }
   const { entries, truncated } = readEntries(current, configuredRoot, browsingBlockedRoots)
   return {

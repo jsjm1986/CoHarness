@@ -17,6 +17,7 @@ import { NodeConfigurationSection } from './NodeConfigurationSection.tsx'
 import { NodeAccessSection } from './NodeAccessSection.tsx'
 import { PerformanceDiagnosticsSection } from './PerformanceDiagnosticsSection.tsx'
 import { TunnelAccessSection } from './TunnelAccessSection.tsx'
+import { DeploymentReleases } from './DeploymentReleases.tsx'
 import { NODE_CONFIG_FIELDS } from '../../../src/node-config-fields.ts'
 import { DatabaseBackup, HardDriveDownload, RefreshCw, ShieldCheck, Wrench } from 'lucide-react'
 import {
@@ -284,6 +285,8 @@ export function DeploymentPage() {
           </div>
         )}
       </Section>
+
+      {state !== null && state.nodes.some(node => node.release !== undefined) && <DeploymentReleases nodes={state.nodes} />}
 
       <DeploymentTopologySection />
       {deployment.value?.mode === 'multi' && state && <NodeContentSection entry={deployment.value.entry} nodes={state.nodes}/>}

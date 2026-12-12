@@ -266,6 +266,80 @@ describe('TerminalSessionService backend registry', () => {
 })
 
 describe('TerminalSessionService ownership and lifecycle', () => {
+  it.each(['motd', 'pid', 'status'] as const)('rolls back an unreadable initial %s before reusing the owner name', async (field) => {
+    const ctx = await harness(), owner = stubAgent(ctx, 'unreadable-initial-session')
+    await ctx.agents.register(owner)
+    const session = new StubSession()
+    const gate = Promise.withResolvers<undefined>()
+    session.closeGate = gate
+    const fault = new Error(`unable to read initial ${field}`)
+    const fail = (): never => { throw fault }
+    if (field === 'status') session.status = fail
+    else Object.defineProperty(session, field, { get: fail })
+    const request = { type: 'extension', name: 'main' }
+    let attempts = 0
+    ctx.terminals.registerBackend({ type: request.type, spawn: () => Promise.resolve(++attempts === 1 ? session : new StubSession()) })
+    let settled = false
+    const outcome = Promise.allSettled([ctx.terminals.spawn(owner, request)]).finally(() => { settled = true })
+    try {
+      await setImmediate()
+      expect(session.closed).toEqual(['PTY spawn rolled back'])
+      expect(settled).toBe(false)
+      expect(ctx.terminals.list(owner)).toEqual([])
+      expect(ctx.bail(agentCarrier(owner), 'agent/idle-release-check', { agent: owner })).toBe('busy')
+      await expect(ctx.terminals.spawn(owner, request)).rejects.toMatchObject({ code: 'DUPLICATE_NAME' })
+      gate.resolve(undefined)
+      expect(await outcome).toEqual([{ status: 'rejected', reason: fault }])
+      expect(ctx.terminals.hasOwnerActivity(owner)).toBe(false)
+      expect(ctx.bail(agentCarrier(owner), 'agent/idle-release-check', { agent: owner })).toBeUndefined()
+      const retry = await ctx.terminals.spawn(owner, request)
+      expect(retry).toMatchObject({ name: 'main', pid: 123, motd: 'stub ready', status: { kind: 'running' } })
+      expect(ctx.terminals.list(owner).map(row => row.sessionId)).toEqual([retry.sessionId])
+      await ctx.terminals.kill(owner, retry.sessionId)
+      expect(session.closed).toHaveLength(1)
+    } finally {
+      gate.resolve(undefined)
+      await outcome
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('honors cancellation during the initial status read without publishing the session', async () => {
+    const ctx = await harness(), owner = stubAgent(ctx, 'cancel-initial-status')
+    await ctx.agents.register(owner)
+    const controller = new AbortController(), reason = new Error('open cancelled')
+    const session = new StubSession()
+    session.status = () => { controller.abort(reason); return session.statusValue }
+    ctx.terminals.registerBackend({ type: 'extension', spawn: () => Promise.resolve(session) })
+    try {
+      await expect(ctx.terminals.spawn(owner, { type: 'extension' }, controller.signal)).rejects.toBe(reason)
+      expect(ctx.terminals.list(owner)).toEqual([])
+      expect(session.closed).toEqual(['PTY spawn rolled back'])
+      expect(ctx.terminals.hasOwnerActivity(owner)).toBe(false)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('keeps a failed initial observation and failed rollback visible to their owners', async () => {
+    const ctx = await harness(), owner = stubAgent(ctx, 'initial-status-and-rollback')
+    await ctx.agents.register(owner)
+    const session = new StubSession(), fault = new Error('initial status unavailable')
+    session.status = () => { throw fault }
+    session.rejectClose = true
+    const withdraw = ctx.terminals.registerBackend({ type: 'extension', spawn: () => Promise.resolve(session) })
+    try {
+      await expect(ctx.terminals.spawn(owner, { type: 'extension' })).rejects.toMatchObject({
+        message: 'PTY spawn and rollback both failed',
+        errors: [fault, expect.objectContaining({ message: 'close failed' })],
+      })
+      expect(ctx.terminals.list(owner)).toEqual([])
+      expect(ctx.terminals.hasOwnerActivity(owner)).toBe(true)
+      await expect(withdraw()).rejects.toThrow('failed to roll back withdrawn PTY backend setup')
+      const internal = ctx.terminals as unknown as { disposeOwned(owner: Agent): Promise<void> }
+      await expect(internal.disposeOwned(owner)).rejects.toThrow('failed to clean up PTY lifecycle')
+      expect(session.closed).toEqual(['PTY spawn rolled back'])
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('rolls back setup when Session removal reserves its owner before publication', async () => {
     const ctx = await harness(), owner = stubAgent(ctx, 'reserved-during-startup')
     await ctx.agents.register(owner)
@@ -296,6 +370,29 @@ describe('TerminalSessionService ownership and lifecycle', () => {
       using _removal = ctx.agents.reserveRemoval([owner.id])
       await expect(ctx.terminals.spawn(owner, { type: 'deferred' })).rejects.toMatchObject({ code: 'OWNER_NOT_LIVE' })
     } finally { ready.resolve(session); await ctx.fiber.dispose() }
+  })
+
+  it('suspends access to published terminals during removal and resumes it when the reservation is released', async () => {
+    const ctx = await harness(), owner = stubAgent(ctx, 'reserved-terminal')
+    await ctx.agents.register(owner)
+    const b = backend()
+    ctx.terminals.registerBackend(b.provider)
+    try {
+      const { sessionId } = await ctx.terminals.spawn(owner, { type: 'stub' })
+      {
+        using _removal = ctx.agents.reserveRemoval([owner.id])
+        expect(() => ctx.terminals.startSend(owner, sessionId, { text: 'pwd', submit: true })).toThrow(expect.objectContaining({ code: 'OWNER_NOT_LIVE' }))
+        expect(() => ctx.terminals.read(owner, sessionId)).toThrow(expect.objectContaining({ code: 'OWNER_NOT_LIVE' }))
+        expect(() => ctx.terminals.signal(owner, sessionId, 'SIGINT')).toThrow(expect.objectContaining({ code: 'OWNER_NOT_LIVE' }))
+        await expect(ctx.terminals.kill(owner, sessionId)).rejects.toMatchObject({ code: 'OWNER_NOT_LIVE' })
+        expect(ctx.terminals.list(owner)).toEqual([])
+        expect(ctx.terminals.hasOwnerActivity(owner)).toBe(true)
+        expect(b.sessions[0]?.operation).toBeUndefined()
+        expect(b.sessions[0]?.closed).toEqual([])
+      }
+      expect(ctx.terminals.read(owner, sessionId).text).toBe('0:0')
+      expect(ctx.terminals.list(owner)).toHaveLength(1)
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('publishes only after spawn and fences every operation to the exact owner', async () => {
@@ -483,7 +580,11 @@ describe('TerminalSessionService ownership and lifecycle', () => {
     const owner = stubAgent(ctx, 'owner')
     await ctx.agents.register(owner)
 
-    const pending = ctx.terminals.spawn(owner, { type: 'slow' })
+    const service = ctx.terminals
+    const published = backend()
+    service.registerBackend(published.provider)
+    const { sessionId } = await service.spawn(owner, { type: 'stub' })
+    const pending = service.spawn(owner, { type: 'slow' })
     const pendingFailure = pending.then(
       () => { throw new Error('pending spawn unexpectedly succeeded') },
       (error: unknown) => error,
@@ -496,10 +597,17 @@ describe('TerminalSessionService ownership and lifecycle', () => {
     const signalAbortedBeforeRelease = backendSignal?.aborted ?? false
     const signalReasonBeforeRelease = backendSignal?.reason as unknown
     const disposalSettledBeforeRelease = disposalSettled
-    gate.resolve(session)
+    try {
+      expect(() => service.startSend(owner, sessionId, { text: 'pwd', submit: true })).toThrow(expect.objectContaining({ code }))
+      expect(service.list(owner)).toEqual([])
+      expect(published.sessions[0]?.operation).toBeUndefined()
+    } finally {
+      gate.resolve(session)
+      await disposal
+    }
 
     expect(await pendingFailure).toMatchObject({ code })
-    await disposal
+    expect(published.sessions[0]?.closed).toHaveLength(1)
     expect(signalAbortedBeforeRelease).toBe(true)
     expect(signalReasonBeforeRelease).toMatchObject({ code })
     expect(disposalSettledBeforeRelease).toBe(false)
@@ -616,16 +724,12 @@ describe('TerminalSessionService ownership and lifecycle', () => {
     const failedSpawn = new StubSession()
     failedSpawn.rejectClose = true
     let ownerDisposal = Promise.resolve()
-    const internal = ctx.terminals as unknown as {
-      disposedOwners: WeakSet<Agent>
-      disposeOwned(owner: Agent): Promise<void>
-    }
     ctx.terminals.registerBackend({
       type: 'bad-spawn',
       async spawn({ signal }) {
         if (signal === undefined) throw new Error('missing spawn signal')
-        internal.disposedOwners.add(owner)
-        ownerDisposal = internal.disposeOwned(owner)
+        ctx.terminals['disposedOwners'].add(owner)
+        ownerDisposal = ctx.terminals['disposeOwned'](owner)
         if (!signal.aborted) {
           await new Promise<undefined>((resolve) => {
             signal.addEventListener('abort', () => { resolve(undefined) }, { once: true })

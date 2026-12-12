@@ -78,7 +78,10 @@ describe.skipIf(process.platform === 'win32')('SSH helper runtime', () => {
       expect(Buffer.from(await test.client.request('fs.readBytes', { target, maxBytes: 16 }, z.string()), 'base64').toString()).toBe('abcdef')
       expect(Buffer.from(await test.client.request('fs.readRange', { target, offset: 1, length: 3 }, z.string()), 'base64').toString()).toBe('bcd')
       const directory = await test.client.request('fs.resolve', { path: '.' }, targetSchema)
-      expect((await test.client.request('fs.list', { target: directory }, entriesSchema)).map(entry => entry.name)).toContain('bytes')
+      expect(await test.client.request('fs.list', { target: directory }, entriesSchema)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'bytes', type: 'file', isLink: false }),
+        expect.objectContaining({ name: 'link', type: 'file', isLink: true }),
+      ]))
       await expect(test.client.request('fs.readRange', { target, offset: -1, length: 3 }, z.string())).rejects.toThrow()
     } finally { await test.close() }
   })

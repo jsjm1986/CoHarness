@@ -96,6 +96,15 @@ function state(root: string): { head: string; index: string; status: string } {
 }
 
 describe('local PR preflight', () => {
+  it('identifies untracked keyless smoke tests that would land in the provider suite', () => {
+    const { root, base } = fixture()
+    const path = 'apps/cli/tests/alternate/keyless-smoke.e2e.ts'
+    write(root, path, "const env = { DEEPSEEK_API_KEY: 'fixture-no-call' }\n")
+    expect(planPrPreflight(base, root).diagnostics).toContainEqual(expect.objectContaining({
+      code: 'unrouted-keyless-suite', path,
+    }))
+  })
+
   it('requires an explicit unambiguous base through the actual CLI', { timeout: 30_000 }, () => {
     const { root } = fixture()
     for (const args of [[], ['--base', 'absent'], ['--base', 'HEAD', '--check', '--fix-generated']]) {
@@ -134,6 +143,14 @@ describe('local PR preflight', () => {
     expect(report.runtimeSelection).toMatchObject({ reason: 'docs-only', coverageMode: 'skip', windowsMode: 'skip' })
     expect(report.requiredCommands.map(command => command.id)).not.toContain('coverage')
     expect(report.translationPairs).toEqual([{ source: 'docs/guide.md', zh: 'docs/guide.zh.md', meta: 'docs/guide.i18n.yaml', missing: [] }])
+  })
+
+  it('checks the workflow guest when the bundled model entry changes, including import ordering', () => {
+    const { root, base } = fixture()
+    write(root, 'packages/client/ui-sample/src/index.ts', 'export const sample = 1\n')
+    expect(plan(base, root).generated.map(item => item.id)).not.toContain('workflow-guest')
+    write(root, 'packages/llm/llm/src/index.ts', "export * from './discovery.ts'\n")
+    expect(plan(base, root).generated.map(item => item.id)).toContain('workflow-guest')
   })
 
   it('reports all missing entries and scripts together rather than stopping at the first consumer', () => {

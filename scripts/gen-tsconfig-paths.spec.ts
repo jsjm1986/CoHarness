@@ -16,6 +16,10 @@ const root = resolve(import.meta.dirname, '..')
 describe('generated tsconfig package aliases', () => {
   it.each([
     ['subprocess/control', 'subprocess/subprocess', 'control'],
+    ['subprocess-local/runner', 'subprocess/subprocess-local', 'bin'],
+    ['ptc-runtime-node/process', 'ptc-runtime/ptc-runtime-node', 'process-entry'],
+    ['sandbox-windows-acl/runner', 'sandbox/sandbox-windows-acl', 'runner'],
+    ['experimental-claude-code-mods/testing', 'experimental/claude-code-mods', 'testing'],
     ['session-format/surface', 'session/session-format', 'surface'],
     ['compaction-image-offload/projection', 'compaction/compaction-image-offload', 'projection'],
   ])('resolves %s from source without requiring emitted declarations', (specifier, packagePath, entry) => {
@@ -27,6 +31,17 @@ describe('generated tsconfig package aliases', () => {
     expect(ts.resolveModuleName(`@deepseek-ai/dsh-${specifier}`,
       resolve(root, 'packages/subprocess/subprocess-local/src/control-spawn.ts'), options, host).resolvedModule?.resolvedFileName?.replaceAll('\\', '/'))
       .toBe(source.replaceAll('\\', '/'))
+  })
+
+  it('includes all three worker projects in a standalone JSON-RPC demo build', () => {
+    const dir = resolve(root, 'packages/examples/jsonrpc-demo')
+    const config = ts.readConfigFile(resolve(dir, 'tsconfig.json'), file => ts.sys.readFile(file))
+    const { projectReferences } = ts.parseJsonConfigFileContent(config.config, ts.sys, dir)
+    expect(projectReferences?.map(ref => resolve(ref.path))).toEqual(expect.arrayContaining([
+      resolve(root, 'packages/subprocess/subprocess-local'),
+      resolve(root, 'packages/ptc-runtime/ptc-runtime-node'),
+      resolve(root, 'packages/sandbox/sandbox-windows-acl'),
+    ]))
   })
 
   it('maps each package to its own source directory', () => {

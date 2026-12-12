@@ -221,13 +221,13 @@ export function deepEqualJson(a: unknown, b: unknown): boolean {
 /**
  * Deep-freeze an object graph in place while leaving live AbortSignal objects mutable.
  * @param value - value to freeze.
- * @returns the same value after every reachable enumerable child is frozen.
+ * @returns the same value after freezing children under enumerable string and symbol keys, except live signals.
  */
 export function deepFreeze<T>(value: T): T {
   const seen = new WeakSet<object>()
   const pending: (
     | { kind: 'visit'; node: unknown }
-    | { kind: 'property'; source: Record<string, unknown>; key: string }
+    | { kind: 'property'; source: Record<PropertyKey, unknown>; key: PropertyKey }
   )[] = [{ kind: 'visit', node: value }]
   while (pending.length > 0) {
     const task = pending.pop()
@@ -243,12 +243,12 @@ export function deepFreeze<T>(value: T): T {
     if (seen.has(node)) continue
     seen.add(node)
     Object.freeze(node)
-    const keys = Object.keys(node)
+    const keys = Reflect.ownKeys(node).filter(key => Object.prototype.propertyIsEnumerable.call(node, key))
     for (let index = keys.length - 1; index >= 0; index--) {
       const key = keys[index]
       /* v8 ignore next -- the loop is bounded by the captured key count. */
       if (key === undefined) continue
-      pending.push({ kind: 'property', source: node as Record<string, unknown>, key })
+      pending.push({ kind: 'property', source: node as Record<PropertyKey, unknown>, key })
     }
   }
   return value

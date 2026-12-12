@@ -54,6 +54,7 @@ export async function loadGatewayComposition(options: {
   runtime?: GatewayRuntimeCredential['runtime']
   projectId?: number
   gatewayUrl?: string
+  reconnectProbeKey?: string
   requiredPlugins?: string[]
   streamPrincipalRenewal?: GatewayRuntimeCredential['streamPrincipalRenewal']
   onEvent?: (principal: GatewayRequestPrincipal, signal: AbortSignal) => void
@@ -68,6 +69,7 @@ export async function loadGatewayComposition(options: {
       ? { kind: 'user', id: 9, generation: 7 }
       : { kind: 'project', id: options.projectId, generation: 7 }),
     token: 'runtime-secret',
+    ...(options.reconnectProbeKey === undefined ? {} : { reconnectProbeKey: options.reconnectProbeKey }),
     principalPublicKey: pair.publicKey.export({ format: 'pem', type: 'spki' }).toString(),
   }
   const issue = (overrides: Partial<GatewayPrincipalClaims> = {}): string => {

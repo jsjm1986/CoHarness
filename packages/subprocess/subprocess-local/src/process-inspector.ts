@@ -2,6 +2,7 @@
 
 import { closeSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { constants } from 'node:os'
 import type { SubprocessTerminalSignal } from '@deepseek-ai/dsh-subprocess'
 import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
 import { createWindowsProcessInspector } from './windows-inspector.ts'
@@ -24,12 +25,10 @@ interface FileStatus {
  * One observation of the platform process table, shared by every question a
  * single readiness poll or teardown pass asks.
  *
- * The table is read at most once, on the first question that needs it — a
- * `/bin/ps` fork on macOS, a `/proc` walk on Linux, a Toolhelp32 enumeration on
- * Windows. Later questions never re-read it, which is what keeps a poll's cost
- * independent of how many descendants the running command spawned. Windows
- * liveness needs no table at all: wait state is a per-handle question there, so
- * a snapshot asked only for liveness never enumerates.
+ * Each snapshot reads the table at most once with `/bin/ps` on macOS, a
+ * `/proc` walk on Linux or Toolhelp32 on Windows. macOS also caches the
+ * first native identity and state read for each requested PID. Windows
+ * reads liveness from a handle, so it skips enumeration for liveness alone.
  *
  * A snapshot answers what the process table showed, which is what batch
  * filtering wants and what signalling must not use: {@link ProcessInspector.isAlive}
@@ -121,7 +120,8 @@ export interface ProcessInspectorInternals {
   close(fd: number): void
   exec(file: string, args: string[]): string
   kill(pid: number, signal: NodeJS.Signals): void
-  readMacChildStart?: (pid: number) => string | undefined
+  /** A native process record, undefined on ESRCH. Other inspection failures throw. */
+  readMacProcess?: (pid: number) => { parentPid: number; started: string; zombie: boolean } | undefined
 }
 
 const requireKoffi = createLazyRequire<typeof import('koffi')['default']>('koffi', import.meta.url)
@@ -138,23 +138,36 @@ function defaultProcessInspectorInternals(commandTimeoutMs: number, platform: No
     close: closeSync,
     exec: (file, args) => execFileSync(file, args, { encoding: 'utf8', timeout: Math.ceil(commandTimeoutMs), killSignal: 'SIGKILL' }),
     kill: (pid, signal) => process.kill(pid, signal),
-    ...platform === 'darwin' && process.platform === 'darwin' ? { readMacChildStart: macChildStartReader() } : {},
+    ...platform === 'darwin' && process.platform === 'darwin' ? { readMacProcess: macProcessReader() } : {},
   }
 }
 
 /** The SDK's 64-bit `proc_bsdinfo` layout is shared by arm64 and x64 macOS. */
-function macChildStartReader(): (pid: number) => string | undefined {
+function macProcessReader(): NonNullable<ProcessInspectorInternals['readMacProcess']> {
   type ProcPidInfo = (pid: number, flavor: number, arg: bigint, buffer: Buffer, size: number) => number
   const PROC_PIDTBSDINFO = 3
+  const SZOMB = 5
   const record = Buffer.alloc(136)
   let read: ProcPidInfo | undefined
   return (pid) => {
-    read ??= requireKoffi().load(null).func(
+    const koffi = requireKoffi()
+    read ??= koffi.load(null).func(
       'int proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int buffersize)',
     ) as ProcPidInfo
-    if (read(pid, PROC_PIDTBSDINFO, 0n, record, record.length) !== record.length
-      || record.readUInt32LE(12) !== pid || record.readUInt32LE(16) !== process.pid) return undefined
-    return `${record.readBigUInt64LE(120)}:${record.readBigUInt64LE(128)}`
+    const size = read(pid, PROC_PIDTBSDINFO, 0n, record, record.length)
+    if (size === 0) {
+      const errno = koffi.errno()
+      if (errno === constants.errno.ESRCH) return undefined
+      throw new Error(`Cannot inspect process identity: proc_pidinfo(${pid}) failed with errno ${errno}`)
+    }
+    if (size !== record.length || record.readUInt32LE(12) !== pid) {
+      throw new Error(`Cannot inspect process identity: invalid proc_pidinfo record for ${pid}`)
+    }
+    return {
+      parentPid: record.readUInt32LE(16),
+      started: `${record.readBigUInt64LE(120)}:${record.readBigUInt64LE(128)}`,
+      zombie: record.readUInt32LE(4) === SZOMB,
+    }
   }
 }
 /* v8 ignore stop */
@@ -263,10 +276,15 @@ function pollHasStdin(
 }
 
 function epollHasStdin(internals: ProcessInspectorInternals, pid: number, tid: number, epfd: number): boolean {
+  const EPOLLIN = 0x001
+  const EPOLLRDNORM = 0x040
   try {
     return internals.readFile(`/proc/${pid}/task/${tid}/fdinfo/${epfd}`)
       .split('\n')
-      .some(line => /^tfd:\s+0\b/.test(line.trim()))
+      .some((line) => {
+        const events = /^\s*tfd:\s+0\s+events:\s+([\da-fA-F]+)(?:\s|$)/.exec(line)?.[1]
+        return events !== undefined && (Number.parseInt(events, 16) & (EPOLLIN | EPOLLRDNORM)) !== 0
+      })
   } catch (_unreadableFdInfo) {
     return false
   }
@@ -337,12 +355,13 @@ abstract class PosixProcessInspector implements ProcessInspector {
   }
 }
 
-interface ProcessTreeEntry extends ProcessIdentity {
+interface ProcessTreeEntry {
+  pid: number
   parentPid: number
 }
 
 /** One process-table row, carrying the fields a platform's table exposes. */
-interface ProcessRow extends ProcessTreeEntry {
+interface ProcessRow extends ProcessTreeEntry, ProcessIdentity {
   /** POSIX session identifier, or undefined where the table omits it. */
   session: number | undefined
   /** Single-letter process state, or undefined where the table omits it. */
@@ -369,7 +388,7 @@ class PosixProcessSnapshot implements ProcessSnapshot {
   }
 
   tree(rootPid: number): ProcessIdentity[] {
-    return processTree(this.rows, rootPid)
+    return processTree(this.rows, rootPid, row => row.started)
   }
 
   session(sessionId: number): ProcessIdentity[] {
@@ -382,11 +401,15 @@ class PosixProcessSnapshot implements ProcessSnapshot {
   }
 }
 
-function processTree(entries: ProcessTreeEntry[], rootPid: number): ProcessIdentity[] {
+function processTree<T extends ProcessTreeEntry>(
+  entries: T[],
+  rootPid: number,
+  identify: (entry: T) => string | undefined,
+): ProcessIdentity[] {
   const byPid = new Map(entries.map(entry => [entry.pid, entry]))
   const root = byPid.get(rootPid)
   if (root === undefined) return []
-  const byParent = new Map<number, ProcessTreeEntry[]>()
+  const byParent = new Map<number, T[]>()
   for (const entry of entries) {
     const children = byParent.get(entry.parentPid) ?? []
     children.push(entry)
@@ -394,11 +417,13 @@ function processTree(entries: ProcessTreeEntry[], rootPid: number): ProcessIdent
   }
   const visited = new Set<number>()
   const result: ProcessIdentity[] = []
-  const visit = (entry: ProcessTreeEntry): void => {
+  const visit = (entry: T): void => {
     if (visited.has(entry.pid)) return
     visited.add(entry.pid)
+    const started = identify(entry)
+    if (started === undefined) return
     for (const child of byParent.get(entry.pid) ?? []) visit(child)
-    result.push({ pid: entry.pid, started: entry.started })
+    result.push({ pid: entry.pid, started })
   }
   visit(root)
   return result
@@ -470,33 +495,59 @@ class LinuxProcessInspector extends PosixProcessInspector {
 
 }
 
-// `ps` exposes neither the session id nor a state column in this format, so a
-// macOS row can answer presence and parentage but never session membership.
-function macProcessTable(internals: ProcessInspectorInternals): { rows: ProcessRow[]; complete: boolean } {
+function macProcessRow(internals: ProcessInspectorInternals, pid: number): ProcessRow | undefined {
+  if (internals.readMacProcess === undefined) throw new Error('Cannot inspect process identity: native macOS reader unavailable')
+  const record = internals.readMacProcess(pid)
+  if (record === undefined) return undefined
+  return { pid, parentPid: record.parentPid, started: record.started, session: undefined, state: record.zombie ? 'Z' : undefined }
+}
+
+// ps supplies topology only. Read native records just for the requested
+// trees and tracked identities, leaving unrelated processes unqueried.
+function macProcessSnapshot(internals: ProcessInspectorInternals): ProcessSnapshot {
   let complete = true
-  const rows = internals.exec('/bin/ps', ['-axo', 'pid=,ppid=,lstart=']).split('\n').flatMap((line) => {
-    const match = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line)
-    if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) {
+  const links = internals.exec('/bin/ps', ['-axo', 'pid=,ppid=']).split('\n').flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line)
+    if (match?.[1] === undefined || match[2] === undefined) {
       if (line.trim().length > 0) complete = false
       return []
     }
-    return [{
-      pid: Number(match[1]),
-      parentPid: Number(match[2]),
-      started: match[3],
-      session: undefined,
-      state: undefined,
-    }]
+    return [{ pid: Number(match[1]), parentPid: Number(match[2]) }]
   })
-  return { rows, complete }
+  const pids = new Set(links.map(link => link.pid))
+  const rows = new Map<number, ProcessRow | undefined>()
+  function lookup(pid: number): ProcessRow | undefined {
+    if (!pids.has(pid)) return undefined
+    if (!rows.has(pid)) rows.set(pid, macProcessRow(internals, pid))
+    return rows.get(pid)
+  }
+  return {
+    get complete() { return complete },
+    tree(rootPid) {
+      return processTree(links, rootPid, ({ pid, parentPid }) => {
+        const row = lookup(pid)
+        if (row?.parentPid !== parentPid) {
+          complete = false
+          return undefined
+        }
+        return row.started
+      })
+    },
+    session: () => [],
+    alive: identity => observedAlive(lookup(identity.pid), identity, complete),
+  }
 }
 
 class MacProcessInspector extends PosixProcessInspector {
   captureTerminalRoot(pid: number): (() => boolean) | undefined {
-    const readStart = this.internals.readMacChildStart
-    if (readStart === undefined) return undefined
-    const started = readStart(pid)
-    return started === undefined ? undefined : () => readStart(pid) === started
+    const read = this.internals.readMacProcess
+    if (read === undefined) return undefined
+    const childStart = (): string | undefined => {
+      const row = read(pid)
+      return row?.parentPid === process.pid && !row.zombie ? row.started : undefined
+    }
+    const started = childStart()
+    return started === undefined ? undefined : () => childStart() === started
   }
 
   foregroundPgid(shellPid: number): number | undefined {
@@ -513,13 +564,11 @@ class MacProcessInspector extends PosixProcessInspector {
   }
 
   isAlive(identity: ProcessIdentity): boolean {
-    const table = macProcessTable(this.internals)
-    return observedAlive(table.rows.find(entry => entry.pid === identity.pid), identity, table.complete)
+    return observedAlive(macProcessRow(this.internals, identity.pid), identity, true)
   }
 
   snapshot(): ProcessSnapshot {
-    const table = macProcessTable(this.internals)
-    return new PosixProcessSnapshot(table.rows, table.complete)
+    return macProcessSnapshot(this.internals)
   }
 
 }

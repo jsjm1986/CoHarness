@@ -1,0 +1,172 @@
+name: CoHarness Release
+
+on:
+  push:
+    tags: ['coharness-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: coharness-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-tag:
+    name: Verify tagged master candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tagged commit and its required CI
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          version=$(tr -d '\r\n' < VERSION)
+          tag="coharness-v$version"
+          test "$GITHUB_REF" = "refs/tags/$tag"
+          test "$(git cat-file -t "$GITHUB_REF")" = tag
+          head=$(git rev-parse HEAD)
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$head"
+          git merge-base --is-ancestor "$head" refs/remotes/origin/master
+          verified=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch master \
+            --commit "$head" --event push --status success --limit 1 --json databaseId \
+            --jq '.[0].databaseId // empty')
+          test -n "$verified"
+          gh run view "$verified" --repo "$GITHUB_REPOSITORY" --json headSha,conclusion,jobs \
+            | jq -e --arg head "$head" '.headSha == $head and .conclusion == "success"
+              and any(.jobs[]; .name == "all checks passed" and .conclusion == "success")'
+          printf 'tag=%s\nversion=%s\n' "$tag" "$version" >> "$GITHUB_OUTPUT"
+
+  pack:
+    name: Pack and stage ${{ matrix.target }}
+    needs: verify-tag
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-15
+          - target: linux-x64
+            runner: ubuntu-24.04
+          - target: win32-x64
+            runner: windows-2025
+    env:
+      DSH_BUILD_CLIENT_PROFILE: coharness
+      DSH_GATE_CONCURRENCY: '1'
+      DSH_TELEMETRY_DISABLED: '1'
+      NODE_OPTIONS: '--max-old-space-size=8192'
+      COHARNESS_TAG: ${{ needs.verify-tag.outputs.tag }}
+      COHARNESS_TARGET: ${{ matrix.target }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install pinned dependencies
+        run: |
+          $actual = node -p "process.platform + '-' + process.arch"
+          if ($actual -ne $env:COHARNESS_TARGET) { throw "Expected $env:COHARNESS_TARGET, got $actual" }
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm --dir gateway install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ci --prefix gateway/admin-ui
+      - name: Build the complete CoHarness payload
+        run: pnpm run build:production
+      - name: Package and install the candidate in an empty release directory
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'coharness-package'
+          pnpm exec tsx scripts/coharness-release.ts pack $env:COHARNESS_TAG $env:GITHUB_REPOSITORY $env:GITHUB_RUN_ID $output
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $record = @(Get-ChildItem -LiteralPath $output -Filter '*.json')
+          if ($record.Length -ne 1) { throw 'Expected one archive record' }
+          $payload = Get-Content -LiteralPath $record[0].FullName -Raw | ConvertFrom-Json
+          $manifest = Join-Path $env:RUNNER_TEMP 'coharness-platform.json'
+          @{ packages = @($payload) } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $manifest -Encoding utf8NoBOM
+          $releases = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'coharness-stage')
+          pnpm exec tsx scripts/coharness-release.ts stage $manifest (Join-Path $output $payload.archive.file) $releases.FullName
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coharness-${{ matrix.target }}
+          path: ${{ runner.temp }}/coharness-package
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    name: Create release draft from verified archives
+    needs: [verify-tag, pack]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install the release tooling
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --dir gateway install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coharness-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/coharness-packages
+      - name: Verify the archives and attach the release manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.verify-tag.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.verify-tag.outputs.version }}
+        run: |
+          packages="$RUNNER_TEMP/coharness-packages"
+          pnpm exec tsx scripts/coharness-release.ts assemble "$packages" "$packages/release-manifest.json"
+          channel=()
+          if [[ "$RELEASE_VERSION" == *-rc.* ]]; then channel+=(--prerelease); fi
+          read_release() {
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              | jq -ce --arg tag "$RELEASE_TAG" 'add | .[] | select(.tag_name == $tag)'
+          }
+          if ! draft=$(read_release); then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft "${channel[@]}" \
+              --title "CoHarness $RELEASE_VERSION" --notes-file "gateway/deploy/releases/$RELEASE_VERSION.md"
+            draft=$(read_release)
+          fi
+          jq -e --arg tag "$RELEASE_TAG" '.draft and .tag_name == $tag' <<< "$draft" >/dev/null
+          for file in "$packages"/*.tar.gz "$packages/release-manifest.json"; do
+            digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+            uploaded=$(jq -r --arg name "$(basename "$file")" '.assets[] | select(.name == $name) | .digest // "missing-digest"' <<< "$draft")
+            if [[ -z "$uploaded" ]]; then
+              gh release upload "$RELEASE_TAG" "$file" --repo "$GITHUB_REPOSITORY"
+            elif [[ "$uploaded" != "$digest" ]]; then
+              printf 'Draft asset differs from verified archive %s\n' "$(basename "$file")" >&2
+              exit 1
+            fi
+          done

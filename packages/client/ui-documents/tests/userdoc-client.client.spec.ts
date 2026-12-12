@@ -216,10 +216,17 @@ describe('createUserDocClient', () => {
       headers: new Headers({ 'retry-after': '1' }),
       text: async () => JSON.stringify({ error: 'instance-starting' }),
     })))
-    const pending = createUserDocClient().list(controller.signal)
-    await Promise.resolve()
-    controller.abort(new Error('cancelled'))
-    await expect(pending).rejects.toThrow('cancelled')
+    vi.useFakeTimers()
+    try {
+      const pending = createUserDocClient().list(controller.signal)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vi.getTimerCount()).toBe(1)
+      const reason = new Error('cancelled')
+      controller.abort(reason)
+      expect(vi.getTimerCount()).toBe(0)
+      await expect(pending).rejects.toBe(reason)
+      expect(fetch).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
 
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: false,
@@ -311,6 +318,16 @@ describe('createUserDocClient', () => {
       `/api/documents/restore?id=${encodeURIComponent(ref.docId)}&trashId=${trashId}`,
       `/api/documents/purge?id=${encodeURIComponent(ref.docId)}&trashId=${trashId}`,
     ])
+  })
+
+  it('keeps the catalog notice on a committed restore in either scope', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true, text: async () => JSON.stringify({ version: 1, document: ref, catalogSyncPending: true }),
+    })))
+    const client = createUserDocClient()
+    const restored = { ...ref, catalogSyncPending: true }
+    expect(await client.restore(ref.docId)).toEqual(restored)
+    expect(await client.restoreInScope({ kind: 'project', projectId: 41 }, ref.docId)).toEqual(restored)
   })
 
   it('uploads one resumable chunk and reports byte progress', async () => {
@@ -443,7 +460,7 @@ describe('createUserDocClient', () => {
     expect(urls[1]!.pathname).toContain('/chunks/')
   })
 
-  it('keeps the legacy alternate-scope fallback on local paging when it has no cursor', async () => {
+  it.each([undefined, 2, 0])('retains the alternate-scope total %s independently of a next cursor', async (totalDocuments) => {
     const calls: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
@@ -454,12 +471,14 @@ describe('createUserDocClient', () => {
         text: async () => JSON.stringify({
           version: 1,
           scope: { kind: 'project', label: 'Compiler' },
-          documents: [ref, { ...ref, docId: '2026-08-17/b.txt', name: 'b.txt' }],
+          totalDocuments,
+          documents: totalDocuments === 0 ? [] : [ref, { ...ref, docId: '2026-08-17/b.txt', name: 'b.txt' }],
         }),
       }
     }))
     const result = await createUserDocClient().browseScope({ kind: 'project', projectId: 41 }, rootDirectoryId)
-    expect(result.totalDocuments).toBeUndefined()
+    expect(result.totalDocuments).toBe(totalDocuments)
+    expect(Object.hasOwn(result, 'totalDocuments')).toBe(totalDocuments !== undefined)
     expect(result.nextCursor).toBeUndefined()
     expect(calls[1]).toContain('/api/documents/transfer/list')
   })
@@ -484,13 +503,22 @@ describe('createUserDocClient', () => {
       uploadId: '00000000-0000-4000-8000-000000000000', name: 'a.txt', directoryId: '', bytes: 1,
       fingerprint: 'x', chunkBytes: 65536, receivedBytes: 0, expiresAt: Date.now() + 1000, state: 'uploading',
     }) })))
+    const sent = Promise.withResolvers<MockXhr>()
     installXhr((xhr) => {
-      xhr.send = vi.fn()
+      xhr.send = vi.fn(() => { sent.resolve(xhr) })
       xhr.abort = vi.fn(function abort(this: MockXhr) { this.onabort?.() })
     })
     const pending = client.upload(file, rootDirectoryId, controller.signal)
+    const active = await sent.promise
+    expect(active.send).toHaveBeenCalledOnce()
     controller.abort(reason)
+    expect(active.abort).toHaveBeenCalledOnce()
     await expect(pending).rejects.toBe(reason)
+
+    installXhr((xhr) => {
+      xhr.send = vi.fn(() => { xhr.onabort?.() })
+    })
+    await expect(client.upload(file, rootDirectoryId)).rejects.toMatchObject({ name: 'AbortError' })
 
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: false, status: 426,

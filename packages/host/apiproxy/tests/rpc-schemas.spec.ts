@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { RpcId, serverRequestJson, transportError } from '../src/api/rpc.ts'
+import { snapshotQueuedFrame } from '../src/queued-frame.ts'
 import {
   clientRequestSchema, clientResponseSchema, rpcErrorSchema, rpcIdSchema, rpcMessageSchema,
   rpcReceiptSchema, rpcResultSchema, serverRequestSchema, serverResponseSchema,
@@ -60,18 +61,33 @@ describe('transportError', () => {
 })
 
 describe('serverRequestJson', () => {
-  it('serializes the wire envelope once per frame object and rethrows what JSON.stringify rejects', () => {
-    const frame = { rpcId: RpcId('push-1'), payload: { type: 'session/subscribed', sessionId: 's', lastSeq: 4 } }
-    const json = serverRequestJson(frame)
+  it('reflects edits to an ordinary request, its envelope and nested payload', () => {
+    const frame = { rpcId: RpcId('first'), payload: { type: 'changed', entry: { title: 'first' } } }
+    expect(JSON.parse(serverRequestJson(frame))).toMatchObject({ rpcId: 'first', payload: { entry: { title: 'first' } } })
+    frame.payload.entry.title = 'second'
+    expect(JSON.parse(serverRequestJson(frame))).toMatchObject({ payload: { entry: { title: 'second' } } })
+    frame.rpcId = RpcId('third')
+    frame.payload = { type: 'updated', entry: { title: 'third' } }
+    expect(JSON.parse(serverRequestJson(frame))).toEqual({ type: 'server-request', rpcId: 'third', method: 'updated', payload: frame.payload })
+  })
+
+  it('serializes a queued frame once across admission and delivery and rethrows what JSON.stringify rejects', () => {
+    const payload = { type: 'session/subscribed', sessionId: 's', lastSeq: 4 }
+    const toJSON = vi.fn(() => payload)
+    const frame = { rpcId: RpcId('push-1'), payload: { ...payload, toJSON } }
+    const json = snapshotQueuedFrame(frame)
     expect(JSON.parse(json)).toEqual({
-      type: 'server-request', rpcId: 'push-1', method: 'session/subscribed', payload: frame.payload,
+      type: 'server-request', rpcId: 'push-1', method: 'session/subscribed', payload,
     })
     expect(serverRequestJsonSchemaRoundTrip(json)).toBe(true)
-    // The queue's byte accounting and the carrier share the memo: same string identity.
+    expect(snapshotQueuedFrame(frame)).toBe(json)
     expect(serverRequestJson(frame)).toBe(json)
-    // A structurally equal but distinct frame object serializes on its own (equal text, separate memo).
-    const copy = serverRequestJson({ ...frame })
-    expect(copy).toEqual(json)
+    expect(toJSON).toHaveBeenCalledTimes(1)
+    expect(serverRequestJson({ ...frame })).toBe(json)
+    expect(toJSON).toHaveBeenCalledTimes(2)
+    payload.lastSeq = 5
+    expect(serverRequestJson(frame)).toBe(json)
+    expect(JSON.parse(serverRequestJson({ ...frame }))).toMatchObject({ payload: { lastSeq: 5 } })
     const unserializable = { type: 'x', value: 1n }
     expect(() => serverRequestJson({ rpcId: RpcId('big'), payload: unserializable })).toThrow(TypeError)
   })
@@ -172,6 +188,14 @@ describe('rpcReceiptSchema', () => {
 })
 
 describe('sessions domain schemas', () => {
+  it('requires nonnegative integer indexes for all source events', () => {
+    const event = { type: 'user/message', time: 12, seq: 3, data: {} }
+    expect(sessionEventSchema.parse({ ...event, sourceEventSeqs: [0, 2] }).sourceEventSeqs).toEqual([0, 2])
+    for (const seq of [-1, -0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(sessionEventSchema.safeParse({ ...event, sourceEventSeqs: [0, seq] }).success).toBe(false)
+    }
+  })
+
   it('validates ids, summaries, and the event passthrough envelope', () => {
     expect(sessionIdSchema.parse('s1')).toBe('s1')
     expect(() => sessionIdSchema.parse('')).toThrow()

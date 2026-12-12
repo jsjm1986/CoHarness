@@ -51,7 +51,7 @@ function startEarlyBootstrap(): EarlyRemoteFetch | undefined {
 const el = document.getElementById('root')
 if (el === null) throw new Error('web app: missing #root')
 const earlyRemoteFetch = startEarlyBootstrap()
-void import('./app.ts').then(({ startWebApp }) => { void startWebApp(el, earlyRemoteFetch).catch(console.error) }, (error: unknown) => {
+void import('./app.ts').then(({ startWebApp }) => startWebApp(el, earlyRemoteFetch)).catch((error: unknown) => {
   earlyRemoteFetch?.abort(error)
   console.error(error)
   el.setAttribute('role', 'alert')

@@ -27,14 +27,26 @@ declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
  * @returns submitted plans anchored inside the Turn, by anchor seq.
  */
 export function plansForTurn(chat: ChatSnapshot, turn: number): readonly SubmittedPlan[] {
-  const plans: { readonly seq: number; readonly plan: SubmittedPlan }[] = []
-  for (const node of chat.nodes.values()) {
-    if (node.kind !== 'submitted-plan') continue
-    const owner = node.location.kind === 'turn' || node.location.kind === 'step' ? node.location.turn.turn : undefined
-    if (owner === turn) plans.push({ seq: node.anchorSeq, plan: (node as ChatNode<'submitted-plan'>).data })
+  const nodes = chat.nodes.values()
+  let index = plansByNodes.get(nodes)
+  if (index === undefined) {
+    index = new Map()
+    const plans = nodes.filter((node): node is ChatNode<'submitted-plan'> => node.kind === 'submitted-plan')
+      .sort((a, b) => a.anchorSeq - b.anchorSeq)
+    for (const node of plans) {
+      if (node.location.kind !== 'turn' && node.location.kind !== 'step') continue
+      const owner = node.location.turn.turn
+      const list = index.get(owner) ?? []
+      list.push(node.data)
+      index.set(owner, list)
+    }
+    plansByNodes.set(nodes, index)
   }
-  return plans.sort((left, right) => left.seq - right.seq).map(({ plan }) => plan)
+  return index.get(turn) ?? []
 }
+
+/** The live node store is stable across changes. Its immutable values array is replaced on updates. */
+const plansByNodes = new WeakMap<ReturnType<ChatSnapshot['nodes']['values']>, Map<number, SubmittedPlan[]>>()
 
 /** One card per invocation; a later PTC settlement retains the original card position. */
 export const submittedPlanDefinition: ConversationNodeDefinition<SubmittedPlan> = {

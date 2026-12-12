@@ -216,6 +216,8 @@ interface FailedCopyItem {
   readonly name: string
   readonly source: UserDocScope
   readonly target: UserDocScope
+  readonly directory?: UserDocDirectoryIdType
+  readonly attachGeneration?: number
 }
 
 interface ServerPageRecord {
@@ -651,6 +653,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyItems, setHistoryItems] = useState<UserDocCatalogHistoryItem[]>([])
+  const historyController = useRef<AbortController | null>(null)
   const [mobileSheet, setMobileSheet] = useState<MobileSheetState | null>(null)
   const [trashMode, setTrashMode] = useState(false)
   const [trashDocuments, setTrashDocuments] = useState<UserDocTrashRef[]>([])
@@ -931,6 +934,13 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
 
   const listingScope = (): UserDocScope => scopeView?.scope ?? alternateSource?.scope ?? runtimeScope()
   displayedScope.current = listingScope()
+  const historyScope = scopeCacheKey(displayedScope.current)
+  useLayoutEffect(() => {
+    setHistoryOpen(false)
+    setHistoryLoading(false)
+    setHistoryItems([])
+    return () => { historyController.current?.abort() }
+  }, [open, historyScope, scope.accountId, overviewMode])
 
   const confirmScopePermissions = (keys: readonly string[], authorizedAt: number): void => {
     const verified = new Set(keys)
@@ -963,6 +973,8 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     setFolderEditor(null)
     setMoveTargets(null)
     setPurgeTarget(null)
+    historyController.current?.abort()
+    setHistoryLoading(false)
     setHistoryItems([])
     setHistoryOpen(false)
     setTotalDocuments(null)
@@ -1198,14 +1210,18 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       if (pageRecord === undefined) {
         let cursor: string | undefined
         if (requestedPage > 1) {
-          const previous = pagesForKey.get(requestedPage - 1)
-          cursor = previous?.nextCursor
-          // The visible pager advances one page at a time, so a missing
-          // predecessor means the continuation chain is no longer usable.
-          if (cursor === undefined) {
-            if (serverLoadedKey.current === key) serverLoadedKey.current = null
-            return false
+          // Walk from the nearest retained predecessor when the bounded cache
+          // evicted earlier pages. Opaque cursors cannot be computed from totals.
+          let previous = requestedPage - 1
+          while (previous > 0 && !pagesForKey.has(previous)) previous--
+          cursor = pagesForKey.get(previous)?.nextCursor
+          for (let number = previous + 1; number < requestedPage; number++) {
+            if (number > 1 && cursor === undefined) return false
+            const prior = await fetchListingPage(directoryId, queryForPage(cursor), requestSignal)
+            if (generation !== serverRequestGeneration.current || !isServerPage(prior)) return false
+            cursor = prior.nextCursor
           }
+          if (cursor === undefined) return false
         }
         const response = await fetchListingPage(directoryId, queryForPage(cursor), requestSignal) as {
           readonly documents: readonly UserDocRef[]
@@ -1216,6 +1232,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
           readonly totalDocuments?: number
           readonly nextCursor?: string
         }
+        if (generation !== serverRequestGeneration.current) return false
         if (!isServerPage(response)) {
           if (serverLoadedKey.current === key) serverLoadedKey.current = null
           return false
@@ -1615,18 +1632,23 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   }
 
   const openHistory = async () => {
-    const generation = overlayGeneration.current
+    historyController.current?.abort()
+    const controller = new AbortController()
+    historyController.current = controller
     setHistoryLoading(true)
     setError('')
     try {
-      const response = await userDocs.current.history(undefined, listingScope())
-      if (generation !== overlayGeneration.current) return
+      const response = await userDocs.current.history(controller.signal, listingScope())
+      if (controller.signal.aborted) return
       setHistoryItems([...response.items])
       setHistoryOpen(true)
     } catch (cause) {
-      if (generation === overlayGeneration.current) setError(documentErrorMessage(cause, t))
+      if (!controller.signal.aborted) setError(documentErrorMessage(cause, t))
     } finally {
-      if (generation === overlayGeneration.current) setHistoryLoading(false)
+      if (historyController.current === controller) {
+        historyController.current = null
+        setHistoryLoading(false)
+      }
     }
   }
 
@@ -1915,8 +1937,6 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       setMoveTargets(null)
       setCopyTargets(null)
       setPurgeTarget(null)
-      setHistoryOpen(false)
-      setHistoryLoading(false)
       setLimitsOpen(false)
       setToolsOpen(false)
       setRowMenuId(null)
@@ -2207,6 +2227,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     setError('')
     setModalError('')
     setProgress({ current: 0, total: targets.length, percent: 0 })
+    let completed = 0
     try {
       for (const [index, doc] of targets.entries()) {
         const clientRecord = userDocs.current as unknown as Record<string, unknown>
@@ -2219,6 +2240,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
         } else {
           await userDocs.current.remove(doc.docId)
         }
+        completed++
         dropSelection(doc.docId)
         setProgress({
           current: index + 1,
@@ -2230,6 +2252,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       clearSelection()
       await refreshDisplayed()
     } catch (cause) {
+      if (completed > 0) setDeleteTargets(current => current === targets ? targets.slice(completed) : current)
       await refreshDisplayed()
       setModalError(cause instanceof UserDocHttpError && cause.code === 'DOCUMENT_TRASH_CONFLICT'
         ? documentErrorMessage(cause, t) : t('delete.error'))
@@ -2243,6 +2266,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     if (writeLocked) return
     setUploading(true)
     setError('')
+    setNotice('')
     try {
       const restored = remoteScopeView
         ? document.trashId === undefined
@@ -2255,8 +2279,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       serverPages.current.clear()
       serverLoadedKey.current = null
       setTrashDocuments(previous => previous.filter(item => !sameTrashEntry(item, document)))
-      setError('')
-      void restored
+      if (restored.catalogSyncPending === true) setNotice(t('trash.restore.pending'))
     } catch (cause) {
       setError(documentErrorMessage(cause, t))
     } finally {
@@ -2830,6 +2853,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
         serverLoadedKey.current = key
         setServerPaging(true)
         setServerTotalDocuments(pageRecord.totalDocuments)
+        setServerNextCursor(pageRecord.nextCursor)
         serverPagingRef.current = true
       } else {
         rememberLegacyListing(emptyListingKey(option.scope, ROOT_DIRECTORY_ID), {
@@ -2840,6 +2864,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
         })
         setServerPaging(false)
         setServerTotalDocuments(null)
+        setServerNextCursor(undefined)
         serverPagingRef.current = false
       }
       setCurrentDirectoryId(ROOT_DIRECTORY_ID)
@@ -3045,6 +3070,8 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     try {
       const source: UserDocScope = copySourceScope ?? overviewCopyRow?.source ?? listingScope()
       const resolvedTarget = option.target
+      const attachGeneration = onAttachDocument !== undefined && sameDocumentScope(resolvedTarget, currentScopeDescriptor())
+        ? attachmentGeneration.current : undefined
       const transferRequest = {
         version: 1,
         source,
@@ -3073,6 +3100,8 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
           name: targets[index].name,
           source,
           target: resolvedTarget,
+          ...(transferRequest.directory === undefined ? {} : { directory: transferRequest.directory }),
+          ...(attachGeneration === undefined ? {} : { attachGeneration }),
         }]
         : [])
       const failed = failedItems.length
@@ -3081,8 +3110,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
         setModalError(t('copy.error'))
         return
       }
-      const attachToCurrent = copied.length > 0 && onAttachDocument !== undefined
-        && sameDocumentScope(resolvedTarget, currentScopeDescriptor())
+      const attachToCurrent = copied.length > 0 && attachGeneration === attachmentGeneration.current
       if (attachToCurrent) {
         const remaining = addToCapturedConversation(copied.map(ref => ({ ...ref, path: '' })))
         setPendingAttachments(remaining)
@@ -3124,17 +3152,31 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
         version: 1,
         source: item.source,
         target: item.target,
+        ...(item.directory === undefined ? {} : { directory: item.directory }),
         documents: [{ docId: item.docId }],
       })
       if (generation !== copyDialogGeneration.current) return
-      if (response.items.some(result => result.status === 'copied')) {
-        setFailedCopyItems(prev => prev.filter(candidate => candidate.docId !== item.docId))
-        if (overviewMode) await openOverview(true)
-        else if (remoteScopeView) await refreshDisplayed()
-        else await load(currentDirectoryId)
-      } else {
+      const copied = response.items.find(result => result.status === 'copied')
+      if (copied === undefined) {
         setModalError(t('copy.retry.failed'))
+        return
       }
+      const failed = failedCopyItems.filter(candidate => candidate.docId !== item.docId)
+      setFailedCopyItems(failed)
+      setModalError(failed.length === 0 ? '' : t('copy.partial', { count: String(failed.length) }))
+      if (failed.length === 0) setCopyTargets(null)
+      if (item.attachGeneration === attachmentGeneration.current) {
+        const remaining = addToCapturedConversation([{ ...copied.target, path: '' }])
+        if (remaining.length > 0) setPendingAttachments(previous => [...previous, ...remaining])
+        else if (pendingAttachments.length === 0 && failed.length === 0 && !copied.historyUnconfirmed) {
+          onClose()
+          return
+        }
+      }
+      if (overviewMode) await openOverview(true)
+      else if (remoteScopeView) await refreshDisplayed()
+      else await load(currentDirectoryId)
+      if (copied.historyUnconfirmed) setNotice(t('copy.historyUnconfirmed'))
     } catch (cause) {
       if (generation === copyDialogGeneration.current) setModalError(cause instanceof Error ? cause.message : t('copy.retry.failed'))
     } finally {
@@ -4142,7 +4184,6 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                         <>
                           {trashMode ? (
                             <Button size="toolbar"
-                              className={css.trashToggle}
                               type="button"
                               variant="ghost"
                               disabled={busy || trashLoading}

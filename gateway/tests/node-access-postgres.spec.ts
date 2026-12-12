@@ -169,6 +169,24 @@ describePg('PostgreSQL outbound node access', () => {
     expect(f.starts()).toBe(0)
   })
 
+  it('keeps a detached node with a legacy organization-qualified desktop identity', async () => {
+    const f = await removalFixture(), ticket = await f.issue('desktop-owner')
+    const detached = await f.nodes.mutate(f.admin, ticket.nodeId, { action: 'detach', revision: ticket.revision })
+    const path = `access/${ticket.nodeId}/removal`, node = `${f.organizationId}/${ticket.nodeId}`
+    const key = `${node}/display`
+    await pool.query(`INSERT INTO harness.desktop_resources(resource_key,node,desktop,updated_at)
+      VALUES($1,$2,'display',0)`, [key, node])
+    try {
+      const assessment = await f.adminRequest(path)
+      expect(await assessment.json()).toMatchObject({ blockers: ['node-access/removal-other-bindings'] })
+      const response = await f.adminRequest(path, { revision: detached.revision })
+      await response.arrayBuffer()
+      expect(response.status).toBe(409)
+      expect((await pool.query('SELECT FROM harness.compute_nodes WHERE id=$1', [ticket.nodeId])).rowCount).toBe(1)
+    } finally { await pool.query('DELETE FROM harness.desktop_resources WHERE resource_key=$1', [key]) }
+    expect(await (await f.adminRequest(path)).json()).toMatchObject({ blockers: [] })
+  })
+
   it('retains projects, stopped Runtimes, peer backups and cascading permissions when a detached computer remains bound', async () => {
     const f = await removalFixture(), ticket = await f.issue('bound-worker')
     const detached = await f.nodes.mutate(f.admin, ticket.nodeId, { action: 'detach', revision: ticket.revision })
@@ -429,7 +447,8 @@ describePg('PostgreSQL outbound node access', () => {
       try { expect(await repository.markExpiredConnectionStopping(target, generation)).toBe(false) }
       finally { await repository.releaseStopLease(operationId, process) }
     })
-    expect(await repository.markExpiredConnectionStopping(target, generation, f.admin.id)).toBe(true)
+    expect(await repository.stopReasonOf(target)).toBe('manual')
+    expect(await repository.markExpiredConnectionStopping(target, generation, f.admin.id)).toBe(false)
     expect(await repository.stateOf(target)).toBe('stopping')
     expect(await repository.admitLease(target, Date.now(), generation)).toBe(false)
     await repository.markStopped(target, generation)
@@ -444,7 +463,7 @@ describePg('PostgreSQL outbound node access', () => {
     expect(await repository.markExpiredConnectionStopping(target, renewed)).toBe(false)
     expect(await repository.warmTargets(Date.now())).toEqual([])
     await f.nodes.disconnect(secret, { connectionId: second.connectionId, epoch: second.epoch })
-    await f.nodes.connect(secret, { connectionId: second.connectionId, executionReady: true })
+    const third = await f.nodes.connect(secret, { connectionId: second.connectionId, executionReady: true })
     expect(await repository.markExpiredConnectionStopping(target, renewed, undefined, true)).toBe(true)
     await repository.markStopped(target, renewed)
     expect(await repository.stopReasonOf(target)).toBe('failed')
@@ -452,7 +471,10 @@ describePg('PostgreSQL outbound node access', () => {
     const recovered = await repository.beginStart(target, Date.now(), createHash('sha256').update(randomBytes(32)).digest(), 'passive', undefined, false)
     await repository.markReady(target, recovered)
     expect(await repository.admitLease(target, Date.now(), recovered)).toBe(true)
-    await repository.markStopping(target, recovered, 'access-change')
+    await f.nodes.disconnect(secret, { connectionId: third.connectionId, epoch: third.epoch })
+    await f.nodes.connect(secret, { connectionId: third.connectionId, executionReady: true })
+    expect(await repository.markExpiredConnectionStopping(target, recovered, f.admin.id)).toBe(true)
+    expect(await repository.markExpiredConnectionStopping(target, recovered, f.admin.id)).toBe(false)
     await repository.markStopped(target, recovered)
     expect(await repository.warmTargets(0)).toEqual([])
     await expect(repository.beginStart(target, Date.now(), randomBytes(32), 'passive', undefined, false)).rejects.toMatchObject({reason:'unavailable'})

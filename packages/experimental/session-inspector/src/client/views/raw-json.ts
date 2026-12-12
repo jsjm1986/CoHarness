@@ -37,7 +37,8 @@ class InspectorJsonWriter {
     if (value instanceof Map || value instanceof Set) {
       if (value.size > RAW_PAGE_SIZE) throw new PreviewLimit()
       const container: object = this.containers.get(value)
-        ?? (value instanceof Map ? Object.fromEntries<unknown>(value) : [...value])
+        ?? (value instanceof Map && [...value.keys()].every(key => typeof key === 'string')
+          ? Object.fromEntries<unknown>(value) : [...value])
       this.containers.set(value, container)
       rendered = container
     }
@@ -60,7 +61,7 @@ class InspectorJsonWriter {
 
 /**
  * Serialize raw details without allowing a formatting failure to retire the View.
- * @param value - Original record; Maps/Sets become objects/arrays and bigint becomes an n-suffixed string.
+ * @param value - String-key Maps become objects, other Maps and Sets become arrays, and bigint becomes an n-suffixed string.
  * @returns A bounded JSON preview, a request to page the original value, or a formatting error.
  */
 export function inspectorJson(value: unknown): { readonly text: string; readonly failed: boolean; readonly paged?: true } {

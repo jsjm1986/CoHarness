@@ -379,6 +379,13 @@ describe('ui-schedule browser half', () => {
       const controller = new AbortController()
       await panel.onNewTask(controller.signal)
       expect(startRuntimeSession).toHaveBeenCalledExactlyOnceWith(target, undefined, controller.signal)
+      Object.assign(ctx.sessions, { preparedOperationsAvailable: () => true })
+      ctx.provide('conversationIntents', {} as never)
+      await panel.onNewTask(controller.signal)
+      expect(startRuntimeSession).toHaveBeenLastCalledWith(target, undefined, undefined)
+      controller.abort()
+      expect(() => panel.onNewTask(controller.signal)).toThrow(controller.signal.reason)
+      expect(startRuntimeSession).toHaveBeenCalledTimes(2)
       expect(startSession).not.toHaveBeenCalled()
     } finally { await fiber.dispose(); owner(); await ctx.fiber.dispose() }
   })

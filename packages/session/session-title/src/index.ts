@@ -448,7 +448,8 @@ export class SessionTitleService extends Service {
   /**
    * Read the latest folded title from one live or replayed session.
    * @param session - session whose log is the title source of truth.
-   * @returns latest title snapshot, or `undefined` before eligible input.
+   * @returns the latest recorded title, including a manual title set before any eligible message,
+   * or `undefined` if no title has been recorded.
    */
   get(session: Session): SessionTitleSnapshot | undefined {
     // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
@@ -516,7 +517,7 @@ export class SessionTitleService extends Service {
         signal?.throwIfAborted()
         return this.get(session)
       }
-      const fallback = await this.ensureFallback(session)
+      const fallback = await this.ensureFallback(session, signal)
       signal?.throwIfAborted()
       return fallback
     }
@@ -876,7 +877,7 @@ export class SessionTitleService extends Service {
   }
 
   /** Create the first deterministic fallback if the session still lacks a title. */
-  private async ensureFallback(session: Session): Promise<SessionTitleSnapshot | undefined> {
+  private async ensureFallback(session: Session, signal?: AbortSignal): Promise<SessionTitleSnapshot | undefined> {
     this.assertServiceActive()
     if (this.ctx.sessions.get(session.id) !== session) {
       throw new Error(`session "${session.id}" is not live in this store`)
@@ -893,8 +894,11 @@ export class SessionTitleService extends Service {
     )
     if (title.length === 0) return undefined
     const state = this.stateFor(session)
-    if (state.fallback !== undefined) return state.fallback
+    // A cancellable refresh has its own commit check. It cannot own the
+    // promise shared by automatic backfill or other callers.
+    if (signal === undefined && state.fallback !== undefined) return state.fallback
     const fallback = Promise.resolve().then(() => {
+      signal?.throwIfAborted()
       this.assertServiceActive()
       if (this.ctx.sessions.get(session.id) !== session) {
         throw new Error(`session "${session.id}" is not live in this store`)
@@ -908,6 +912,7 @@ export class SessionTitleService extends Service {
       })
       return this.get(session)
     })
+    if (signal !== undefined) return fallback
     state.fallback = fallback
     try {
       return await fallback

@@ -20,7 +20,10 @@ export interface TranslationRequest {
   readonly sourceLanguage?: string
   /** Endpoint selection; omission uses the service's configured provider. */
   readonly provider?: TranslationProvider
-  /** Existing Session for durable results; a cache miss requires it to be active. Omission keeps the call stateless. */
+  /**
+   * Paid routes require a Session. Anonymous calls can omit it for stateless translation.
+   * A cache miss with an id requires an active Session.
+   */
   readonly sessionId?: SessionId
 }
 

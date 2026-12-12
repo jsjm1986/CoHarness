@@ -82,8 +82,24 @@ export function apply(ctx: ClientContext): void {
   const pdfViews = new WeakMap<AbortSignal, { request: WorkspaceResourceOpenRequest; view: PdfViewState }>()
   const lifetime = new AbortController()
   let restoreOperation: AbortController | undefined
+  let stopWaitingForHost: (() => void) | undefined
+  const stopLocalRestore = () => {
+    stopWaitingForHost?.()
+    stopWaitingForHost = undefined
+  }
   let disposed = false
   const isDisposed = (): boolean => disposed
+  const useLocalCatalog = () => {
+    if (disposed || connection === undefined) return
+    const required = connection.hostDescription.getSnapshot()?.executionAuthorityRequired
+    if (required === undefined) {
+      stopWaitingForHost ??= connection.hostDescription.subscribe(useLocalCatalog)
+      return
+    }
+    stopLocalRestore()
+    if (!required) viewport.markCatalogReady()
+  }
+  ctx.effect(() => stopLocalRestore, 'ui-workbench: pending local restore')
   ctx.effect(() => () => { disposed = true; lifetime.abort() }, 'ui-workbench: pending navigation lifetime')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-workbench: dictionaries')
   ctx.effect(() => ctx.locale.register('sidebarPdf', { zh: pdfZh, en: pdfEn }))
@@ -250,14 +266,14 @@ export function apply(ctx: ClientContext): void {
           readProjectDisplay: (scope: string, signal: AbortSignal) => gatewayEntries.selectedProjectDisplay(scope, signal),
           readCatalog: async (signal: AbortSignal, visible?: { scope?: string; q?: string; cursor?: string }) =>
             parseWorkbenchCatalog(await gatewayEntries.catalog(signal, visible)) }),
-        listWorkbenches: () => wb.listWorkbenches?.() ?? [],
-        currentWorkbench: () => wb.currentWorkbench?.(),
+        ...(wb.listWorkbenches === undefined ? {} : { listWorkbenches: wb.listWorkbenches.bind(wb) }),
+        ...(wb.currentWorkbench === undefined ? {} : { currentWorkbench: wb.currentWorkbench.bind(wb) }),
         needsCatalogRestore: () => wb.needsCatalogRestore?.() ?? false,
-        createWorkbench: (name: string) => wb.createWorkbench?.(name) ?? '',
-        renameWorkbench: (id: string, name: string) => { wb.renameWorkbench?.(id, name) },
-        duplicateWorkbench: (id: string, name: string) => wb.duplicateWorkbench?.(id, name) ?? '',
-        deleteWorkbench: (id: string) => { wb.deleteWorkbench?.(id) },
-        switchWorkbench: (id: string) => { wb.switchWorkbench?.(id) },
+        ...(wb.createWorkbench === undefined ? {} : { createWorkbench: wb.createWorkbench.bind(wb) }),
+        ...(wb.renameWorkbench === undefined ? {} : { renameWorkbench: wb.renameWorkbench.bind(wb) }),
+        ...(wb.duplicateWorkbench === undefined ? {} : { duplicateWorkbench: wb.duplicateWorkbench.bind(wb) }),
+        ...(wb.deleteWorkbench === undefined ? {} : { deleteWorkbench: wb.deleteWorkbench.bind(wb) }),
+        ...(wb.switchWorkbench === undefined ? {} : { switchWorkbench: wb.switchWorkbench.bind(wb) }),
         chooseSession: (item: import('./catalog.ts').WorkbenchConversation, replace: boolean, signal?: AbortSignal) =>
           chooseSession(item, replace, AbortSignal.any([ctx.sessions.beginNavigation(), ...(signal === undefined ? [] : [signal])])),
         focusSession: (id: SessionId) => { ctx.layout.selectPanel(null); viewport.focus(id) },
@@ -282,17 +298,19 @@ export function apply(ctx: ClientContext): void {
         hydrateCatalog: async (catalog: WorkbenchCatalog, paneIds: readonly SessionId[],
           options: WorkbenchRestoreOptions = {}): Promise<LegacyWorkbenchRestore | undefined> => {
           if (isDisposed()) return
+          options.signal?.throwIfAborted()
+          const workbench = viewport as WorkbenchViewport
+          const workbenchId = workbench.currentWorkbench?.().id
+          if (options.selection !== undefined && options.selection.workbenchId !== workbenchId) return
+          stopLocalRestore()
           restoreOperation?.abort()
           restoreOperation = new AbortController()
           const signal = AbortSignal.any([lifetime.signal, restoreOperation.signal,
             ...(options.signal === undefined ? [] : [options.signal])])
           signal.throwIfAborted()
           ctx.sessions.setBaseRuntimeTarget?.(catalog.activeRuntime)
-          const workbench = viewport as WorkbenchViewport
           if (workbench.needsCatalogRestore?.() === false) { viewport.markCatalogReady(); return }
           const version = workbench.sessionKeyVersion?.()
-          const workbenchId = workbench.currentWorkbench?.().id
-          if (options.selection !== undefined && options.selection.workbenchId !== workbenchId) return
           const ids = version === undefined ? paneIds : version === 2
             ? workbench.currentWorkbench?.().paneIds ?? [] : viewport.snapshot.getSnapshot().paneIds
           const allIds = version === 2 ? [...new Set(workbench.listWorkbenches?.().flatMap(row => row.paneIds) ?? ids)] : ids
@@ -404,9 +422,7 @@ export function apply(ctx: ClientContext): void {
           }
           await hold(0)
         },
-        catalogUnavailable: () => {
-          if (!disposed && connection?.hostDescription.getSnapshot()?.executionAuthorityRequired === false) viewport.markCatalogReady()
-        },
+        catalogUnavailable: useLocalCatalog,
         setMode: (mode: 'single' | 'workbench') => { viewport.setMode(mode) },
         filesAvailable: () => {
           const sessionId = activeSessionId()

@@ -8,7 +8,7 @@ import { mkdir } from 'node:fs/promises'
 import { expect, it, onTestFailed } from 'vitest'
 import { launchPersonalComputersFixture, personalTargets } from './personal-computers-fixture.ts'
 import { acknowledgeReloadConnectionLoss, captureStableAria, watchConsole, webSnapshotMode } from './scaffold.ts'
-import { completionBarrier, saveFailureShot } from './support.ts'
+import { completionBarrier, saveFailureShot, selectComputerConversation } from './support.ts'
 
 async function revealSidebar(page: Page): Promise<void> {
   const drawer = page.locator('[data-viewport] > [class*="drawer"]')
@@ -29,16 +29,7 @@ it('publishes a fast computer search before a slow peer and keeps computer and c
     await page.goto(fixture.url, { waitUntil: 'networkidle' })
     for (const owner of ['Office', 'Compute']) {
       const computer = page.getByRole('region', { name: `${owner} computer`, exact: true })
-      const heading = computer.getByRole('button', { name: `${owner} computer`, exact: true })
-      await heading.evaluate((button) => {
-        if (button instanceof HTMLButtonElement && button.getAttribute('aria-expanded') === 'false') button.click()
-      })
-      await expect.poll(() => heading.getAttribute('aria-expanded')).toBe('true')
-      const row = computer.locator('[data-row-key^="session:"]').first()
-      const workspace = computer.getByText(`${owner} work`, { exact: true })
-      await expect.poll(async () => await row.isVisible() || await workspace.isVisible()).toBe(true)
-      if (!await row.isVisible()) await workspace.click()
-      await row.click()
+      await selectComputerConversation(computer, `${owner} computer`, `${owner} work`, `${owner} conversation`)
       await page.locator('[data-conversation-intent]').waitFor({ state: 'hidden' })
     }
     await page.locator('textarea:enabled').last().fill('The active Compute draft stays intact')
@@ -329,6 +320,7 @@ it('browses twenty cold computers and keeps personal conversations, drafts and t
   const browser = await responsiveBrowser.launch(process.env['DSH_TEST_BROWSER_EXECUTABLE'] ? { executablePath: process.env['DSH_TEST_BROWSER_EXECUTABLE'] } : {})
   const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, locale: 'en-US', ...workflowTouchOptions, colorScheme: 'dark' })
   const page = await context.newPage(), warnings = watchConsole(page)
+  const releaseHistory = completionBarrier()
   onTestFailed(() => saveFailureShot(page, 'personal-computers'))
   try {
     await page.goto(fixture.url, { waitUntil: 'networkidle' })
@@ -347,6 +339,7 @@ it('browses twenty cold computers and keeps personal conversations, drafts and t
       }, { timeout: 60_000 }).toBe(true)
       if (!await firstRow.isVisible()) await workspaceRow.click()
       await section.locator('[data-row-key^="session:"]').first().click()
+      await owner.locator('[data-conversation-intent]').waitFor({ state: 'hidden' })
     }
     await openOffice(page)
     await composer().fill('Office draft stays on Office')
@@ -359,18 +352,32 @@ it('browses twenty cold computers and keeps personal conversations, drafts and t
     await compute.getByText('Compute work', { exact: true }).waitFor()
     expect(fixture.calls.get(personalTargets[1]!.runtimeId) ?? 0).toBe(0)
     expect(fixture.preparations.get(personalTargets[1]!.runtimeId) ?? 0).toBe(0)
+    // The server can finish before the tab receives its history. Switch away in that interval.
+    await page.route(/\/api\/prepare\/v1\/session\.history(?:\?.*)?$/, async (route) => {
+      const response = await route.fetch()
+      await releaseHistory.promise
+      await route.fulfill({ response })
+    }, { times: 1 })
     await compute.getByText('Compute work', { exact: true }).click()
     await compute.locator('[data-row-key^="session:"]').first().click()
     await expect.poll(() => composer().inputValue()).toBe('')
     expect(fixture.calls.get(personalTargets[1]!.runtimeId)).toBeGreaterThan(0)
     await expect.poll(() => fixture.receipts.filter(row => row.runtimeId === personalTargets[1]!.runtimeId && row.path === '/api/prepare/v1/session.history' && row.status === 200).length).toBe(1)
     expect(fixture.preparations.get(personalTargets[1]!.runtimeId) ?? 0).toBe(0)
-    await composer().fill('Compute draft stays on Compute')
+    const pending = page.locator('[data-conversation-intent]')
+    await pending.locator('textarea').fill('Compute draft stays on Compute')
     expect(await other.locator('textarea:enabled').last().inputValue()).toBe('Independent tab draft')
     await office.getByText('Office conversation', { exact: true }).click()
     await expect.poll(() => composer().inputValue()).toBe('Office draft stays on Office')
+    const resume = page.getByRole('button', { name: 'Resume draft · Compute conversation · Compute computer', exact: true })
+    await resume.waitFor()
+    await compareWorkflowGolden(fileURLToPath(new URL('./expected/personal-computers/interrupted-draft.expected.md', import.meta.url)),
+      await resume.ariaSnapshot(), webSnapshotMode())
+    releaseHistory.resolve()
     await compute.locator('[data-row-key^="session:"]').first().click()
+    await pending.waitFor({ state: 'hidden' })
     await expect.poll(() => composer().inputValue()).toBe('Compute draft stays on Compute')
+    expect(await resume.count()).toBe(0)
     expect(new URL(page.url()).searchParams.get('dshRuntime')).toBe(personalTargets[0]!.runtimeId)
     const saved = await page.evaluate(() => sessionStorage.getItem('dsh.personal.current.v1.account:7.runtime:10000000-0000-4000-8000-000000000001'))
     expect(saved).toContain(personalTargets[1]!.runtimeId)
@@ -429,6 +436,7 @@ it('browses twenty cold computers and keeps personal conversations, drafts and t
     console.error('Isolated target receipts', fixture.receipts.slice(-20))
     throw error
   } finally {
+    releaseHistory.resolve()
     const results = [await context.close().then(() => ({ status: 'fulfilled' as const }), (reason: unknown) => ({ status: 'rejected' as const, reason })),
       await browser.close().then(() => ({ status: 'fulfilled' as const }), (reason: unknown) => ({ status: 'rejected' as const, reason }))]
     await fixture.close()

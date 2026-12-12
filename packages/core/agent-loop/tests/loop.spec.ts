@@ -262,6 +262,30 @@ describe('agent loop', () => {
     expect(agent.inbox.nextTurn.length + agent.inbox.nextStep.length).toBe(0)
   })
 
+  it('retains the complete claimed batch when the second history message is refused', async () => {
+    const adapter = new MockAdapter([])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('refused-batch'), { provider: 'mock', model: 'mock' })
+    const make = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    const first = make('step')
+    const second = make('turn')
+    const failures: unknown[] = []
+    ctx.on('agent/error', ({ error }) => { failures.push(error) })
+    const dispose = ctx.sessions.registerAppendAdmission((_session, event) => {
+      if (event.type === 'user/message' && event.data.id === second.id) throw new Error('history refused')
+      return undefined
+    })
+    agent.inbox.append('next-step', first)
+    agent.followup(second)
+    await agent.whenIdle()
+    await dispose()
+    expect(failures).toHaveLength(1)
+    expect(adapter.requests).toHaveLength(0)
+    expect(userTexts(agent)).toEqual([])
+    expect(agent.inbox.nextStep).toEqual([first])
+    expect(agent.inbox.nextTurn).toEqual([second])
+  })
+
   it('commits claimed input before its message-entered dispatch and the refreshed context before its own', async () => {
     const adapter = new MockAdapter([textResponse('done')])
     const ctx = await harness(adapter)

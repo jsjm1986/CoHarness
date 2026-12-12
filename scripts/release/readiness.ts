@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { ReleaseFamily, ReleaseMember } from './families.ts'
-import { requiredReleaseChecks } from './requirements.ts'
+import { matchesPackWorkflow, matchesPythonRuntimeTarget, requiredReleaseChecks, type PythonRuntimeTarget } from './requirements.ts'
 import { resolveUpgradeRecord, type UpgradeRecord } from './records.ts'
 
 /** Resolve the one version selected by a verified family tag.
@@ -25,7 +25,7 @@ export function releaseCandidateVersion(family: ReleaseFamily, members: readonly
 }
 
 /** Required host capability; unavailable proof is never interpreted as not applicable. */
-export type EvidenceEnvironment = 'source' | 'artifact' | 'windows-native' | 'linux-sandbox' | 'macos-sandbox' | 'real-provider' | 'android-native' | 'android-push'
+export type EvidenceEnvironment = 'source' | 'artifact' | 'windows-native' | 'linux-sandbox' | 'macos-sandbox' | 'real-provider' | 'android-native' | 'android-push' | PythonRuntimeTarget
 
 /** Authoritative lookup injected by tests only at the external GitHub boundary. */
 export interface EvidenceAuthority {
@@ -132,7 +132,10 @@ export function assertEvidenceEnvironment(
         throw new Error('release readiness: Android build, bridge, and real push evidence are not interchangeable')
       }
       return
-    default: throw new Error(`release readiness: unknown required environment ${expected}`)
+    default:
+      if (!matchesPythonRuntimeTarget(expected, environment, job.name)) {
+        throw new Error(`release readiness: unknown or mismatched required environment ${expected}`)
+      }
   }
 }
 
@@ -291,6 +294,9 @@ export async function assertReleaseReadiness(candidate: ReleaseCandidate, author
       && ['.github/workflows/release.yml', '.github/workflows/release-vendor.yml', '.github/workflows/python-release.yml', '.github/workflows/landlock-run-release.yml'].includes(String(run.path))
     if (run.head_sha !== head || (verdict && !completed && !publishing) || run.path !== producer.workflow) {
       throw new Error('release readiness: authoritative run does not match candidate')
+    }
+    if (verdict && !matchesPackWorkflow(family, String(requirement.mode), run.path)) {
+      throw new Error('release readiness: pack workflow does not match the candidate family')
     }
     if (object(run.repository, 'GitHub repository').full_name !== candidate.repository) throw new Error('release readiness: foreign evidence repository')
     const jobs = object(await authority.jobs(repository, Number(runId), Number(attempt)), 'GitHub jobs')

@@ -30,7 +30,8 @@ function write(path: string, content: string): void {
 function buildFixture(environment: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), 'dsh-release-build-'))
   roots.push(root)
-  write(join(root, 'package.json'), `${JSON.stringify({ version: environment.DSH_CLIENT_VERSION ?? '0.0.1' })}\n`)
+  write(join(root, 'package.json'), '{"version":"0.0.1"}\n')
+  write(join(root, 'VERSION'), `${environment.DSH_CLIENT_VERSION ?? '0.0.1'}\n`)
   write(join(root, 'apps/web/dist/index.html'), '<main></main>')
   write(join(root, 'packages/client/example/lib/client.js'), stampClientArtifact('module.exports = {}\n', []))
   writeClientBuildRecord(root, environment)
@@ -161,6 +162,7 @@ describe('release families', () => {
     const defaultBuild = buildFixture({})
     const missing = join(defaultBuild, 'missing')
     write(join(missing, 'package.json'), `${JSON.stringify({ version: officialEnvironment.DSH_CLIENT_VERSION })}\n`)
+    write(join(missing, 'VERSION'), `${officialEnvironment.DSH_CLIENT_VERSION}\n`)
 
     expect(() => { dsh.verifyBuildArtifacts(official) }).not.toThrow()
     expect(() => { dsh.verifyBuildArtifacts(defaultBuild) }).toThrow(/DSH_CLIENT_TITLE/)
@@ -331,6 +333,23 @@ describe('release families', () => {
       .toThrow(/publishes source file/)
     expect(() => { vendor.validatePayload(vendored, ['package/lib/index.js', 'package/src/index.ts']) }).not.toThrow()
     expect(() => { vendor.validatePayload(vendored, []) }).toThrow(/empty tarball/)
+  })
+
+  it('requires the vendor entry points, declaration files and exported source trees', () => {
+    const vendor = releaseFamily('vendor')
+    const library = member('vendor/example', '@deepseek-ai/example', {
+      bin: { example: './bin.js' }, types: 'lib/types/index.d.ts', main: 'lib/index.js',
+      files: ['lib/types/**/*.d.ts.map', 'src', 'bin.js'],
+      exports: { '.': { default: './lib/index.js', browser: './lib/browser.js' }, './src/*': './src/*' },
+    })
+    const files = ['bin.js', 'lib/index.js', 'lib/browser.js', 'lib/types/index.d.ts', 'lib/types/index.d.ts.map', 'src/deep/file.ts']
+      .map(path => 'package/' + path)
+    expect(() => { vendor.validatePayload(library, files) }).not.toThrow()
+    for (const missing of files) {
+      expect(() => { vendor.validatePayload(library, files.filter(path => path !== missing)) }).toThrow(/missing/)
+    }
+    const cli = member('vendor/example', '@deepseek-ai/example', { bin: 'cli.js' })
+    expect(() => { vendor.validatePayload(cli, files) }).toThrow(/cli.js/)
   })
 
   it('drives the installed entry only for the family that publishes one', () => {

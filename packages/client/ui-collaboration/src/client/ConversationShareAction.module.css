@@ -46,6 +46,13 @@
   white-space: nowrap;
 }
 
+.failure {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-state-warn-primary);
+  text-overflow: ellipsis;
+}
+
 .count {
   flex: none;
   color: var(--dsw-alias-label-caption);

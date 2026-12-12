@@ -7,6 +7,7 @@ import { GeneralSection } from '../src/client/GeneralSection.tsx'
 import { CloseLabel, HeaderContent, TriggerContent } from '../src/client/chrome.tsx'
 import type { TriggerContentProps } from '../src/client/chrome.tsx'
 import { SettingsDocumentAction } from '../src/client/SettingsDocumentAction.tsx'
+import { CurrentVersionRow } from '../src/client/CurrentVersionRow.tsx'
 import { DeveloperToolsRow } from '../src/client/DeveloperToolsRow.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { SettingsDescribeMirror } from '@deepseek-ai/dsh-client-ui-settings/src/client/settings-mirror.ts'
@@ -31,6 +32,16 @@ const unusedHook = (() => { throw new Error('unused by settings-general componen
 const kit = { useSessions: unusedHook, useWorkspaces: unusedHook, usePanelInfo: unusedHook, useRemoteAccess: unusedHook }
 
 describe('chrome content', () => {
+  it.each([undefined, '', '  ', '1.2.3'])('shows a version row only for nonblank metadata (%j)', (version) => {
+    vi.stubEnv('DSH_CLIENT_VERSION', version)
+    try {
+      const translate = vi.fn(t)
+      const { container } = render(<CurrentVersionRow {...kit} t={translate} />)
+      if (version === '1.2.3') expect(translate).toHaveBeenCalledWith('general.currentVersion', { version })
+      else expect(container.childElementCount).toBe(0)
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it('TriggerContent renders the icon with the label in the wide column', () => {
     const { container } = render(<TriggerContent {...kit} wide t={t} />)
     expect(container.querySelector('svg')).toBeTruthy()

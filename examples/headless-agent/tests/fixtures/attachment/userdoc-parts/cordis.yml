@@ -3,3 +3,4 @@
   config:
     uploadRoot: !!js "process.cwd() + '/documents'"
     maxFileBytes: 64
+    uploadMinFreeBytes: 1048576

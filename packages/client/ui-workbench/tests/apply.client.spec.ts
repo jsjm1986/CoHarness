@@ -358,6 +358,21 @@ describe('workbench navigation lifecycle', () => {
     expect(received.at(-1)).toEqual({})
   })
 
+  it('ignores stale and cancelled catalog updates while another restore is waiting', async () => {
+    const h = await harness()
+    const slow = Promise.withResolvers<boolean>()
+    h.sessions.ensureSession.mockImplementation(() => slow.promise)
+    const restoring = h.actions.hydrateCatalog(catalog, [A])
+    try {
+      await vi.waitFor(() => { expect(h.sessions.ensureSession).toHaveBeenCalled() })
+      const signal = h.sessions.ensureSession.mock.calls[0]?.[2]
+      await h.actions.hydrateCatalog(catalog, [A], { selection: { workbenchId: 'stale', owners: {} } })
+      await expect(h.actions.hydrateCatalog(catalog, [A], { signal: AbortSignal.abort(new Error('cancelled')) })).rejects.toThrow('cancelled')
+      expect(signal?.aborted).toBe(false)
+      expect(h.sessions.setBaseRuntimeTarget).toHaveBeenCalledTimes(1)
+    } finally { slow.resolve(true); await restoring; await h.ctx.fiber.dispose() }
+  })
+
   it('reports unavailable sessions and hydrates only catalogued pane targets', async () => {
     const h = await harness()
     try {
@@ -545,10 +560,27 @@ describe('workbench navigation lifecycle', () => {
   })
 
   it.each([true, false, undefined])('only uses a local restoration baseline when the Host explicitly declares independent authority (%s)', async (authority) => {
-    const h = await harness({ connection: { hostDescription: { getSnapshot: () => ({ executionAuthorityRequired: authority }) } } })
+    const h = await harness({ connection: { hostDescription: createSnapshotStore({ executionAuthorityRequired: authority }) } })
     try {
       h.actions.catalogUnavailable()
       expect(h.viewport.markCatalogReady).toHaveBeenCalledTimes(authority === false ? 1 : 0)
+    } finally { await h.ctx.fiber.dispose() }
+  })
+
+  it.each(['local', 'managed', 'hydrated', 'disposed'] as const)('settles a failed catalog read after a late handshake (%s)', async (outcome) => {
+    const hostDescription = createSnapshotStore<{ executionAuthorityRequired: boolean } | undefined>(undefined)
+    const subscribe = vi.spyOn(hostDescription, 'subscribe')
+    const h = await harness({ connection: { hostDescription } })
+    try {
+      h.actions.catalogUnavailable()
+      h.actions.catalogUnavailable()
+      expect(subscribe).toHaveBeenCalledOnce()
+      expect(h.viewport.markCatalogReady).not.toHaveBeenCalled()
+      if (outcome === 'disposed') await h.fiber.dispose()
+      if (outcome === 'hydrated') await h.actions.hydrateCatalog(catalog, [])
+      hostDescription.set({ executionAuthorityRequired: outcome === 'managed' })
+      hostDescription.set({ executionAuthorityRequired: false })
+      expect(h.viewport.markCatalogReady).toHaveBeenCalledTimes(outcome === 'local' || outcome === 'hydrated' ? 1 : 0)
     } finally { await h.ctx.fiber.dispose() }
   })
 
@@ -637,20 +669,22 @@ describe('workbench navigation lifecycle', () => {
     } finally { await h.ctx.fiber.dispose() }
   })
 
-  it('defaults workbench layout reads when the viewport lacks the optional methods', async () => {
+  it('omits unsupported layout operations when injecting the toolbar', async () => {
     const h = await harness()
     try {
       Object.assign(h.viewport, {
         listWorkbenches: undefined, currentWorkbench: undefined, createWorkbench: undefined,
         renameWorkbench: undefined, duplicateWorkbench: undefined, deleteWorkbench: undefined, switchWorkbench: undefined,
       })
-      expect(h.actions.listWorkbenches()).toEqual([])
-      expect(h.actions.currentWorkbench()).toBeUndefined()
-      expect(h.actions.createWorkbench('Studio')).toBe('')
-      h.actions.renameWorkbench('w1', 'Renamed')
-      expect(h.actions.duplicateWorkbench('w1', 'Copy')).toBe('')
-      h.actions.deleteWorkbench('w2')
-      h.actions.switchWorkbench('w1')
+      const toolbar = h.slots.entries('conversation.workbench.toolbar')[0]!
+      const actions = (toolbar.inject as () => Record<string, unknown>)()
+      expect(actions.listWorkbenches).toBeUndefined()
+      expect(actions.currentWorkbench).toBeUndefined()
+      expect(actions.createWorkbench).toBeUndefined()
+      expect(actions.renameWorkbench).toBeUndefined()
+      expect(actions.duplicateWorkbench).toBeUndefined()
+      expect(actions.deleteWorkbench).toBeUndefined()
+      expect(actions.switchWorkbench).toBeUndefined()
     } finally { await h.ctx.fiber.dispose() }
   })
 })

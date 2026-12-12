@@ -8,6 +8,7 @@ import {
   getOwnerProjectDisplays, getProject, listProjects, renameProject, deleteProject, type Project,
   getArchive,
   getArchiveStatus,
+  getDesktopDetail,
   listArchives,
   previewEmptyDrafts,
   trashEmptyDrafts,
@@ -39,6 +40,12 @@ function jsonOk(body: unknown = {}, status = 200) {
 }
 
 describe('admin api URLs', () => {
+  it('sends both desktop history bounds even when one list is exhausted', async () => {
+    const request = vi.fn().mockResolvedValue(jsonOk({ grants: [], queue: [] }))
+    vi.stubGlobal('fetch', request)
+    await getDesktopDetail('office', 'seat/1', { beforeFencing: 0, beforePosition: 3 })
+    expect(request.mock.calls[0]![0]).toBe('/admin/api/desktops/detail?node=office&desktop=seat%2F1&beforeFencing=0&beforePosition=3')
+  })
   it('retains the Gateway code independently of localized computer failure copy', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ error: 'node-service/busy' }, { status: 409 })))
     await expect(listUsers()).rejects.toMatchObject({
@@ -235,6 +242,12 @@ describe('admin api URLs', () => {
 describe('archive response identities', () => {
   const archiveId = parseConversationArchiveId('22000000-0000-4000-8000-000000000022')!
   const otherId = parseConversationArchiveId('22000000-0000-4000-8000-000000000023')!
+  it('continues the same archive and sequence floor without increasing the page size', async () => {
+    const fetch = vi.fn().mockResolvedValue(jsonOk({ record: { archiveId }, hasMore: false }))
+    vi.stubGlobal('fetch', fetch)
+    await getArchive(archiveId, 3, 2, 'next-page')
+    expect(fetch.mock.calls[0]![0]).toBe(`/admin/api/archives/records/${archiveId}?fromSeq=3&limit=2&cursor=next-page`)
+  })
   it('uses the versioned archive record routes and the selected opaque identity', async () => {
     const row = { archiveId, rootSessionId: 'same-root' }
     const fetch = vi.fn().mockResolvedValueOnce(jsonOk([row])).mockResolvedValueOnce(jsonOk({ record: row })).mockResolvedValueOnce(jsonOk(row))

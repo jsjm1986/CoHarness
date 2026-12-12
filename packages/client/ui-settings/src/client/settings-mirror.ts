@@ -79,6 +79,7 @@ export class SettingsDescribeMirror implements SettingsDescribeFace {
   private inFlight: Promise<void> | undefined
   private rerun = false
   private generation = 0
+  private disposed = false
 
   /**
    * @param api - settings wire face.
@@ -119,7 +120,7 @@ export class SettingsDescribeMirror implements SettingsDescribeFace {
    * @returns settlement after this call's freshness is reflected.
    */
   load(): Promise<void> {
-    if (this.persistence === 'memory') return Promise.resolve()
+    if (this.disposed || this.persistence === 'memory') return Promise.resolve()
     if (this.inFlight !== undefined) {
       this.rerun = true
       return this.inFlight
@@ -151,6 +152,9 @@ export class SettingsDescribeMirror implements SettingsDescribeFace {
    * @param view - the namespace view a settings write answered with.
    */
   acceptView(view: SettingsNamespaceView): void {
+    if (this.disposed) return
+    const current = this.namespace(view.ns)
+    if (current !== undefined && current.revision > view.revision) return
     const before = this.store.getSnapshot()
     this.generation += 1
     if (this.inFlight !== undefined) this.rerun = true
@@ -170,6 +174,13 @@ export class SettingsDescribeMirror implements SettingsDescribeFace {
     return this.store.getSnapshot().view?.namespaces.find(row => row.ns === ns)
   }
 
+  /** Retire active responses and the coalesced reload when the owning plugin unloads. */
+  dispose(): void {
+    this.disposed = true
+    this.rerun = false
+    this.generation++
+  }
+
   private async run(): Promise<void> {
     // The in-flight slot must clear in the same synchronous segment that
     // observes `rerun` false (and on abrupt exit): a `.finally()` on the
@@ -182,11 +193,12 @@ export class SettingsDescribeMirror implements SettingsDescribeFace {
       }
       do {
         const before = this.store.getSnapshot()
-        if (before.status === 'idle') this.store.set({ ...before, status: 'loading' })
+        if (!this.disposed && before.status === 'idle') this.store.set({ ...before, status: 'loading' })
         // Cleared immediately before the wire read goes out: a load() marked
         // earlier (including one reentering from the loading publish above)
         // is covered by this very read, while one landing after needs the
         // rerun.
+        if (this.disposed) return
         this.rerun = false
         const generation = ++this.generation
         let outcome: { view: SettingsDescribeView } | { failure: string }

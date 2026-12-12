@@ -2,11 +2,10 @@
  * The archive action: a `sidebar.workspaces.session.menu.item` row and a
  * `sidebar.workspaces.session.row.action` button over one injected behavior,
  * plus the `shell.overlay` dialog that confirms stopping a Session's running
- * work before archiving it. The same entries restore an archived row; the
- * notice a successful archive raises and the diagnostics for Host rejections
- * live in the injected callbacks, not here.
+ * work before archiving it. The same entries restore an archived row.
+ * Their injected callbacks own the success notice and failure warnings.
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace/types'
 // Type-only: the family keys each provider merges; a key this program did not compile takes the generic line.
 import type {} from '@deepseek-ai/dsh-agent/types'
@@ -102,6 +101,11 @@ function ArchiveConfirmForm({ request, stopAndArchiveSession, onSettle, t }: {
   onSettle: () => void
   t: SessionArchiveConfirmProps['t']
 }) {
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const [archiving, setArchiving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const close = () => {
@@ -112,9 +116,11 @@ function ArchiveConfirmForm({ request, stopAndArchiveSession, onSettle, t }: {
     setArchiving(true)
     setError(null)
     stopAndArchiveSession(request.sessionId).then(() => {
+      if (!mounted.current) return
       setArchiving(false)
       onSettle()
     }).catch((reason: unknown) => {
+      if (!mounted.current) return
       setArchiving(false)
       setError(reason instanceof Error ? reason.message : String(reason))
     })
@@ -140,7 +146,7 @@ function ArchiveConfirmForm({ request, stopAndArchiveSession, onSettle, t }: {
         </>
       )}
     >
-      <ul className={browserCss.archiveActivity} aria-label={t('archive.confirm.activity')}>
+      <ul aria-label={t('archive.confirm.activity')}>
         {request.activity.map((entry, index) => (
           <li key={`${entry.kind}-${String(index)}`}>{activityLine(entry, t)}</li>
         ))}

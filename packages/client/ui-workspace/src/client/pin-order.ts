@@ -26,6 +26,8 @@ export function runtimeAccountKey(key: string, runtimeId?: string): string {
 
 /** What `pinSessionOrder` reconciles a pinned Session's accounts against. */
 export interface PinOrderSource {
+  /** A single computer supplies only a subset of the browser's order accounts. */
+  partial?: boolean
   members: Readonly<Record<string, readonly SessionId[]>>
   summaries: SessionListState['byId']
   rowState: Pick<SessionRowState, 'pinnedSessionIds' | 'archivedSessionIds'>
@@ -57,6 +59,7 @@ export function pinOrderSource(
   const accounted = new Set(workspaces.flatMap(workspace => workspace.sessionIds))
   const summaries = sessionSummaries(list)
   return {
+    partial: runtimeId !== undefined,
     members: Object.fromEntries([
       ...workspaces.map(workspace => [workspace.workspaceId, workspace.sessionIds] as const),
       [runtimeAccountKey(UNGROUPED_KEY, runtimeId), sessionKnownIds(list).filter(id => summaries[id] !== undefined && !accounted.has(id))],

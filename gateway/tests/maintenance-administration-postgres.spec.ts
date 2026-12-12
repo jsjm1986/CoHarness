@@ -171,10 +171,14 @@ describePg('PostgreSQL maintenance administration', () => {
       const created = await backups.record({ path: '/unused/new.dump', migrationVersion: f.backup.migrationVersion, writeEpoch: 1n,
         sizeBytes: 128, sha256: 'b'.repeat(64), managedSnapshot: f.backup.managedSnapshot!, actor: f.actor.id })
       expect((await backups.get(created.id, f.actor.id)).status).toBe('recording')
-      expect((await backups.setVerified(created.id, true, undefined, f.actor.id)).status).toBe('verified')
+      const initial = await backups.verificationTarget(created.id, f.actor.id)
+      expect((await backups.setVerified(created.id, true, undefined, f.actor.id, initial.revision)).status).toBe('verified')
+      await expect(backups.setVerified(created.id, false, 'obsolete', f.actor.id, initial.revision))
+        .rejects.toMatchObject({ status: 409, message: 'backup-state-conflict' })
+      expect((await backups.get(created.id, f.actor.id)).status).toBe('verified')
       expect((await backups.setVerified(created.id, false, 'controlled verification failure', f.actor.id)).status).toBe('failed')
       await expect(backups.get(randomUUID(), f.actor.id)).rejects.toMatchObject({ status: 404 })
-      await expect(backups.setVerified(randomUUID(), true, undefined, f.actor.id)).rejects.toMatchObject({ status: 409 })
+      await expect(backups.setVerified(randomUUID(), true, undefined, f.actor.id)).rejects.toMatchObject({ status: 404, message: 'backup-not-found' })
       expect(await maintenance.logOperation('backup', 'running', f.actor.id, {})).toBeTypeOf('string')
     } finally { await worker.end() }
   })

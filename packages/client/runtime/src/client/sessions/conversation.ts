@@ -63,6 +63,8 @@ function taggedSuffix(value: string): string | undefined {
   const opening = candidate.match(/^<(thinking|analysis|think)(?:\s[^>]*)?>/iu)
   if (opening === null || opening[1] === undefined) {
     const lower = candidate.toLowerCase()
+    const name = /^<([a-z][\p{L}\p{N}\p{M}_.:-]*)(?=[\t\n\r >]|\/>)/u.exec(lower)?.[1]
+    if (name !== undefined && !TAG_NAMES.some(tag => tag.startsWith(name))) return undefined
     return TAG_NAMES.some(tag => `<${tag}`.startsWith(lower) || lower.startsWith(`<${tag}`)) ? '' : undefined
   }
   const close = new RegExp(`</${opening[1]}\\s*>`, 'iu')

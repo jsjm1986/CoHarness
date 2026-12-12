@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/cookbook/adding-a-conversation-node.md
 document:
-  en: c3470c954d1a03ffee83c072024cfab7217bfaa3
-  zh: d8b3f5c87cd0444ae5a444d3a5efc3e2b485da64
+  en: db20bc0af4d6b6e93041ab675bca229a30876e2b
+  zh: 72d904400d5dfd655e57f635d06113c37ac0663b
 /add-a-web-client-conversation-node:
   en: d2f6f37cff9221e8
   zh: 716a138a43859569
@@ -12,8 +12,8 @@ document:
   en: 595ed3cc02048bab
   zh: b89a3216d70055fc
 /add-a-web-client-conversation-node/2-implement-the-definition-and-typed-chat-payload:
-  en: f7da4a63c18a3f7f
-  zh: 633655bbb2ab12a5
+  en: 0840f8c04fa9fe68
+  zh: 8be3838169f100c7
 /add-a-web-client-conversation-node/3-query-an-earlier-business-context-only-at-start:
   en: 0f46347cc684b45b
   zh: bf1fb60485d3030b
@@ -22,4 +22,4 @@ document:
   zh: 0ecf0d250f0da710
 /add-a-web-client-conversation-node/5-verify-replay-pagination-and-rendering:
   en: 8bf986c002bb9f0a
-  zh: c25819e35d645c12
+  zh: 12b1eae2b16c9737

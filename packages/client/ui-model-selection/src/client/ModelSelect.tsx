@@ -6,7 +6,8 @@
  * the shared directory, and the effort levels. The trigger (313:14108's
  * ToggleButton) shows both: model name + effort in the caption tone.
  * Model catalogs above four entries show search, which retains focus while
- * ↑/↓ cycle the highlighted result; Enter and Tab accept it. Escape and
+ * ↑/↓ cycle the highlighted result. Enter accepts it. Tab accepts it in
+ * the popup and moves focus into the results in Session Settings. Escape and
  * Shift+Tab leave a drilled pane first and otherwise close back to the
  * trigger. Provider headings paint their background only while pinned by
  * scrolling. Model names match a case-insensitive ordered subsequence
@@ -118,6 +119,7 @@ export function ModelSelect(
       } satisfies ModelSelection,
     }))), [groups])
   const showSearch = choices.length > 4
+  const modelListOpen = presentation === 'section' ? settingsSection === 'model' : open && pane === 'model'
   const filteredGroups = useMemo(() => groups.map(group => ({
     ...group, models: rankByName(group.models, showSearch ? query.trim() : ''),
   })).filter(group => group.models.length > 0), [groups, query, showSearch])
@@ -246,10 +248,11 @@ export function ModelSelect(
   useLayoutEffect(() => {
     const viaPointer = pointerHighlight.current
     pointerHighlight.current = false
-    if (open && pane === 'model' && activeModelIndex >= 0 && !viaPointer) {
+    if (modelListOpen && activeModelIndex >= 0 && !viaPointer
+      && (presentation === 'trigger' || searchRef.current === document.activeElement)) {
       liveItems()[activeModelIndex]?.scrollIntoView({ block: 'nearest' })
     }
-  }, [open, pane, activeModelIndex, visibleModels])
+  }, [modelListOpen, presentation, activeModelIndex, visibleModels])
 
   /* jscpd:ignore-start -- the upstream model menu aligns right edges; useAnchoredPosition owns left-edge alignment. */
   useLayoutEffect(() => {
@@ -337,7 +340,7 @@ export function ModelSelect(
   }
 
   const onRootKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (event.nativeEvent.isComposing) return
+    if (event.nativeEvent.isComposing || event.defaultPrevented || locked) return
     if (event.key === 'Escape' && open) {
       event.preventDefault()
       // Escape backs out of a drilled pane first, then closes.
@@ -345,8 +348,7 @@ export function ModelSelect(
       else close(true)
       return
     }
-    if (!open) return
-    if (pane === 'model' && showSearch && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+    if (modelListOpen && showSearch && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault()
       if (!busy && visibleModels.length > 0) {
         const direction = event.key === 'ArrowDown' ? 1 : -1
@@ -355,14 +357,15 @@ export function ModelSelect(
       }
       return
     }
-    if (pane === 'model' && showSearch && event.target instanceof HTMLInputElement
-      && (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey))) {
+    if (modelListOpen && showSearch && event.target === searchRef.current
+      && (event.key === 'Enter' || (open && event.key === 'Tab' && !event.shiftKey))) {
       if (event.key === 'Tab' && visibleModels.length === 0) return
       event.preventDefault()
       const highlighted = visibleModels[activeModelIndex]
       if (!busy && highlighted !== undefined) choose(highlighted)
       return
     }
+    if (!open) return
     if (event.key === 'Tab') {
       if (event.shiftKey) {
         event.preventDefault()
@@ -402,9 +405,9 @@ export function ModelSelect(
     close()
   }
 
-  const settleSelection = (accepted: boolean): void => {
+  const settleSelection = (accepted: boolean, menu: HTMLDivElement | null): void => {
     if (accepted) {
-      if (presentation === 'trigger' && rootRef.current !== null) closeAfterSelection()
+      if (menu !== null && menuRef.current === menu) closeAfterSelection()
       return
     }
     const message = selectionError()
@@ -419,7 +422,8 @@ export function ModelSelect(
     // Disabled option rows cannot retain focus while a selection is pending.
     setSelectionFocus(true)
     triggerRef.current?.focus()
-    void select(selection).then(settleSelection)
+    const menu = menuRef.current
+    void select(selection).then((accepted) => { settleSelection(accepted, menu) })
   }
 
   const choose = (selection: ModelSelection): void => {
@@ -542,7 +546,7 @@ export function ModelSelect(
                     role="menuitemradio"
                     aria-checked={selected}
                     id={`${id}-model-${index}`}
-                    tabIndex={showSearch ? -1 : 0}
+                    tabIndex={showSearch && (presentation === 'trigger' || index !== activeModelIndex) ? -1 : 0}
                     onFocus={() => { setHighlightedIndex(index) }}
                     data-highlighted={index === activeModelIndex ? '' : undefined}
                     className={clsx(
@@ -611,10 +615,21 @@ export function ModelSelect(
       </div>
     )
 
+  const selectionToast = toast !== null && (
+    <Toast
+      key={toast.seq}
+      text={toast.text}
+      icon={<IconWarningOutline16 />}
+      anchor={rootRef.current?.closest<HTMLElement>('[data-composer-card]') ?? null}
+      onDone={() => { setToast(null) }}
+    />
+  )
+
   if (presentation === 'section') {
     return (
-      <div className={css.sectionContent} data-model-settings-section={settingsSection}>
+      <div className={css.sectionContent} data-model-settings-section={settingsSection} onKeyDown={onRootKeyDown}>
         {settingsSection === 'reasoning' ? <>{catalogStatus}{effortOptions}</> : <>{catalogStatus}{modelOptions}</>}
+        {selectionToast}
       </div>
     )
   }
@@ -720,15 +735,7 @@ export function ModelSelect(
           {phone ? menu : createPortal(menu, document.body)}
         </>
       )}
-      {toast !== null && (
-        <Toast
-          key={toast.seq}
-          text={toast.text}
-          icon={<IconWarningOutline16 />}
-          anchor={rootRef.current?.closest<HTMLElement>('[data-composer-card]') ?? null}
-          onDone={() => { setToast(null) }}
-        />
-      )}
+      {selectionToast}
     </div>
   )
 }

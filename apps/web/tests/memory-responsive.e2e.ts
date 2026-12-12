@@ -22,12 +22,59 @@ import { auditWorkflowState, newWorkflowPage, workflowMatrixEnabled } from './wo
 
 const SESSION = SessionId('memory-responsive-root')
 const GOLDEN = fileURLToPath(new URL('./snapshots/memory-responsive/editor.expected.md', import.meta.url))
+const FEEDBACK = fileURLToPath(new URL('./snapshots/memory-responsive/feedback.expected.md', import.meta.url))
+const KINDS = ['profile', 'guidance', 'background', 'resource'] as const
+
+async function compareFeedback(summary: Map<string, string>): Promise<void> {
+  const mode = webSnapshotMode()
+  if (process.env.DSH_RESPONSIVE_VIEWPORTS === undefined) {
+    await compareOrRefreshGolden(FEEDBACK, [...summary.values()].join('\n'), mode)
+    return
+  }
+  const rows = (await readFile(FEEDBACK, 'utf8')).trimEnd().split('\n')
+  for (const [name, actual] of summary) {
+    const index = rows.findIndex(row => row.startsWith(`${name} `))
+    expect(index, `Missing feedback baseline for ${name}`).toBeGreaterThanOrEqual(0)
+    rows[index] = actual
+  }
+  await compareOrRefreshGolden(FEEDBACK, rows.join('\n'), mode)
+}
+
+async function withMemoryKinds(world: WebScaffold, prefix: string, inspect: () => Promise<void>): Promise<void> {
+  const entries: MemoryEntry[] = []
+  try {
+    for (const kind of KINDS) {
+      const result = await world.ctx.memory.save({ scope: { kind: 'personal' }, key: `${prefix}-${kind}`, kind,
+        summary: `Saved ${kind} entry`, content: `Durable ${kind} details` }, { kind: 'member' })
+      if (!result.ok) throw new Error(`Memory kind fixture refused: ${result.code}`)
+      entries.push(result.entry)
+    }
+    await inspect()
+  } finally {
+    const failures: unknown[] = []
+    for (const entry of entries) {
+      try {
+        const result = await world.ctx.memory.delete({ scope: entry.scope, key: String(entry.key), expectedRevision: entry.revision }, { kind: 'member' })
+        if (!result.ok) throw new Error(`Memory kind cleanup refused: ${result.code}`)
+      } catch (error) { failures.push(error) }
+    }
+    if (failures.length) throw new AggregateError(failures, 'Memory kind fixture cleanup failed')
+  }
+}
 
 async function openMemory(page: Page, world: WebScaffold): Promise<void> {
   await page.goto(world.authenticatedUrl, { waitUntil: 'load' })
   await page.getByRole('button', { name: 'Open right sidebar', exact: true }).click()
   await page.locator('[data-sidebar-right-guide-entry="memory"]').click()
   await page.getByRole('textbox', { name: 'Search memory', exact: true }).waitFor()
+}
+
+async function expectDisabledEntry(panel: Locator, key: RegExp, content: string): Promise<void> {
+  await panel.getByRole('button', { name: key }).tap()
+  await panel.getByText(content, { exact: true }).waitFor()
+  for (const name of ['New', 'Edit', 'Delete']) {
+    expect(await panel.getByRole('button', { name, exact: true }).count()).toBe(0)
+  }
 }
 
 /** Measure memory actions and feedback with the shared rendered-text checks. */
@@ -377,35 +424,35 @@ describe('web e2e: responsive memory', () => {
 
   it.each(responsiveViewports)('$name keeps every memory kind readable in both themes', async ({ name, width, height }) => {
     const prefix = `kind-${width}-${height}`
-    const kinds = ['profile', 'guidance', 'background', 'resource'] as const
-    const entries: MemoryEntry[] = []
-    for (const kind of kinds) {
-      const result = await scaffold.ctx.memory.save({ scope: { kind: 'personal' }, key: `${prefix}-${kind}`, kind,
-        summary: `Saved ${kind} entry`, content: `Durable ${kind} details` }, { kind: 'member' })
-      if (!result.ok) throw new Error(`Memory kind fixture refused: ${result.code}`)
-      entries.push(result.entry)
-    }
-    const page = await browser.newPage({ viewport: { width, height }, locale: 'en-US', hasTouch: true,
-      isMobile: responsiveMobileEmulation, reducedMotion: 'reduce' })
-    const tripwire = watchConsole(page)
-    try {
-      await openMemory(page, scaffold)
-      await page.getByRole('textbox', { name: 'Search memory', exact: true }).fill(prefix)
-      const targets = []
-      for (const kind of kinds) {
-        const disclosure = page.getByRole('button', { name: new RegExp(`${prefix}-${kind}`) })
-        await auditResponsiveControl(page, disclosure, `memory/${name}/${kind}`)
-        await disclosure.tap()
-        await page.getByText(`Durable ${kind} details`, { exact: true }).waitFor()
-        targets.push({ label: kind, text: disclosure.locator('[class*="kbadge"]') })
-      }
-      expectTextContrast(await captureTextContrast(page, targets, `memory-${name}-kinds`))
-      expect(tripwire.pageErrors).toEqual([])
-      for (const entry of entries) {
-        const result = await scaffold.ctx.memory.delete({ scope: entry.scope, key: String(entry.key), expectedRevision: entry.revision }, { kind: 'member' })
-        if (!result.ok) throw new Error(`Memory kind cleanup refused: ${result.code}`)
-      }
-    } finally { await page.close() }
+    await withMemoryKinds(scaffold, prefix, async () => {
+      const page = await browser.newPage({ viewport: { width, height }, locale: 'en-US', hasTouch: true,
+        isMobile: responsiveMobileEmulation, reducedMotion: 'reduce' })
+      try {
+        const tripwire = watchConsole(page)
+        await openMemory(page, scaffold)
+        await page.getByRole('textbox', { name: 'Search memory', exact: true }).fill(prefix)
+        const targets = []
+        for (const kind of KINDS) {
+          const disclosure = page.getByRole('button', { name: new RegExp(`${prefix}-${kind}`) })
+          await auditResponsiveControl(page, disclosure, `memory/${name}/${kind}`)
+          await disclosure.tap()
+          await page.getByText(`Durable ${kind} details`, { exact: true }).waitFor()
+          targets.push({ label: kind, text: disclosure.locator('[class*="kbadge"]') })
+        }
+        expectTextContrast(await captureTextContrast(page, targets, `memory-${name}-kinds`))
+        expect(tripwire.pageErrors).toEqual([])
+      } finally { await page.close() }
+    })
+  })
+
+  it('can reuse every kind fixture key after a failed page inspection', async () => {
+    const prefix = 'kind-inspection-retry'
+    const interrupted = new Error('inspection interrupted')
+    await expect(withMemoryKinds(scaffold, prefix, () => Promise.reject(interrupted))).rejects.toBe(interrupted)
+    const retained = async () => (await scaffold.ctx.memory.entries({ kind: 'personal' })).filter(entry => entry.key.startsWith(prefix))
+    expect(await retained()).toEqual([])
+    await withMemoryKinds(scaffold, prefix, async () => { expect(await retained()).toHaveLength(KINDS.length) })
+    expect(await retained()).toEqual([])
   })
 
   it.skipIf(!workflowMatrixEnabled)('keeps loading, scoped entries, search and disabled views reachable at every touch viewport', async () => {
@@ -462,9 +509,7 @@ describe('web e2e: responsive memory', () => {
       await scaffold.ctx.settings.update(settingsNamespace('memory'), { enabled: false })
       await panel.getByRole('button', { name: 'Refresh', exact: true }).tap()
       await panel.getByText('Memory is off. Re-enable it from the Memory card on the Plugins page.', { exact: true }).waitFor()
-      expect(await panel.getByRole('button', { name: 'New', exact: true }).count()).toBe(0)
-      await panel.getByRole('button', { name: /scope-personal/ }).tap()
-      await panel.getByText('Durable personal scope content', { exact: true }).waitFor()
+      await expectDisabledEntry(panel, /scope-personal/, 'Durable personal scope content')
       await auditWorkflowState(page, 'memory', 'disabled-retains-readable-entries', panel,
         [scope, search, panel.getByText('Durable personal scope content', { exact: true })])
       await scaffold.ctx.settings.update(settingsNamespace('memory'), { enabled: true })
@@ -490,7 +535,7 @@ describe('web e2e: responsive memory', () => {
     }
     const directory = process.env.DSH_FEATURE_LAYOUT_SCREENSHOTS
     if (directory !== undefined) await mkdir(directory, { recursive: true })
-    const summary: string[] = []
+    const summary = new Map<string, string>()
     for (const viewport of responsiveViewports) {
       const page = await browser.newPage({ viewport, locale: 'en-US', hasTouch: true,
         isMobile: responsiveMobileEmulation, reducedMotion: 'reduce' })
@@ -521,14 +566,15 @@ describe('web e2e: responsive memory', () => {
         await capture('empty', empty)
         await search.fill('feedback-personal')
         await search.blur()
+        await panel.getByRole('button', { name: 'New', exact: true }).waitFor()
         await scaffold.ctx.settings.update(settingsNamespace('memory'), { enabled: false })
         await panel.getByRole('button', { name: 'Refresh', exact: true }).tap()
         const disabled = panel.getByText('Memory is off. Re-enable it from the Memory card on the Plugins page.', { exact: true })
         await disabled.waitFor()
         await capture('disabled', disabled)
-        expect(await panel.getByRole('button', { name: 'New', exact: true }).count()).toBe(0)
+        await expectDisabledEntry(panel, /feedback-personal/, 'Readable entry remains available while Memory is off.')
         expect(tripwire.pageErrors).toEqual([])
-        summary.push(`${viewport.name}: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.`)
+        summary.set(viewport.name, `${viewport.name} shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.`)
       } catch (error) { await saveFailureShot(page, `memory-initial-feedback-${responsiveBrowserName}-${viewport.name}`); throw error }
       finally {
         release.resolve(undefined)
@@ -537,8 +583,7 @@ describe('web e2e: responsive memory', () => {
         await page.close()
       }
     }
-    await compareOrRefreshGolden(fileURLToPath(new URL('./snapshots/memory-responsive/feedback.expected.md', import.meta.url)),
-      summary.join('\n'), webSnapshotMode())
+    await compareFeedback(summary)
   }, 180_000)
 
   it('restores the Memory switch after permission changes during a write', async () => {

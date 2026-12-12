@@ -37,6 +37,67 @@ describePg('archive Runtime namespace', () => {
     return { context, owner, runtime, sibling, service: new ConversationArchiveService(context), repository: new ConversationRepository(pool, { organizationId, runtimeId: runtime.runtimeId! }) }
   }
 
+  it('keeps the command pending across simultaneous retries of the same archive request', async () => {
+    const { service, owner, runtime } = await fixture()
+    const id = await service.syncSnapshot({ rootSessionId: 'retry', runtime, syncRevision: 1 })
+    const actor = Number(owner.public_id), key = randomUUID()
+    const blocker = await pool.connect()
+    let both: Promise<unknown> | undefined
+    try {
+      await blocker.query('BEGIN')
+      await blocker.query('SELECT 1 FROM harness.conversation_archive_records WHERE archive_id=$1 FOR UPDATE', [id])
+      both = Promise.all([service.setState(id, 'trash', actor, key), service.setState(id, 'trash', actor, key)])
+      await expect.poll(async () => {
+        const rows = await pool.query(`SELECT count(*)::int AS waiting FROM pg_stat_activity
+          WHERE datname=current_database() AND wait_event_type='Lock' AND pid<>pg_backend_pid()
+            AND (query LIKE '%conversation_archive_records%' OR query LIKE '%pg_advisory_xact_lock%')`)
+        return rows.rows[0].waiting
+      }).toBeGreaterThanOrEqual(2)
+    } finally {
+      await blocker.query('ROLLBACK')
+      blocker.release()
+      await both
+    }
+    const commands = await pool.query('SELECT action,status FROM harness.conversation_archive_commands WHERE archive_id=$1', [id])
+    expect(commands.rows).toEqual([{ action: 'trash', status: 'pending' }])
+    await expect(service.setState(id, 'archived', actor, key)).rejects.toThrow('archive-idempotency-key-reused')
+  })
+
+  it('fills a retention page from later archives while an earlier purge is awaiting confirmation', async () => {
+    const { service, owner, runtime } = await fixture()
+    const actor = Number(owner.public_id)
+    const first = await service.syncSnapshot({ rootSessionId: 'older', runtime, syncRevision: 1 })
+    const next = await service.syncSnapshot({ rootSessionId: 'later', runtime, syncRevision: 1 })
+    await service.setState(first, 'trash', actor)
+    await service.setState(next, 'trash', actor)
+    await pool.query(`UPDATE harness.conversation_archive_records SET purge_after=now()-
+      CASE WHEN archive_id=$1 THEN interval '2 hours' ELSE interval '1 hour' END WHERE archive_id IN ($1,$2)`, [first, next])
+    expect(await service.dueIds(1)).toEqual([first])
+    expect(await service.purgeDue(1)).toBe(1)
+    expect(await service.dueIds(1)).toEqual([next])
+    expect(await service.purgeDue(1)).toBe(1)
+    expect(await service.dueIds(1)).toEqual([])
+    expect(await service.purgeDue(1)).toBe(0)
+  })
+
+  it('does not purge a restored archive selected earlier by the retention scan', async () => {
+    const { service, owner, runtime } = await fixture()
+    const id = await service.syncSnapshot({ rootSessionId: 'retention', runtime, syncRevision: 1 })
+    const actor = Number(owner.public_id)
+    await service.setState(id, 'trash', actor)
+    await pool.query("UPDATE harness.conversation_archive_records SET purge_after=now()-interval '1 minute' WHERE archive_id=$1", [id])
+    const due = service.dueIds.bind(service)
+    service.dueIds = async (limit) => {
+      const ids = await due(limit)
+      expect(ids).toContain(id)
+      await service.setState(id, 'archived', actor)
+      return ids
+    }
+    expect(await service.purgeDue()).toBe(0)
+    const rows = await pool.query("SELECT action FROM harness.conversation_archive_commands WHERE archive_id=$1 AND status='pending'", [id])
+    expect(rows.rows).toEqual([{ action: 'restore' }])
+  })
+
   it('rolls back every batch when a Runtime attempts to move an indexed event to a different root', async () => {
     const f = await fixture(), { service, runtime } = f
     const original = await service.syncSnapshot({ rootSessionId: 'first-root', runtime, syncRevision: 1,

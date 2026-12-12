@@ -161,5 +161,5 @@ jobs:
       - name: Reject unavailable or unsuccessful provider proof
         if: needs.e2e.result != 'success'
         run: |
-          echo '::error::The required real-provider proof did not succeed. Missing credentials or an untrusted event cannot satisfy it.'
+          echo '::error::The required DeepSeek job did not succeed. Inspect the first failed step in e2e for credential, build or test details.'
           exit 1

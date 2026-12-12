@@ -20,6 +20,8 @@ import {
 import { NodePrivateZstdFrameDecoder } from '../src/zstd-private-decoder.ts'
 import { PublicZstdFrameDecoder } from '../src/zstd-public-decoder.ts'
 import { ZstdOutputLimitError } from '../src/zstd-errors.ts'
+import { readStableJsonlFile } from '../src/generation.ts'
+import { encodeTailRepair, readTailRepair } from '../src/tail-repair.ts'
 import {
   runPersistenceContract, meta, oneTurnLog, releasedV1OneTurnLog,
 } from '../../session-persistence/tests/contract.ts'
@@ -736,7 +738,7 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
       .toEqual([...oneTurnLog(), openTurn[0]!, openTurn[1]!, ...closers])
   })
 
-  it('retries the torn-tail rewrite when its first durable write fails', async () => {
+  it('retries the first new append after a complete torn-tail rewrite without duplicating records', async () => {
     const root = await freshRoot()
     const ctx = await mount(root)
     const header = meta('retry-torn-rewrite', '/proj')
@@ -771,8 +773,7 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
         { type: 'step/end', seq: SessionSeq(8), time: 10, data: { turn: 2, step: 1 } },
         { type: 'turn/end', seq: SessionSeq(9), time: 11, data: { turn: 2, reason: { kind: 'interrupted' } } },
       ]
-      // The rewrite of the recovered records fails first; the retained repair
-      // state makes the retried append rewrite them exactly once.
+      // The repair has committed when the first new batch fails.
       await expect(handle.append(closers)).rejects.toBe(failure)
       await handle.append(closers)
     } finally {
@@ -783,6 +784,133 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
     expect(scanZstdFrames(repaired).tornStart).toBeUndefined()
     expect(scanLog(await decodeCompleteFrames(repaired)).events.map(e => e.seq))
       .toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+  })
+
+  it.each([0, 4, 'complete', 'staging'] as const)('retains recovered events across handles after repair failure at %s', async (written) => {
+    const root = await freshRoot()
+    const ctx = await mount(root)
+    const header = meta('reopen-torn')
+    const path = logPath(root, header.cwd, header.id, 'zstd')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    const prefix = await readFile(path)
+    const recovered: SessionEvent[] = [
+      { type: 'turn/start', seq: SessionSeq(6), time: 7, data: { turn: 2 } },
+      { type: 'turn/end', seq: SessionSeq(7), time: 8, data: { turn: 2, reason: { kind: 'completed' } } },
+    ]
+    const next: SessionEvent[] = [
+      { type: 'turn/start', seq: SessionSeq(8), time: 9, data: { turn: 3 } },
+      { type: 'turn/end', seq: SessionSeq(9), time: 10, data: { turn: 3, reason: { kind: 'completed' } } },
+    ]
+    const frame = await compressZstdFrame(recovered.map(e => JSON.stringify(e)).join('\n') + '\n')
+    await appendFile(path, frame.subarray(0, -1))
+    const before = await readFile(path)
+    const directory = sessionDir(root, header.cwd, header.id)
+    const entries = await readdir(directory)
+    const probe = await open(path, 'r')
+    const identity = await probe.stat({ bigint: true })
+    const prototype = Object.getPrototypeOf(probe) as {
+      writeFile: (value: Buffer) => Promise<void>
+      write: (value: Buffer, offset: number, length: number, position: number) => Promise<{ bytesWritten: number; buffer: Buffer }>
+    }
+    await probe.close()
+    const original = prototype.write
+    const writer = await ctx.sessionPersistence.open(header.id, 'write')
+    const failure = new Error('repair write interrupted')
+    const write = written === 'staging'
+      ? vi.spyOn(prototype, 'writeFile').mockRejectedValueOnce(failure)
+      : vi.spyOn(prototype, 'write').mockImplementation(async function (this: FileHandle, value, offset, length, position) {
+        const target = await this.stat({ bigint: true })
+        if (target.dev !== identity.dev || target.ino !== identity.ino) return original.call(this, value, offset, length, position)
+        expect(position).toBe(prefix.length + offset)
+        if (written === 0) return { bytesWritten: 0, buffer: value }
+        if (offset === 0) return original.call(this, value, offset, 4, position)
+        expect(offset).toBe(4)
+        if (written === 'complete') await original.call(this, value, offset, length, position)
+        throw failure
+      })
+    try {
+      await expect(writer.append(next)).rejects.toThrow(written === 0 ? 'tail repair made no progress' : failure.message)
+    } finally {
+      write.mockRestore()
+      await writer.close()
+    }
+    const reopened = await mount(root)
+    const failedBytes = await readFile(path)
+    if (typeof written === 'number') expect(failedBytes).toEqual(Buffer.concat([prefix, frame.subarray(0, written)]))
+    if (written === 'staging') {
+      expect(failedBytes).toEqual(before)
+      expect(await readdir(directory)).toEqual(entries)
+    }
+    expect((await readAll(reopened.sessionPersistence, header.id)).events).toEqual([...oneTurnLog(), ...recovered])
+    const raw = await reopened.sessionPersistence.readRaw(header.id)
+    expect(raw?.content.split('\n').filter(Boolean)).toHaveLength(written === 'complete' ? 9 : 7)
+    expect(await readFile(path)).toEqual(failedBytes)
+    await appendBatch(reopened.sessionPersistence, header.id, next)
+    expect((await stat(path, { bigint: true })).ino).toBe(identity.ino)
+    const complete = await readFile(path)
+    expect(complete.subarray(0, prefix.length)).toEqual(prefix)
+    expect(scanLog(await decodeCompleteFrames(complete)).events).toEqual([...oneTurnLog(), ...recovered, ...next])
+    expect(await readdir(directory)).toEqual(entries)
+  })
+
+  it('leaves a newly completed generation intact when the original write-open snapshot is stale', async () => {
+    const root = await freshRoot()
+    const ctx = await mount(root)
+    const header = meta('advanced-revision')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    const path = logPath(root, header.cwd, header.id, 'zstd')
+    const frame = await compressZstdFrame(JSON.stringify({ type: 'turn/start', seq: 6, time: 7, data: { turn: 2 } }) + '\n')
+    await appendFile(path, frame.subarray(0, -1))
+    const writer = await ctx.sessionPersistence.open(header.id, 'write')
+    try {
+      await appendFile(path, frame.subarray(-1))
+      const before = await readFile(path)
+      const close: SessionEvent = { type: 'turn/end', seq: SessionSeq(7), time: 8, data: { turn: 2, reason: { kind: 'completed' } } }
+      await expect(writer.append([close])).rejects.toThrow('generation changed during tail repair')
+      expect(await readFile(path)).toEqual(before)
+    } finally {
+      await writer.close()
+    }
+  })
+
+  it('matches a staged recovery to the original inode, prefix and unfinished append only', async () => {
+    const root = await freshRoot()
+    const path = join(root, 'current')
+    const copy = join(root, 'copy')
+    const record = join(root, 'pending')
+    const prefix = await compressZstdFrame(JSON.stringify(toHeaderLine(meta('in-progress'))) + '\n')
+    const frame = await compressZstdFrame(oneTurnLog().map(event => JSON.stringify(event)).join('\n') + '\n')
+    const source = Buffer.concat([prefix, frame.subarray(0, -1)])
+    await writeFile(path, source)
+    await writeFile(copy, source)
+    const original = await readStableJsonlFile(path)
+    const encoded = encodeTailRepair(original, prefix.length, frame)
+    await writeFile(record, encoded)
+    const limit = prefix.length + frame.length
+    const match = await readTailRepair(record, original, limit)
+    expect(match).toEqual({ offset: prefix.length, frame, complete: false })
+    await expect(readTailRepair(record, await readStableJsonlFile(copy), limit)).rejects.toThrow('does not match')
+    await expect(readTailRepair(record, original, limit - 1)).rejects.toMatchObject({ code: 'too-large' })
+    await appendFile(path, frame.subarray(-1))
+    await appendFile(path, await compressZstdFrame('\n'))
+    const newer = await readStableJsonlFile(path)
+    await expect(readTailRepair(record, newer, newer.bytes.length)).rejects.toThrow('does not match')
+    expect(await readFile(path)).toEqual(newer.bytes)
+    expect(await readFile(record)).toEqual(encoded)
+  })
+
+  it('refuses incomplete and oversized repair records without rewriting the generation', async () => {
+    const root = await freshRoot()
+    const path = join(root, 'original')
+    const record = join(root, 'pending')
+    const bytes = await compressZstdFrame(JSON.stringify(toHeaderLine(meta('unfinished'))) + '\n')
+    await writeFile(path, bytes)
+    const original = await readStableJsonlFile(path)
+    await writeFile(record, Buffer.alloc(1))
+    await expect(readTailRepair(record, original, bytes.length)).rejects.toThrow('does not match')
+    await writeFile(record, Buffer.alloc(bytes.length + 1024))
+    await expect(readTailRepair(record, original, bytes.length)).rejects.toMatchObject({ code: 'too-large' })
+    expect(await readFile(path)).toEqual(bytes)
   })
 
   it('drops a frame torn in its header before it has produced plaintext', async () => {

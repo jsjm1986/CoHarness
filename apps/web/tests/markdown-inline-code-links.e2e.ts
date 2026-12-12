@@ -99,7 +99,8 @@ describe('web e2e: Markdown inline-code links', () => {
 
   beforeAll(async () => {
     scaffold = await launchWebScaffold({})
-    linkUrl = new URL('/?demo=1', scaffold.baseUrl).toString()
+    // Serve a real same-origin document without starting a second workspace.
+    linkUrl = new URL('/favicon.svg?demo=1', scaffold.baseUrl).toString()
     await seedSession(scaffold, markdownFixture(linkUrl), SEED_ID)
     browser = await responsiveBrowser.launch()
     page = await newEnglishPage(browser)
@@ -131,38 +132,24 @@ describe('web e2e: Markdown inline-code links', () => {
     await inlineCodeLink.focus()
     expect(await inlineCodeLink.evaluate(element => document.activeElement === element)).toBe(true)
 
+    const [popup] = await Promise.all([
+      page.context().waitForEvent('page', { timeout: 15_000 }),
+      inlineCodeLink.click({ modifiers: ['Shift'] }),
+    ])
+    try {
+      await popup.waitForURL(linkUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 })
+      expect(popup.url()).toBe(linkUrl)
+      expect(await popup.evaluate(() => ({
+        root: document.documentElement.localName,
+        isolated: window.opener === null,
+        referrer: document.referrer,
+      }))).toEqual({ root: 'svg', isolated: true, referrer: '' })
+    } finally { await popup.close() }
+
     await inlineCodeLink.click()
     const browserPanel = page.locator('[data-sidebar-right-panel]')
     await browserPanel.getByRole('alert').waitFor()
     expect(await browserPanel.locator('[data-sidebar-browser-frame]').count()).toBe(0)
-    // Wait for the center column layout to settle after the right panel opens.
-    await expect.poll(async () => {
-      const first = await inlineCodeLink.boundingBox()
-      if (first === null) return false
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-      const second = await inlineCodeLink.boundingBox()
-      return second !== null
-        && Math.abs(first.x - second.x) < 1
-        && Math.abs(first.y - second.y) < 1
-    }, { timeout: 10_000 }).toBe(true)
-    // Chromium headless_shell (observed through Playwright 1.63.0 / chromium-1243
-    // under CI load) intermittently drops the Shift+click new-window popup event
-    // or leaves the popup on about:blank even when the link receives focus. Each
-    // attempt issues a fresh user gesture up to a bounded cap.
-    let popup: Page | undefined
-    for (let attempt = 0; attempt < 3 && popup === undefined; attempt++) {
-      const popupPromise = page.context().waitForEvent('page', { timeout: 15_000 })
-        .catch(() => undefined)
-      await inlineCodeLink.click({ modifiers: ['Shift'] })
-      const candidate = await popupPromise
-      if (candidate === undefined) continue
-      const navigated = await candidate.waitForURL(linkUrl, { timeout: 15_000 }).then(() => true, () => false)
-      if (navigated) popup = candidate
-      else await candidate.close().catch(() => {})
-    }
-    if (popup === undefined) throw new Error('shift+click produced no navigated popup after 3 attempts')
-    expect(popup.url()).toBe(linkUrl)
-    await popup.close()
 
     expect(await page.getByText(`curl ${linkUrl}`, { exact: true }).locator('a').count()).toBe(0)
     expect(await page.getByText('javascript:alert(1)', { exact: true }).locator('a').count()).toBe(0)

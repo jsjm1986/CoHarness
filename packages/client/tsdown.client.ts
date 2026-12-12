@@ -127,11 +127,11 @@ export function clientBundle(
   options: ClientBundleOptions = {},
 ): BuildFaceConfig {
   const id = packageId(packageRef)
-  const lib = clientLibraryConfig(id, libEntry, options.lib)
   return ({ env }) => {
     const face = buildFace(env?.DSH_BUILD_FACE)
+    const lib = clientLibraryConfig(packageRef, id, libEntry, options.lib)
     const clientEntry = face === undefined ? 'src/client/index.ts' : 'lib/types/client/index.js'
-    const client = clientConfig(id, clientEntry, options)
+    const client = clientConfig(packageRef, id, clientEntry, options)
     const node = [lib, ...(options.companions ?? [])]
     if (face === 'host') return options.hostPhase === true ? node : [SKIP_WORKSPACE_BUILD]
     if (face === 'client') {
@@ -186,11 +186,14 @@ export function staticLinked(packageRef: string, libEntry: readonly string[]): B
  * The roster has no separate list: gates load each package's own
  * `tsdown.config.ts`, call it for the Client face, and ask this.
  * @param configs - configs a package's build-face function returned.
- * @returns true when at least one config was built by {@link staticLinked}.
+ * @returns true when a plugin or nested plugin list contains the synchronous marker from {@link staticLinked}.
  */
 export function isStaticLinkedConfig(configs: readonly UserConfig[]): boolean {
-  return configs.some(config => (config.plugins as readonly { name?: string }[] | undefined ?? [])
-    .some(plugin => plugin.name === STATIC_LINKED_PLUGIN))
+  function hasMarker(plugin: UserConfig['plugins']): boolean {
+    if (Array.isArray(plugin)) return plugin.some(hasMarker)
+    return typeof plugin === 'object' && plugin !== null && 'name' in plugin && plugin.name === STATIC_LINKED_PLUGIN
+  }
+  return configs.some(config => hasMarker(config.plugins))
 }
 
 /**
@@ -201,7 +204,7 @@ export function isStaticLinkedConfig(configs: readonly UserConfig[]): boolean {
  * @returns ENV-selected tsdown config for the Client build face.
  */
 export function clientLibrary(packageRef: string, libEntry: readonly string[]): BuildFaceConfig {
-  const lib = clientLibraryConfig(packageId(packageRef), libEntry)
+  const lib = clientLibraryConfig(packageRef, packageId(packageRef), libEntry)
   return clientOnly([lib])
 }
 
@@ -246,12 +249,14 @@ function buildFace(value: unknown): BuildFace {
 }
 
 function clientLibraryConfig(
+  packageRef: string,
   id: string,
   libEntry: readonly string[],
   overrides: UserConfig = {},
 ): UserConfig {
+  const rules = externalRules(packageRef, id, productionExternals)
   const isProductionDependency = (specifier: string): boolean =>
-    matchesSpecifier(productionExternals(id), specifier)
+    matchesSpecifier(rules.current(), specifier)
   return {
     name: id,
     entry: [...libEntry],
@@ -272,11 +277,13 @@ function clientLibraryConfig(
       alwaysBundle: (specifier: string) => !isBuiltin(specifier) && !isProductionDependency(specifier),
     },
     ...overrides,
+    plugins: [rules.plugin, overrides.plugins],
   }
 }
 
 /** The slice of the rolldown plugin context the stylesheet plugin uses. */
 interface AssetEmitter {
+  addWatchFile(file: string): void
   emitFile(file: {
     type: 'asset'
     fileName: string
@@ -323,12 +330,13 @@ function staticLinkedConfig(id: string, entry: string, outputName = basename(ent
       // Contract 4. The import survives verbatim and the sheet lands beside the
       // JavaScript, so the shell's CSS Modules pipeline sees a real stylesheet.
       name: 'dsh-css-asset',
+      buildStart() { emitted.clear() },
       async resolveId(this: AssetEmitter, source: string, importer: string | undefined) {
         if (!source.endsWith('.css') || importer === undefined) return null
         const { file, fileName } = stylesheetAsset(source, importer)
         if (!emitted.has(fileName)) {
           emitted.add(fileName)
-          // originalFileName also puts the physical sheet in the watch graph.
+          this.addWatchFile(file)
           this.emitFile({ type: 'asset', fileName, source: await readFile(file), originalFileName: file })
         }
         // Every emitted chunk sits at the lib/ root, so the src-relative name
@@ -368,10 +376,6 @@ interface WorkspaceManifest {
   readonly dsh?: { readonly client?: { readonly external?: unknown } }
 }
 
-const manifestCache = new Map<string, WorkspaceManifest>()
-const productionExternalCache = new Map<string, readonly RegExp[]>()
-const clientExternalCache = new Map<string, ReadonlySet<string>>()
-
 /**
  * Accept either spelling of the calling package's identity — its published name
  * or its own directory (`import.meta.dirname`) — and resolve the package name.
@@ -390,48 +394,48 @@ function packageId(packageRef: string): string {
   return parsed.name
 }
 
-/**
- * Read one workspace package's manifest. Located by package name rather than by
- * cwd, because tsdown evaluates every package config with the repository root as
- * `process.cwd()` during a workspace build. Callers read it on the first
- * resolveId of a build, not while a config is built, so selecting a build face
- * never touches a manifest.
- * @param id - package name, as spelled at the preset call site.
- * @returns the parsed manifest.
- * @throws {Error} when no workspace package declares that name.
- */
-function workspaceManifest(id: string): WorkspaceManifest {
-  const cached = manifestCache.get(id)
-  if (cached !== undefined) return cached
-  for (const manifestPath of globSync('packages/*/*/package.json', { cwd: REPOSITORY_ROOT })) {
-    const manifest = JSON.parse(
-      readFileSync(resolvePath(REPOSITORY_ROOT, manifestPath), 'utf8'),
-    ) as WorkspaceManifest
-    if (manifest.name !== id) continue
-    manifestCache.set(id, manifest)
-    return manifest
+/** Locate a named workspace package once per configuration, independent of tsdown's cwd. */
+function manifestPath(packageRef: string, id: string): string {
+  if (!packageRef.startsWith('@')) return resolvePath(packageRef, 'package.json')
+  for (const path of globSync('packages/*/*/package.json', { cwd: REPOSITORY_ROOT })) {
+    const file = resolvePath(REPOSITORY_ROOT, path)
+    if ((JSON.parse(readFileSync(file, 'utf8')) as WorkspaceManifest).name === id) return file
   }
   throw new Error(`tsdown: no packages/*/*/package.json declares the name ${id}`)
 }
 
-/**
- * External patterns for one package's Node half: its own production sections,
- * subpaths included.
- * @param id - package name, as spelled at the preset call site.
- * @returns one `^name(/|$)` pattern per production dependency, name-sorted.
- */
-function productionExternals(id: string): readonly RegExp[] {
-  const cached = productionExternalCache.get(id)
-  if (cached !== undefined) return cached
-  const manifest = workspaceManifest(id)
+/** Keep one dependency list per build, including rebuilds in a long-lived watcher. */
+function externalRules<T>(packageRef: string, id: string, derive: (manifest: WorkspaceManifest) => T) {
+  let path: string | undefined
+  let rules: T | undefined
+  const file = () => path ??= manifestPath(packageRef, id)
+  const plugin: TsdownPlugin = {
+    name: 'dsh-package-externals',
+    buildStart() {
+      rules = undefined
+      this.addWatchFile(file())
+    },
+  }
+  return {
+    plugin,
+    current() {
+      if (rules !== undefined) return rules
+      const manifest = JSON.parse(readFileSync(file(), 'utf8')) as WorkspaceManifest
+      if (manifest.name !== id) throw new Error(`tsdown: ${file()} no longer declares the name ${id}`)
+      rules = derive(manifest)
+      return rules
+    },
+  }
+}
+
+/** Node imports keep production dependencies and their subpaths external. */
+function productionExternals(manifest: WorkspaceManifest): readonly RegExp[] {
   const names = new Set([
     ...Object.keys(manifest.dependencies ?? {}),
     ...Object.keys(manifest.peerDependencies ?? {}),
     ...Object.keys(manifest.optionalDependencies ?? {}),
   ])
-  const patterns = [...names].sort().map(name => new RegExp(`^${escapeSpecifier(name)}(/|$)`))
-  productionExternalCache.set(id, patterns)
-  return patterns
+  return [...names].sort().map(name => new RegExp(`^${escapeSpecifier(name)}(/|$)`))
 }
 
 /**
@@ -454,19 +458,16 @@ export function requestedExternals(
  * Module-table specifiers one package requests. The shell baseline is implicit
  * for every dynamic bundle; `dsh.client.external` only adds package-specific
  * dynamic rows or subpaths.
- * @param id - package name, as spelled at the preset call site.
+ * @param id - package name used in diagnostics.
+ * @param manifest - package declaration for the current build.
  * @returns the baseline plus the package's explicit requests.
  */
-function clientExternals(id: string): ReadonlySet<string> {
-  const cached = clientExternalCache.get(id)
-  if (cached !== undefined) return cached
-  const externals = new Set([
+function clientExternals(id: string, manifest: WorkspaceManifest): ReadonlySet<string> {
+  return new Set([
     ...PLATFORM_MODULES,
     ...PRELOADED_CLIENT_EXTERNALS,
-    ...requestedExternals(id, workspaceManifest(id).dsh?.client ?? {}),
+    ...requestedExternals(id, manifest.dsh?.client ?? {}),
   ])
-  clientExternalCache.set(id, externals)
-  return externals
 }
 
 /** Escape a package name for literal use inside a RegExp source. */
@@ -529,10 +530,11 @@ function asyncChunkRequirePlugin(): TsdownPlugin {
   }
 }
 
-function clientConfig(id: string, entry: string, {
+function clientConfig(packageRef: string, id: string, entry: string, {
   clientBanner, codeSplitting, preserveEntrySignatures,
 }: ClientBundleOptions): UserConfig {
-  const isRequested = (specifier: string): boolean => clientExternals(id).has(specifier)
+  const rules = externalRules(packageRef, id, manifest => clientExternals(id, manifest))
+  const isRequested = (specifier: string): boolean => rules.current().has(specifier)
   const isolation = clientInputIsolation(id)
   return {
     name: `${id}/client`,
@@ -589,7 +591,7 @@ function clientConfig(id: string, entry: string, {
       'import.meta.env.MODE': JSON.stringify(process.env.NODE_ENV ?? 'production'),
       'import.meta.env': JSON.stringify({ MODE: process.env.NODE_ENV ?? 'production' }),
     },
-    plugins: [{
+    plugins: [rules.plugin, {
       // Bundle purity gate (build-time mirror of the module-edge rules): the
       // baseline and package-specific requests stay external, inline-safe wire layers
       // inline, and every other @deepseek-ai value import is a build error — a
@@ -630,7 +632,14 @@ function clientConfig(id: string, entry: string, {
         const classMap: Record<string, string> = {}
         const exportEntries = Object.entries(cssExports ?? {})
           .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        for (const [local, exp] of exportEntries) classMap[local] = exp.name
+        for (const [local, exp] of exportEntries) {
+          const classes = [exp.name]
+          for (const ref of exp.composes) {
+            if (ref.type === 'dependency') throw new Error(`${fileId}: unsupported cross-file composition from ${ref.specifier}`)
+            classes.push(ref.name)
+          }
+          classMap[local] = classes.join(' ')
+        }
         return styleInjectionModule(id, fileId, code.toString(), classMap)
       },
     }, {

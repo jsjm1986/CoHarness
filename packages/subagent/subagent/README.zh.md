@@ -161,6 +161,8 @@ Agent 消息的权限是共享的树成员关系：发送方必须是确切在�
 <a id="continuable-children-and-activations"></a>
 ## 可继续子 agent 与 Activation
 
+同一参与者使用相同的请求 ID 和内容重试时，即使原实例已释放，浏览器也会收到首次入队的消息 ID。同一 ID 对应不同内容时会被拒绝。Host 返回回执前会核对父子关系，只使用子会话自身的日志。
+
 每个可继续子 agent 都有一个持久化 Session，并且同一时刻至多有一个进程内 **Activation**。Activation 表示重建后的子 agent 的一次驻留时段，不是请求、结果、取消或 Task 的边界。Agent inbox 是唯一的轮次队列，因此驻留归继续执行管理器，所有轮次排序与执行归 agent loop（智能体循环）。任何可继续路径都不会创建 Task 或中间的承载结果的包装层。
 
 管理器根据 Agent 的完全停稳状态和所拥有的子级集合推导三种内部驻留状态，而不维护第二套状态机：running 表示存在正在进行的准入、尚未结束的轮次，或会唤醒 Agent 的 inbox 工作；waiting 表示 Agent 已完全停稳，但仍拥有至少一个尚未 dispose 的子级；settled 表示 Agent 已完全停稳且所有拥有的子级均已 dispose，此时管理器会 dispose `AgentHandle` 并移除 Activation。模型撰写的 `sendMessage()` 经 Steer 可达发送方树中的任何其他成员：运行中的目标在最近的 step 边界准入，空闲目标开启新轮次，不驻留的成员在共享树 root 之下冷恢复出一个新的 Activation。宿主协议 prompt 通过内部适配器保留 Queue 路径（`Agent.followup()`，一个后续 FIFO 轮次）。

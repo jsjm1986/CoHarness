@@ -160,6 +160,19 @@ export class WorktreeReclamation {
     })
   }
 
+  private notify(sessionId: SessionId, path: string, revision: number, status: WorktreeCleanup['status']): void {
+    const args: unknown[] = ['worktree/cleanup', { sessionId, path, cleanup: { revision, status } }]
+    for (const listener of this.ctx.events.dispatch('emit', args)) {
+      try {
+        void Promise.resolve(listener(...args)).catch((error: unknown) => {
+          this.ctx.logger.warn('worktree/cleanup listener rejected', error)
+        })
+      } catch (error: unknown) {
+        this.ctx.logger.warn('worktree/cleanup listener threw', error)
+      }
+    }
+  }
+
   private async run(sessionId: SessionId, attempt: Attempt, owned: readonly WorktreeCreation[] | undefined): Promise<void> {
     const ctx = this.ctx
     let creations: readonly WorktreeCreation[]
@@ -170,9 +183,7 @@ export class WorktreeReclamation {
       ctx.logger.warn(
         'Session %s archived; cleanup of its worktree %s failed and its branch was retained: %s', sessionId, '', error,
       )
-      ctx.emit('worktree/cleanup', {
-        sessionId, path: '', cleanup: { revision: attempt.revision, status: attempt.status },
-      })
+      this.notify(sessionId, '', attempt.revision, attempt.status)
       return
     }
     if (creations.length === 0) {
@@ -184,9 +195,7 @@ export class WorktreeReclamation {
     // Reclaim newest-first so nested checkouts created from an earlier worktree
     // are removed before their enclosing parent checkout.
     for (const { worktree: candidate } of [...creations].reverse()) {
-      ctx.emit('worktree/cleanup', {
-        sessionId, path: candidate.path, cleanup: { revision: attempt.revision, status: 'scheduled' },
-      })
+      this.notify(sessionId, candidate.path, attempt.revision, 'scheduled')
       let outcome: WorktreeCleanup['status']
       try {
         const session = await this.creatorSession(sessionId)
@@ -204,9 +213,7 @@ export class WorktreeReclamation {
         )
       }
       if (outcome === 'failed' || (outcome === 'retained' && aggregate !== 'failed')) aggregate = outcome
-      ctx.emit('worktree/cleanup', {
-        sessionId, path: candidate.path, cleanup: { revision: attempt.revision, status: outcome },
-      })
+      this.notify(sessionId, candidate.path, attempt.revision, outcome)
     }
     attempt.status = aggregate
   }

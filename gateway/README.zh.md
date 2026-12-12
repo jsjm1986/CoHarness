@@ -43,7 +43,7 @@ API 请求可通过 `dshRuntime=<环境 UUID>` 选择获授权的环境。显式
 | `HGW_DATABASE_URL` | （未设置文件时必需） | PostgreSQL 连接 URL；生产优先使用文件形式 |
 | `HGW_DATABASE_URL_FILE` | （未设置 URL 时必需） | 包含 PostgreSQL 连接 URL 的 `0600` 权限文件 |
 | `HGW_NODE_CONTENT_DATABASE_URL_FILE`、`HGW_NODE_CONTENT_VOLUME_ID`、`HGW_NODE_CONTENT_PGDATA` | 未设置 | 节点专用数据库连接文件、登记的数据卷 UUID 和 PostgreSQL 数据目录绝对路径。三项一并配置。 |
-| `HGW_PROJECT_NAME_KEY_FILE` | 未设置 | 主入口专用的项目名查重密钥文件。参见[组织内项目名设置](deploy/node-content/README.zh.md)。 |
+| `HGW_PROJECT_NAME_KEY_FILE` | 未设置 | 主入口专用的项目名查重密钥文件。仅组织已配置项目名策略时，备份和恢复才需要该文件。参见[组织内项目名设置](deploy/node-content/README.zh.md)。 |
 | `HGW_DOCUMENT_OVERVIEW_DEADLINE_MS` | `1200` | JSON 文档概览的远端来源截止时间，单位为毫秒。浏览器渐进读取会先显示就绪的行，并以 `HGW_UPSTREAM_TIMEOUT_MS` 限制远端补齐时间。 |
 | `HGW_PEER_BACKUP_CONFIG_FILE` | 未设置 | 密文备份仓库及后台任务的节点私有配置文件。 |
 | `HGW_DATABASE_MAX_CONNECTIONS` | 20 | 业务池连接数上限 |
@@ -129,7 +129,7 @@ API 请求可通过 `dshRuntime=<环境 UUID>` 选择获授权的环境。显式
 | `HGW_RUNTIME_BROWSER_STREAM_TIMEOUT_MS` | 3 秒 | 受管浏览器事件流建立期限 |
 | `HGW_RUNTIME_BROWSER_RPC_TIMEOUT_MS` | 30 秒 | 受管浏览器有界 RPC 期限；由用户控制完成的调用及持续流保留原有生命周期 |
 | `HGW_RUNTIME_PREPARED_HISTORY_MESSAGES` | 未设置 | 可选的正整数，限定本机准备的对话首屏包含多少条追加消息。见 [Connection 配置](../packages/client/connection/README.zh.md#host-configuration)。 |
-| `HGW_UPSTREAM_RESPONSE_LIMIT_BYTES` | 64 MiB | Gateway 保留或转发的运行时响应最大字节数 |
+| `HGW_UPSTREAM_RESPONSE_LIMIT_BYTES` | 64 MiB | Gateway 保留或转发的运行时响应最大字节数。流式文档概览的全部进度帧和结束帧合计受此限制。 |
 | `HGW_LAUNCHER` | `local` | 实例启动驱动为 `local`（本地监督进程）或 `systemd`（Linux 生产每用户单元）。显式配置其他值会使启动失败。 |
 | `HGW_OFFICE_FONT_METADATA_CACHE_DIR` | `local` 为 `<state-root>/cache/office-font-metadata`；`systemd` 未设置 | 本机运行时共享 Office 字体元数据的绝对目录；`off` 保留各运行时的 kit 缓存。`systemd` 拒绝显式共享目录。 |
 | `HGW_SYSTEMD_UNIT_DIR` | `/etc/systemd/system` | systemd 驱动写每用户单元文件的目录 |
@@ -141,7 +141,7 @@ API 请求可通过 `dshRuntime=<环境 UUID>` 选择获授权的环境。显式
 | `HGW_REMOTE_DESKTOP` | `on` | 启用受管 VNC 提供方；`off` 使新 Runtime 配置不包含其私有文件。见[桌面部署](deploy/README.zh.md)。 |
 | `HGW_MODEL_GOVERNANCE_PACKAGE` | `<仓库>/plugins/dsh-model-governance` | 树外实例授权与用量插件；release 模式把它固定在 `HGW_RELEASE_ROOT` 内 |
 | `HGW_DEFAULT_ENV_FILE` | （空） | 每次启动复制到实例 `$DSH_HOME/.env` 的公司默认凭据 |
-| `HGW_BOOTSTRAP_ADMIN_PASSWORD_FILE` | `~/.harness-gateway/bootstrap-admin-password` | 接收首次启动生成的管理员密码的仅所有者可读一次性文件 |
+| `HGW_BOOTSTRAP_ADMIN_PASSWORD_FILE` | `~/.harness-gateway/bootstrap-admin-password` | 仅所有者可读的首次管理员密码交付文件。发布需要硬链接，重试前请核实已有文件。 |
 | `HGW_FCM_PROJECT_ID` | （未设置） | 用于 Android 完成通知的 Firebase Cloud Messaging 企业 id |
 | `HGW_FCM_SERVICE_ACCOUNT_FILE` | （未设置） | 仅所有者可读的 Firebase service-account JSON 文件；未设置时仍保存 Token，但不发送 FCM |
 | `HGW_JPUSH_APP_KEY` | （未设置） | JPush 应用 AppKey；必须与 `HGW_JPUSH_MASTER_SECRET` 成对设置 |
@@ -152,7 +152,8 @@ API 请求可通过 `dshRuntime=<环境 UUID>` 选择获授权的环境。显式
 | `HGW_MEMORY_MAX` / `HGW_CPU_QUOTA` | `1G` / `100%` | 每实例 systemd 资源限额 |
 | `HGW_GATEWAY_DIR` | 网关根目录 | 对实例遮蔽的目录（`InaccessiblePaths`）；release 模式固定为 `<HGW_RELEASE_ROOT>/gateway` |
 | `HGW_STEWARD` | `off` | `on` 时为组织内每个节点保留一个维护中枢空间（仅 PostgreSQL 部署） |
-| `HGW_STEWARD_RESCUE_URLS` | 未设置 | 可选 JSON 映射，将计算节点 UUID 映射到各自不同且不含凭据的 HTTPS 根地址或主备条目；已获授权的管理员从现有环境页进入[独立服务](../docs/user/guide/steward-rescue.zh.md)，不准备受管 Runtime |
+| `HGW_STEWARD_RESCUE_URLS` | 未设置 | 可选 JSON 映射，将计算节点 UUID 映射到不同且不含凭据的 HTTPS 根地址，或带可选备用地址的[救援发现条目](../docs/user/guide/steward-rescue.zh.md#advertise-the-entry) |
+| `HGW_STEWARD_RESCUE_CONSOLE_URL` | 未设置 | 某个主救援地址下的 /console/ 入口。将此地址单列，旧版 Gateway 回退时仍能解析节点配置。 |
 | `HGW_STEWARD_READ_DATABASE_URL_FILE` | 未设置 | 绝对路径，指向存放维护中枢读取和预览专用组织登录 URL 的私有文件 |
 | `HGW_STEWARD_ROOT` | `~/harness-steward` | 拥有维护工作区的绝对非根目录；启用时并入 systemd 项目路径根，且不得与 Gateway 保留目录重叠 |
 | `HGW_STEWARD_WORKSPACE` | `<HGW_STEWARD_ROOT>/workspace` | 常驻维护运行时的工作目录；必须是 steward 根的严格子目录 |
@@ -271,13 +272,15 @@ macOS 压力命令具有采样期限，并等待进程实际关闭，包括客�
 
 在提供 Runtime 目录的电脑上，项目页和账号页按管理员所见的 Runtime ID、电脑和代次提交停止或重启。代次变化时，服务端在停止进程前返回 HTTP 409。再次操作前需刷新实例信息。
 
+插件管理从所选 Runtime 回读变更。桌面端点与审计记录独立加载，端点读取失败时暂停整表保存，直到重新加载成功。桌面资源详情在同一数据库快照内读取授权和队列。注销电脑时也会检查使用旧版组织与节点组合标识的桌面绑定。
+
 终端和插件管理采用相同的[当前管理员响应规则](../.agents/notes/implemented/bug-fix/2026-10-29-administrator-runtime-control.zh.md)：撤权会阻止普通响应返回，并中断后续流式片段。重试已获准的修改前，先检查当前状态。
 
 Gateway 初始化保留活跃分配及其容量预留。macOS/Linux 本地 Runtime 由独立监督进程持有，使用经过认证的回环控制，以及 `HGW_STATE_ROOT/local-runtime-supervisors` 下的私有记录。恢复绑定节点、所有者、代次、凭据指纹、内核启动标识与未被替换的锁 inode。确认属于不同的内核启动后，当前独占锁允许重新挂载后的设备号变化。同一次启动中的设备号变化和 inode 变化保留所有权。停止意图阻止延迟分配。已有所有者记录的分配在内核租约空闲且进程范围退出后释放容量。恢复不会向从磁盘读取的 PID 发送信号。Systemd 使用捕获的代次与凭据指纹重新挂接。查询失败时保留占用，除非 systemctl 报告单元未活跃或不存在。参见[本地监督决策](../.agents/notes/implemented/architecture/2026-10-25-local-runtime-supervisor.zh.md)。
 
 本地所有者记录缺失时保留容量，直到持久化启动标识证明主机已重启，或 PostgreSQL 证明已进入 `stopping` 的启动代次从未获得分配准入。证据损坏时恢复流程保留容量。监督不可达时返回 `503 INSTANCE_UNAVAILABLE`。本地所有者记录缺失时，管理端停止和重启返回 `LOCAL_RUNTIME_OWNER_EVIDENCE_MISSING`，并依据已记录的启动标识提示重启主机或核实所有权证据。参见[本地 Runtime 重启恢复](../.agents/notes/implemented/bug-fix/2026-12-09-local-runtime-boot-id-recovery.zh.md)。
 
-生产构建记录 CLI 与 Web 实际解析到的运行依赖，以及随包分发的代码和资源摘要。macOS 激活会检查[必需产物清单](deploy/required-release-files.txt)，其中包含本地 Runtime 监督程序，并重新核对待激活版本的依赖摘要。Runtime 启动把已验证摘要与命令、监督器、凭据及各角色策略输入一起纳入启动指纹。源码启动直接计算已安装依赖及源码输入的指纹。
+生产构建记录 CLI 与 Web 实际解析到的运行依赖，以及随包分发的代码和资源摘要。macOS 激活会检查[必需产物清单](deploy/required-release-files.txt)，其中包含本地 Runtime 监督程序，并重新核对待激活版本的依赖摘要。Runtime 启动把已验证摘要与命令、监督器、凭据及各角色策略输入一起纳入启动指纹。源码启动直接计算已安装依赖及源码输入的指纹。用 Node 启动时，入口脚本和预加载模块应使用绝对路径。Gateway 对这些文件的内容计算指纹，并按原文记录应用参数。应用在参数指定的路径下写入就绪文件不会改变启动指纹。
 
 启动指纹不兼容时保留 Runtime 进程，新入口返回 `503 INSTANCE_UNAVAILABLE` 并提示等待安全升级。Gateway 重启可能因授权流中断而中断任务。管理员确认安全停止点后，再停止并重新启动 Runtime。在进程停止前保留其不可变发布文件。基础设施关闭和已确认故障保留 `desired_state='running'`，因此常驻与定时工作不依赖近期浏览器访问即可恢复；手动、空闲和撤权停止清除该意图。从未启动的分配保持停止。参见[升级保留策略](../.agents/notes/implemented/architecture/2026-11-11-runtime-survivor-retention.zh.md)和[期望状态恢复](../.agents/notes/implemented/architecture/2026-11-11-runtime-desired-state-reconcile.zh.md)。
 
@@ -372,6 +375,16 @@ Linux 上的高权限配置准备通过目录描述符固定受管 home、策略
 
 `GET /admin/api/project-directories` 为现有目录浏览器提供数据。本地启动器模式从 `/` 开始，因此 macOS 外接磁盘显示在 `/Volumes` 下；systemd 模式显示只包含 `HGW_PROJECT_PATH_ROOTS` 的虚拟根，且配置根本身只能导航。每次响应包含一层排序后的目录，最多 1,000 条；隐藏目录带标记，并在 UI 中默认隐藏，直到管理员启用显示。离开 systemd 根的规范符号链接会被省略。浏览器绝不会读取管理员客户端的文件系统。最终创建项目时会再次解析和校验所选路径，并用稳定诊断拒绝非绝对路径、不存在、不是目录、不可访问、配置根外、Gateway 自有/保留、用户 home 和既有项目重叠的路径。受管名称会被修剪且必须恰好构成一个目录段，因此 `.`/`..`、分隔符、控制字符和经符号链接解析的逃逸都会被拒绝。重命名项目只改变目录中的名称，删除项目会保留宿主机文件。删除在获得写锁后捕获受影响的成员，因此并发提交的成员会纳入授权刷新；排队的成员插入拒绝已移除的项目。PostgreSQL 创建在节点事务锁内检查保留路径和重叠路径。用户项目创建失败时，只有不可能提交才会删除新分配目录；缺失提交确认和响应读取失败都会保留目录。项目成员变更复用事务连接；[项目创建事务说明](../.agents/notes/implemented/bug-fix/2026-10-23-project-creation-transactions.zh.md) 记录清理取舍。
 
+同一 Gateway 实例管理器按用户串行应用目录授权变更，包括读取账号、写入授权文件和必要的重启。不同用户可以并行处理。
+
+不使用 systemd 时，Gateway 先在同目录写入并同步授权临时文件，再替换生效文件。即使修订号不变，每次刷新模型策略也会核对已安装内容、摄取凭据和默认设置。Cloudflare 控制接口响应在解析 JSON 前受 1 MiB 上限约束。
+
+备份登记记录源数据库实际应用的最新迁移版本。取消预览不会改变校验状态。校验失败会清空先前的校验时间，保留恢复时间。登记已更新时，旧校验结果不再生效。
+
+`GET /admin/api/desktops/detail` 每页返回所有活动授权和排队请求，以及最多 100 条已释放授权和 100 条已结算请求。续页时将 `older.beforeFencing` 和 `older.beforePosition` 分别作为 `beforeFencing` 和 `beforePosition` 一起传回。两项均为不含端点的上界。零表示该项历史已读完。两项历史都结束后，响应省略 `older`。
+
+账户和管理员准入先对组织行申请键共享锁，等待独占变更完成。并发修改成员资格的事务仍能递增访问修订号。准入事务锁住账户和成员行后，再以共享锁核对组织是否启用。等待期间撤销的角色不能用于授权。
+
 登录失败在多个 Gateway 间共享忽略用户名大小写的计数和事务锁。管理员成员覆盖操作在数据库事务内要求当前有效的管理员权限；仅有项目所有权不能执行这些覆盖操作。管理员权限拒绝返回403并记录失败尝试，保留项目数据且不刷新授权。显式修改项目成员身份时，同一事务会撤销该账户的待处理邀请；接受邀请不能覆盖已有成员权限。过期邀请不计入待处理数量，无需先尝试接受即可重新邀请。
 
 项目变更与账户删除串行化，因此重叠写入不能恢复被删除账户的成员身份。目录授权更新可报告已确认的删除，不会重启该账户；未知账户仍作为错误处理。PostgreSQL 迁移 073–074 修复失效项目授权、模型授权和个人额度并保留历史。模型配置写入及启动分配恢复也会与账户删除串行化；具有执行记录证明的延迟用量仍可入账。参见[升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/project-account-deletion/guide.zh.md)。
@@ -414,6 +427,8 @@ Admin 页面标题在浏览器标签页中标识当前页面。较长的账号�
 
 用量汇总保留所选个人或项目的计费归属，并在准备完成后再次核验浏览器资格。项目汇总要求当前项目和精确电脑权限；个人汇总仍归属账号。被拒绝的项目读取不会回退为个人总数。月份校验与自定义适配器遵循[用量读取指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/account-usage-publication/guide.zh.md)。
 
+发现模型时，协议不受支持或列表请求遭拒均返回 HTTP 400 和 `model-discovery-failed`。密钥格式不可用时返回 `invalid-model-credential`。项目接口会根据底层错误识别被拦截的地址。网关仅返回固定错误码，不公开上游地址、响应正文和凭据。超时仍单独返回 504。目标账户或项目不存在、摘要模型不可用时返回 400。
+
 项目模型设置、凭据状态及发现结果在返回前重新检查当前账户、成员资格、项目和目标电脑访问权限。当前所有权决定可编辑控件；转移所有权后，仍有成员资格的用户保留只读访问。已发出的目录请求可以完成，但已撤权的读取返回403且不包含元数据。非 Gateway 管理员账号发起的项目模型发现只连接公网单播地址：每次请求及同源重定向都检查连接时解析出的地址，拒绝回环、私有、链路本地和保留网段；失败时返回400 `model-discovery-target-not-public` 或 `model-discovery-failed`，不包含上游 URL、状态或响应正文。参见[项目权限升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/project-manager-authority/guide.zh.md)。
 
 项目管理变更在所属数据库事务内重新核验认证参与者。账户及组织成员行的锁先于项目锁获取，并保留到提交；所有权及维护空间资格按当前记录检查。旧所有者及已撤权参与者会在变更或凭据准备前收到403。模型发现会在访问配置的目录端点前释放准备事务。浏览器提供的参与者字段不能授予权限；服务调用省略参与者仅用于受信任的内部维护。
@@ -426,9 +441,21 @@ Admin 的**归档**频道从 Gateway 归档索引列出组织级根对话，包�
 
 归档创建者筛选在共享存储和电脑内容卷中均包含保留的停用及逻辑删除账号。操作者仍须满足当前管理员资格；创建者的登录资格不决定历史记录是否可见。
 
+直接删除项目会话时，所属内容库在删除会话树的同一事务中将附件登记到归档清理队列。归档仍生效或恢复尚未完成时，附件不会移交清理。清理任务删除文件前会再次核对文件身份和剩余引用。
+
+计算大附件摘要期间，清理任务会检查内容库事务和持有的控制库事务是否仍然连接。检查失败会停止删除并保留任务，供后续重试。
+
+归档清理分页跳过已有待执行清理命令的记录。共享历史包含最后一个可见事件，并按事件序号排列用户消息。Gateway 拒绝打开版本过新的 SQLite 数据库，并在审计详情中保留显式 JSON null。
+
+会话归档的 `fromSeq` 指定每个 Session 各自的最低序号。使用同一归档与相同的 `fromSeq`，传回 `nextCursor` 即可按时间续读。同一毫秒内的事件按 Session ID 的 UTF-8 字节顺序排列，再按各 Session 内的序号排列。
+
+已提交的清理任务会留在队列中，直到 Gateway 确认暂存回执。移除暂存文件前，Gateway 会在阻止并发写入的情况下再次核对引用。若已有写入事务，清理任务稍后重试。回执格式损坏或暂存前源文件发生变化时，需要人工核查。
+
 永久清理会隔离存储摘要或长度存在冲突的附件路径。所属数据库的清理队列保留归档 ID、路径和每组不同的摘要与长度，供人工核查。请在文件所属电脑上检查 `conversation_archive_file_cleanup` 中的 `last_error`，并在删除前用可信证据核实文件。
 
-归档恢复、移入回收站、永久清理、结束等待和空白草稿清理将当前活跃组织、管理员账号及成员资格保留到事务提交，幂等重试也需要当前权限。准入前资格被撤销时拒绝操作，不改动归档或命令账本。批量端点继续逐项返回结果；空白草稿清理返回403。服务调用中省略永久清理或结束等待的操作者只用于可信维护。参见[归档管理权限升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/archive-administration-authority/guide.zh.md)。
+归档恢复、移入回收站、永久清理、结束等待和空白草稿清理将当前活跃组织、管理员账号及成员资格保留到事务提交，幂等重试也需要当前权限。使用同一幂等键的命令在读取命令记录前串行执行。定时清理在持有行锁时再次检查会话是否仍在回收站且已到期。准入前资格被撤销时拒绝操作，不改动归档或命令账本。批量端点继续逐项返回结果；空白草稿清理返回403。服务调用中省略永久清理或结束等待的操作者只用于可信维护。参见[归档管理权限升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/archive-administration-authority/guide.zh.md)。
+
+归档详情与导出的 Runtime 响应使用 `HGW_UPSTREAM_TIMEOUT_MS` 限时，包含正文读取。未指定管理员的请求只读取已保存的索引。
 
 归档列表、状态与空白草稿预览将当前管理员资格保留到数据库读取完成。正文与导出在访问个人 Runtime 前释放数据库连接，将已认证管理员带入排队启动和归档读取 principal，并在返回 Runtime 数据或索引回退数据前重新核验资格。运行时操作租约将精确的就绪 generation 保留到响应消费和清理完成。服务调用省略操作者只用于可信内部读取。
 
@@ -533,7 +560,7 @@ Android 使用已有令牌切换账号时，必须用 `previousRegistrationId` �
 
 推送提供方的错误 body 会先按 64 KiB 上限读取，再进行 Token 错误分类，因此提供方异常不会让 Gateway 保留无界诊断响应。
 
-未配置的推送提供方会记录投递失败，并保留设备注册。配置完成后，同一事件可以在后续通知回调中重试；提供方接受前不计为已发送。
+未配置的推送提供方会记录投递失败，并保留设备注册。只有 FCM 明确返回 `UNREGISTERED` 时才注销设备，通用 HTTP 404 保留注册。重复提交数据库追加或修复批次时，只重试已有认领记录的投递。草稿转为正式会话后，仍带原草稿标记的重试必须匹配已记录的批次和其余元数据。个人 Runtime 通过认证后，在会话刷新成功时报告本地完成回合。Gateway 根据 Runtime 分配确定所有者，在认领设备时复查计算机使用许可。
 
 ## 项目协作对话
 
@@ -602,6 +629,8 @@ Gateway 还负责 `/api/documents/transfer/uploads` 下的目标作用域可续�
 
 按 Runtime 签发的模型上报凭据，会把所提交的执行输入凭据绑定到 Session 所属的精确持久 Runtime；同一账号在一台或多台电脑拥有多个运行时时也不例外。账务仍按账号/项目汇总。撤销资格不会抹除该 Runtime 的有效延迟费用；其他 Runtime 不能借用这些输入凭据，也不能在事件正文中替换其上报身份。
 
+组织和项目模型设置在同一快照内读取修订、提供方配置、模型目录和凭据状态。策略文件刷新失败时，已保存的成员或项目分配仍然生效。网关记录成功并安排有限次重试。模型登记报告按用户和提供方去重，同一提供方的多个模型只计一次。
+
 管理 SPA 提供”模型”和”用量”页面。模型以精确 `(provider, model)` 路由标识。治理目录是包括管理员在内的每个角色的唯一授权来源。按路由角色默认（`admin` / `member`）、按用户 `允许` / `拒绝` / `继承` 例外和全局启用开关共同决定目录内路由的有效策略。新建项目使用项目级默认规则，自动授权当前全部可用的组织模型；新增目录模型会继续跟随该规则，直到管理员关闭项目默认授权或写入单模型拒绝。既有项目保留数据库中的默认规则。目录外的路由对所有角色拒绝；在个人运行时中，用户在设置 user 层声明的路由（BYOK，自带密钥）同时获得授权，用量归个人成本、目录无价则按 0 记，项目共享运行时不开 BYOK。策略投影还会把第一条获授权且已启用的组织路由写入运行时 home patch 作为组合默认值；user 层的 `agent-default-model` 选择仍然拥有更高优先级。策略变化会原子重写 `$DSH_HOME/model-governance.json`（权限 `0600`）；运行中的实例会监视该文件，验证通过后无需重启即可应用策略，无效的运行中文档会对新的模型请求 fail-closed。实例插件提供 `ctx.modelAccess`；`apiproxy` 过滤目录并拒绝选择/发送 RPC，而 `llm/stream` 中间件是聊天、标题、压缩和直接调用进入适配器前的最终强制点。
 
 用户详情页展示的有效模型访问来自目标账号的服务端策略，包含其角色、Provider/模型启用状态和按用户的覆盖项。角色默认与用户覆盖只描述配置来源，均不能替代有效授权结果。
@@ -619,6 +648,10 @@ Runtime 准备及请求转发仍要求取得目标 Runtime 的当前策略。个
 查看停用账号时显示无有效模型访问权，同时保留已配置的覆盖项。策略刷新跳过停用账号；角色与状态组合变更会停止其个人 Runtime，不再尝试重启。重新启用后遵循当前启动授权。
 
 home patch 投影按 YAML 序列编辑，保留用户条目、注释和未经求值的 `!!js` 表达式。空文档、行内序列及显式文档标记在默认模型变更和移除后仍可加载。无效 patch 会在替换前失败；序列化可能规范化 YAML 格式。
+
+审批回执丢失后，同一成员在仍有权限时可以重发相同答复。Runtime、根对话、审批和工具调用都必须一致。共享库与节点内容库均确认原决定，不重复写入。
+
+管理端文档列表与统计独立加载。批次部分成功后只保留仍在列表中的失败项。文档恢复已提交但目录尚未同步时，响应包含 `catalogSyncPending: true`。文档位置游标仅接受 PostgreSQL `bigint` 范围内的正整数，越界时返回 HTTP 400。
 
 文档目录 reconcile 会在写入前校验完整的元数据请求；PostgreSQL 批量方法可用时，删除列表会在同一作用域事务中一次应用，兼容提供方则保留逐文档回退。个人文档目录历史仅所有者可读。普通项目目录读取放行当前成员与组织管理员，写入要求 `rw` 成员身份或管理员权限。Steward 文档还要求当前管理员成员身份及已启用的 Steward 资格。用户总览的列表、总数与统计均排除已归档项目。只读成员已获准的文件系统列表，在尽力而为的目录同步被拒绝后仍然可用。
 
@@ -674,6 +707,8 @@ macOS 的 `release-control.sh activate <candidate> --rollback-target <directory>
 
 维护窗口开启时，Gateway 以 503（`maintenance`）拒绝变更类 HTTP 与 runtime 调用；恢复后推进的写纪元会拒绝所有在恢复前启动的进程（`stale-epoch`）。管理端 Deployment 页与 `pnpm pg:deploy backup` 通过同一服务创建并验证备份；恢复请求由独立的 `pnpm pg:deploy restore` 应用器执行。`HGW_PGDUMP_COMMAND` 和 `HGW_PGRESTORE_COMMAND` 配置 PostgreSQL 命令封装，`HGW_PSQL_COMMAND` 可选择配套的 SQL 执行器，`HGW_BACKUP_DIR` 选择私有备份存储。
 
+Gateway 子进程不继承 `GIT_CONFIG` 系列设置。Steward 准备工作树时忽略全局与系统 Git 配置。使用 systemd 时，必须先为运行时账号准备主目录，再由 Gateway 发布授权。
+
 PostgreSQL 命令子进程使用 Gateway 清理后的工具环境。无关的 Gateway、Runtime 和凭据类变量不会继承；标准的 `PGPASSWORD`、`PGPASSFILE` 和 `PGSSLKEY` 输入在已配置时仍然可用。自定义封装接收私密数据库输入与 PostgreSQL 设置，不依赖其他 Harness 配置。
 
 命令失败详情最多保留 stderr 的 8 KiB 完整 UTF-8 前缀；进程状态和命令上下文不计入该 stderr 字节上限。
@@ -681,6 +716,10 @@ PostgreSQL 命令子进程使用 Gateway 清理后的工具环境。无关的 Ga
 完整备份要求维护状态、运行时已停止，以及数据库数据操作租约。创建与校验在命令准入和注册记录写入期间保留认证管理员。配置预览也在发布 POST 读取结果前检查当前权限。校验与配置预览要求标准格式的注册记录 UUID；格式错误返回400，合法但不存在的身份返回404。撤权拒绝后续准入，不把有效备份误标失败；注册被拒绝前已捕获的文件保留供操作员清理。 用户删除导致运行实例行移除后，保留的用户仍是数据所有者；缺少该行时，本地归属必须以已确认的单组织、单节点拓扑为前提。创建账号在数据库事务内先登记将预建的文档目录，再创建目录，因此从未启动运行时的账号也在覆盖范围内。数据库提交失败时保留诊断文件，不把它们归到其他账号。每个运行时的存储提供者在 `DSH_MANAGED_DATA_MANIFEST` 中登记实际解析后的路径；配置改变后仍保留之前的路径。备份捕获获准根目录下的全部普通文件和空目录，以及节点所有的配置与凭据，并记录副本字节摘要、权限和所有者。会话保留全部已提交代次，包括损坏的原始记录；附件、User Documents、历史 Review、外部成员绑定和待投递的治理 outbox 记录保留各自所有者定义的存储。项目源码、SSH 工作区、未知文件和链接不会因递归打包状态目录而被认领。缺失清单、未批准的自定义根、符号链接逃逸或不完整快照均拒绝操作。文件复制拒绝零进度写入，在部分写入之间响应取消，并在同步后再次检查取消，再发布捕获摘要。完整数据包目前要求一个组织和一个计算节点；本机数据包不能证明其他节点文件系统已被覆盖。
 
 清单中记录的 `@deepseek-ai/dsh-agent-presets` 与 `@deepseek-ai/dsh-agent-preset-registry` 两个 owner 都仅覆盖精确的规范默认目录 `<runtime.dshHome>/.agent-presets`；此兼容不批准自定义根或未知 owner。收集只对物理备份根去重，不重写清单字节。迁移保留全部原始所有权记录，并对两个名称执行相同的 preset 配置检查。
+
+替换已复核的清单副本时，网关先完整写入并同步原件，再通过硬链接独占发布。已有证据必须逐字节匹配。文档私有目录中只要有文件，备份就必须包含元数据，Windows 也遵循这一规则。
+
+部署在读取前后都会对照已审核版本，核对打开的清单文件。清单发生变化时，请核对当前清单后重试。
 
 对于提供者记录未包含的历史根，节点管理员使用[受管数据记录格式](../packages/util/managed-data/README.zh.md)提供私有的 `HGW_MANAGED_DATA_APPROVAL_FILE`，owner 前缀为 `user:<public-id>/` 或 `project:<public-id>/`。复核当前和已停用的存储位置并停止写者后，执行 `pnpm pg:deploy inventory adopt --runtime user:<public-id>`（或 `project:<public-id>`）。此命令只追加明确批准的根，保留已有记录并登记采纳操作。批准也不能认领整个项目工作区或 Harness home。不会根据熟悉的目录名推断缺失记录。
 
@@ -705,6 +744,8 @@ PostgreSQL 命令子进程使用 Gateway 清理后的工具环境。无关的 Ga
 现有账号、项目、对话、归档或文档的访问权限变更提交后，组织内每个 Gateway 都会终止对应主体正在代理的 HTTP 响应和 WebSocket。新请求先补读持久授权记录，再在运行时准入后复核登录和项目权限。目录授权变更还会停止受影响的本地运行时，使其下次启动时读取当前授权。新建 Session／文档登记、消息追加、统计和登录过期时间的滑动续期不会终止流量。
 
 监听器处理变更前若分配已经退役，Gateway 通过保留的精确进程句柄确认停止，随后回收该代次并确认撤权修订。进程归属仍待确认的预留继续占用资源，修订保持待确认。参见[访问失效决策](../.agents/notes/implemented/architecture/2026-09-22-cross-gateway-access-invalidation.zh.md)。
+
+节点公钥缓存清空后，先前的查询仍可向原调用者返回结果，只有新查询能写入缓存。
 
 个人会话请求转发到已就绪的 Runtime 时，如果目标端已有签发方先前发布的公钥，它会在同一条语句中核验当前公钥和租约、浏览器登录、电脑权限及 Runtime 代次。目标端在分发前消费请求 nonce，响应期限取登录、租约和签名的最早截止时间。详见[治理往返决策](../.agents/notes/implemented/architecture/2026-11-06-governance-round-trip-collapse.zh.md)。
 

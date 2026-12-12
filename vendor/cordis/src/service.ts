@@ -92,8 +92,8 @@ export abstract class Service<out T = never> {
       }
       intercept = Object.getPrototypeOf(intercept)
     }
-    if (base) configs.unshift(base)
-    if (head) configs.push(head)
+    if (base !== undefined) configs.unshift(base)
+    if (head !== undefined) configs.push(head)
     if (this['Config']?.merge) {
       return this['Config'].merge(...configs)
     } else {

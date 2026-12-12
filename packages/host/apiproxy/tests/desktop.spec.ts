@@ -81,16 +81,24 @@ it('routes exact pane and expected target through the real fetch carrier', async
   expect(f.authorize).toHaveBeenCalledWith(f.id, undefined)
 })
 
-it('refuses forged actor fields and nonboolean confirmation before the policy', async () => {
+it.each([
+  { method: 'desktop.status', field: 'userId', extra: { userId: 99 } },
+  { method: 'desktop.status', field: 'desktop', extra: { desktop: 'screen' } },
+  { method: 'desktop.confirm', field: 'confirmed', extra: { rootSessionId: 'root', nodeId: 'node', desktop: 'screen', confirmed: 'yes' } },
+])('reports a $field field error in a complete $method request', async ({ method, field, extra }) => {
   const f = await fixture()
-  for (const payload of [{ sessionId: f.id, userId: 99 }, { sessionId: f.id, desktop: 'screen' }]) {
-    const response = await f.handler.fetch(new Request('http://host/api/desktop.status', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ rpcId: 'r', payload }) }))
-    expect(((await response.json()) as { result?: { ok?: boolean } }).result?.ok).toBe(false)
-  }
+  const payload = { sessionId: f.id, ...extra }
+  const response = await f.handler.fetch('http://host/api/' + method, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', method, rpcId: 'field-check', payload }),
+  })
+  const issue = method === 'desktop.confirm' ? { path: [field] } : { keys: [field] }
+  expect(await response.json()).toMatchObject({
+    rpcId: 'field-check',
+    result: { ok: false, error: { code: 'bad-request', message: 'invalid payload for ' + method, details: { issues: [issue] } } },
+  })
+  expect(f.authorize).not.toHaveBeenCalled()
   expect(f.read).not.toHaveBeenCalled()
-  const invalid = await f.handler.fetch(new Request('http://host/api/desktop.confirm', { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ rpcId: 'r', payload: { sessionId: f.id, rootSessionId: 'root', nodeId: 'node', desktop: 'screen', confirmed: 'yes' } }) }))
-  expect(((await invalid.json()) as { result?: { ok?: boolean } }).result?.ok).toBe(false)
   expect(f.set).not.toHaveBeenCalled()
 })
 
@@ -108,6 +116,20 @@ it('refuses missing Sessions and authority revoked during the read', async () =>
   expect((await f.client.desktop.confirm({ sessionId: f.id, rootSessionId: f.value.rootSessionId, nodeId: 'node', desktop: 'screen', confirmed: true })).result.ok).toBe(false)
   f.authorize.mockResolvedValueOnce({ authority: undefined }).mockResolvedValueOnce({ error: f.forbidden })
   expect((await f.client.desktop.status({ sessionId: f.id })).result).toEqual({ ok: false, error: f.forbidden })
+})
+
+it('skips cold Session resolution when a confirmation is cancelled during authorization', async () => {
+  const f = await fixture()
+  const cancelled = new AbortController()
+  f.authorize.mockImplementationOnce(async () => {
+    cancelled.abort()
+    return { authority: undefined }
+  })
+  const payload = { sessionId: f.id, rootSessionId: f.value.rootSessionId, nodeId: 'node', desktop: 'screen', confirmed: true }
+  const response = await f.api.confirm({ rpcId: RpcId('cancel'), payload }, cancelled.signal)
+  expect(response.result).toMatchObject({ ok: false, error: { code: 'cancelled' } })
+  expect(f.resolve).not.toHaveBeenCalled()
+  expect(f.set).not.toHaveBeenCalled()
 })
 
 it('reports no consent for a Session without a live Agent instead of resuming one', async () => {

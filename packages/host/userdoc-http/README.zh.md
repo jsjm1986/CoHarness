@@ -15,6 +15,8 @@ kind: "package-reference"
 
 身份模式的作用域对每次变更授权精确的发布修订号，包括管理员操作和完整文件夹清单。恢复与清除通过唯一 `trashId` 选择条目；路径存在歧义时必须明确选择。按路径寻址的独立提供方仍会在保留条目与活动文件同路径时返回 `409 DOCUMENT_TRASH_CONFLICT`。幂等结果不能证明替代文件已被删除。
 
+存储层恢复文档后，`POST /api/documents/restore` 返回 HTTP 200 和已恢复的文档。若目录未能确认更新，响应还会包含 `catalogSyncPending: true`。后续列出该文档时会重试同步。恢复前的授权或存储失败仍返回错误。
+
 `POST /api/documents/transfer` 是带版本号的 Gateway 快照复制操作。请求声明任意个人或项目源、目标及文档 id；支持项目到项目和管理员多目标分发。项目读取要求成员身份，写入要求 `rw`（组织管理员隐式拥有 `rw`）。Gateway 把源响应直接流式写入目标运行时上传端点，沿用目标命名策略，返回逐文件安全元数据，并在元数据目录和审计轨迹中保存来源身份。浏览器不会收到源字节或绝对路径。runtime JSON 元数据响应会先经过 8 MiB 字节上限再校验，活动的合并列表读取为每个等待方独立处理取消。没有 `gatewayRuntime` 的 standalone composition 返回 `DOCUMENT_TRANSFER_UNAVAILABLE`。
 
 `GET /api/documents/transfer/capabilities` 只返回当前安全作用域名称和可写目标，不会列出或打开任何文档。

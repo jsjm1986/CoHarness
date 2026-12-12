@@ -69,7 +69,7 @@ export function sessionLogExportDeps(ctx: Context): SessionLogExportDeps {
 /**
  * Flush one currently live session through the store's authoritative durability
  * barrier immediately before its raw artifact is read. A cold or absent id has
- * no in-memory work to flush.
+ * no in-memory work to flush. A live session requires a participating listener.
  * @param deps - export services, including the optional live-session store.
  * @param id - the session whose artifact is about to be read.
  * @param signal - optional cancellation observed around the flush barrier.
@@ -84,8 +84,9 @@ export async function flushLiveSessionLog(
   if (sessions === undefined) return
   const session = sessions.get(id)
   if (session === undefined) return
-  await sessions.flush(session)
+  const persisted = await sessions.flush(session)
   signal?.throwIfAborted()
+  if (!persisted) throw new Error('A live Session cannot be exported without a persistence flush listener.')
 }
 
 /** One exported file: a stored artifact text or one referenced attachment object. */
@@ -113,10 +114,10 @@ function mediaEntryPath(ref: ImageAttachmentRef): string {
   return `media/${String(ref.attachmentId)}.${MEDIA_TYPE_EXTENSIONS[ref.mediaType]}`
 }
 
-/** Archive path that preserves one stored file reference's digest and name. */
+/** Preserve the digest in missing-file reports even if a legacy reference lacks its name. */
 function fileEntryPath(ref: FileAttachmentRef): string {
   const digest = String(ref.attachmentId).replace(/^sha256:/u, '')
-  const name = ref.name.replace(/[\\/\u0000-\u001f\u007f]/gu, '_')
+  const name = typeof ref.name === 'string' ? ref.name.replace(/[\\/\u0000-\u001f\u007f]/gu, '_') : ''
   const safeName = name === '.' || name === '..' || name === '' ? 'file' : name
   return `files/${digest.slice(0, 2)}/${digest}/${safeName}`
 }
@@ -142,7 +143,8 @@ function collectAttachmentRefs(
     }
     if (block.type === 'file' && typeof block.attachment === 'object' && block.attachment !== null) {
       const ref = block.attachment as FileAttachmentRef
-      files.set(`${String(ref.attachmentId)}\u0000${ref.name}`, ref)
+      const id = String(ref.attachmentId)
+      files.set(typeof ref.name === 'string' ? `${id}\u0000${ref.name}` : id, ref)
     }
   }
 }

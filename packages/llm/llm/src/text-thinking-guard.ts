@@ -71,6 +71,9 @@ function openingTag(value: string): { name: string; end: number } | undefined {
 function possibleOpening(value: string): boolean {
   const first = firstNonWhitespace(value)
   const candidate = value.slice(first).toLowerCase()
+  // A complete XML name distinguishes a custom element from a reserved name split across deltas.
+  const name = /^<([a-z][\p{L}\p{N}\p{M}_.:-]*)(?=[\t\n\r >]|\/>)/u.exec(candidate)?.[1]
+  if (name !== undefined && !TAG_NAMES.some(tag => tag.startsWith(name))) return false
   return TAG_NAMES.some((tag) => {
     const prefix = `<${tag}`
     return prefix.startsWith(candidate) || candidate.startsWith(prefix)

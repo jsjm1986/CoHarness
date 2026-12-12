@@ -200,7 +200,7 @@ function PendingIntentComposer({ intent, t, onInput, onRetry, onHide, onFocusCha
     data-intent-runtime={intent.target.runtimeId} data-intent-failure={intent.failure}>
     <div className={clsx(inputCss.card, css.pendingCard)}>
       <div className={inputCss.scroll}>
-        <textarea autoFocus value={intent.text} className={clsx(inputCss.input, css.pendingTextarea)}
+        <textarea autoFocus value={intent.text} className={inputCss.input}
           aria-label={t('placeholder.default')}
           placeholder={t('placeholder.default')} onChange={(event) => { onInput?.(intent.id, event.currentTarget.value) }}
           onFocus={() => { onFocusChange?.(true) }} onBlur={() => { onFocusChange?.(false) }} />
@@ -905,12 +905,13 @@ export function ConversationRoot(props: ConversationRootProps) {
         pendingIntent: pending, onIntentInput: props.onIntentInput, onIntentRetry: props.onIntentRetry, onIntentHide: props.onIntentHide })}
     </div>
   )
-  if (!workbench) return available ? (
+  if (!workbench) return (
     <div className={css.workbenchRoot}>
       {retryStorage}{saved}
-      {props.renderFactorySlot('conversation.content', { variant: 'main', compact, workbench: false, headerLeading: props.renderSlot('conversation.workbench.toolbar', { viewport, tabbed: false, inline: true }) })}
+      {props.renderFactorySlot('conversation.content', { variant: 'main', compact, workbench: false,
+        headerLeading: available ? props.renderSlot('conversation.workbench.toolbar', { viewport, tabbed: false, inline: true }) : undefined })}
     </div>
-  ) : props.renderFactorySlot('conversation.content', { variant: 'main', compact })
+  )
   return (
     <div ref={root} className={css.workbenchRoot} data-workbench="" data-tabbed={tabbed || undefined} data-maximized={maximized !== undefined || undefined}>
       {retryStorage}{saved}

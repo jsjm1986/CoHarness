@@ -879,6 +879,28 @@ describe('GatewaySessionPersistence cold handle reads', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
+  it('authorizes reuse of a stored body with one revision request and propagates loss of access', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const id = SessionId('cached-body')
+    const transport = new GatewayTransport()
+    transport.seed(id, oneTurnLog(), { version: SESSION_FORMAT_VERSION })
+    await mountBackend(ctx, transport)
+    try {
+      const request = vi.spyOn(transport, 'request')
+      const check = (signal?: AbortSignal) => ctx.sessionPersistence.readAccessRevision?.(id, signal)
+      await expect(check(AbortSignal.abort(new Error('cancelled')))).rejects.toThrow('cancelled')
+      expect(request).not.toHaveBeenCalled()
+      await expect(check()).resolves.toBe('revision-1')
+      expect(request).toHaveBeenCalledTimes(1)
+      request.mockResolvedValueOnce(json(200, { revision: null }))
+      await expect(check()).resolves.toBeUndefined()
+      request.mockResolvedValueOnce(json(403, { error: 'forbidden' }))
+      await expect(check()).rejects.toThrow()
+      expect(request.mock.calls.map(([path]) => path)).toEqual(Array<string>(3).fill('/internal/runtime/session/revision?sessionId=cached-body'))
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('rechecks access at the first read and observes a cancelled read', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)

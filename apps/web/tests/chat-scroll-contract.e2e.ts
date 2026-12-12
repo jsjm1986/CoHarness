@@ -571,15 +571,15 @@ describe('web e2e: long Chat scroll contract', () => {
       const { page } = world
       const release = join(world.replayDir, STREAM_RELEASE_FILE)
       await openSeed(page, HISTORY_FIXTURE, HISTORY_FIXTURE.markers.assistant(HISTORY_FIXTURE.turns))
-      const step = page.locator('[data-chat-flow-kind="assistant-step"]').last()
-      const block = step.locator('.md-code-block')
-      const pre = block.locator('pre')
+      const replies = page.locator('[data-chat-flow-kind="assistant-step"]')
       let liveSelection: string
       try {
         await page.locator('textarea:enabled').last().fill('Show a TypeScript expression and its result.')
         await page.getByRole('button', { name: 'Send message', exact: true }).click()
-        await expect.poll(() => pre.textContent()).toBe(head)
-        await pre.locator('span[style]').first().waitFor()
+        // The last history row also ends in highlighted TypeScript until the live reply mounts.
+        const pre = replies.locator('[data-streaming="true"] .md-code-block pre')
+        await pre.locator('span[style]').first().waitFor({ timeout: 15_000 })
+        expect(await pre.textContent()).toBe(head)
         liveSelection = await pre.evaluate((element, word) => {
           const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
           for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
@@ -599,8 +599,11 @@ describe('web e2e: long Chat scroll contract', () => {
         await writeFile(release, 'continue\n')
       }
       await expect.poll(() => world.events.some(event => event.type === 'turn/end'), { timeout: 15_000 }).toBe(true)
-      await expect.poll(() => pre.textContent()).toBe(head + tail)
-      await step.getByText('Done.', { exact: true }).waitFor()
+      const reply = replies.filter({ has: page.getByText('Done.', { exact: true }) })
+      await reply.waitFor({ timeout: 15_000 })
+      await reply.locator('[data-streaming="true"]').waitFor({ state: 'hidden', timeout: 15_000 })
+      const block = reply.locator('.md-code-block')
+      expect(await block.locator('pre').textContent()).toBe(head + tail)
       const settledSelection = await page.evaluate(() => window.getSelection()?.toString() ?? '')
       expect([liveSelection, settledSelection]).toEqual([selected, selected])
       await page.context().grantPermissions(responsiveBrowserName === 'webkit' ? ['clipboard-read'] : ['clipboard-read', 'clipboard-write'])

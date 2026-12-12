@@ -30,6 +30,7 @@ export function handleError(ctx: Context, e: any) {
       })
       ctx.logger.warn(`File: ${file}:${line}:${column}\n` + formatted)
     } catch (e) {
+      ctx.logger.warn(error.text)
       ctx.logger.warn(e)
     }
   }

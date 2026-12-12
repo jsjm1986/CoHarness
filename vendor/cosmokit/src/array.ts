@@ -25,9 +25,9 @@ export function deduplicate<T>(array: readonly T[]) {
   return [...new Set(array)]
 }
 
-/** Remove one item from an array and report whether it was found. */
+/** Remove the first matching item, including NaN, and report whether it was found. */
 export function remove<T>(list: T[], item: T) {
-  const index = list?.indexOf(item)
+  const index = Number.isNaN(item) ? list?.findIndex(Number.isNaN) : list?.indexOf(item)
   if (index >= 0) {
     list.splice(index, 1)
     return true

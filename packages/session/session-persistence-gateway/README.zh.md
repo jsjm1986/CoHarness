@@ -30,7 +30,7 @@ kind: "package-reference"
 - 创建新根对话会捕获请求 principal，以及 `dsh-collaboration` 提供的 `project` 或 `private` 可见性。并发调用者共享授权请求。准备失败后可使用原输入重试，由 Gateway 校验。首次实体化追加会把授权和 Session 头部一起发出。Gateway repository 会把后代登记到已存储的根对话下。
 - append 与 repair 批次 id 是操作类型、会话 id 和载荷的确定性哈希。Gateway/PostgreSQL 去重使重试保持幂等，同时不会抑制不同批次。
 - 每份响应进入 Session store 前都会验证。此提供方通过共享 coordinator 支持完整加载、非变更 inspect、revision 检查、尾部读取、snapshot、批量 append、flush 和恢复。
-- 冷会话句柄首次从偏移 0 读取时，可以复用打开时已验证并深度冻结的事件。Gateway 会再次校验读取权限和存储版本。如果版本已变化，句柄会重新读取正文，取得已提交的修复。临时生成的恢复事件不计入已提交前缀。
+- 冷会话句柄首次从偏移 0 读取时，可以复用打开时已验证并深度冻结的事件。`readAccessRevision(id, signal?)` 与句柄使用相同的已认证 `/internal/runtime/session/revision` 请求，再次校验正文读取权限和存储版本。如果版本已变化，句柄会重新读取正文，取得已提交的修复。临时生成的恢复事件不计入已提交前缀。
 - `locate()` 返回 `undefined`，且 `supportsRawArtifacts` 为 false，因为 PostgreSQL 不拥有独立本地文本记录文件。
 - 浏览器创建根会话前会预留按 scope 限定的草稿 id。PostgreSQL 为重试返回同一个 canonical Session id，未使用的 reservation 在一小时后过期，且不保存 prompt 文本或凭据。首个实体化 append 或草稿成功 dispose 后会释放 reservation。恢复从项目 Runtime 指定的内容库读取，在返回元数据前核对当前创建者、项目写权限、Runtime 租约及数据归属。
 - 模型选择成功时，在同一个有效预留中只保存提供方、模型和可选推理强度。首次使会话落盘的追加会把恢复的模型选择写入 Session 日志。

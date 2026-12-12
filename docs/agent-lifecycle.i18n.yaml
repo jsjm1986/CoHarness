@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/agent-lifecycle.md
 document:
-  en: 33137b3566f6fbc6a3dde0cf112aa7c86fcc95db
-  zh: e89690acd9ac1c86dc0db2d686eee3e8508a3f0f
+  en: 8a48d61dd6d646a3e9f35b6ca36dbbf029da5745
+  zh: 30d2dbd65a970250ff9c48ee4150979d7b6ee9f0
 /:
   en: 41d772192075e133
   zh: 305a6826a598b96d

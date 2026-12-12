@@ -45,6 +45,22 @@ describe('DesktopsPage', () => {
     vi.mocked(api.getDesktopEnvironment).mockResolvedValue({ state: 'detected', reason: 'display-environment' })
   })
 
+  it('retains the current page on a history read failure and can return to the latest records', async () => {
+    const latest = { ...detail('available', 'held'), older: { beforeFencing: 0, beforePosition: 5 } }
+    vi.mocked(api.getDesktopDetail).mockResolvedValueOnce(latest)
+      .mockRejectedValueOnce(new Error('History unavailable'))
+      .mockResolvedValueOnce(detail('available', 'held')).mockResolvedValueOnce(latest)
+    render(<DesktopsPage />)
+    await userEvent.click((await screen.findAllByRole('button', { name: '详情' }))[0]!)
+    await userEvent.click(await screen.findByRole('button', { name: '查看更早记录' }))
+    expect(await screen.findByText('History unavailable')).toBeDefined()
+    await userEvent.click(screen.getByRole('button', { name: '查看更早记录' }))
+    expect(api.getDesktopDetail).toHaveBeenLastCalledWith('node-1', 'held', latest.older)
+    await userEvent.click(await screen.findByRole('button', { name: '返回最新记录' }))
+    expect(api.getDesktopDetail).toHaveBeenLastCalledWith('node-1', 'held', undefined)
+    expect(await screen.findByRole('button', { name: '查看更早记录' })).toBeDefined()
+  })
+
   it('enables clear only while the selected resource is unavailable', async () => {
     render(<DesktopsPage />)
     await userEvent.click((await screen.findAllByRole('button', { name: '详情' }))[0]!)

@@ -800,14 +800,34 @@ export interface ClientMarker {
     expect(artifacts.find(artifact => artifact.face === 'client')?.dts).toContain('ClientMarker')
   })
 
+  it('accepts the public readonly typertRemote binding named by the missing binding diagnostic', () => {
+    const root = copyFixture()
+    editFile(root, 'packages/remote/src/index.ts', source => goalWithField(source, "readonly typertRemote = bindTypertRemote(this, 'goals')"))
+    expect(remotePackage(root).invocations.map(invocation => invocation.id)).toEqual([
+      '@fixture/remote#goals/create', '@fixture/remote#goals/rename', '@fixture/remote#goals/watch',
+    ])
+  })
+
   it.each([
     {
       name: 'missing binding',
-      edit: (source: string) => source.replace(
-        "export class GoalService extends TypertRemoteService {\n  constructor() {\n    super(undefined, 'goals')\n  }",
-        'export class GoalService {',
-      ),
-      message: 'Remote methods require TypertRemoteService',
+      edit: (source: string) => goalWithField(source, ''),
+      message: 'Remote methods require TypertRemoteService or readonly typertRemote = bindTypertRemote\\(this, serviceKey\\)',
+    },
+    {
+      name: 'duplicate typertRemote fields',
+      edit: (source: string) => goalWithField(source, "readonly typertRemote = bindTypertRemote(this, 'goals')\n  readonly typertRemote = bindTypertRemote(this, 'other')"),
+      message: 'Service has more than one typertRemote field',
+    },
+    {
+      name: 'mutable typertRemote field',
+      edit: (source: string) => goalWithField(source, "typertRemote = bindTypertRemote(this, 'goals')"),
+      message: 'typertRemote must be a public readonly instance field',
+    },
+    {
+      name: 'unbound typertRemote field',
+      edit: (source: string) => goalWithField(source, 'readonly typertRemote = undefined'),
+      message: 'typertRemote must call bindTypertRemote\\(\\)',
     },
     {
       name: 'dynamic TypertRemoteService key',
@@ -988,6 +1008,21 @@ export interface ClientMarker {
     expect(() => analyzeRemote(root, false)).toThrow(/Remote scope agent wire type .* does not match lookup wire type/)
   })
 
+  it('rejects the same Remote endpoint in separate packages for every batch size', () => {
+    const root = copyFixture()
+    cpSync(join(root, 'packages/remote'), join(root, 'packages/other'), { recursive: true })
+    editFile(root, 'packages/other/package.json', source => source.replace('@fixture/remote', '@fixture/other'))
+    editFile(root, 'tsconfig.host.json', source => source.replace(
+      '{ "path": "./packages/remote" }',
+      '{ "path": "./packages/remote" }, { "path": "./packages/other" }',
+    ))
+    const analyzer = new WorkspaceAnalyzer({ root, packages: ['@fixture/remote', '@fixture/other'] })
+    const conflict = /Remote endpoint goals\/create conflicts/
+    expect(() => analyzer.analyze()).toThrow(conflict)
+    expect(() => analyzer.analyzeInBatches(2)).toThrow(conflict)
+    expect(() => analyzer.analyzeInBatches(1)).toThrow(conflict)
+  })
+
   it('rejects duplicate endpoints across Remote services', () => {
     const root = copyFixture()
     editFile(root, 'packages/remote/src/index.ts', source => `${source}
@@ -1006,6 +1041,15 @@ export class DuplicateGoalService extends TypertRemoteService {
     expect(() => analyzeRemote(root, false)).toThrow(/Remote endpoint goals\/create conflicts/)
   })
 })
+
+function goalWithField(source: string, field: string): string {
+  return source
+    .replace('import { TypertRemoteService, Remote, RemoteScope }', 'import { bindTypertRemote, Remote, RemoteScope }')
+    .replace(
+      "export class GoalService extends TypertRemoteService {\n  constructor() {\n    super(undefined, 'goals')\n  }",
+      'export class GoalService {\n  ' + field,
+    )
+}
 
 function analyzeRemote(root: string, checkDiagnostics = true): ReturnType<WorkspaceAnalyzer['analyze']> {
   return new WorkspaceAnalyzer({ root, checkDiagnostics }).analyze()

@@ -51,6 +51,15 @@ async function compiledStylesheet(root: string, packageId: string, fileName: str
 }
 
 describe('client bundle CSS Modules', () => {
+  it('retains composed local and global classes on a CSS module export', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-client-compose-'))
+    try {
+      const result = await compiledStylesheet(root, '@deepseek-ai/dsh-client-test', 'input.module.css',
+        '.base { padding: 4px } .root { composes: base; composes: accent from global; color: red }')
+      expect(result.rootClass.split(' ')).toEqual([expect.stringMatching(/_root$/u), expect.stringMatching(/_base$/u), 'accent'])
+    } finally { await rm(root, { recursive: true, force: true }) }
+  })
+
   it('registers the source stylesheet as a watch dependency', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-client-css-watch-'))
     try {

@@ -304,6 +304,8 @@ declare module '@deepseek-ai/cordis' {
  * (`packages/client/tsdown.client.ts`).
  */
 export class SettingsScopeBinder extends Service {
+  /** Public rescue pages use their own credential editor without accessing the settings document. */
+  readonly rescueModels: boolean
   private readonly mirror: SettingsDescribeMirror
   private readonly accountMirror: AccountPreferencesMirror
   private readonly schema: SettingsSchemaService
@@ -315,11 +317,13 @@ export class SettingsScopeBinder extends Service {
    */
   constructor(ctx: Context, config: {
     mirror: SettingsDescribeMirror
+    rescueModels?: boolean
     accountMirror?: AccountPreferencesMirror
     schema: SettingsSchemaService
   }) {
     super(ctx, 'settingsScope')
     this.mirror = config.mirror
+    this.rescueModels = config.rescueModels === true
     this.accountMirror = config.accountMirror ?? new AccountPreferencesMirror(undefined)
     this.schema = config.schema
     // The shared developer-tool preference rides the provider's lifecycle so

@@ -582,6 +582,18 @@ export function createRuntimeApiHandler(
     if (runtimeId === undefined) throw new ConversationReadError('dependency', 'conversation Runtime identity is unavailable')
     return { organizationId: subject.organizationId, runtimeId }
   }
+  const notifyCommitted = (subject: RuntimeCredentialSubject, sessionId: string, events: readonly ConversationEvent[],
+    result: 'inserted' | 'duplicate'): void => {
+    const push = deps.push
+    if (push === undefined) return
+    const { runtimeId } = sessionScope(subject)
+    for (const seq of completedTurnEndSeqs(events)) {
+      const sent = result === 'duplicate'
+        ? push.notifyCompleted(runtimeId, sessionId, seq, { kind: 'retry' })
+        : push.notifyCompleted(runtimeId, sessionId, seq)
+      void sent.catch((error: unknown) => { console.error('[gateway] completed-turn push failed:', error) })
+    }
+  }
   const collaboration = (subject: RuntimeCredentialSubject) => deps.collaboration.forAuthenticatedRuntime?.(subject) ?? deps.collaboration
   const conversations = (subject: RuntimeCredentialSubject): RuntimeConversationRepository => deps.conversations.forRuntime(sessionScope(subject), subject)
 
@@ -961,6 +973,24 @@ export function createRuntimeApiHandler(
       const bearer = epoch !== undefined && subject.target.kind === 'user' && subject.target.runtimeId !== undefined
         ? token : undefined
       const personalFence = bearer === undefined || epoch === undefined ? undefined : { bearer, epoch }
+      if (pathname === '/internal/runtime/personal/completed' && req.method === 'POST') {
+        if (subject.target.kind !== 'user' || subject.target.runtimeId === undefined) {
+          send(res, 403, { error: 'personal-runtime-required' })
+          return true
+        }
+        const payload = record(JSON.parse(body))
+        if (typeof payload?.sessionId !== 'string' || !payload.sessionId || payload.sessionId.length > 256
+          || !safeInteger(payload.eventSeq)) {
+          send(res, 400, { error: 'invalid-turn-completion' })
+          return true
+        }
+        void deps.push?.notifyCompleted(subject.target.runtimeId, payload.sessionId, payload.eventSeq,
+          { kind: 'personal', userId: subject.target.id }).catch((error: unknown) => {
+          console.error('[gateway] personal turn notification failed:', error)
+        })
+        send(res, 200, { accepted: true })
+        return true
+      }
       if (pathname === '/internal/runtime/workspace/catalog' && req.method === 'POST') {
         if (deps.workspaceCatalog === undefined) { send(res, 503, { error: 'workspace-catalog-unavailable' }); return true }
         const head = await deps.workspaceCatalog.publish(subject, JSON.parse(body))
@@ -1702,14 +1732,7 @@ export function createRuntimeApiHandler(
           events,
           materialization,
         )
-        if (result === 'inserted' && deps.push !== undefined) {
-          const completed = completedTurnEndSeqs(events)
-          for (const eventSeq of completed) {
-            void deps.push.notifyCompleted(sessionScope(subject).runtimeId, payload.sessionId, eventSeq).catch((error: unknown) => {
-              console.error(`[gateway] completed-turn push failed for ${payload.sessionId}:`, error)
-            })
-          }
-        }
+        notifyCommitted(subject, payload.sessionId, events, result)
         send(res, 200, { result })
         return true
       }
@@ -1950,13 +1973,7 @@ export function createRuntimeApiHandler(
         const closers = conversationEvents(payload.closers)
         if (closers.length > 0) {
           const result = await repository.append(payload.sessionId, payload.batchId, closers)
-          if (result === 'inserted' && deps.push !== undefined) {
-            for (const eventSeq of completedTurnEndSeqs(closers)) {
-              void deps.push.notifyCompleted(sessionScope(subject).runtimeId, payload.sessionId, eventSeq).catch((error: unknown) => {
-                console.error(`[gateway] repaired-turn push failed for ${payload.sessionId}:`, error)
-              })
-            }
-          }
+          notifyCommitted(subject, payload.sessionId, closers, result)
         }
         send(res, 200, { repaired: true })
         return true

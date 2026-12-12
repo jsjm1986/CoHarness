@@ -546,7 +546,19 @@ describe('JSONL immutable generation publication', () => {
       return verifyJsonlCurrentGeneration(path, 'none', 'generation-test', events.length, undefined, pathVersion(path))
     }
 
+    const full = { response: { id: 'r' }, blocks: ['discarded', 'kept'] }
+    const interrupted = (blocks: string[]) => assistantLifecycle('assistant/message', assistantData({
+      interrupted: true, usage: null, replayState: { response: full.response, blocks },
+      stream: [
+        { type: 'text-chunks', time0: 3, index: 0, dt: [], texts: [' '] },
+        { type: 'text-chunks', time0: 4, index: 1, dt: [], texts: ['hello'] },
+        { type: 'chunk', time: 5, chunk: { type: 'finish', reason: { kind: 'stop' }, replayState: full } },
+      ],
+    }))
+    await expect(verify(interrupted(['discarded']))).rejects.toThrow(/replay state disagrees/)
     const valid = [
+      interrupted(full.blocks),
+      interrupted(['kept']),
       assistantLifecycle('assistant/message', assistantData()),
       assistantLifecycle('assistant/message', assistantData({
         interrupted: true,

@@ -16,6 +16,7 @@ import {
 } from '../src/client/DeepSeekModelsEditor.tsx'
 import { apiKeyFailure } from '../src/client/apiKey.ts'
 import { SettingsDescribeMirror } from '@deepseek-ai/dsh-client-ui-settings/src/client/settings-mirror.ts'
+import { RescueModelsStore } from '../src/client/rescue-store.ts'
 import { deriveKeyRef, ModelsSettingsStore } from '../src/client/store.ts'
 import type { ProviderRow } from '../src/client/store.ts'
 import { en } from '../src/client/locales.ts'
@@ -237,7 +238,7 @@ type WireFace = ConstructorParameters<typeof ModelsSettingsStore>[0]
 
 async function mountFace(
   scripted: ReturnType<typeof scriptedFace>,
-  section: Partial<Pick<ModelsSectionProps, 'managementScope' | 'providerIdPattern' | 'renderSlot'>> = {},
+  section: Partial<Pick<ModelsSectionProps, 'managementScope' | 'providerIdPattern' | 'renderSlot' | 'rescueModels'>> = {},
 ) {
   const { face, update, replace, mutate, set, unset } = scripted
   const mirror = new SettingsDescribeMirror(face as never)
@@ -284,6 +285,181 @@ async function mountDeepSeekCard(overrides: Parameters<typeof scriptedFace>[0] =
   fireEvent.click(screen.getByRole('button', { name: deepSeekCopy(en.editProvider) }))
   return mounted
 }
+
+describe('public rescue model settings', () => {
+  const status = {
+    providers: [], writable: true, grant: 'single-use', protocols: ['openai-completions', 'openai-responses'],
+    schema: wireNamespaces().find(view => view.ns === 'llm-pi-ai')!.schema, revision: 2,
+  }
+  const provider = {
+    id: 'rescue-example', configured: true, writable: true,
+    profile: { displayName: 'Example', baseURL: 'https://models.example/v1', api: 'openai-completions', models: [{ id: 'alpha' }] },
+  }
+  const populated = { ...status, providers: [provider] }
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('uses the ordinary custom card, discovers models and saves only selected rows through the scoped endpoint', async () => {
+    const fetch = vi.fn<(url: string, options: RequestInit) => Promise<Response>>().mockResolvedValueOnce(Response.json(status))
+      .mockResolvedValueOnce(Response.json({ models: [{ id: 'alpha' }, { id: 'beta' }] }))
+      .mockResolvedValueOnce(Response.json({ saved: true })).mockResolvedValueOnce(Response.json(populated))
+    vi.stubGlobal('fetch', fetch)
+    const { mutate, set } = await mountFace(scriptedFace(), { rescueModels: true })
+    fireEvent.click(await screen.findByText(en.add))
+    expect(screen.queryByText('DeepSeek')).toBeNull()
+    expect(screen.queryByText(en.addModeAdopt)).toBeNull()
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'example' } })
+    fireEvent.change(screen.getByLabelText(en.customDisplayName), { target: { value: 'Example' } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: provider.profile.baseURL } })
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: ' test-key ' } })
+    fireEvent.click(screen.getByText(en.fetchModels))
+    await screen.findByText(en.fetchTitle)
+    const choices = document.querySelectorAll<HTMLInputElement>('input[type=checkbox]')
+    fireEvent.click(choices[1]!)
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    fireEvent.click(screen.getByText(en.create))
+    await screen.findByText('Example')
+    expect(fetch).toHaveBeenCalledTimes(4)
+    for (const [path] of fetch.mock.calls) {
+      expect(new URL(path, 'https://rescue.example/isolated/').pathname).toBe('/isolated/api/rescue-models')
+    }
+    expect(JSON.parse(fetch.mock.calls[1]![1].body as string)).toEqual({
+      op: 'discover', grant: status.grant,
+      draft: { baseURL: provider.profile.baseURL, api: provider.profile.api, apiKey: 'test-key' },
+    })
+    expect(JSON.parse(fetch.mock.calls[2]![1].body as string)).toMatchObject({
+      op: 'create', grant: status.grant, key: 'test-key', id: provider.id, profile: provider.profile,
+    })
+    expect(mutate).not.toHaveBeenCalled()
+    expect(set).not.toHaveBeenCalled()
+    expect(screen.getByLabelText(en.credentialConfigured)).toBeTruthy()
+  })
+
+  it('requires a key and a valid rescue ID, and allows a manual model without a display name', async () => {
+    const fetch = vi.fn<(url: string, options: RequestInit) => Promise<Response>>().mockResolvedValueOnce(Response.json(status))
+      .mockResolvedValueOnce(Response.json({ saved: true })).mockResolvedValueOnce(Response.json(populated))
+    vi.stubGlobal('fetch', fetch)
+    await mountFace(scriptedFace(), { rescueModels: true })
+    fireEvent.click(await screen.findByText(en.add))
+    const id = screen.getByLabelText(en.customRoute)
+    fireEvent.change(id, { target: { value: 'rescue-9' } })
+    expect(screen.getByText(en.rescueRouteInvalid)).toBeTruthy()
+    fireEvent.change(id, { target: { value: provider.id } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: provider.profile.baseURL } })
+    fireEvent.click(screen.getByText(en.addModel))
+    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'alpha' } })
+    expect(screen.getByText(en.keyRequired)).toBeTruthy()
+    expect(screen.getByText<HTMLButtonElement>(en.create).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'test-key' } })
+    fireEvent.click(screen.getByText(en.create))
+    await screen.findByText('Example')
+    expect(JSON.parse(fetch.mock.calls[1]![1].body as string)).toEqual({
+      op: 'create', grant: status.grant, key: 'test-key', id: provider.id,
+      profile: { api: provider.profile.api, baseURL: provider.profile.baseURL, models: [{ id: 'alpha' }] },
+    })
+  })
+
+  it('can edit an existing rescue provider without a general credential read and confirms removal', async () => {
+    const fetch = vi.fn<(url: string, options: RequestInit) => Promise<Response>>().mockResolvedValueOnce(Response.json(populated))
+      .mockResolvedValueOnce(Response.json({ saved: true })).mockResolvedValueOnce(Response.json(populated))
+      .mockResolvedValueOnce(Response.json({ saved: true })).mockResolvedValueOnce(Response.json(status))
+    vi.stubGlobal('fetch', fetch)
+    const { face, unset } = await mountFace(scriptedFace(), { rescueModels: true })
+    const calls = face.credentials.describe.mock.calls.length
+    fireEvent.click(await screen.findByText(en.edit))
+    expect(screen.getByLabelText<HTMLInputElement>(en.keyInput).value).toBe('')
+    fireEvent.click(screen.getByText(en.apply))
+    await screen.findByRole('status')
+    expect(face.credentials.describe).toHaveBeenCalledTimes(calls)
+    expect(JSON.parse(fetch.mock.calls[1]![1].body as string)).toEqual({
+      op: 'save', id: provider.id, grant: status.grant, profile: provider.profile,
+    })
+    fireEvent.click(screen.getByText(en.remove))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /Delete/ }))
+    await waitFor(() => { expect(screen.queryByText('Example')).toBeNull() })
+    expect(JSON.parse(fetch.mock.calls[3]![1].body as string)).toEqual({ op: 'remove', id: provider.id, grant: status.grant })
+    expect(unset).not.toHaveBeenCalled()
+  })
+
+  it('retries a failed read without opening the general settings API', async () => {
+    const fetch = vi.fn<(url: string, options: RequestInit) => Promise<Response>>().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(Response.json({
+      ...status, providers: [{ ...provider, writable: false, configured: false }],
+    }))
+    vi.stubGlobal('fetch', fetch)
+    await mountFace(scriptedFace(), { rescueModels: true })
+    fireEvent.click(await screen.findByText(en.retry))
+    await screen.findByLabelText(en.credentialMissing)
+    expect(screen.queryByText(en.remove)).toBeNull()
+    fireEvent.click(screen.getByText(en.edit))
+    expect(screen.getByLabelText<HTMLInputElement>(en.keyInput).disabled).toBe(true)
+  })
+
+  it.each([403, 409, 500])('clears an unconfirmed draft, reads fresh authorization and never replays it (HTTP %d)', async (code) => {
+    const fetch = vi.fn<(url: string, options: RequestInit) => Promise<Response>>().mockResolvedValueOnce(Response.json(populated))
+      .mockResolvedValueOnce(Response.json({}, { status: code })).mockResolvedValueOnce(Response.json(populated))
+    vi.stubGlobal('fetch', fetch)
+    await mountFace(scriptedFace(), { rescueModels: true })
+    fireEvent.click(await screen.findByText(en.edit))
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'sensitive' } })
+    fireEvent.click(screen.getByText(en.apply))
+    fireEvent.click(await screen.findByText(en.retry))
+    fireEvent.click(await screen.findByText(en.edit))
+    expect(screen.getByLabelText<HTMLInputElement>(en.keyInput).value).toBe('')
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(fetch).toHaveBeenLastCalledWith('api/rescue-models', expect.objectContaining({ body: '{"op":"read"}' }))
+  })
+
+  it('keeps errors local to the requested action and never echoes failed upstream responses', async () => {
+    const fetch = vi.fn<() => Promise<Response>>().mockResolvedValueOnce(Response.json({
+      ...status, providers: [{ ...provider, profile: { ...provider.profile, displayName: undefined } }],
+    }))
+    vi.stubGlobal('fetch', fetch)
+    const store = new RescueModelsStore(t)
+    expect(store.protocols).toEqual([])
+    await store.load()
+    expect(store.store.getSnapshot().rows[0]?.entry.displayName).toBe(provider.id)
+    const probe = () => store.discoverModels('llm-pi-ai', { baseURL: provider.profile.baseURL })
+    for (const [status, message] of [
+      [400, en.rescueInvalid], [403, en.rescueExpired], [409, en.rescueExpired],
+      [502, en.rescueDiscoveryFailed], [200, en.rescueDiscoveryFailed],
+    ] as const) {
+      fetch.mockResolvedValueOnce(Response.json({ detail: 'sensitive' }, { status }))
+      expect(await probe()).toEqual({ ok: false, error: { message } })
+    }
+    fetch.mockRejectedValueOnce(new Error('sensitive'))
+    expect(await probe()).toEqual({ ok: false, error: { message: en.rescueDiscoveryFailed } })
+    fetch.mockResolvedValueOnce(Response.json({}, { status: 422 }))
+    expect(await store.save('save', provider.id, provider.profile)).toBe(en.rescueNewKey)
+    fetch.mockResolvedValueOnce(Response.json({}, { status: 400 }))
+    expect(await store.remove(provider.id)).toBe(en.rescueInvalid)
+    fetch.mockResolvedValueOnce(Response.json({ saved: true })).mockResolvedValueOnce(Response.json({}, { status: 503 }))
+    expect(await store.remove(provider.id)).toBe(en.rescueLoadFailed)
+    store.close()
+  })
+
+  it('rejects an incomplete directory and ignores a late network failure after close', async () => {
+    const fetch = vi.fn<() => Promise<Response>>().mockResolvedValueOnce(Response.json({ ...status, protocols: null }))
+    vi.stubGlobal('fetch', fetch)
+    const store = new RescueModelsStore(t)
+    await expect(store.load()).rejects.toThrow(en.rescueLoadFailed)
+    const late = Promise.withResolvers<Response>()
+    fetch.mockReturnValueOnce(late.promise)
+    const pending = store.load()
+    store.close()
+    late.reject(new Error('closed'))
+    await expect(pending).resolves.toBeUndefined()
+  })
+
+  it('discards late results after closing the section', async () => {
+    const read = Promise.withResolvers<Response>()
+    const fetch = vi.fn((_url: string, _options: RequestInit) => read.promise)
+    vi.stubGlobal('fetch', fetch)
+    const { view } = await mountFace(scriptedFace(), { rescueModels: true })
+    view.unmount()
+    expect(fetch.mock.calls[0]![1].signal?.aborted).toBe(true)
+    read.resolve(Response.json(status))
+    await read.promise
+  })
+})
 
 describe('ModelsSection', () => {
   it('renders nothing before the slot injects its dependencies', () => {

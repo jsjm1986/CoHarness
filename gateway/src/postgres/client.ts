@@ -2,7 +2,7 @@
 import type { Duplex } from 'node:stream'
 import { Client, type ClientConfig } from 'pg'
 
-function observePeerEof(stream: Duplex): void {
+function observePeerEof(stream: Duplex): () => void {
   const ended = (): void => {
     if (stream.writableEnded || stream.destroyed) return
     // pg can suppress ECONNRESET during extended-query Sync; SQLSTATE connection_failure remains observable.
@@ -11,7 +11,12 @@ function observePeerEof(stream: Duplex): void {
   }
   // Run before the stream automatically ends its writable half after peer EOF.
   stream.prependOnceListener('end', ended)
-  stream.once('close', () => { stream.off('end', ended) })
+  const detach = (): void => {
+    stream.off('end', ended)
+    stream.off('close', detach)
+  }
+  stream.once('close', detach)
+  return detach
 }
 
 /** Preserve structured peer-disconnection failures through pg's connect and query APIs. */
@@ -22,9 +27,15 @@ export class GatewayPostgresClient extends Client {
   /** @param config - pg connection options; omitted options retain pg defaults. */
   constructor(config?: ClientConfig) {
     super(config)
-    observePeerEof(this.connection.stream)
-    const secured = (): void => { observePeerEof(this.connection.stream) }
+    let detach = observePeerEof(this.connection.stream)
+    const secured = (): void => {
+      detach()
+      detach = observePeerEof(this.connection.stream)
+    }
     this.connection.once('sslconnect', secured)
-    this.once('end', () => { this.connection.off('sslconnect', secured) })
+    this.once('end', () => {
+      this.connection.off('sslconnect', secured)
+      detach()
+    })
   }
 }

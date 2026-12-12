@@ -557,6 +557,16 @@ describe('workbench account targets and asynchronous chooser', () => {
     await waitFor(() => { expect(ready).toHaveBeenCalledOnce() })
   })
 
+  it('disables unsupported named-layout operations without disabling single mode', () => {
+    const h = toolbar({ listWorkbenches: () => [{ id: 'w1', name: 'Studio', paneIds: [], updatedAt: 1 }] })
+    fireEvent.click(screen.getByRole('button', { name: '选择工作台' }))
+    for (const name of [/Studio/, '新建工作台', '重命名工作台', '复制工作台', '删除工作台']) {
+      expect(screen.getByRole('menuitem', { name }).hasAttribute('disabled')).toBe(true)
+    }
+    fireEvent.click(screen.getByRole('menuitem', { name: '退出工作台' }))
+    expect(h.setMode).toHaveBeenCalledExactlyOnceWith('single')
+  })
+
   it('explains pending legacy ownership, refuses layout edits and allows directory retry and single mode', async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify(directory)))
     vi.stubGlobal('fetch', fetcher)
@@ -942,7 +952,7 @@ describe('workbench toolbar edge paths', () => {
   it('dismisses the workbench menu and workbench dialogs without committing', () => {
     const deleteWorkbench = vi.fn()
     const currentWorkbench = vi.fn(() => ({ id: 'w1', name: 'Studio', paneIds: [], updatedAt: 1 }))
-    renderToolbar(props(), { currentWorkbench, deleteWorkbench })
+    renderToolbar(props(), { currentWorkbench, deleteWorkbench, createWorkbench: vi.fn(() => 'w2') })
     fireEvent.click(screen.getByRole('button', { name: '选择工作台' }))
     fireEvent.keyDown(document, { key: 'Escape' })
     fireEvent.click(screen.getByRole('button', { name: '选择工作台' }))
@@ -972,26 +982,22 @@ describe('workbench toolbar edge paths', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
   })
 
-  it('handles rename, duplicate, and delete without an active workbench', () => {
+  it('requires an active workbench to rename, duplicate, or delete a layout', () => {
     const renameWorkbench = vi.fn()
     const duplicateWorkbench = vi.fn()
     const deleteWorkbench = vi.fn()
-    renderToolbar(props(), { renameWorkbench, duplicateWorkbench, deleteWorkbench })
+    renderToolbar(props(), { renameWorkbench, duplicateWorkbench, deleteWorkbench, createWorkbench: vi.fn(() => 'w2') })
     fireEvent.click(screen.getByRole('button', { name: '选择工作台' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '重命名工作台' }))
-    expect(screen.getByLabelText('工作台名称').getAttribute('value')).toBe('')
-    fireEvent.change(screen.getByLabelText('工作台名称'), { target: { value: 'X' } })
-    fireEvent.click(screen.getByRole('button', { name: '确认' }))
+    expect(screen.getByRole('menuitem', { name: '新建工作台' }).hasAttribute('disabled')).toBe(false)
+    for (const name of ['重命名工作台', '复制工作台', '删除工作台']) {
+      const item = screen.getByRole('menuitem', { name })
+      expect(item.hasAttribute('disabled')).toBe(true)
+      fireEvent.click(item)
+      expect(screen.queryByRole('dialog')).toBeNull()
+    }
     expect(renameWorkbench).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: '选择工作台' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '复制工作台' }))
-    expect(screen.getByLabelText('工作台名称').getAttribute('value')).toBe('我的工作台 副本')
-    fireEvent.click(screen.getByRole('button', { name: '确认' }))
     expect(duplicateWorkbench).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: '选择工作台' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '删除工作台' }))
-    fireEvent.click(screen.getByRole('button', { name: '确认' }))
-    expect(deleteWorkbench).toHaveBeenCalledWith('')
+    expect(deleteWorkbench).not.toHaveBeenCalled()
   })
 
   it('renders waiting and missing-session tabs, and focuses a tab on click', () => {

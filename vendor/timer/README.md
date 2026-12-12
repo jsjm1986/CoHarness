@@ -32,5 +32,7 @@ automatically when the plugin that created them is disposed.
 | `ctx.throttle(callback, delay, noTrailing?)` | Return a throttled function with `.dispose()`. |
 | `ctx.debounce(callback, delay)` | Return a debounced function with `.dispose()`. |
 
+Disposing a throttled or debounced function, or its owning fiber, cancels pending callbacks and makes later calls inert. With `noTrailing` enabled, a live throttled function still accepts the first call after each delay.
+
 `ctx.setTimeout()` and `ctx.setInterval()` are kept as deprecated aliases for
 `ctx.timeout()` and `ctx.interval()`.

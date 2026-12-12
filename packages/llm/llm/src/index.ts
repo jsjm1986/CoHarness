@@ -7,6 +7,7 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
+import { MODEL_LISTING_PROTOCOLS, supportsModelListing } from './discovery.ts'
 import z from '@deepseek-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type { ResourceLease } from '@deepseek-ai/dsh-resource-budget'
@@ -418,6 +419,12 @@ export interface LlmRuntimeConfig {
  * API, interceptable via the `llm/stream` waterfall.
  */
 export class LlmRuntime extends TypertRemoteService {
+  /** Protocol choices and validation used by Host editors before submitting a discovery request. */
+  readonly modelListing: {
+    readonly protocols: readonly string[]
+    readonly supports: (api: string) => boolean
+  } = { protocols: MODEL_LISTING_PROTOCOLS, supports: supportsModelListing }
+
   static Config: z<LlmRuntimeConfig> = z.object({
     streamCloseTimeoutMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(1_000),
   })

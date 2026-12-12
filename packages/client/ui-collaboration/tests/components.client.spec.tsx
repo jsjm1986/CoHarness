@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { StrictMode } from 'react'
 import { clientSessionKey } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import { ConversationShareAction, type ConversationShareActionProps } from '../src/client/ConversationShareAction.tsx'
@@ -182,6 +183,39 @@ describe('SessionComputerLabel', () => {
 })
 
 describe('ScopeControl', () => {
+  it('keeps the space selector open during composition and modified Escape', () => {
+    render(<ScopeControl {...scopeProps(snapshot())} />)
+    fireEvent.click(screen.getByRole('button', { name: '切换个人或项目空间' }))
+    const search = screen.getByRole('searchbox')
+    for (const modifier of [{ isComposing: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }]) {
+      fireEvent.keyDown(search, { key: 'Escape', ...modifier })
+      expect(screen.queryByRole('dialog')).not.toBeNull()
+    }
+    fireEvent.keyDown(search, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('measures the rail trigger that appears after the account loads', () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(311)
+    onTestFinished(() => { width.mockRestore() })
+    const view = render(<ScopeControl {...scopeProps(snapshot({ status: 'loading' }), { wide: false })} />)
+    view.rerender(<ScopeControl {...scopeProps(snapshot(), { wide: false })} />)
+    fireEvent.click(screen.getByRole('button', { name: '切换个人或项目空间' }))
+    expect(screen.getByRole('menu').style.width).toBe('311px')
+  })
+
+  it('opens the member list when steward settings are unavailable', async () => {
+    const context: CollaborationContext = {
+      ...projectContext,
+      scope: { kind: 'project', projectId: 9, projectName: '支付重构', mode: 'rw', steward: true },
+    }
+    render(<ScopeControl {...scopeProps(snapshot({ context }), { listInvitations: vi.fn().mockResolvedValue([]) })} />)
+    fireEvent.click(screen.getByRole('button', { name: '切换个人或项目空间' }))
+    fireEvent.click(screen.getByRole('tab', { name: '空间管理' }))
+    fireEvent.click(screen.getByRole('button', { name: /成员与邀请/ }))
+    expect(await screen.findByText('项目成员与邀请')).toBeTruthy()
+  })
+
   it('releases the covered sidebar after closing or switching the open page to a rail', () => {
     const surface = (wide: boolean) => <div data-sidebar-root>
       <div data-sidebar-browsing><button type="button">Existing conversation</button></div>
@@ -658,6 +692,32 @@ describe('ScopeControl', () => {
 })
 
 describe('ConversationShareAction', () => {
+  it('refreshes once per menu opening and announces the current visibility', () => {
+    const refresh = vi.fn().mockResolvedValue(undefined)
+    const props = conversationProps(snapshot({
+      conversations: { child: { status: 'ready', saving: false, detail } },
+    }), { refresh })
+    render(<StrictMode><ConversationShareAction {...props} /></StrictMode>)
+    const trigger = screen.getByRole('button', { name: /项目公开.*管理对话共享范围/ })
+    fireEvent.click(trigger)
+    fireEvent.click(trigger)
+    expect(refresh).toHaveBeenCalledOnce()
+    fireEvent.click(trigger)
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  it('reloads a project pane after a personal page reconnects with an empty cache', () => {
+    const sessionId = clientSessionKey({ kind: 'project', projectId: 9 }, 'child' as never)
+    const context: CollaborationContext = { ...projectContext, scope: { kind: 'personal' } }
+    const load = vi.fn().mockResolvedValue(undefined)
+    const view = render(<ConversationShareAction {...conversationProps(snapshot({
+      context, conversations: { [sessionId]: { status: 'ready', saving: false, detail } },
+    }), { sessionId, load })} />)
+    load.mockClear()
+    view.rerender(<ConversationShareAction {...conversationProps(snapshot({ context }), { sessionId, load })} />)
+    expect(load).toHaveBeenCalledOnce()
+  })
+
   it('does not render or load in personal scope', () => {
     const load = vi.fn().mockResolvedValue(undefined)
     const view = render(<ConversationShareAction {...conversationProps(snapshot({
@@ -688,7 +748,7 @@ describe('ConversationShareAction', () => {
     render(<ConversationShareAction {...conversationProps(snapshot({
       conversations: { child: { status: 'ready', saving: false, detail } },
     }), { refresh, setVisibility })} />)
-    const trigger = screen.getByRole('button', { name: '管理对话共享范围' })
+    const trigger = screen.getByRole('button', { name: /项目公开.*管理对话共享范围/ })
     expect(trigger.textContent).toContain('项目公开')
     expect(trigger.textContent).toContain('2')
     expect(screen.queryByText('参与者（2）')).toBeNull()
@@ -742,23 +802,24 @@ describe('ConversationShareAction', () => {
     const view = render(<ConversationShareAction {...conversationProps(snapshot({
       conversations: { child: { status: 'ready', saving: false, detail: privateDetail } },
     }))} />)
-    fireEvent.click(screen.getByRole('button', { name: '管理对话共享范围' }))
+    fireEvent.click(screen.getByRole('button', { name: /仅自己.*管理对话共享范围/ }))
     expect(screen.getAllByText('暂无其他参与者').length).toBeGreaterThan(0)
     expect(screen.getByText('只有创建者可以更改共享范围')).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: /项目公开/ }).hasAttribute('disabled')).toBe(true)
 
-    fireEvent.click(screen.getByRole('button', { name: '管理对话共享范围' }))
+    fireEvent.click(screen.getByRole('button', { name: /管理对话共享范围/ }))
     view.rerender(<ConversationShareAction {...conversationProps(snapshot({
       conversations: { child: { status: 'ready', saving: false, detail, error: 'visibility-locked' } },
     }))} />)
-    fireEvent.click(screen.getByRole('button', { name: '管理对话共享范围' }))
+    fireEvent.click(screen.getByRole('button', { name: /管理对话共享范围/ }))
     expect(screen.getByText('已有其他成员参与，不能改为仅自己')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: '管理对话共享范围' }))
+    fireEvent.click(screen.getByRole('button', { name: /管理对话共享范围/ }))
     view.rerender(<ConversationShareAction {...conversationProps(snapshot({
       conversations: { child: { status: 'ready', saving: false, detail, error: 'update-failed' } },
     }))} />)
-    fireEvent.click(screen.getByRole('button', { name: '管理对话共享范围' }))
+    expect(screen.getByRole('alert').textContent).toContain('共享范围更新失败，请重试')
+    fireEvent.click(screen.getByRole('button', { name: /管理对话共享范围/ }))
     expect(screen.getByText('共享范围更新失败，请重试')).toBeTruthy()
   })
 
@@ -768,7 +829,7 @@ describe('ConversationShareAction', () => {
         child: { status: 'ready', saving: true, detail: { ...detail, conversation: null } },
       },
     }))} />)
-    fireEvent.click(screen.getByRole('button', { name: '管理对话共享范围' }))
+    fireEvent.click(screen.getByRole('button', { name: /管理对话共享范围/ }))
     expect(screen.getByText('创建者：7')).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: /项目公开/ }).hasAttribute('disabled')).toBe(true)
   })

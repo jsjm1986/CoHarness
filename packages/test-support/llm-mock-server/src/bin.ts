@@ -7,6 +7,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { MOCK_LLM_CLI_USAGE, parseMockLlmCliArgs } from './cli.ts'
 import { startMockLlmServer } from './index.ts'
+import { listenerOrigin } from './listener-url.ts'
 
 /* v8 ignore start -- thin process/signal glue; parser and server behavior are covered directly */
 try {
@@ -20,7 +21,7 @@ try {
     if (startsUnavailable) {
       process.stdout.write(`${JSON.stringify({
         type: 'unavailable',
-        baseURL: `http://${host}:${port}/v1`,
+        baseURL: `${listenerOrigin(host, port)}/v1`,
         listenDelayMs,
       })}\n`)
       await delay(listenDelayMs)

@@ -624,15 +624,11 @@ export interface ConfigDumpLayer {
 }
 
 /**
- * Compose the configured entry list: parse the base config file with the
- * include's entry-list dialect, apply every layer's patches as ONE flattened
- * list through the include's own patch algorithm (`applyEntryPatches`) — the
- * same call `boot()` makes, so even patch-visibility corner cases (a later
- * layer targeting a group child a plain config replacement introduced, which
- * the single-pass id index never sees) compose identically — then render the
- * result as YAML in the same dialect (`!!js` expressions print verbatim,
- * unevaluated). Row admission is a later stage: a plugin row the compatibility
- * policy denies still appears here, while a denied bundle contributes no layer.
+ * Render the base entries and ordered patches with the same `applyEntryPatches`
+ * call as `boot()`. Later layers can target children introduced by a group
+ * replacement. The YAML output preserves unevaluated `!!js` expressions.
+ * Compatibility checks run later for individual plugins, so a denied plugin
+ * row still appears here, while a denied bundle contributes no layer.
  *
  * Every run of rows from the same file and patch layers is preceded by a `# ==` comment
  * naming the file that contributed the rows and any layers that patched them,
@@ -683,12 +679,8 @@ export function renderConfigDump(
   const base = parsed as Parameters<typeof applyEntryPatches>[0]
   // snapshot_k = ONE application of layers 1..k flattened, using the exact
   // arguments boot passes for that prefix. snapshot_N is the mounted composition.
-  // The patches are cloned per call: applyEntryPatches detaches the entry
-  // list but pushes `insert` rows by reference from the patch list, so
-  // sharing patch objects across snapshot calls would leak a later
-  // snapshot's mutations into an earlier one's result.
   const snapshot = (count: number, warnings: string[]): ReturnType<typeof applyEntryPatches> => {
-    const flattened = structuredClone(layers.slice(0, count).flatMap(layer => layer.patches))
+    const flattened = layers.slice(0, count).flatMap(layer => layer.patches)
     return applyEntryPatches(base, flattened, (message: string, ...args: unknown[]) => {
       // The include logs through cordis's printf-style logger (`%C` = code); a
       // dump has no logger, so substitute inline for a plain line.

@@ -752,6 +752,15 @@ async revision(id: SessionId, signal?: AbortSignal): Promise<SessionPersistenceR
 async readRevision(id: SessionId, signal?: AbortSignal): Promise<SessionPersistenceRevision | undefined>
 
 /**
+ * Recheck permission to reuse a previously read body and its exact stored revision.
+ * Providers that can verify only catalog visibility must omit this method.
+ * @param id - stored Session whose body the caller previously read.
+ * @param signal - optional cancellation for the access check.
+ * @returns the authorized revision, or undefined if the Session is absent or outside the caller's scope.
+ */
+readAccessRevision?(id: SessionId, signal?: AbortSignal): Promise<SessionPersistenceRevision | undefined>
+
+/**
  * Read a bounded event-log page. Third-party providers inherit a safe
  * compatibility fallback through {@link readFrom}; seek-capable providers
  * override this method so source acquisition remains bounded.

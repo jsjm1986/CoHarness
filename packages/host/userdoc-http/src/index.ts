@@ -2178,8 +2178,15 @@ async function restoreDocument(host: UserDocHttpHost, res: UserDocResponse, url:
     directory === undefined ? undefined : UserDocDirectoryId(directory),
     name,
   ) : await host.userDocs.restore(docId, directory === undefined ? undefined : UserDocDirectoryId(directory), name, undefined, expected)
-  await syncCatalog(host, [restored], false, 'legacy', [], true)
-  json(res, 200, { version: 1, document: publicRef(restored) })
+  // Restore consumed the trash entry. A later listing can reconcile its metadata.
+  let catalogSyncPending = false
+  try {
+    await syncCatalog(host, [restored], false, 'legacy', [], true)
+  } catch (error) {
+    if (!(error instanceof DocumentCatalogAuthorizationError || error instanceof DocumentAuthorizationUnavailableError)) throw error
+    catalogSyncPending = true
+  }
+  json(res, 200, { version: 1, document: publicRef(restored), ...(catalogSyncPending ? { catalogSyncPending } : {}) })
 }
 
 async function purgeDocument(host: UserDocHttpHost, res: UserDocResponse, url: URL): Promise<void> {

@@ -9,7 +9,6 @@ import { apply as settingsApply, inject as settingsInject } from '@deepseek-ai/d
 import { apply, inject, refreshIfLoaded } from '@deepseek-ai/dsh-client-ui-settings-models/client'
 import { ModelsSection } from '../src/client/ModelsSection.tsx'
 import { DeepSeekOnboardingDialog } from '../src/client/DeepSeekOnboardingDialog.tsx'
-import { apply as nodeApply } from '../src/index.ts'
 
 // These specs assert the shipped Chinese copy. The lane has no jsdom `window`,
 // so browser-language detection never runs and a fresh LocaleRuntime opens on
@@ -56,6 +55,23 @@ function declare(slots: SlotRegistry): () => void {
 }
 
 describe('ui-settings-models apply', () => {
+  it.each([true, false])('isolates public rescue settings while preserving loopback=%s', async (local) => {
+    vi.stubGlobal('__DSH_RESCUE_MODELS__', true)
+    try {
+      const describe = vi.fn().mockResolvedValue({ result: { ok: true, value: { namespaces: [] } } })
+      const { ctx, slots } = await bench(local, { describe })
+      declare(slots)
+      await ctx.plugin({ inject: [...inject], apply }).await()
+      const entry = slots.entries('settings.section')[0]!
+      expect((entry.inject as () => unknown)()).toMatchObject({ rescueModels: !local })
+      expect(slots.entries('settings.onboarding')).toHaveLength(local ? 1 : 0)
+      await ctx.settingsScope.describe().ensure()
+      expect(describe).toHaveBeenCalledTimes(local ? 1 : 0)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('declares the services it uses', () => {
     expect(inject).toEqual(['slots', 'locale', 'connection', 'remote', 'remote.llm', 'settingsScope', 'settingsSchema'])
   })
@@ -245,11 +261,5 @@ describe('pushed invalidations', () => {
       expect(injected.hooks.snapshot.getSnapshot().namespaces.get('llm-test')?.revision).toBe(2)
     })
     expect(describe).toHaveBeenCalledTimes(2)
-  })
-})
-
-describe('ui-settings-models node half', () => {
-  it('the node apply is an inert loader seat', () => {
-    expect(() => { nodeApply() }).not.toThrow()
   })
 })
