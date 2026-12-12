@@ -17,6 +17,8 @@ Publication revisions belong to the application root and increase across registr
 
 Each Runtime stores its running policy in the `runtime-execution` settings section: `mode` is `resident` by default or explicitly `on-demand`. Project changes use the existing project-manager settings authorization. Resident mode preserves an already-running process; it does not start unused environments or restart a stopped computer. On-demand permits automatic idle release only after the Host reports no active Agent, maintenance, inbox, terminal, job, memory pass or future schedule obligation. Custom plugins with continuing work report `busy` through `runtime/idle-release-check`; retain resident mode until they implement that declaration. The authenticated readiness response signs the policy and idle decision independently. Unavailable dependencies or failed checks keep the Runtime running. See the [idle-release decision](../../../.agents/notes/implemented/architecture/2026-11-03-runtime-idle-background-protection.md).
 
+After a node reconnects, the Gateway may replace a resident generation whose execution authorization expired. A private reconnect challenge must confirm both its identity and its idle state. Ordinary readiness requests cannot release resident processes. Older generations without a reconnect key require a maintenance drain.
+
 ## Summary
 
 Use `dsh-gateway-runtime` for the authenticated request context and private loopback transport of a Gateway-launched Harness runtime. A launch credential binds the process to one organization and one personal or project runtime identity and verifies short-lived browser principals for other collaboration packages.

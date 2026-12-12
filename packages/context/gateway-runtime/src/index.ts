@@ -108,6 +108,8 @@ export interface GatewayRuntimeCredential {
   /** Registered computer supplied by the launcher. Legacy launch credentials omit it. */
   nodeId?: Branded<'RuntimeNodeId'>
   token: string
+  /** Generation-specific key for authenticated reconnect checks after the Gateway restarts. */
+  reconnectProbeKey?: string
   principalPublicKey: string
   /** Present only when this managed release enables private event-connection renewal. */
   streamPrincipalRenewal?: StreamPrincipalRenewalConfig
@@ -361,6 +363,7 @@ export function parseGatewayRuntimeCredential(value: unknown): GatewayRuntimeCre
   if (credential?.version !== 1 || !nonEmptyString(credential.gatewayUrl)
     || !nonEmptyString(credential.organization) || !nonEmptyString(credential.token)
     || !nonEmptyString(credential.principalPublicKey)
+    || (credential.reconnectProbeKey !== undefined && !nonEmptyString(credential.reconnectProbeKey))
     || (runtime?.kind !== 'user' && runtime?.kind !== 'project')
     || !positiveInteger(runtime.id) || !positiveInteger(runtime.generation)
     || !optionalIdentityUuid(runtime.runtimeId) || !optionalIdentityUuid(credential.nodeId)) {
@@ -630,7 +633,7 @@ export class GatewayRuntime extends Service {
   /** Per-request Ed25519 claim reuse keyed by the live `req.headers` object (zero cross-request caching). */
   private readonly verifiedHeaders = new WeakMap<object, { readonly header: string; readonly claims: GatewayPrincipalClaims }>()
   private readonly requests = new AsyncLocalStorage<{ principal: GatewayRequestPrincipal; interactive: boolean; operationId?: string }>()
-  private readonly readinessRequests = new AsyncLocalStorage<string>()
+  private readonly readinessRequests = new AsyncLocalStorage<{ nonce: string; key: string; reconnect: boolean }>()
   private readonly sessionCreations = new Map<SessionId,
     Promise<GatewaySessionCreationAuthorization> | (() => Promise<GatewaySessionCreationAuthorization>)>()
   private readonly readinessPlugins: readonly string[]
@@ -810,12 +813,12 @@ export class GatewayRuntime extends Service {
       const readinessNonce = headerString(request.headers, GATEWAY_READINESS_NONCE_HEADER)
       const readinessRequest = headerString(request.headers, GATEWAY_READINESS_REQUEST_HEADER)
       if (request.kind === 'http' && requestMeta.method === 'GET' && requestMeta.pathname === GATEWAY_READINESS_PATH
-        && readinessNonce !== undefined && readinessRequest !== undefined
-        && proofEquals(
-          readinessProof('request', this.credential.token, readinessNonce, this.identity),
-          readinessRequest,
-        )) {
-        return this.readinessRequests.run(readinessNonce, next)
+        && readinessNonce !== undefined && readinessRequest !== undefined) {
+        const reconnect = readinessNonce.startsWith('reconnect.')
+        const key = reconnect ? this.credential.reconnectProbeKey : this.credential.token
+        if (key !== undefined && proofEquals(readinessProof('request', key, readinessNonce, this.identity), readinessRequest)) {
+          return this.readinessRequests.run({ nonce: readinessNonce, key, reconnect }, next)
+        }
       }
       if (typeof header !== 'string') throw new Error('Gateway principal assertion is required')
       let principal: GatewayRequestPrincipal = {
@@ -909,8 +912,8 @@ export class GatewayRuntime extends Service {
 
   /** Serve one authenticated readiness challenge after the connection middleware accepted it. */
   private handleReadiness(_request: IncomingMessage, response: ServerResponse): void {
-    const nonce = this.readinessRequests.getStore()
-    if (nonce === undefined) {
+    const challenge = this.readinessRequests.getStore()
+    if (challenge === undefined) {
       response.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       response.end(JSON.stringify({ error: 'readiness-proof-required' }))
       return
@@ -938,9 +941,10 @@ export class GatewayRuntime extends Service {
       this.reportBootTiming()
     }
     response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+    const { nonce, key, reconnect } = challenge
     const policy = this.executionSettings().mode
     let canStop = false
-    try { canStop = policy === 'on-demand' && this.canReleaseRuntime() }
+    try { canStop = (reconnect || policy === 'on-demand') && this.canReleaseRuntime() }
     catch (error) {
       this.ctx.logger.warn('Runtime idle check failed; keeping the process running (%s).', error instanceof Error ? error.name : 'unknown')
     }
@@ -948,8 +952,8 @@ export class GatewayRuntime extends Service {
     response.end(JSON.stringify({
       version: 1,
       runtime: this.identity,
-      proof: readinessProof('response', this.credential.token, nonce, this.identity),
-      idle: { policy, canStop, proof: createHmac('sha256', this.credential.token).update(idleMaterial).digest('base64url') },
+      proof: readinessProof('response', key, nonce, this.identity),
+      idle: { policy, canStop, proof: createHmac('sha256', key).update(idleMaterial).digest('base64url') },
     }))
   }
 

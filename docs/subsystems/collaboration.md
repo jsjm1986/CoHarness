@@ -101,6 +101,8 @@ interface GatewayRuntimeCredential {
   /** Registered computer supplied by the launcher. Legacy launch credentials omit it. */
   nodeId?: Branded<'RuntimeNodeId'>
   token: string
+  /** Generation-specific key for authenticated reconnect checks after the Gateway restarts. */
+  reconnectProbeKey?: string
   principalPublicKey: string
   /** Present only when this managed release enables private event-connection renewal. */
   streamPrincipalRenewal?: StreamPrincipalRenewalConfig

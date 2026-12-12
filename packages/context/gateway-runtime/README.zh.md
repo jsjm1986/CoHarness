@@ -17,6 +17,8 @@ kind: "package-reference"
 
 每个 Runtime 在 `runtime-execution` 设置中保存运行策略：`mode` 默认为 `resident`，也可明确选择 `on-demand`。项目中的修改沿用现有项目管理员设置权限。常驻模式保留已经运行的进程，不会启动未使用的环境或重启已停止的电脑。按需模式只有在 Host 确认没有运行中的 Agent、维护操作、待处理输入、终端、作业、记忆处理或待触发定时任务后，才允许自动空闲回收。自开发插件有持续工作时通过 `runtime/idle-release-check` 返回 `busy`；完成适配前保持常驻。受认证的就绪响应单独签名运行策略和空闲判断；依赖不可用或检查失败时保留运行。参见[空闲回收决策](../../../.agents/notes/implemented/architecture/2026-11-03-runtime-idle-background-protection.zh.md)。
 
+节点重新连接后，Gateway 可以替换执行授权已过期的常驻代次。专用重连探测必须确认原进程的身份和空闲状态。常规就绪探测不会回收常驻进程。缺少重连密钥的旧代次需要在维护窗口排空。
+
 ## 概述
 
 使用 `dsh-gateway-runtime` 获得 Gateway 启动的 Harness 运行时的已认证请求上下文与私有 loopback 传输。启动凭据把进程绑定到一个组织与一个个人或项目运行时身份，并为其他协作包验证短生命周期浏览器主体。

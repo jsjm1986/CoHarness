@@ -156,6 +156,17 @@ export class GatewayPrincipalSigner {
   }
 
   /**
+   * Derive a probe-only key reproducible after a Gateway restart. The Ed25519
+   * signature covers a separate domain and the unique digest of one launch.
+   * @param credentialHash - SHA-256 hex digest of the generation's bearer.
+   * @returns A secret for reconnect readiness challenges, never a Runtime bearer.
+   */
+  reconnectProbeKey(credentialHash: string): string {
+    return sign(null, Buffer.from(JSON.stringify(['dsh-runtime-reconnect-v1', this.organization, credentialHash])),
+      this.privateKey).toString('base64url')
+  }
+
+  /**
    * Create one compact Ed25519 assertion bound to a runtime generation.
    * @param input - current server-owned identity, scope and generation.
    * @param notAfter - earliest known session or node deadline, when a fresh admission supplies one.

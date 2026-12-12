@@ -49,7 +49,8 @@ async function fixture(mode?: 'resident' | 'on-demand') {
   await new Promise<void>(resolve => coordinator.listen(0, '127.0.0.1', resolve))
   const address = coordinator.address()
   if (address === null || typeof address === 'string') throw new Error('Expected a loopback coordinator')
-  const gateway = await loadGatewayComposition({ gatewayUrl: `http://127.0.0.1:${address.port}` })
+  const reconnectProbeKey = 'only-this-generation'
+  const gateway = await loadGatewayComposition({ reconnectProbeKey, gatewayUrl: `http://127.0.0.1:${address.port}` })
   state.gateway = gateway
   const { ctx } = gateway
   await ctx.plugin(GatewayResourceBudget)
@@ -60,18 +61,25 @@ async function fixture(mode?: 'resident' | 'on-demand') {
   const settings = await ctx.plugin(SettingsFile, { path, watch: false })
   const { credential, origin } = gateway
   let sequence = 0
-  const probe = async () => {
-    const nonce = `idle-probe-${++sequence}`
+  const probe = async (reconnect = false, invalid = false) => {
+    const key = reconnect && !invalid ? reconnectProbeKey : credential.token
+    const nonce = (reconnect ? 'reconnect.' : '') + 'idle-probe-' + String(++sequence)
     const identity = credential.runtime
-    const proof = createHmac('sha256', credential.token).update([
+    const proof = createHmac('sha256', key).update([
       'dsh-gateway-readiness-v1', 'request', nonce, identity.kind, String(identity.id), String(identity.generation),
     ].join('\0')).digest('base64url')
     const response = await fetch(origin + GATEWAY_READINESS_PATH, {
       headers: { host: new URL(origin).host, [GATEWAY_READINESS_NONCE_HEADER]: nonce, [GATEWAY_READINESS_REQUEST_HEADER]: proof },
     })
+    if (invalid) {
+      // Unauthenticated challenges fail in the connection middleware before dispatch.
+      expect(response.status).toBe(400)
+      expect(await response.text()).toBe('')
+      return
+    }
     expect(response.status).toBe(200)
     const body = await response.json() as { idle: { policy: string; canStop: boolean; proof: string } }
-    const expected = createHmac('sha256', credential.token).update([
+    const expected = createHmac('sha256', key).update([
       'dsh-gateway-idle-v1', nonce, identity.kind, String(identity.id), String(identity.generation),
       body.idle.policy, String(body.idle.canStop),
     ].join('\0')).digest('base64url')
@@ -80,6 +88,17 @@ async function fixture(mode?: 'resident' | 'on-demand') {
   }
   return { ctx, directory, path, settings, probe }
 }
+
+it('permits a resident reconnect only on a distinct signed challenge without pending obligations', async () => {
+  const { probe, ctx } = await fixture('resident')
+  expect(await probe()).toEqual({ policy: 'resident', canStop: false })
+  await probe(true, true)
+  const busy = ctx.on('runtime/idle-release-check', () => 'busy', { global: true })
+  expect(await probe(true)).toEqual({ policy: 'resident', canStop: false })
+  busy()
+  expect(await probe(true)).toEqual({ policy: 'resident', canStop: true })
+  expect(await probe()).toEqual({ policy: 'resident', canStop: false })
+})
 
 it('keeps an unadapted background plugin resident by default', async () => {
   const { ctx, probe } = await fixture()

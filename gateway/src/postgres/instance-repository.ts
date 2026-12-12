@@ -337,13 +337,11 @@ export class PostgresInstanceRepository implements InstanceRepository {
         FROM harness.${target.kind === 'user' ? 'users' : 'projects'} owner
         WHERE owner.id=${target.kind === 'user' ? 'i.user_id' : 'i.project_id'}
           AND owner.organization_id=i.organization_id AND i.organization_id=$1 AND i.assigned_node_id=$2
-          AND ${owner.predicate} AND i.generation=$4 AND i.observed_state IN ('starting','ready','stopping')
-          AND (NOT $7 OR (${activeOwnerPredicate(target)} AND ${expiredReadyBinding}))
+          AND ${owner.predicate} AND i.generation=$4 AND i.provisioning_state='ready'
+          AND ${activeOwnerPredicate(target)} AND ${expiredReadyBinding}
           AND NOT EXISTS(SELECT 1 FROM harness.runtime_destructive_operations operation
             WHERE operation.organization_id=i.organization_id AND operation.runtime_id=i.runtime_id)
-          AND harness.node_execution_available(i.organization_id,i.assigned_node_id)
-          AND i.node_connection_id IS NOT NULL AND NOT harness.runtime_node_execution_allowed(
-            i.organization_id,i.assigned_node_id,i.node_connection_id,i.node_connection_epoch)
+          AND NOT harness.runtime_node_execution_allowed(i.organization_id,i.assigned_node_id,i.node_connection_id,i.node_connection_epoch)
           AND NOT EXISTS(SELECT 1 FROM harness.node_resource_requests request
             WHERE request.organization_id=i.organization_id AND request.node_id=i.assigned_node_id
               AND request.runtime_kind=$6 AND request.runtime_public_id=owner.public_id AND request.generation=i.generation)`,

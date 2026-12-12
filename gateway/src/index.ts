@@ -399,6 +399,7 @@ const progress = new PostgresProgressService(context, { nodeContent: contentVolu
 }, cfg.progress)
 const instances = new InstanceManager(instanceRepository, cfg, launcher, {
   principalPublicKey: principalKeys.publicKeyPem,
+  reconnectProbeKey: digest => principalKeys.signer.reconnectProbeKey(digest),
   nodeId: context.nodeId as RuntimeNodeId,
 }, resourceBudget, gatewayModelBudget)
 instances.prepareRecovery = async () => { throw new RuntimeStartBlockedError('unavailable') }

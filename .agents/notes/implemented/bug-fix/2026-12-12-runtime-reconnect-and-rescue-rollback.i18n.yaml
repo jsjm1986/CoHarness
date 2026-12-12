@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-runtime-reconnect-and-rescue-rollback.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-runtime-reconnect-and-rescue-rollback.md
+document:
+  en: 07399dd06bb87b270dd2077e52c0dcdb10e2f28d
+  zh: 08b4970bf87b3943577dcbab3d3d1b63be3a56ba
+/agent-note-recover-idle-generations-after-a-node-reconnects:
+  en: 1ddcf30c40a2b0a7
+  zh: 8badd49494f9425a
+/agent-note-recover-idle-generations-after-a-node-reconnects/problem:
+  en: 38660b821360d460
+  zh: 7da27c39d93d7a1a
+/agent-note-recover-idle-generations-after-a-node-reconnects/decision:
+  en: effeec98c5de2096
+  zh: 39328959190a31fb
+/agent-note-recover-idle-generations-after-a-node-reconnects/alternatives-considered:
+  en: 66286f7b9cdd363d
+  zh: eda58ceccb35a93a
+/agent-note-recover-idle-generations-after-a-node-reconnects/consequences:
+  en: d012a5003320d2ae
+  zh: 6032c4cea6525efc
