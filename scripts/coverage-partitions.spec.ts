@@ -804,19 +804,19 @@ describe('coverage partition coordinator', () => {
     await expect(access(marker)).resolves.toBeUndefined()
   })
 
-  it('distributes partitions across balanced shards and merges verified manifests', async () => {
+  it('merges complete coverage when shards start with different timing histories', async () => {
     expect(parseCoverageShard(undefined, 4)).toBeUndefined()
     expect(parseCoverageShard('1/2', 4)).toEqual({ index: 1, total: 2 })
     expect(() => parseCoverageShard('0/2', 4)).toThrow(COVERAGE_SHARD_ENV)
     expect(() => parseCoverageShard('3/2', 4)).toThrow(COVERAGE_SHARD_ENV)
     expect(() => parseCoverageShard('1/3', 4)).toThrow('does not divide')
-    expect(assignedPartitionIndices(4, { index: 1, total: 2 })).toEqual([1, 4])
-    expect(assignedPartitionIndices(4, { index: 2, total: 2 })).toEqual([2, 3])
-    expect(assignedPartitionIndices(8, { index: 1, total: 2 })).toEqual([1, 4, 5, 8])
-    expect(assignedPartitionIndices(8, { index: 2, total: 2 })).toEqual([2, 3, 6, 7])
+    expect(assignedPartitionIndices(4, { index: 1, total: 2 })).toEqual([1, 2])
+    expect(assignedPartitionIndices(4, { index: 2, total: 2 })).toEqual([3, 4])
+    expect(assignedPartitionIndices(8, { index: 1, total: 2 })).toEqual([1, 2, 3, 4])
+    expect(assignedPartitionIndices(8, { index: 2, total: 2 })).toEqual([5, 6, 7, 8])
 
     const root = await temporaryRoot()
-    const files = ['a.spec.ts', 'b.spec.ts', 'c.spec.ts', 'd.spec.ts']
+    const files = ['a.spec.ts', 'b.spec.ts', 'c.spec.ts', 'd.spec.ts', 'e.spec.ts', 'f.spec.ts', 'g.spec.ts', 'h.spec.ts']
     const artifactsDir = '.artifacts/coverage-shards'
     const shardCommands: CoverageCommand[] = []
     for (const index of [1, 2]) {
@@ -830,6 +830,7 @@ describe('coverage partition coordinator', () => {
         partitions: 4,
         pnpmEntrypoint: '/pnpm.cjs',
         files,
+        weights: index === 1 ? new Map() : new Map([['b.spec.ts', 150], ['c.spec.ts', 1000], ['e.spec.ts', 400]]),
         shard: { index, total: 2 },
         artifactsDir,
         runCommand: shardRun,
@@ -860,7 +861,7 @@ describe('coverage partition coordinator', () => {
       root,
       partitions: 4,
       pnpmEntrypoint: '/pnpm.cjs',
-      files: [...files, 'e.spec.ts'],
+      files: [...files, 'outside.spec.ts'],
       mergeOnly: true,
       artifactsDir,
       runCommand: vi.fn(async () => passed),
@@ -962,11 +963,11 @@ describe('coverage partition coordinator', () => {
       }),
     })
     await expect(mergeCoordinator.run()).resolves.toBe(0)
-    // Shard 1/2 owns partitions 1 and 4 (attempt 10); shard 2/2 owns 2 and 3 (attempt 1).
+    // Each shard contributes the partition range from its latest attempt.
     expect(observedBlobs.get('partition-1.json')).toBe('{"marker":"fresh-shard0-attempt10"}')
-    expect(observedBlobs.get('partition-4.json')).toBe('{"marker":"fresh-shard0-attempt10"}')
-    expect(observedBlobs.get('partition-2.json')).toBe('{"marker":"fresh-shard1-attempt1"}')
+    expect(observedBlobs.get('partition-2.json')).toBe('{"marker":"fresh-shard0-attempt10"}')
     expect(observedBlobs.get('partition-3.json')).toBe('{"marker":"fresh-shard1-attempt1"}')
+    expect(observedBlobs.get('partition-4.json')).toBe('{"marker":"fresh-shard1-attempt1"}')
     // Timing persistence reflects the selected attempts (120 ms and 250 ms), never stale 999/888 ms.
     const recordedDurations = [...readFileDurations(root).values()]
     expect(recordedDurations).toContain(120)

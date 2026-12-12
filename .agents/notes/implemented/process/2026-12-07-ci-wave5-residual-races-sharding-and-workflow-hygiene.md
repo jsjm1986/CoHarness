@@ -25,7 +25,7 @@ An end-to-end review after stabilizing `master` surfaced residual test or storag
 
 ## Alternatives considered
 
-Raising single-runner timeouts on `windows-native` or `web-snapshot-sweep` without sharding would keep `master` wall-clock near two hours and leave 4-vCPU hosted Windows VMs vulnerable to agent-heartbeat starvation. Sharding coverage without manifest completeness verification could silently skip files if `.coverage-times.json` caches diverged between shards; checking the exact disjoint union of shard manifests against `vitest list` prevents silent drops.
+Raising single-runner timeouts on `windows-native` or `web-snapshot-sweep` without sharding would keep `master` wall-clock near two hours and leave 4-vCPU hosted Windows VMs vulnerable to agent-heartbeat starvation. Sharding coverage without manifest completeness verification could silently skip files if `.coverage-times.json` caches diverged between shards; checking the exact disjoint union of shard manifests against `vitest list` prevents silent drops. Assigning files across runners by their local timing caches can still produce overlapping or incomplete manifests when their Node versions or cache entries differ. [Distributed coverage](../../../../docs/testing.md) fixes test ownership before applying timings.
 
 Treating `apps/android-shell/package.json` as Node-unreachable would skip Node checks when `@capacitor/android` changes even though `scripts/android-bridge-fixture.ts` reads that asset; keeping `DEPENDENCY_PATH` out of the Android shortcut preserves full Node coverage for manifest changes.
 
