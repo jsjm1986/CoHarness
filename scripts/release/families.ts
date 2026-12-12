@@ -10,7 +10,7 @@
  */
 
 import { globSync, readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, posix, resolve } from 'node:path'
 import {
   coharnessClientBuildEnvironment,
   readClientBuildRecord,
@@ -422,16 +422,27 @@ class VendorFamily extends ReleaseFamily {
    * Require the payload the vendored manifest declares, including upstream's
    * `src` tree and declaration maps.
    *
-   * The harness policy that rejects both does not apply here: these manifests
-   * export `./src/*` for source navigation, so dropping `src` would publish a
-   * package whose export map points at absent files. What must hold instead is
-   * that every path the manifest selects is present, which `files` already
-   * decides and `pnpm pack` already enforces.
+   * Check every concrete entry and require a file under each exported directory
+   * and file pattern. Tar member names always use POSIX separators.
    * @param member - the packed member.
    * @param files - every path inside its tarball.
    */
   validatePayload(member: ReleaseMember, files: readonly string[]): void {
     if (files.length === 0) throw new Error(`${member.name} packed an empty tarball`)
+    const entries = files.filter(path => !path.endsWith('/'))
+    const requireTarget = (value: unknown, directory = false): void => {
+      if (typeof value === 'string') {
+        const target = 'package/' + value.replace(/^\.\//u, '').replace(/\/$/u, '')
+        const pattern = target.replace(/\/\*$/u, '/**/*')
+        if (!entries.some(path => posix.matchesGlob(path, pattern) || (directory && path.startsWith(target + '/')))) {
+          throw new Error(`${member.name} packed a tarball missing ${value}`)
+        }
+      } else if (typeof value === 'object' && value !== null) {
+        for (const item of Object.values(value)) requireTarget(item, directory)
+      }
+    }
+    for (const key of ['main', 'module', 'types', 'typings', 'bin', 'exports']) requireTarget(member.manifest[key])
+    requireTarget(member.manifest.files, true)
   }
 
   /** The packed-install verifier imports these libraries by package name. */

@@ -18,7 +18,7 @@ Brings the gateway online on a Linux host with systemd kernel confinement and sw
 
 Download the archive for the node's platform and architecture alongside the manifest. Run `pnpm exec tsx scripts/coharness-release.ts stage <manifest> <archive> <releases> <rollback-record> <rollback-archive> <evidence>` from an installed tooling checkout. Staging verifies the archive, installs pinned dependencies, checks the complete Runtime and Gateway payload, and writes the local installation record. The serving process continues during staging. `status <release-directory>` prints a staged build and its installation record.
 
-The rollback record pins the fallback's release ID, version, source, archive and rehearsal digest. The rehearsal JSON binds both archive digests, the installed fallback Gateway and Runtime digests, and successful governance ledger, node-content ledger, historical Session and document checks. Rehearse against isolated copies of target data after the candidate has completed its migrations. Activate with the verified fallback's exact directory, then verify the running release ID after restart.
+The rollback record pins the fallback's release ID, version, source, archive and rehearsal digest. The release file manifest includes every governance and node-content SQL migration. A fallback must support the complete ledger left by the candidate. The rehearsal JSON binds both archive digests, the installed fallback Gateway and Runtime digests, and successful governance ledger, node-content ledger, historical Session and document checks. Rehearse against isolated copies of target data after the candidate has completed its migrations. Activate with the verified fallback's exact directory, then verify the running release ID after restart.
 
 In Admin, **Deployment** shows the release reported by each running Gateway. Details include the full commit, build and installed archive, plus the rehearsed fallback. A legacy Gateway heartbeat or an offline node leaves the last reported version visible with its observation time.
 
@@ -196,6 +196,8 @@ RELEASE_NAME=coharness-REVISION
 ```
 
 During maintenance the Gateway accepts an authenticated resource completion from the generation that owns the reservation when the database write epoch matches. The Runtime can then settle its reserved capacity before exit.
+
+Upgrades retain unassigned data from deleted accounts without granting it to a Runtime. Archive cleanup with no proven computer remains paused. Missing assignments for active accounts or projects still block the upgrade. Governance migration 158 pins the personal document digest to UTC. If existing approvals use another zone, run the migration in the original zone so it can verify every retained source. A mismatch stops the upgrade without changing approvals.
 
 Activation rejects a running Gateway, retained release Runtime processes or an unavailable process inventory. Under the activation lock, it checks the candidate's live governance migration ledger against the shipped checksums before changing `current`. A matching prefix lets the candidate apply pending forward migrations during startup. The configured [node content volume](node-content/README.md) must already match its own shipped migration sequence. The controller enables and starts the registered Gateway after those checks. Success requires the exact release, PID and cwd.
 

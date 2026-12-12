@@ -70,6 +70,69 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('ModelSelect popup ownership', () => {
+  const catalog = [{
+    id: 'deepseek-official', name: 'DeepSeek',
+    models: [
+      { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', reasoning },
+      ...Array.from({ length: 4 }, (_, index) => ({ id: `model-${index}`, name: `Model ${index}` })),
+    ],
+  }]
+
+  it('lets section search select with arrows and Enter while Tab reaches the highlighted result', async () => {
+    const select = vi.fn().mockResolvedValue(true)
+    const props = { locked: false, available: true, directory: createSnapshotStore(state({ groups: catalog })),
+      load: vi.fn(), select, t, presentation: 'section' as const }
+    const { rerender } = render(<ModelSelect {...props} />)
+    const search = screen.getByRole('searchbox')
+    search.focus()
+    fireEvent.change(search, { target: { value: 'model' } })
+    fireEvent.keyDown(search, { key: 'ArrowDown' })
+    const result = screen.getByRole('menuitemradio', { name: 'Model 1' })
+    expect(search.getAttribute('aria-activedescendant')).toBe(result.id)
+    expect(fireEvent.keyDown(search, { key: 'Tab' })).toBe(true)
+    expect(result.tabIndex).toBe(0)
+    expect(select).not.toHaveBeenCalled()
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+    expect(select).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.keyDown(search, { key: 'Enter' }) })
+    expect(select).toHaveBeenCalledWith({ provider: 'deepseek-official', model: 'model-1' })
+    rerender(<ModelSelect {...props} locked />)
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(select).toHaveBeenCalledOnce()
+  })
+
+  it.each(['model', 'reasoning'] as const)('announces a rejected %s change in Session Settings', async (settingsSection) => {
+    const directory = createSnapshotStore(state({ groups: catalog }))
+    const select = vi.fn(async () => {
+      directory.set(state({ groups: catalog, status: 'error', error: '请选择其他模型' }))
+      return false
+    })
+    render(<ModelSelect locked={false} available directory={directory} load={vi.fn()} select={select} t={t}
+      presentation="section" settingsSection={settingsSection} />)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: settingsSection === 'model' ? 'Model 1' : 'Max' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('请选择其他模型')
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+    expect(screen.getByRole('menuitemradio', { checked: true }).textContent)
+      .toContain(settingsSection === 'model' ? 'DeepSeek-V4-Flash' : 'High')
+  })
+
+  it('keeps the reopened menu when a previous selection finishes', async () => {
+    const saved = Promise.withResolvers<boolean>()
+    render(<ModelSelect locked={false} available directory={createSnapshotStore(state())} load={vi.fn()}
+      select={() => saved.promise} t={t} />)
+    const trigger = screen.getByRole('button', { name: /选择模型/ })
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: /推理等级/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Max' }))
+    fireEvent.keyDown(trigger, { key: 'Escape' })
+    fireEvent.keyDown(trigger, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.click(trigger)
+    const menu = screen.getByRole('menu')
+    await act(async () => { saved.resolve(true) })
+    expect(screen.queryByRole('menu')).toBe(menu)
+  })
+
   it('keeps section Tab traversal native and locks its options with the owning composer', () => {
     const select = vi.fn().mockResolvedValue(true)
     const props = { locked: false, available: true, directory: createSnapshotStore(state()),

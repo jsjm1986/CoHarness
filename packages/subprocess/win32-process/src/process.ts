@@ -1,8 +1,14 @@
-/** Typed Win32 process operations over the shared binding table. */
+/**
+ * Typed Win32 process operations over the shared binding table.
+ * All spawn variants retain an unassigned process handle until exit. If
+ * termination or observation fails, an AggregateError includes the startup
+ * failure and the initial cleanup errors. A pending wait keeps Node alive.
+ */
 
 import { setTimeout as delay } from 'node:timers/promises'
 import * as abi from './abi.ts'
 import { inheritedControlStdio } from './control-stdio.ts'
+import { Win32Error } from './errors.ts'
 import {
   allocProcessInfo,
   allocPtrSlot,
@@ -16,7 +22,7 @@ import {
   throwLastError,
   throwWin32,
 } from './ffi.ts'
-import type { CurrentTokenProcessBindings, NativePtr, Win32ProcessBindings } from './ffi.ts'
+import type { CurrentTokenProcessBindings, NativePtr, ProcessInfoOutput, Win32ProcessBindings } from './ffi.ts'
 import { requireKoffi } from './koffi.ts'
 
 /**
@@ -437,6 +443,43 @@ function targetCarrierHandles(
   }
 }
 
+/** An unassigned child has no kill-on-close owner. Keep its exact handle until exit. */
+function failUnassignedSpawn(api: Win32ProcessBindings, job: NativePtr, info: ProcessInfoOutput, failure: Error): never {
+  const child = info.hProcess
+  const failures = [failure]
+  let pending = false
+  if (child === null) {
+    closeBestEffort(api, info.hThread)
+  } else {
+    const detail = `pid ${info.dwProcessId}`
+    let accepted = api.terminateProcess(child, 1) !== 0
+    if (!accepted) failures.push(new Win32Error('TerminateProcess', api.getLastError(), detail))
+    closeBestEffort(api, info.hThread)
+    const wait = api.waitForSingleObject(child, 0)
+    if (wait === 0) {
+      api.closeHandle(child)
+    } else {
+      pending = true
+      if (wait !== abi.WAIT_TIMEOUT) failures.push(new Win32Error('WaitForSingleObject', api.getLastError(), detail))
+      // A referenced timer keeps the runner alive. Only retry a refused request
+      // after the same process object is observed to be unsignalled.
+      const timer = setInterval(() => {
+        const state = api.waitForSingleObject(child, 0)
+        if (state === 0) {
+          clearInterval(timer)
+          api.closeHandle(child)
+        } else if (state === abi.WAIT_TIMEOUT && !accepted) {
+          accepted = api.terminateProcess(child, 1) !== 0
+        }
+      }, 100)
+    }
+  }
+  api.closeHandle(job)
+  if (failures.length === 1) throw failure
+  const status = pending ? 'Child exit remains unconfirmed. Cleanup continues.' : 'Child exit confirmed.'
+  throw new AggregateError(failures, `${failures.map(error => error.message).join('. ')}. ${status}`, { cause: failure })
+}
+
 /** Shared suspended-create, Job-assignment, and resume lifecycle. */
 function spawnJobProcess(
   api: Win32ProcessBindings,
@@ -521,19 +564,12 @@ function spawnJobProcess(
     freeNative(processInfo)
   }
   if (info.hProcess === null || info.hThread === null) {
-    if (info.hProcess !== null) api.terminateProcess(info.hProcess, 1)
-    api.closeHandle(job)
-    closeBestEffort(api, info.hThread)
-    closeBestEffort(api, info.hProcess)
-    throw new Error(`${createName} succeeded but returned null process/thread handles (pid ${info.dwProcessId})`)
+    failUnassignedSpawn(api, job, info,
+      new Error(`${createName} succeeded but returned null process/thread handles (pid ${info.dwProcessId})`))
   }
   if (api.assignProcessToJobObject(job, info.hProcess) === 0) {
-    const win32Code = api.getLastError()
-    api.terminateProcess(info.hProcess, 1)
-    closeBestEffort(api, info.hThread)
-    closeBestEffort(api, info.hProcess)
-    api.closeHandle(job)
-    throwWin32(api, 'AssignProcessToJobObject', win32Code, `pid ${info.dwProcessId}`)
+    failUnassignedSpawn(api, job, info,
+      new Win32Error('AssignProcessToJobObject', api.getLastError(), `pid ${info.dwProcessId}`))
   }
   if (api.resumeThread(info.hThread) === 0xFFFFFFFF) {
     const win32Code = api.getLastError()

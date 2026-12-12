@@ -188,14 +188,19 @@ export class HarnessSdkJsonRpcServer {
     this.disposers.push(ctx.on('agent/status', ({ agent, status }) => {
       notify('session.status', { sessionId: String(agent.session.id), status })
     }))
-    this.disposers.push(ctx.on('session/created', (session) => {
+    this.disposers.push(ctx.on('session/created', (session, setupEvents) => {
       const parentSession = session.header.parentSession
-      if (session.header.origin !== 'subagent' || parentSession === undefined) return
-      const payload: SubagentStartedNotification = {
-        parentSessionId: String(parentSession),
-        childSessionId: String(session.id),
+      if (session.header.origin === 'subagent' && parentSession !== undefined) {
+        const payload: SubagentStartedNotification = {
+          parentSessionId: String(parentSession),
+          childSessionId: String(session.id),
+        }
+        notify('subagent.started', payload)
       }
-      notify('subagent.started', payload)
+      for (const event of setupEvents ?? []) {
+        const payload: SessionEventNotification = { sessionId: String(session.id), event }
+        notify('session.event', payload)
+      }
     }))
     this.disposers.push(ctx.on('subagent/end', (info: SubagentRunEndInfo) => {
       // This protocol reports only in-process child sessions. The service

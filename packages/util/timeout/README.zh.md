@@ -1,5 +1,5 @@
 ---
-description: "English | 中文"
+description: "用于计算截止时间并区分超时与取消的工具函数"
 kind: "package-library"
 ---
 
@@ -7,7 +7,7 @@ kind: "package-library"
 
 [English](README.md) | 中文
 
-超时的**时序与分类**部分：一个零依赖纯函数库（无运行时 harness 依赖），由每个需要限制调用方超时提示、启动 deadline，并在之后区分「已超时」与「已取消」的能力共享。
+这些工具函数限制调用方给出的超时值、启动截止计时并区分超时与取消。函数运行时无需导入 Harness 包。包清单将 Cordis 声明为对等依赖。
 
 它**不负责终止**。它发出的信号只会*通知*；真正停止工作仍由各能力负责，因为机制各不相同：bash 对操作系统进程组发送 SIGKILL，web 关闭 `fetch` 套接字，没有任何共享层能够承担全部终止机制。[Agent Note](../../../.agents/notes/implemented/architecture/2026-07-06-timeout-deadline-library.zh.md) 将边界划定为：共享时序/分类，将强制终止保留在本地。
 
@@ -94,6 +94,8 @@ export async function runWithDeadline(upstream: AbortSignal | undefined, timeout
 ### 空闲 watchdog 为何重新启动
 
 对于流式传输，创建一个 `idleWatchdog`，将其稳定的 `signal` 传给传输层，并为提供方的每次读取调用 `watchdog.next(iterator)`。当传输活动不产生迭代器值时，调用 `watchdog.pulse()`。间隔必须为正有限数，且不得超过 `MAX_TIMER_DELAY_MS`；否则 Node 会将其限制为 1 毫秒。它只对尚未完成的读取请求计时，因此当下游代码进行渲染或在请求下一个分片前以其他方式等待时，timer 不会运行。与 `deadline()` 不同，空闲 watchdog 会按自己的截止时间结算尚未完成的读取请求：传输层在 abort 之后仍挂起的读取会让 `next()` 以该 watchdog 的 `TimeoutReason` reject，因此完全不观察信号的传输层也无法把等待拖过空闲间隔。信号仍用于让传输层释放自身资源——DeepSeek 和 pi-ai 适配器证明，超时会关闭它们的真实响应正文或 SDK 请求。
+
+</details>
 
 <a id="what-does-not-get-a-timeout"></a>
 ## 哪些操作不设置超时

@@ -185,7 +185,7 @@ function crumbsFor(
     value: directoryValue(t('crumb.root'), quoted ? '@"' : '@'),
   }]
   for (const [index, segment] of segments.entries()) {
-    const path = segments.slice(0, index + 1).join('/')
+    const path = (query.startsWith('/') ? '/' : '') + segments.slice(0, index + 1).join('/')
     const mention = formatFileMention({ path, kind: 'directory' }, quoted)
     if (mention === undefined) return undefined
     crumbs.push({

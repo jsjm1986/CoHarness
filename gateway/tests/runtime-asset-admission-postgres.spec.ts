@@ -96,6 +96,42 @@ pg('PostgreSQL exact Runtime admission', () => {
       auth, request, admission, repository, budget, maintenance, writeEpoch }
   }
 
+  it('renews a due browser session on a computer only while use of that computer is granted', async () => {
+    const f = await fixture()
+    const token = f.request.sessionToken
+    const activity = async () => (await pool.query(`SELECT last_seen_at,expires_at FROM harness.auth_sessions
+      WHERE organization_id=$1`, [f.organizationId])).rows
+    await pool.query(`UPDATE harness.auth_sessions SET last_seen_at=clock_timestamp()-interval '2 minutes'
+      WHERE organization_id=$1`, [f.organizationId])
+    const before = await activity()
+    expect(before).toHaveLength(1)
+    await pool.query('UPDATE harness.computer_use_permissions SET enabled=false WHERE organization_id=$1', [f.organizationId])
+    expect(await f.auth.validateOnComputer(token)).toBeNull()
+    expect(await activity()).toEqual(before)
+    await pool.query('UPDATE harness.computer_use_permissions SET enabled=true WHERE organization_id=$1', [f.organizationId])
+    expect(await f.auth.validateOnComputer(token)).toMatchObject({ id: f.member.id })
+    expect(await activity()).not.toEqual(before)
+  })
+
+  it('skips the renewal lock for a suspended account with a due browser session', async () => {
+    const f = await fixture()
+    await pool.query("UPDATE harness.users SET status='disabled' WHERE organization_id=$1 AND public_id=$2",
+      [f.organizationId, f.member.id])
+    const holder = await pool.connect()
+    const reader = createPostgresPool(databaseUrl!, { max: 1, lock_timeout: 500 })
+    try {
+      await holder.query('BEGIN')
+      const locked = await holder.query('SELECT id FROM harness.auth_sessions WHERE organization_id=$1 FOR UPDATE', [f.organizationId])
+      expect(locked.rowCount).toBe(1)
+      const auth = new PostgresAuthService({ ...f.context, pool: reader }, { ...f.cfg, sessionRenewIntervalMs: 0 })
+      expect(await auth.validate(f.request.sessionToken)).toBeNull()
+    } finally {
+      await holder.query('ROLLBACK')
+      holder.release()
+      await reader.end()
+    }
+  })
+
   it('reads personal and read-only project authority in one statement without changing login or Runtime activity', async () => {
     const f = await fixture()
     const before = await pool.query(`SELECT session.last_seen_at,session.expires_at,instance.last_activity_at,instance.generation

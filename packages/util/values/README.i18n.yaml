@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/values/README.md
 document:
-  en: a37199a20e94f6698414df4ab4743d4dd4f1308e
-  zh: 9433682b7cc1939a032a3a042b203a9c04d4db9a
+  en: 6040f2d1cfe8e691e7d9a8b40be87928819b7a7f
+  zh: e3874b6556ff8bbf1d5a964fe41b102376efe0bd
 /:
   en: 6b543e93639271ad
   zh: 397ce501111fc943
@@ -21,11 +21,11 @@ document:
   en: bbff250eba0f1b89
   zh: 0a618f05cc88ee2b
 /deepseek-ai-dsh-util-values/use-this-package/validate-or-snapshot-json-data:
-  en: dc6de9f27cc98557
-  zh: 9c2bac179e536147
+  en: 0db62d62bdd220bd
+  zh: d200780db0da411a
 /deepseek-ai-dsh-util-values/use-this-package/freeze-and-compare-values:
-  en: 9de342549966538a
-  zh: 453b0da4ea1aa944
+  en: cdb7b2c87605d3b5
+  zh: ad0bbeb927d5c63a
 /deepseek-ai-dsh-util-values/use-this-package/render-a-caught-failure:
   en: b8ecbed3b9a13236
   zh: 197246e1b5e65e97
@@ -42,8 +42,8 @@ document:
   en: 350dace45e83dc0a
   zh: a493e7054d1884bd
 /deepseek-ai-dsh-util-values/known-limitations-and-deferred-work:
-  en: be5150755346256b
-  zh: 26444c6375248c70
+  en: 4e0a577b588d673f
+  zh: f0737807f2d0ddca
 /deepseek-ai-dsh-util-values/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

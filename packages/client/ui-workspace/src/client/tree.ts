@@ -117,14 +117,14 @@ interface Group {
 }
 
 /**
- * Directory display label: basename of the path (both separators accepted).
+ * Directory display label: basename using the host path's separators.
  * Ungrouped-bucket fallback for surfaces without a workspace title.
  * @param cwd - directory path, or undefined for the ungrouped bucket.
  * @returns basename, the raw cwd when it has no basename, or an empty ungrouped marker.
  */
 export function workspaceLabel(cwd: string | undefined): string {
   if (cwd === undefined || cwd === '') return ''
-  const base = cwd.replace(/[/\\]+$/, '').split(/[/\\]/).pop()
+  const base = folderPath(cwd).split('/').pop()
   return base !== undefined && base !== '' ? base : cwd
 }
 

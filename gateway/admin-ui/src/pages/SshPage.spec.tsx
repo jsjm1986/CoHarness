@@ -1,13 +1,19 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../api.ts'
 import { SshPage } from './SshPage.tsx'
 
 vi.mock('../api.ts', () => ({
-  createSshTarget: vi.fn(), listProjects: vi.fn(), listSshTargets: vi.fn(),
-  mutateSshTarget: vi.fn(), shareSshTarget: vi.fn(), updateSshTarget: vi.fn(),
-  listUsers: vi.fn(), getSshPolicy: vi.fn(), setSshPolicy: vi.fn(),
+  createSshTarget: vi.fn<typeof api.createSshTarget>(),
+  listProjects: vi.fn<typeof api.listProjects>(),
+  listSshTargets: vi.fn<typeof api.listSshTargets>(),
+  mutateSshTarget: vi.fn<typeof api.mutateSshTarget>(),
+  shareSshTarget: vi.fn<typeof api.shareSshTarget>(),
+  updateSshTarget: vi.fn<typeof api.updateSshTarget>(),
+  listUsers: vi.fn<typeof api.listUsers>(),
+  getSshPolicy: vi.fn<typeof api.getSshPolicy>(),
+  setSshPolicy: vi.fn<typeof api.setSshPolicy>(),
 }))
 
 const target = {
@@ -42,6 +48,28 @@ describe('SSH connection editing', () => {
     await waitFor(() => expect(api.updateSshTarget).toHaveBeenCalledWith(1, '3', expect.objectContaining({
       name: 'Renamed SSH', passwordRef: 'SSH_TEST_PASSWORD',
     })))
+  })
+
+  it('keeps targets editable by project number when the project directory fails', async () => {
+    vi.mocked(api.listSshTargets).mockResolvedValue({ targets: [{ ...target, sharedProjects: [42] }] })
+    vi.mocked(api.listProjects).mockRejectedValueOnce(new Error('project-directory-unavailable'))
+    render(<SshPage />)
+    await screen.findByText('Test SSH')
+    expect(screen.getByText('#42')).toBeTruthy()
+    expect((await screen.findByRole('alert')).textContent).toBe('project-directory-unavailable')
+    expect(screen.getByRole('button', { name: '项目共享' })).toHaveProperty('disabled', true)
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }))
+    expect(screen.getByRole('dialog', { name: '编辑 Test SSH' })).toBeTruthy()
+  })
+
+  it('renders target rows while the independent project read is pending', async () => {
+    const directory = Promise.withResolvers<api.Project[]>()
+    vi.mocked(api.listProjects).mockReturnValueOnce(directory.promise)
+    render(<SshPage />)
+    await screen.findByText('Test SSH')
+    expect(screen.getByRole('button', { name: '项目共享' })).toHaveProperty('disabled', true)
+    await act(async () => { directory.resolve([]); await directory.promise })
+    expect(screen.getByRole('button', { name: '项目共享' })).toHaveProperty('disabled', false)
   })
 
   it('removes the password reference only when the operator clears that field', async () => {

@@ -23,7 +23,7 @@ with DeepSeekHarness(dsh_home="./.harness") as harness:
 
 一个写入线程拥有 stdin 并保持帧顺序。`max_output_bytes` 同时限制排队与正在写入的输出；队列已满时拒绝准入。请求在排队前校验超时，等待响应不受原生管道写入阻塞。`notify()` 和 RPC 响应将帧加入队列；后续写入失败会终止传输消费者。关闭时将 EOF 排队，确认进程退出并等待写入线程结束；写入线程未结算时保留原进程供重试。通知过滤器可以关闭客户端，而不会等待自身读取线程。请求超时后，已准入请求的结果仍然未知；重试修改操作前，应先确认其实际效果。
 
-SDK 使用内置的 `dsh` 可执行文件和 `sdk` 运行 profile。必须显式设置 `dsh_home` 或非空 `DSH_HOME`；SDK 不会隐式选择个人目录。通过 `profile` 和有序 `patches` 配置发行应用。所选 profile 必须提供 stdio JSON-RPC 及其必需服务。独立目录会移除继承的 `DSH_MANAGED_DATA_MANIFEST`，同目录启动则保留。需要把子进程数据登记到备份范围时，通过 `HarnessConfig.env` 显式指定其自己的清单；该字段叠加到继承的环境。
+SDK 使用内置的 `dsh` 可执行文件和 `sdk` 运行 profile。启动内置运行时时，`HarnessConfig.env["DSH_RUNTIME_MODE"]` 优先于父进程的同名变量，仅影响当前客户端。必须显式设置 `dsh_home` 或非空 `DSH_HOME`；SDK 不会隐式选择个人目录。通过 `profile` 和有序 `patches` 配置发行应用。所选 profile 必须提供 stdio JSON-RPC 及其必需服务。独立目录会移除继承的 `DSH_MANAGED_DATA_MANIFEST`，同目录启动则保留。需要把子进程数据登记到备份范围时，通过 `HarnessConfig.env` 显式指定其自己的清单；该字段叠加到继承的环境。
 
 ```py
 from deepseek_harness import DeepSeekHarness
@@ -81,6 +81,8 @@ with DeepSeekHarness(
 随附的 `sdk-minimal` profile 是独立显式配置树，而不是 `dsh-base` 上的 overlay。使用 `profile="sdk-minimal"` 选择它；普通 `model` 参数是唯一运行时模型选择，也适用于不在适配器建议目录中的模型 ID。它只提供按平台选择的持久 shell、本地执行与 JSONL 会话；文件系统工具、设置、托管凭据、遥测、Web 工具与完整默认工具清单仍由独立的完整 `sdk` 与 `web` profile 提供。
 
 ## 结果与通知
+
+同一会话的运行请求跨线程串行执行。同步通知回调若对本线程正在运行的会话再次调用 `run()`，会引发 `RuntimeError`。回调可以运行其他会话。SDK 会替换子进程标准错误中的无效 UTF-8 并继续读取诊断信息。标准输出仍要求有效的 UTF-8。
 
 `Session.run()` 的活动区间从收到提示词已入队的 `agent/inbox/spliced` 通知时开始，到整个 agent 下一次进入空闲状态时结束，并返回 `RunResult(session_id, final_response, finish_reason, events, notifications)`。会话检查点策略决定已入队提示词何时落盘。`final_response` 是该区间内根会话最后提交的助手文本。`finish_reason` 是最后一个根会话 `turn/end` 的 `kind`，例如 `completed`、`max-tokens` 或 `error`；没有轮次结束时为 `None`。缺少字符串 `data.reason.kind` 的 `turn/end` 违反协议，并会抛出 `SdkProtocolError`。
 

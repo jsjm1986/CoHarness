@@ -286,7 +286,9 @@ it('shares bounded dispatch across Sessions and releases canceled waiting capaci
   const first = b.controller.translate(request, signal)
   const queued = b.controller.translate({ ...request, text: 'second', sessionId: SessionId('two') }, second.signal)
   try {
-    await expect(b.controller.translate({ ...request, text: 'third' }, signal)).rejects.toMatchObject({ code: 'cotTranslation/failed' })
+    await expect(b.controller.translate({ ...request, text: 'third' }, signal)).rejects.toMatchObject({
+      code: 'cotTranslation/failed', message: 'Translation is busy',
+    })
     expect(b.translate).toHaveBeenCalledTimes(1)
     const reason = new Error('closed second disclosure')
     const aborted = expect(queued).rejects.toBe(reason)

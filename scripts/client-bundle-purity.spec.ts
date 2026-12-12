@@ -2,6 +2,9 @@
  * Pins shared client-bundle preset rules: the module-edge purity gate and
  * the physical watch dependencies hidden behind virtual CSS Modules.
  */
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { clientBundle, requestedExternals } from '../packages/client/tsdown.client.ts'
@@ -24,6 +27,35 @@ function clientConfigs(id = REQUESTING_PACKAGE) {
 }
 
 describe('client bundle build faces', () => {
+  it('reloads both external lists on the next build of the same package', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'dsh-watch-package-'))
+    const manifest = join(directory, 'package.json')
+    const save = (dependency: string) => writeFile(manifest, JSON.stringify({
+      name: REQUESTING_PACKAGE, dependencies: { [dependency]: '*' },
+      dsh: { client: { external: [dependency] } },
+    }))
+    try {
+      await save('old-row')
+      const configs = clientBundle(directory, ['lib/types/index.js'])({ env: {} })
+      expect(configs).toHaveLength(2)
+      for (const row of ['old-row', 'new-row']) {
+        await save(row)
+        for (const config of configs) {
+          const watched: string[] = []
+          const plugins = config.plugins as { name: string; buildStart(): void }[]
+          const watcher = plugins?.find(plugin => plugin.name === 'dsh-package-externals')
+          watcher?.buildStart.call({ addWatchFile: (file: string) => { watched.push(file) } })
+          const deps = config.deps as { neverBundle(specifier: string): boolean }
+          expect(deps.neverBundle(row)).toBe(true)
+          expect(deps.neverBundle(row === 'old-row' ? 'new-row' : 'old-row')).toBe(false)
+          expect(watched).toEqual([manifest])
+        }
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
   it('watches source in development and consumes emitted JavaScript in the Client build', () => {
     const bundle = clientBundle('@deepseek-ai/dsh-client-test', ['lib/types/index.js'])
     const development = bundle({ env: {} }).find(config => config.platform === 'browser')

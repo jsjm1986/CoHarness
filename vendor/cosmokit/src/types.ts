@@ -53,9 +53,13 @@ export namespace Binary {
     return btoa(binary)
   }
 
-  export function fromBase64(source: string) {
+  /**
+   * @param source - Base64-encoded bytes.
+   * @returns An ArrayBuffer containing exactly the decoded bytes.
+   */
+  export function fromBase64(source: string): ArrayBuffer {
     if (typeof Buffer !== 'undefined') return fromSource(Buffer.from(source, 'base64'))
-    return Uint8Array.from(atob(source), c => c.charCodeAt(0))
+    return Uint8Array.from(atob(source), c => c.charCodeAt(0)).buffer
   }
 
   export function toHex(source: Source) {
@@ -75,7 +79,7 @@ export namespace Binary {
   }
 }
 
-/** Decode a base64 string into binary data. */
+/** Decode a base64 string into an ArrayBuffer. */
 export const base64ToArrayBuffer = Binary.fromBase64
 /** Encode binary data as base64. */
 export const arrayBufferToBase64 = Binary.toBase64
@@ -84,7 +88,11 @@ export const hexToArrayBuffer = Binary.fromHex
 /** Encode binary data as hex. */
 export const arrayBufferToHex = Binary.toHex
 
-/** Deep-clone common JavaScript values while preserving prototypes. */
+/**
+ * Deep-copy common JavaScript values, retaining each binary view's type and visible bytes.
+ * @param source - Value to copy.
+ * @returns An independent copy.
+ */
 export function clone<T>(source: T): T
 /** Deep-clone common JavaScript values while preserving prototypes and cycles. */
 export function clone(source: any, refs = new Map<any, any>()) {
@@ -92,9 +100,16 @@ export function clone(source: any, refs = new Map<any, any>()) {
   if (is('Date', source)) return new Date(source.valueOf())
   if (is('RegExp', source)) return new RegExp(source.source, source.flags)
   if (isArrayBufferLike(source)) return source.slice(0)
-  if (ArrayBuffer.isView(source)) return source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength)
   const cached = refs.get(source)
   if (cached) return cached
+  if (ArrayBuffer.isView(source)) {
+    const bytes = Binary.fromSource(source)
+    const result = typeof Buffer !== 'undefined' && Buffer.isBuffer(source)
+      ? Buffer.from(bytes)
+      : Reflect.construct(source.constructor, [bytes])
+    refs.set(source, result)
+    return result
+  }
   if (Array.isArray(source)) {
     const result: any[] = []
     refs.set(source, result)

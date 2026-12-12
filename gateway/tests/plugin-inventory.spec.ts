@@ -160,4 +160,22 @@ describePg('PostgreSQL plugin_inventory', () => {
     expect(projectRow?.inventory).toBeNull()
     expect(projectRow?.desired).toEqual({ entries: [{ id: 'row', disabled: false }], bundles: ['@deepseek-ai/dsh-web'] })
   })
+
+  it('reports a project inventory as retained source data until it is removed', async () => {
+    const runtime = (await pool.query<{ runtime_id: RuntimeId }>(
+      'SELECT runtime_id FROM harness.instances WHERE organization_id=$1 AND project_id=$2',
+      [organizationId, projectInternalId])).rows[0]!.runtime_id
+    const retained = async () => (await pool.query<{ name: string }>(
+      'SELECT name FROM harness.retained_project_payload($1,$2,$3) name',
+      [organizationId, projectInternalId, runtime])).rows.map(row => row.name)
+    expect(await retained()).not.toContain('plugin_inventory')
+    await inventory.report({ organizationId, generation: 1, target: { kind: 'project', id: projectPublicId },
+      projectInternalId }, { bundles: [], plugins: [pluginFixture] })
+    try {
+      expect(await retained()).toContain('plugin_inventory')
+    } finally {
+      await pool.query('DELETE FROM harness.plugin_inventory WHERE organization_id=$1 AND runtime_id=$2', [organizationId, runtime])
+    }
+    expect(await retained()).not.toContain('plugin_inventory')
+  })
 })

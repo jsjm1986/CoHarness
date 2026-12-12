@@ -289,9 +289,9 @@ export function dayLabel(iso: string): string {
 }
 
 /** Latest activity timestamp within a section's rows. */
-function latestOf(rows: readonly ActivityItem[]): string {
-  let latest = ''
-  for (const row of rows) if (row.occurredAt > latest) latest = row.occurredAt
+function latestOf(rows: ActivityRows): string {
+  let latest = rows[0].occurredAt
+  for (const row of rows) if (Date.parse(row.occurredAt) > Date.parse(latest)) latest = row.occurredAt
   return latest
 }
 
@@ -355,13 +355,14 @@ export function groupItems(
     appendGroup(keyed, key, item)
   }
   return [...keyed.entries()]
-    .sort((left, right) => latestOf(right[1]).localeCompare(latestOf(left[1])))
-    .map(([key, rows]) => {
+    .map(([key, rows]) => ({ key, rows, latest: latestOf(rows) }))
+    .sort((left, right) => Date.parse(right.latest) - Date.parse(left.latest))
+    .map(({ key, rows, latest }) => {
       const first = rows[0]
       return withStats({
         id: key,
         title: grouping === 'conversation' ? titleOf(first) : first.actorLabel,
-        latest: latestOf(rows),
+        latest,
         rows,
       })
     })

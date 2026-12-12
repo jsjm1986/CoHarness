@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/subprocess/subprocess-local/README.md
 document:
-  en: 0e837241e7d3693ca32838c2e50f6dbe63929d8c
-  zh: bb52381e013a0e361deca84b18484a6bf8f82305
+  en: 5c3964df35544a82b28eff1aacc132839cd72379
+  zh: 1cbff526bfddab5a0ef580a590c974b6f1758a19
 /:
   en: 6569fcd132144a11
   zh: 2f632189747feb07
@@ -27,17 +27,17 @@ document:
   en: 382a65b50da75b3c
   zh: 33b49fc4006a4cc6
 /deepseek-ai-dsh-subprocess-local/use-this-package/collecting-output:
-  en: 5ad92107a42e4ab3
-  zh: da027b9432d09a8a
+  en: 9ac48e4982f91ddb
+  zh: 384723b5a3b3784f
 /deepseek-ai-dsh-subprocess-local/use-this-package/control-transport:
-  en: 7f14cd108b614c98
-  zh: da54e49e2b1896d2
+  en: f5bb5f5b840a7ca4
+  zh: 41d59fc996bc22bc
 /deepseek-ai-dsh-subprocess-local/use-this-package/running-terminal-sessions:
-  en: 51c12c0a9c816b55
-  zh: 32e07702999cd5c7
+  en: 370b8aa473565c83
+  zh: 89df279d7100e145
 /deepseek-ai-dsh-subprocess-local/use-this-package/shutdown-behavior:
-  en: 3cfd799cc0fc5936
-  zh: 671804d099ef44f8
+  en: 034aaf84b0202d59
+  zh: b78a5c3fac24e6b2
 /deepseek-ai-dsh-subprocess-local/use-this-package/what-can-go-wrong:
   en: 1e1ce532b004c92b
   zh: ca7274b7a9207a5d
@@ -51,11 +51,11 @@ document:
   en: 3d5fd99e4ad1f7af
   zh: 241490c1052f415c
 /deepseek-ai-dsh-subprocess-local/understand-the-implementation/main-flow:
-  en: 6b6e17fa0d1b39b7
-  zh: 0b40691719ce658f
+  en: c2b5f8a2cdcb781b
+  zh: 3734b3d49a97db2d
 /deepseek-ai-dsh-subprocess-local/understand-the-implementation/safety-invariants:
-  en: 10aeb42119719cb1
-  zh: dbf3e6e0550f9f70
+  en: 38e088ef579de517
+  zh: ab13e7363c4960fa
 /deepseek-ai-dsh-subprocess-local/further-exploration:
   en: b15c86ee670899d9
   zh: a18f23e9f3e36727
@@ -66,8 +66,8 @@ document:
   en: e290ccc9b3c92c08
   zh: e7633834bd22a05d
 /deepseek-ai-dsh-subprocess-local/known-limitations-and-deferred-work:
-  en: 36b0916891570128
-  zh: 14cd5228ea1ce00d
+  en: b5eb17c9d68615a6
+  zh: f0d32e47a8a3318c
 /deepseek-ai-dsh-subprocess-local/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

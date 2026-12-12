@@ -45,11 +45,18 @@ export class MemoryCardController {
   private pending: symbol | undefined
   private failed = false
   private readonly store: SnapshotStore<MemoryCardState>
+  private readonly unsubscribe: () => void
 
   /** @param scope - the bound settings scope for the `memory` namespace. */
   constructor(private readonly scope: SettingsScope<MemorySettingsSection>) {
     this.store = createSnapshotStore(this.projection())
-    scope.subscribe(() => { this.store.set(this.projection()) })
+    this.unsubscribe = scope.subscribe(() => { this.store.set(this.projection()) })
+  }
+
+  /** Detach the card and ignore outstanding acknowledgements. The scope owns the writes. */
+  dispose(): void {
+    this.pending = undefined
+    this.unsubscribe()
   }
 
   private projection(): MemoryCardState {

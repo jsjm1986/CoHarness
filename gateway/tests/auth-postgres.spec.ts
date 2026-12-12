@@ -8,7 +8,9 @@ import type { AddressInfo } from 'node:net'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { PostgresAuthService } from '../src/postgres/auth-service.ts'
-import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
+import { createPostgresPool, runMigrations, transaction } from '../src/postgres/database.ts'
+import { lockActiveAccount } from '../src/postgres/account-authority.ts'
+import { lockAdministrator } from '../src/postgres/administrator-authority.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { PostgresUserService } from '../src/postgres/user-service.ts'
 import { testConfig } from './test-config.ts'
@@ -58,6 +60,30 @@ describePg('PostgreSQL login admission', () => {
     }).toBe(true)
     return { cfg, context, auth, users, actor, organizationId, waitForLock }
   }
+
+  it.each(['account', 'administrator'] as const)('leaves the access revision available while %s admission waits for a role change', async (kind) => {
+    const f = await boundedFixture()
+    const writer = await pool.connect()
+    let admitted: Promise<unknown> | undefined
+    try {
+      await writer.query('BEGIN')
+      const user = await writer.query<{ id: string }>(`SELECT u.id FROM harness.users u
+        JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id
+        WHERE u.organization_id=$1 AND u.public_id=$2 FOR UPDATE OF u,m`, [f.organizationId, f.actor.id])
+      admitted = transaction(f.context.pool, async client => kind === 'account'
+        ? lockActiveAccount(client, f.context, f.actor.id)
+        : lockAdministrator(client, f.context, f.actor.id)).catch((error: unknown) => error)
+      await f.waitForLock()
+      await writer.query('SELECT id FROM harness.organizations WHERE id=$1 FOR NO KEY UPDATE NOWAIT', [f.organizationId])
+      await writer.query("UPDATE harness.memberships SET role='member' WHERE user_id=$1", [user.rows[0]!.id])
+      await writer.query('COMMIT')
+      expect(await admitted).toMatchObject(kind === 'account' ? { username: 'actor' } : { code: 'forbidden' })
+    } finally {
+      await writer.query('ROLLBACK')
+      writer.release()
+      await admitted
+    }
+  })
 
   it('bounds admitted sign-ins before checking more database credentials', async () => {
     const f = await boundedFixture({ HGW_LOGIN_MAX_ACTIVE: '1', HGW_LOGIN_MAX_QUEUED: '1' })

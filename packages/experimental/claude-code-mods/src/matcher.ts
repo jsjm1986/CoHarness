@@ -24,7 +24,7 @@ export const ENGINE_EVENTS: ReadonlySet<string> = new Set([
 
 /**
  * Every event name a mod may hook, in Claude Code's reference order: engine
- * events, then every mods API method as `<namespace>.<method>`. `on` refuses a
+ * events, then each interceptable mods API method as `<namespace>.<method>`. `on` refuses a
  * name outside this list with Claude Code's own wording, so a misspelling
  * fails at load rather than registering a hook that never runs.
  */
@@ -46,7 +46,7 @@ export const KNOWN_EVENTS: ReadonlySet<string> = new Set([
   'fs.read', 'fs.write', 'fs.list', 'fs.exists', 'fs.stat', 'fs.ancestors',
   'store.get', 'store.set', 'store.delete', 'store.keys',
   'state.get', 'state.set',
-  'clock.now', 'clock.sleep', 'clock.after', 'clock.every',
+  'clock.now', 'clock.sleep',
   'http.fetch',
   'process.run', 'process.spawn',
   'mcp.call', 'mcp.connect',

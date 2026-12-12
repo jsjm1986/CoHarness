@@ -1070,9 +1070,10 @@ enter(session: Session): () => Promise<void> | void
  * caller can yield the detach disposer first (rollback safety — see
  * {@link enter}).
  * @param session - the entered session to announce to listeners.
+ * @param setupStart - log offset at the start of private setup. Omit when no setup events need publication.
  * @throws if the session is not live or its announcement already began,
  *   including a reentrant call from a creation listener. */
-announce(session: Session): void
+announce(session: Session, setupStart: SessionLogOffset = session.seq): void
 
 /**
  * Dispatch the awaited `session/flush` durability checkpoint for `session`,
@@ -1153,9 +1154,10 @@ Creation announcement during session publication. A synchronous throw vetoes and
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners
  * receive only sessions entered through that agent's context.
  * @param session - the session just entered and announced.
+ * @param setupEvents - events appended during private setup, omitted when empty. They do not repeat on `session/event`.
  * @mode emit
  */
-'session/created'(this: Scoped<Session>, session: Session): void
+'session/created'(this: Scoped<Session>, session: Session, setupEvents?: readonly SessionEvent[]): void
 ```
 
 Types: [Scoped](scope.zh.md)

@@ -53,9 +53,10 @@ async function boot(options: {
   const forTarget = vi.fn((target?: SessionRuntimeTarget) => target === undefined
     ? { memory: api, $on: on } : { memory: targetApi, $on: targetOn })
   const remote = { memory: api, $on: on, $forTarget: forTarget }
+  const unsubscribe = vi.fn()
   const scope = {
     getSnapshot: () => ({ status: 'ready', writable: true, value: { enabled: true }, write: { status: 'idle' } }),
-    subscribe: vi.fn(() => () => {}),
+    subscribe: vi.fn(() => unsubscribe),
     set: vi.fn(async () => {}),
     unset: vi.fn(async () => {}),
   }
@@ -85,7 +86,10 @@ async function boot(options: {
   ctx.provide('sidebarRightTabs', sidebarRightTabs as never)
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { ctx, registered, dictionaries, api, on, settingsScope, uiWorkspace, fiber, tabTypes, targetApi, targetOn, forTarget, sessions }
+  return {
+    ctx, registered, dictionaries, api, on, settingsScope, uiWorkspace, fiber, tabTypes,
+    targetApi, targetOn, forTarget, sessions, unsubscribe,
+  }
 }
 
 describe('ui-memory apply', () => {
@@ -113,9 +117,12 @@ describe('ui-memory apply', () => {
     expect(registered.find(entry => entry.name === 'sidebar.panellist')).toBeUndefined()
   })
 
-  it('binds the card to the memory settings namespace', async () => {
-    const { settingsScope } = await boot()
+  it('subscribes to the memory settings scope for the plugin lifetime', async () => {
+    const { settingsScope, fiber, unsubscribe } = await boot()
     expect(settingsScope.bind).toHaveBeenCalledWith({ namespace: 'memory' })
+    expect(unsubscribe).not.toHaveBeenCalled()
+    await fiber.dispose()
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
   })
 
   it('loads the catalog when the tab face is subscribed', async () => {
@@ -141,7 +148,9 @@ describe('ui-memory apply', () => {
       await vi.waitFor(() => { expect(b.targetApi.list).toHaveBeenCalledWith({ scope: { kind: 'personal' } }) })
       await face.save({ scope: { kind: 'personal' }, key: 'same-key', kind: 'background', summary: 'Secondary', content: 'Owned fixture' })
       await face.remove({ scope: { kind: 'personal' }, key: 'same-key', expectedRevision: 'fixture-revision' as MemoryRevision })
-      face.openSource('same-session' as Parameters<MemoryInjected['openSource']>[0])
+      const id = 'same-session' as Parameters<MemoryInjected['openSource']>[0]
+      expect(face.sourceKey(id)).toBe(`${runtime.runtimeId}/same-session`)
+      face.openSource(id)
       expect(b.forTarget).toHaveBeenCalledExactlyOnceWith(runtime)
       expect(b.targetOn).toHaveBeenCalledWith('memory/changed', expect.any(Function))
       expect(b.targetApi.save).toHaveBeenCalledTimes(1)

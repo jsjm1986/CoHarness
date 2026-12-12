@@ -75,9 +75,10 @@ export function scanTextRefs(
     const token = folder[2] ?? ''
     const start = folder.index + (folder[1]?.length ?? 0)
     const end = start + token.length
-    if (!out.some(range => range.start < end && range.end > start)) {
-      out.push({ start, end, trigger: '@', appearance: 'folder' })
-    }
+    const range: TextRefRange = { start, end, trigger: '@', appearance: 'folder' }
+    const overlap = out.findIndex(existing => existing.start < end && existing.end > start)
+    if (overlap < 0) out.push(range)
+    else if (out[overlap]?.start === start) out[overlap] = range
   }
   return out.sort((left, right) => left.start - right.start)
 }

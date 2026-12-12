@@ -20,7 +20,7 @@ Status: implemented
 
 1. **组合真相**：启动 overlay 在 `gateway-runtime` 之外插入 `gateway-resource-budget`、`gateway-execution`、`archive-gateway`，镜像生产 governance-patch 插入集（`model-governance` 在夹具 profile 根下不可解析，且不承载本验收路径行使的行为）。
 2. **内存资源协调器**：作为 `createGatewayServer` handler 面上的夹具 `runtime` handler，服务 `dsh-resource-budget/wire.ts` 的精确线协议 schema：`register` 按 `resourceRegistrationSchema` 返回 `{ nextSequence, policy }`；`request` 与逐操作 `statuses` 应答 `{ state: 'active' }`（即时准入）；`finish` 接受一切完成报告。`runtimeAuthorize` 认证夹具签发的唯一凭证并返回其 `RuntimeCredentialSubject`。
-3. **管理面**：`POST /internal/runtime/plugin-management/authorize` 对夹具管理员应答 204；内存 desired-state、inventory、access 三 store 实现管理流程与 runtime 线协议共享的十进制 revision 乐观并发语义，浏览器经真实轮询端点观察安装进度。
+3. **管理面**：`POST /internal/runtime/plugin-management/authorize` 对夹具管理员应答 204；内存中的期望状态按十进制修订号检查并发更新。库存接口确认上报并返回空列表，访问资格接口返回预设值。浏览器通过轮询端点观察安装进度。
 4. **运营策略**：夹具凭证携带 `pluginInstallSources: 'registry,path'`——这一生产凭证字段缺失时会把受管安装静默限制为 registry spec，使本地 bundle 路径以 `install-source` 被拒。
 5. **快照刷新**：`install.expected.md` 增补两行启动时启用行——清单渲染在 lane 停跑期间于 2026-10-24 获得的正当产品进化，已核证非分歧。
 

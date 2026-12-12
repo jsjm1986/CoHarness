@@ -54,7 +54,7 @@ function call<T>(syscall: string, invoke: (callback: Callback<T>) => void, path?
         reject(Object.assign(new Error(`${code}: ${reason}, ${syscall} '${path}'`), { code, errno: -errno, syscall, path }))
         return
       }
-      reject(Object.assign(new Error(`${code}: ${syscall} failed`), { code, errno, syscall }))
+      reject(Object.assign(new Error(`${code}: ${syscall} failed`), { code, errno: -errno, syscall }))
     })
   })
 }

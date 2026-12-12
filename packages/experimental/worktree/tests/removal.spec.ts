@@ -1,4 +1,4 @@
-import { access, mkdir, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
@@ -72,13 +72,13 @@ describe('safe worktree removal', () => {
   )
 
   it.each(['assume-unchanged', 'skip-worktree'] as const)(
-    'removes a checkout whose only edits are to %s files, which git status hides', async (flag) => {
+    'retains edits hidden from git status by %s', async (flag) => {
       const { ctx, agent, worktree } = await fixture()
       await writeFile(join(worktree.path, 'tracked.txt'), 'hidden edit\n')
       await git(worktree.path, 'update-index', `--${flag}`, 'tracked.txt')
       expect(await git(worktree.path, 'status', '--porcelain')).toBe('')
-      expect(await remove(ctx, agent, worktree)).toBe(true)
-      await expect(access(worktree.path)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await remove(ctx, agent, worktree)).toBe(false)
+      expect(await readFile(join(worktree.path, 'tracked.txt'), 'utf8')).toBe('hidden edit\n')
     },
   )
 
@@ -122,16 +122,30 @@ describe('safe worktree removal', () => {
     await access(join(worktree.path, 'nested', 'tracked.txt'))
   })
 
-  it('removes a checkout that holds only ignored files, as Git does without force', async () => {
+  it('retains ignored files and directories that a non-force Git removal would discard', async () => {
     const { ctx, agent, worktree } = await fixture()
     await git(worktree.path, 'config', 'core.excludesFile', join(worktree.repositoryRoot, 'exclude'))
     await writeFile(join(worktree.repositoryRoot, 'exclude'), '.env\nnode_modules/\n')
     await writeFile(join(worktree.path, '.env'), 'private fixture')
     await mkdir(join(worktree.path, 'node_modules', 'dep'), { recursive: true })
     await writeFile(join(worktree.path, 'node_modules', 'dep', 'index.js'), 'module.exports = 1')
-    expect(await remove(ctx, agent, worktree)).toBe(true)
-    await expect(access(worktree.path)).rejects.toMatchObject({ code: 'ENOENT' })
-    expect(await git(worktree.repositoryRoot, 'rev-parse', worktree.branch)).toBe(worktree.baseCommit)
+    expect(await remove(ctx, agent, worktree)).toBe(false)
+    expect(await readFile(join(worktree.path, '.env'), 'utf8')).toBe('private fixture')
+    await rm(join(worktree.path, '.env'))
+    expect(await remove(ctx, agent, worktree)).toBe(false)
+    await access(join(worktree.path, 'node_modules', 'dep', 'index.js'))
+  })
+
+  it('keeps a nested pool with a customized ignore rule or another ignored file', async () => {
+    const { ctx, agent, worktree } = await fixture()
+    const pool = join(worktree.path, '.agents/worktrees')
+    await mkdir(pool, { recursive: true })
+    await writeFile(join(pool, '.gitignore'), '*\n# local\n')
+    expect(await remove(ctx, agent, worktree)).toBe(false)
+    await writeFile(join(pool, '.gitignore'), '*\n')
+    await writeFile(join(pool, 'notes'), 'keep')
+    expect(await remove(ctx, agent, worktree)).toBe(false)
+    expect(await readFile(join(pool, 'notes'), 'utf8')).toBe('keep')
   })
 
   it.each(['locked', 'detached', 'branch-mismatch', 'outside-pool', 'missing', 'nested-repository'] as const)(

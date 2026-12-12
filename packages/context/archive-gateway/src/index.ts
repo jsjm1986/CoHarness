@@ -491,8 +491,8 @@ function compareArchiveEvents(
   right: { sessionId: string; seq: number; time: number },
 ): number {
   if (left.time !== right.time) return left.time < right.time ? -1 : 1
-  const sessionOrder = left.sessionId.localeCompare(right.sessionId)
-  if (sessionOrder !== 0) return sessionOrder
+  // Match PostgreSQL's UTF-8 C collation for equal millisecond timestamps.
+  if (left.sessionId !== right.sessionId) return Buffer.compare(Buffer.from(left.sessionId), Buffer.from(right.sessionId))
   if (left.seq === right.seq) return 0
   return left.seq < right.seq ? -1 : 1
 }
@@ -626,6 +626,18 @@ async function readArchive(
   const rawLimit = url.searchParams.get('limit')
   const fromSeq = rawFrom === null ? 0 : Number(rawFrom)
   const limit = rawLimit === null ? 200 : Number(rawLimit)
+  const afterId = url.searchParams.get('afterSessionId')
+  const afterTime = url.searchParams.get('afterTime')
+  const afterSeq = url.searchParams.get('afterSeq')
+  let after: { sessionId: string; time: number; seq: number } | undefined
+  if (afterId !== null || afterTime !== null || afterSeq !== null) {
+    if (!afterId || !afterTime || !afterSeq || !Number.isSafeInteger(Number(afterTime)) || Number(afterTime) < 0
+      || !Number.isSafeInteger(Number(afterSeq)) || Number(afterSeq) < fromSeq) {
+      sendJson(res, 400, { error: 'invalid-archive-read' })
+      return
+    }
+    after = { sessionId: afterId, time: Number(afterTime), seq: Number(afterSeq) }
+  }
   if (sessionId === null || sessionId === '' || !Number.isSafeInteger(fromSeq) || fromSeq < 0
     || !Number.isSafeInteger(limit) || limit < 1 || limit > ARCHIVE_READ_LIMIT) {
     sendJson(res, 400, { error: 'invalid-archive-read' })
@@ -661,12 +673,13 @@ async function readArchive(
     if (title !== undefined) titles.set(String(header.id), title)
     for (const event of stored.events) {
       if (event.seq < fromSeq) continue
+      const candidate = { sessionId: id, seq: event.seq, type: event.type, time: event.time, data: event.data }
+      if (after && compareArchiveEvents(candidate, after) <= 0) continue
       eventCount++
       if (eventCount > ARCHIVE_MAX_EVENT_RECORDS) {
         sendJson(res, 413, { error: 'archive-too-large' })
         return
       }
-      const candidate = { sessionId: String(header.id), seq: event.seq, type: event.type, time: event.time, data: event.data }
       eventBytes += Buffer.byteLength(JSON.stringify(candidate), 'utf8')
       if (eventBytes > ARCHIVE_MAX_EVENT_BYTES) {
         sendJson(res, 413, { error: 'archive-too-large' })
@@ -730,8 +743,8 @@ async function removeTree(
     }
     // Every surviving descendant keeps its ancestors until its own local log is removed.
     for (const header of tree) {
-      if (registry.archivedSessionIds.includes(header.id)) await registry.unarchiveSession(header.id)
       if (ctx.gatewayRuntime.identity.kind === 'user') await ctx.sessionPersistence.remove(header.id, signal)
+      if (registry.archivedSessionIds.includes(header.id)) await registry.unarchiveSession(header.id)
     }
     if (registry.archivedSessionIds.includes(SessionId(rootSessionId))) await registry.unarchiveSession(SessionId(rootSessionId))
     // Project database removal is one Gateway transaction. Keep recreation fenced through its acknowledgement.

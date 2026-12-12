@@ -155,6 +155,7 @@ class DeepSeekHarness:
         # idle session key.
         self._session_locks: dict[str, tuple[threading.Lock, int]] = {}
         self._session_locks_guard = threading.Lock()
+        self._running_sessions = threading.local()
 
     def __enter__(self) -> "DeepSeekHarness":
         self.start()
@@ -215,6 +216,9 @@ class DeepSeekHarness:
         return self.start_session(session_id).run(input, on_notification=on_notification)
 
     def _serialize_session(self, session_id: str, operation: Callable[[], RunResult]) -> RunResult:
+        running = getattr(self._running_sessions, "ids", ())
+        if session_id in running:
+            raise RuntimeError(f"cannot re-enter Session.run() for active session {session_id!r}")
         with self._session_locks_guard:
             state = self._session_locks.get(session_id)
             if state is None:
@@ -223,7 +227,11 @@ class DeepSeekHarness:
             self._session_locks[session_id] = (lock, users + 1)
         try:
             with lock:
-                return operation()
+                self._running_sessions.ids = (*running, session_id)
+                try:
+                    return operation()
+                finally:
+                    self._running_sessions.ids = running
         finally:
             with self._session_locks_guard:
                 current = self._session_locks.get(session_id)
@@ -269,7 +277,8 @@ class Session:
         wire order. Every result retains this Session id, its root events and
         Session-tree notifications, including overlapping work. Native refusals
         return finish_reason="error". Routing, transport and observer failures
-        raise without rolling back work.
+        raise without rolling back work. A synchronous callback that re-enters
+        a session already running on this thread raises RuntimeError.
         """
         return self.harness._serialize_session(
             self.id,

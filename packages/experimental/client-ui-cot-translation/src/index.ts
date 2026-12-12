@@ -36,6 +36,8 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+class TranslationQueueFull extends Error {}
+
 async function waitWhileActive<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   const cancelled = Promise.withResolvers<never>()
   using _listener = addAbortListener(signal, () => { cancelled.reject(signal.reason) })
@@ -145,9 +147,10 @@ export default class CotTranslationController extends TypertRemoteService {
       await waitWhileActive(activation, effective)
       effective.throwIfAborted()
       return await this.ctx.translator.translate(this.resolveSelected(spec), effective, retain)
-    } catch (_error) {
+    } catch (error: unknown) {
       effective.throwIfAborted()
-      throw new RemoteError('cotTranslation/failed', 'Translation failed', {})
+      const message = error instanceof TranslationQueueFull ? 'Translation is busy' : 'Translation failed'
+      throw new RemoteError('cotTranslation/failed', message, {})
     } finally {
       const release = async (): Promise<void> => {
         while (retained.size > 0) await Promise.all(retained)
@@ -165,7 +168,7 @@ export default class CotTranslationController extends TypertRemoteService {
 
   private async wait(signal: AbortSignal): Promise<void> {
     if (this.waiting.size >= this.config.maxConcurrentTranslations) {
-      throw new RemoteError('cotTranslation/failed', 'Translation is busy', {})
+      throw new TranslationQueueFull()
     }
     const turn = Promise.withResolvers<undefined>()
     const start = (): void => { turn.resolve(undefined) }

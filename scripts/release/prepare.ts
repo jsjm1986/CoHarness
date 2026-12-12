@@ -4,7 +4,7 @@ import { globSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'n
 import { relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { gateEvidenceDigest, type GateEvidence } from '../gate-evidence.ts'
-import { requiredReleaseChecks, type ReleaseCheck } from './requirements.ts'
+import { matchesPackWorkflow, matchesPythonRuntimeTarget, requiredReleaseChecks, type ReleaseCheck } from './requirements.ts'
 import { releaseCandidateVersion, verifyConfiguredReadiness } from './readiness.ts'
 import { releaseFamily } from './families.ts'
 import { resolveUpgradeRecord, type UpgradeRecord } from './records.ts'
@@ -12,6 +12,7 @@ import { consumerReasons } from '../ci-consumer-relations.ts'
 
 function matchesEnvironment(report: GateEvidence, check: ReleaseCheck): boolean {
   const env = report.stable.environment
+  if (check.mode === 'python-runtime') return matchesPythonRuntimeTarget(check.environment, env, report.observations.producer?.job)
   if (check.environment === 'windows-native') return env.runnerOS.toLowerCase() === 'windows' && env.execution === 'native'
   if (check.environment === 'linux-sandbox') return env.runnerOS.toLowerCase() === 'linux'
   if (check.environment === 'macos-sandbox') return env.runnerOS.toLowerCase() === 'macos'
@@ -48,7 +49,8 @@ async function main(): Promise<void> {
   const repository = process.env.GITHUB_REPOSITORY
   if (!repository || !/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('release readiness: GITHUB_REPOSITORY is required')
   const runs = (values.runs ?? process.env.DSH_RELEASE_EVIDENCE_RUNS ?? '').split(',').map(value => value.trim()).filter(Boolean)
-  if (phase === 'publish' && process.env.GITHUB_RUN_ID) runs.push(process.env.GITHUB_RUN_ID)
+  // Python validation starts after the same run's native wheel jobs have completed.
+  if ((phase === 'publish' || (family === 'python' && runs.length > 0)) && process.env.GITHUB_RUN_ID) runs.push(process.env.GITHUB_RUN_ID)
   if (runs.length === 0 || runs.some(run => !/^[1-9]\d*$/.test(run))) throw new Error('release readiness: explicit evidence run IDs are required')
   const directory = resolve(root, values.directory)
   const child = relative(resolve(root, '.artifacts'), directory)
@@ -75,6 +77,7 @@ async function main(): Promise<void> {
   const paths = git(['diff', '--name-only', '-z', '--no-renames', selected.baseCommit, commit]).split('\0').filter(Boolean)
   const requirements = requiredReleaseChecks(paths, family, phase).map((check) => {
     const matches = latest.filter(({ report }) => report.stable.mode === check.mode
+      && matchesPackWorkflow(family, check.mode, report.observations.producer?.workflow)
       && report.stable.checks.some(item => item.id === check.check) && matchesEnvironment(report, check))
     if (matches.length === 0) throw new Error(`release readiness: missing ${check.mode}/${check.environment} on ${commit}`)
     // Complementary targets (the Python runtime matrix publishes one report

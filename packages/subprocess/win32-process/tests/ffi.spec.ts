@@ -17,6 +17,20 @@ describe('shared Win32 process ABI', () => {
     expect(processInformationType().size).toBe(PROCESS_INFORMATION_SIZE)
   })
 
+  it('keeps both layouts usable when the same Koffi instance survives a module reload', async () => {
+    const startup = startupInfoType(), processInfo = processInformationType()
+    vi.resetModules()
+    const reloaded = await import('../src/ffi.ts')
+    expect(reloaded.startupInfoType().size).toBe(startup.size)
+    const slot = reloaded.allocProcessInfo()
+    try {
+      koffi.encode(slot, processInfo, { hProcess: 42n, hThread: 43n, dwProcessId: 1, dwThreadId: 2 })
+      expect(reloaded.decodeProcessInfo(slot)).toEqual({ hProcess: 42n, hThread: 43n, dwProcessId: 1, dwThreadId: 2 })
+    } finally {
+      koffi.free(slot)
+    }
+  })
+
   it('handles NULL pointer out-parameters', () => {
     const slot = allocPtrSlot()
     expect(decodePtr(slot)).toBeNull()

@@ -6,8 +6,8 @@
  */
 
 export { IncrementalAssistantBlocks } from '../../packages/client/runtime/src/client/sessions/partial.ts'
-export { contextForm, contextProducer, sessionRecallLabels } from '../../packages/client/runtime/src/client/sessions/context-producer.ts'
+export { contextForm, contextProducer, sessionRecallLabels, skillInvocationName } from '../../packages/client/runtime/src/client/sessions/context-producer.ts'
 export { displayFailureMessage } from '../../packages/client/runtime/src/client/sessions/failure-display.ts'
-export { isTokenDelta } from '../../packages/client/runtime/src/client/sessions/assistant-timing.ts'
+export { assistantStreamFirstTokenTime, isTokenDelta } from '../../packages/client/runtime/src/client/sessions/assistant-timing.ts'
 export { sanitizeAssistantText, toAssistantBlocks } from '../../packages/client/runtime/src/client/sessions/conversation.ts'
 export { isAppendSurfaceEvent, isReplacementSurfaceEvent } from '@deepseek-ai/dsh-session/surface'

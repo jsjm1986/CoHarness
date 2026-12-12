@@ -35,8 +35,8 @@ function messageOf(error: unknown): string {
 }
 
 /**
- * Fetch-once cache of history-served plans keyed by resource address: one
- * read per address while a state stands, cleared on connection replacement,
+ * Cache successful reads by resource address. A failed read can be retried
+ * explicitly. Concurrent callers share one read, cleared on connection replacement,
  * cancelled on disposal.
  */
 export class PlanReadStore {
@@ -51,7 +51,7 @@ export class PlanReadStore {
   constructor(private readonly sessions: ISessions) {}
 
   /**
-   * Read one address unless a state already stands for it.
+   * Read one address, reusing a successful or pending read.
    * @param address - the plan resource address a Sidebar body is showing.
    * @returns after the read settles; the state it publishes carries the outcome.
    */
@@ -59,7 +59,7 @@ export class PlanReadStore {
     if (this.lifetime.signal.aborted) return Promise.resolve()
     const existing = this.reads.get(address)
     if (existing !== undefined) return existing
-    if (this.state.getSnapshot()[address] !== undefined) return Promise.resolve()
+    if (this.state.getSnapshot()[address]?.status === 'ready') return Promise.resolve()
     const { promise, resolve } = Promise.withResolvers<void>()
     const task = promise.finally(() => {
       this.pending.delete(task)
@@ -117,11 +117,19 @@ export class PlanReadStore {
     if (resolved === undefined) return { code: 'plan/unavailable', message: 'The Session this plan belongs to cannot be resolved.' }
     let reference: SessionReference | undefined
     let failureCode = 'plan/unavailable'
+    const cancelled = Promise.withResolvers<never>()
+    const cancel = () => { cancelled.reject(signal.reason) }
+    const history = async (held: SessionReference) => {
+      await held.ready
+      signal.throwIfAborted()
+      failureCode = 'plan/read-failed'
+      return held.binding.session.readCallHistory(target.callId, signal)
+    }
     try {
       reference = this.sessions.retain(resolved, { source: 'planPreview', signal })
-      await reference.ready
-      failureCode = 'plan/read-failed'
-      const snapshot = await reference.binding.session.readCallHistory(target.callId, signal)
+      signal.throwIfAborted()
+      signal.addEventListener('abort', cancel, { once: true })
+      const snapshot = await Promise.race([history(reference), cancelled.promise])
       signal.throwIfAborted()
       for (const node of snapshot.nodes.values()) {
         if (node.kind !== 'submitted-plan') continue
@@ -133,6 +141,7 @@ export class PlanReadStore {
       if (signal.aborted) throw error
       return { code: failureCode, message: messageOf(error) }
     } finally {
+      signal.removeEventListener('abort', cancel)
       reference?.release()
     }
   }

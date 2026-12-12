@@ -335,6 +335,18 @@ describe('Node runtime host failures', () => {
     expect((await h.start()).error?.kind).toBe('invalid-output')
   })
 
+  it('sends the declared binding error class and member name to the program', async () => {
+    const h = await setup()
+    const errorClass = { name: 'ToolCallError', memberNameProperty: 'toolName' }
+    h.onBoot(() => { h.complete({}) })
+    const result = await h.start({ ...request, bindings: [{ global: 'tools', functions: { test: async () => 1 }, errorClass }] })
+    expect(result.error).toBeUndefined()
+    expect(h.messages).toContainEqual(expect.objectContaining({
+      m: 'run',
+      a: [process.cwd(), expect.objectContaining({ namespaces: [{ global: 'tools', names: ['test'], errorClass }] })],
+    }))
+  })
+
   it('returns non-lossless binding resolutions as program-visible binding failures', async () => {
     const h = await setup()
     h.receive((message) => {

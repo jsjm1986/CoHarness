@@ -4,6 +4,7 @@ import { parseClientSessionKey, type ClientContext, type SessionId } from '@deep
 import type { StartupDraft } from '@deepseek-ai/dsh-client-ui-slots'
 
 /** Adopt startup input once the restored, authorized Session has a draft writer.
+ * Changes during preparation request one fresh eligibility check when the writer settles.
  * @param ctx - the real Workspace and Conversation services.
  * @param connection - the source of verified Runtime/computer facts.
  * @param draft - tab-local text with the identity captured before boot.
@@ -13,6 +14,7 @@ export function bindStartupDraft(ctx: ClientContext, connection: ConnectionHandl
   const list = ctx.sessions.currentScopeList ?? ctx.sessions.list
   let disposed = false
   let pending = false
+  let changed = false
   const eligible = (): SessionId | undefined => {
     if (disposed || draft.read() === '' || draft.savedSessionId === undefined) return undefined
     const policy = ctx.projectUiPolicy.getSnapshot()
@@ -31,8 +33,9 @@ export function bindStartupDraft(ctx: ClientContext, connection: ConnectionHandl
     return id
   }
   const reconcile = (): void => {
+    if (pending) { changed = true; return }
     const id = eligible()
-    if (pending || id === undefined) return
+    if (id === undefined) return
     pending = true
     void (async () => {
       const ready = await ctx.bail('conversation/prepare-input', id)
@@ -40,7 +43,13 @@ export function bindStartupDraft(ctx: ClientContext, connection: ConnectionHandl
       draft.transfer(value => ctx.bail('conversation/append-input', { sessionId: id, text: value }) === true)
     })().catch((error: unknown) => {
       if (!disposed) console.warn('Startup draft remains in the browser:', error)
-    }).finally(() => { pending = false })
+    }).finally(() => {
+      pending = false
+      if (changed) {
+        changed = false
+        reconcile()
+      }
+    })
   }
   const stops = [draft.subscribe(reconcile), list.subscribe(reconcile),
     ctx.projectUiPolicy.subscribe(reconcile), connection.hostDescription.subscribe(reconcile)]

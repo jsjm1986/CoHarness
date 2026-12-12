@@ -1,5 +1,6 @@
 /** Durable ownership records for local application data selected by deployment backups. */
 import { appendFileSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync } from 'node:fs'
+import type { Stats } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 
 /** A local storage owner's file or dedicated data directory; never a project working tree. */
@@ -26,7 +27,15 @@ function syncDirectories(file: string, firstCreated: string | undefined): void {
   }
 }
 
-function readRecords(file: string): ManagedDataPath[] {
+function assertReviewedFile(approved: Stats, current: Stats): void {
+  if (current.dev !== approved.dev || current.ino !== approved.ino || current.size !== approved.size
+    || current.ctimeMs !== approved.ctimeMs || current.mtimeMs !== approved.mtimeMs
+    || current.uid !== approved.uid || current.mode !== approved.mode) {
+    throw new Error('Managed-data inventory changed after review')
+  }
+}
+
+function readRecords(file: string, approved?: Stats): ManagedDataPath[] {
   const info = lstatSync(file)
   if (!info.isFile() || info.isSymbolicLink()) throw new Error('Managed-data inventory must be a regular file')
   if (info.size > MAX_MANIFEST_BYTES) throw new Error('Managed-data inventory exceeds its readable size')
@@ -35,6 +44,7 @@ function readRecords(file: string): ManagedDataPath[] {
   try {
     const opened = fstatSync(fd)
     if (opened.ino !== info.ino || opened.dev !== info.dev) throw new Error('Managed-data inventory changed during read')
+    if (approved !== undefined) assertReviewedFile(approved, opened)
     const chunks: Buffer[] = []
     let total = 0
     for (;;) {
@@ -45,6 +55,7 @@ function readRecords(file: string): ManagedDataPath[] {
       if (total > MAX_MANIFEST_BYTES) throw new Error('Managed-data inventory exceeds its readable size')
       chunks.push(chunk.subarray(0, size))
     }
+    if (approved !== undefined) assertReviewedFile(approved, fstatSync(fd))
     text = Buffer.concat(chunks, total).toString('utf8')
   } finally { closeSync(fd) }
   if (text !== '' && !text.endsWith('\n')) throw new Error('Managed-data inventory has an incomplete record')
@@ -69,10 +80,11 @@ function readRecords(file: string): ManagedDataPath[] {
 /**
  * Read all recorded roots, including earlier roots retained after configuration changes.
  * @param file - inventory owned by a specific runtime's private Harness home.
+ * @param approved - optional metadata checked by the owner before opening the file. The same revision must remain open through the read.
  * @returns distinct recorded paths; missing, malformed and incomplete inventories fail.
  */
-export function readManagedDataPaths(file: string): ManagedDataPath[] {
-  return readRecords(file)
+export function readManagedDataPaths(file: string, approved?: Stats): ManagedDataPath[] {
+  return readRecords(file, approved)
 }
 
 /**

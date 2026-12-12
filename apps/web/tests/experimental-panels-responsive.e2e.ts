@@ -111,14 +111,17 @@ describe('web e2e: opt-in panel interactions', () => {
     }
   })
 
-  async function open(id = sessionId, historyText: string | null = 'Local inspection 100 is complete.'): Promise<Page> {
+  type ObservedPage = { page: Page; tripwire: ReturnType<typeof watchConsole> }
+
+  async function open(id = sessionId, historyText: string | null = 'Local inspection 100 is complete.'): Promise<ObservedPage> {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, hasTouch: true, locale: 'en-US' })
+    const tripwire = watchConsole(page)
     page.setDefaultTimeout(15_000)
     await page.addInitScript((id) => { if (window === window.top) localStorage.setItem('dsh.sessions.current', JSON.stringify({ sessionId: id })) }, id)
     try {
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 })
       if (historyText !== null) await page.getByText(historyText, { exact: true }).waitFor()
-      return page
+      return { page, tripwire }
     } catch (error) { await page.close(); throw error }
   }
 
@@ -170,8 +173,7 @@ describe('web e2e: opt-in panel interactions', () => {
     if ('error' in resolved) throw new Error(resolved.error.message)
     const { agent } = resolved
     await scaffold.ctx.agentTeams.setEnabled(agent, true)
-    const page = await open()
-    const tripwire = watchConsole(page)
+    const { page, tripwire } = await open()
     try {
       await page.getByRole('button', { name: 'Agent Team', exact: true }).click()
       const panel = page.locator('[data-team-panel]')
@@ -264,8 +266,7 @@ describe('web e2e: opt-in panel interactions', () => {
     const children: SessionId[] = []
     const labels = ['Review shared controls and responsive navigation across narrow screens',
       'Inspect plugin pages and preserve the complete mobile interaction history']
-    const page = await open(id)
-    const tripwire = watchConsole(page)
+    const { page, tripwire } = await open(id)
     try {
       for (const [index, label] of labels.entries()) {
         replays.push(await panelReplay(`team-roster-${index}`, [[{ kind: 'hang', readyFile: ready[index]! }]]))
@@ -326,17 +327,17 @@ describe('web e2e: opt-in panel interactions', () => {
     const handles: AgentHandle[] = []
     const pages: Page[] = []
     const releases = [releaseResponse]
-    const newSession = async (id: string): Promise<{ handle: AgentHandle; page: Page }> => {
+    const newSession = async (id: string): Promise<ObservedPage & { handle: AgentHandle }> => {
       const handle = await scaffold.ctx.agents.create({ sessionId: SessionId(id),
         meta: { cwd: scaffold.workspaceCwd }, agentOptions: { provider: 'responsive-worktree', model: 'acceptance' },
         setup: ctx => scaffold.ctx.agentPresets.mount(ctx).then(() => undefined) })
       handles.push(handle)
       await (await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)).attachSession(handle.agent.id)
-      const page = await open(handle.agent.id, null)
+      const { page, tripwire } = await open(handle.agent.id, null)
       pages.push(page)
       await page.locator('textarea:enabled:not([readonly])').first().waitFor()
       await page.getByRole('checkbox', { name: 'New worktree', exact: true }).waitFor()
-      return { handle, page }
+      return { handle, page, tripwire }
     }
     const request = async (page: Page, inspectMenu: boolean): Promise<void> => {
       const toggle = page.getByRole('checkbox', { name: 'New worktree', exact: true })
@@ -352,7 +353,7 @@ describe('web e2e: opt-in panel interactions', () => {
     try {
       await scaffold.ctx.agentDefaultModel.saveSelection({ provider: 'responsive-worktree', model: 'acceptance' })
       const stopped = await newSession('responsive-worktree-withdraw')
-      const tripwire = watchConsole(stopped.page)
+      const tripwire = stopped.tripwire
       await request(stopped.page, true)
       await auditWorkflowState(stopped.page, 'worktree', 'requested-base', stopped.page.locator('[data-forge-worktree]'))
       const held = await worktreeGate('prepare', 'worktree-stop')
@@ -383,7 +384,7 @@ describe('web e2e: opt-in panel interactions', () => {
       await run('git', ['branch', base], { cwd: scaffold.workspaceCwd })
 
       const created = await newSession('responsive-worktree-created')
-      const createdTripwire = watchConsole(created.page)
+      const createdTripwire = created.tripwire
       await request(created.page, false)
       const prepare = await worktreeGate('prepare', 'worktree-create-prepare')
       releases.push(prepare.release)
@@ -432,14 +433,15 @@ describe('web e2e: opt-in panel interactions', () => {
   }, 360_000)
 
   it('reads local changes in unified and split views across every responsive width', async () => {
-    const page = await open()
-    const tripwire = watchConsole(page)
+    const { page, tripwire } = await open()
     try {
       await page.locator('[data-forge-header]').click()
       const local = page.locator('[data-forge-local]')
       await local.getByRole('button', { name: /View.*changes/u }).click()
       const changes = page.locator('[data-forge-changes="local"]')
       await changes.waitFor()
+      const file = changes.locator('[data-forge-diff-file="responsive-preview.txt"]')
+      await file.waitFor()
       for (const viewport of responsiveViewports) {
         await page.setViewportSize(viewport)
         await page.evaluate(() => new Promise<void>((resolve) => {
@@ -447,12 +449,16 @@ describe('web e2e: opt-in panel interactions', () => {
         }))
         await expectViewportFit(page, changes)
         for (const name of ['Wrap lines', 'Wrap lines', 'Side by side', 'Side by side']) {
+          const layout = file.locator(name === 'Wrap lines' ? '[data-wrap]' : '[data-split]')
+          const active = await layout.count() === 1
           const button = changes.getByRole('button', { name, exact: true })
           if (await button.isVisible()) await button.click()
           else {
             await changes.getByRole('button', { name: 'More view options' }).click()
             await page.getByRole('menuitem', { name, exact: true }).click()
           }
+          await expect.poll(() => layout.count()).toBe(active ? 0 : 1)
+          await expectViewportFit(page, changes)
         }
       }
       await page.setViewportSize({ width: 390, height: 844 })
@@ -471,7 +477,7 @@ describe('web e2e: opt-in panel interactions', () => {
     const meta = { [key]: 1, ...Object.fromEntries(Array.from({ length: 55 }, (_, index) => [`counter-${index}`, index])) }
     const id = await seedSession(scaffold, history(meta), 'inspector-recorded-fields')
     await (await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)).attachSession(id)
-    const page = await open(id, null)
+    const { page } = await open(id, null)
     try {
       await page.locator('[data-workbench-duplicate-title]').filter({ hasText: 'Inspect local changes 1.' }).waitFor()
       await page.locator('[data-forge-header]').click()
@@ -505,7 +511,7 @@ describe('web e2e: opt-in panel interactions', () => {
   })
 
   it('opens deep log details, filters types and changes Inspector presentation on phones', async () => {
-    const page = await open()
+    const { page } = await open()
     try {
       await page.locator('[data-forge-header]').click()
       await page.locator('[data-sidebar-right-panel]').getByRole('button', { name: 'New tab', exact: true }).click()
@@ -564,7 +570,7 @@ describe('web e2e: opt-in panel interactions', () => {
   }, workflowMatrixEnabled ? 300_000 : 120_000)
 
   it('starts phone diffs unified and preserves an explicit column choice across rotation', async () => {
-    const page = await open()
+    const { page } = await open()
     try {
       await page.locator('[data-forge-header]').click()
       await page.setViewportSize({ width: 390, height: 844 })
@@ -591,7 +597,7 @@ describe('web e2e: opt-in panel interactions', () => {
   }, 60_000)
 
   it('saves and reloads worktree retention from the actual installed package page', async () => {
-    const page = await open()
+    const { page } = await open()
     try {
       await page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name: 'Plugins', exact: true }).click()
       await page.locator('[data-plugin-item="worktree"]').getByRole('button').first().click()

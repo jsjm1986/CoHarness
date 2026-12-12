@@ -4,7 +4,7 @@
  * isolation, and prompt failure mapping.
  */
 
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { SESSION_FORMAT_VERSION, SessionSeq, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,7 +15,7 @@ import SessionStore from '@deepseek-ai/dsh-session'
 import AgentRegistry, { installAgentExecutionAdmission } from '@deepseek-ai/dsh-agent'
 import { TypertLookupFailure } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
-import { createAssistantMessage, createUserMessage, MessageId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, MessageId } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { UserDocId, type UserDocPromptAttachment } from '@deepseek-ai/dsh-userdoc'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
@@ -55,12 +55,21 @@ const userMessage = (seq: number, body: string): SessionEvent => ({
   surfaceOp: 'append',
 })
 
+function coldDirectory(ctx: Context, prefix: string): string {
+  const root = mkdtempSync(join(tmpdir(), prefix))
+  onTestFinished(async () => {
+    try { await ctx.fiber.dispose() }
+    finally { rmSync(root, { recursive: true, force: true }) }
+  })
+  return root
+}
+
 describe('sessions.list cold merge', () => {
   it('verifies only small possibly-blank artifacts and treats every unavailable probe as visible', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(UserQuestionService)
-    const root = mkdtempSync(join(tmpdir(), 'dsh-cold-'))
+    const root = coldDirectory(ctx, 'dsh-cold-')
     const smallPath = join(root, 'small.log')
     const largePath = join(root, 'large.log')
     writeFileSync(smallPath, 'x'.repeat(1024))
@@ -157,7 +166,7 @@ describe('sessions.list cold merge', () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(UserQuestionService)
-    const root = mkdtempSync(join(tmpdir(), 'dsh-cold-preset-'))
+    const root = coldDirectory(ctx, 'dsh-cold-preset-')
     const smallPath = join(root, 'small.log')
     const largePath = join(root, 'large.log')
     writeFileSync(smallPath, 'x'.repeat(1024))
@@ -235,7 +244,7 @@ describe('sessions.list cold merge', () => {
     await ctx.plugin(UserQuestionService)
     await ctx.plugin(AgentRegistry)
     const meta = header('attached-during-probe', 100)
-    const root = mkdtempSync(join(tmpdir(), 'dsh-cold-race-'))
+    const root = coldDirectory(ctx, 'dsh-cold-race-')
     const path = join(root, 'small.log')
     writeFileSync(path, 'x')
     const started = Promise.withResolvers<undefined>()
@@ -551,18 +560,14 @@ describe('cold history recovery view', () => {
       time: 2000,
       data: { turn: 1, step: 1, stream: [{ type: 'chunk', time: 2000, chunk: { type: 'text-delta', index: 0, text: 'tail' } }] },
     }
-    const message = {
-      type: 'assistant/message',
+    const message: SessionEvent = {
+      type: 'user/message',
       seq: SessionSeq(100),
       time: 2001,
-      data: {
-        turn: 1,
-        step: 1,
-        message: createAssistantMessage({ content: [{ type: 'text', text: 'tail' }], source: { provider: 'p', model: 'm' } }),
-      },
+      data: createUserMessage({ content: [{ type: 'text', text: 'tail' }], source: { kind: 'user' } }),
       surfaceOp: 'append',
       sourceEventSeqs: [SessionSeq(98), SessionSeq(99)],
-    } as unknown as SessionEvent
+    }
     const readPage = vi.fn(async (_id: SessionId, pageRequest: { cursor?: string }): Promise<SessionPersistencePage> => {
       const first = pageRequest.cursor === undefined
       const events = first ? [chunk, message] : [{ ...chunk, seq: SessionSeq(98) }]

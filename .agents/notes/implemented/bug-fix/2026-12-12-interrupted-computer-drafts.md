@@ -10,7 +10,7 @@ A browser can accept input while the selected computer prepares history. Switchi
 
 ## Decision
 
-The document retains the browser Session key alongside the original preparation. Reselecting that key on the same Runtime and computer resumes the interrupted operation with a fresh cancellation signal. Preparation rechecks access and loads the destination draft before handing off the input. Both conversation layouts expose the recovery control.
+The document retains the browser Session key alongside the original preparation. Reselecting that key on the same Runtime and computer resumes the interrupted operation with a fresh cancellation signal. Preparation rechecks access and loads the destination draft before handing off the input. Both conversation layouts expose the recovery control. A reopened draft keeps its original preparation function. The new caller observes the promise and cancellation signal of the attempt that actually ran. A later retry cannot settle the earlier call or inherit its cancellation.
 
 ## Alternatives considered
 

@@ -162,6 +162,7 @@ export type ConversationArchiveDetail = {
   descendants: Array<{ sessionId: string; parentSessionId: string | null; title: string }>
   events: Array<{ sessionId: string; seq: number; type: string; time: number; data: unknown }>
   hasMore: boolean
+  nextCursor?: string
 }
 
 export type AdminDocument = {
@@ -622,8 +623,9 @@ function decodeArchiveRecord(value: unknown, expected?: ConversationArchiveId): 
   return { ...row, archiveId } as ConversationArchiveRow
 }
 
-export async function getArchive(archiveId: ConversationArchiveId, fromSeq = 0, limit = 200): Promise<ConversationArchiveDetail> {
+export async function getArchive(archiveId: ConversationArchiveId, fromSeq = 0, limit = 200, cursor?: string): Promise<ConversationArchiveDetail> {
   const query = new URLSearchParams({ fromSeq: String(fromSeq), limit: String(limit) })
+  if (cursor !== undefined) query.set('cursor', cursor)
   const detail = await request<ConversationArchiveDetail>(`/admin/api/archives/records/${encodeURIComponent(archiveId)}?${query.toString()}`)
   return { ...detail, record: decodeArchiveRecord(detail.record, archiveId) }
 }
@@ -771,6 +773,7 @@ export type AdminDesktopDetail = {
   resource?: AdminDesktopResource
   grants: AdminDesktopGrant[]
   queue: AdminDesktopQueueEntry[]
+  older?: { beforeFencing: number; beforePosition: number }
 }
 
 /** Verified holder identity embedded in a grant or queue row. */
@@ -1009,8 +1012,19 @@ export function listDesktops(): Promise<{ resources: AdminDesktopResource[] }> {
   return request('/admin/api/desktops')
 }
 
-export function getDesktopDetail(node: string, desktop: string): Promise<AdminDesktopDetail> {
-  return request(`/admin/api/desktops/detail?node=${encodeURIComponent(node)}&desktop=${encodeURIComponent(desktop)}`)
+/**
+ * @param node - selected computer.
+ * @param desktop - interactive desktop on that computer.
+ * @param cursor - optional exclusive bounds for the prior page of settled work.
+ * @returns current grants and queue entries together with one page of history.
+ */
+export function getDesktopDetail(node: string, desktop: string, cursor?: AdminDesktopDetail['older']): Promise<AdminDesktopDetail> {
+  const query = new URLSearchParams({ node, desktop })
+  if (cursor !== undefined) {
+    query.set('beforeFencing', String(cursor.beforeFencing))
+    query.set('beforePosition', String(cursor.beforePosition))
+  }
+  return request(`/admin/api/desktops/detail?${query.toString()}`)
 }
 
 /** Apply one coordination action: revoke a held grant or clear an unavailable resource. */

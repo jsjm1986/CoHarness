@@ -7,6 +7,8 @@ import type { RuntimeCatalogLimits, RuntimeNodeId } from '../runtime-catalog.ts'
 
 interface Row { node_id: RuntimeNodeId; node_name: string; kind: 'personal' | 'project'; public_id: string; name: string; metadata_on_node: boolean; mode: 'ro' | 'rw' }
 
+const MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807n
+
 /** Bounded directory of currently authorized, computer-local document roots. */
 export class PostgresDocumentLocations {
   /** @param context - shared organization database. @param limits - configured metadata row and UTF-8 response budgets. */
@@ -19,7 +21,7 @@ export class PostgresDocumentLocations {
   /**
    * Read one current-account page, including retained personal stores without a live Runtime assignment.
    * @param actor - authenticated public account id, rechecked by the query.
-   * @param query - untrusted continuation and optional page size.
+   * @param query - continuation with a positive PostgreSQL bigint public id and optional page size.
    * @returns authorized metadata only; continuation is bound to the organization and account.
    */
   async page(actor: number, query: { cursor?: string; limit?: string }): Promise<UserDocLocationPage> {
@@ -32,7 +34,9 @@ export class PostgresDocumentLocations {
       catch { throw new DocumentCatalogError('INVALID_DOCUMENT_METADATA', 400, 'Invalid document location cursor.') }
       if (!Array.isArray(after) || after.length !== 5 || after[0] !== this.context.organizationId || after[1] !== actor
         || typeof after[2] !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(after[2]) || after[3] !== 'personal' && after[3] !== 'project'
-        || typeof after[4] !== 'string' || !/^[1-9][0-9]{0,18}$/u.test(after[4])) throw new DocumentCatalogError('INVALID_DOCUMENT_METADATA', 400, 'Invalid document location cursor.')
+        || typeof after[4] !== 'string' || !/^[1-9][0-9]{0,18}$/u.test(after[4]) || BigInt(after[4]) > MAX_POSTGRES_BIGINT) {
+        throw new DocumentCatalogError('INVALID_DOCUMENT_METADATA', 400, 'Invalid document location cursor.')
+      }
     }
     const rows = await this.read(actor, after, limit + 1)
     const items: UserDocLocation[] = []

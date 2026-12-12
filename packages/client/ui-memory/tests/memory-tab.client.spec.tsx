@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { useSyncExternalStore } from 'react'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type { MemoryEntry } from '@deepseek-ai/dsh-memory/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { MemoryTab, type MemoryTabProps } from '../src/client/MemoryTab.tsx'
 import type { MemorySnapshot } from '../src/client/memory-source.ts'
 import { en } from '../src/client/locales.ts'
@@ -34,13 +35,154 @@ function mount(overrides: Partial<MemoryTabProps> = {}, workspace = false) {
     select: (selected) => {
       source.set({ ...source.getSnapshot(), selected, entries: [selected === 'personal' ? entry : { ...entry, scope: workspaceScope }] })
     },
-    refresh: vi.fn(), save: vi.fn(), remove: vi.fn(), openSource: vi.fn(),
+    refresh: vi.fn(), save: vi.fn(), remove: vi.fn(), sourceKey: id => id, openSource: vi.fn(),
     ...overrides,
   }
-  return { ...render(<MemoryTab {...props} />), entry }
+  return { ...render(<MemoryTab {...props} />), entry, source }
 }
 
 describe('Memory tab accessible controls', () => {
+  it('starts New with empty fields when leaving an edit', () => {
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: /keyboard-entry/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit memory' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New' }))
+    for (const name of ['Key', 'Summary', 'Content']) {
+      const input = screen.getByRole<HTMLInputElement>('textbox', { name })
+      expect(input.disabled).toBe(false)
+      expect(input.value).toBe('')
+    }
+  })
+
+  it.each(['listed', 'archived', 'other runtime'] as const)('checks the source session in its own runtime when %s', (state) => {
+    const id = 'source' as SessionId
+    const key = 'runtime/source' as SessionId
+    const openSource = vi.fn()
+    const { entry, source } = mount({
+      sourceKey: sessionId => `runtime/${sessionId}` as SessionId,
+      openSource,
+      useSessions: select => select({ phase: 'ready', state: 'idle', error: null, current: undefined, currentAddress: undefined,
+        ids: state === 'other runtime' ? [id] : [key], byId: {}, archivedById: {}, subagentsByParent: {}, jobsBySession: {}, observedJobs: {} }),
+      useWorkspaces: select => select({ phase: 'ready', state: 'idle', error: null, items: [],
+        archivedSessionIds: state === 'archived' ? [key] : [], pinnedSessionIds: [], baselinesReady: true, recentWorkspaceId: undefined }),
+    })
+    act(() => {
+      source.set({ ...source.getSnapshot(), entries: [{ ...entry, updated: { ...entry.updated, source: 'agent', sessionId: id } }] })
+    })
+    fireEvent.click(screen.getByRole('button', { name: /keyboard-entry/ }))
+    const link = screen.getByRole<HTMLButtonElement>('button', { name: en['entry.openSession'] })
+    expect(link.disabled).toBe(state !== 'listed')
+    fireEvent.click(link)
+    if (state === 'listed') expect(openSource).toHaveBeenCalledExactlyOnceWith(id)
+    else expect(openSource).not.toHaveBeenCalled()
+  })
+
+  it.each(['catalog', 'list'] as const)('keeps the last read searchable after a failed %s refresh', (read) => {
+    const { source } = mount()
+    const loaded = source.getSnapshot()
+    act(() => { source.set({ ...loaded, status: read === 'catalog' ? 'error' : 'ready', entriesFailed: read === 'list' }) })
+    expect(screen.getByRole('alert').textContent).toBe(en['list.failed'])
+    const search = screen.getByRole('textbox', { name: en['search.placeholder'] })
+    fireEvent.change(search, { target: { value: 'missing' } })
+    expect(screen.getByText(en['list.noMatches'])).toBeTruthy()
+    fireEvent.change(search, { target: { value: 'Full memory' } })
+    fireEvent.click(screen.getByRole('button', { name: /keyboard-entry/ }))
+    expect(screen.getByText('Full memory content')).toBeTruthy()
+    act(() => { source.set(loaded) })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each(['save', 'delete'] as const)('keeps draft edits and requires review of a refreshed revision before %s', async (operation) => {
+    const write = vi.fn<MemoryTabProps['save']>().mockResolvedValueOnce({ ok: true, value: { ok: false, code: 'memory_stale' } })
+    const remove = vi.fn<MemoryTabProps['remove']>()
+    const refresh = vi.fn()
+    const { entry, source } = mount({ save: write, remove, refresh })
+    const updated = { ...entry, revision: 'revision-2' as MemoryEntry['revision'], summary: 'Revised summary', content: 'Revised content' }
+    write.mockResolvedValueOnce({ ok: true, value: { ok: true, operation: 'update', entry: { ...updated, content: 'Local draft' } } })
+    remove.mockResolvedValueOnce({ ok: true, value: { ok: true, operation: 'delete', entry: updated } })
+    refresh.mockImplementation(() => { source.set({ ...source.getSnapshot(), entries: [updated] }) })
+    fireEvent.click(screen.getByRole('button', { name: /keyboard-entry/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit memory' }))
+    const draft = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Content' })
+    fireEvent.change(draft, { target: { value: 'Local draft' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText(en['refusal.memory_stale'])
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: entry.revision }))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(screen.getByText(updated.content)).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true)
+    expect(draft.value).toBe('Local draft')
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(remove).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: en['editor.keepDraft'] }))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Summary' }).value).toBe(updated.summary)
+    expect(draft.value).toBe('Local draft')
+    if (operation === 'delete') {
+      fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+      expect(remove).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+      expect(remove).toHaveBeenCalledExactlyOnceWith({ scope: entry.scope, key: entry.key, expectedRevision: updated.revision })
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ expectedRevision: updated.revision, content: 'Local draft' }))
+    }
+    await waitFor(() => { expect(screen.queryByRole('textbox', { name: 'Content' })).toBeNull() })
+  })
+
+  it('keeps the deletion confirmation cancellable when a background update precedes the refusal', async () => {
+    const remove = vi.fn<MemoryTabProps['remove']>().mockResolvedValue({ ok: true, value: { ok: false, code: 'memory_stale' } })
+    const { entry, source } = mount({ remove })
+    fireEvent.click(screen.getByRole('button', { name: /keyboard-entry/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit memory' }))
+    const summary = screen.getByRole<HTMLInputElement>('textbox', { name: 'Summary' })
+    fireEvent.change(summary, { target: { value: 'Draft summary' } })
+    const latest = { ...entry, revision: 'revision-2' as MemoryEntry['revision'], content: 'New content' }
+    act(() => { source.set({ ...source.getSnapshot(), entries: [latest] }) })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByText(en['refusal.memory_stale'])
+    expect(remove).toHaveBeenCalledExactlyOnceWith({ scope: entry.scope, key: entry.key, expectedRevision: entry.revision })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Delete' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByText(en['editor.confirmDelete'])).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: en['editor.keepDraft'] }))
+    expect(summary.value).toBe('Draft summary')
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Content' }).value).toBe(latest.content)
+    expect(remove).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears a successful timeline deletion and focuses search after the row disappears', async () => {
+    const receipt = Promise.withResolvers<Awaited<ReturnType<MemoryTabProps['remove']>>>()
+    const { entry, source } = mount({ remove: () => receipt.promise })
+    const loaded = source.getSnapshot()
+    fireEvent.click(screen.getByRole('button', { name: /keyboard-entry/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    const confirm = screen.getByRole('button', { name: 'Delete' })
+    confirm.focus()
+    fireEvent.click(confirm)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: en['editor.deleting'] }).disabled).toBe(true)
+    act(() => { source.set({ ...loaded, entries: [] }) })
+    await act(async () => { receipt.resolve({ ok: true, value: { ok: true, operation: 'delete', entry } }) })
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: en['search.placeholder'] }))
+    act(() => { source.set(loaded) })
+    fireEvent.click(screen.getByRole('button', { name: /keyboard-entry/, expanded: false }))
+    expect(screen.queryByText(en['editor.confirmDelete'])).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Delete' }).disabled).toBe(false)
+  })
+
+  it('leaves focus on the control the member moved to while deleting', async () => {
+    const receipt = Promise.withResolvers<Awaited<ReturnType<MemoryTabProps['remove']>>>()
+    const { entry } = mount({ remove: () => receipt.promise })
+    fireEvent.click(screen.getByRole('button', { name: /keyboard-entry/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    const refresh = screen.getByRole('button', { name: 'Refresh' })
+    refresh.focus()
+    await act(async () => { receipt.resolve({ ok: true, value: { ok: true, operation: 'delete', entry } }) })
+    expect(document.activeElement).toBe(refresh)
+  })
+
   it('keeps a pending timeline deletion and its refusal with their original scope', async () => {
     const receipt = Promise.withResolvers<Awaited<ReturnType<MemoryTabProps['remove']>>>()
     mount({ remove: () => receipt.promise }, true)

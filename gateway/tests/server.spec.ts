@@ -2486,16 +2486,18 @@ describe('gateway server', () => {
 it('checks the explicit project before returning or modifying a conversation with the same raw ID', async () => {
   const { deps, base } = await setup({}, {}, undefined, conversationEnvironment)
   const setVisibility = vi.fn()
+  const listConversations = vi.fn(() => [])
   deps.collaboration = {
     projectsForUser: () => [], projectForUser: () => ({ projectId: 7, name: 'Shared', path: deps.cfg.projectsRoot, mode: 'rw', administrator: true, canManage: true, uiThemePolicy: 'follow-user' as const }),
     access: () => ({ sessionId: 'same', rootSessionId: 'same', projectId: 7, visibility: 'project', creatorUserId: 1,
       mode: 'rw', canRead: true, canWrite: true, canManage: true }),
-    listConversations: () => [], readableSessionIds: () => [], setVisibility, claimInteraction: () => false, listActivity: async () => ({ items: [] }),
+    listConversations, readableSessionIds: () => [], setVisibility, claimInteraction: () => false, listActivity: async () => ({ items: [] }),
   }
   const cookie = await login(base, 'root-admin', 'pw-12345678')
   const headers = { cookie, origin: base, 'content-type': 'application/json' }
   const conversation = `${base}/account/api/conversations/same?dshRuntime=${conversationEnvironment.id}`
   expect((await fetch(`${conversation}&projectId=7`, { headers })).status).toBe(200)
+  expect(listConversations).toHaveBeenCalledWith(expect.any(Number), conversationEnvironment.id, 7, 'same')
   expect((await fetch(`${conversation}&projectId=8`, { headers })).status).toBe(404)
   expect((await fetch(`${conversation}&projectId=8`, { method: 'PATCH', headers, body: '{"visibility":"private"}' })).status).toBe(404)
   expect(setVisibility).not.toHaveBeenCalled()

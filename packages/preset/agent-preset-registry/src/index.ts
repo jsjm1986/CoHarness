@@ -842,17 +842,12 @@ export class AgentPresetRegistry extends TypertRemoteService {
     // Sessions on the deleted preset keep their standing mount; only new
     // sessions see the roster without it.
     this.retireFilePreset(id)
-    // Storing a default that does not exist YET is deliberate — the roster is a
-    // live directory, so a name absent now may exist by the time a session asks
-    // for it, and `resolve` reports it then. A default this call just deleted is
-    // not that case: nothing will ever supply it again, and left in place every
-    // session created without an explicit pick would fail to start. Clearing it
-    // exposes the deployment's own default underneath, which is the layering.
-    if (this.settings?.get().default !== id) return
-    await this.settingsService?.mutate(
-      settingsNamespace(SETTINGS_NAMESPACE),
-      [{ op: 'unset', path: ['default'] }],
-    )
+    // Another runtime can change the default before the file watcher fires.
+    // Compare the saved selection under the provider's write lock.
+    const settings = this.settingsService
+    if (settings?.writable === true || this.settings?.get().default === id) {
+      await settings?.unsetIfEqual(settingsNamespace(SETTINGS_NAMESPACE), 'default', id)
+    }
   }
 
   /**

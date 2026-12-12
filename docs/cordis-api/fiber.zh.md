@@ -16,7 +16,9 @@ fiber 是一个已加载的插件实例，包含其生命周期状态、经过�
  * `execute` runs immediately; the disposers it produces are collected and
  * run (in reverse order) either when the returned disposer is called or
  * when the fiber unloads, whichever comes first. Calling the disposer twice
- * is a no-op. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is
+ * is a no-op. Cancellation waits for an in-flight async iterator step,
+ * closes the iterator when it supports `return()`, then runs the collected
+ * disposers. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is
  * already disposed, and `TypeError` if `execute` returns an invalid shape.
  *
  * @param execute — the effect body; see {@link Effect} for accepted shapes.
@@ -32,7 +34,7 @@ effect(execute: () => Effect, label?: string, options?: { unload: 'after-effects
 
 在此 fiber 上注册一个支持清理的作用。
 
-`execute` 会立即运行；它产生的清理函数将被收集，并在调用返回的清理函数或卸载 fiber 时按相反顺序运行，以先发生者为准。重复调用清理函数不会产生任何效果。如果 fiber 已经 dispose（资源释放），则抛出 `CordisError('INACTIVE_EFFECT')`；如果结构无效，则抛出 `TypeError`，表示 `execute` 返回了不受支持的结果。
+`execute` 会立即运行；它产生的清理函数将被收集，并在调用返回的清理函数或卸载 fiber 时按相反顺序运行，以先发生者为准。重复调用清理函数不会产生任何效果。取消时会先等待当前异步迭代完成。若迭代器支持 `return()`，运行时会调用它关闭迭代器，然后执行收集的清理函数。如果 fiber 已经 dispose（资源释放），则抛出 `CordisError('INACTIVE_EFFECT')`；如果结构无效，则抛出 `TypeError`，表示 `execute` 返回了不受支持的结果。
 
 - `execute`：作用主体；可接受的结构见 `Effect`。
 - `label`：在 `getEffects()` 诊断信息中显示的作用标签。
@@ -40,7 +42,7 @@ effect(execute: () => Effect, label?: string, options?: { unload: 'after-effects
 
 **返回**一个用于撤销该作用的清理函数，并在清理完成后结算。
 
-[源码](../../vendor/cordis/src/fiber.ts#L420)
+[源码](../../vendor/cordis/src/fiber.ts#L429)
 
 ### ctx.fiber
 
@@ -59,7 +61,7 @@ fiber: Fiber
 
 fiber 会跟踪 `ctx.plugin()` 返回的插件上下文所对应的依赖状态、经过校验的配置、生命周期作用和清理操作。
 
-[源码](../../vendor/cordis/src/fiber.ts#L184)
+[源码](../../vendor/cordis/src/fiber.ts#L183)
 
 ### fiber.uid
 
@@ -70,7 +72,7 @@ public uid: number | null
 
 在注册表中的唯一 id；根 fiber 的 id 为 0，dispose 后为 `null`。
 
-[源码](../../vendor/cordis/src/fiber.ts#L186)
+[源码](../../vendor/cordis/src/fiber.ts#L185)
 
 ### fiber.ctx
 
@@ -81,7 +83,7 @@ public readonly ctx: Context
 
 此 fiber 的插件运行所在的上下文（扩展自父上下文）。
 
-[源码](../../vendor/cordis/src/fiber.ts#L188)
+[源码](../../vendor/cordis/src/fiber.ts#L187)
 
 ### fiber.config
 
@@ -92,18 +94,18 @@ public config: any
 
 经过校验的插件配置（由 `update()` 更新）。
 
-[源码](../../vendor/cordis/src/fiber.ts#L190)
+[源码](../../vendor/cordis/src/fiber.ts#L189)
 
 ### fiber.state
 
 ```ts cordis-catalog
-/** Current lifecycle state; transitions emit `internal/status`. */
+/** State transitions emit `internal/status`. Observer errors are logged independently. */
 public state
 ```
 
-当前生命周期状态；状态转换会发出 `internal/status`。
+状态转换会发出 `internal/status`。每个观察者的错误会单独记录。
 
-[源码](../../vendor/cordis/src/fiber.ts#L194)
+[源码](../../vendor/cordis/src/fiber.ts#L193)
 
 ### fiber.dispose
 
@@ -114,7 +116,7 @@ public readonly dispose: () => Promise<void>
 
 dispose 此 fiber：卸载插件，并在清理完成后结算。
 
-[源码](../../vendor/cordis/src/fiber.ts#L196)
+[源码](../../vendor/cordis/src/fiber.ts#L195)
 
 ### fiber.store
 
@@ -125,7 +127,7 @@ public store: Dict<Impl> | undefined
 
 加载期间所需服务实现的快照；其他情况下为 `undefined`。
 
-[源码](../../vendor/cordis/src/fiber.ts#L198)
+[源码](../../vendor/cordis/src/fiber.ts#L197)
 
 ### fiber.inertia
 
@@ -136,7 +138,7 @@ public inertia: Promise<void> | undefined
 
 当前正在进行的加载或卸载转换；如果没有此类转换，则为 undefined。
 
-[源码](../../vendor/cordis/src/fiber.ts#L200)
+[源码](../../vendor/cordis/src/fiber.ts#L199)
 
 ### fiber.name
 
@@ -147,7 +149,7 @@ get name()
 
 插件的显示名称，继承自最近的具名祖先；如果不存在，则为 `'root'`。
 
-[源码](../../vendor/cordis/src/fiber.ts#L338)
+[源码](../../vendor/cordis/src/fiber.ts#L337)
 
 ### fiber.assertActive()
 
@@ -165,7 +167,7 @@ assertActive()
 
 **返回**：fiber 仍处于活动状态时不返回任何内容。
 
-[源码](../../vendor/cordis/src/fiber.ts#L353)
+[源码](../../vendor/cordis/src/fiber.ts#L352)
 
 ### fiber.effect(execute, label?, options?)
 
@@ -176,7 +178,9 @@ assertActive()
  * `execute` runs immediately; the disposers it produces are collected and
  * run (in reverse order) either when the returned disposer is called or
  * when the fiber unloads, whichever comes first. Calling the disposer twice
- * is a no-op. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is
+ * is a no-op. Cancellation waits for an in-flight async iterator step,
+ * closes the iterator when it supports `return()`, then runs the collected
+ * disposers. Throws `CordisError('INACTIVE_EFFECT')` if the fiber is
  * already disposed, and `TypeError` if `execute` returns an invalid shape.
  *
  * @param execute — the effect body; see {@link Effect} for accepted shapes.
@@ -192,7 +196,7 @@ effect(execute: () => Effect, label?: string, options?: { unload: 'after-effects
 
 在此 fiber 上注册一个支持清理的作用。
 
-`execute` 会立即运行；它产生的清理函数将被收集，并在调用返回的清理函数或卸载 fiber 时按相反顺序运行，以先发生者为准。重复调用清理函数不会产生任何效果。如果 fiber 已经 dispose，则抛出 `CordisError('INACTIVE_EFFECT')`；如果结构无效，则抛出 `TypeError`，表示 `execute` 返回了不受支持的结果。
+`execute` 会立即运行；它产生的清理函数将被收集，并在调用返回的清理函数或卸载 fiber 时按相反顺序运行，以先发生者为准。重复调用清理函数不会产生任何效果。取消时会先等待当前异步迭代完成。若迭代器支持 `return()`，运行时会调用它关闭迭代器，然后执行收集的清理函数。如果 fiber 已经 dispose，则抛出 `CordisError('INACTIVE_EFFECT')`；如果结构无效，则抛出 `TypeError`，表示 `execute` 返回了不受支持的结果。
 
 - `execute`：作用主体；可接受的结构见 `Effect`。
 - `label`：在 `getEffects()` 诊断信息中显示的作用标签。
@@ -200,7 +204,7 @@ effect(execute: () => Effect, label?: string, options?: { unload: 'after-effects
 
 **返回**一个用于撤销该作用的清理函数，并在清理完成后结算。
 
-[源码](../../vendor/cordis/src/fiber.ts#L420)
+[源码](../../vendor/cordis/src/fiber.ts#L429)
 
 ### fiber.getEffects()
 
@@ -217,7 +221,7 @@ getEffects()
 
 **返回**：每个带标签的活动作用对应一棵 `EffectMeta` 树。
 
-[源码](../../vendor/cordis/src/fiber.ts#L582)
+[源码](../../vendor/cordis/src/fiber.ts#L591)
 
 ### fiber.await()
 
@@ -235,7 +239,7 @@ async await()
 
 **返回**：进入稳定状态后的此 fiber。
 
-[源码](../../vendor/cordis/src/fiber.ts#L721)
+[源码](../../vendor/cordis/src/fiber.ts#L735)
 
 ### fiber.restart()
 
@@ -253,7 +257,7 @@ dispose 此插件，并立即使用其当前配置重新加载。
 
 **返回**一个在重新加载完成后兑现的 promise。
 
-[源码](../../vendor/cordis/src/fiber.ts#L735)
+[源码](../../vendor/cordis/src/fiber.ts#L749)
 
 ### fiber.update(config, noSave?)
 
@@ -261,8 +265,9 @@ dispose 此插件，并立即使用其当前配置重新加载。
 /**
  * Validate and apply new config, then restart the plugin.
  *
- * Runs the `internal/update` waterfall first, so update hooks (and HMR)
- * can veto or replace the restart.
+ * On an active fiber, validation and the `internal/update` waterfall
+ * precede the raw config change. A hook that handles an update without
+ * delegating owns any config it wants to retain for a future restart.
  *
  * @param config — the new raw config; validated before anything restarts.
  * @param noSave — hint for persistence hooks not to write the change back.
@@ -274,14 +279,14 @@ update(config: any, noSave = false)
 
 校验并应用新配置，然后重新启动插件。
 
-首先运行 `internal/update` waterfall（瀑布式事件），因此更新钩子（以及 HMR（热模块替换））可以否决或取代重新启动操作。
+活跃的 fiber 在校验和 `internal/update` 瀑布式事件完成后才替换原始配置。自行处理更新的钩子需要保存后续重启所需的配置。
 
 - `config`：新的原始配置；在任何内容重新启动前进行校验。
 - `noSave`：提示持久化钩子不要写回此变更。
 
 **返回**无；重新启动操作在 `internal/update` waterfall 后执行。
 
-[源码](../../vendor/cordis/src/fiber.ts#L755)
+[源码](../../vendor/cordis/src/fiber.ts#L770)
 
 ## Effect
 
@@ -362,7 +367,7 @@ namespace CordisError {
 }
 ```
 
-[源码](../../vendor/cordis/src/fiber.ts#L157)
+[源码](../../vendor/cordis/src/fiber.ts#L156)
 
 ## ValidationError
 

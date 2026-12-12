@@ -32,7 +32,7 @@ export type LinuxScopeDecision =
     readonly kind: 'fallback'
     /**
      * A probe found no scope support; a positive verdict failed to confirm the manager for this launch;
-     * or a negative verdict saw no listener or the listener present at the failed probe.
+     * or a negative verdict saw no listener or an unchanged listener and launcher.
      */
     readonly reason: 'probe-unavailable' | 'manager-unconfirmed' | 'no-listener' | 'same-listener'
     readonly probe: LinuxProbeTrigger | undefined
@@ -41,14 +41,13 @@ export type LinuxScopeDecision =
 type LinuxScopeState =
   | { readonly kind: 'unprobed'; readonly trigger: LinuxProbeTrigger }
   | { readonly kind: 'available'; readonly literalArgv: LiteralArgvOptions; readonly launcher: string | undefined }
-  | { readonly kind: 'unavailable'; readonly listener: string | undefined }
+  | { readonly kind: 'unavailable'; readonly listener: string | undefined; readonly launcher: string | undefined }
 
 /**
- * Provider-lifetime Linux scope selection. A probe runs on the first selection and again only after
- * a scope launch never started its target, a different user-manager listener appears under a
- * negative verdict, or the systemd-run binary changes under a positive one. A positive verdict
- * confirms the user manager on every selection. Selection is synchronous, so a decision stays
- * valid for the launch that follows it.
+ * Probe on first use and after a scope launch fails to start its target. A positive verdict
+ * checks the launcher identity and confirms the user manager on each selection. A negative
+ * verdict retries when a new listener appears or the launcher changes under the same listener.
+ * Without a listener, a negative verdict skips the launcher check.
  */
 export class LinuxScopeSelector {
   private state: LinuxScopeState = { kind: 'unprobed', trigger: 'first' }
@@ -72,8 +71,9 @@ export class LinuxScopeSelector {
     }
     const listener = this.observe.managerListener()
     if (listener === undefined) return { kind: 'fallback', reason: 'no-listener', probe: undefined }
-    if (listener === state.listener) return { kind: 'fallback', reason: 'same-listener', probe: undefined }
-    return this.probe('new-listener')
+    if (listener !== state.listener) return this.probe('new-listener')
+    if (this.observe.launcherIdentity() !== state.launcher) return this.probe('launcher-changed')
+    return { kind: 'fallback', reason: 'same-listener', probe: undefined }
   }
 
   /**
@@ -92,7 +92,7 @@ export class LinuxScopeSelector {
     const launcher = this.observe.launcherIdentity()
     const literalArgv = this.observe.probe()
     if (literalArgv === undefined) {
-      this.state = { kind: 'unavailable', listener }
+      this.state = { kind: 'unavailable', listener, launcher }
       return { kind: 'fallback', reason: 'probe-unavailable', probe: trigger }
     }
     this.state = { kind: 'available', literalArgv, launcher }

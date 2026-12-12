@@ -48,12 +48,21 @@ export function mapValues<U, T, K extends string>(object: Dict<T, K>, transform:
 /** Alias for `mapValues`. */
 export { mapValues as valueMap }
 
-/** Pick selected keys from an object, optionally including `undefined` values. */
+/**
+ * Copy selected values into enumerable own properties on a fresh object.
+ * @param source - Object providing the values.
+ * @param keys - Keys to read in order. Omit to copy every own enumerable property.
+ * @param forced - Include explicitly selected keys whose value is undefined.
+ * @returns A shallow copy with writable and configurable fields.
+ */
 export function pick<T extends object, K extends keyof T>(source: T, keys?: Iterable<K>, forced?: boolean) {
   if (!keys) return { ...source }
   const result = {} as Pick<T, K>
   for (const key of keys) {
-    if (forced || source[key] !== undefined) result[key] = source[key]
+    const value = source[key]
+    if (forced || value !== undefined) {
+      Object.defineProperty(result, key, { value, enumerable: true, writable: true, configurable: true })
+    }
   }
   return result
 }

@@ -44,7 +44,7 @@ node gateway/lib/node-config-cli.js apply
 node gateway/lib/node-config-cli.js recover
 ```
 
-`apply` consumes an explicitly queued revision. `recover` preflights and reinstalls the retained previous values when the Web page is unreachable. Failure preserves diagnostics and does not reopen maintenance. After loss of the database lease, the interrupted worker stops publishing files; a new lease holder resolves the recorded applying state. A crashed process can leave a configuration or activation lock: stop competing services and verify the recorded process has exited before an operator removes its lock. File age alone does not establish abandonment.
+`apply` consumes an explicitly queued revision. `recover` preflights and reinstalls the retained previous values when the Web page is unreachable. Failure preserves diagnostics and does not reopen maintenance. After loss of the database lease, the interrupted worker stops publishing files; a new lease holder resolves the recorded applying state. The configuration worker and the macOS release controller recover a PID lock only after confirming its recorded owner has exited. A legacy lock directory or an incomplete record requires an operator to stop competing services and verify ownership before removal. Age alone cannot establish that a lock is abandoned.
 
 <a id="data-and-verification"></a>
 ## Data and verification

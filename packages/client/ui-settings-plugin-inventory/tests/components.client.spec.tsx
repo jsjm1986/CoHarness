@@ -565,7 +565,7 @@ describe('PluginInventorySettingsTab', () => {
     // A match visible only in another preset keeps the pointer without rows.
     fireEvent.change(search, { target: { value: 'crashy' } })
     expect(view.container.querySelectorAll('[data-plugin-scope="preset"] li')).toHaveLength(0)
-    expect(screen.getByText((text: string) => text.startsWith('1 more matches'))).toBeTruthy()
+    expect(screen.getByText((text: string) => text.startsWith('1 more match in other presets'))).toBeTruthy()
     expect(screen.queryByText(en.emptySearch)).toBeNull()
 
     // A match on a Loader entry id only reaches the global plane.

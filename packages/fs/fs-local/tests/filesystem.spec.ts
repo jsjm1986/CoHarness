@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { constants as bufferConstants } from 'node:buffer'
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, parse, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -498,6 +498,15 @@ describe('listDir', () => {
 })
 
 describe('writeText', () => {
+  it.each([240, 255])('creates and edits a file with a %i-byte basename', async (length) => {
+    const name = 'a'.repeat(length)
+    const target = await fs.resolve(name)
+    await fs.writeText(target, 'first', { kind: 'createIfAbsent' })
+    await fs.editText(target, { oldString: 'first', newString: 'second', replaceAll: false }, { version: await versionOf(target) })
+    expect(await readFile(join(dir, name), 'utf8')).toBe('second')
+    expect(await readdir(dir)).toEqual([name])
+  })
+
   it('createIfAbsent creates a new file', async () => {
     const target = await fs.resolve('new.txt')
     const outcome = await fs.writeText(target, 'fresh', { kind: 'createIfAbsent' })

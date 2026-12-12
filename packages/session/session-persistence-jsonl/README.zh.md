@@ -39,6 +39,7 @@ JSONL 持久会话存储后端：`SessionPersistence` 的一个具体实现（`d
       session.v<version>.jsonl           # only with compression: 'none'
 ```
 
+- 校验中断消息时，既接受与保留块对应的重放元数据，也接受旧写入器保留的原始完整元数据。
 - 当前产物为 `session.v<version>.jsonl.zstd` 或 `session.v<version>.jsonl`，其中 `<version>` 为[Session 格式状态](../../../docs/session-format-status.zh.md)标明的写入版本；已提交的旧 generation 保留各自的版本名称。第一个逻辑行是包含该代次版本的 `session` header。`isSeeded` 必须显式提供；继承前缀长度由带继承标记的 `session/end-seed` 记录携带。`delegationDepth` 在磁盘上必需，顶层 Session 为 `0`。可选 `draft` 字段只接受布尔值，两个显式取值都会在列表、检查和冷读取时保留；省略仍保持缺失。未知 header 字段仍然无效。`agentPreset` 必须持久化，因为它决定恢复后的工具与提示词。当前格式的后续每行存储一条已收敛的 Session 事件，包括其中嵌套的 Assistant 流数据，事件序号保持连续。
 - 存储记录是逐条原样的 `SessionEvent` JSON。发布版 v0/v1 与 CoHarness v2/v3 产物可能包含**分片打包行**（`text-chunks`／`reasoning-chunks`／`tool-call-chunks`；使用无斜线标签避免与事件类型混淆）：一行保存至少 3 个连续同块 `assistant/chunk` delta 事件，`seq0`／`time0` 与各成员的 `dt` 间隔可精确重建每个成员。无损 codec 位于 `@deepseek-ai/dsh-session`（`packChunkRuns`／`decodeStorageRecord`）；当前写入端从不打包——打包行只会经由 catalog 解码的历史 generation 进入此后端，加载结果与非打包行一致。
 - surface 的 `sourceEventSeqs` 数组在连续段有收益时使用无损闭区间范围；读取方同时接受范围形式和旧的数字数组形式。
@@ -78,7 +79,7 @@ JSONL 持久会话存储后端：`SessionPersistence` 的一个具体实现（`d
 - **绑定存储身份。** 查找要求可读项目目录中只有一个匹配会话目录，然后验证 header id 等于请求 id，且 header id/cwd 派生所选 transcript 路径。列表应用同一路径检查，并拒绝重复 id。身份失败发生在修复或 append 前。
 - **延迟实体化。**`create(meta)` 不写入；浏览器草稿会把边界和策略事件保留在内存中，直到出现实体化事件，后端才把完整缓冲前缀和第一批写入临时文件并执行 `fsync`。出现可见消息后 header 会退出草稿状态；仅命令工件仍对普通列表隐藏。POSIX 通过硬链接无覆盖发布，并对父目录 `fsync`。Windows 通过 `MoveFileExW(..., MOVEFILE_WRITE_THROUGH)` 无覆盖发布，并通过同一 write-through pattern 创建缺失目录。已创建但从未 append 的会话不留下磁盘内容，不在 `list` 中。
 - **仅追加。** 已 flush 事件绝不重写。后续原始批次 append 行；压缩批次 append 一个 frame。两条路径都执行 `fsync`，并在捕获到写入或同步失败时回滚到之前字节长度。
-- **崩溃恢复：保留有效尾部工作。**`load` 验证每个完整压缩 frame，并扫描解压 JSONL。最后 frame 结构不完整时，读取器保留其完整解码记录，从 frame 开头截断，并使用共享[持久化约定](../../../.agents/notes/implemented/architecture/2026-06-14-session-persistence.zh.md) 需要的合成工具、步骤和轮次 closer 重新编码这些记录。原始 mode 从第一个不完整行截断。已经存在却没有完整 header frame 的压缩工件、完整 frame 中的 checksum/解压失败，或位于最后已提交的 `turn/end` 处或之前的缺陷都属于损坏，会被拒绝。
+- **崩溃恢复。** 读取时保留末尾残帧中的完整记录，日志保持原样。下次追加前，写入端先将这些记录重新编码成带校验和的帧，同步保存到日志旁的 `<generation>.repair-v1`，再丢弃不完整的字节。写入端持有会话写租约，并核对所选代次、inode 和已提交前缀。修复中断时，读取端从匹配的修复文件恢复记录，下次追加会先在原 inode 上完成修复，再写入新事件。请将修复文件与对应代次一起保留，直到写入端将其移除。纯文本日志仅丢弃末尾不完整的一行。压缩日志缺少完整头帧、完整帧损坏，或最后已提交的 `turn/end` 及之前存在损坏时，读取会失败。中断的工具调用、步骤和轮次遵循共享[持久化规则](../../../.agents/notes/implemented/architecture/2026-06-14-session-persistence.zh.md)。
 - **非修改式检查。**`inspect()` 返回带精确继承切点的不可变、平衡逻辑视图，并可在内存中合成恢复 closer，但不会截断不完整尾部或更改轻量修订。`readFrom(id, fromOffset)` 接受 `SessionLogOffset`，解析整个工件后向前跳过，把后缀与同一切点一起返回；仅读 header 的列表暴露 `isSeeded`，无需读取事件体。
 - **连续 seq。**`append` 拒绝第一个 `seq` 不继续已存储日志的批次，并拒绝无法 JSON 序列化的 `event.data`，同时命名违规事件类型。
 - **单会话元数据。**`readHeader(id, signal?)`、`revision(id, signal?)` 和 `readRevision(id, signal?)` 使用 `stat(id, { signal })`：在项目目录中查找请求的 id，只校验其选定代次的文件头，并返回与 `stat` 相同的待物化创建元数据或 `undefined` 结果。代次、身份、编码和文件头解码错误从 `stat` 原样传播；最高代次不受支持时绝不回退到前代。根目录编码准入仍检查所配置的根目录。不保留跨请求的文件头缓存，元数据读取不检查事件正文。[存储身份决策](../../../.agents/notes/implemented/bug-fix/2026-07-20-jsonl-storage-identity.zh.md)说明单会话发现与拒绝规则。
@@ -91,6 +92,8 @@ JSONL 持久会话存储后端：`SessionPersistence` 的一个具体实现（`d
 ## 写入路径
 
 插件将不可变 Session 事件借用到每个活动会话各自的写句柄。活动事件提交前，提供者为其事件数和完整 UTF-8 JSON 字节数预留容量，统一计算所有待处理队列、显式追加和正在写入的批次。被拒绝的候选事件不会进入 Session 或事件流。容量拒绝会使当前活动写句柄拒绝后续事件：flush 排空已接受前缀后报错，close 排空并释放所有权后报告同一拒绝，新建恢复操作会补齐中断的步骤和轮次后再继续。若排队事件必须持久化，调用方需要在关闭前解决持续的存储故障。显式追加先校验并快照调用方拥有的输入，再预留容量；被拒绝的显式批次不会进入存储，也不会关闭活动写句柄的准入。
+
+如果传入的信号已取消，`flush` 在启动写入前以取消原因拒绝。后续刷新或关闭仍可提交待写事件。
 
 活动批处理采用固定的每句柄窗口，`session/flush` 或 dispose 会排空当前与待处理批次。写入失败会保留预留容量以便按序重试。活动预留直接借用已冻结候选事件，不再复制载荷；持久化成功后释放容量。每会话游标防止恢复后的会话重新 append 已存储事件。限额属于一个 Host 进程内的一个提供者，不是整个服务器或持久化历史的总限额。[追加准入决策](../../../.agents/notes/implemented/bug-fix/2026-10-23-jsonl-provider-retention-admission.zh.md)记录拒绝与恢复的依据。
 

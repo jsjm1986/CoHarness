@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.0-rc.2/subpath-plugin-display-manifest/guide.md
 document:
-  en: 4f7ee72f0224402565dd34615ff791ac1a87e0fd
-  zh: 8e8c18073d878dbc1ca1eca0078feebd94bf3149
+  en: 7e8df49a248c345259bba1dcfc272ca3f9be942e
+  zh: 73fbe73dee51ea359a5578901f72d592cd2876ea
 /:
   en: 671d5c0f87811869
   zh: 442229358c471ea8
@@ -15,5 +15,5 @@ document:
   en: 4793cf77e0c3a9ba
   zh: a4fbe548044af6e6
 /subpath-plugins-read-subpath-icon-instead-of-subpath-package-json/migration:
-  en: bd32f99339b4a69e
-  zh: b0d6b46724bc57cc
+  en: b89f822a276388cc
+  zh: df86b6c0025b081b

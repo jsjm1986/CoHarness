@@ -78,6 +78,30 @@ async function reconstructPersistedInbox(
 }
 
 describe('ReactLoopInbox', () => {
+  it.each(['claim', 'clear'] as const)('preserves both queues when admission rejects the second %s splice', async (operation) => {
+    const { ctx, inbox, session } = await inboxAgent('atomic-inbox')
+    const message = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    const step = message('step')
+    const turn = message('turn')
+    inbox.append('next-step', step)
+    inbox.append('next-turn', turn)
+    const before = session.snapshotEvents()
+    const dispose = ctx.sessions.registerAppendAdmission((_session, event) => {
+      if (event.type === 'agent/inbox/spliced' && event.data.target === 'next-turn') throw new Error('storage full')
+      return undefined
+    })
+    expect(() => {
+      if (operation === 'claim') inbox.claim('next-turn', 1)
+      else inbox.clear()
+    }).toThrow('storage full')
+    expect(inbox.nextStep).toEqual([step])
+    expect(inbox.nextTurn).toEqual([turn])
+    expect(session.snapshotEvents()).toEqual(before)
+    await dispose()
+    expect(inbox.claim('next-turn', 1)).toEqual([step, turn])
+    expect(inbox.hasPending).toBe(false)
+  })
+
   it('rejects non-positive or non-integer admission limits at construction', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
@@ -287,6 +311,21 @@ describe('ReactLoopInbox', () => {
 
     agent.inbox.clear()
     expect(session.snapshotEvents()).toHaveLength(beforeClear + 2)
+  })
+
+  it.each([{ maxMessages: 1 }, { maxBytes: 1 }])('drains restored messages over tighter limits %j', async (limits) => {
+    const { ctx, session, inbox } = await inboxAgent('bounded-inbox-recovery', limits)
+    const messages = ['first', 'second', 'third', 'fourth'].map(text =>
+      createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+    try {
+      session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: messages })
+      expect(inbox.claim('next-turn', 1)).toEqual(messages.slice(0, 1))
+      expect(inbox.remove(messages[1]!.id)).toBe(true)
+      expect(inbox.nextTurn).toEqual(messages.slice(2))
+      expect(() => { inbox.append('next-step', messages[0]!) }).toThrow(/limit reached/)
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('enforces count and UTF-8 byte quotas across both targets', async () => {

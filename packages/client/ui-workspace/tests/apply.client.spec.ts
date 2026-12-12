@@ -1,11 +1,12 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  NavigationController, SlotRegistry, WorkspaceArchiveError, createSnapshotStore,
+  NavigationController, SlotRegistry, WorkspaceArchiveError, clientSessionKey, createSnapshotStore,
   type AddPaneResult, type SessionId, type SessionListState, type SessionSummary,
   type WorkspaceId, type WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { WorkspaceListState } from '@deepseek-ai/dsh-client-runtime/client'
+import { ConversationIntents } from '@deepseek-ai/dsh-client-runtime/src/client/conversation-intents.ts'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import { apply, inject } from '@deepseek-ai/dsh-client-ui-workspace/client'
@@ -25,6 +26,7 @@ import { RowActionToast } from '../src/client/session-actions/RowActionToast.tsx
 import { SessionIdMenuItem } from '../src/client/session-actions/SessionId.tsx'
 import { WorkspacePicker } from '../src/client/WorkspacePicker.tsx'
 import { FLAT_SESSION_ORDER_KEY } from '../src/client/stores.ts'
+import { runtimeAccountKey } from '../src/client/pin-order.ts'
 import { UNGROUPED_KEY } from '../src/client/tree.ts'
 import { apply as nodeApply } from '../src/index.ts'
 
@@ -66,7 +68,7 @@ async function bench() {
     title: 'new', sessionIds: [], createdAt: '0', updatedAt: '0',
   }))
   const startSession = vi.fn()
-  const createRuntimeSession = vi.fn(async () => sid('computer-conversation'))
+  const createRuntimeSession = vi.fn(async (_target: unknown, _workspaceId: WorkspaceId | undefined, _signal: AbortSignal) => sid('computer-conversation'))
   const refreshPersonalDirectory = vi.fn(async () => {})
   const usingRuntime = vi.fn(async (
     _target: unknown, signal: AbortSignal, operation: (active: AbortSignal) => Promise<void>,
@@ -103,7 +105,8 @@ async function bench() {
     _options: unknown,
     operation: (reference: ReturnType<typeof retain>) => unknown,
   ) => await operation(retain(target)))
-  const fork = vi.fn(async () => 'forked' as never)
+  const fork = vi.fn(async () => sid('forked'))
+  const ensureSession = vi.fn(async () => true)
   const archiveSession = vi.fn(async () => undefined)
   const unarchiveSession = vi.fn(async () => undefined)
   const pinSession = vi.fn(async () => undefined)
@@ -139,6 +142,7 @@ async function bench() {
     retainInfo: () => createSnapshotStore({ referenceCount: 0, retainedBy: {} }),
     list: { getSnapshot: () => sessionSnapshot, subscribe },
     currentScopeList: { getSnapshot: () => currentScopeSnapshot ?? sessionSnapshot, subscribe },
+    runtimeIdentityFor: (id: SessionId) => sessionSnapshot.byId[id]?.runtime,
     refresh: refreshSessions,
     beginNavigation,
     open,
@@ -150,6 +154,7 @@ async function bench() {
     binding,
     subagentAddress: vi.fn(() => undefined),
     fork,
+    ensureSession,
     preparedOperationsAvailable: vi.fn(() => true),
   } as never)
   const viewportState = { mode: 'single' as 'single' | 'workbench' }
@@ -179,7 +184,7 @@ async function bench() {
     ctx, slots: ctx.get('slots') as SlotRegistry, locale, create, startSession, createRuntimeSession, refreshPersonalDirectory, usingRuntime, rename,
     insertSessionBefore, open, selectPanel, search, renameSession, binding, retain, using, fork, beginNavigation,
     archiveSession, unarchiveSession, pinSession, unpinSession, workspacesSubscribe,
-    refreshSessions, refreshWorkspaces,
+    refreshSessions, refreshWorkspaces, ensureSession,
     viewportState, replaceActive,
     setWorkspaces: (snapshot: WorkspaceListState): void => { workspaceSnapshot = snapshot },
     setSessions: (snapshot: SessionListState): void => { sessionSnapshot = snapshot },
@@ -277,68 +282,114 @@ describe('ui-workspace apply', () => {
     }
   })
 
-  it('a pending intent prepare survives ambient navigation supersession', async () => {
+  it.each(['ambient navigation', 'intent hidden', 'caller aborted', 'caller active'] as const)('waits for prepared creation with %s', async (source) => {
     const b = await bench()
-    declare(b.slots, 'sidebar.workspaces')
-    let perform: ((intent: never, editing: AbortSignal, transferred: () => void) => Promise<void>) | undefined
-    b.ctx.provide('conversationIntents', {
-      begin: (_target: unknown, prepare: typeof perform) => { perform = prepare; return 'intent-1' },
-      snapshot: { getSnapshot: () => ({}) },
-    } as never)
-    b.createRuntimeSession.mockImplementation(() => new Promise(() => {}))
+    const intents = new ConversationIntents()
+    b.ctx.provide('conversationIntents', intents)
+    const creation = Promise.withResolvers<SessionId>()
+    b.createRuntimeSession.mockReturnValue(creation.promise)
+    const draft = vi.fn()
+    b.ctx.on('conversation/draft-initialize', draft)
     try {
       await b.ctx.plugin({ inject: [...inject], apply }).await()
-      const browser = faceOf(b.slots.entries('sidebar.workspaces')[0]!) as WorkspaceBrowserInjected
       const target = { kind: 'personal' as const, runtimeId: 'computer-b' as never }
-      await browser.startRuntimeSession!(target)
-      const editing = new AbortController()
-      const running = perform!(undefined as never, editing.signal, () => {})
-      running.catch(() => {})
-      await Promise.resolve()
-      expect(b.createRuntimeSession).toHaveBeenCalledOnce()
-      const active = (b.createRuntimeSession.mock.calls[0] as unknown[])[2] as AbortSignal
-      // A new view navigation (renewal-driven session re-open uses the same
-      // supersede) must not abort the in-flight create.
-      b.beginNavigation()
-      expect(active.aborted).toBe(false)
-      editing.abort()
-      expect(active.aborted).toBe(true)
+      const caller = source.startsWith('caller') ? new AbortController() : undefined
+      const settled = vi.fn()
+      const running = b.ctx.uiWorkspace.startRuntimeSession(target, undefined, caller?.signal).finally(settled)
+      const editor = intents.snapshot.getSnapshot().active!
+      intents.edit(editor.id, 'pending draft')
+      await vi.waitFor(() => { expect(b.createRuntimeSession).toHaveBeenCalledOnce() })
+      const active = b.createRuntimeSession.mock.calls[0]![2]
+      expect(settled).not.toHaveBeenCalled()
+      if (caller !== undefined) expect(b.selectPanel).not.toHaveBeenCalled()
+      if (source === 'ambient navigation') b.beginNavigation()
+      if (source === 'caller aborted') caller!.abort()
+      if (source === 'intent hidden') intents.hide()
+      const cancelled = source === 'caller aborted' || source === 'intent hidden'
+      expect(active.aborted).toBe(cancelled)
+      creation.resolve(sid('new-session'))
+      await running
+      expect(intents.snapshot.getSnapshot().active).toBeUndefined()
+      if (cancelled) {
+        expect(intents.snapshot.getSnapshot().saved[0]?.text).toBe('pending draft')
+        expect(b.open).not.toHaveBeenCalled()
+        expect(draft).not.toHaveBeenCalled()
+      } else {
+        expect(b.open).toHaveBeenCalledWith('new-session')
+        expect(b.selectPanel).toHaveBeenCalledWith(null)
+        expect(draft).toHaveBeenCalledWith({ sessionId: 'new-session', prompt: 'pending draft', clearPreviousDraft: true })
+      }
     } finally {
+      creation.resolve(sid('late'))
       await b.ctx.fiber.dispose()
     }
   })
 
-  it('keeps a pending intent create alive when the caller view signal dies', async () => {
+  it('reports creation failure and lets a saved draft retry independently of the previous caller', async () => {
     const b = await bench()
-    declare(b.slots, 'sidebar.workspaces')
-    let perform: ((intent: never, editing: AbortSignal, transferred: () => void) => Promise<void>) | undefined
-    b.ctx.provide('conversationIntents', {
-      begin: (_target: unknown, prepare: typeof perform) => { perform = prepare; return 'intent-1' },
-      snapshot: { getSnapshot: () => ({}) },
-    } as never)
-    b.createRuntimeSession.mockImplementation(() => new Promise(() => {}))
+    const intents = new ConversationIntents()
+    b.ctx.provide('conversationIntents', intents)
+    const caller = new AbortController()
+    const retry = Promise.withResolvers<SessionId>()
+    b.createRuntimeSession.mockRejectedValueOnce(new Error('Host unavailable')).mockReturnValueOnce(retry.promise)
     try {
       await b.ctx.plugin({ inject: [...inject], apply }).await()
-      const browser = faceOf(b.slots.entries('sidebar.workspaces')[0]!) as WorkspaceBrowserInjected
-      const target = { kind: 'personal' as const, runtimeId: 'computer-b' as never }
-      // The caller's view lifetime ends when `selectPanel` hands the surface
-      // to the intent: the create it launched is owned by `editing`, not the
-      // dead view.
-      const caller = new AbortController()
-      await browser.startRuntimeSession!(target, undefined, caller.signal)
-      const editing = new AbortController()
-      const running = perform!(undefined as never, editing.signal, () => {})
-      running.catch(() => {})
-      await Promise.resolve()
+      const creating = b.ctx.uiWorkspace.startRuntimeSession({ kind: 'personal' }, undefined, caller.signal)
+      const editor = intents.snapshot.getSnapshot().active!
+      intents.edit(editor.id, 'saved text')
+      await expect(creating).rejects.toThrow('Host unavailable')
+      expect(intents.snapshot.getSnapshot().active).toMatchObject({ phase: 'unavailable', text: 'saved text' })
+      expect(b.open).not.toHaveBeenCalled()
+      intents.resume(editor.id)
       caller.abort()
-      const active = (b.createRuntimeSession.mock.calls[0] as unknown[])[2] as AbortSignal
-      expect(active.aborted).toBe(false)
-      editing.abort()
-      expect(active.aborted).toBe(true)
+      expect(b.createRuntimeSession.mock.calls[1]![2].aborted).toBe(false)
+      retry.resolve(sid('retry'))
+      await vi.waitFor(() => { expect(b.open).toHaveBeenCalledWith('retry') })
+      expect(intents.snapshot.getSnapshot().active).toBeUndefined()
     } finally {
+      retry.resolve(sid('late'))
       await b.ctx.fiber.dispose()
     }
   })
+
+  it.each([true, false])('settles a prepared fork after opening or reporting a failed child (available = %s)', async (available) => {
+    const b = await bench()
+    const intents = new ConversationIntents()
+    b.ctx.provide('conversationIntents', intents)
+    const child = clientSessionKey({ kind: 'project', projectId: 9 }, sid('child'))
+    const ready = Promise.withResolvers<boolean>()
+    b.fork.mockResolvedValueOnce(child)
+    b.ensureSession.mockReturnValueOnce(ready.promise)
+    const appended = vi.fn(() => true as const)
+    b.ctx.on('conversation/prepare-input', async () => true)
+    b.ctx.on('conversation/append-input', appended)
+    try {
+      await b.ctx.plugin({ inject: [...inject], apply }).await()
+      const created = vi.fn()
+      const settled = vi.fn()
+      const running = b.ctx.uiWorkspace.forkSession(sid('source'), created).finally(settled)
+      await vi.waitFor(() => { expect(b.ensureSession).toHaveBeenCalledOnce() })
+      expect(created).toHaveBeenCalledWith(child)
+      expect(settled).not.toHaveBeenCalled()
+      expect(b.open).not.toHaveBeenCalled()
+      intents.edit(intents.snapshot.getSnapshot().active!.id, 'child draft')
+      ready.resolve(available)
+      if (available) {
+        await expect(running).resolves.toBe(child)
+        expect(b.open).toHaveBeenCalledWith(child)
+        expect(appended).toHaveBeenCalledWith({ sessionId: child, text: 'child draft' })
+        expect(intents.snapshot.getSnapshot().active).toBeUndefined()
+      } else {
+        await expect(running).rejects.toThrow('Session is unavailable')
+        expect(b.open).not.toHaveBeenCalled()
+        expect(intents.snapshot.getSnapshot().active).toMatchObject({ phase: 'unavailable', text: 'child draft' })
+      }
+    } finally {
+      ready.resolve(true)
+      await b.ctx.fiber.dispose()
+    }
+  })
+
   it('declares the services it drives', () => {
     expect(inject).toEqual(['slots', 'sessions', 'workspaces', 'locale', 'connection', 'conversationViewport', 'shortcuts', 'layout'])
   })
@@ -484,6 +535,79 @@ describe('ui-workspace apply', () => {
     expect(toast.hooks.toast.getSnapshot()).toBeNull()
   })
 
+  it('discards a late pin after the navigation plugin unloads', async () => {
+    const b = await bench()
+    b.setWorkspaces(workspaceState([workspace('alpha', ['one', 'two'])]))
+    b.setSessions(sessionState([summary('one', 1), summary('two', 2)]))
+    declare(b.slots, 'sidebar.workspaces')
+    const plugin = await b.ctx.plugin({ inject: [...inject], apply })
+    const view = viewInstance(b.slots)
+    const delayed = Promise.withResolvers<undefined>()
+    b.pinSession.mockImplementationOnce(() => delayed.promise)
+    const write = b.ctx.uiWorkspace.pinSession(sid('one'))
+    await plugin.dispose()
+    delayed.resolve(undefined)
+    await write
+    expect(view.getSnapshot().sessionOrderByAccount).toEqual({})
+  })
+
+  it('pins on one computer without rewriting other computers’ workspace and loose orders', async () => {
+    const b = await bench()
+    const runtime = (id: string) => ({ kind: 'personal' as const, runtimeId: id as never })
+    b.setSessions(sessionState([
+      summary('a1', 2, { runtime: runtime('a') }), summary('a2', 1, { runtime: runtime('a') }),
+      summary('b1', 2, { runtime: runtime('b') }), summary('b2', 1, { runtime: runtime('b') }),
+    ]))
+    b.setWorkspaces({
+      ...workspaceState([workspace('alpha', ['a1', 'a2']), workspace('beta', ['b1', 'b2'])]),
+      computerGroups: [], workspaceRuntimeIds: { alpha: 'a', beta: 'b' },
+    })
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const view = viewInstance(b.slots)
+    const flatA = runtimeAccountKey(FLAT_SESSION_ORDER_KEY, 'a')
+    const flatB = runtimeAccountKey(FLAT_SESSION_ORDER_KEY, 'b')
+    const looseA = runtimeAccountKey(UNGROUPED_KEY, 'a')
+    view.actions.setSessionOrder(flatA, ['a2', 'a1'])
+    view.actions.setSessionOrder('alpha', ['a2', 'a1'])
+    view.actions.setSessionOrder(looseA, ['saved'])
+    await b.ctx.uiWorkspace.pinSession(sid('b2'))
+    expect(view.getSnapshot().sessionOrderByAccount).toMatchObject({
+      [flatA]: ['a2', 'a1'], [looseA]: ['saved'], alpha: ['a2', 'a1'],
+      [flatB]: ['b2', 'b1'], beta: ['b2', 'b1'],
+    })
+  })
+
+  it('routes a pin for an inactive computer to its own flat and ungrouped accounts', async () => {
+    const b = await bench()
+    const remote = { kind: 'personal' as const, runtimeId: '11111111-1111-4111-8111-111111111111' as never }
+    const local = { kind: 'personal' as const, runtimeId: '22222222-2222-4222-8222-222222222222' as never }
+    const selected = clientSessionKey(local, sid('same-id'))
+    const target = clientSessionKey(remote, sid('same-id'))
+    const other = clientSessionKey(remote, sid('other'))
+    b.setSessions({ ...sessionState([
+      summary(selected, 3, { runtime: local }), summary(other, 2, { runtime: remote }), summary(target, 1, { runtime: remote }),
+    ]), current: selected })
+    b.setWorkspaces({ ...workspaceState([]), computerGroups: [], workspaceRuntimeIds: {} })
+    declare(b.slots, 'sidebar.workspaces')
+    try {
+      await b.ctx.plugin({ inject: [...inject], apply }).await()
+      const view = viewInstance(b.slots)
+      const localFlat = runtimeAccountKey(FLAT_SESSION_ORDER_KEY, local.runtimeId)
+      const localLoose = runtimeAccountKey(UNGROUPED_KEY, local.runtimeId)
+      view.actions.setSessionOrder(localFlat, [selected])
+      view.actions.setSessionOrder(localLoose, [selected])
+      await b.ctx.uiWorkspace.pinSession(target)
+      expect(b.usingRuntime).toHaveBeenCalledWith(remote, expect.any(AbortSignal), expect.any(Function))
+      expect(b.pinSession).toHaveBeenCalledWith(target)
+      expect(view.getSnapshot().sessionOrderByAccount).toEqual({
+        [localFlat]: [selected], [localLoose]: [selected],
+        [runtimeAccountKey(FLAT_SESSION_ORDER_KEY, remote.runtimeId)]: [target, other],
+        [runtimeAccountKey(UNGROUPED_KEY, remote.runtimeId)]: [target, other],
+      })
+    } finally { await b.ctx.fiber.dispose() }
+  })
+
   it('a pin completing after its Workspace vanished reconciles only live accounts', async () => {
     const b = await bench()
     b.setWorkspaces(workspaceState([workspace('alpha', ['s1', 's2'])]))
@@ -559,7 +683,7 @@ describe('ui-workspace apply', () => {
     })
   })
 
-  it('archives through the navigation service and raises the archived notice; Host rejections are console diagnostics', async () => {
+  it('reports ordinary archive and unarchive failures through the row notice', async () => {
     const b = await bench()
     declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
     await b.ctx.plugin({ inject: [...inject], apply }).await()
@@ -588,18 +712,23 @@ describe('ui-workspace apply', () => {
     try {
       archive.archiveSession(sid('two'))
       await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith('session archive rejected:', archiveRejection) })
-      archive.unarchiveSession(sid('two'))
+      expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'archiveFailed', seq: 2 })
+      archiveRow.unarchiveSession(sid('two'))
       await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith('session unarchive rejected:', unarchiveRejection) })
     } finally {
       warn.mockRestore()
     }
-    // A rejected archive raises no notice.
-    expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'archived', sessionId: 'one', seq: 1 })
+    expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'unarchiveFailed', seq: 3 })
   })
 
-  it('turns the Host\'s running-work refusal into the stop-and-archive confirmation, which archives with stopActivity', async () => {
+  it.each([
+    { session: { title: 'Busy session', cwd: '/projects/project' }, displayTitle: 'Busy session' },
+    { session: { cwd: '/projects/project/' }, displayTitle: 'project' },
+    { session: { cwd: 'C:\\projects\\drafts\\', displayTitle: '' }, displayTitle: 'drafts' },
+    { session: {}, displayTitle: 'busy' },
+  ])('names $displayTitle in the stop-and-archive confirmation and archives with stopActivity', async ({ session, displayTitle }) => {
     const b = await bench()
-    b.setSessions(sessionState([summary('busy', 3, { title: 'Busy session' })]))
+    b.setSessions(sessionState([summary('busy', 3, session)]))
     declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const activity = [{ kind: 'turn' as const }, { kind: 'job' as const, items: [{ id: 'bash-1', label: 'pnpm run build' }] }]
@@ -618,7 +747,7 @@ describe('ui-workspace apply', () => {
     try {
       archive.archiveSession(sid('busy'))
       await vi.waitFor(() => {
-        expect(confirm.hooks.archiveRequest.getSnapshot()).toEqual({ requestId: 1, sessionId: 'busy', displayTitle: 'Busy session', activity })
+        expect(confirm.hooks.archiveRequest.getSnapshot()).toEqual({ requestId: 1, sessionId: 'busy', displayTitle, activity })
       })
       // The refusal is a question, not a diagnostic, and nothing is archived yet.
       expect(warn).not.toHaveBeenCalled()
@@ -633,10 +762,11 @@ describe('ui-workspace apply', () => {
       expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'stoppedAndArchived', sessionId: 'busy', seq: 1 })
     } finally {
       warn.mockRestore()
+      await b.ctx.fiber.dispose()
     }
   })
 
-  it('settles only the matching archive dialog even when requests for one Session finish out of order', async () => {
+  it('retires activity prompts and late refusals for the same Session when stop and archive commits', async () => {
     const b = await bench()
     declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
     await b.ctx.plugin({ inject: [...inject], apply }).await()
@@ -646,9 +776,11 @@ describe('ui-workspace apply', () => {
     } })
     const early = Promise.withResolvers<undefined>()
     const stop = Promise.withResolvers<undefined>()
+    const duringStop = Promise.withResolvers<undefined>()
     const method = vi.spyOn(b.ctx.uiWorkspace, 'archiveSession')
       .mockReturnValueOnce(early.promise).mockRejectedValueOnce(refusal('first'))
       .mockReturnValueOnce(stop.promise).mockRejectedValueOnce(refusal('newer'))
+      .mockReturnValueOnce(duringStop.promise).mockRejectedValueOnce(refusal('after'))
     const archive = faceOf(entry(b.slots, ROW_ACTION, 'archive')) as ArchiveSessionInjected
     const confirm = faceOf(entry(b.slots, 'shell.overlay', 'workspace.session-archive')) as SessionArchiveConfirmInjected
     archive.archiveSession(id)
@@ -659,19 +791,24 @@ describe('ui-workspace apply', () => {
     archive.archiveSession(id)
     await vi.waitFor(() => { expect(confirm.hooks.archiveRequest.getSnapshot()?.activity).toMatchObject([{ items: [{ label: 'newer' }] }]) })
     const newer = confirm.hooks.archiveRequest.getSnapshot()!
+    archive.archiveSession(id)
     stop.resolve(undefined)
     await stopping
     expect(method).toHaveBeenCalledWith(id, { stopActivity: true })
-    expect(confirm.hooks.archiveRequest.getSnapshot()).toBe(newer)
-    confirm.settleSessionArchive(newer.requestId)
-    early.reject(refusal('oldest'))
-    await early.promise.catch(() => {})
-    await Promise.resolve()
     expect(confirm.hooks.archiveRequest.getSnapshot()).toBeNull()
+    early.reject(refusal('oldest'))
+    duringStop.reject(refusal('during'))
+    await Promise.allSettled([early.promise, duringStop.promise])
+    await settled()
+    expect(confirm.hooks.archiveRequest.getSnapshot()).toBeNull()
+    archive.archiveSession(id)
+    await vi.waitFor(() => { expect(confirm.hooks.archiveRequest.getSnapshot()?.activity).toMatchObject([{ items: [{ label: 'after' }] }]) })
+    confirm.settleSessionArchive(newer.requestId)
+    expect(confirm.hooks.archiveRequest.getSnapshot()?.sessionId).toBe(id)
     await b.ctx.fiber.dispose()
   })
 
-  it('a successful archive retires older refusals for that Session only', async () => {
+  it.each([false, true])('a successful archive retires older refusals for that Session only (stop=%s)', async (stop) => {
     const b = await bench()
     declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
     await b.ctx.plugin({ inject: [...inject], apply }).await()
@@ -690,14 +827,16 @@ describe('ui-workspace apply', () => {
     archive.archiveSession(id)
     await vi.waitFor(() => { expect(confirm.hooks.archiveRequest.getSnapshot()?.sessionId).toBe(id) })
     archive.archiveSession(id)
-    archive.archiveSession(id)
-    await vi.waitFor(() => { expect(toast.hooks.toast.getSnapshot()?.kind).toBe('archived') })
+    if (stop) await confirm.stopAndArchiveSession(id)
+    else archive.archiveSession(id)
+    await vi.waitFor(() => { expect(toast.hooks.toast.getSnapshot()?.kind).toBe(stop ? 'stoppedAndArchived' : 'archived') })
     expect(confirm.hooks.archiveRequest.getSnapshot()).toBeNull()
     late.reject(refusal(id))
     await late.promise.catch(() => {})
     expect(confirm.hooks.archiveRequest.getSnapshot()).toBeNull()
     archive.archiveSession(other)
-    archive.archiveSession(id)
+    if (stop) await confirm.stopAndArchiveSession(id)
+    else archive.archiveSession(id)
     await vi.waitFor(() => { expect(toast.hooks.toast.getSnapshot()?.seq).toBe(2) })
     elsewhere.reject(refusal(other))
     await vi.waitFor(() => { expect(confirm.hooks.archiveRequest.getSnapshot()?.sessionId).toBe(other) })
@@ -730,13 +869,15 @@ describe('ui-workspace apply', () => {
 
     toast.undoArchive(sid('one'))
     expect(unarchiveSession).toHaveBeenCalledWith('one')
-    // A rejected undo is a console diagnostic.
     const rejection = new Error('unarchive exploded')
-    unarchiveSession.mockRejectedValueOnce(rejection)
+    unarchiveSession.mockRejectedValueOnce(rejection).mockRejectedValueOnce(rejection)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       toast.undoArchive(sid('two'))
       await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith('session unarchive rejected:', rejection) })
+      expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'unarchiveFailed', seq: 2 })
+      await browser.unarchiveSession(sid('two'))
+      expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'unarchiveFailed', seq: 3 })
     } finally {
       warn.mockRestore()
     }
@@ -840,6 +981,58 @@ describe('ui-workspace apply', () => {
     const picker = faceOf(b.slots.entries('conversation.hero.workspace')[0]!) as WorkspacePickerInjected
     await picker.createWorkspace({ path: '/tmp/project' })
     expect(b.create).toHaveBeenCalledWith({ path: '/tmp/project' })
+  })
+
+  it.each(['success', 'cancel', 'failure'] as const)('waits for the active preparation when reopening a draft with %s', async (outcome) => {
+    const b = await bench()
+    const intents = new ConversationIntents()
+    b.ctx.provide('conversationIntents', intents)
+    const remote = { kind: 'personal' as const, runtimeId: '11111111-1111-4111-8111-111111111111' as never }
+    const key = clientSessionKey(remote, sid('held'))
+    b.setSessions(sessionState([summary(key, 1, { runtime: remote })]))
+    const first = Promise.withResolvers<boolean>()
+    const next = Promise.withResolvers<boolean>()
+    b.ensureSession.mockReturnValueOnce(first.promise).mockReturnValueOnce(next.promise)
+    const appended = vi.fn(() => true as const)
+    b.ctx.on('conversation/prepare-input', async () => true)
+    b.ctx.on('conversation/append-input', appended)
+    try {
+      declare(b.slots, 'sidebar.workspaces', 'conversation.hero.workspace')
+      await b.ctx.plugin({ inject: [...inject], apply }).await()
+      const browser = faceOf(b.slots.entries('sidebar.workspaces')[0]!) as WorkspaceBrowserInjected
+      const opening = browser.open(key)
+      await vi.waitFor(() => { expect(b.ensureSession).toHaveBeenCalledOnce() })
+      const id = intents.snapshot.getSnapshot().active!.id
+      intents.edit(id, 'unsent')
+      intents.hide()
+      const settled = vi.fn()
+      const reopened = Promise.resolve(browser.open(key)).finally(settled)
+      await vi.waitFor(() => { expect(b.ensureSession).toHaveBeenCalledTimes(2) })
+      first.resolve(true)
+      await opening
+      expect(intents.snapshot.getSnapshot().active).toMatchObject({ id, text: 'unsent' })
+      expect(settled).not.toHaveBeenCalled()
+      expect(appended).not.toHaveBeenCalled()
+      if (outcome === 'cancel') intents.hide()
+      next.resolve(outcome !== 'failure')
+      if (outcome === 'failure') {
+        await expect(reopened).rejects.toThrow('Session is unavailable')
+        expect(intents.snapshot.getSnapshot().active).toMatchObject({ text: 'unsent', phase: 'unavailable' })
+      } else await reopened
+      expect(settled).toHaveBeenCalledOnce()
+      if (outcome === 'success') {
+        expect(appended).toHaveBeenCalledExactlyOnceWith({ sessionId: key, text: 'unsent' })
+        expect(b.open).toHaveBeenCalledExactlyOnceWith(key)
+      } else {
+        expect(appended).not.toHaveBeenCalled()
+        expect(b.open).not.toHaveBeenCalled()
+        if (outcome === 'cancel') expect(intents.snapshot.getSnapshot().saved).toMatchObject([{ id, text: 'unsent' }])
+      }
+    } finally {
+      first.resolve(false)
+      next.resolve(false)
+      await b.ctx.fiber.dispose()
+    }
   })
 
   it('keeps the current selection when the workbench refuses the prepared Session', async () => {

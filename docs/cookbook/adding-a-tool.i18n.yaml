@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/cookbook/adding-a-tool.md
 document:
-  en: 02f544ae1eea211fcf1e59757cfb94c7c28d3bef
-  zh: bff928f4f7f449b8cb98737f870598455908ca02
+  en: affdfc3958532876d3bc2dc1087f123eef36c2aa
+  zh: 14f2ee72c76eb36af5766de20ce7e3f3a3fc5ce4
 /tool-authoring-reference:
   en: 97ed54443f2a4464
   zh: 09c294f281c0de75

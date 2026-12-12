@@ -573,6 +573,14 @@ describe('OutputCollector', () => {
     expect(readFileSync(out.spillPath!, 'utf8')).toBe('0123456789abcdef')
   })
 
+  it('detaches a short retained tail from an oversized input buffer', () => {
+    const collector = new OutputCollector(10, 'detached-tail', undefined)
+    const large = Buffer.alloc(1024 * 1024, 97)
+    collector.push(large)
+    large.fill(98)
+    expect(collector.finalize().text).toBe('a'.repeat(10))
+  })
+
   it('retains a byte-exact tail across uneven chunk boundaries', () => {
     // A diagnostic tail must be exactly the LAST maxBytes regardless of
     // chunking; dropping only whole chunks would under-retain.
@@ -584,6 +592,23 @@ describe('OutputCollector', () => {
     expect(out.text).toBe('aabbbbbbcc')
     expect(Buffer.byteLength(out.text)).toBe(10)
     expect(out.truncated).toBe(true)
+  })
+
+  it.each(['é', '中', '🌱'])('holds incomplete UTF-8 bytes until the next incremental read for %s', (character) => {
+    const collector = new OutputCollector(32, 'test', undefined)
+    collector.push(Buffer.from('a'))
+    let previous = collector.readFrom(0)
+    for (const byte of Buffer.from(character)) {
+      collector.push(Buffer.of(byte))
+      previous = collector.readFrom(previous.nextOffset)
+      expect(previous.lossy).toBe(false)
+      expect(previous.text).toBe(previous.nextOffset === 1 ? '' : character)
+    }
+    expect(previous.nextOffset).toBe(Buffer.byteLength(character) + 1)
+    collector.push(Buffer.of(0xe4))
+    expect(collector.readFrom(previous.nextOffset).text).toBe('')
+    collector.seal()
+    expect(collector.readFrom(previous.nextOffset).text).toBe('�')
   })
 
   it('readFrom returns increments and flags lossy reads', () => {

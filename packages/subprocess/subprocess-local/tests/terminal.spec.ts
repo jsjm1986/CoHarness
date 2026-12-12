@@ -1058,12 +1058,10 @@ describe('signalling freshness and containment', () => {
 })
 
 describe('process-table read amplification', () => {
-  // The macOS inspector answers every question by forking `/bin/ps`, so a
-  // readiness poll that asks per descendant scales its blocking cost with the
-  // command's process tree. These pin the read count, not the wall time.
+  // Each readiness poll shares one macOS topology scan across all descendants.
   function darwinInternals(table: string): { internals: ProcessInspectorInternals; tableReads: string[] } {
     const tableReads: string[] = []
-    const unreachable = (): never => { throw new Error('darwin inspection uses exec and kill only') }
+    const unreachable = (): never => { throw new Error('darwin inspection does not use /proc') }
     return {
       tableReads,
       internals: {
@@ -1079,6 +1077,7 @@ describe('process-table read amplification', () => {
           tableReads.push(args.join(' '))
           return table
         },
+        readMacProcess: pid => ({ parentPid: pid === 123 ? 1 : pid - 1, started: `500:${pid}`, zombie: false }),
         kill() {},
       },
     }
@@ -1086,9 +1085,9 @@ describe('process-table read amplification', () => {
 
   /** A shell at pid 123 with `count` descendants chained beneath it. */
   function shellTable(count: number): string {
-    const rows = [' 123 1 Mon Jul 21 10:00:00 2026']
+    const rows = [' 123 1']
     for (let index = 0; index < count; index += 1) {
-      rows.push(` ${String(124 + index)} ${String(123 + index)} Mon Jul 21 10:00:${String(index + 1).padStart(2, '0')} 2026`)
+      rows.push(` ${String(124 + index)} ${String(123 + index)}`)
     }
     return `${rows.join('\n')}\n`
   }

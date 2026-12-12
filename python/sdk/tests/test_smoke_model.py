@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from deepseek_harness import RunResult
+from deepseek_harness import DeepSeekHarnessConfig, RunResult
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -150,6 +150,7 @@ def live_smoke(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     class ScriptedHarness:
         def __init__(self, **kwargs: object) -> None:
             state.root = Path(kwargs["cwd"])
+            self.config = DeepSeekHarnessConfig(**kwargs)
             assert "toolChoice" not in kwargs
 
         def __enter__(self) -> ScriptedHarness:
@@ -196,7 +197,7 @@ def live_smoke(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://api.invalid")
     monkeypatch.setattr(deepseek_harness, "DeepSeekHarness", ScriptedHarness)
     monkeypatch.setattr(globals_["secrets"], "token_hex", fresh_challenge)
-    monkeypatch.setitem(globals_, "assert_zstd_session_log", state.checked_logs.append)
+    monkeypatch.setitem(globals_, "assert_zstd_session_log", lambda *args: state.checked_logs.append(args))
     return state
 
 
@@ -205,6 +206,7 @@ def test_live_smoke_requires_fresh_external_content(live_smoke: SimpleNamespace)
     assert len(live_smoke.prompts) == 2
     assert live_smoke.session_ids == ["installed-wheel-live-api"] * 2
     assert len(live_smoke.checked_logs) == 1
+    assert live_smoke.checked_logs[0][2:] == (live_smoke.create_result, live_smoke.verify_result)
     assert live_smoke.closed and not live_smoke.root.exists()
 
 
@@ -815,6 +817,119 @@ def test_persisted_session_requires_current_writer(version: int) -> None:
     else:
         with pytest.raises(AssertionError, match=f"expected current Session format v{SESSION_FORMAT_VERSION}"):
             SMOKE["assert_persisted_session_version"](path, content)
+
+
+@pytest.fixture
+def zstd_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    import deepseek_harness
+    import deepseek_harness_runtime
+
+    node = shutil.which("node")
+    assert node is not None
+    monkeypatch.setattr(deepseek_harness_runtime, "resolve_bundled_launch_args", lambda: (node, "bootstrap.mjs"))
+    config = DeepSeekHarnessConfig(cwd=str(tmp_path), dsh_home=str(tmp_path / "home"))
+    sessions = tmp_path / "home/sessions"
+    sessions.mkdir(parents=True)
+    path = sessions / f"session.v{SESSION_FORMAT_VERSION}.jsonl.zstd"
+    turns = [live_result(final_response=text) for text in ("first", "second")]
+    state = SimpleNamespace(resumed=[], path=path, turns=turns, closed=False, resume_error=None)
+
+    class Reader:
+        def __init__(self, options: DeepSeekHarnessConfig) -> None:
+            assert options is config
+
+        def __enter__(self) -> Reader:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            state.closed = True
+
+        def resume_session(self, session_id: str) -> SimpleNamespace:
+            state.resumed.append(session_id)
+            if state.resume_error:
+                raise state.resume_error
+            return SimpleNamespace(id=session_id)
+
+    monkeypatch.setattr(deepseek_harness, "DeepSeekHarness", Reader)
+    records = [{"type": "session", "version": SESSION_FORMAT_VERSION, "id": turns[0].session_id, "cwd": config.cwd}]
+    for number, result in enumerate(turns, 1):
+        records.extend([
+            {"type": "turn/start", "data": {"turn": number}},
+            *result.events,
+            {"type": "assistant/message", "data": {"turn": number, "message": {
+                "content": [{"type": "text", "text": result.final_response}],
+            }}},
+            {"type": "turn/end", "data": {"turn": number, "reason": {"kind": "completed"}}},
+        ])
+    state.records = records
+    encode = """
+const { zstdCompressSync, constants } = require('node:zlib')
+for (const row of JSON.parse(require('node:fs').readFileSync(0, 'utf8'))) {
+  process.stdout.write(zstdCompressSync(JSON.stringify(row) + '\\n', {params: {[constants.ZSTD_c_checksumFlag]: 1}}))
+}
+"""
+    path.write_bytes(subprocess.run(
+        [node, "--eval", encode], input=json.dumps(records).encode(), capture_output=True, check=True, timeout=30,
+    ).stdout)
+    state.check = lambda: SMOKE["assert_zstd_session_log"](sessions, config, *turns)
+    return state
+
+
+def test_zstd_session_restores_all_completed_turns_from_the_newest_generation(zstd_session: SimpleNamespace) -> None:
+    zstd_session.path.with_name("session.jsonl.zstd").write_bytes(b"earlier generation")
+    zstd_session.check()
+    assert zstd_session.resumed == ["installed-wheel-live-api"]
+    assert zstd_session.closed
+
+
+@pytest.mark.parametrize("end", [4, -1])
+def test_zstd_session_rejects_incomplete_header_or_tail(zstd_session: SimpleNamespace, end: int) -> None:
+    zstd_session.path.write_bytes(zstd_session.path.read_bytes()[:end])
+    with pytest.raises(AssertionError, match="incomplete or unreadable"):
+        zstd_session.check()
+    assert not zstd_session.resumed
+
+
+def test_zstd_session_rejects_missing_first_reply_even_when_the_last_one_matches(zstd_session: SimpleNamespace) -> None:
+    zstd_session.turns[0].final_response = "a different first answer"
+    with pytest.raises(AssertionError, match="turn 1 has a different final response"):
+        zstd_session.check()
+    assert not zstd_session.resumed
+
+
+@pytest.mark.parametrize(("change", "diagnostic"), [
+    ("identity", "identity or working directory"),
+    ("generation", "filename declares Session format"),
+    ("unclosed", "turn sequence"),
+    ("failure", "turn 2 did not complete"),
+    ("tool", "turn 1 has no recorded tool call"),
+])
+def test_zstd_session_checks_durable_history_before_resume(
+    zstd_session: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, change: str, diagnostic: str,
+) -> None:
+    records = zstd_session.records
+    if change == "identity":
+        records[0]["id"] = "other"
+    elif change == "generation":
+        records[0]["version"] -= 1
+    elif change == "unclosed":
+        records.append({"type": "turn/start", "data": {"turn": 3}})
+    elif change == "failure":
+        records[-1]["data"]["reason"]["kind"] = "error"
+    elif change == "tool":
+        records.pop(2)
+    globals_ = SMOKE["assert_zstd_session_log"].__globals__
+    monkeypatch.setitem(globals_, "read_zstd_session_log", lambda _: SMOKE["render_jsonl"](records))
+    with pytest.raises(AssertionError, match=diagnostic):
+        zstd_session.check()
+    assert not zstd_session.resumed
+
+
+def test_zstd_session_propagates_restore_failure(zstd_session: SimpleNamespace) -> None:
+    zstd_session.resume_error = RuntimeError("restore failed")
+    with pytest.raises(RuntimeError, match="restore failed"):
+        zstd_session.check()
+    assert zstd_session.closed
 
 
 def test_snapshot_generation_filename_must_match_header(tmp_path: Path) -> None:

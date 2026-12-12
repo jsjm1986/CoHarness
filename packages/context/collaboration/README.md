@@ -27,6 +27,7 @@ Use `dsh-collaboration` as the Service Definition for authenticated project coll
 ## Runtime contract
 
 - `capture()` returns the authenticated participant, assertion expiry, provider lifetime signal, session authorization, batch readability filtering, and atomic approval/question claiming for the current request.
+- `claimInteraction()` can acknowledge the same approval again after a lost reply. The current caller must still be authorized and match the original responder, Runtime, root conversation, approval, tool call and outcome. Question claims remain single-use.
 - `authorize()` resolves every descendant through its root conversation and returns the root-inherited project, visibility, creator, and `ro`/`rw` access facts.
 - `capabilities()` is the per-principal access snapshot: `collaborationCapabilities(participant)` derives the scope-permitted action classes without contacting the backend — `personal` yields all verbs, `ro` yields `read`, `rw` yields `read`/`write`/`approve`, and `manage` rides the scope's own grant. Session-level rules such as creator status still apply through `authorize()`.
 - `withSessionCreation()` carries a project root conversation's `project` or `private` visibility through the asynchronous create operation; `currentCreation()` exposes it only inside that operation.

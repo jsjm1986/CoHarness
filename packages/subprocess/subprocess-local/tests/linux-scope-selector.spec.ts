@@ -186,6 +186,33 @@ const scenarios: readonly Scenario[] = [
     probes: 2,
   },
   {
+    name: 'a newly installed launcher restores scopes under the same manager',
+    world: { ...healthy, probe: undefined, launcher: undefined },
+    steps: ['launch', 'launch', { set: { launcher: 'systemd-run-255', probe: [OPTION] } }, 'launch', 'launch'],
+    decisions: [
+      'fallback probe-unavailable after first',
+      'fallback same-listener',
+      `scope[${OPTION}]#2 probe-available after launcher-changed`,
+      `scope[${OPTION}]#2 manager-confirmed`,
+    ],
+    probes: 2,
+  },
+  {
+    name: 'a failed launcher replacement is cached until its next revision',
+    world: { ...healthy, probe: undefined },
+    steps: [
+      'launch', { set: { launcher: 'systemd-run-256' } }, 'launch', 'launch',
+      { set: { launcher: 'systemd-run-257', probe: [OPTION] } }, 'launch',
+    ],
+    decisions: [
+      'fallback probe-unavailable after first',
+      'fallback probe-unavailable after launcher-changed',
+      'fallback same-listener',
+      `scope[${OPTION}]#3 probe-available after launcher-changed`,
+    ],
+    probes: 3,
+  },
+  {
     name: 'a systemd-run upgrade across v254 probes the literal-argv options again',
     world: { ...healthy, probe: [], launcher: 'systemd-run-253' },
     steps: ['launch', 'launch', { set: { probe: [OPTION], launcher: 'systemd-run-258' } }, 'launch', 'launch'],

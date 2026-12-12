@@ -39,6 +39,56 @@ async function update(fiber: Fiber, config: unknown): Promise<void> {
   await fiber.await()
 }
 
+it('forwards object mixins to their owner and releases them with the plugin', async () => {
+  const ctx = context()
+  const source = { count: 2, next() { return ++this.count } }
+  const fiber = ctx.plugin({ apply(owner: Context) {
+    owner.mixin(source, { count: 'mixedCount', next: 'mixedNext' })
+  } })
+  await fiber.await()
+  const mixed = ctx as Context & { mixedCount: number; mixedNext(): number }
+  expect(mixed.mixedCount).toBe(2)
+  mixed.mixedCount = 6
+  expect(mixed.mixedNext()).toBe(7)
+  expect(source.count).toBe(7)
+  await fiber.dispose()
+  expect('mixedCount' in ctx).toBe(false)
+})
+
+it('waits for nested group updates and reports asynchronous failures to the entry caller', async () => {
+  const ctx = await runtimeContext()
+  ctx.loader.builtins.group = Group
+  const id = await ctx.loader.create({ name: 'cordis:group', group: true, config: [] })
+  await ctx.loader.await()
+  const entry = ctx.loader.resolve(id)
+  const invoked = Promise.withResolvers<undefined>(), gate = Promise.withResolvers<undefined>()
+  const update = vi.spyOn(entry.subgroup!, 'update').mockImplementationOnce(async () => {
+    invoked.resolve(undefined)
+    await gate.promise
+  })
+  let settled = false
+  const done = entry.update({ config: [] }, false, true).then(() => { settled = true })
+  await invoked.promise
+  await Promise.resolve()
+  try {
+    expect(settled).toBe(false)
+  } finally {
+    gate.resolve(undefined)
+    await done
+  }
+  const reason = new Error('nested configuration could not be applied')
+  update.mockRejectedValueOnce(reason)
+  const report = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+  try {
+    await expect(entry.update({ config: [] }, false, true)).rejects.toBe(reason)
+    await ctx.loader.await()
+    expect(report).toHaveBeenCalledWith(reason)
+  } finally {
+    report.mockRestore()
+    update.mockRestore()
+  }
+})
+
 describe('volatile Loader updates', () => {
   it('updates a whole-config reference and reports the root path', async () => {
     const ctx = await runtimeContext()
@@ -375,7 +425,7 @@ it('parses a volatile-only update through the config hook without patching the e
   const raw = { block: { title: ' changed ' } }
   await fiber.entry!.update({ config: raw })
   expect(contextPatch).not.toHaveBeenCalled()
-  expect(trim).toHaveBeenCalledExactlyOnceWith(' changed ')
+  expect(trim).toHaveBeenCalledExactlyOnceWith(' changed ', expect.objectContaining({ path: ['block', 'title'] }))
   expect(resolveHook).toHaveBeenCalledOnce()
   expect(trace).toEqual(['validate', 'notify'])
   expect(current.block.get()).toEqual({ title: 'changed' })

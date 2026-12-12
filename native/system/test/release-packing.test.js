@@ -122,6 +122,108 @@ test('a package-local license takes precedence over the workspace license during
   f.unchanged();
 });
 
+test('assembly preserves every existing payload until all platform artifacts pass verification', (t) => {
+  const f = fixture(t);
+  const linux = path.join(f.dir, 'packages/linux-x64');
+  const other = path.join(f.dir, 'packages/linux-arm64');
+  fs.cpSync(linux, other, { recursive: true });
+  for (const file of ['package.json', 'prebuilds.json']) {
+    const target = path.join(other, file);
+    fs.writeFileSync(target, fs.readFileSync(target, 'utf8').replaceAll('x64', 'arm64'));
+  }
+  const arm = Buffer.from(f.binary);
+  arm.writeUInt16LE(183, 18);
+  fs.writeFileSync(path.join(other, 'bin/landlock-run'), arm);
+  const artifacts = path.join(f.dir, 'artifacts');
+  const candidate = Buffer.concat([arm, Buffer.from('new build')]);
+  const staged = name => path.join(artifacts, 'prebuild-' + name);
+  fs.mkdirSync(staged('linux-arm64'), { recursive: true });
+  fs.writeFileSync(path.join(staged('linux-arm64'), 'landlock-run'), candidate);
+  const assemble = (...flags) => spawnSync(process.execPath, [...flags, 'scripts/assemble-prebuilds.mjs', artifacts], {
+    cwd: f.dir, encoding: 'utf8',
+  });
+  const retained = () => {
+    assert.deepEqual(fs.readFileSync(path.join(other, 'bin/landlock-run')), arm);
+    assert.deepEqual(fs.readFileSync(path.join(linux, 'bin/landlock-run')), f.binary);
+  };
+  assert.notEqual(assemble().status, 0);
+  retained();
+  fs.mkdirSync(staged('linux-x64'));
+  fs.writeFileSync(path.join(staged('linux-x64'), 'landlock-run'), arm);
+  assert.match(assemble().stderr, /wrong ELF architecture/);
+  retained();
+  fs.writeFileSync(path.join(staged('linux-x64'), 'landlock-run'), f.binary);
+  fs.mkdirSync(staged('unexpected'));
+  assert.match(assemble().stderr, /cannot map artifact/);
+  retained();
+  fs.rmdirSync(staged('unexpected'));
+  fs.writeFileSync(path.join(f.dir, 'interrupted.mjs'), `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const rename = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      if (path.basename(from) === 'bin' && to === path.resolve('packages/linux-x64/bin')) {
+        throw new Error('replacement interrupted');
+      }
+      rename(from, to);
+    };
+  `);
+  assert.match(assemble('--import', './interrupted.mjs').stderr, /replacement interrupted/);
+  retained();
+  completed(assemble());
+  assert.deepEqual(fs.readFileSync(path.join(other, 'bin/landlock-run')), candidate);
+  assert.deepEqual(fs.readdirSync(f.dir).filter(name => name.startsWith('.prebuild-stage-')), []);
+  f.unchanged();
+});
+
+test('a native version bump restores manifests and the original lockfile on failure', (t) => {
+  const f = fixture(t);
+  const lockfile = path.resolve(f.dir, '../../pnpm-lock.yaml');
+  const modules = path.resolve(f.dir, '../../node_modules');
+  fs.mkdirSync(modules);
+  fs.symlinkSync(path.dirname(fileURLToPath(import.meta.resolve('semver/package.json'))), path.join(modules, 'semver'), 'junction');
+  // Only the package manager is simulated. The version checker reads the real fixture manifests.
+  fs.writeFileSync(path.join(f.dir, 'install.mjs'), `
+    import child from 'node:child_process';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    const spawn = child.spawnSync;
+    child.spawnSync = (cmd, args, opts) => {
+      if (cmd !== 'pnpm') return spawn(cmd, args, opts);
+      writeFileSync(join(opts.cwd, 'pnpm-lock.yaml'), 'updated');
+      return { status: Number(process.env.FIXTURE_STATUS) };
+    };
+    syncBuiltinESMExports();
+  `);
+  const bump = (status, tag = '', target = 'patch') => spawnSync(process.execPath, [
+    '--import', './install.mjs', 'scripts/bump-release.mjs', target,
+  ], {
+    cwd: f.dir, encoding: 'utf8',
+    env: { ...process.env, FIXTURE_STATUS: String(status), RELEASE_PUBLISH: 'false', GITHUB_REF: tag },
+  });
+  for (const invalid of ['01.2.3', '1.2.3-beta.01', '1.2.3-', 'v1.2.3']) {
+    assert.notEqual(bump(0, '', invalid).status, 0);
+    f.unchanged();
+    assert.equal(fs.existsSync(lockfile), false);
+  }
+  const failure = bump(7);
+  assert.equal(failure.status, 7, failure.stderr);
+  f.unchanged();
+  assert.equal(fs.existsSync(lockfile), false);
+  fs.writeFileSync(lockfile, 'previous\n');
+  assert.match(bump(0, 'refs/tags/node-addon-system-v1.2.3').stderr, /tag\/version mismatch/);
+  f.unchanged();
+  assert.equal(fs.readFileSync(lockfile, 'utf8'), 'previous\n');
+  completed(bump(0));
+  assert.equal(fs.readFileSync(lockfile, 'utf8'), 'updated');
+  for (const dir of ['.', 'packages/entry', 'packages/linux-x64']) {
+    assert.equal(JSON.parse(fs.readFileSync(path.join(f.dir, dir, 'package.json'), 'utf8')).version, '1.2.4');
+  }
+  completed(bump(0, '', '1.3.0-rc.1+work.5'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.dir, 'package.json'), 'utf8')).version, '1.3.0-rc.1+work.5');
+});
+
 test('invalid workflow identity fails before deleting existing pack output', (t) => {
   const f = fixture(t);
   fs.mkdirSync(path.join(f.dir, 'output'));

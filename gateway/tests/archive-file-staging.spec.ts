@@ -1,6 +1,6 @@
 /** Private archive staging retains both the original bytes and any subsequent path occupant. */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -38,7 +38,7 @@ it('uses the staged identity after restart even when the old name is reused', as
   const result = await new ArchiveFileStaging(state).clean('node-content', row, false, { ...project, proof: undefined }, async () => true)
   expect(result.status).toBe('deleted')
   await expect(readFile(row.local_path, 'utf8')).resolves.toBe('later attachment')
-  expect(await readdir(staging)).toHaveLength(1)
+  expect((await readdir(staging)).some(name => name.endsWith('.attachment'))).toBe(true)
   if (result.status === 'deleted') await result.acknowledge?.()
   expect(await readdir(staging)).toEqual([])
 })
@@ -82,4 +82,50 @@ it('preserves a detached file that changes while the final reference check is ru
   expect(result).toEqual({ status: 'deferred', error: 'The staged attachment changed before deletion.' })
   await expect(files.clean('predecessor', row, false, undefined, async () => true)).resolves.toMatchObject({ status: 'deferred' })
   await expect(readFile(row.local_path, 'utf8')).resolves.toBe('modified bytes held by a prior writer')
+})
+
+it('restores staged bytes when a reference returns between the claim and acknowledgement', async () => {
+  const { state, staging, row, bytes } = await fixture()
+  let referenced = false
+  const result = await new ArchiveFileStaging(state).clean('predecessor', row, false, undefined, async () => !referenced)
+  expect(result.status).toBe('deleted')
+  referenced = true
+  if (result.status === 'deleted') await result.acknowledge?.()
+  await expect(readFile(row.local_path, 'utf8')).resolves.toBe(bytes)
+  expect(await readdir(staging)).toEqual([])
+})
+
+async function interruptedReceipt() {
+  const data = await fixture()
+  const files = new ArchiveFileStaging(data.state)
+  const result = await files.clean('predecessor', data.row, false, undefined, async () => { throw new Error('paused claim') })
+  expect(result.status).toBe('deferred')
+  const entries = await readdir(data.staging)
+  return {
+    ...data, files,
+    receipt: join(data.staging, entries.find(name => name.endsWith('.json'))!),
+    cargo: join(data.staging, entries.find(name => name.endsWith('.attachment'))!),
+  }
+}
+
+it.each(['incomplete', 'unrecognized'])('quarantines an %s staging receipt and retains the attachment', async kind => {
+  const { files, receipt, cargo, row, bytes } = await interruptedReceipt()
+  const previous = await readFile(receipt, 'utf8')
+  const saved = kind === 'incomplete' ? previous.slice(0, -1) : JSON.stringify({ ...JSON.parse(previous), state: 'legacy' })
+  await writeFile(receipt, saved)
+  const result = await files.clean('predecessor', row, false, undefined, async () => true)
+  expect(result.status).toBe('quarantined')
+  expect(await readFile(receipt, 'utf8')).toBe(saved)
+  expect(await readFile(cargo, 'utf8')).toBe(bytes)
+})
+
+it('quarantines a prepared receipt when its source was edited before the move', async () => {
+  const { files, receipt, cargo, row } = await interruptedReceipt()
+  await rename(cargo, row.local_path)
+  await writeFile(row.local_path, 'updated project note')
+  const previous = await readFile(receipt, 'utf8')
+  const result = await files.clean('predecessor', row, false, undefined, async () => true)
+  expect(result.status).toBe('quarantined')
+  expect(await readFile(receipt, 'utf8')).toBe(previous)
+  expect(await readFile(row.local_path, 'utf8')).toBe('updated project note')
 })

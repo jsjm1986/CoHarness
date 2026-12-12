@@ -1,12 +1,21 @@
 import { cpSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testConfig } from './test-config.ts'
 import { computeLaunchStamps, policyPatchText } from '../src/launch-stamp.ts'
 import { readReleaseRuntimeDigest, verifyReleaseRuntimeDigest, writeReleaseRuntimeDigest } from '../src/runtime-dependency-fingerprint.ts'
 import { INSTANCE_PROFILE } from '../src/instances.ts'
 import type { GatewayConfig } from '../src/config.ts'
+
+const supervisor = vi.hoisted(() => ({ resolver: undefined as Buffer | undefined }))
+vi.mock('node:fs', async original => {
+  const fs = await original<typeof import('node:fs')>()
+  return { ...fs, readFileSync(path: Parameters<typeof fs.readFileSync>[0], options: Parameters<typeof fs.readFileSync>[1]) {
+    if (supervisor.resolver && typeof path === 'string' && path.endsWith('windows-system-executable.ts')) return supervisor.resolver
+    return fs.readFileSync(path, options)
+  } }
+})
 
 const roots: string[] = []
 const dep = (root: string): string => join(root, 'apps', 'cli', 'node_modules', '@fixture', 'runtime')
@@ -76,6 +85,29 @@ describe('computeLaunchStamps', () => {
     const after = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)
     for (const stamp of before.stamps) expect(after.stamps.has(stamp)).toBe(false)
   })
+
+  it('retires local generations on a supervisor system executable resolver update', () => {
+    const { cfg } = fixture()
+    cfg.launcher = 'local'
+    const before = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)
+    try {
+      supervisor.resolver = Buffer.from('export const version = 2\n')
+      const after = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)
+      for (const stamp of before.stamps) expect(after.stamps.has(stamp)).toBe(false)
+    } finally { supervisor.resolver = undefined }
+  })
+
+  it.each([[['--enable-source-maps']], [['--conditions', 'development', '--no-warnings']]])(
+    'retires an external entry updated in place after Node options %j', options => {
+      const { root, cfg } = fixture()
+      const script = join(root, 'custom.mjs')
+      cfg.dshCommand = [process.execPath, ...options, script, 'web', '--no-open']
+      writeFileSync(script, 'void 1\n')
+      const before = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)
+      writeFileSync(script, 'void 2\n')
+      const after = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)
+      for (const stamp of before.stamps) expect(after.stamps.has(stamp)).toBe(false)
+    })
 
   it('replaces the launch identities of both Runtime kinds after a package-source policy change', () => {
     const { cfg } = fixture()

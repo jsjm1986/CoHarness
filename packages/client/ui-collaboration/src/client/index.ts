@@ -127,6 +127,7 @@ export function apply(ctx: ClientContext): void {
     syncPolicy()
     return () => {
       unsubscribe()
+      projectUiPolicy?.set('personal')
       projectUiPolicy?.setVerifiedAccountId(undefined)
       projectUiPolicy?.setAccountPermissions('unknown')
       projectUiPolicy?.setStewardProjects([])
@@ -163,7 +164,9 @@ export function apply(ctx: ClientContext): void {
     const reusable = await next()
     if (!reusable) return false
     const snapshot = collaboration.getSnapshot()
-    if (snapshot.status !== 'ready' || snapshot.context?.scope.kind !== 'project') return true
+    const target = request.options.runtimeTarget
+    if ((target ?? snapshot.context?.scope)?.kind !== 'project') return true
+    if (snapshot.status !== 'ready' || !snapshot.contextVerified) return false
     const expected = request.options.visibility
     if (expected === undefined) return false
     const id = request.options.runtimeTarget === undefined

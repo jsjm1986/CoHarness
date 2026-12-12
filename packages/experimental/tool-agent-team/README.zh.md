@@ -36,6 +36,8 @@ kind: "package-reference"
 <a id="tools-and-authority"></a>
 ## Tools and authority
 
+按相对路径分配任务前，请确认每个任务使用的检出目录和基准目录。各成员可以独立切换工作目录。
+
 任务创建和编辑的参数说明列出[写入范围上限](../agent-team/README.zh.md)。已有任务修订保留先前保存的前缀。
 
 生成的[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-experimental-tool-agent-team)拥有精确 schema。适配器提供 `team_task_create`、`team_task_list`、`team_task_get` 与 `team_task_update`；每项注册都以 `ctx.agentTeams.isEnabled(caller)` 为条件，因此工具发现与策略节只在 Team 会话中出现。

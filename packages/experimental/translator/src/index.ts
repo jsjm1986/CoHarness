@@ -4,7 +4,7 @@ import z from '@deepseek-ai/schemastery'
 import type { TranslationProvider, TranslationRequest, TranslationSpec } from './types.ts'
 import { TranslationError } from './error.ts'
 import { anonymousRecipe, translateText } from './provider.ts'
-import { DEFAULT_MAX_INDEX_CHARS, TranslationStorage } from './storage.ts'
+import { DEFAULT_INDEX_READ_EVENTS, DEFAULT_MAX_INDEX_CHARS, TranslationStorage } from './storage.ts'
 import { addAbortListener } from 'node:events'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { availablePaidProviders, deepseekRecipe, translateWithDeepSeek } from './deepseek.ts'
@@ -35,6 +35,8 @@ export interface Config {
   maxTextChars: number
   /** Maximum retained UTF-16 code units of translation identities and results per indexed Session. */
   maxIndexChars: number
+  /** Maximum events per durable translation history read. */
+  indexReadEvents: number
   /** Maximum anonymous JSON-body bytes or paid assembled UTF-8 translation bytes. */
   maxResponseBytes: number
   /** Deadline for native admission and complete translation output, in milliseconds. */
@@ -60,6 +62,7 @@ export default class Translator extends Service {
     timeoutMs: z.natural().min(1).max(2_147_483_647).default(10_000),
     maxTextChars: z.natural().min(2).default(4_000),
     maxIndexChars: z.natural().default(DEFAULT_MAX_INDEX_CHARS),
+    indexReadEvents: z.natural().min(1).default(DEFAULT_INDEX_READ_EVENTS),
     maxResponseBytes: z.natural().min(1).default(1024 * 1024),
     deepseekTimeoutMs: z.natural().min(1).max(2_147_483_647).default(60_000),
     deepseekMaxOutputTokens: z.natural().min(1).default(8192),
@@ -71,7 +74,7 @@ export default class Translator extends Service {
 
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'translator')
-    this.storage = new TranslationStorage(ctx, config.maxIndexChars)
+    this.storage = new TranslationStorage(ctx, config.maxIndexChars, config.indexReadEvents)
     ctx.effect(() => async () => {
       this.lifetime.abort(new Error('Translator service disposed'))
       await Promise.allSettled(this.pending)

@@ -86,6 +86,7 @@ export function apply(ctx: ClientContext): void {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
     return async () => {
       firstSubscription?.resolve(false)
+      mirror.dispose()
       for (const dispose of disposers) dispose()
       if (typeof window !== 'undefined') window.removeEventListener('focus', onFocus)
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)

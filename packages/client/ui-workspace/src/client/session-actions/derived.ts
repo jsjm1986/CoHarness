@@ -10,16 +10,14 @@ import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
  * @returns the projected observable, subscribing through the source.
  */
 export function derive<S, T>(source: HostObservable<S>, project: (snapshot: S) => T): HostObservable<T> {
-  let seen: S | undefined
-  let value: T | undefined
+  let cached: { snapshot: S; value: T } | undefined
   return {
     getSnapshot: () => {
       const snapshot = source.getSnapshot()
-      if (value === undefined || snapshot !== seen) {
-        seen = snapshot
-        value = project(snapshot)
+      if (cached === undefined || !Object.is(snapshot, cached.snapshot)) {
+        cached = { snapshot, value: project(snapshot) }
       }
-      return value
+      return cached.value
     },
     subscribe: listener => source.subscribe(listener),
   }
@@ -39,19 +37,15 @@ export function derivePair<A, B, T>(
   second: HostObservable<B>,
   project: (firstSnapshot: A, secondSnapshot: B) => T,
 ): HostObservable<T> {
-  let seenFirst: A | undefined
-  let seenSecond: B | undefined
-  let value: T | undefined
+  let cached: { first: A; second: B; value: T } | undefined
   return {
     getSnapshot: () => {
       const firstSnapshot = first.getSnapshot()
       const secondSnapshot = second.getSnapshot()
-      if (value === undefined || firstSnapshot !== seenFirst || secondSnapshot !== seenSecond) {
-        seenFirst = firstSnapshot
-        seenSecond = secondSnapshot
-        value = project(firstSnapshot, secondSnapshot)
+      if (cached === undefined || !Object.is(firstSnapshot, cached.first) || !Object.is(secondSnapshot, cached.second)) {
+        cached = { first: firstSnapshot, second: secondSnapshot, value: project(firstSnapshot, secondSnapshot) }
       }
-      return value
+      return cached.value
     },
     subscribe: (listener) => {
       const offFirst = first.subscribe(listener)

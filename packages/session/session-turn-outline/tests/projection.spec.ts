@@ -72,7 +72,7 @@ describe('turn outline projection unit', () => {
     const { ctx, session } = await harness(true)
     expect(outlineOf(ctx, session)).toEqual([])
     expect(ctx.sessionProjections.checkpoint(session).turnOutline)
-      .toEqual({ ver: 2, seq: -1, val: { turns: [], draft: '' } })
+      .toEqual({ ver: 3, seq: -1, val: { turns: [], draft: '' } })
   })
 
   it('folds each turn with its boundary seq, first prompt, and turn-end response', async () => {
@@ -137,6 +137,18 @@ describe('turn outline projection unit', () => {
     expect(entry?.response).toHaveLength(120)
   })
 
+  it('keeps exact-length previews and counts only visible text after collapsing whitespace', async () => {
+    const { ctx, session } = await harness(true)
+    session.append('turn/start', { turn: 1 })
+    appendPrompt(session, `${'p'.repeat(48)}🙂   `)
+    appendAssistant(session, 1, 1, `a${' '.repeat(4000)}${'r'.repeat(118)}`)
+    endTurn(session, 1)
+    expect(outlineOf(ctx, session)[0]).toMatchObject({
+      prompt: `${'p'.repeat(48)}🙂`,
+      response: `a ${'r'.repeat(118)}`,
+    })
+  })
+
   it('keeps an emoji intact when its code units cross a preview limit', async () => {
     const { ctx, session } = await harness(true)
     session.append('turn/start', { turn: 1 })
@@ -196,14 +208,12 @@ describe('turn outline projection unit', () => {
       data: { message: { content: blocks } },
     }) as unknown as SessionEvent
     const base: TurnOutlineState = { turns: [{ turn: 1, seq: SessionSeq(0), prompt: 'p', response: '' }], draft: '' }
-    // Non-text blocks are skipped; whitespace-heavy short blocks cross the raw
-    // reading bound early, so the collapsed (short) draft still marks the
-    // unread remainder with an ellipsis.
+    // Only the normalized text counts against the response budget.
     const airy = Array.from({ length: 40 }, (_, index) => ({ type: 'text', text: `w${String(index)}${' '.repeat(20)}` }))
     const buffered = def.apply(base, assistant([{ type: 'tool-call' }, ...airy]))
     expect(buffered.draft.startsWith('w0 w1 ')).toBe(true)
     expect(buffered.draft.endsWith('…')).toBe(true)
-    expect(buffered.draft.length).toBeLessThan(120)
+    expect(buffered.draft).toHaveLength(120)
     // The same draft again, or a text-free message, changes nothing.
     expect(def.apply(buffered, assistant([{ type: 'tool-call' }, ...airy]))).toBe(buffered)
     expect(def.apply(buffered, assistant([{ type: 'text', text: '   ' }]))).toBe(buffered)

@@ -37,8 +37,8 @@ export interface AuthenticatedParticipant {
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionStateMap {
-    /** Session-bound human input fingerprints indexed by actor and operation. */
-    acceptedPromptReceipts: Record<string, { digest: string; seq: number }>
+    /** Immutable receipt batches, newest first. A null slot has merged into a larger batch. */
+    acceptedPromptReceipts: Array<Record<string, { digest: string; seq: number }> | null>
     sessionListMetadata: SessionListMetadata
     imageLimits: null
     queuedInbox: {

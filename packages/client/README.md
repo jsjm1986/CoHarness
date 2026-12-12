@@ -58,7 +58,7 @@ The subsystem reference is [client-modules.md](../../docs/subsystems/client-modu
 
 The shared [Client build preset](tsdown.client.ts) removes whitespace and ordinary documentation comments from dynamic `client.js` entries and their lazy chunks, with semantic compression and identifier mangling disabled. Function and class names, module-table requests, legal notices, and source maps with original source content remain available. Node and statically linked library outputs retain their own build settings; [the build-layering decision](../../.agents/notes/implemented/architecture/2026-08-15-client-shells-and-dynamic-packages.md) explains the scope.
 
-CSS Modules scopes and style-injection keys use the package id and the stylesheet path below `src/`, with the basename used outside `src/`. Equivalent source trees emit identical styles across checkout directories; physical files remain watch dependencies. The [stylesheet identity decision](../../.agents/notes/implemented/bug-fix/2026-10-15-client-css-injector-dedup-key.md) covers package isolation and same-named files.
+CSS Modules scopes and style-injection keys use the package id and the stylesheet path below `src/`, with the basename used outside `src/`. Equivalent source trees emit identical styles across checkout directories; physical files remain watch dependencies. Local and global CSS Modules compositions retain every class token. Static packages emit each stylesheet once per build, including CSS-only rebuilds. Both build faces watch the package manifest and reload their dependency lists on the next build. The [stylesheet identity decision](../../.agents/notes/implemented/bug-fix/2026-10-15-client-css-injector-dedup-key.md) covers package isolation and same-named files.
 
 ## Summary
 

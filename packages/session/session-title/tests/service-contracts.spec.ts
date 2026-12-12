@@ -162,6 +162,27 @@ describe('SessionTitleService configuration and refresh boundaries', () => {
     expect(disposeSignal?.aborted).toBe(true)
   })
 
+  it('cancels a queued explicit fallback without cancelling another caller', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const session = startSession(ctx, 'cancel-fallback')
+    appendPrompt(session, 'Write only for a live caller')
+    await ctx.plugin(SessionTitleService, CONFIG)
+    const cancelled = new AbortController()
+    const refresh = ctx.sessionTitle.refresh(session, cancelled.signal)
+    cancelled.abort(new Error('cancel first'))
+    await expect(refresh).rejects.toThrow('cancel first')
+    expect(ctx.sessionTitle.get(session)).toBeUndefined()
+
+    const second = new AbortController()
+    const pending = ctx.sessionTitle.refresh(session, second.signal)
+    const live = ctx.sessionTitle.refresh(session)
+    second.abort(new Error('cancel second'))
+    await expect(pending).rejects.toThrow('cancel second')
+    await expect(live).resolves.toMatchObject({ source: { kind: 'fallback' } })
+    expect(session.snapshotEvents().filter(event => event.type === 'session/title')).toHaveLength(1)
+  })
+
   it('shares one fallback across concurrent refreshes', async () => {
     const ctx = await setup()
     const seed = Session.create(SessionId('fallback-concurrency-seed'))

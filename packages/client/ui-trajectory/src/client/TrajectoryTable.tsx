@@ -73,6 +73,20 @@ const KIND_LABEL_KEY: Record<TrajectoryCellKind, TrajectoryKey> = {
   subtool: 'kind.subtool',
 }
 
+const KIND_CLASS: Record<TrajectoryCellKind, string | undefined> = {
+  system: css.systemNeutral,
+  user: css.user,
+  context: css.contextGreen,
+  compacted: css.compacted,
+  message: css.assistantVioletBright,
+  tool: css.toolAmber,
+  subtool: css.subtoolAmber,
+}
+
+function kindBadgeClass(kind: TrajectoryCellKind): string {
+  return [css.kindTag, KIND_CLASS[kind]].join(' ')
+}
+
 function ToolWrenchIcon(): ReactNode {
   return (
     <svg
@@ -2828,21 +2842,7 @@ export function TrajectoryTable({
                                 className={css.kindSlot}
                               >
                                 <span
-                                  className={`${css.kindTag} ${
-                                    record.cell.kind === 'system'
-                                      ? css.systemNeutral
-                                      : record.cell.kind === 'context'
-                                        ? css.contextGreen
-                                        : record.cell.kind === 'compacted'
-                                          ? css.compacted
-                                          : record.cell.kind === 'tool'
-                                            ? css.toolAmber
-                                            : record.cell.kind === 'message'
-                                              ? css.assistantVioletBright
-                                              : record.cell.kind === 'subtool'
-                                                ? css.subtoolAmber
-                                                : css[record.cell.kind]
-                                  }`}
+                                  className={kindBadgeClass(record.cell.kind)}
                                   data-role-kind={record.cell.kind}
                                 >
                                   <Tooltip
@@ -3036,26 +3036,13 @@ export function TrajectoryTable({
                   : promptSelected
                     ? (
                       <>
-                        <span className={`${css.kindTag} ${css.systemNeutral}`} data-trajectory-details-kind="">{t('kind.system')}</span>
+                        <span className={kindBadgeClass('system')} data-trajectory-details-kind="">{t('kind.system')}</span>
                         <span className={css.detailsLocation}>{selected?.cell.text}</span>
                       </>
                     )
                     : selected !== undefined && (
                       <>
-                        <span className={`${css.kindTag} ${
-                          selected.cell.kind === 'context'
-                            ? css.contextGreen
-                            : selected.cell.kind === 'compacted'
-                              ? css.compacted
-                              : selected.cell.kind === 'tool'
-                                ? css.toolAmber
-                                : selected.cell.kind === 'message'
-                                  ? css.assistantVioletBright
-                                  : selected.cell.kind === 'subtool'
-                                    ? css.subtoolAmber
-                                    : css[selected.cell.kind]
-                        }`} data-trajectory-details-kind=""
-                        >
+                        <span className={kindBadgeClass(selected.cell.kind)} data-trajectory-details-kind="">
                           {t(KIND_LABEL_KEY[selected.cell.kind])}
                         </span>
                         <span className={css.detailsLocation}>

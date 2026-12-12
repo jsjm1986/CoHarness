@@ -140,8 +140,7 @@ export class EventsService {
     this.on('internal/listener', function (this: Context, name, listener, options: EventOptions) {
       if (name === 'internal/update' && !options.global) {
         const hooks = this.fiber._hooks['internal/update'] ??= new DisposableList()
-        const method = options.prepend ? 'unshift' : 'push'
-        return hooks[method](listener)
+        return hooks.push(listener, options.prepend)
       }
     })
 
@@ -164,8 +163,8 @@ export class EventsService {
    */
   dispatch(type: string, args: any[]) {
     const thisArg = typeof args[0] === 'object' || typeof args[0] === 'function' ? args.shift() : null
-    const name: string = args.shift()
-    if (!name.startsWith('internal/')) {
+    const name: string | symbol = args.shift()
+    if (typeof name !== 'string' || !name.startsWith('internal/')) {
       this.emit('internal/dispatch', type, name, args, thisArg)
     }
     const filter = thisArg?.[Context.filter]
@@ -181,7 +180,7 @@ export class EventsService {
    * @returns a promise resolving once every listener has settled.
    */
   async parallel(...args: any[]) {
-    const results = await Promise.allSettled(this.dispatch('emit', args).map(async cb => cb(...args)))
+    const results = await Promise.allSettled(this.dispatch('parallel', args).map(async cb => cb(...args)))
     const errors = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
     if (errors.length) throw new AggregateError(errors.map(error => error.reason))
   }
@@ -309,8 +308,12 @@ export class EventsService {
    * @param options — listener options; a boolean is shorthand for `prepend`.
    * @returns a disposer removing the listener; `true` if it was still registered.
    */
-  once(name: string, listener: (...args: any) => any, options?: boolean | EventOptions) {
+  once(name: string | symbol, listener: (...args: any) => any, options?: boolean | EventOptions) {
+    let called = false
     const dispose = this.on(name, function (...args: any[]) {
+      // Reentrant dispatch may already have called this listener from another snapshot.
+      if (called) return
+      called = true
       dispose()
       return listener.apply(this, args)
     }, options)
@@ -346,7 +349,7 @@ export interface Events {
   /** Waterfall: a service is being written through the context proxy. */
   'internal/set'(ctx: Context, name: string, value: any, error: Error, next: () => boolean): boolean
   /** Bail: a listener is being registered; a non-null result replaces registration. */
-  'internal/listener'(this: Context, name: string, listener: any, prepend: boolean): void
+  'internal/listener'(this: Context, name: string | symbol, listener: any, prepend: boolean): void
   /** An event is being dispatched to listeners (fired for non-internal events only). */
-  'internal/dispatch'(mode: DispatchMode, name: string, args: any[], thisArg: any): void
+  'internal/dispatch'(mode: DispatchMode, name: string | symbol, args: any[], thisArg: any): void
 }

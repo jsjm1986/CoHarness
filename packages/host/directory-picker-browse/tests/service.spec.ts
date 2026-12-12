@@ -1,51 +1,114 @@
 /** Behavior of the browse backend over a real temporary directory tree. */
 
 import { realpathSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, parse } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { DirectoryPickerError } from '@deepseek-ai/dsh-host-directory-picker'
 import type { DirectoryPickerBrowseCapability } from '@deepseek-ai/dsh-host-directory-picker'
 import BrowseDirectoryPicker, { boundedInsert, fullyQualified, raceAbort } from '../src/index.ts'
-import type { ListingCandidate } from '../src/index.ts'
+import type { Config, ListingCandidate } from '../src/index.ts'
 
-let root: string
-let capability: DirectoryPickerBrowseCapability
-let dispose: () => Promise<void>
-
-beforeAll(async () => {
-  root = await mkdtemp(join(tmpdir(), 'dsh-browse-'))
-  await mkdir(join(root, 'projects'))
-  await mkdir(join(root, 'projects', 'harness'))
-  await mkdir(join(root, '.hidden-dir'))
-  await writeFile(join(root, 'notes.txt'), 'not a directory')
-  await symlink(join(root, 'projects'), join(root, 'linked'), 'junction')
-  await symlink(join(root, 'gone'), join(root, 'broken'), 'junction')
-  try {
-    await symlink(join(root, 'notes.txt'), join(root, 'file-link'))
-  } catch {
-    // Windows denies unprivileged file symlinks; the file-link row only
-    // feeds the POSIX lanes' coverage of the symlink-to-file arm, and every
-    // assertion below expects it to be filtered out anyway.
-  }
-
-  const ctx = new Context()
-  const fiber = ctx.plugin(BrowseDirectoryPicker)
+async function loadBrowse(ctx: Context, config?: Config): Promise<DirectoryPickerBrowseCapability> {
+  const fiber = ctx.plugin(BrowseDirectoryPicker, config)
   await fiber.await()
   const picked = ctx.get('directoryPicker')!.capability()
   if (picked.kind !== 'browse') throw new Error('browse backend must advertise the browse capability')
-  capability = picked
-  dispose = () => fiber.dispose()
-})
+  return picked
+}
 
-afterAll(async () => {
-  await dispose()
-  await rm(root, { recursive: true, force: true })
+/** Grant paths are read at activation. Restore them before handing the browser to the test. */
+async function browseTree<T>(prefix: string, prepare: (dir: string, ctx: Context) => Promise<T>) {
+  const previousGrants = process.env.DSH_DIRECTORY_GRANTS
+  const previousHome = process.env.DSH_HOME
+  const dir = await mkdtemp(join(tmpdir(), prefix))
+  let ctx: Context | undefined
+  async function dispose() {
+    try {
+      await ctx?.fiber.dispose()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+  try {
+    ctx = new Context()
+    const data = await prepare(dir, ctx)
+    const capability = await loadBrowse(ctx)
+    return { data, capability, dispose }
+  } catch (error) {
+    await dispose()
+    throw error
+  } finally {
+    if (previousGrants === undefined) delete process.env.DSH_DIRECTORY_GRANTS
+    else process.env.DSH_DIRECTORY_GRANTS = previousGrants
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+  }
+}
+
+describe('browse fixture cleanup', () => {
+  it.each(['setup', 'release'])('restores grant paths and removes the tree after %s fails', async (stage) => {
+    vi.stubEnv('DSH_DIRECTORY_GRANTS', undefined)
+    vi.stubEnv('DSH_HOME', 'original-home')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const failure = new Error(stage)
+    const released = vi.fn()
+    let directory!: string
+    const pending = browseTree('dsh-browse-cleanup-', async (dir, ctx) => {
+      directory = dir
+      onTestFinished(() => rm(dir, { recursive: true, force: true }))
+      ctx.effect(() => released)
+      await mkdir(join(dir, 'child'))
+      process.env.DSH_DIRECTORY_GRANTS = join(dir, 'directory-grants.json')
+      delete process.env.DSH_HOME
+      if (stage === 'setup') throw failure
+      const release = ctx.fiber.dispose.bind(ctx.fiber)
+      const spy = vi.spyOn(ctx.fiber, 'dispose').mockImplementationOnce(async () => {
+        await release()
+        throw failure
+      })
+      onTestFinished(() => { spy.mockRestore() })
+    })
+    if (stage === 'setup') {
+      await expect(pending).rejects.toBe(failure)
+    } else {
+      const tree = await pending
+      await expect(tree.dispose()).rejects.toBe(failure)
+    }
+    expect(released).toHaveBeenCalledOnce()
+    expect(process.env.DSH_DIRECTORY_GRANTS).toBeUndefined()
+    expect(process.env.DSH_HOME).toBe('original-home')
+    await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
 })
 
 describe('BrowseDirectoryPicker', () => {
+  let root: string
+  let capability: DirectoryPickerBrowseCapability
+
+  beforeAll(async () => {
+    const tree = await browseTree('dsh-browse-', async (dir) => {
+      root = dir
+      await mkdir(join(root, 'projects'))
+      await mkdir(join(root, 'projects', 'harness'))
+      await mkdir(join(root, '.hidden-dir'))
+      await writeFile(join(root, 'notes.txt'), 'not a directory')
+      await symlink(join(root, 'projects'), join(root, 'linked'), 'junction')
+      await symlink(join(root, 'gone'), join(root, 'broken'), 'junction')
+      try {
+        await symlink(join(root, 'notes.txt'), join(root, 'file-link'))
+      } catch {
+        // Windows denies unprivileged file symlinks; the file-link row only
+        // feeds the POSIX lanes' coverage of the symlink-to-file arm, and every
+        // assertion below expects it to be filtered out anyway.
+      }
+    })
+    capability = tree.capability
+    return tree.dispose
+  })
+
   it('lists directories only, flags hidden rows, follows symlinks, skips broken links, sorts by name', async () => {
     const listing = await capability.list(root)
     expect(listing.path).toBe(root)
@@ -60,11 +123,8 @@ describe('BrowseDirectoryPicker', () => {
 
   it('cuts a level at maxEntries keeping the name-sorted head, and flags the cut', async () => {
     const ctx = new Context()
-    const fiber = ctx.plugin(BrowseDirectoryPicker, { maxEntries: 1, readBatchEntries: 1 })
-    await fiber.await()
-    const bounded = ctx.get('directoryPicker')!.capability()
-    if (bounded.kind !== 'browse') throw new Error('browse backend must advertise the browse capability')
     try {
+      const bounded = await loadBrowse(ctx, { maxEntries: 1, readBatchEntries: 1 })
       const cut = await bounded.list(root)
       expect(cut.entries.map(entry => entry.name)).toEqual(['.hidden-dir'])
       expect(cut.truncated).toBe(true)
@@ -80,7 +140,7 @@ describe('BrowseDirectoryPicker', () => {
       expect(inWindow.entries.map(entry => entry.name)).toEqual(['a'])
       expect(inWindow.truncated).toBe(true)
     } finally {
-      await fiber.dispose()
+      await ctx.fiber.dispose()
     }
   })
 
@@ -236,44 +296,26 @@ describe('BrowseDirectoryPicker grant roots', () => {
   let alpha: string
   let beta: string
   let grantCapability: DirectoryPickerBrowseCapability
-  let grantDispose: () => Promise<void>
-  let previousGrants: string | undefined
-  let previousHome: string | undefined
 
   beforeAll(async () => {
-    grantsRoot = realpathSync.native(await mkdtemp(join(tmpdir(), 'dsh-browse-grants-')))
-    alpha = await mkdir(join(grantsRoot, 'alpha')).then(() => realpathSync.native(join(grantsRoot, 'alpha')))
-    beta = await mkdir(join(grantsRoot, 'beta')).then(() => realpathSync.native(join(grantsRoot, 'beta')))
-    const grantsFile = join(grantsRoot, 'directory-grants.json')
-    await writeFile(grantsFile, JSON.stringify([
-      { path: alpha, mode: 'rw', label: 'Alpha Project' },
-      { path: beta, mode: 'ro', label: '' },
-      null,
-      'skip',
-      { path: join(grantsRoot, 'ghost'), mode: 'rw' },
-      { path: alpha, mode: 'xx' },
-    ]))
-    previousGrants = process.env.DSH_DIRECTORY_GRANTS
-    previousHome = process.env.DSH_HOME
-    process.env.DSH_DIRECTORY_GRANTS = grantsFile
-    delete process.env.DSH_HOME
-
-    const ctx = new Context()
-    const fiber = ctx.plugin(BrowseDirectoryPicker)
-    await fiber.await()
-    const picked = ctx.get('directoryPicker')!.capability()
-    if (picked.kind !== 'browse') throw new Error('browse backend must advertise the browse capability')
-    grantCapability = picked
-    grantDispose = () => fiber.dispose()
-  })
-
-  afterAll(async () => {
-    await grantDispose()
-    if (previousGrants === undefined) delete process.env.DSH_DIRECTORY_GRANTS
-    else process.env.DSH_DIRECTORY_GRANTS = previousGrants
-    if (previousHome === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = previousHome
-    await rm(grantsRoot, { recursive: true, force: true })
+    const tree = await browseTree('dsh-browse-grants-', async (dir) => {
+      grantsRoot = realpathSync.native(dir)
+      alpha = await mkdir(join(grantsRoot, 'alpha')).then(() => realpathSync.native(join(grantsRoot, 'alpha')))
+      beta = await mkdir(join(grantsRoot, 'beta')).then(() => realpathSync.native(join(grantsRoot, 'beta')))
+      const grantsFile = join(grantsRoot, 'directory-grants.json')
+      await writeFile(grantsFile, JSON.stringify([
+        { path: alpha, mode: 'rw', label: 'Alpha Project' },
+        { path: beta, mode: 'ro', label: '' },
+        null,
+        'skip',
+        { path: join(grantsRoot, 'ghost'), mode: 'rw' },
+        { path: alpha, mode: 'xx' },
+      ]))
+      process.env.DSH_DIRECTORY_GRANTS = grantsFile
+      delete process.env.DSH_HOME
+    })
+    grantCapability = tree.capability
+    return tree.dispose
   })
 
   it('lists only the grant roots for an absent path, using label or basename', async () => {
@@ -321,88 +363,43 @@ describe('BrowseDirectoryPicker grant roots', () => {
 
 describe('BrowseDirectoryPicker grant file fallbacks', () => {
   it('lists OS home when the grants file is not a JSON array', async () => {
-    const dir = realpathSync.native(await mkdtemp(join(tmpdir(), 'dsh-browse-bad-grants-')))
-    const file = join(dir, 'directory-grants.json')
-    await writeFile(file, JSON.stringify({ path: dir, mode: 'rw' }))
-    const previous = process.env.DSH_DIRECTORY_GRANTS
-    process.env.DSH_DIRECTORY_GRANTS = file
-    try {
-      const ctx = new Context()
-      const fiber = ctx.plugin(BrowseDirectoryPicker)
-      await fiber.await()
-      const picked = ctx.get('directoryPicker')!.capability()
-      if (picked.kind !== 'browse') throw new Error('browse backend must advertise the browse capability')
-      try {
-        const listing = await picked.list()
-        expect(listing.path).toBe(homedir())
-      } finally {
-        await fiber.dispose()
-      }
-    } finally {
-      if (previous === undefined) delete process.env.DSH_DIRECTORY_GRANTS
-      else process.env.DSH_DIRECTORY_GRANTS = previous
-      await rm(dir, { recursive: true, force: true })
-    }
+    const tree = await browseTree('dsh-browse-bad-grants-', async (dir) => {
+      const file = join(dir, 'directory-grants.json')
+      await writeFile(file, JSON.stringify({ path: dir, mode: 'rw' }))
+      process.env.DSH_DIRECTORY_GRANTS = file
+    })
+    onTestFinished(tree.dispose)
+    expect((await tree.capability.list()).path).toBe(homedir())
   })
 
   it('reads $DSH_HOME/directory-grants.json when DSH_DIRECTORY_GRANTS is unset', async () => {
-    const dir = realpathSync.native(await mkdtemp(join(tmpdir(), 'dsh-browse-home-grants-')))
-    const project = realpathSync(await mkdir(join(dir, 'proj')).then(() => join(dir, 'proj')))
-    await writeFile(join(dir, 'directory-grants.json'), JSON.stringify([
-      { path: project, mode: 'rw', label: 'Home Project' },
-    ]))
-    const previousGrants = process.env.DSH_DIRECTORY_GRANTS
-    const previousHome = process.env.DSH_HOME
-    delete process.env.DSH_DIRECTORY_GRANTS
-    process.env.DSH_HOME = dir
-    try {
-      const ctx = new Context()
-      const fiber = ctx.plugin(BrowseDirectoryPicker)
-      await fiber.await()
-      const picked = ctx.get('directoryPicker')!.capability()
-      if (picked.kind !== 'browse') throw new Error('browse backend must advertise the browse capability')
-      try {
-        const listing = await picked.list()
-        expect(listing.entries).toEqual([
-          { name: 'Home Project', path: project, hidden: false },
-        ])
-      } finally {
-        await fiber.dispose()
-      }
-    } finally {
-      if (previousGrants === undefined) delete process.env.DSH_DIRECTORY_GRANTS
-      else process.env.DSH_DIRECTORY_GRANTS = previousGrants
-      if (previousHome === undefined) delete process.env.DSH_HOME
-      else process.env.DSH_HOME = previousHome
-      await rm(dir, { recursive: true, force: true })
-    }
+    const tree = await browseTree('dsh-browse-home-grants-', async (dir) => {
+      await mkdir(join(dir, 'proj'))
+      const project = realpathSync(join(dir, 'proj'))
+      await writeFile(join(dir, 'directory-grants.json'), JSON.stringify([
+        { path: project, mode: 'rw', label: 'Home Project' },
+      ]))
+      delete process.env.DSH_DIRECTORY_GRANTS
+      process.env.DSH_HOME = dir
+      return project
+    })
+    onTestFinished(tree.dispose)
+    expect((await tree.capability.list()).entries).toEqual([
+      { name: 'Home Project', path: tree.data, hidden: false },
+    ])
   })
 
   it('treats a filesystem-root grant as containing every descendant', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-browse-slash-grant-'))
-    const file = join(dir, 'directory-grants.json')
-    const target = realpathSync(dir)
-    const filesystemRoot = parse(target).root
-    await writeFile(file, JSON.stringify([{ path: filesystemRoot, mode: 'rw', label: 'System' }]))
-    const previous = process.env.DSH_DIRECTORY_GRANTS
-    process.env.DSH_DIRECTORY_GRANTS = file
-    try {
-      const ctx = new Context()
-      const fiber = ctx.plugin(BrowseDirectoryPicker)
-      await fiber.await()
-      const picked = ctx.get('directoryPicker')!.capability()
-      if (picked.kind !== 'browse') throw new Error('browse backend must advertise the browse capability')
-      try {
-        const listing = await picked.list(target)
-        expect(listing.path).toBe(target)
-        expect(listing.crumbs[0]).toMatchObject({ path: filesystemRoot })
-      } finally {
-        await fiber.dispose()
-      }
-    } finally {
-      if (previous === undefined) delete process.env.DSH_DIRECTORY_GRANTS
-      else process.env.DSH_DIRECTORY_GRANTS = previous
-      await rm(dir, { recursive: true, force: true })
-    }
+    const tree = await browseTree('dsh-browse-slash-grant-', async (dir) => {
+      const file = join(dir, 'directory-grants.json')
+      const target = realpathSync(dir)
+      await writeFile(file, JSON.stringify([{ path: parse(target).root, mode: 'rw', label: 'System' }]))
+      process.env.DSH_DIRECTORY_GRANTS = file
+      return target
+    })
+    onTestFinished(tree.dispose)
+    const listing = await tree.capability.list(tree.data)
+    expect(listing.path).toBe(tree.data)
+    expect(listing.crumbs[0]).toMatchObject({ path: parse(tree.data).root })
   })
 })

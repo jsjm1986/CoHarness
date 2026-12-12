@@ -70,6 +70,23 @@ it.each(['scope', 'retirement'] as const)('refuses document %s controls outside 
   await expect(collectDeploymentData(f.context, f.cfg)).rejects.toThrow('document-identity-control-location-changed')
 })
 
+it.each([true, false])('checks private files when the metadata directory is absent (retained=%s)', async (retained) => {
+  const f = await fixture()
+  await f.engine.dispose()
+  await mkdir(f.root, { recursive: true, mode: 0o700 })
+  await mkdir(f.locations.filesRoot, { recursive: true, mode: 0o700 })
+  if (retained) await writeFile(join(f.locations.filesRoot, 'retained'), 'saved')
+  const { files, snapshot } = await f.capture()
+  expect(snapshot.absent).toContain(f.locations.stateRoot)
+  if (retained) {
+    await expect(verifyGatewayDocumentBackup(snapshot, files)).rejects.toMatchObject({ code: 'ENOENT', path: f.locations.stateRoot })
+    await expect(restoreGatewayDocumentBackup(snapshot, files)).rejects.toMatchObject({ code: 'ENOENT', path: f.locations.stateRoot })
+  } else {
+    await verifyGatewayDocumentBackup(snapshot, files)
+    expect(await restoreGatewayDocumentBackup(snapshot, files)).toBe(0)
+  }
+})
+
 it('requires the document inventory when a backup contains scope ownership controls', async () => {
   const f = await fixture(), { files, snapshot } = await f.capture()
   await expect(verifyGatewayDocumentBackup({ ...snapshot,

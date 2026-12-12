@@ -35,7 +35,7 @@ function openMux(api: ApiProxy, abort: AbortController): {
   const question = new Promise<RpcRequest<Extract<MuxFrame, { type: 'question/requested' }>>>((resolve) => {
     resolveQuestion = resolve
   })
-  void (async () => {
+  const consuming = (async () => {
     for await (const envelope of api.events.mux({ rpcId: RpcId('question-mux'), payload: {} }, abort.signal)) {
       envelopes.push(envelope)
       if (envelope.payload.type === 'question/requested') {
@@ -43,6 +43,7 @@ function openMux(api: ApiProxy, abort: AbortController): {
       }
     }
   })()
+  onTestFinished(async () => { abort.abort(); await consuming })
   return { envelopes, waitForQuestion: () => question }
 }
 
@@ -114,7 +115,8 @@ describe('question response validation', () => {
     await expect(asked).resolves.toEqual({
       answers: [{ id: 'targets', selected: ['Code', 'Docs'], custom: 'Release notes' }],
     })
-    expect(mux.envelopes.some(item => item.payload.type === 'question/resolved')).toBe(true)
+    await expect.poll(() => mux.envelopes.some(item => item.payload.type === 'question/resolved'
+      && item.payload.questionRpcId === envelope.rpcId && item.payload.outcome === 'answered')).toBe(true)
     abort.abort()
   })
 

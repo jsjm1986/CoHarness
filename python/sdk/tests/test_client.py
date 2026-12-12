@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import inspect
+import io
+from types import SimpleNamespace
 import os
 import queue
 import sys
@@ -269,6 +271,41 @@ for line in sys.stdin:
     }
 
 
+def test_session_serialization_rejects_same_thread_reentry_before_waiting(tmp_path: Path) -> None:
+    harness = DeepSeekHarness(cwd=str(tmp_path))
+    finished = threading.Event()
+    failures: list[BaseException] = []
+
+    def nested_run() -> RunResult:
+        return harness._serialize_session("main", lambda: pytest.fail("unexpected nested turn"))
+
+    def run() -> None:
+        try:
+            harness._serialize_session("main", lambda: harness._serialize_session("child", nested_run))
+        except BaseException as error:
+            failures.append(error)
+        finally:
+            finished.set()
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    assert finished.wait(2), "callback blocked waiting for its own session"
+    worker.join()
+    assert len(failures) == 1
+    assert isinstance(failures[0], RuntimeError)
+    assert "main" in str(failures[0])
+    assert harness._session_locks == {}
+
+
+def test_stderr_keeps_reading_after_local_encoding_errors() -> None:
+    client = HarnessClient()
+    stream = io.BytesIO(b"before\xff\n" + b"ok\n" * 30000 + b"after\xe4")
+    client._proc = SimpleNamespace(stderr=stream)
+    client._stderr_loop()
+    assert stream.tell() == len(stream.getvalue())
+    assert client._stderr_lines[-1] == "after\ufffd"
+
+
 def test_session_run_invokes_notification_callback_before_returning(tmp_path: Path) -> None:
     script = tmp_path / "fake_runtime.py"
     script.write_text(
@@ -299,10 +336,13 @@ for line in sys.stdin:
         cwd=str(tmp_path),
     ) as harness:
         session = harness.start_session("main")
-        result = session.run(
-            "spawn a helper",
-            on_notification=lambda notification: seen.append(notification.method),
-        )
+
+        def observe(notification: Notification) -> None:
+            with pytest.raises(RuntimeError, match="cannot re-enter"):
+                session.run("nested input")
+            seen.append(notification.method)
+
+        result = session.run("spawn a helper", on_notification=observe)
 
     assert seen == ["session.event", "session.status", "subagent.started", "session.status"]
     assert result.finish_reason is None
@@ -1251,6 +1291,26 @@ def resolve_bundled_launch_args(mode=None):
     monkeypatch.delitem(sys.modules, "deepseek_harness_runtime", raising=False)
 
 
+def test_runtime_mode_is_resolved_per_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_fake_bundled_dsh(tmp_path, monkeypatch)
+    import deepseek_harness_runtime as runtime
+
+    monkeypatch.setenv("DSH_RUNTIME_MODE", "exe")
+    original = runtime.resolve_bundled_launch_args
+    selected = []
+
+    def resolve(mode: str | None = None) -> tuple[str, ...]:
+        selected.append(mode)
+        return original(mode)
+
+    monkeypatch.setattr(runtime, "resolve_bundled_launch_args", resolve)
+    for env in ({"DSH_RUNTIME_MODE": "node"}, {}):
+        with HarnessClient(HarnessConfig(dsh_home=str(tmp_path), env={**env, "ENV_DUMP": str(tmp_path / "env.json")})):
+            pass
+    assert selected == ["node", "exe"]
+    assert os.environ["DSH_RUNTIME_MODE"] == "exe"
+
+
 def test_client_default_launch_uses_bundled_dsh_sdk_profile_and_explicit_home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1465,6 +1525,39 @@ def test_put_terminal_retries_after_full_then_empty_race() -> None:
     sentinel = TransportClosedError("runtime died")
     HarnessClient._put_terminal(target, sentinel)
     assert target.get_nowait() is sentinel
+
+
+def test_closing_a_single_slot_subscription_wakes_both_blocked_readers() -> None:
+    client = HarnessClient(HarnessConfig(max_notification_queue=1))
+    subscription = client.subscribe_notifications()
+    errors: list[BaseException] = []
+
+    def wait_for_close() -> None:
+        try:
+            subscription.next()
+        except BaseException as exc:
+            errors.append(exc)
+
+    readers = [threading.Thread(target=wait_for_close, daemon=True) for _ in range(2)]
+    try:
+        for reader in readers:
+            reader.start()
+        deadline = time.monotonic() + 5
+        while True:
+            with subscription._state_lock:
+                if subscription._waiters == 2:
+                    break
+            assert time.monotonic() < deadline, "readers did not both enter the subscription"
+            time.sleep(0.001)
+        subscription.close()
+        for reader in readers:
+            reader.join(timeout=5)
+            assert not reader.is_alive()
+        assert len(errors) == 2
+        assert all(isinstance(error, TransportClosedError) for error in errors)
+    finally:
+        subscription.close()
+        client.close()
 
 
 def test_failed_runtime_wakes_all_concurrent_waiters_and_never_hangs_on_repeated_reads() -> None:

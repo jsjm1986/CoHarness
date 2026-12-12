@@ -98,6 +98,17 @@ describe.skipIf(process.platform === 'win32' || !existsSync('/bin/zsh'))('Zsh te
 })
 
 describe.skipIf(process.platform === 'win32' || !existsSync('/bin/bash'))('Bash terminal activity', { timeout: 30_000 }, () => {
+  it('loads activity tracking when startup enables nounset with no prompt hook', async () => {
+    const h = await shell('bash', 'unset PROMPT_COMMAND PS0\nset -u')
+    await h.handle.write('printf "VERSION:%s\\n" "$BASH_VERSION"\r')
+    await poll(() => /VERSION:\d+\.\d+/u.test(h.output())).toBe(true)
+    expect(h.output()).not.toContain('unbound variable')
+    const version = /VERSION:(\d+)\.(\d+)/u.exec(h.output())
+    if (Number(version?.[1]) > 4 || Number(version?.[1]) === 4 && Number(version?.[2]) >= 4) {
+      await poll(h.activity).toBe('idle')
+    }
+  })
+
   it('preserves scalar prompt hooks and uses unknown on shells without PS0', async () => {
     const h = await shell('bash', "PROMPT_COMMAND='printf HOOK; # user comment'\nset -C")
     expect(h.output()).toContain('HOOK')

@@ -98,6 +98,18 @@ describe('LocaleRuntime', () => {
     expect(svc.bind('a')).not.toBe(svc.bind('b'))
   })
 
+  it('keeps a re-registered dictionary when its first disposer runs again', () => {
+    const { svc } = make()
+    const dict = { k: 'shared' }
+    const first = svc.register('shared', 'zh', dict)
+    first()
+    const second = svc.register('shared', 'zh', dict)
+    first()
+    expect(svc.bind('shared')('k')).toBe('shared')
+    second()
+    expect(svc.bind('shared')('k')).toBe('k')
+  })
+
   it('rejects duplicate (ns, locale) and disposer only removes its own dict', () => {
     const { svc } = make()
     const dispose = svc.register('ns', 'zh', { k: 'v1' })

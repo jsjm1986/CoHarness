@@ -75,8 +75,6 @@ interface RefreshTask {
   diagnostics: ModelPolicyProjectionDiagnostics
 }
 
-/** Account privileges can change without a model configuration revision. */
-const projectionFingerprints = new Map<string, string>()
 const projectionQueues = new Map<string, Promise<void>>()
 const refreshTasks = new WeakMap<ModelGovernanceRefreshDeps, RefreshTask>()
 /** Bound concurrent policy-file work below the PostgreSQL pool size. */
@@ -90,8 +88,6 @@ const PROJECTION_ERROR_CODES = new Set([
   'DB_CHECKOUT_QUEUE_FULL', 'INSTANCE_UNAVAILABLE', 'INSTANCE_STOPPED',
   'runtime-catalog/ambiguous-target', 'runtime-catalog/unavailable',
 ])
-/** Projection versions are an optimization cache, never an unbounded roster. */
-const MAX_PROJECTION_VERSION_ENTRIES = 10_000
 
 function retainedProjectionHome(home:string,options?:{existingHome:true}):(()=>void)|undefined {
   if(!options)return undefined
@@ -266,7 +262,7 @@ async function writeProjection(
   }
 }
 
-/** Apply a policy when its effective contents, revision or file changed. */
+/** Reconcile the on-disk policy, intake credential, and managed patch even at an unchanged catalog revision. */
 async function ensureProjection(
   cfg: GatewayConfig,
   governance: GatewayModelGovernanceService,
@@ -281,13 +277,7 @@ async function ensureProjection(
     verifyHome?.()
     const policy = await readPolicy()
     verifyHome?.()
-    const path = join(dshHome, 'model-governance.json')
-    if (projectionFingerprints.get(key) === policyFingerprint(policy) && existsSync(path)) {
-      rememberProjection(key, policy)
-      return
-    }
-    await writeProjection(cfg, governance, dshHome, subject, policy,verifyHome)
-    rememberProjection(key, policy)
+    await writeProjection(cfg, governance, dshHome, subject, policy, verifyHome)
   })
 }
 
@@ -303,17 +293,6 @@ async function queueProjection<T>(key: string, governance: GatewayModelGovernanc
     if (projectionQueues.get(key) === tail) projectionQueues.delete(key)
   })
   return run
-}
-
-/** Remember one projection version using insertion order as a small LRU. */
-function rememberProjection(key: string, policy: Pick<PreviousPolicy, 'version' | 'defaultAllowed' | 'models' | 'providers'>): void {
-  projectionFingerprints.delete(key)
-  projectionFingerprints.set(key, policyFingerprint(policy))
-  while (projectionFingerprints.size > MAX_PROJECTION_VERSION_ENTRIES) {
-    const oldest = projectionFingerprints.keys().next().value
-    if (oldest === undefined) return
-    projectionFingerprints.delete(oldest)
-  }
 }
 
 function throwProjectionFailures(failures: readonly unknown[]): void {
@@ -443,9 +422,7 @@ export async function writeModelGovernanceFile(
   return queueProjection(key, governance, async () => {
     verifyHome?.()
     const policy = await governance.policyFor(user)
-    const path = await writeProjection(cfg, governance, dshHome, subject, policy,verifyHome)
-    rememberProjection(key, policy)
-    return path
+    return writeProjection(cfg, governance, dshHome, subject, policy, verifyHome)
   })
 }
 
@@ -471,9 +448,7 @@ export async function writeProjectModelGovernanceFile(
   return queueProjection(key, governance, async () => {
     verifyHome?.()
     const policy = await governance.policyForProject(project.id)
-    const path = await writeProjection(cfg, governance, dshHome, subject, policy,verifyHome)
-    rememberProjection(key, policy)
-    return path
+    return writeProjection(cfg, governance, dshHome, subject, policy, verifyHome)
   })
 }
 

@@ -107,7 +107,7 @@ export class PostgresAuditService {
       method_path: string
       status_code: number | null
       source_ip: string | null
-      detail_text: string
+      detail_text: string | null
       outcome: string
     }>(`SELECT e.id::text,(extract(epoch FROM e.occurred_at)*1000)::text ts,
       u.public_id::text user_id,u.username::text username,u.display_name,
@@ -128,7 +128,8 @@ export class PostgresAuditService {
       methodPath: row.method_path,
       status: row.status_code,
       ip: row.source_ip ?? '',
-      detail: row.detail_text,
+      // The query maps an absent key to '', while ->> returns SQL NULL for explicit JSON null.
+      detail: row.detail_text ?? 'null',
       outcome: row.outcome,
     }))
   }

@@ -34,10 +34,11 @@ const NS = settingsNamespace(SETTINGS_NAMESPACE)
  */
 async function harness(
   extraRoots: readonly { path: string; trust: 'system' | 'user' }[] = [],
+  sharedFile?: string,
 ): Promise<{ ctx: Context; settingsFile: string; settingsFiber: { dispose: () => unknown } }> {
   const home = await mkdtemp(join(tmpdir(), 'dsh-preset-settings-'))
-  const settingsFile = join(home, 'settings.yaml')
-  await writeFile(settingsFile, '{}\n')
+  const settingsFile = sharedFile ?? join(home, 'settings.yaml')
+  if (sharedFile === undefined) await writeFile(settingsFile, '{}\n')
 
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(FIXTURES).href + '/'
@@ -169,6 +170,29 @@ describe('the default preset as a user setting', () => {
     // exposes the deployment's own default underneath.
     expect(ctx.agentPresets.defaultId).toBe('standard')
     expect((await ctx.agentPresets.resolve()).id).toBe('standard')
+  })
+
+  it.each([
+    ['mine', 'minimal', 'minimal'],
+    ['minimal', 'mine', 'standard'],
+    ['mine', 'mine', 'standard'],
+  ])('deletes mine with cached %s and current %s, resolving %s', async (cached, current, expected) => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-preset-shared-'))
+    await mkdir(join(root, 'mine'))
+    await writeFile(join(root, 'mine', COMPOSITION_FILE), '[]\n')
+    const roots = [{ path: root, trust: 'user' as const }]
+    const { ctx, settingsFile } = await harness(roots)
+    await ctx.settings.update(NS, { default: cached })
+    const peer = await harness(roots, settingsFile)
+    await peer.ctx.settings.update(NS, { default: current, modeSelectionEnabled: false })
+    expect(ctx.agentPresets.defaultId).toBe(cached)
+
+    await ctx.agentPresets.remove('mine')
+
+    const fresh = await harness(roots, settingsFile)
+    expect((await fresh.ctx.agentPresets.remoteExportList()).modeSelectionEnabled).toBe(false)
+    await fresh.ctx.settings.update(NS, { modeSelectionEnabled: true })
+    expect(fresh.ctx.agentPresets.defaultId).toBe(expected)
   })
 
   it('reports an unknown user default only when a session tries to use it', async () => {

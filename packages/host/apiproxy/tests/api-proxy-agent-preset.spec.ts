@@ -686,6 +686,10 @@ describe('session.create reusing a workspace blank session', () => {
   } = {}) {
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-apiproxy-reuse-')))
     const ctx = new Context()
+    onTestFinished(async () => {
+      try { await ctx.fiber.dispose() }
+      finally { rmSync(cwd, { recursive: true, force: true }) }
+    })
     await ctx.plugin(SessionStore)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(UserQuestionService)

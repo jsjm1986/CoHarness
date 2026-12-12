@@ -40,7 +40,7 @@ import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 
 | 导出 | 职责 |
 |---|---|
-| `canonicalClientTimeZone(value)` | 对接受的时区回答规范的 `UTC` 或 IANA `Area/Location` 名称；空串、带空白、缩写、单段或平台不支持的名称回答 `undefined`。 |
+| `canonicalClientTimeZone(value)` | 对接受的时区回答规范的 `UTC` 或 IANA `Area/Location` 名称；空串、带空白、缩写、单段（`UTC` 除外）或平台不支持的名称回答 `undefined`。 |
 
 
 <a id="model-experience"></a>
@@ -54,8 +54,6 @@ import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
-
-<a id="known-limitations-and-deferred-work"></a>
 
 - **别名解析取决于运行时的 ICU 数据**——一个别名组规范化成哪个名称由平台回答，因此两个跑在不同 Node 构建上的进程可能给出不同答案。
 - **只做校验**——不格式化、不做偏移运算、不推导 DST、不做时刻换算；需要这些的消费方直接用 `Intl`。

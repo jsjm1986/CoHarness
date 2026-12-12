@@ -296,9 +296,14 @@ async function collectHost(
       if (frames.length >= count) abort.abort()
     }
   })()
-  await run()
-  await consume
-  return frames
+  try {
+    await run()
+    await consume
+    return frames
+  } finally {
+    abort.abort()
+    await consume
+  }
 }
 
 /**
@@ -1200,6 +1205,19 @@ describe('llm.discoverModels', () => {
     expect(error.message).toContain('answered 401; check the API key')
     expect(error.details).toEqual({ settingsNs: 'llm-pi-ai', baseURL: 'https://gateway.acme.example/v1' })
     expect(JSON.stringify(error)).not.toContain('wrong')
+  })
+
+  it('keeps the supplied draft key out of a failed discovery response', async () => {
+    const ctx = await harness()
+    const apiKey = 'draft-discovery-test-value'
+    const discover = vi.fn(() => Promise.reject(new Error(`Could not use ${apiKey}`)))
+    ctx.llm.registerModelDiscovery('llm-pi-ai', discover)
+    const error = expectErr(await createApiProxy(ctx, DEFAULTS).llm.discoverModels(request({
+      settingsNs: 'llm-pi-ai', baseURL: 'https://gateway.acme.example/v1', apiKey,
+    })))
+    expect(discover).toHaveBeenCalledWith(expect.objectContaining({ apiKey }))
+    expect(error.code).toBe('model-discovery-failed')
+    expect(JSON.stringify(error)).not.toContain(apiKey)
   })
 
   it('reports a namespace no adapter family serves', async () => {

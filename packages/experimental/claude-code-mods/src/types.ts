@@ -230,7 +230,7 @@ export interface TurnCompleteInput {
   usage?: TurnUsage
 }
 
-/** Result of `turn.complete`: `text` is shown as a line under the answer. */
+/** The Host logs nonempty `turn.complete` text at info level. The answer stays unchanged. */
 export interface TurnCompleteResult {
   text: string
 }
@@ -425,9 +425,10 @@ export interface PromptSubmitArgs {
 }
 
 /**
- * The mods API a hook receives as `$`. Every method except `$.plugin` and
- * `$.ui.resolve` is also an event named `<namespace>.<method>` that mods
- * earlier in the chain may observe, rewrite, or refuse.
+ * The mods API a hook receives as `$`. Earlier mods may observe, rewrite or
+ * refuse calls registered as `<namespace>.<method>` events. Plugin metadata,
+ * `ui.resolve`, and synchronous timer creation (`clock.after` and `clock.every`)
+ * are local operations outside the event chain.
  */
 export interface ModsApi {
   readonly plugin: { readonly name: string; readonly root: string }

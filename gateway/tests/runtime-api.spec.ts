@@ -1213,7 +1213,34 @@ describe('runtime completed-turn push notifications', () => {
     expect(runtime.push.notifyCompleted).toHaveBeenCalledWith(RUNTIME_ID, sessionId, 9)
   })
 
-  it('does not notify duplicate appends or non-completed turn endings', async () => {
+  it('rechecks existing claims for a completed batch replay', async () => {
+    const runtime = fixture()
+    const sessionId = 'push-replayed'
+    const authorization = await prepare(runtime, sessionId, 'project')
+    runtime.append.mockResolvedValueOnce('duplicate')
+    const response = await request(runtime.handler, '/internal/runtime/session/append', {
+      body: { sessionId, batchId: 'replayed', creationAuthorization: authorization, events: [
+        { type: 'turn/end', seq: 8, time: CREATED_AT + 8, data: { turn: 1, reason: { kind: 'completed' } } },
+      ] },
+    })
+    expect(response).toMatchObject({ status: 200, body: { result: 'duplicate' } })
+    expect(runtime.push.notifyCompleted).toHaveBeenCalledWith(RUNTIME_ID, sessionId, 8, { kind: 'retry' })
+  })
+
+  it('reports a personal JSONL completion under the authenticated Runtime owner', async () => {
+    const runtime = fixture()
+    runtime.deps.instances.authenticateRuntimeToken.mockResolvedValue({
+      organizationId: ORGANIZATION_ID, target: { kind: 'user', id: CREATOR_ID, runtimeId: RUNTIME_ID },
+      generation: GENERATION, userInternalId: CREATOR_INTERNAL_ID,
+    })
+    const response = await request(runtime.handler, '/internal/runtime/personal/completed', {
+      body: { sessionId: 'my-child', eventSeq: 13 },
+    })
+    expect(response).toMatchObject({ status: 200 })
+    expect(runtime.push.notifyCompleted).toHaveBeenCalledWith(RUNTIME_ID, 'my-child', 13, { kind: 'personal', userId: CREATOR_ID })
+  })
+
+  it('skips non-completed turn endings on both new and duplicate appends', async () => {
     const runtime = fixture()
     const sessionId = 'push-filtered'
     const authorization = await prepare(runtime, sessionId, 'project')

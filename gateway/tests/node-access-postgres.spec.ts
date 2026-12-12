@@ -169,6 +169,24 @@ describePg('PostgreSQL outbound node access', () => {
     expect(f.starts()).toBe(0)
   })
 
+  it('keeps a detached node with a legacy organization-qualified desktop identity', async () => {
+    const f = await removalFixture(), ticket = await f.issue('desktop-owner')
+    const detached = await f.nodes.mutate(f.admin, ticket.nodeId, { action: 'detach', revision: ticket.revision })
+    const path = `access/${ticket.nodeId}/removal`, node = `${f.organizationId}/${ticket.nodeId}`
+    const key = `${node}/display`
+    await pool.query(`INSERT INTO harness.desktop_resources(resource_key,node,desktop,updated_at)
+      VALUES($1,$2,'display',0)`, [key, node])
+    try {
+      const assessment = await f.adminRequest(path)
+      expect(await assessment.json()).toMatchObject({ blockers: ['node-access/removal-other-bindings'] })
+      const response = await f.adminRequest(path, { revision: detached.revision })
+      await response.arrayBuffer()
+      expect(response.status).toBe(409)
+      expect((await pool.query('SELECT FROM harness.compute_nodes WHERE id=$1', [ticket.nodeId])).rowCount).toBe(1)
+    } finally { await pool.query('DELETE FROM harness.desktop_resources WHERE resource_key=$1', [key]) }
+    expect(await (await f.adminRequest(path)).json()).toMatchObject({ blockers: [] })
+  })
+
   it('retains projects, stopped Runtimes, peer backups and cascading permissions when a detached computer remains bound', async () => {
     const f = await removalFixture(), ticket = await f.issue('bound-worker')
     const detached = await f.nodes.mutate(f.admin, ticket.nodeId, { action: 'detach', revision: ticket.revision })

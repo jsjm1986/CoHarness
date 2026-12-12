@@ -1,17 +1,17 @@
-phone-320: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-phone-360: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-phone-390: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-phone-430: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-foldable-540: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-tablet-768: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-tablet-1024: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-landscape-568: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-landscape-800: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-landscape-844: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-landscape-932: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-landscape-720: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-browser-chrome-landscape: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-below-compact-breakpoint: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-above-compact-breakpoint: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-below-expanded-breakpoint: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
-above-expanded-breakpoint: loading, no-match feedback and disabled notice fully visible before acceptance scrolling; read-only actions enforced.
+phone-320 shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+phone-360 shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+phone-390 shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+phone-430 shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+foldable-540 shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+tablet-768 shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+tablet-1024 shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+landscape-568 shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+landscape-800 shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+landscape-844 shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+landscape-932 shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+landscape-720 shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+browser-chrome-landscape shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+below-compact-breakpoint shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+above-compact-breakpoint shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+below-expanded-breakpoint shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.
+above-expanded-breakpoint shows the full loading, no-match and disabled messages before scrolling. The saved entry opens with no New, Edit or Delete buttons.

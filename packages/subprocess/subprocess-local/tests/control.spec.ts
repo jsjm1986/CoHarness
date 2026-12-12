@@ -3,10 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { once } from 'node:events'
+import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { SubprocessHandle, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
-import { SUBPROCESS_CONTROL_ENV } from '@deepseek-ai/dsh-subprocess/control'
+import { SUBPROCESS_CONTROL_ENV, SUBPROCESS_CONTROL_FD } from '@deepseek-ai/dsh-subprocess/control'
+import { controlEnvironment, controlPipe } from '../src/control-spawn.ts'
 import { LocalSubprocessRuntime } from '../src/index.ts'
 import { spawnSubprocess } from '../src/spawn.ts'
 
@@ -28,6 +30,31 @@ afterEach(async () => {
 })
 
 describe('managed subprocess control pipe', () => {
+  it('matches explicitly supplied marker names using the host environment rules', () => {
+    const key = SUBPROCESS_CONTROL_ENV.toLowerCase()
+    const env = { [key]: 'local' }
+    if (process.platform === 'win32') {
+      expect(() => controlEnvironment(env, 'pipe')).toThrow('reserved')
+    } else {
+      expect(controlEnvironment(env, 'pipe')).toEqual({ [key]: 'local', [SUBPROCESS_CONTROL_ENV]: 'pipe' })
+    }
+  })
+
+  it('treats a missing or null native fd 7 as absent and preserves a requested duplex', () => {
+    const stdio: Array<PassThrough | null> = []
+    expect(controlPipe({ stdio }, 'pipe')).toBeUndefined()
+    stdio[SUBPROCESS_CONTROL_FD] = null
+    expect(controlPipe({ stdio }, 'pipe')).toBeUndefined()
+    const stream = new PassThrough()
+    try {
+      stdio[SUBPROCESS_CONTROL_FD] = stream
+      expect(controlPipe({ stdio })).toBeUndefined()
+      expect(controlPipe({ stdio }, 'pipe')).toBe(stream)
+    } finally {
+      stream.destroy()
+    }
+  })
+
   it('joins an exited range and disposes its paused control endpoint without draining it', async () => {
     ctx = new Context()
     await ctx.plugin(LocalSubprocessRuntime)

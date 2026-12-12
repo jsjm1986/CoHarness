@@ -1,3 +1,4 @@
+import { GatewayInputError } from '../input-error.ts'
 import type { RuntimeId, RuntimeNodeId } from '../runtime-catalog.ts'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
@@ -126,7 +127,7 @@ export class PostgresUserService {
     role?: 'admin' | 'user'
     displayName?: string
   }, actorUserId?: number): Promise<UserRow> {
-    if (!USERNAME_RE.test(input.username)) throw new Error(`invalid username: ${input.username}`)
+    if (!USERNAME_RE.test(input.username)) throw new GatewayInputError(`invalid username: ${input.username}`)
     personalRuntimeSystemUser(this.cfg, input.username)
     const homePath = join(this.cfg.usersRoot, input.username, 'home')
     const passwordHash = await hashPassword(input.password)

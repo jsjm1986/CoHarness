@@ -141,6 +141,7 @@ export interface PathLinkInfo {
 /** One local directory child with a resolved target and cheap metadata. */
 export interface LocalDirEntry {
   name: string
+  isLink: boolean
   type: 'file' | 'directory' | 'other'
   target: LocalTarget
   version?: FsVersion
@@ -354,6 +355,7 @@ export async function listDirectory(target: LocalTarget, signal?: AbortSignal, m
       const childInfo = await probe(childTarget.targetKey)
       result.push({
         name: entry.name,
+        isLink: entry.isSymbolicLink(),
         type: childInfo?.type ?? 'other',
         target: childTarget,
         ...(childInfo ? { version: childInfo.version } : {}),
@@ -683,7 +685,8 @@ function writeIoError(path: string, error: unknown): unknown {
 }
 
 /**
- * Atomically replace a file through a private, synced staging file in the same directory.
+ * Atomically publish a file through a private, synced staging file in the same directory.
+ * Staging names have fixed lengths even when the destination basename fills a filesystem component.
  * POSIX protects the staging directory and file with `0o700` and `0o600`. A new Windows file
  * inherits the destination directory's DACL; a replacement copies the existing target's DACL
  * onto the empty temp before writing and preserves the target descriptor at publication.
@@ -714,9 +717,9 @@ export async function writeFileAtomic(
   try { await mkdir(directory, { recursive: true }) } catch (error) { throw writeIoError(displayPath, error) }
 
   throwIfAborted(signal, 'write')
-  const stagingDirName = internals.tempDirName?.(absolutePath) ?? `.${basename(absolutePath)}.${process.pid}.${randomUUID()}.tmpdir`
+  const stagingDirName = internals.tempDirName?.(absolutePath) ?? `.dsh-${randomUUID()}.tmpdir`
   const stagingDir = join(directory, stagingDirName)
-  const tempName = internals.tempName?.(absolutePath) ?? `${basename(absolutePath)}.tmp`
+  const tempName = internals.tempName?.(absolutePath) ?? 'content.tmp'
   const tempPath = join(stagingDir, tempName)
   const platform = internals.platform ?? process.platform
   const copyFileDacl = internals.copyFileDacl ?? copyFileDaclWin32

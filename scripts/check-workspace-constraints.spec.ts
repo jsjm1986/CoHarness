@@ -1,6 +1,7 @@
 /** Workspace dependency ranges and package publication constraints. */
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
@@ -28,6 +29,25 @@ const experimental = {
 } satisfies WorkspaceManifest
 
 describe('workspace dependency ranges', () => {
+  it('resolves the example mods through JavaScript when a consumer uses the source overlay names', () => {
+    const local = createRequire(new URL('../packages/experimental/claude-code-mods/package.json', import.meta.url))
+    for (const name of ['blast-radius', 'replay-theater', 'token-weather']) {
+      const base = `@deepseek-ai/dsh-experimental-claude-code-mods/examples/${name}`
+      expect(local.resolve(`${base}/index.ts`)).toBe(local.resolve(`${base}/index.mjs`))
+    }
+  })
+
+  it.each(['packages/experimental/claude-code-mods', 'packages/webhook/webhook-github'])(
+    'ships the declared examples subpaths of %s', (dir) => {
+      const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
+      expect(manifest.exports?.['./examples/*']).toBe('./examples/*')
+      expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
+      const files = manifest.files!.filter(file => file !== 'examples')
+      expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files } }))
+        .toEqual([expect.stringContaining('package.json files must be')])
+    },
+  )
+
   it('publishes every document Gateway entry and shared chunk while refusing broader runtime globs', () => {
     const dir = 'packages/attachment/userdoc-gateway'
     const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']

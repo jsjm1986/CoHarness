@@ -46,6 +46,8 @@ files:
 <a id="ordinary-remote-metadata"></a>
 ### 普通 Remote 元数据
 
+生成器支持两种方式绑定带有 Remote 方法的服务。服务类可继承 `TypertRemoteService`，也可声明公开的实例字段，例如 `readonly typertRemote = bindTypertRemote(this, 'goals')`。每个服务只使用一种绑定方式。
+
 发射器为每个端点写入一份静态 `TypertRemoteMethodSpec`，并将 spec 和产物自身 Zod 导入中的 `{ strictObject: z.strictObject }`传给纯 `createTypertRemoteInfo` factory。普通消费方 `./remote` 产物保留默认导出和 `TYPERT_REMOTE`，其类型为 `TypertRemoteInfo`，`TYPERT_REMOTE.methods` 中的条目具有精确的 `TypertRemoteMethod<Input, Output, Mode, Uplink, DecodedOutput>` 类型。每个条目就是 `TYPERT_REMOTE.descriptors` 中同一个直接方法描述符对象；仅使用 Context 接收器的方法保留在描述符和作用域声明中。不存在独立的 `REMOTE_METHODS` 导出、嵌套 `metadata` 或第二份 `output` codec。[协议](<../protocol/README.zh.md>)负责 factory 和方法 API。
 
 factory 返回类实例，并保留 spec，直到 `descriptors` 或 `methods` getter 构建两者共享的索引。消费方选择的每种输入策略视图、解析器和投影都独立惰性求值并缓存，生成的独立 Zod factory 同样在首次使用时物化并缓存。普通 Host `./typert` 创建私有 info 实例，由 `TYPERT.invocations` getter 暴露其描述符。Host 与消费方产物共享定义，不承诺跨 Program 或进程的对象身份。
@@ -61,6 +63,8 @@ factory 返回类实例，并保留 spec，直到 `descriptors` 或 `methods` ge
 ### 静态分析工作区
 
 静态消费方直接针对工作区的 `tsconfig.host.json` 与 `tsconfig.client.json` 聚合配置调用 `WorkspaceAnalyzer`，选择 face 与包子集，并在不生成或加载运行时产物的前提下读取生成的 `FaceModel` 与类型图。`analyzeInBatches()` 通过有界的编译器程序处理大批量包选择，模型形态保持一致；`discoverPackages()` 无需构建类型检查程序即可找出参与贡献的包，其可选的 `package.json` 谓词会在读取某个包的源码或项目配置之前就跳过该包。Typert 只解析它所分析的包的 tsconfig；校验每个被引用的 tsconfig 由之前运行的 `tsc -b` 负责。
+
+每次分析都在同一 face 的全部选中包中检查 Remote 端点和调用标识是否唯一，覆盖不同批次的包。每次调用独立检查项目诊断并记录待写入的修改。写入模式在右括号之后补充返回类型，保留参数列表内的注释和尾随逗号。
 
 JSON、YAML、SVG、PNG、JPEG 和 WebP 资源导出不提供 TypeScript 声明，因此不进入 API 模型。JavaScript 或 TypeScript 导出源文件缺失时仍报错。
 

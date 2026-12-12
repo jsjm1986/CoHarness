@@ -2,12 +2,12 @@
 import { pluginRecordOf, SessionId } from '@deepseek-ai/dsh-session'
 import { rm } from 'node:fs/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { storageFixture, storageReply } from './storage-fixture.ts'
+import { releaseStorageFixtures, storageFixture, storageReply } from './storage-fixture.ts'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
   vi.restoreAllMocks()
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+  await releaseStorageFixtures(cleanups)
 })
 
 describe('translation storage lifecycle', () => {

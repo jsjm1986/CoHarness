@@ -5,16 +5,46 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TranslationError } from '../src/error.ts'
 import { TranslationStorage } from '../src/storage.ts'
 import type { TranslationIdentity } from '../src/types.ts'
-import { storageFixture } from './storage-fixture.ts'
+import { releaseStorageFixtures, storageFixture } from './storage-fixture.ts'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
   vi.restoreAllMocks()
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+  await releaseStorageFixtures(cleanups)
 })
 const identity: TranslationIdentity = { provider: 'bing', text: 'source', sourceLanguage: 'auto', targetLanguage: 'zh', recipe: 'fixture' }
 
+it('releases remaining resources in reverse order when a disposer fails', async () => {
+  const order: string[] = []
+  const error = new Error('service teardown failed')
+  cleanups.push(async () => { order.push('directory') }, async () => { order.push('listener') },
+    async () => { order.push('service'); throw error })
+  await expect(releaseStorageFixtures(cleanups)).rejects.toMatchObject({ errors: [error] })
+  expect(order).toEqual(['service', 'listener', 'directory'])
+  expect(cleanups).toHaveLength(0)
+})
+
 describe('accepted translation write settlement', () => {
+  it.each([1, 2])('requires a participating durability listener for write %i before publishing success', async (missing) => {
+    const b = await storageFixture(cleanups), original = await b.createSession(), storage = new TranslationStorage(b.ctx)
+    const flush = b.ctx.sessions.flush.bind(b.ctx.sessions)
+    let checkpoint = 0
+    vi.spyOn(b.ctx.sessions, 'flush').mockImplementation(async (session) => {
+      await flush(session)
+      return ++checkpoint < missing
+    })
+    const dispatch = vi.fn(() => 'translated')
+    const translate = () => storage.run(original.id, identity, new AbortController().signal, async (log) => {
+      const seq = await log.request(identity)
+      const text = dispatch()
+      await log.result(seq, text)
+      return text
+    })
+    await expect(translate()).rejects.toMatchObject({ code: 'TRANSLATION_STORAGE_ERROR' })
+    await expect(translate()).rejects.toMatchObject({ code: 'TRANSLATION_STORAGE_ERROR' })
+    expect(dispatch).toHaveBeenCalledTimes(missing - 1)
+  })
+
   it.each([false, true])('holds identical admission until the accepted result write settles (reject=%s)', async (rejectWrite) => {
     const b = await storageFixture(cleanups), original = await b.createSession(), storage = new TranslationStorage(b.ctx)
     const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()

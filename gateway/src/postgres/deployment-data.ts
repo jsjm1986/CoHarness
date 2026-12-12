@@ -116,7 +116,7 @@ async function approvedRoots(cfg: GatewayConfig): Promise<ManagedDataPath[]> {
   if (info.isSymbolicLink() || !info.isFile() || !ownerOk) {
     throw new MaintenanceError(409, 'managed-data-approvals-must-be-node-admin-owned')
   }
-  return readManagedDataPaths(cfg.managedDataApprovalFile)
+  return readManagedDataPaths(cfg.managedDataApprovalFile, info)
 }
 
 async function documentRoots(cfg: GatewayConfig): Promise<ManagedDataPath[]> {
@@ -130,7 +130,7 @@ async function documentRoots(cfg: GatewayConfig): Promise<ManagedDataPath[]> {
   if (fileState !== 'private' || parentState !== 'private') {
     throw new MaintenanceError(409, 'document-identity-inventory-must-be-gateway-owned')
   }
-  const roots = readManagedDataPaths(inventory)
+  const roots = readManagedDataPaths(inventory, file)
   const domains = new Map<string, Set<string>>()
   const retired = new Set<string>()
   for (const row of roots) {

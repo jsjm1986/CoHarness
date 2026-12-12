@@ -150,7 +150,7 @@ export interface Config {
 
 - `inject`: `agents` · `sessions` · `llm` · `tools` · `systemPrompt` · `sessionProjections`
 - `refs`: [`AgentOptions`](subsystems/core.zh.md) · [`SessionId`](subsystems/core.zh.md)
-- `source`: [`packages/core/agent-loop/src/index.ts:352`](../packages/core/agent-loop/src/index.ts)
+- `source`: [`packages/core/agent-loop/src/index.ts:364`](../packages/core/agent-loop/src/index.ts)
 
 ```ts config-catalog
 /** Agent-loop plugin configuration. */
@@ -1491,6 +1491,8 @@ export interface Config {
   maxTextChars: number
   /** Maximum retained UTF-16 code units of translation identities and results per indexed Session. */
   maxIndexChars: number
+  /** Maximum events per durable translation history read. */
+  indexReadEvents: number
   /** Maximum anonymous JSON-body bytes or paid assembled UTF-8 translation bytes. */
   maxResponseBytes: number
   /** Deadline for native admission and complete translation output, in milliseconds. */
@@ -1643,12 +1645,12 @@ export interface Config {
 ## `@deepseek-ai/dsh-gateway-runtime`
 
 - `inject`: `connection`
-- `source`: [`packages/context/gateway-runtime/src/index.ts:596`](../packages/context/gateway-runtime/src/index.ts)
+- `source`: [`packages/context/gateway-runtime/src/index.ts:597`](../packages/context/gateway-runtime/src/index.ts)
 
 ```ts config-catalog
 /** Managed readiness and Workspace metadata publication settings. */
 export interface Config {
-  /** Maximum duration of a Workspace catalog publication, in milliseconds. */
+  /** Maximum duration of a Workspace catalog or personal turn notification request, in milliseconds. */
   workspaceCatalogTimeoutMs?: number
   /** Delay for coalescing conversation metadata publications. Zero publishes each change immediately. */
   workspaceCatalogDebounceMs?: number
@@ -1857,6 +1859,8 @@ export interface Config {
   desktopCopyMaxBytes?: number
   /** Maximum number of active and retained local desktop document copies. */
   desktopCopyMaxFiles?: number
+  /** Minimum lifetime of an accepted desktop document copy before quota eviction, in milliseconds. */
+  desktopCopyMinRetentionMs?: number
   /** Maximum lines returned by one remote Workspace text page. */
   workspaceFileMaxLines?: number
   /** Maximum Host time to scan archived input receipts, in milliseconds. */
@@ -3399,7 +3403,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-session-persistence-jsonl`
 
-- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:105`](../packages/session/session-persistence-jsonl/src/index.ts)
+- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:107`](../packages/session/session-persistence-jsonl/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config for the JSONL backend's root and physical encoding. */
@@ -4468,7 +4472,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-bash-persistent`
 
 - `inject`: `tools` · `terminals` · `workingDirectory`
-- `source`: [`packages/shell/tool-bash-persistent/src/index.ts:498`](../packages/shell/tool-bash-persistent/src/index.ts)
+- `source`: [`packages/shell/tool-bash-persistent/src/index.ts:500`](../packages/shell/tool-bash-persistent/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the persistent Bash tool. */
@@ -4733,7 +4737,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-pwsh-persistent`
 
 - `inject`: `tools` · `terminals` · `workingDirectory`
-- `source`: [`packages/shell/tool-pwsh-persistent/src/index.ts:493`](../packages/shell/tool-pwsh-persistent/src/index.ts)
+- `source`: [`packages/shell/tool-pwsh-persistent/src/index.ts:495`](../packages/shell/tool-pwsh-persistent/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the persistent pwsh tool. */

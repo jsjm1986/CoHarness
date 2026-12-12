@@ -130,8 +130,18 @@ export class Loader extends EntryTree {
       // 1. set `fiber.entry`
       if (fiber.parent[Entry.key] && !fiber.entry) {
         fiber.entry = fiber.parent[Entry.key]
-        // FIXME merge config
-        Inject.resolve(fiber.entry!.options.inject, fiber.inject)
+        const configured = Inject.resolve(fiber.entry!.options.inject)
+        for (const [name, config] of Object.entries(configured)) {
+          if (isNullable(config)) {
+            fiber.inject[name] ??= null
+            continue
+          }
+          fiber.inject[name] = config
+          if (!Object.hasOwn(fiber.ctx, Context.intercept)) {
+            fiber.ctx[Context.intercept] = Object.create(fiber.ctx[Context.intercept])
+          }
+          fiber.ctx[Context.intercept][name] = config
+        }
       }
 
       // 2. handle self-dispose
@@ -154,6 +164,8 @@ export class Loader extends EntryTree {
       // case 5: the entry's tree is being disposed
       const treeOwner = fiber.entry.parent.tree.ctx.fiber
       if (!treeOwner.uid || treeOwner.state === FiberState.UNLOADING) return
+      if (fiber.parent.fiber.state === FiberState.UNLOADING) return
+      if (fiber.entry.parent.tree.store[fiber.entry.options.id] !== fiber.entry || fiber.entry.fiber?.ctx.fiber !== fiber) return
 
       this.showLog(fiber.entry, 'unload')
 

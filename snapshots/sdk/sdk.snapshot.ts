@@ -1169,6 +1169,13 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
           for (const clause of assertions.runtimeContext.includes) expect(system).not.toContain(clause)
         }
       }
+      if (scenario.name === 'subagent-spawn-in-process' || scenario.name === 'subagent-fork-in-process') {
+        const lifecycle = notifications.filter(entry => entry.method === 'subagent.started' || entry.method === 'subagent.finished')
+        expect(lifecycle.map(entry => [entry.method, entry.params.parentSessionId, entry.params.childSessionId])).toEqual([
+          ['subagent.started', ordered[0]!.header.id, ordered[1]!.header.id],
+          ['subagent.finished', ordered[0]!.header.id, ordered[1]!.header.id],
+        ])
+      }
       if (ordered.length > 1 && assertions.dshSdkChild === undefined) {
         expect(observedMethods.has('subagent.started')).toBe(true)
         expect(observedMethods.has('subagent.finished')).toBe(true)

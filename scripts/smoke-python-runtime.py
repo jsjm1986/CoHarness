@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Callable, Literal
 from unittest import mock
 
 if TYPE_CHECKING:
-    from deepseek_harness import RunResult
+    from deepseek_harness import DeepSeekHarnessConfig, RunResult
 
 
 runtime_workspace = runpy.run_path(Path(__file__).resolve().parent / "fixtures/runtime-workspace.py")["runtime_workspace"]
@@ -1244,7 +1244,7 @@ def smoke_sdk_live() -> None:
                     raise AssertionError(f"verify turn wrote unexpected bytes to receipt {receipt}")
                 if not marker.is_file() or marker.read_bytes() != challenge:
                     raise AssertionError(f"verify turn changed source file {marker}")
-        assert_zstd_session_log(sessions)
+        assert_zstd_session_log(sessions, harness.config, created, verified)
 
 
 def assert_live_turn(label: str, result: RunResult) -> None:
@@ -1315,7 +1315,7 @@ def smoke_sdk_default(base_url: str) -> None:
             f"events={json.dumps(result.events[-8:])}; "
             f"notifications={json.dumps([n.payload for n in result.notifications[-8:]], default=str)}"
         )
-        assert_zstd_session_log(sessions)
+        assert_zstd_session_log(sessions, harness.config, result)
 
 
 def smoke_sdk_custom(base_url: str, executable: Path) -> None:
@@ -1634,7 +1634,7 @@ def smoke_sdk_profile_plugin(base_url: str) -> None:
             ) from error
 
         assert result.final_response == PROFILE_PLUGIN_TEXT, result.final_response
-        assert_zstd_session_log(dsh_home / "sessions")
+        assert_zstd_session_log(dsh_home / "sessions", harness.config, result)
 
 
 def smoke_sdk_snapshot(base_url: str, executable: Path, update_snapshots: bool) -> None:
@@ -2189,7 +2189,7 @@ def assert_current_session_version(version: int, label: str) -> None:
 
 def assert_persisted_session_version(path: Path, content: str) -> int:
     """Require generated persistence filenames and headers to use the current generation."""
-    filename_version = persisted_session_filename_version(path)
+    filename_version = persisted_session_filename_version(path, compressed=path.suffix == ".zstd")
     if filename_version is None:
         raise AssertionError(f"non-canonical Session persistence filename: {path.name}")
     header_version = session_header_version(content, path.name)
@@ -2259,12 +2259,71 @@ def assert_session_log(sessions: Path, cwd: Path, *expected_texts: str) -> None:
             raise AssertionError(f"session log has no {expected!r} response: {logs[0]}")
 
 
-def assert_zstd_session_log(sessions: Path) -> None:
+def read_zstd_session_log(path: Path) -> str:
+    """Decode each complete frame using the selected runtime's Node, including in a clean wheel environment."""
+    from deepseek_harness_runtime import resolve_bundled_launch_args
+
+    carrier, *bootstrap = resolve_bundled_launch_args()
+    node = Path(carrier)
+    if not bootstrap:
+        resources = node.with_name(node.name.removeprefix("deepseek-harness-sdk-runtime-").removesuffix(".exe"))
+        node = resources / "primary-runtime/dependencies/node/bin" / ("node.exe" if IS_WINDOWS else "node")
+    # Node's one-shot decoder consumes one frame and may return a prefix at EOF.
+    # A complete frame stops before the extra byte, even at the end of the log.
+    decode = """
+import { readFileSync } from 'node:fs'
+import { zstdDecompressSync } from 'node:zlib'
+const input = Buffer.concat([readFileSync(0), Buffer.of(0)])
+for (let offset = 0; offset < input.length - 1;) {
+  const { buffer, engine } = zstdDecompressSync(input.subarray(offset), { info: true })
+  offset += engine.bytesWritten
+  if (!engine.bytesWritten || offset >= input.length) throw Error('incomplete frame')
+  process.stdout.write(buffer)
+}
+"""
+    with path.open("rb") as source:
+        result = subprocess.run(
+            [str(node), "--input-type=module", "--eval", decode],
+            stdin=source, capture_output=True, timeout=30, check=False,
+            env={key: value for key, value in os.environ.items() if key.upper() == "SYSTEMROOT"},
+        )
+    if result.returncode or not result.stdout.endswith(b"\n"):
+        raise AssertionError(f"incomplete or unreadable Zstandard Session log: {path.name}")
+    return result.stdout.decode("utf-8")
+
+
+def assert_zstd_session_log(sessions: Path, config: DeepSeekHarnessConfig, first: RunResult, *later: RunResult) -> None:
+    """Check the original generation and completed replies before independently resuming without a prompt."""
+    from deepseek_harness import DeepSeekHarness
+    from deepseek_harness.api import final_response, finish_reason
+
     logs = latest_persisted_session_paths(sessions, compressed=True)
     if len(logs) != 1:
         raise AssertionError(f"expected one Zstandard JSONL session log under {sessions}, found {logs}")
-    if not logs[0].read_bytes().startswith(bytes.fromhex("28b52ffd")):
-        raise AssertionError(f"session log has no Zstandard magic: {logs[0]}")
+    content = read_zstd_session_log(logs[0])
+    assert_persisted_session_version(logs[0], content)
+    header, *events = (json.loads(line) for line in content.split("\n") if line)
+    turns = (first, *later)
+    session_id = first.session_id
+    if header.get("id") != session_id or header.get("cwd") != config.cwd:
+        raise AssertionError("persisted Session identity or working directory changed")
+    boundaries = [(event["type"], event["data"]["turn"]) for event in events if event["type"] in ("turn/start", "turn/end")]
+    if boundaries != [(kind, index) for index in range(1, len(turns) + 1) for kind in ("turn/start", "turn/end")]:
+        raise AssertionError("persisted Session has an incomplete or unexpected turn sequence")
+    ends = [i + 1 for i, event in enumerate(events) if event["type"] == "turn/end"]
+    start = 0
+    for index, (turn, end) in enumerate(zip(turns, ends, strict=True), 1):
+        stored = events[start:end]
+        if turn.session_id != session_id or turn.finish_reason != "completed" or finish_reason(stored) != "completed":
+            raise AssertionError(f"persisted turn {index} did not complete in the expected Session")
+        if final_response(stored) != turn.final_response:
+            raise AssertionError(f"persisted turn {index} has a different final response")
+        if any(e.get("type") == "tool/call" for e in turn.events) and not any(e["type"] == "tool/call" for e in stored):
+            raise AssertionError(f"persisted turn {index} has no recorded tool call")
+        start = end
+    with DeepSeekHarness(config) as fresh:
+        if fresh.resume_session(session_id).id != session_id:
+            raise AssertionError("resume changed the persisted Session identity")
 
 
 def read_session_logs(sessions: Path) -> dict[str, list[dict[str, object]]]:

@@ -161,7 +161,7 @@ function metadata(file: LocatedFile): WorkspaceFileStat {
     ...(file.info.type !== 'file' || file.info.size === undefined ? {} : { bytes: file.info.size }) }
 }
 
-function readFailure(error: unknown, sessionId: SessionId, path: string, signal: AbortSignal, limits: Limits): RpcError {
+function readFailure(error: unknown, sessionId: SessionId, path: string, signal: AbortSignal, maxBytes: number): RpcError {
   if (signal.aborted || (error instanceof FsError && error.code === 'FS_ABORTED')) {
     return { code: 'cancelled', message: 'Workspace file operation was cancelled.', details: {} }
   }
@@ -184,7 +184,7 @@ function readFailure(error: unknown, sessionId: SessionId, path: string, signal:
       FS_NOT_REGULAR_FILE: 'workspace-file/not-regular-file', FS_NOT_TEXT: 'workspace-file/not-text',
       FS_STALE_VERSION: 'workspace-file/stale-version',
     }
-    if (error.code === 'FS_TOO_LARGE') return { code: 'workspace-file/too-large', message: 'Workspace file page exceeds the byte limit.', details: { sessionId, path, limit: limits.maxBytes } }
+    if (error.code === 'FS_TOO_LARGE') return { code: 'workspace-file/too-large', message: 'Workspace file exceeds the requested byte limit.', details: { sessionId, path, limit: maxBytes } }
     const code = codes[error.code]
     if (code !== undefined) return { code, message: FILE_FAILURE_MESSAGES[code], details: { sessionId, path } }
   }
@@ -218,8 +218,9 @@ WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
 
   async function read<T>(sessionId: SessionId, input: string, external: AbortSignal | undefined,
     operation: (file: LocatedFile, signal: AbortSignal) => Promise<T>,
-    fromCwd?: typeof workspaceMediaPath): Promise<RpcResult<T>> {
-    let signal = external === undefined ? lifetime.signal : AbortSignal.any([external, lifetime.signal])
+    fromCwd?: typeof workspaceMediaPath, maxBytes = limits.maxBytes): Promise<RpcResult<T>> {
+    const completed = new AbortController()
+    let signal = AbortSignal.any([lifetime.signal, completed.signal, ...external === undefined ? [] : [external]])
     let path = '.'
     const work = (async (): Promise<RpcResult<T>> => {
       try {
@@ -269,11 +270,11 @@ WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
         signal.throwIfAborted()
         return { ok: true, value }
       } catch (error: unknown) {
-        return { ok: false, error: readFailure(error, sessionId, path, signal, limits) }
+        return { ok: false, error: readFailure(error, sessionId, path, signal, maxBytes) }
       }
     })()
     pending.add(work)
-    try { return await work } finally { pending.delete(work) }
+    try { return await work } finally { completed.abort(); pending.delete(work) }
   }
 
   async function unary<T>(request: RpcRequest<{ sessionId: SessionId; path?: string }>, signal: AbortSignal | undefined,
@@ -296,7 +297,7 @@ WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
       }, abort)
       if (bytes.byteLength > maxBytes) throw new FsError('Workspace preview exceeds the byte limit.', 'FS_TOO_LARGE')
       return { ...target, bytes }
-    }, workspaceMediaPath),
+    }, workspaceMediaPath, maxBytes),
     renderOffice: (request, signal) => unary(request, signal, async (file, abort) => {
       if (file.info.type !== 'file') refuse('workspace-file/not-regular-file', file.sessionId, file.path)
       const version = wireVersion(file.info.version)
@@ -357,7 +358,7 @@ WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
           try {
             await ctx.serial('workspace-files/authorize', file.sessionId, file.fs.processPath(item.target))
           } catch (error: unknown) {
-            const denial = readFailure(error, file.sessionId, item.path, signal, limits)
+            const denial = readFailure(error, file.sessionId, item.path, signal, limits.maxBytes)
             if (denial.code === 'collaboration-forbidden' && denial.details.reason === 'forbidden') continue
             throw error
           }

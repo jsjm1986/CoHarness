@@ -3,7 +3,7 @@
 import { controlPipe } from './control-spawn.ts'
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleepMs } from 'node:timers/promises'
 import type {
@@ -16,6 +16,7 @@ import type { BoundProcessOwner, ManagedProcessLaunch } from './managed-owner.ts
 import {
   cleanupLinuxLaunchFiles,
   createLinuxLaunchFiles,
+  LINUX_REQUEST_KEY_ENV,
   deserializeRunnerError,
   readLinuxStartupError,
 } from './runner-protocol.ts'
@@ -240,14 +241,15 @@ export function systemdRunIdentity(internals: LinuxScopeInternals = {}): string 
     ? [command]
     : (childEnv().PATH ?? '').split(':').filter(directory => directory !== '').map(directory => join(directory, command))
   for (const candidate of candidates) {
-    let stats: ReturnType<typeof statSync>
     try {
-      stats = statSync(candidate, { throwIfNoEntry: false })
-    } catch (_unreadableCandidate) {
-      // A PATH entry that is not a searchable directory cannot hold systemd-run.
+      const stats = statSync(candidate, { throwIfNoEntry: false })
+      if (stats?.isFile() !== true) continue
+      accessSync(candidate, constants.X_OK)
+      return `${String(stats.dev)}:${String(stats.ino)}:${String(stats.size)}:${String(stats.mtimeMs)}`
+    } catch (_unavailableCandidate) {
+      // Continue the PATH search past inaccessible directories and non-executable files.
       continue
     }
-    if (stats?.isFile() === true) return `${String(stats.dev)}:${String(stats.ino)}:${String(stats.size)}:${String(stats.mtimeMs)}`
   }
   return undefined
 }
@@ -644,8 +646,8 @@ function signalChildGroup(child: ReturnType<typeof spawn>, signal: 'SIGTERM' | '
  * location before the request is consumed. The launch directory is private
  * (0700) and removed with the launch files.
  */
-function scopeRunnerEnvironment(files: LinuxLaunchFiles, invocation: RunnerInvocation): NodeJS.ProcessEnv {
-  return { ...runnerEnvironment(files.requestPath, invocation), TMPDIR: files.directory }
+function scopeRunnerEnvironment(files: ReturnType<typeof createLinuxLaunchFiles>, invocation: RunnerInvocation): NodeJS.ProcessEnv {
+  return { ...runnerEnvironment(files.requestPath, invocation), [LINUX_REQUEST_KEY_ENV]: files.requestKey, TMPDIR: files.directory }
 }
 
 /** Linux PTY invocation and owner for the exact one-shot scope/bootstrap. */

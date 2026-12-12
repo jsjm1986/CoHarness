@@ -126,10 +126,9 @@ export async function removeCheckout(
 }
 
 /**
- * Verify checkout identity and that `git status` reports no tracked changes or
- * untracked files; its output is read only up to the first entry. Ignored files
- * are not counted, nor are edits to skip-worktree or assume-unchanged files,
- * which `git status` hides; `git worktree remove` discards both. A checkout
+ * Verify checkout identity and retain any tracked changes, untracked files or
+ * ignored files. Only ordinary tracked entries are eligible because Git can
+ * hide local edits under skip-worktree or assume-unchanged flags. A checkout
  * whose administrative directory holds submodule repositories is ineligible,
  * as Git refuses to remove it; a committed embedded repository is not
  * inspected, so Git's refusal of that removal rejects.
@@ -153,8 +152,26 @@ export async function inspectRemoval(
     || fields.some(field => field === 'detached' || field.startsWith('locked') || field.startsWith('prunable'))) return false
   const head = await git.read(path, ['symbolic-ref', 'HEAD'])
   if (head.stdout.trim() !== `refs/heads/${branch}`) return false
-  const changed = await git.scan(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'], () => false)
+  const marker = `${directory}/.gitignore`
+  const pool = { hasMarker: false }
+  const changed = await git.scan(path, [
+    'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored', '--ignore-submodules=none',
+  ], (entry) => {
+    if (entry !== `!! ${marker}`) return false
+    pool.hasMarker = true
+    return true
+  })
   if (changed) return false
+  if (pool.hasMarker) {
+    // A nested checkout leaves the pool's generated ignore rule behind after reclamation.
+    const target = await ctx.fs.resolve(marker, { cwd: path, signal })
+    const match = await ctx.fs.inspectPath(target, marker, path, signal)
+    if (match.kind !== 'found' || match.info.type !== 'file' || match.info.size !== 2) return false
+    const bytes = await ctx.fs.readBytes(target, signal, 2)
+    if (bytes[0] !== 0x2a || bytes[1] !== 0x0a) return false
+  }
+  // With -v only an uppercase H denotes an ordinary cached entry without either flag.
+  if (await git.scan(path, ['ls-files', '-v', '-z'], field => field.startsWith('H '))) return false
   // Git refuses removal whenever this directory exists, populated or not.
   const modules = await git.read(path, ['rev-parse', '--git-path', 'modules'])
   return await ctx.fs.lstat(modules.stdout.replace(/\r?\n$/, ''), { cwd: path }, signal) === undefined

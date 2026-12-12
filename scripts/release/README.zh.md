@@ -16,9 +16,13 @@
 
 ## 候选与证据
 
-发布 workflow 的 `evidence_runs` 输入用逗号分隔同一提交的 CI run ID。认证后的准备步骤下载 `gate-evidence-*` 产物，写入 `.artifacts/release-evidence/readiness.json`。发布 job 还消费当前运行中已完成的打包或 wheel 包验证 job，不重新构建这些产物。
+npm 打包程序排除私有包后，若没有可发布成员，会在创建输出目录前停止。访问注册表前，npm 发布程序会将 `publish-order.txt` 与已核验标签下完整且有序的包列表逐项比对，再按发布证据验证列出的每个压缩包的路径和内容。清单为空或不完整时，发布在上传前失败。
+
+发布 workflow 的 `evidence_runs` 输入用逗号分隔同一提交的 CI run ID。认证后的准备步骤下载 `gate-evidence-*` 产物，写入 `.artifacts/release-evidence/readiness.json`。发布 job 复用当前运行中已完成的打包或 wheel 包验证结果。准备和发布时，`npm-pack` 只接受所选发布族的工作流。Vendor 打包程序对照归档清单检查声明的入口、源码目录与文件匹配规则。
 
 [验证要求](requirements.ts)从候选差异推导必需证明，报告不能删除检查。[守卫](readiness.ts)在注册表写入前核对实际 job 与运行、已下载报告原文、环境和产物 SHA-256 清单。报告稳定字段保留结论与身份；墙钟耗时、时间戳和 runner 实例属于观察字段。
+
+Python 发布及任何发布族中影响 Python 的改动都要求验证 SDK，并为每个 [wheel 平台](../../python/sdk-runtime/platforms.json) 提供一份原生运行时报告。准备和验收时都会核对目标任务、执行主机的操作系统、进程平台和架构。Python 预检可同时使用指定运行的证据和本次运行中已完成的 wheel 构建任务。
 
 上游对齐发行必须唯一匹配一份 manifest（元数据清单）：`targetVersion` 负责 dsh，`releaseVersions` 标识其他家族。普通产品发行需要一份已验收记录，其中 `accepted.upstreamCommit` 是上游基线，`accepted.localCommit` 是候选的祖先提交。当前上游目标必须仍等于已验收目标。变化路径必须有归属记录，包括重命名两侧和 vendor 输入。这些字段记录经过审查的事实，复制无关运行的字段不能满足守卫。
 

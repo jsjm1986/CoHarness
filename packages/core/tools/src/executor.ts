@@ -20,11 +20,11 @@ export interface ToolBatchInput {
   readonly calls: readonly ToolCallBlock[]
   readonly signal: AbortSignal
   /**
-   * Positive integer overriding the executor's concurrency limit for this batch.
+   * Positive integer or a getter sampled once when each group starts.
    * Applies to concurrency-safe root calls; program subcall limits remain separate.
    * Undefined uses the executor's configured limit.
    */
-  readonly maxParallelToolCalls?: number
+  readonly maxParallelToolCalls?: number | (() => number)
   /**
    * Owning Agent supplies scoped tools and execution context, including outside a turn.
    * Undefined for standalone calls outside an Agent, such as a service invocation.

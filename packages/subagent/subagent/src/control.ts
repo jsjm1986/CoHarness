@@ -20,6 +20,7 @@ const SESSION_ID_SCHEMA = z.string().min(1)
 const CONTROL_ID_SCHEMAS = {
   'subagent.list': z.object({ parentSessionId: SESSION_ID_SCHEMA }),
   'subagent.prompt': z.object({
+    requestId: z.string().min(1),
     parentSessionId: SESSION_ID_SCHEMA,
     childSessionId: SESSION_ID_SCHEMA,
     mode: z.literal('continuable'),
@@ -150,6 +151,8 @@ export function rejectPrompt(error: unknown, childSessionId: SessionId, signal: 
   }
   if (error instanceof SubagentError) {
     switch (error.code) {
+      case 'PROMPT_ID_CONFLICT':
+        throw new RemoteError('gateway/bad-request', error.message, {}, { cause: error })
       case 'MODEL_DOES_NOT_SUPPORT_IMAGES':
         throw new RemoteError(
           'subagent/attachment-invalid',

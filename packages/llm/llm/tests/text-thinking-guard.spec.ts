@@ -19,6 +19,20 @@ const finish = (reason: 'stop' | 'error' = 'stop'): StreamChunk => reason === 's
   : { type: 'finish', reason: { kind: 'error', failure: { code: 'PROVIDER', message: 'provider failed' } } }
 
 describe('guardTextThinkingStream', () => {
+  it.each([
+    ['  <analysis', '-report month="June">Sales</analysis-report>'],
+    ['<thinking', '-地图/>'],
+    ['<think', 'er/>'],
+  ])('preserves a custom XML element across deltas starting with %s', async (...parts) => {
+    const source: StreamChunk[] = [
+      { type: 'block-start', index: 0, blockType: 'text' },
+      ...parts.map(text => ({ type: 'text-delta' as const, index: 0, text })),
+      { type: 'block-end', index: 0, block: { type: 'text', text: parts.join('') } },
+      finish(),
+    ]
+    await expect(collect(guardTextThinkingStream(feed(source), {}))).resolves.toEqual(source)
+  })
+
   it('passes an ordinary stream byte-for-byte', async () => {
     const source: StreamChunk[] = [
       { type: 'block-start', index: 0, blockType: 'text' },

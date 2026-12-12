@@ -45,6 +45,8 @@ Agent Teams 协调域。`ctx.agentTeams` 持有每个根 Session 的 Team 模式
 
 Team 模式是逐根的持久选择，而非插件存在性。`agentTeams.setEnabled()` 是仅 root 可用的 Remote，负责追加 `team/mode`;选择在持久化完成前生效并作用于调用方整棵 subagent 树。任务工具与 Team 提示词节在每一步准备时解析可用性，因此会话中启停会改变模型的下一回合而不需重启子级或删除任务。重复同一选择只 flush，不产生重复事件。
 
+没有持久化监听器参与时，`setEnabled` 返回 `TEAM_MODE_PERSISTENCE_UNCONFIRMED`。选择仍在内存中生效。恢复持久化后可重试相同选择，无需再次追加事件。
+
 <a id="members-and-names"></a>
 ## Members and names
 
@@ -53,9 +55,13 @@ teammate 是根的 subagent 树中一个命名的可延续后代。名称遵循�
 <a id="shared-task-board"></a>
 ## Shared task board
 
-任务是追加为 `team/task` 记录的完整版本化快照。每次变更携带 `expectedRevision`;陈旧调用方收到 `TEAM_TASK_STALE_REVISION` 而不会覆盖更新值。任何成员可创建无主 pending 任务；就绪的无主任务由成员 claim，只有 root 能把 owner reassign 给自己或其他可延续后代。数字 `task-<n>` id 要求 safe-integer 后缀。
+任务是追加为 `team/task` 记录的完整版本化快照。卸载时，任务板停止接收变更，等待已受理的事务全部结束后才释放投影。每次变更携带 `expectedRevision`;陈旧调用方收到 `TEAM_TASK_STALE_REVISION` 而不会覆盖更新值。任何成员可创建无主 pending 任务；就绪的无主任务由成员 claim，只有 root 能把 owner reassign 给自己或其他可延续后代。数字 `task-<n>` id 要求 safe-integer 后缀。
 
 依赖必须指向现存未删除任务并构成完整 DAG，不允许自引用或重复边；pending 任务仅在全部阻塞项完成后才就绪。删除带有存活依赖方的任务会被拒绝；已删任务保留为墓碑供重放，但不占 `maxTasks` 额度且不出现在列表中。`writeScopes` 是归一化的工作区相对前缀，与进行中任务重叠时给出告警——协调提示而非文件锁。每个新的任务版本最多可提交 64 个前缀，每个前缀不超过 4,096 个 UTF-8 字节，归一化后的 JSON 数组不超过 16,384 个 UTF-8 字节。已提交的旧任务记录仍可读取。编辑旧范围超限的任务时，在同一次编辑中传入替代范围。认领和其他状态转换也要求先修正范围。
+
+Team 投影第 2 版将已删除的任务分批单独保存。按 ID 仍可读取已删除的任务，只有当前任务占用看板名额并参与依赖检查。恢复检查点时，后续编号会跳过当前及已删除任务使用的编号，直至安全整数上限。
+
+任务主题和描述去除首尾空白后分别最多允许 200 和 16,384 个 Unicode 码点。写入范围按 UTF-8 字节计数，路径前缀不能包含 NUL 字符。
 
 <a id="model-experience"></a>
 ## Model Experience

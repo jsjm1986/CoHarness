@@ -266,6 +266,27 @@ describePg('Gateway maintenance control', () => {
     expect(await backups.list()).toEqual([{ ...metadata, hasManagedSnapshot: false }])
     expect((await backups.get(verified.id)).managedSnapshot).toBeNull()
     await expect(backups.get(randomUUID())).rejects.toMatchObject({ status: 404 })
+    await expect(backups.setVerified(randomUUID(), false)).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('invalidates stale verification without discarding restore history', async () => {
+    const f = await fixture()
+    const backups = new PostgresBackupService(f.context)
+    const record = await backups.record({
+      path: '/tmp/restored.dump', migrationVersion: 41, writeEpoch: 1n,
+      sizeBytes: 64, sha256: 'b'.repeat(64), actor: null,
+      managedSnapshot: { version: 1, roots: [], directories: [], files: [], absent: [] },
+    })
+    await pool.query("UPDATE harness.backup_records SET status='restored',restored_at=now(),verified_at=now() WHERE id=$1", [record.id])
+    const restored = await backups.get(record.id)
+    const attempt = await backups.verificationTarget(record.id)
+    const rejected = await backups.setVerified(record.id, false, 'short read')
+    expect(rejected).toMatchObject({ status: 'failed', verifiedAt: null, restoredAt: restored.restoredAt, error: 'short read' })
+    await expect(backups.setVerified(record.id, true, undefined, undefined, attempt.revision)).rejects.toMatchObject({ status: 409 })
+    expect(await backups.get(record.id)).toEqual(rejected)
+    const recovered = await backups.setVerified(record.id, true)
+    expect(recovered).toMatchObject({ status: 'restored', restoredAt: restored.restoredAt, error: null })
+    expect(recovered.verifiedAt).not.toBeNull()
   })
 
   it('rejects restore while the window is not in maintenance', async () => {

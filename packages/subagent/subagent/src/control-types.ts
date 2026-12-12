@@ -106,7 +106,7 @@ export type SubagentPromptContentPart =
 
 /** One human message addressed to a continuable direct child. */
 export interface SubagentPromptRequest {
-  /** Identity persisted on the accepted message, minted before the call. */
+  /** Keep this identity on retries of the same input. A new submission needs a fresh identity. */
   readonly requestId: SubagentPromptRequestId
   readonly parentSessionId: SessionId
   readonly childSessionId: SessionId

@@ -10,6 +10,7 @@ import {
 import type { GatewayPrincipalClaims } from '../src/principal.ts'
 import type { RuntimeTarget } from '../src/instances.ts'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
+import { checkDesktopHistory } from './desktop-history.ts'
 
 function claims(over: Partial<{
   runtimeKind: 'user' | 'project'
@@ -52,6 +53,13 @@ function harness(options: { now?: () => number; generations?: Record<string, num
 const desktop = { node: 'node-a', desktop: 'seat-1' }
 
 describe('DesktopCoordinator', () => {
+  it('pages settled desktop history and retains active work', async () => {
+    const { db, repo } = harness()
+    onTestFinished(() => { db.close() })
+    await repo.initialize()
+    await checkDesktopHistory(repo)
+  })
+
   it('separates same-owner Runtime holders while retaining one physical lock per computer and desktop', async () => {
     const { coordinator, db } = harness()
     onTestFinished(() => { db.close() })

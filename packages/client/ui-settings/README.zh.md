@@ -50,7 +50,7 @@ account-or-host 字段路由包含 `ui-theme` 的全部六项字体字段。每�
 
 ## 已知限制与暂缓事项 <a id="known-limitations-and-deferred-work"></a>
 
-- **失败或被拒绝的 settings.describe 保持 unavailable**：binder 一律使用 Host 持久化；`settings.describe` 抛错或非 ok 会发布 `unavailable`，插件卡片隐藏而不是停在 `loading`。Host 特权方法栅栏仍要求回环 `Host` 头；网关把 `Host`/`Origin` 改写成实例回环后，公网页才能成功。`settings.openDocument` 仍只在 loopback 页面出现，因为它打开的是宿主桌面上的文件。
+- **设置读取可重试。** Host 镜像首次调用 `settings.describe` 失败后回到 `idle` 并保留错误，`ensure()` 可重试。后续失败会保留上次成功读取的视图。内存镜像保持 `unavailable`。卸载时丢弃未完成的读取结果和排队的刷新。Host 特权方法栅栏仍要求回环 `Host` 头；网关把 `Host`/`Origin` 改写成实例回环后，公网页才能成功。`settings.openDocument` 仍只在 loopback 页面出现，因为它打开的是宿主桌面上的文件。
 - **原子写入仅限 Host**：账户偏好 scope 保留标量 transport。Host `mutate` 共用命名空间队列，校验或 revision 失败会拒绝整个 mutation；不同命名空间使用独立事务。
 
 <a id="dev-note"></a>

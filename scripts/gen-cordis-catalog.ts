@@ -185,6 +185,7 @@ export const SERVICE_PAGE: Record<string, string> = {
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   remoteSessionPolicies: 'composition-local registration storage owned by host/apiproxy remote-session-routing',
+  requestInteractionScope: 'Host-local request storage documented under pending interactions in host/apiproxy/README.md',
   clientConnectionLaunchAuthority: 'private Host-root launch authorization documented in packages/client/connection/README.md',
   openInAppCatalog: 'optional platform probe fixture owned by host/open-in-app',
   gatewayLaunchPreload: 'optional one-shot launcher handoff documented in packages/context/gateway-runtime/README.md',

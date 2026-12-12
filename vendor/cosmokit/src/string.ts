@@ -88,11 +88,34 @@ namespace Letter {
   export type ToLower<S extends string, P extends string = ''> = S extends Upper ? `${P}${UpperToLower[S]}` : S
 }
 
+type CamelText<S extends string, Out extends string = ''> =
+  string extends S ? string :
+  S extends `${infer C}${infer Rest}` ?
+    C extends '_' | '-' ?
+      Rest extends `${infer Next extends Letter.Lower}${infer Tail}` ?
+        CamelText<Tail, `${Out}${Letter.ToUpper<Next>}`> :
+        CamelText<Rest, `${Out}${C}`> :
+      CamelText<Rest, `${Out}${C}`> :
+    Out
+
+type WordBreak<Prev extends State, Rest extends string> =
+  Prev extends State.LOWER ? '-' :
+  Prev extends State.UPPER ? Rest extends `${Letter.Lower}${string}` ? '-' : '' : ''
+
+type ParamText<S extends string, Prev extends State = State.DELIM, Out extends string = ''> =
+  string extends S ? string :
+  S extends `${infer C}${infer Rest}` ?
+    C extends Letter.Upper ? ParamText<Rest, State.UPPER, `${Out}${WordBreak<Prev, Rest>}${Letter.ToLower<C>}`> :
+    C extends Letter.Lower ? ParamText<Rest, State.LOWER, `${Out}${C}`> :
+    C extends '_' | '-' ? ParamText<Rest, State.DELIM, Prev extends State.DELIM ? Out : `${Out}-`> :
+    ParamText<Rest, Prev, `${Out}${C}`> :
+    Out
+
 /* eslint-disable @typescript-eslint/naming-convention */
-/** Type-level conversion from dash-delimited text to camelCase. */
-export type camelize<S extends string> = S extends `${infer L}-${infer M}${infer R}` ? `${L}${Letter.ToUpper<M>}${camelize<R>}` : S
-/** Type-level conversion from camelCase text to dash-delimited text. */
-export type hyphenate<S extends string> = S extends `${infer L}${infer R}` ? `${Letter.ToLower<L, '-'>}${hyphenate<R>}` : S
+/** Literal result of camelCase for dash and underscore separators. */
+export type camelize<S extends string> = CamelText<S>
+/** Literal result of paramCase, including acronym and repeated separator handling. */
+export type hyphenate<S extends string> = ParamText<S>
 /* eslint-enable @typescript-eslint/naming-convention */
 
 /** Format a property key as a JavaScript member access suffix. */

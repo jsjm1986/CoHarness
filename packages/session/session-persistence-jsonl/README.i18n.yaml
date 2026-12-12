@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/session-persistence-jsonl/README.md
 document:
-  en: 881573e8a9f926b2c54f27e2cfe5e5e2b2ebf9e9
-  zh: 66cc4ebc91ca616340f27ae46d81cbf0ba1d4182
+  en: 3a73b9a3de09ba132172bbabd8ccde16715862fe
+  zh: 0f6c60f7faf4832b3333bd5ca58b20e8c61b9f72
 /:
   en: 17400a83b991dd8a
   zh: 93b32be82272696c
@@ -18,8 +18,8 @@ document:
   en: 757efd48df7248f8
   zh: 38c27f579adffcfc
 /deepseek-ai-dsh-session-persistence-jsonl/on-disk-layout:
-  en: f29032f1e22cc688
-  zh: 18f34fcc0376ac88
+  en: 5fe3979d47af016c
+  zh: 22fd6877997f79f9
 /deepseek-ai-dsh-session-persistence-jsonl/config:
   en: 0ad4b4af7ce667d6
   zh: 1544fd36bfc8ea51
@@ -27,11 +27,11 @@ document:
   en: 46aaed9a9bb2b8b8
   zh: 9e7e7064587df139
 /deepseek-ai-dsh-session-persistence-jsonl/durability-and-crash-semantics:
-  en: c99646bf60be6de0
-  zh: aa489c8c75453c4b
+  en: 32001b797939003b
+  zh: f2c69d9d21c48f9d
 /deepseek-ai-dsh-session-persistence-jsonl/write-path:
-  en: 27ec61e5872deb1e
-  zh: 52ebb716e920934e
+  en: 6d973054a1080bc8
+  zh: 23b03dd869f83753
 /deepseek-ai-dsh-session-persistence-jsonl/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

@@ -7,7 +7,7 @@ const CSI_SEQUENCE = /(?:\u001B\[|\u009B)[0-?]*[ -/]*[@-~]/gu
 /** Remaining two-byte ESC control sequences. */
 const ESC_SEQUENCE = /\u001B[@-_]/gu
 /** Non-whitespace C0/C1 control characters. */
-const CONTROL_CHARACTER = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/gu
+const CONTROL_CHARACTER = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F]/gu
 /** Directional and invisible controls that can make a displayed title deceptive. */
 const DIRECTIONAL_CONTROL = /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]/gu
 

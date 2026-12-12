@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Context, FiberState, Service } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import Schema from '@deepseek-ai/schemastery'
+import { publishPersonalCompletions } from './personal-completions.ts'
 import { publishWorkspaceCatalog } from './workspace-catalog.ts'
 import { launchAuthorityOf } from './launch-authority.ts'
 import { attachModelResourceFinishRecorder, installModelTurnTailObserver } from './model-tail-timing.ts'
@@ -594,7 +595,7 @@ PLUGIN_MANAGEMENT_PATHS.add('/api/_stream/pluginManager/installBundleStream')
 
 /** Managed readiness and Workspace metadata publication settings. */
 export interface Config {
-  /** Maximum duration of a Workspace catalog publication, in milliseconds. */
+  /** Maximum duration of a Workspace catalog or personal turn notification request, in milliseconds. */
   workspaceCatalogTimeoutMs?: number
   /** Delay for coalescing conversation metadata publications. Zero publishes each change immediately. */
   workspaceCatalogDebounceMs?: number
@@ -714,6 +715,9 @@ export class GatewayRuntime extends Service {
     })
     ctx.effect(() => () => this.streamPrincipals?.close(), 'gateway-runtime: event connection principal leases')
     if (this.identity.kind === 'user') {
+      ctx.inject(['sessions'], (scope) => {
+        publishPersonalCompletions(scope, this, config.workspaceCatalogTimeoutMs ?? 30_000)
+      })
       ctx.inject(['workspaceRegistry', 'apiProxy'], (scope) => {
         const source = scope.apiProxy.openPersonalSessionCatalog?.() ?? (async () => {
           const response = await scope.apiProxy.sessions.list({ rpcId: RpcId(randomUUID()), payload: {} })

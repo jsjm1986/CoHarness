@@ -1,3 +1,4 @@
+import { GatewayInputError } from '../input-error.ts'
 import { mkdirSharedProject } from '../shared-project-directory.ts'
 import { randomUUID } from 'node:crypto'
 import { localProjectDisplays,type NodeProjectCreation,type ProjectContentRef } from '../node-content-projects.ts'
@@ -117,7 +118,7 @@ export class PostgresProjectService {
     const user = await this.mutationUser(client, publicId)
     if (user === null) {
       if (purpose === 'actor') throw new CollaborationDeniedError('forbidden')
-      throw new Error(`unknown user ${String(publicId)}`)
+      throw new GatewayInputError(`unknown user ${String(publicId)}`)
     }
     const authority = await client.query<{ user_status: string; membership_status: string; role: 'admin' | 'member' }>(`SELECT
       u.status user_status,m.status membership_status,m.role FROM harness.users u
@@ -127,7 +128,7 @@ export class PostgresProjectService {
     if (current === undefined || current.user_status !== 'active' || current.membership_status !== 'active'
       || requiredRole === 'administrator' && current.role !== 'admin') {
       if (purpose === 'actor') throw new CollaborationDeniedError('forbidden')
-      throw new Error('user-disabled')
+      throw new GatewayInputError('user-disabled')
     }
     return user
   }
@@ -227,11 +228,11 @@ export class PostgresProjectService {
         const createdBy = input.createdBy === null
           ? null
           : await this.mutationUser(client, input.createdBy)
-        if (createdBy === null && input.createdBy !== null) throw new Error(`unknown user ${String(input.createdBy)}`)
+        if (createdBy === null && input.createdBy !== null) throw new GatewayInputError(`unknown user ${String(input.createdBy)}`)
         const owner = input.ownerUserId === null
           ? null
           : await this.mutationUser(client, input.ownerUserId)
-        if (input.ownerUserId !== null && owner === null) throw new Error(`unknown user ${String(input.ownerUserId)}`)
+        if (input.ownerUserId !== null && owner === null) throw new GatewayInputError(`unknown user ${String(input.ownerUserId)}`)
         if (input.actorUserId !== undefined) await this.assertOrganizationActive(client)
         const canonical = input.resolveDirectory()
         await this.assertNotReserved(client, canonical, {
@@ -632,7 +633,7 @@ export class PostgresProjectService {
   /** Update the project UI theme policy without changing its filesystem identity. */
   async setThemePolicy(id: number, policy: ProjectThemePolicy, actorUserId?: number): Promise<void> {
     if (policy !== 'follow-user' && policy !== 'light' && policy !== 'dark') {
-      throw new Error('invalid project theme policy')
+      throw new GatewayInputError('invalid project theme policy')
     }
     await transaction(this.context.pool, async (client) => {
       const project = await lockProjectManagement(client, this.context, id, actorUserId)
@@ -673,16 +674,16 @@ export class PostgresProjectService {
     await transaction(this.context.pool, async (client) => {
       const project = await internalProjectId(client, this.context.organizationId, projectId)
       const user = await this.mutationUser(client, userId)
-      if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+      if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
       if (actorUserId !== undefined) await lockProjectManagement(client, this.context, projectId, actorUserId, 'administrator')
       await this.assertNotSteward(client, project)
-      if (user === null) throw new Error(`unknown user ${String(userId)}`)
+      if (user === null) throw new GatewayInputError(`unknown user ${String(userId)}`)
       const owner = await client.query<{ owner_user_id: string | null }>(
         'SELECT owner_user_id FROM harness.projects WHERE organization_id=$1 AND id=$2 FOR UPDATE',
         [this.context.organizationId, project],
       )
       const current = owner.rows[0]
-      if (current === undefined) throw new Error(`unknown project ${String(projectId)}`)
+      if (current === undefined) throw new GatewayInputError(`unknown project ${String(projectId)}`)
       if (current.owner_user_id === user && mode !== 'rw') throw new Error('owner-must-be-rw')
       await client.query(`INSERT INTO harness.project_members(
         organization_id,project_id,user_id,access_mode
@@ -778,12 +779,12 @@ export class PostgresProjectService {
     try {
       const invitationId = await transaction(this.context.pool, async (client) => {
         const projectId = await internalProjectId(client, this.context.organizationId, input.projectId)
-        if (projectId === null) throw new Error(`unknown project ${String(input.projectId)}`)
+        if (projectId === null) throw new GatewayInputError(`unknown project ${String(input.projectId)}`)
         const inviteeId = await this.activeMutationUser(client, input.inviteeUserId, 'recipient')
         const inviterId = await this.activeMutationUser(client, input.inviterUserId, 'actor')
         const selected = await client.query<{ status: string }>('SELECT status FROM harness.projects WHERE organization_id=$1 AND id=$2 FOR UPDATE',
           [this.context.organizationId, projectId])
-        if (selected.rows[0] === undefined) throw new Error(`unknown project ${String(input.projectId)}`)
+        if (selected.rows[0] === undefined) throw new GatewayInputError(`unknown project ${String(input.projectId)}`)
         if (selected.rows[0].status !== 'active') throw new CollaborationDeniedError('forbidden')
         await this.assertNotSteward(client, projectId)
         const authority = await client.query<{ role: 'admin' | 'member'; status: 'active' | 'disabled'; membership_status: 'active' | 'disabled'; owner_user_id: string | null }>(`SELECT
@@ -1008,12 +1009,12 @@ export class PostgresProjectService {
     for (const user of users.rows) {
       const home = realpathIfPresent(user.home_path) ?? user.home_path
       if (projectPathsOverlap(canonical, home)) {
-        throw new Error('project-path-reserved')
+        throw new GatewayInputError('project-path-reserved')
       }
       const dsh = join(this.cfg.usersRoot, user.username)
       const canonicalDsh = realpathIfPresent(dsh) ?? dsh
       if (projectPathsOverlap(canonical, canonicalDsh)) {
-        throw new Error('project-path-reserved')
+        throw new GatewayInputError('project-path-reserved')
       }
     }
     const projects = await queryable.query<{ path: string } & ProjectContentRef>(`SELECT pm.canonical_path path,harness.project_content_key(p.organization_id,p.id) content

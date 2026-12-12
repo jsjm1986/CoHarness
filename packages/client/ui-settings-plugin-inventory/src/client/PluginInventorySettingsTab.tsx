@@ -529,7 +529,7 @@ export function PluginInventorySettingsTab(
                   ) : null}
                   {otherMatchCount > 0 ? (
                     <p className={css.hint}>
-                      {t('matchesInOtherPresets', { count: String(otherMatchCount) })}
+                      {t(otherMatchCount === 1 ? 'matchInOtherPresets' : 'matchesInOtherPresets', { count: String(otherMatchCount) })}
                       {otherPresetMatches.map(preset => (
                         <button
                           key={preset.id}

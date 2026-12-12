@@ -1,5 +1,5 @@
 ---
-description: "English | 中文"
+description: "从完整会话日志投影轮次、步骤、工具调用和模型响应耗时"
 kind: "package-reference"
 ---
 
@@ -29,7 +29,7 @@ kind: "package-reference"
 - `steps` 统计 `step/end` 事件。agent loop 对每个进入的步在 `finally` 中恰好追加一条，因此完成、失败、取消、max-tokens 的步全部计入。若改按已组装的 assistant 消息计数，则会多算 max-tokens 的 usage 宿主消息（空内容、被排除在 surface 之外），并少算被取消的步（在消息组装前已中止）。
 - `turns` 统计含至少一个已关闭步的不同 turn；被拒绝或空轮（未进入任何步即关闭）不计。turn 号由宿主分配、按会话单调递增，因此折叠只需保留最近计入的 turn。
 - `llmMs` 按步累加 `step/start` → `assistant/message`（组装出消息的步；步内重试的等待与窗口折叠一样计入模型时间）。
-- `ttftMs`/`ttftSteps` 累加并统计 `step/start` → 首个非空 delta chunk；紧凑 `assistant/attempt` 也使用其记录级首 token 时间；首次尝试的边界在步内 `llm/retry` 后保留（与窗口 `resetForRetry` 对齐）。
+- 首个非空 delta 分片或紧凑的 `assistant/attempt` 记录提供首 token 时间。同一步内发生 `llm/retry` 时保留此时间。只有匹配的 `assistant/message` 到达时，才将从 `step/start` 到首 token 的耗时计入 `ttftMs` 并递增 `ttftSteps`。
 - `decodeMs`/`decodeTokens` 累加首 token → 已组装消息的时长与提供方上报的输出 token，仅统计两者兼备的步。
 - `toolMs` 按 callId 配对累加 `tool/call` → `tool/result`；未解决的调用在 `turn/end` 时丢弃（结果总在其轮内落地）。
 - 每个字段在首个贡献事件之前均为 0。已装配的 registry 恒提供该键，客户端读取值本身，而非键的存在性。

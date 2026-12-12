@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write python/sdk/README.md
 document:
-  en: 2a2b9bb23971a2573e40e69992fe697801ec4f89
-  zh: 17eb8f0507ad3dec8300604c545fe50efd9fde33
+  en: 1e340fefff73ec0b78fbf05e228795c712c529bd
+  zh: fbf9282569ebfd9f163d499b28f48030e416e30b
 /deepseek-harness-python-sdk:
   en: 43f7de064985e731
   zh: 9ad59629660b1f13
 /deepseek-harness-python-sdk/start-a-runtime:
-  en: f895ce5ee2f995ef
-  zh: 9eab0648f9c7b942
+  en: edadaad7beab0f43
+  zh: cc27542f03d74cc0
 /deepseek-harness-python-sdk/customize-plugins:
   en: d32ee602f121e6af
   zh: fdea4487688e5774
 /deepseek-harness-python-sdk/results-and-notifications:
-  en: d8067ffbcf305369
-  zh: 1fea5272b9370bde
+  en: 200cc60e6140732d
+  zh: 0bd4447c35b7f3c9

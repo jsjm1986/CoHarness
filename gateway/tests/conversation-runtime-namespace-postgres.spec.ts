@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PostgresProgressService } from '../src/postgres/progress-service.ts'
 import { literalSearchParts } from '../src/postgres/search-text.ts'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
@@ -12,6 +12,7 @@ import { ConversationArchiveService } from '../src/postgres/conversation-archive
 import type { PostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { sessionRuntimeHttp } from './session-runtime-http.ts'
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
 const describePg = databaseUrl === undefined ? describe.skip : describe
@@ -69,6 +70,32 @@ describePg('Runtime-qualified PostgreSQL Session storage', () => {
     { seq: 2, type: 'turn/start', time: 1002, data: { turn: 2 } },
     { seq: 3, type: 'user/message', time: 1003, data: { turn: 2, source: { kind: 'user' }, content: [{ type: 'text', text: `tail ${owner.label}` }] } },
   ]
+
+  it('replays the exact first append after visible input promoted its draft', async () => {
+    const owner = owners[0]!, id = randomUUID(), key = randomUUID()
+    const initial = header(owner, id, { draft: true })
+    const events = body(owner)
+    expect(await owner.repository.append(id, key, events, initial)).toBe('inserted')
+    expect(await owner.repository.append(id, key, events, initial)).toBe('duplicate')
+    await expect(owner.repository.append(id, key, events, { ...initial, cwd: '/different' })).rejects.toThrow('different metadata')
+    await expect(owner.repository.append(id, randomUUID(), events, initial)).rejects.toThrow('different metadata')
+    expect((await owner.repository.load(id))?.events).toEqual(events)
+  })
+
+  it('keeps the first and last turns within the 2000 marker limit for a cold 4000-turn Session', async () => {
+    const owner = owners[0]!, id = randomUUID()
+    const events = Array.from({ length: 4000 }, (_, seq) => ({ seq, time: 1000 + seq, type: 'turn/start', data: { turn: seq + 1 } }))
+    await owner.repository.append(id, randomUUID(), events, header(owner, id))
+    const index = await owner.repository.readHistoryIndex(id, 2000)
+    expect(index?.items).toHaveLength(2000)
+    expect(index?.items[0]?.turn).toBe(1)
+    expect(index?.items.at(-1)?.turn).toBe(4000)
+    expect(index?.totalTurns).toBe(4000)
+    const response = await sessionRuntimeHttp(owner.context, owner.runtimeId, `index?sessionId=${id}&maxItems=2000`)
+    expect(response.status).toBe(200)
+    expect(response.body).toMatchObject({ header: { id }, totalTurns: 4000, asOfSeq: 3999, truncated: true })
+    expect(response.body).toHaveProperty('items', index!.items)
+  })
 
   it.each(['user', 'assistant', 'tool'] as const)('preserves a NUL-bearing %s message and its literal search text', async role => {
     const owner = owners[0]!, id = randomUUID(), content = 'left\u0000right\nUnicode 尾巴 %_\\ end'
@@ -221,6 +248,71 @@ describePg('Runtime-qualified PostgreSQL Session storage', () => {
     expect(counts).toHaveLength(3); expect(counts.every(item => Number(item.contribution_count) === 1)).toBe(true)
   })
 
+  it('continues an archive across equal timestamps and overlapping child sequences', async () => {
+    const owner = owners[0]!, root = randomUUID(), child = randomUUID()
+    for (const id of [root, child]) {
+      await owner.repository.append(id, randomUUID(), body(owner), header(owner, id, id === root ? {} : { parentSessionId: root }))
+    }
+    const service = new ConversationArchiveService(owner.context)
+    const archiveId = await service.syncSnapshot({ rootSessionId: root, runtime: { kind: 'user', id: owner.publicId, runtimeId: owner.runtimeId },
+      creatorUserId: owner.publicId, syncRevision: 1, messageCount: 4 })
+    const first = (await service.detail(archiveId, 0, 3))!
+    expect(first.nextCursor).toBeTruthy()
+    const second = (await service.detail(archiveId, 0, 2, undefined, first.nextCursor))!
+    expect(second.nextCursor).toBeTruthy()
+    const last = (await service.detail(archiveId, 0, 3, undefined, second.nextCursor))!
+    expect(last.nextCursor).toBeUndefined()
+    expect(last.hasMore).toBe(false)
+    expect([...first.events, ...second.events, ...last.events].map(e => [e.sessionId, e.seq]))
+      .toEqual([0, 1, 2, 3].flatMap(seq => [root, child].sort().map(id => [id, seq])))
+    expect((await service.detail(archiveId, 3))?.events.map(e => e.seq)).toEqual([3, 3])
+    await expect(service.detail(archiveId, 1, 2, undefined, first.nextCursor)).rejects.toMatchObject({ status: 400 })
+  })
+
+  it('returns only the refusal flag when an export exceeds the database payload budget', async () => {
+    const owner = owners[0]!, root = randomUUID()
+    await owner.repository.append(root, randomUUID(), body(owner), header(owner, root))
+    const service = new ConversationArchiveService(owner.context)
+    const archiveId = await service.syncSnapshot({ rootSessionId: root, runtime: { kind: 'user', id: owner.publicId, runtimeId: owner.runtimeId },
+      creatorUserId: owner.publicId, syncRevision: 1, messageCount: 2 })
+    // Exercise the same prepared export query with a small budget and ordinary fixture events.
+    const calls = vi.spyOn(pool!, 'query')
+    try {
+      expect((await service.exportDetail(archiveId))?.events).toHaveLength(4)
+      const request = (calls.mock.calls as unknown[][]).find(([sql]) => typeof sql === 'string' && sql.includes('too_large'))
+      if (!request || typeof request[0] !== 'string' || !Array.isArray(request[1])) throw new Error('missing event page query')
+      const values = request[1].slice()
+      expect(values.at(-1)).toBe(64 * 1024 * 1024)
+      values[values.length - 1] = 16
+      const result = await pool!.query(request[0], values)
+      expect(result.rows).toEqual([expect.objectContaining({ too_large: true, event: null })])
+    } finally { calls.mockRestore() }
+  })
+
+  it('counts new fork contributions once and retains the seed after its author leaves', async () => {
+    const owner = owners[0]!, root = randomUUID(), fork = randomUUID()
+    const { projectRuntimeId: runtimeId, organizationId, projectId, otherId } = owner
+    const repository = new PostgresConversationStore(pool!).forRuntime({ organizationId, runtimeId })
+    const source = [{ seq: 0, type: 'user/message', time: 1000, data: {
+      source: { kind: 'user', participant: { userId: owner.otherPublicId } }, content: [{ type: 'text', text: 'Original' }],
+    } }]
+    const metadata = { runtimeId, projectId, visibility: 'project' as const }
+    await repository.append(root, randomUUID(), source, header(owner, root, metadata))
+    await pool!.query('DELETE FROM harness.project_members WHERE organization_id=$1 AND project_id=$2 AND user_id=$3',
+      [organizationId, projectId, otherId])
+    try {
+      const events = [...source, body(owner)[1]!]
+      await repository.append(fork, randomUUID(), events, header(owner, fork, { ...metadata, parentSessionId: root, seedLength: 1 }))
+      expect((await repository.load(fork))?.events).toEqual(events)
+      const counts = await pool!.query('SELECT user_id,contribution_count::int contributions FROM harness.conversation_participants WHERE runtime_id=$1 AND conversation_id=$2', [runtimeId, root])
+      expect(counts.rows).toHaveLength(2)
+      expect(counts.rows).toEqual(expect.arrayContaining([{ user_id: owner.userId, contributions: 1 }, { user_id: otherId, contributions: 1 }]))
+    } finally {
+      await pool!.query("INSERT INTO harness.project_members(organization_id,project_id,user_id,access_mode) VALUES($1,$2,$3,'rw')",
+        [organizationId, projectId, otherId])
+    }
+  })
+
   it('scopes parent inheritance, child metadata and batch-id reuse within the selected Runtime', async () => {
     const [a, b] = owners, root = randomUUID(), child = randomUUID(), batch = randomUUID()
     await Promise.all([a!, b!].map(owner => owner.repository.create(header(owner, root))))
@@ -256,6 +348,48 @@ describePg('Runtime-qualified PostgreSQL Session storage', () => {
     expect((await pool!.query('SELECT id FROM harness.conversation_migrations WHERE session_id=$1', [id])).rowCount).toBe(2)
   })
 
+  it('queues project attachments on the owning node before removing the Runtime tree', async () => {
+    const owner = owners[0]!, id = randomUUID(), runtimeId = owner.projectRuntimeId
+    const { organizationId, projectId, userId, projectPublicId, context } = owner
+    const subject = { organizationId, generation: 1, projectInternalId: projectId, target: { kind: 'project' as const, id: projectPublicId, runtimeId } }
+    const store = new PostgresConversationStore(pool!, undefined, context.nodeId)
+    const repository = store.forRuntime({ organizationId, runtimeId }, subject)
+    await repository.create(header(owner, id, { runtimeId, projectId, visibility: 'project' }))
+    const path = '/fixture/' + id, digest = 'a'.repeat(64)
+    await pool!.query(`INSERT INTO harness.content_files(organization_id,runtime_id,project_id,owner_user_id,session_id,kind,local_path,sha256,byte_length,media_type)
+      VALUES($1,$2,$3,$4,$5,'attachment',$6,$7,1,'text/plain')`, [organizationId, runtimeId, projectId, userId, id, path, digest])
+    await repository.removeTree(organizationId, id)
+    expect(await repository.load(id)).toBeUndefined()
+    const queue = await pool!.query(`SELECT a.state,a.sync_state,q.node_id,q.local_path,q.expected_sha256,q.expected_bytes::text
+      FROM harness.conversation_archive_file_cleanup q JOIN harness.conversation_archive_records a USING(organization_id,archive_id)
+      WHERE a.organization_id=$1 AND a.runtime_id=$2 AND a.root_session_id=$3`, [organizationId, runtimeId, id])
+    expect(queue.rows).toEqual([{ state: 'purged', sync_state: 'synced', node_id: context.nodeId,
+      local_path: path, expected_sha256: digest, expected_bytes: '1' }])
+  })
+
+  it('keeps an archived tree intact until restoration has settled', async () => {
+    const owner = owners[0]!, id = randomUUID(), runtimeId = owner.projectRuntimeId
+    const { organizationId, projectId, userId, projectPublicId, context } = owner
+    const subject = { organizationId, generation: 1, projectInternalId: projectId, target: { kind: 'project' as const, id: projectPublicId, runtimeId } }
+    const repository = new PostgresConversationStore(pool!, undefined, context.nodeId).forRuntime({ organizationId, runtimeId }, subject)
+    await repository.create(header(owner, id, { runtimeId, projectId, visibility: 'project' }))
+    const path = '/fixture/' + id
+    await pool!.query(`INSERT INTO harness.content_files(organization_id,runtime_id,project_id,owner_user_id,session_id,kind,local_path,sha256,byte_length,media_type)
+      VALUES($1,$2,$3,$4,$5,'attachment',$6,$7,1,'text/plain')`, [organizationId, runtimeId, projectId, userId, id, path, 'b'.repeat(64)])
+    const archive = await pool!.query<{ archive_id: string }>(`INSERT INTO harness.conversation_archive_records
+      (organization_id,node_id,runtime_id,root_session_id,runtime_kind,runtime_public_id,project_id,state,sync_state)
+      VALUES($1,$2,$3,$4,'project',$5,$6,'archived','synced') RETURNING archive_id`,
+    [organizationId, context.nodeId, runtimeId, id, projectPublicId, projectId])
+    const archiveId = archive.rows[0]!.archive_id
+    await expect(repository.removeTree(organizationId, id)).rejects.toThrow('archive owns the Session')
+    expect(await repository.load(id)).toBeDefined()
+    expect((await pool!.query('SELECT FROM harness.content_files WHERE local_path=$1', [path])).rowCount).toBe(1)
+    await pool!.query('UPDATE harness.conversation_archive_records SET restored_at=now() WHERE archive_id=$1', [archiveId])
+    await repository.removeTree(organizationId, id)
+    expect((await pool!.query('SELECT local_path FROM harness.conversation_archive_file_cleanup WHERE archive_id=$1', [archiveId])).rows)
+      .toEqual([{ local_path: path }])
+  })
+
   it('isolates equal draft keys, owner heartbeats, releases and tree removal with file references', async () => {
     const [a, b] = owners, id = randomUUID(), draftId = randomUUID(), scopeKey = randomUUID()
     for (const owner of [a!, b!]) {
@@ -288,6 +422,18 @@ describePg('Runtime-qualified PostgreSQL Session storage', () => {
       await owner.repository.append(id, batch, body(owner), header(owner, id, { projectId: owner.projectId, visibility: index === 0 ? 'private' : 'project' }))
       expect(await owner.collaboration.access(owner.publicId, owner.runtimeId, id, 'manage')).toMatchObject({ projectId: owner.projectPublicId, rootSessionId: id })
       expect((await owner.collaboration.listConversations(owner.publicId, owner.runtimeId, owner.projectPublicId)).filter(row => row.sessionId === id)).toHaveLength(1)
+      expect(await owner.collaboration.listConversations(owner.publicId, owner.runtimeId, owner.projectPublicId, 'missing')).toEqual([])
+      const approvalId = randomUUID()
+      const claim = (answer: string, call = 'call') =>
+        owner.collaboration.claimInteraction(owner.publicId, owner.runtimeId, id, 'approval', approvalId, answer, call)
+      expect(await claim('allowed-once')).toBe(true)
+      expect(await claim('allowed-once')).toBe(true)
+      expect(await claim('rejected')).toBe(false)
+      expect(await claim('allowed-once', 'other')).toBe(false)
+      if (index === 1) {
+        expect(await owner.collaboration.claimInteraction(owner.otherPublicId, owner.runtimeId, id, 'approval',
+          approvalId, 'allowed-once', 'call')).toBe(false)
+      }
       const outcome = { answers: [{ selected: [owner.label] }] }
       expect(await owner.collaboration.claimInteraction(owner.publicId, owner.runtimeId, id, 'question', interaction, outcome)).toBe(true)
       expect(await owner.collaboration.claimInteraction(owner.publicId, owner.runtimeId, id, 'question', interaction, outcome)).toBe(false)

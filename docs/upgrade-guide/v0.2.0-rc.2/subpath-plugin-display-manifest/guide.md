@@ -14,12 +14,15 @@ In v0.2.0-rc.2, Plugin Manager and Settings read a subpath plugin such as `my-pl
 ## Migration
 
 1. Move the subpath manifest's `name` and `description` into `meta.title` and `meta.description` of the subpath locale files, and export them, for example `"./search/locale/*.json": "./locale/search/*.json"`.
-2. Replace the subpath manifest's `icon` with an icon export and publish its target:
+2. Merge the icon and locale entries into the package’s existing `exports` and `files` lists. Preserve other public entries.
 
    ```json
    {
-     "exports": { "./search/icon": "./assets/search.svg" },
-     "files": ["assets/search.svg"]
+     "exports": {
+       "./search/locale/*.json": "./locale/search/*.json",
+       "./search/icon": "./assets/search.svg"
+     },
+     "files": ["locale/search/*.json", "assets/search.svg"]
    }
    ```
 

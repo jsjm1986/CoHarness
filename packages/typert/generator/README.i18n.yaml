@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/typert/generator/README.md
 document:
-  en: 1cff01d9565bd07cab80a4509e63d53bd0eaecf7
-  zh: 74d3724241faae98dc94775a6ab5ec99a4577e60
+  en: 5fedcf2753025e29ef841f766d50772340a0598c
+  zh: fd72439624bac9382570fbebe2c4e3f0ebbcf01a
 /:
   en: 3fe330c4d51197ec
   zh: 5874f3bcd419dbbc
@@ -24,11 +24,11 @@ document:
   en: c7078becc8f12609
   zh: 4b8838b559ecb677
 /deepseek-ai-dsh-typert-generator/use-this-package/ordinary-remote-metadata:
-  en: 22be0eaba9744fe9
-  zh: b8cba63b751411bd
+  en: d07233d8f5baf859
+  zh: f63182f2700475db
 /deepseek-ai-dsh-typert-generator/use-this-package/analyzing-a-workspace-statically:
-  en: 8227097859169cdf
-  zh: 249790ed62e8558a
+  en: b6e2810c6bd6b41a
+  zh: 87410a846e9646a7
 /deepseek-ai-dsh-typert-generator/use-this-package/running-generation-inside-a-tsdown-build:
   en: ebcb4850a5620d93
   zh: 55f6f54265830f28

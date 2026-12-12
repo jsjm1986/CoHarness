@@ -319,12 +319,16 @@ export class RegistryService {
     if (!callback) throw new Error('invalid plugin, expect function or object with an "apply" method, received ' + typeof plugin)
     this.ctx.fiber.assertActive()
 
+    const Config = plugin.Config
     let runtime = this._internal.get(callback)
     if (!runtime) {
       let name = plugin.name
       if (name === 'apply') name = undefined
-      runtime = { name, callback, fibers: new DisposableList(), Config: plugin.Config }
+      runtime = { name, callback, fibers: new DisposableList(), Config }
       this._internal.set(callback, runtime)
+    } else if (runtime.Config !== Config) {
+      // Callback identity owns the fiber list. Each plugin declaration owns its schema.
+      runtime = { ...runtime, Config }
     }
 
     const fiber = new Fiber(this.ctx, config, Inject.resolve(plugin.inject), runtime, getOuterStack)

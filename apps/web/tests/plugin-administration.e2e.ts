@@ -91,9 +91,8 @@ it('installs a local bundle through the built Admin workflow and verifies the re
       linuxMemoryReserveRatio: 0.1, maxQueued: 64, maxQueuedPerUser: 64,
       maxQueuedPerProject: 64, maxQueuedBytes: 1048576, maxWaitMs: 30000,
     }
-    // In-memory plugin desired-state and inventory stores mirroring the
-    // PostgreSQL semantics the admin workflow and the runtime wire protocol
-    // share: decimal revisions with optimistic concurrency, per-target rows.
+    // Only desired-state writes compare revisions. Inventory reports are
+    // acknowledged without storage, and access replies use fixed revisions.
     const stateRows = new Map<string, { revision: number; state: unknown; applied: number }>()
     const stateKey = (target: { kind: string; id: number }) => `${target.kind}:${target.id}`
     const rowFor = (key: string) => stateRows.get(key) ?? { revision: 0, state: null, applied: 0 }

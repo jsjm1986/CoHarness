@@ -57,9 +57,9 @@ describe('classifyFileType', () => {
 })
 
 describe('FileTypeIcon', () => {
-  const types: FileTypeKind[] = [
+  const types = [
     'code', 'excel', 'folder', 'html', 'image', 'markdown', 'other', 'pdf', 'ppt', 'video', 'word',
-  ]
+  ] as const satisfies readonly FileTypeKind[]
 
   it.each(types)('%s renders a distinct aria-hidden svg without literal colors', (type) => {
     const { container } = render(<FileTypeIcon kind={type} />)

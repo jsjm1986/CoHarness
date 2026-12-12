@@ -13,7 +13,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
-import type { ISession, SessionId, WorkspaceId } from '@deepseek-ai/dsh-client-runtime/client'
+import { WorkspaceArchiveError, type ISession, type SessionId, type WorkspaceId } from '@deepseek-ai/dsh-client-runtime/client'
 import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { SlotTestRuntime, usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
@@ -88,6 +88,62 @@ async function seedWorkspace(runtime: SlotTestRuntime): Promise<void> {
 }
 
 describe('session rename through the assembled browser', () => {
+  it('identifies an untitled Session by its working directory in the stop-and-archive dialog', async () => {
+    const runtime = await createRuntime()
+    try {
+      await runtime.sessions.add({
+        id: SID, summary: { cwd: '/w/alpha/draft\\notes', displayTitle: '' }, session: { rename: vi.fn() },
+      })
+      await seedWorkspace(runtime)
+      await declareFrame(runtime)
+      await runtime.mount({ inject: [...inject], apply })
+      const archive = vi.spyOn(runtime.ctx.uiWorkspace, 'archiveSession').mockRejectedValueOnce(new WorkspaceArchiveError({
+        code: 'session-active', message: 'active', details: { sessionId: SID, activity: [{ kind: 'turn' }] },
+      }))
+      const view = runtime.renderRoot()
+      fireEvent.click(await view.findByLabelText('会话“未命名”的操作'))
+      fireEvent.click(view.getByRole('menuitem', { name: '归档会话' }))
+      const dialog = await view.findByRole('dialog', { name: '停止并归档此会话？' })
+      expect(dialog.textContent).toContain('“draft\\notes”')
+      fireEvent.keyDown(dialog, { key: 'Escape' })
+      await waitFor(() => { expect(view.queryByRole('dialog')).toBeNull() })
+      expect(archive).toHaveBeenCalledExactlyOnceWith(SID)
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('shows local archive and undo failure messages in the workspace overlay', async () => {
+    const runtime = await createRuntime()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await runtime.sessions.add({
+        id: SID, summary: { title: 'Notes', displayTitle: 'Notes', cwd: '/w/alpha' }, session: { rename: vi.fn() },
+      })
+      await seedWorkspace(runtime)
+      await declareFrame(runtime)
+      await runtime.mount({ inject: [...inject], apply })
+      const archive = vi.spyOn(runtime.ctx.uiWorkspace, 'archiveSession')
+        .mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(undefined)
+      const restore = vi.spyOn(runtime.ctx.uiWorkspace, 'unarchiveSession').mockRejectedValueOnce(new Error('unavailable'))
+      const view = runtime.renderRoot()
+      const menu = await view.findByLabelText('会话“Notes”的操作')
+      fireEvent.click(menu)
+      fireEvent.click(view.getByRole('menuitem', { name: '归档会话' }))
+      expect(await view.findByText('归档会话失败，请稍后重试')).toBeTruthy()
+      expect(view.getByText('Notes')).toBeTruthy()
+      fireEvent.click(menu)
+      fireEvent.click(view.getByRole('menuitem', { name: '归档会话' }))
+      fireEvent.click(await view.findByText('撤销'))
+      expect(await view.findByText('取消归档失败，请稍后重试')).toBeTruthy()
+      expect(archive).toHaveBeenCalledTimes(2)
+      expect(restore).toHaveBeenCalledExactlyOnceWith(SID)
+    } finally {
+      warn.mockRestore()
+      await runtime.dispose()
+    }
+  })
+
   it('renders independently registered Session actions in declared order', async () => {
     const runtime = await createRuntime()
     const selected = vi.fn()

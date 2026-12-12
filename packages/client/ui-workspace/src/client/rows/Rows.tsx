@@ -23,7 +23,7 @@ import {
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import { abbreviateHomePath } from '@deepseek-ai/dsh-client-runtime/client'
-import type { MenuOpenState, WorkspaceBrowserProps } from '../contract/slots.ts'
+import type { MenuOpenState, SessionRowSlotName, WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { GroupNode, SearchResultNode, SessionNode } from '../tree.ts'
 import rowActionCss from '../RowActions.module.css'
 import css from './Rows.module.css'
@@ -33,18 +33,12 @@ type RowTranslate = WorkspaceBrowserProps['t']
 
 /**
  * Child-seat renderer threaded from the browser root: the row's action lists,
- * its leading decoration, and its hover-card section. The leading seat is
+ * its leading and trailing decorations, and its hover-card section. The leading seat is
  * rendered only while the row's primary state is idle, so a status dot and a
  * leading occupant never share the row; the hover seat only while the row's
  * card is open.
  */
-type RowRenderSlots = PropsRenderSlots<
-  | 'sidebar.workspaces.session.menu.item'
-  | 'sidebar.workspaces.session.row.action'
-  | 'sidebar.session.row.leading'
-  | 'sidebar.session.row.trailing'
-  | 'sidebar.session.row.hover'
->['renderSlot']
+type RowRenderSlots = PropsRenderSlots<SessionRowSlotName>['renderSlot']
 
 /** Row display title: blank rows show the localized New Session label. */
 function displayTitle(node: SessionNode, t: RowTranslate): string {
@@ -550,7 +544,7 @@ export function SearchResultItem({ result, currentId, onOpen, onPrefetch, onUnar
  * @param props.onRenameRequest - open the rename dialog from a title double-click (id + current title).
  * @param props.renderSlot - child-seat renderer for the row's action lists
  * (`sidebar.workspaces.session.menu.item` / `sidebar.workspaces.session.row.action`),
- * its leading decoration, and its hover-card section.
+ * its leading and trailing decorations, and its hover-card section.
  * @param props.onReveal - scroll this row into view after search navigation, then acknowledge it.
  * @param props.drag - optional row-drag target wiring; blank rows cannot start a drag.
  * @param props.t - the browser root's locale seat.
@@ -572,13 +566,7 @@ export function SessionNodeItem({
   /** Present on reorderable-list rows so every row can remain a drop target. */
   drag?: RowDragProps | undefined
   t: RowTranslate
-} & PropsRenderSlots<
-  | 'sidebar.workspaces.session.menu.item'
-  | 'sidebar.workspaces.session.row.action'
-  | 'sidebar.session.row.leading'
-  | 'sidebar.session.row.trailing'
-  | 'sidebar.session.row.hover'
->) {
+} & PropsRenderSlots<SessionRowSlotName>) {
   const row = node
   const title = displayTitle(node, t)
   const selected = node.id === currentId

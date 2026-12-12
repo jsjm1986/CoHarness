@@ -20,7 +20,7 @@ import { guideDefinition } from '../src/client/tabs/guide/definition.ts'
 
 // The params map is empty in this package; a test-only scheme lets specs hand
 // parameters through the typed `open`/`navigate` faces.
-declare module '../src/client/contract/params.ts' {
+declare module '../src/client/index.ts' {
   interface SidebarRightResourceParamsMap {
     test: { line?: number; x?: number }
   }
@@ -517,7 +517,9 @@ describe('SidebarRightController — a tab\'s own actions', () => {
     const address = 'dsh-resource://file/session/s-test/a.txt'
     unadopt()
     expect(() =>{  controller.openSessionResource(SESSION, address) }).toThrow('Session is not available')
+    expect(controller.openResourceIn(SESSION, address)).toBe(false)
     const release = adopt(SESSION, instance)
+    expect(controller.openResourceIn(SESSION, address)).toBe(true)
     controller.openSessionResource(SESSION, address)
     expect(titles()).toContain('a.txt')
     release()

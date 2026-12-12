@@ -109,6 +109,8 @@ export type FsPathInspection =
  * metadata and resolved targets only; it must not read file contents.
  */
 export interface FsDirEntry {
+  /** Whether the directory entry itself is a symbolic link, when reported by the provider. */
+  isLink?: boolean
   /** Basename of the child inside the listed directory. */
   name: string
   /** Whether the child is a regular file, a directory, or something else. */

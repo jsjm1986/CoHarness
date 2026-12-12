@@ -800,12 +800,28 @@ export abstract class SettingsProvider {
     return this.write(parsedNs, ops, 'mutate', expectedRevision)
   }
 
+  /**
+   * Remove a stored string reference only if it still names the deleted entry.
+   * The comparison uses the raw user section inside the provider transaction.
+   * @param ns - the registered namespace.
+   * @param key - a top-level field in its user section.
+   * @param expected - the reference to remove.
+   */
+  async unsetIfEqual<const Namespace extends string>(
+    ns: Namespace & SettingsNamespaceInput<Namespace>,
+    key: string,
+    expected: string,
+  ): Promise<void> {
+    return this.write(parseSettingsNamespace(ns), [{ op: 'unset', path: [key] }], 'mutate', undefined, { key, expected })
+  }
+
   /** Validate a write, then queue it on the namespace's serialized write chain. */
   private write(
     ns: SettingsNamespace,
     input: object,
     mode: 'merge' | 'replace' | 'mutate',
     expectedRevision?: number,
+    condition?: { key: string; expected: string },
   ): Promise<void> {
     const verb = mode === 'merge' ? 'update' : mode === 'replace' ? 'replace' : 'mutate'
     const registration = this.registrations.get(ns)
@@ -854,6 +870,7 @@ export abstract class SettingsProvider {
         }
         checkRevision(expectedRevision)
         const current = this.section(ns)
+        if (condition !== undefined && current?.[condition.key] !== condition.expected) return undefined
         const section = mode === 'replace'
           ? snapshot
           : mode === 'merge'
@@ -862,7 +879,7 @@ export abstract class SettingsProvider {
         const next = deepFreeze(this.resolve(registration.schema, registration.base, section, registration.validate))
         return { current, section, next, revision: registration.revision }
       }
-      const persist = async ({ current, section, next }: ReturnType<typeof prepare>) => {
+      const persist = async ({ current, section, next }: NonNullable<ReturnType<typeof prepare>>) => {
         await this.persist(ns, section)
         this.document[ns] = section
         const owner = this.registrations.get(ns)
@@ -881,10 +898,14 @@ export abstract class SettingsProvider {
         this.commit(owner, ownerNext, 'update')
       }
       if (registration.authorizeWrite === undefined) {
-        await this.withWriteTransaction(() => persist(prepare()))
+        await this.withWriteTransaction(() => {
+          const candidate = prepare()
+          if (candidate !== undefined) return persist(candidate)
+        })
         return
       }
       const candidate = await this.withWriteTransaction(prepare)
+      if (candidate === undefined) return
       if (!isCurrent()) throw new Error(`settings namespace "${ns}" was disposed before write authorization`)
       await registration.authorizeWrite(candidate.next)
       if (!isCurrent()) throw new Error(`settings namespace "${ns}" was disposed during write authorization`)

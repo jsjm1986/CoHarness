@@ -96,18 +96,26 @@ export class PostgresBackupService {
    * @param actor - authenticated administrator retained through this read; omission permits trusted applier work.
    * @returns the selected backup metadata.
    */
-  get(id: string, actor?: number): Promise<BackupRecordView> {
-    return this.withAdministrator(actor, database => this.getWithin(database, id))
+  async get(id: string, actor?: number): Promise<BackupRecordView> {
+    return (await this.verificationTarget(id, actor)).record
   }
 
-  private async getWithin(database: Queryable, id: string): Promise<BackupRecordView> {
-    const result = await database.query<Record<string, unknown>>(
-      `SELECT ${COLUMNS},b.managed_files FROM harness.backup_records b WHERE b.organization_id=$1 AND b.id=$2`,
-      [this.context.organizationId, id],
-    )
-    const row = result.rows[0]
-    if (row === undefined) throw new BackupError(404, 'backup-not-found')
-    return view(row)
+  /**
+   * Pin a verification to the registry revision that supplied the manifest.
+   * @param id - organization-owned backup identity.
+   * @param actor - optional administrator for the read.
+   * @returns the backup and the short-lived revision for this verification attempt.
+   */
+  verificationTarget(id: string, actor?: number): Promise<{ record: BackupRecordView; revision: string }> {
+    return this.withAdministrator(actor, async database => {
+      const result = await database.query<Record<string, unknown> & { revision: string }>(
+        `SELECT ${COLUMNS},b.managed_files,b.xmin::text revision FROM harness.backup_records b WHERE b.organization_id=$1 AND b.id=$2`,
+        [this.context.organizationId, id],
+      )
+      const row = result.rows[0]
+      if (row === undefined) throw new BackupError(404, 'backup-not-found')
+      return { record: view(row), revision: row.revision }
+    })
   }
 
   /**
@@ -135,13 +143,13 @@ export class PostgresBackupService {
         )
         actorUuid = user.rows[0]!.id
       }
-      const inserted = await database.query<{ id: string }>(
-        `INSERT INTO harness.backup_records(organization_id,path,migration_version,write_epoch,size_bytes,sha256,managed_files,created_by)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+      const inserted = await database.query<Record<string, unknown>>(
+        `INSERT INTO harness.backup_records AS b(organization_id,path,migration_version,write_epoch,size_bytes,sha256,managed_files,created_by)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${COLUMNS},b.managed_files`,
         [this.context.organizationId, input.path, input.migrationVersion, input.writeEpoch.toString(),
           input.sizeBytes, input.sha256, JSON.stringify(parseManagedSnapshot(input.managedSnapshot)), actorUuid],
       )
-      return this.getWithin(database, inserted.rows[0]!.id)
+      return view(inserted.rows[0]!)
     })
   }
 
@@ -151,17 +159,24 @@ export class PostgresBackupService {
    * @param verified - whether the complete artifact passed verification.
    * @param error - failure diagnostic without credentials.
    * @param actor - initiating administrator retained through update and response read; omission permits trusted applier work.
-   * @returns the committed registry state.
+   * @param revision - revision captured before an asynchronous verification, when applicable.
+   * @returns the updated registry state. Failed verification clears the current proof but keeps restore history.
    */
-  setVerified(id: string, verified: boolean, error?: string, actor?: number): Promise<BackupRecordView> {
+  setVerified(id: string, verified: boolean, error?: string, actor?: number, revision?: string): Promise<BackupRecordView> {
     return this.withAdministrator(actor, async database => {
-      const updated = await database.query(
-        `UPDATE harness.backup_records SET status=CASE WHEN status='restored' AND $3='verified' THEN 'restored' ELSE $3 END, verified_at=CASE WHEN $3='verified' THEN now() ELSE verified_at END, error=$4
-         WHERE organization_id=$1 AND id=$2 AND status IN ('recording','verified','failed','restored')`,
-        [this.context.organizationId, id, verified ? 'verified' : 'failed', error ?? null],
+      const updated = await database.query<Record<string, unknown>>(
+        `UPDATE harness.backup_records AS b SET status=CASE WHEN NOT $3 THEN 'failed'
+           WHEN status='restored' OR restored_at IS NOT NULL THEN 'restored' ELSE 'verified' END,
+           verified_at=CASE WHEN $3 THEN now() END, error=$4
+         WHERE organization_id=$1 AND id=$2 AND ($5::text IS NULL OR b.xmin::text=$5)
+         RETURNING ${COLUMNS},b.managed_files`,
+        [this.context.organizationId, id, verified, error ?? null, revision ?? null],
       )
-      if (updated.rowCount !== 1) throw new BackupError(409, 'backup-state-conflict')
-      return this.getWithin(database, id)
+      if (updated.rows[0]) return view(updated.rows[0])
+      const current = await database.query('SELECT 1 FROM harness.backup_records WHERE organization_id=$1 AND id=$2',
+        [this.context.organizationId, id])
+      if (!current.rowCount) throw new BackupError(404, 'backup-not-found')
+      throw new BackupError(409, 'backup-state-conflict')
     })
   }
 }

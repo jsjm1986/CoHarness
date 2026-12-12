@@ -11,6 +11,12 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { HistoryEntry } from '../src/api/sessions.ts'
 import { appendOriginGroupStart, applyHistoryDetail, clipOmittedSpans } from '../src/fetch/history-detail.ts'
 
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    'test/history-null': null
+  }
+}
+
 function messageId(seq: number): ReturnType<typeof MessageId> {
   return MessageId(`00000000-0000-4000-8000-${String(seq).padStart(12, '0')}`)
 }
@@ -185,6 +191,13 @@ describe('applyHistoryDetail', () => {
 })
 
 describe('appendOriginGroupStart', () => {
+  it('stops at an ignorable record with a null payload', () => {
+    const marker: HistoryEntry = {
+      event: { type: 'test/history-null', seq: SessionSeq(2), time: 1002, data: null, ignorable: true },
+    }
+    expect(appendOriginGroupStart([attempt(1), marker, attempt(3), assistant(4)], 3)).toBe(3)
+  })
+
   it('ignores citations that do not precede the message', () => {
     const message = assistant(4)
     message.event.sourceEventSeqs = [SessionSeq(2), SessionSeq(9)]

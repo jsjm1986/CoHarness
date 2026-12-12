@@ -118,7 +118,18 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       await expect(repository.append(sessionId,batch,[{...event,time:1002}],header)).rejects.toThrow('different content')
       expect((await repository.load(sessionId))?.events).toEqual([event])
       expect((await repository.search(org,'\u0000')).map(row=>row.content)).toEqual([words])
+      const projectNumber=Number((await control.query('SELECT public_id FROM harness.projects WHERE id=$1',[b.projectId])).rows[0].public_id)
       const localAcl = new NodeContentCollaboration(control,store,b)
+      expect(await localAcl.listConversations(Number(owner.public_id), b.runtimeId, projectNumber, 'missing')).toEqual([])
+      const approvalId = randomUUID()
+      const claim = (answer: string, call?: string) =>
+        localAcl.claimInteraction(Number(owner.public_id), b.runtimeId, sessionId, 'approval', approvalId, answer, call)
+      expect(await claim('rejected')).toBe(true)
+      expect(await claim('rejected')).toBe(true)
+      expect(await claim('allowed-once')).toBe(false)
+      expect(await claim('rejected', 'other')).toBe(false)
+      expect((await content.query('SELECT FROM node_content.conversation_interaction_responses WHERE interaction_id=$1',
+        [approvalId])).rowCount).toBe(1)
       expect((await localAcl.listProjectRows(Number(owner.public_id),{limit:16}))[0]).toMatchObject({sessionId,runtime:{projectName:privateName},cwd:rootPath})
       expect(await localAcl.listProjectRows(Number(member.public_id),{limit:16})).toEqual([])
       await content.query(`INSERT INTO node_content.workspace_catalog(organization_id,project_id,runtime_id,generation,revision,items)
@@ -172,7 +183,6 @@ describe.skipIf(skip)('physical project content PostgreSQL', () => {
       await new Promise<void>((done,reject)=>server.once('error',reject).listen(0,'127.0.0.1',done))
       const endpoint='http://127.0.0.1:'+String((server.address() as AddressInfo).port)+'/internal/runtime/session/'
       const headers = { authorization:'Bearer '+token,'content-type':'application/json' }
-      const projectNumber=Number((await control.query('SELECT public_id FROM harness.projects WHERE id=$1',[b.projectId])).rows[0].public_id)
       const runtime={kind:'project' as const,id:projectNumber,runtimeId:b.runtimeId,generation:1}
       const checkpointSession = randomUUID()
       await repository.append(checkpointSession, randomUUID(), [event], { ...header, id: checkpointSession })

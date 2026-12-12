@@ -53,9 +53,11 @@ export async function executeToolBatch(
   maxParallel: () => number,
 ): Promise<ToolBatchResult> {
   const { calls: toolCalls, signal, agent, toolSet, maxParallelToolCalls } = input
-  if (maxParallelToolCalls !== undefined && (!Number.isInteger(maxParallelToolCalls) || maxParallelToolCalls < 1)) {
-    throw new RangeError('maxParallelToolCalls must be a positive integer')
+  const validateLimit = (value: number): number => {
+    if (!Number.isInteger(value) || value < 1) throw new RangeError('maxParallelToolCalls must be a positive integer')
+    return value
   }
+  if (typeof maxParallelToolCalls === 'number') validateLimit(maxParallelToolCalls)
   const settlement = new BatchSettlement(input)
   try {
     // Inputs are distinct because tools/execute wrappers may replace `exec.signal`.
@@ -79,8 +81,10 @@ export async function executeToolBatch(
       const first = planned[next]!
       const mode = pipeline.executionMode(first.exec).kind
       const group = mode === 'parallel' ? planned.slice(next) : [first]
+      const limit = typeof maxParallelToolCalls === 'function'
+        ? validateLimit(maxParallelToolCalls()) : maxParallelToolCalls ?? maxParallel()
       const outcome = await runGroup(
-        pipeline, settlement, maxParallelToolCalls ?? maxParallel(), group, mode, signal,
+        pipeline, settlement, limit, group, mode, signal,
       )
       next += outcome.consumed
       concluded ||= outcome.concluded

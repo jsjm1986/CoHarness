@@ -5,16 +5,12 @@ import type { ServerResponse } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TranslationStorage } from '../src/storage.ts'
 import type { TranslationIdentity } from '../src/types.ts'
-import { storageFixture, storageReply } from './storage-fixture.ts'
+import { releaseStorageFixtures, storageFixture, storageReply } from './storage-fixture.ts'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
   vi.restoreAllMocks()
-  const failures: unknown[] = []
-  for (const cleanup of cleanups.splice(0).reverse()) {
-    try { await cleanup() } catch (error) { failures.push(error) }
-  }
-  if (failures.length > 0) throw new AggregateError(failures, 'Translation storage fixture teardown failed')
+  await releaseStorageFixtures(cleanups)
 })
 
 const identity: TranslationIdentity = { provider: 'bing', text: 'Original paragraph', sourceLanguage: 'auto', targetLanguage: 'zh', recipe: 'fixture-recipe' }
@@ -56,7 +52,7 @@ describe('durable translation results', () => {
     vi.spyOn(b.ctx.sessionPersistence, 'open').mockImplementation(async (...args) => {
       const handle = await open(...args), read = handle.read.bind(handle)
       vi.spyOn(handle, 'read').mockImplementation(async (start, count, options) => {
-        if (!start && count === undefined) scans++
+        if (!start && count !== 0) scans++
         const result = await read(start, count, options)
         returned += result.events.length
         if (evidence === 'append evidence') return result
@@ -100,12 +96,29 @@ describe('durable translation results', () => {
 
   it('reads complete saved results when the translated Session exceeds its retained index budget', async () => {
     const b = await storageFixture(cleanups), original = await b.createSession()
-    const storage = new TranslationStorage(b.ctx, 1), signal = new AbortController().signal
+    const storage = new TranslationStorage(b.ctx, 1, 8), signal = new AbortController().signal
+    const open = b.ctx.sessionPersistence.open.bind(b.ctx.sessionPersistence)
+    const pages: Array<[number | undefined, number | undefined]> = []
+    vi.spyOn(b.ctx.sessionPersistence, 'open').mockImplementation(async (...args) => {
+      const handle = await open(...args), read = handle.read.bind(handle)
+      vi.spyOn(handle, 'read').mockImplementation((start, count, options) => {
+        pages.push([start, count])
+        return read(start, count, options)
+      })
+      return handle
+    })
     const dispatch = vi.fn(async () => { throw new Error('saved result') })
     const text = await storage.run(original.id, identity, signal, async (log) => {
       const seq = await log.request(identity); await log.result(seq, 'complete saved text'); return 'complete saved text'
     })
+    for (let i = 0; i < 33; ++i) {
+      const seq = appendPluginRecord(original.session!, 'plugin:translator/request', { ...identity, text: String(i) })
+      appendPluginRecord(original.session!, 'plugin:translator/result', { requestSeq: seq, text: 'another result' })
+    }
+    await b.ctx.sessions.flush(original.session!)
     expect(await storage.run(original.id, identity, signal, dispatch)).toBe(text)
+    expect(pages).toContainEqual([8, 8])
+    expect(pages.every(([, count]) => count !== undefined && count <= 8)).toBe(true)
     expect(dispatch).not.toHaveBeenCalled()
   })
 
@@ -126,6 +139,41 @@ describe('durable translation results', () => {
     await write({ ...identity, text: 'another paragraph' }, 'second translation')
     const provider = vi.fn(async () => 'unexpected translation')
     expect(await storage.run(original.id, identity, signal, provider)).toBe('external wording')
+    expect(provider).not.toHaveBeenCalled()
+  })
+
+  it('reuses a body-authorized revision without opening a tail and rebuilds only after a change', async () => {
+    const b = await storageFixture(cleanups), original = await b.createSession()
+    const storage = new TranslationStorage(b.ctx), controller = new AbortController()
+    const { signal } = controller
+    await storage.run(original.id, identity, signal, async (log) => {
+      const seq = await log.request(identity); await log.result(seq, 'saved'); return 'saved'
+    })
+    const persistence = b.ctx.sessionPersistence
+    const verify = vi.fn(persistence.readRevision.bind(persistence))
+    persistence.readAccessRevision = verify
+    const open = vi.spyOn(persistence, 'open')
+    const provider = vi.fn(async () => 'unexpected')
+    const lookup = () => storage.run(original.id, identity, signal, provider)
+    await expect(lookup()).resolves.toBe('saved')
+    expect(verify).toHaveBeenCalledExactlyOnceWith(original.id, signal)
+    verify.mockResolvedValueOnce(undefined)
+    await expect(lookup()).rejects.toMatchObject({ code: 'TRANSLATION_SESSION_REQUIRED' })
+    verify.mockRejectedValueOnce(new Error('body unavailable'))
+    await expect(lookup()).rejects.toMatchObject({ code: 'TRANSLATION_STORAGE_ERROR' })
+    expect(open).not.toHaveBeenCalled()
+
+    const bytes = await readFile(original.file, 'utf8')
+    await writeFile(original.file, bytes.replace('saved', 'updated'))
+    await expect(lookup()).resolves.toBe('updated')
+    expect(open).toHaveBeenCalledTimes(1)
+    const cancelled = new Error('cancelled')
+    verify.mockImplementationOnce(async (id) => {
+      const revision = await persistence.readRevision(id)
+      controller.abort(cancelled)
+      return revision
+    })
+    await expect(lookup()).rejects.toBe(cancelled)
     expect(provider).not.toHaveBeenCalled()
   })
 

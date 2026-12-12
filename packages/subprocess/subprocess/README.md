@@ -67,6 +67,8 @@ Set `stdio.control: 'pipe'` to receive a separate raw `Duplex` in `handle.contro
 
 ### Managing process lifetime
 
+`handle.pid` identifies the process launched by the provider. A direct launch reports the requested program. A provider using a runner may report that wrapper. Use the handle for termination and exit observation.
+
 Both allocation methods await resource admission before calling the provider. `sessionId` and `resourceOrigin` select execution ownership; ordinary consumers use captured execution, browser terminals require a signed interactive caller, and maintenance can explicitly select infrastructure. The lease holds through full process-range exit or terminal termination, including surviving descendants. Unconfirmed allocation cleanup retains uncertainty; confirmed rollback releases its permit. Independent compositions may omit admission; managed compositions refuse work if the required provider is missing.
 
 Admission retains its original resource provider through queue waiting and the grant handoff. Immediately before invoking the process or terminal provider, a cancelled request or changed resource owner refuses allocation and returns the unused grant. Provider withdrawal, replacement or a newly required but missing provider raises `ResourceAdmissionError` with reason `unavailable`; the old request never acquires replacement capacity. Start a new request after restoring admission. Already allocated ranges retain their original cleanup obligations.

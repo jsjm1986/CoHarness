@@ -25,6 +25,8 @@ Storage providers use this library to record the actual files and dedicated data
 
 Pass an actual resolved file or dedicated data-directory path, its owning package and an absolute inventory filename to `registerManagedDataPath()`. The caller supplies the destination explicitly; an absent destination performs no registration. Gateway-managed launches supply it through `DSH_MANAGED_DATA_MANIFEST`. Call registration before creating or changing the provider's data. A malformed or unreadable inventory rejects that operation without replacing its original bytes.
 
+Pass the file metadata returned by `lstat` as the second argument to `readManagedDataPaths` when a decision depends on a specific inventory. The reader compares that metadata with the open file before and after reading. An intervening update requires a new review.
+
 Records are append-only JSONL with `version: 1`, `owner`, `kind` (`file` or `directory`) and an absolute `path`. `readManagedDataPaths()` retains earlier roots after configuration changes and deduplicates repeated claims. Unchanged registration does not append a record. A missing inventory is an error when reading for backup, not evidence of an empty runtime. The exact callable interfaces are documented in [the source](src/index.ts).
 
 Deployment consumers must verify runtime identity, stop writers, exclude project source and SSH workspaces, reject escaping links and verify the copied bytes. Registration alone never authorizes deleting source data.

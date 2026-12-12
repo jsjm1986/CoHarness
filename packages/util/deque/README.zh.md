@@ -89,8 +89,6 @@ while (frames.size > 0) {
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延期工作
 
-<a id="known-limitations-and-deferred-work"></a>
-
 - **没有容量策略**——双端队列不会限制、合并或拒绝条目；每个消费方必须定义适合其流的过载行为。
 
 <a id="dev-note"></a>

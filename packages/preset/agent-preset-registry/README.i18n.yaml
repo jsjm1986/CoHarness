@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/preset/agent-preset-registry/README.md
 document:
-  en: c16edd015a18d0700c8ebdf7943c714e0aa410b9
-  zh: 1b709e3d8bd1c46df7459c07771020c3081b5025
+  en: a663f43e0a98aa58e3f763d9a2d7648606673df6
+  zh: 16506ef24b224d89814f041a7ae05997cacbfa00
 /:
   en: d5ac01c9c587f150
   zh: 61495d48365178df
@@ -48,8 +48,8 @@ document:
   en: c7ef46a1f29be812
   zh: 8939e06da4dde8dd
 /dsh-agent-preset-registry/config/the-default-preset-and-picker-visibility-are-settings:
-  en: 515d7ac2de3c4de5
-  zh: a79b58a0c8da623e
+  en: 4950f150f01edc08
+  zh: 4ddb93c9386876d9
 /dsh-agent-preset-registry/what-a-mount-rejects:
   en: 6cfcc40d3bda9eef
   zh: 268ba82bf7b6d59c

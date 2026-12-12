@@ -1935,18 +1935,50 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
       isSeeded: false,
     }
     await writeLog(ctx.sessionPersistence, m, oneTurnLog())
-    // The file lives UNDER root, not at ../../etc.
-    const all: string[] = []
-    async function walk(dir: string): Promise<void> {
-      for (const e of await readdir(dir, { withFileTypes: true })) {
-        const p = join(dir, e.name)
-        if (e.isDirectory()) await walk(p)
-        else all.push(p)
-      }
+    await expectStoredSession(root, m, encodeSegment(m.id))
+  })
+
+  async function expectStoredSession(dir: string, header: SessionHeader, segment: string): Promise<void> {
+    const project = join(dir, '_no-cwd')
+    expect(await readdir(project)).toEqual([segment])
+    const artifact = join(project, segment, generationLogFilename(SESSION_FORMAT_VERSION, 'none'))
+    const stored = scanLog(await readFile(artifact))
+    expect(stored.meta.id).toBe(header.id)
+    expect(stored.events).toEqual(oneTurnLog())
+  }
+
+  it('persists a named Session in its encoded directory with a complete generation', async () => {
+    const parent = await freshRoot()
+    const dir = join(parent, 'session-data')
+    const isolated = new Context()
+    try {
+      await isolated.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
+      const header = meta('planning notes')
+      await writeLog(isolated.sessionPersistence, header, oneTurnLog())
+      expect(await readdir(parent)).toEqual(['session-data'])
+      expect(await readdir(dir)).toEqual(['_no-cwd'])
+      await expectStoredSession(dir, header, 'planning~0020notes')
+      expect((await readAll(isolated.sessionPersistence, header.id)).events).toEqual(oneTurnLog())
+    } finally {
+      await isolated.fiber.dispose()
     }
-    await walk(root)
-    expect(all.length).toBeGreaterThan(0)
-    expect(all.every(p => p.startsWith(root))).toBe(true)
+  })
+
+  it('leaves pending live events for a later flush when already cancelled', async () => {
+    const handle = await ctx.sessionPersistence.create(meta('cancel-before-live-drain')) as JsonlSessionHandle
+    const reason = new Error('cancelled before drain')
+    const persist = vi.spyOn(ctx.sessionPersistence as SessionPersistence & JsonlHandleStorage, 'persistBatch')
+    try {
+      for (const event of oneTurnLog()) handle.enqueueLive(event, (error) => { throw error })
+      await expect(handle.flush({ signal: AbortSignal.abort(reason) })).rejects.toBe(reason)
+      expect(persist).not.toHaveBeenCalled()
+      await handle.flush()
+      expect(persist).toHaveBeenCalledTimes(1)
+      expect((await handle.read()).events).toEqual(oneTurnLog())
+    } finally {
+      persist.mockRestore()
+      await handle.close()
+    }
   })
 
   it('rejects pre-aborted operations with the exact cancellation reason', async () => {
@@ -2336,6 +2368,7 @@ describe('JsonlSessionPersistence: scanLog unit', () => {
       type: 'session',
       version: SESSION_FORMAT_VERSION,
       id: 'invalid-created-at',
+      isSeeded: false,
       createdAt,
       delegationDepth: 0,
     }) + '\n'
@@ -2343,7 +2376,7 @@ describe('JsonlSessionPersistence: scanLog unit', () => {
   })
 
   it('rejects a session header with negative-zero createdAt', () => {
-    const log = `{"type":"session","version":${SESSION_FORMAT_VERSION},"id":"invalid-created-at","createdAt":-0,"delegationDepth":0}\n`
+    const log = `{"type":"session","version":${SESSION_FORMAT_VERSION},"id":"invalid-created-at","isSeeded":false,"createdAt":-0,"delegationDepth":0}\n`
     expect(() => scanLog(Buffer.from(log))).toThrow(/session header/)
   })
 
@@ -2357,6 +2390,7 @@ describe('JsonlSessionPersistence: scanLog unit', () => {
       type: 'session',
       version: SESSION_FORMAT_VERSION,
       id: 'invalid-depth',
+      isSeeded: false,
       createdAt: 1,
       ...delegationDepth === undefined ? {} : { delegationDepth },
     }) + '\n'
@@ -2364,7 +2398,7 @@ describe('JsonlSessionPersistence: scanLog unit', () => {
   })
 
   it('rejects a session header with negative-zero delegationDepth', () => {
-    const log = `{"type":"session","version":${SESSION_FORMAT_VERSION},"id":"invalid-depth","createdAt":1,"delegationDepth":-0}\n`
+    const log = `{"type":"session","version":${SESSION_FORMAT_VERSION},"id":"invalid-depth","isSeeded":false,"createdAt":1,"delegationDepth":-0}\n`
     expect(() => scanLog(Buffer.from(log))).toThrow(/session header/)
   })
 
@@ -2389,6 +2423,7 @@ describe('JsonlSessionPersistence: scanLog unit', () => {
       type: 'session',
       version: SESSION_FORMAT_VERSION,
       id: 'bad-preset',
+      isSeeded: false,
       createdAt: 1,
       delegationDepth: 0,
       agentPreset: 7,

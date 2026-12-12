@@ -11,7 +11,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { createElement, type ComponentProps, type FC, type ReactNode } from 'react'
-import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
+import { bindSnapshotSelector, SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   ConversationEventRegistry, ConversationViewRegistry, createSnapshotStore,
@@ -29,7 +29,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-conversation/src/client/skeleton/ConversationSession.tsx'
 import { createChatStore } from '@deepseek-ai/dsh-client-ui-conversation/src/client/stores.ts'
 import { zh as conversationZh } from '@deepseek-ai/dsh-client-ui-conversation/src/client/locales.ts'
-import { apply as localeApply, inject as localeInject } from '@deepseek-ai/dsh-client-locale/client'
+import { apply as localeApply, inject as localeInject, LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { stubSettingsScope, stubDeveloperTools } from '@deepseek-ai/dsh-client-test-runtime'
 import type { LocaleKeysOf } from '@deepseek-ai/dsh-client-ui-slots'
 import { apply, inject } from '@deepseek-ai/dsh-client-ui-trajectory/client'
@@ -343,6 +343,39 @@ function mount(slots: SlotRegistry, nodes: ConversationSnapshot['nodes'] = NODES
 }
 
 describe('plugin registration', () => {
+  it('binds the selected Session, preference hooks and locale through the production slot renderer', async () => {
+    const runtime = await SlotTestRuntime.create()
+    try {
+      const locale = new LocaleRuntime(runtime.ctx)
+      locale.setLocale('zh')
+      runtime.provide('locale', locale)
+      runtime.slots.installLocale(locale)
+      runtime.provide('conversation', {
+        resolveImage: async () => 'blob:test',
+        peekImage: () => undefined,
+      })
+      const ensureHistoryDetail = vi.fn(async () => {})
+      await runtime.sessions.add({ id: SID, snapshot: historySnapshot(NODES), session: { ensureHistoryDetail } })
+      await runtime.declare({ 'conversation.view': { kind: 'list', scope: 'session' } })
+      const feature = await runtime.mount({ inject: [...inject], apply })
+      const outlet = runtime.renderSlot('conversation.view', {})
+      expect(outlet.view.getByRole('toolbar', { name: '轨迹工具栏' })).toBeTruthy()
+      expect(outlet.view.getByRole('row', { name: /用户/ })).toBeTruthy()
+      expect(ensureHistoryDetail).toHaveBeenCalled()
+      const toggle = outlet.view.getByRole('button', { name: '使用实际时长' })
+      expect(toggle.getAttribute('aria-pressed')).toBe('false')
+      fireEvent.click(toggle)
+      expect(toggle.getAttribute('aria-pressed')).toBe('true')
+      expect(localStorage.getItem('dsh.trajectory.duration')).toBe('true')
+      const onInspectDone = vi.fn()
+      outlet.update({ inspect: { callId: 'c1' }, onInspectDone })
+      expect(onInspectDone).toHaveBeenCalledOnce()
+      expect(outlet.view.getByRole('complementary', { name: '事件详情' })).toBeTruthy()
+      await feature.dispose()
+      expect(outlet.view.queryByRole('toolbar')).toBeNull()
+    } finally { await runtime.dispose() }
+  })
+
   it('registers trajectory after chat on the ring', async () => {
     const b = await bench()
     expect(tabsOf(b.slots)).toEqual([

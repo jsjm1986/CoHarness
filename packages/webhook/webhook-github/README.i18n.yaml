@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/webhook/webhook-github/README.md
 document:
-  en: 51679715e444fb5d5a2a7c6cf950d9cbd6d05702
-  zh: 78be7db459303c6d5fd6efed2851dce02e8c8979
+  en: 3e377286a171ac3aeb5c45bdac4bf64ad7057a9a
+  zh: a310d86f71fc22ce74813cdd8d396b2eeeba5849
 /:
   en: 60db7ae899ed9fd9
   zh: 4fe10fa8823aa6d1
@@ -24,8 +24,8 @@ document:
   en: 2d8b5cb8d44bef8e
   zh: a98ec470d9d6bc2d
 /deepseek-ai-dsh-webhook-github/dedicated-listener-composition:
-  en: bd76943b75b35e11
-  zh: dd2e4af867089091
+  en: 242ed246869a55b8
+  zh: 9b8842b2fa2ad270
 /deepseek-ai-dsh-webhook-github/model-experience:
   en: 17c5ff7cc39c5a2e
   zh: f6fe32ae981dc4b6

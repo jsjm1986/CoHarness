@@ -84,9 +84,10 @@ export function runtimeTargetKey(target: ClientRuntimeTarget): string {
 /**
  * Address an authenticated Runtime without consulting another tab's scope cookie.
  * @param url - same-origin API or stream address owned by the caller.
- * @param target - selected allocation; standalone targets retain their owner selector.
+ * @param target - selected allocation or standalone owner, replacing any previous allocation.
  */
 export function addressRuntimeUrl(url: URL, target: ClientRuntimeTarget): void {
   url.searchParams.set('dshTarget', target.kind === 'personal' ? 'personal' : `project:${String(target.projectId)}`)
   if (target.runtimeId !== undefined) url.searchParams.set('dshRuntime', target.runtimeId)
+  else url.searchParams.delete('dshRuntime')
 }

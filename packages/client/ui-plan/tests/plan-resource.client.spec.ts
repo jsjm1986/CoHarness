@@ -132,6 +132,18 @@ describe('PlanReadStore', () => {
     await store.dispose()
   })
 
+  it('retries a transient failure on demand and shares the retry', async () => {
+    const read = vi.fn(async () => chatWith([planNode('c-1')])).mockRejectedValueOnce(new Error('offline'))
+    const { sessions } = fake(read)
+    const store = new PlanReadStore(sessions)
+    await store.load(ADDRESS)
+    expect(store.state.getSnapshot()[ADDRESS]?.status).toBe('failed')
+    await Promise.all([store.load(ADDRESS), store.load(ADDRESS)])
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(store.state.getSnapshot()[ADDRESS]?.status).toBe('ready')
+    await store.dispose()
+  })
+
   it('reports read failures with the thrown diagnostic', async () => {
     const { sessions } = fake(vi.fn(async () => { throw new Error('connection lost') }))
     const store = new PlanReadStore(sessions)
@@ -218,6 +230,46 @@ describe('PlanReadStore', () => {
     expect(retain).not.toHaveBeenCalled()
     expect((store.state.getSnapshot()[address] as PlanRead & { status: 'failed' }).failure.code).toBe('plan/unavailable')
     await store.dispose()
+  })
+
+  it('aborts the pending history request and releases its Session before disposal resolves', async () => {
+    const started = Promise.withResolvers<AbortSignal>()
+    const read = vi.fn((_id: ToolCallId, signal: AbortSignal) => new Promise<ChatSnapshot>((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(new DOMException('Read cancelled', 'AbortError')) }, { once: true })
+      started.resolve(signal)
+    }))
+    const { sessions, released } = fake(read)
+    const store = new PlanReadStore(sessions)
+    const loading = store.load(ADDRESS)
+    const signal = await started.promise
+    expect(signal.aborted).toBe(false)
+    await store.dispose()
+    expect(signal.aborted).toBe(true)
+    expect(released).toHaveBeenCalledOnce()
+    await loading
+    expect(store.state.getSnapshot()).toEqual({})
+  })
+
+  it('releases its Session even if the history provider ignores cancellation', async () => {
+    const response = Promise.withResolvers<ChatSnapshot>()
+    const started = Promise.withResolvers<undefined>()
+    const { sessions, released } = fake(vi.fn(() => {
+      started.resolve(undefined)
+      return response.promise
+    }))
+    const store = new PlanReadStore(sessions)
+    const loading = store.load(ADDRESS)
+    await started.promise
+    const disposal = store.dispose()
+    try {
+      await expect(Promise.race([disposal.then(() => 'released'), new Promise(resolve => setTimeout(resolve, 0))])).resolves.toBe('released')
+      expect(released).toHaveBeenCalledOnce()
+    } finally {
+      response.resolve(chatWith([planNode('c-1')]))
+      await Promise.all([loading, disposal])
+    }
+    expect(store.state.getSnapshot()).toEqual({})
+    expect(released).toHaveBeenCalledOnce()
   })
 
   it('publishes nothing after a generation reset', async () => {

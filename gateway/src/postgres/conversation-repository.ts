@@ -10,6 +10,8 @@ import { encodeSearchText, literalSearchParts } from './search-text.ts'
 import { literalLikePattern } from './literal-like-pattern.ts'
 import { CollaborationDeniedError } from '../collaboration.ts'
 import type { RuntimeId } from '../runtime-catalog.ts'
+import type { ConversationArchiveId } from '../archive-identity.ts'
+import { queueConversationFileCleanup, type ConversationFileProof } from './conversation-file-cleanup.ts'
 import { observeDecisionTurn } from '../project-decision-continuation.ts'
 import { attestProjectDecision } from '../execution-identity.ts'
 import type { RuntimeCredentialSubject } from '../runtime-api.ts'
@@ -318,14 +320,13 @@ export function conversationHistoryIndexFromEvents(
     return {
       turn: start.turn,
       startSeq: start.startSeq,
-      endSeq: (next?.startSeq ?? (events.at(-1)?.seq ?? start.startSeq)) - 1,
+      endSeq: next === undefined ? events.at(-1)!.seq : next.startSeq - 1,
     }
   })
   for (const event of events) {
     if (event.type !== 'user/message' && event.type !== 'assistant/message') continue
     const turn = eventTurn(event)
-    if (turn === undefined) continue
-    const ordinal = ordinalByTurn.get(turn) ?? turnOrdinalAtSeq(starts, event.seq)
+    const ordinal = (turn === undefined ? undefined : ordinalByTurn.get(turn)) ?? turnOrdinalAtSeq(starts, event.seq)
     const itemIndex = selectedByOrdinal.get(ordinal)
     if (itemIndex === undefined) continue
     const item = items[itemIndex]!
@@ -1078,7 +1079,7 @@ export class ConversationRepository {
     }
   }
 
-  private assertSameHeader(row: StoredHeaderRow, header: ResolvedConversationHeader): void {
+  private assertSameHeader(row: StoredHeaderRow, header: ResolvedConversationHeader, replay: boolean): void {
     const same = row.id === header.id
       && row.organization_id === header.organizationId
       && row.runtime_id === header.runtimeId
@@ -1094,20 +1095,20 @@ export class ConversationRepository {
       && row.origin === header.origin
       && row.delegation_depth === header.delegationDepth
       && row.agent_preset === header.agentPreset
-      && row.draft === header.draft
+      && (row.draft === header.draft || (replay && header.draft && !row.draft && row.has_visible_content))
       && row.title === header.title
       && (row.ssh_target_id === null ? null : Number(row.ssh_target_id)) === header.sshTargetId
     if (!same) throw new Error(`conversation session ${header.id} already exists with different metadata`)
   }
 
-  private async ensureMaterialized(client: PoolClient, input: ConversationHeader): Promise<StoredHeaderRow> {
+  private async ensureMaterialized(client: PoolClient, input: ConversationHeader, replay = false): Promise<StoredHeaderRow> {
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`conversation:${JSON.stringify([this.scope.organizationId, this.scope.runtimeId, input.id])}`])
     const header = await this.resolveHeader(client, input)
     const existing = await client.query<StoredHeaderRow>(`SELECT ${HEADER_COLUMNS}
       FROM ${this.rows('conversation_sessions')} conversation_sessions WHERE id=$1 FOR UPDATE`, [header.id])
     const row = existing.rows[0]
     if (row !== undefined) {
-      this.assertSameHeader(row, header)
+      this.assertSameHeader(row, header, replay)
       return row
     }
     await client.query(`INSERT INTO ${this.schema}.conversation_sessions(
@@ -1445,6 +1446,7 @@ export class ConversationRepository {
     }
     const writers = this.rootWriter(header)
     if (this.local !== undefined) for (const event of events) {
+      if (event.seq < (header?.seedLength ?? 0)) continue
       const publicId = participantUserId(event)
       if (publicId !== undefined) writers.push({ publicId })
     }
@@ -1454,6 +1456,8 @@ export class ConversationRepository {
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`batch:${JSON.stringify([this.scope.organizationId, this.scope.runtimeId, batchId])}`])
       // The first append atomically materializes its header. Later appends lock
       // the existing row before reading the idempotency marker and cursor.
+      // The first visible append can promote its own draft. Only an exact replay may carry the old flag.
+      const draftBatch = header?.draft === true ? await storedBatch(client) : undefined
       let sessionRow: StoredHeaderRow | undefined
       if (header === undefined) {
         const lineage = await client.query<{ organization_id: string; root_session_id: string }>(`SELECT
@@ -1471,7 +1475,7 @@ export class ConversationRepository {
           }
         }
       } else {
-        sessionRow = await this.ensureMaterialized(client, header)
+        sessionRow = await this.ensureMaterialized(client, header, draftBatch === 'same')
       }
       if (sessionRow === undefined) throw new Error(`unknown conversation session ${sessionId}`)
       const firstOwnedSeq = Number(sessionRow.seed_length ?? 0)
@@ -1479,7 +1483,7 @@ export class ConversationRepository {
         && events.some(event => event.seq >= firstOwnedSeq && isProjectDecisionEvent(event))) {
         throw new ProjectDecisionError(403, 'project-decision/writer-required')
       }
-      const duplicate = await storedBatch(client)
+      const duplicate = draftBatch ?? await storedBatch(client)
       if (duplicate === 'different') throw new Error('conversation batch id reused with different content')
       if (duplicate === 'same') return 'duplicate'
       const expected = Number(sessionRow.next_seq)
@@ -1503,7 +1507,7 @@ export class ConversationRepository {
         }
         const promptTime = eventPromptTime(event)
         if (promptTime !== undefined) lastPromptAt = Math.max(lastPromptAt ?? 0, promptTime)
-        const contributor = participantUserId(event)
+        const contributor = event.seq < firstOwnedSeq ? undefined : participantUserId(event)
         if (contributor !== undefined) {
           const current = contributions.get(contributor)
           contributions.set(contributor, current === undefined
@@ -2102,16 +2106,51 @@ export class ConversationRepository {
     return result.rows.map(row => ({ sessionId: row.session_id, seq: Number(row.event_seq), content: row.content }))
   }
 
-  /** Remove one root conversation tree and return owned file paths for cleanup. */
+  private async registerRemovedFiles(
+    client: PoolClient, rootSessionId: string, files: readonly ConversationFileProof[],
+  ): Promise<void> {
+    const subject = this.credential, nodeId = this.local?.binding.nodeId ?? this.nodeId
+    if (!files.length || subject?.target.kind !== 'project') return
+    const { organizationId, runtimeId } = this.scope
+    if (!nodeId || !subject.projectInternalId || subject.organizationId !== organizationId ||
+      (subject.target.runtimeId !== undefined && subject.target.runtimeId !== runtimeId)) {
+      throw conversationWriteDenied('project attachment cleanup requires the owning Runtime')
+    }
+    const result = await client.query<{ archive_id: ConversationArchiveId }>(`INSERT INTO ${this.schema}.conversation_archive_records AS stored
+      (organization_id,node_id,runtime_id,root_session_id,runtime_kind,runtime_public_id,project_id,creator_user_id,state,sync_state)
+      SELECT s.organization_id,$4,s.runtime_id,s.id,'project',$5,s.project_id,s.creator_user_id,'purged','synced'
+      FROM ${this.schema}.conversation_sessions s
+      WHERE s.organization_id=$1 AND s.runtime_id=$2 AND s.id=$3 AND s.root_session_id=$3 AND s.project_id=$6
+      ON CONFLICT (organization_id,runtime_id,root_session_id) DO UPDATE SET state='purged',purge_after=NULL,updated_at=now()
+      WHERE stored.node_id=EXCLUDED.node_id AND stored.project_id=EXCLUDED.project_id
+        AND stored.runtime_kind='project' AND stored.runtime_public_id=EXCLUDED.runtime_public_id
+        AND stored.state='archived' AND stored.restored_at IS NOT NULL AND stored.sync_state='synced'
+      RETURNING archive_id`, [organizationId, runtimeId, rootSessionId, nodeId, subject.target.id, subject.projectInternalId])
+    const archiveId = result.rows[0]?.archive_id
+    if (!archiveId) throw conversationWriteDenied('project attachments cannot be removed while the archive owns the Session')
+    await queueConversationFileCleanup(client, this.schema, { organizationId, nodeId, archiveId }, files)
+    await client.query(`DELETE FROM ${this.schema}.conversation_archive_search WHERE organization_id=$1 AND archive_id=$2`,
+      [organizationId, archiveId])
+  }
+
+  /**
+   * Remove a root tree and register managed project attachments before committing.
+   * @param organizationId - organization of the authenticated Runtime.
+   * @param rootSessionId - root of the tree in the current Runtime.
+   * @returns removed paths for callers managing their own file storage.
+   */
   async removeTree(organizationId: string, rootSessionId: string): Promise<string[]> {
     this.assertOrganization(organizationId)
     return await this.mutate([], async client => {
-      const files = await client.query<{ local_path: string }>(`SELECT f.local_path
-        FROM ${this.schema}.content_files f
-        JOIN ${this.rows('conversation_sessions')} s ON s.id=f.session_id AND s.organization_id=f.organization_id AND s.runtime_namespace=f.runtime_namespace
-        WHERE f.organization_id=$1 AND s.root_session_id=$2`, [organizationId, rootSessionId])
-      await client.query(`DELETE FROM ${this.schema}.content_files WHERE ${this.predicate()} AND organization_id=$1 AND session_id IN
-        (SELECT id FROM ${this.rows('conversation_sessions')} conversation_sessions WHERE organization_id=$1 AND root_session_id=$2)`, [organizationId, rootSessionId])
+      await client.query(`SELECT id FROM ${this.schema}.conversation_sessions
+        WHERE ${this.predicate()} AND organization_id=$1 AND root_session_id=$2
+        ORDER BY (id=root_session_id) DESC,id FOR UPDATE`, [organizationId, rootSessionId])
+      const files = await client.query<ConversationFileProof>(`DELETE FROM ${this.schema}.content_files f
+        USING ${this.rows('conversation_sessions')} s
+        WHERE (f.organization_id,f.runtime_namespace,f.session_id)=(s.organization_id,s.runtime_namespace,s.id)
+          AND f.organization_id=$1 AND s.root_session_id=$2
+        RETURNING f.local_path,f.sha256::text,f.byte_length::text`, [organizationId, rootSessionId])
+      await this.registerRemovedFiles(client, rootSessionId, files.rows)
       await client.query(`DELETE FROM ${this.schema}.conversation_draft_reservations
         WHERE ${this.predicate()} AND organization_id=$1 AND session_id IN
           (SELECT id FROM ${this.rows('conversation_sessions')} conversation_sessions WHERE organization_id=$1 AND root_session_id=$2)`,

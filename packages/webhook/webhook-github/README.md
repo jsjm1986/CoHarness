@@ -54,6 +54,8 @@ Only `POST application/json` is accepted. The adapter reads a bounded UTF-8 body
 <a id="dedicated-listener-composition"></a>
 ## Dedicated listener composition
 
+The npm package includes the [GitHub review overlay](examples/github-review/cordis.yml) and its [rule module](examples/github-review/github-ready-review-rule.mjs) together under `examples/github-review/`. Keep the two files together when copying the example.
+
 The normal Web profile already owns `ctx.webServer`. Mount another `dsh-host-webserver` and this adapter inside a group that isolates only `webServer`; the adapter still inherits credentials and `webhookRuntime`. The [Webhook subsystem reference](../../../docs/subsystems/webhook.md) distinguishes this optional local listener from managed Gateway intake. Shipped profiles do not enable this route.
 
 <a id="model-experience"></a>

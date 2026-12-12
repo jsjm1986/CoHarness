@@ -44,8 +44,8 @@ export function appendOriginGroupStart(entries: readonly HistoryEntry[], index: 
   const { turn, step } = event.data
   for (let i = index - 1; i >= 0; i -= 1) {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- i stays inside the scanned range.
-    const prior = entries[i]!.event.data as { turn?: number; step?: number }
-    if (prior.turn !== turn || prior.step !== step) break
+    const prior = entries[i]!.event.data as { turn?: number; step?: number } | null
+    if (prior?.turn !== turn || prior.step !== step) break
     // oxlint-disable-next-line typescript/no-non-null-assertion -- i stays inside the scanned range.
     start = entries[i]!.event.seq
   }

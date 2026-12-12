@@ -1,6 +1,6 @@
 /** Remote-desktop administration: endpoint configuration, user grants, audit. */
 import { usePendingEdits } from '../pending-edits.tsx'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Plus, RefreshCw, Trash2 } from 'lucide-react'
 import {
   createRemoteDesktopGrant, listRemoteDesktopAudit, listRemoteDesktopEndpoints,
@@ -50,10 +50,13 @@ const targetLabel = (target: { nodeId: string; desktop?: string }) =>
 const endpointKeyOf = (e: { nodeId: string; desktop?: string }) => `${e.nodeId} ${e.desktop ?? ''}`
 const timeLabel = (ms: number) => new Date(ms).toLocaleString(adminLanguage() === 'zh' ? 'zh-CN' : 'en-US')
 
+type SectionRows<T> = T[] | { error: string } | null
+
 export function RemoteDesktopPage() {
-  const [endpoints, setEndpoints] = useState<RemoteDesktopEndpoint[] | null>(null)
-  const [grants, setGrants] = useState<RemoteDesktopGrant[]>([])
-  const [events, setEvents] = useState<RemoteDesktopAuditEvent[]>([])
+  const [endpoints, setEndpoints] = useState<SectionRows<RemoteDesktopEndpoint>>(null)
+  const [grants, setGrants] = useState<SectionRows<RemoteDesktopGrant>>(null)
+  const [events, setEvents] = useState<SectionRows<RemoteDesktopAuditEvent>>(null)
+  const [generation, setGeneration] = useState(0)
   const [usernames, setUsernames] = useState<string[]>([])
   const [endpointDraft, setEndpointDraft] = useState<EndpointDraft | null>(null)
   const [grantDraft, setGrantDraft] = useState<GrantDraft | null>(null)
@@ -64,29 +67,38 @@ export function RemoteDesktopPage() {
   usePendingEdits(busy || endpointDraft !== null || grantDraft !== null)
   const t = rdCopy()
 
-  const reload = useCallback(async () => {
+  const reload = () => {
     setError(null)
-    try {
-      const [e, g, a] = await Promise.all([
-        listRemoteDesktopEndpoints(), listRemoteDesktopGrants(), listRemoteDesktopAudit(),
-      ])
-      setEndpoints(e.endpoints)
-      setGrants(g.grants)
-      setEvents(a.events)
-    } catch (err) {
-      setError(messageOf(err))
-      setEndpoints([])
-    }
-  }, [])
+    setEndpoints(null)
+    setGrants(null)
+    setEvents(null)
+    setGeneration(value => value + 1)
+  }
 
-  useEffect(() => { void reload() }, [reload])
+  useEffect(() => {
+    let disposed = false
+    const load = async <T,>(read: Promise<T[]>, publish: (value: SectionRows<T>) => void) => {
+      try {
+        const rows = await read
+        if (!disposed) publish(rows)
+      } catch (cause) {
+        if (!disposed) publish({ error: messageOf(cause) })
+      }
+    }
+    void load(listRemoteDesktopEndpoints().then(result => result.endpoints), setEndpoints)
+    void load(listRemoteDesktopGrants().then(result => result.grants), setGrants)
+    void load(listRemoteDesktopAudit().then(result => result.events), setEvents)
+    return () => { disposed = true }
+  }, [generation])
   useEffect(() => {
     listUsers().then(users => setUsernames(users.map(u => u.username))).catch(() => {})
   }, [])
 
-  const endpointList = useMemo(() => endpoints ?? [], [endpoints])
+  // Saving replaces the complete configuration, including endpoints outside the current edit.
+  const endpointList = Array.isArray(endpoints) ? endpoints : null
 
   const saveEndpoints = async (rows: RemoteDesktopEndpoint[]) => {
+    if (endpointList === null || busy) return
     setBusy(true); setError(null)
     try {
       const result = await saveRemoteDesktopEndpoints(rows)
@@ -115,7 +127,7 @@ export function RemoteDesktopPage() {
       })
       setGrantDraft(null)
       setNotice(t('noticeGranted'))
-      await reload()
+      reload()
     } catch (err) {
       setError(messageOf(err))
     } finally {
@@ -129,7 +141,7 @@ export function RemoteDesktopPage() {
     try {
       await setRemoteDesktopGrantLevel(grant.id, level)
       setNotice(t('noticeLevelChanged'))
-      await reload()
+      reload()
     } catch (err) {
       setError(messageOf(err))
     } finally {
@@ -144,8 +156,8 @@ export function RemoteDesktopPage() {
       if (confirm.kind === 'revoke') {
         await revokeRemoteDesktopGrant(confirm.id)
         setNotice(t('noticeRevoked'))
-        await reload()
-      } else {
+        reload()
+      } else if (endpointList !== null) {
         await saveEndpoints(endpointList.filter(e => endpointKeyOf(e) !== confirm.id))
       }
     } catch (err) {
@@ -156,22 +168,20 @@ export function RemoteDesktopPage() {
     }
   }
 
-  if (endpoints === null) return <div className="page">
-    <PageHeader title={t('pageTitle')} />
-    {error === null ? <LoadingState label={t('loading')} /> : <ErrorBanner message={error} />}
-  </div>
-
   return (
     <div>
       <PageHeader title={t('pageTitle')} description={t('pageDescription')}
-        actions={<Button onClick={() => void reload()} icon={RefreshCw}>{t('refresh')}</Button>} />
+        actions={<Button disabled={busy} onClick={reload} icon={RefreshCw}>{t('refresh')}</Button>} />
       {error !== null && endpointDraft === null && grantDraft === null && <ErrorBanner message={error} />}
       {notice !== null && <p role="status">{notice}</p>}
       <DesktopEnvironmentNotice />
 
       <Section title={t('sectionEndpoints')} flush
-        actions={<Button variant="secondary" icon={Plus} onClick={() => { setError(null); setEndpointDraft(EMPTY_ENDPOINT) }}>{t('addEndpoint')}</Button>}>
-        {endpointList.length === 0
+        actions={endpointList === null ? undefined : <Button disabled={busy} variant="secondary" icon={Plus}
+          onClick={() => { setError(null); setEndpointDraft(EMPTY_ENDPOINT) }}>{t('addEndpoint')}</Button>}>
+        {endpoints === null ? <LoadingState label={t('loading')} />
+          : !Array.isArray(endpoints) ? <ErrorBanner message={endpoints.error} />
+          : endpoints.length === 0
           ? <EmptyState title={t('endpointsEmpty')} detail={t('endpointsEmptyDetail')} />
           : (
             <div className="tableWrap" role="region" aria-label={t('tableAriaEndpoints')} tabIndex={0}>
@@ -183,14 +193,14 @@ export function RemoteDesktopPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {endpointList.map(e => (
+                  {endpoints.map(e => (
                     <tr key={endpointKeyOf(e)}>
                       <td className="tableTextCell">{e.nodeId} {e.host === '127.0.0.1' && <StatusBadge tone="info">{t('localBadge')}</StatusBadge>}</td>
                       <td className="tableTextCell">{e.desktop ?? '—'}</td><td className="tableTextCell"><code>{e.host}</code></td><td><code>{e.port}</code></td>
                       <td>{e.passwordRef === undefined ? '—' : <StatusBadge tone="info">{t('signInManaged')}</StatusBadge>}</td>
                       <td>
                         <div className="compactActions">
-                          <IconButton label={t('remove')} icon={Trash2}
+                          <IconButton label={t('remove')} icon={Trash2} disabled={busy}
                             onClick={() => setConfirm({ kind: 'endpoint', id: endpointKeyOf(e) })} />
                         </div>
                       </td>
@@ -203,11 +213,13 @@ export function RemoteDesktopPage() {
       </Section>
 
       <Section title={t('sectionGrants')} flush
-        actions={endpointList.length === 0 ? undefined : (
-          <Button variant="secondary" icon={Plus}
+        actions={endpointList === null || endpointList.length === 0 || !Array.isArray(grants) ? undefined : (
+          <Button variant="secondary" icon={Plus} disabled={busy}
             onClick={() => { setError(null); setGrantDraft({ ...EMPTY_GRANT, endpoint: endpointKeyOf(endpointList[0]!) }) }}>{t('grantAccess')}</Button>
         )}>
-        {grants.length === 0
+        {grants === null ? <LoadingState label={t('loading')} />
+          : !Array.isArray(grants) ? <ErrorBanner message={grants.error} />
+          : grants.length === 0
           ? <EmptyState title={t('grantsEmpty')} detail={t('grantsEmptyDetail')} />
           : (
             <div className="tableWrap" role="region" aria-label={t('tableAriaGrants')} tabIndex={0}>
@@ -227,7 +239,7 @@ export function RemoteDesktopPage() {
                       <td>
                         {g.revokedAt === undefined
                           ? (
-                            <select className="selectCompact" value={g.level} aria-label={`${g.principal} · ${t('labelLevel')}`}
+                            <select className="selectCompact" disabled={busy} value={g.level} aria-label={`${g.principal} · ${t('labelLevel')}`}
                               onChange={e => void changeLevel(g, e.target.value as 'view' | 'control')}>
                               <option value="view">{t('levelView')}</option>
                               <option value="control">{t('levelControl')}</option>
@@ -242,7 +254,7 @@ export function RemoteDesktopPage() {
                       <td>
                         <div className="compactActions">
                           {g.revokedAt === undefined
-                            ? <Button variant="ghost" onClick={() => setConfirm({ kind: 'revoke', id: g.id })}>{t('revoke')}</Button>
+                            ? <Button variant="ghost" disabled={busy} onClick={() => setConfirm({ kind: 'revoke', id: g.id })}>{t('revoke')}</Button>
                             : <StatusBadge tone="danger">{t('revokedBadge')}</StatusBadge>}
                         </div>
                       </td>
@@ -255,7 +267,9 @@ export function RemoteDesktopPage() {
       </Section>
 
       <Section title={t('sectionAudit')} flush>
-        {events.length === 0
+        {events === null ? <LoadingState label={t('loading')} />
+          : !Array.isArray(events) ? <ErrorBanner message={events.error} />
+          : events.length === 0
           ? <EmptyState title={t('auditEmpty')} detail={t('auditEmptyDetail')} />
           : (
             <div className="tableWrap" role="region" aria-label={t('tableAriaAudit')} tabIndex={0}>
@@ -281,9 +295,9 @@ export function RemoteDesktopPage() {
         onClose={() => { if (!busy) setEndpointDraft(null) }}
         footer={<>
           <Button type="button" onClick={() => setEndpointDraft(null)} disabled={busy}>{t('cancel')}</Button>
-          <Button type="button" variant="primary" disabled={busy}
+          <Button type="button" variant="primary" disabled={busy || endpointList === null}
             onClick={() => {
-              if (endpointDraft === null) return
+              if (endpointDraft === null || endpointList === null) return
               const port = Number(endpointDraft.port)
               if (endpointDraft.nodeId.trim() === '' || endpointDraft.host.trim() === ''
                 || !Number.isInteger(port) || port < 1 || port > 65535) {
@@ -355,7 +369,7 @@ export function RemoteDesktopPage() {
             <Field label={t('labelNodeId')}>
               <select className="input" value={grantDraft.endpoint}
                 onChange={e => setGrantDraft({ ...grantDraft, endpoint: e.target.value })}>
-                {endpointList.map(e => (
+                {endpointList?.map(e => (
                   <option key={endpointKeyOf(e)} value={endpointKeyOf(e)}>{targetLabel(e)}</option>
                 ))}
               </select>

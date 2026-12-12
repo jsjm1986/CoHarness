@@ -38,7 +38,7 @@ import { MAX_WARM_TAIL_ENTRIES } from './sessions/warm-tail.ts'
 
 export { isAppendSurfaceEvent, isReplacementSurfaceEvent } from '@deepseek-ai/dsh-session/surface'
 
-export { clientSessionKey, parseClientSessionKey, runtimeTargetKey, addressRuntimeUrl } from '@deepseek-ai/dsh-host-apiproxy/api'
+export { clientSessionKey, parseClientSessionKey, runtimeTargetKey, addressRuntimeUrl, supportsDesktopDocument } from '@deepseek-ai/dsh-host-apiproxy/api'
 export type { ClientSessionAddress, ClientSessionKey } from '@deepseek-ai/dsh-host-apiproxy/api'
 export type { ClientRuntimeTarget } from '@deepseek-ai/dsh-host-apiproxy/api'
 export type { RuntimeEnvironment,RuntimeEnvironments } from './runtime-environments.ts'

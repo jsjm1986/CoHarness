@@ -197,18 +197,13 @@ interface Win32Bindings {
   getLastError(): number
 }
 
-/**
- * Resolve the koffi Win32 struct types once. Registration is lazy and cached
- * because koffi's type registry is global per process: test runners that
- * re-evaluate this module (a hoisted `vi.mock` re-imports the graph) must not
- * re-register the names.
- */
+/** Cache anonymous layouts locally so inspector reloads can share one Koffi instance. */
 function win32Structs(): { PVOID: KoffiType; PROCESSENTRY32W: ReturnType<Koffi['struct']>; FILETIME: ReturnType<Koffi['struct']> } {
   if (cachedStructs !== undefined) return cachedStructs
   const koffi = requireKoffi()
   const PVOID = koffi.pointer('void')
   // koffi PROCESSENTRY32W layout (tlhelp32.h); the size assert pins the x64 layout.
-  const PROCESSENTRY32W = koffi.struct('PROCESSENTRY32W', {
+  const PROCESSENTRY32W = koffi.struct({
     dwSize: 'uint32',
     cntUsage: 'uint32',
     th32ProcessID: 'uint32',
@@ -221,7 +216,7 @@ function win32Structs(): { PVOID: KoffiType; PROCESSENTRY32W: ReturnType<Koffi['
     szExeFile: koffi.array('char16', 260),
   })
   // koffi FILETIME layout (minwinbase.h): two 32-bit halves of the 64-bit timestamp.
-  const FILETIME = koffi.struct('FILETIME', {
+  const FILETIME = koffi.struct({
     dwLowDateTime: 'uint32',
     dwHighDateTime: 'uint32',
   })

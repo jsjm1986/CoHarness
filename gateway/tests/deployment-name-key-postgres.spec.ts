@@ -11,7 +11,7 @@ import { createPostgresPool, runMigrations, transaction } from '../src/postgres/
 import { backupFilesDirectory, PostgresDeploymentBackups } from '../src/postgres/deployment-backups.ts'
 import { collectDeploymentData } from '../src/postgres/deployment-data.ts'
 import { acquireDeploymentDataLock } from '../src/postgres/deployment-lock.ts'
-import { verifyDeploymentProjectNameKey } from '../src/postgres/deployment-name-key.ts'
+import { deploymentProjectNameKey, verifyDeploymentProjectNameKey } from '../src/postgres/deployment-name-key.ts'
 import { PostgresMaintenanceService } from '../src/postgres/maintenance-service.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
@@ -42,6 +42,10 @@ it.skipIf(databaseUrl === undefined)('copies and restores active and pending nam
     await pool.query('INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,$2)', [org, node])
     await pool.query('INSERT INTO harness.cluster_control(organization_id) VALUES($1)', [org])
     const context = await resolvePostgresRuntimeContext(pool, slug, node)
+    const unused = testConfig(root, { HGW_PROJECT_NAME_KEY_FILE: join(root, 'not-provisioned.json') })
+    const empty = { version: 1 as const, roots: [], files: [], directories: [], absent: [] }
+    expect(await deploymentProjectNameKey(context, unused)).toEqual([])
+    expect(await verifyDeploymentProjectNameKey(empty, root, context, unused)).toEqual([])
     const first = join(root, 'names-first.json'), file = join(root, 'names-current.json')
     await createProjectNameKeyring({ organizationId: org, nodeId: context.nodeId, keyId: 'first', file: first })
     await createProjectNameKeyring({ organizationId: org, nodeId: context.nodeId, keyId: 'next', file, previous: first })

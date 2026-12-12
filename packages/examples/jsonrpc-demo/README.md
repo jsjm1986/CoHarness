@@ -34,7 +34,7 @@ A config without `dsh-sdk-jsonrpc-server` is valid and serves nothing; the bin d
 <a id="exit-lifecycle"></a>
 ## Exit lifecycle
 
-stdin EOF and `SIGTERM` dispose the root to quiescence and exit 0; `SIGINT` exits 130 after the same disposal. EOF may cut off an in-flight turn as documented in the [distribution Agent Note](../../../.agents/notes/implemented/architecture/2026-07-10-single-file-executable-sdk-runtime-distribution.md). The `jsonrpc` plugin owns response-before-exit protocol shutdown; both paths are idempotent and safe to race.
+On stdin EOF or `SIGTERM`, the bin waits for root disposal to finish and exits 0. `SIGINT` exits 130 after the same disposal. If EOF arrives during startup, the bin disposes the root once startup succeeds. Startup failures still exit with a nonzero code. EOF may cut off an in-flight turn as documented in the [distribution Agent Note](../../../.agents/notes/implemented/architecture/2026-07-10-single-file-executable-sdk-runtime-distribution.md). The `jsonrpc` plugin sends the protocol shutdown response before exit. Both shutdown paths are idempotent and safe to race.
 
 <a id="stdout-is-the-protocol"></a>
 ## stdout is the protocol
@@ -54,7 +54,7 @@ No direct invalidation; the consumer owns any request-prefix changes.
 
 - **The bin cannot prove that the config serves JSON-RPC** — a valid config with no `dsh-sdk-jsonrpc-server` entry boots successfully and serves nothing.
 - **No built-in or default config exists** — every launch must provide `DSH_CORDIS_CONFIG` or a positional path, and deployment owns the complete plugin tree and stdout discipline.
-- **stdin EOF cuts off in-flight work** — client disappearance disposes the root immediately; callers that need orderly completion use the protocol-level `shutdown` request.
+- **stdin EOF cuts off in-flight work** — after startup, client disappearance triggers immediate root disposal. Callers that need orderly completion use the protocol-level `shutdown` request.
 
 <a id="dev-note"></a>
 ### Dev Note

@@ -140,16 +140,14 @@ describe('readLangHintForPath', () => {
   }
 
   it('persists a short id for every suffix', () => {
-    // The persisted `lang` is the language's short name, plus the suffixes whose
-    // own name is the better label. These languages' short names happen to equal
-    // their grammar ids (`kotlin`, `swift`, `yaml`), so a result outside both
-    // sets means a canonical id leaked back in for a language that has a
-    // distinct short name (`powershell`, `dotenv`, `latex`, `hcl`).
-    const allowed = new Set([...Object.values(SHORT_BY_LANGUAGE), 'tsx', 'jsx', 'tf', 'tfvars', 'gradle'])
+    const namedSuffixes = new Set(['tsx', 'jsx', 'tf', 'tfvars', 'gradle'])
     for (const extension of CODE_HIGHLIGHT_EXTENSIONS) {
-      const hint = readLangHintForPath(`file.${extension}`)
-      expect(hint, extension).toBeDefined()
-      expect(allowed.has(hint ?? ''), extension).toBe(true)
+      const path = `file.${extension}`
+      const language = languageForPath(path)
+      if (language === undefined) throw new Error(`Missing grammar for ${extension}`)
+      const expected = namedSuffixes.has(extension) ? extension : SHORT_BY_LANGUAGE[language]
+      expect(expected, extension).toBeDefined()
+      expect(readLangHintForPath(path), extension).toBe(expected)
     }
   })
 

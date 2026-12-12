@@ -607,14 +607,18 @@ function assertCurrentAssistantStreams(events: readonly SessionEvent[]): void {
       throw new Error(`seed ${event.type} at index ${index} has an invalid embedded stream`, { cause: error })
     }
     if (event.type === 'assistant/attempt' || timed.length === 0) continue
-    const content = event.data.interrupted === true ? assembler.interruptedBlocks() : assembler.blocks()
+    const interrupted = event.data.interrupted === true ? assembler.interrupted() : undefined
+    const content = interrupted?.blocks ?? assembler.blocks()
     if (!isDeepStrictEqual(event.data.message.content, content)) {
       throw new Error(`seed assistant/message at index ${index} content disagrees with its embedded stream`)
     }
     if (!isDeepStrictEqual(event.data.usage, assembler.usage)) {
       throw new Error(`seed assistant/message at index ${index} usage disagrees with its embedded stream`)
     }
-    if (!isDeepStrictEqual(event.data.message.source.replayState, assembler.replayState)) {
+    // Earlier writers retained the full finish metadata on interrupted messages.
+    const saved = event.data.message.source.replayState
+    if (!(interrupted !== undefined && isDeepStrictEqual(saved, interrupted.replay))
+      && !isDeepStrictEqual(saved, assembler.replayState)) {
       throw new Error(`seed assistant/message at index ${index} replay state disagrees with its embedded stream`)
     }
   }

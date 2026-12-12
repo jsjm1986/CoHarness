@@ -8,6 +8,7 @@ import type { SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import {
   cleanupLinuxLaunchFiles,
   createLinuxLaunchFiles,
+  LINUX_REQUEST_KEY_ENV,
 } from '../src/runner-protocol.ts'
 import {
   runnerEnvironment,
@@ -41,7 +42,7 @@ async function executePosix(invocation: RunnerInvocation): Promise<{ status: num
       '--eval',
       `process.stdout.write(process.argv[0]+'|'+process.cwd()+'|'+process.env.${SUBPROCESS_RUNNER_ENV})`,
     ], {
-      env: runnerEnvironment(files.requestPath, invocation),
+      env: { ...runnerEnvironment(files.requestPath, invocation), [LINUX_REQUEST_KEY_ENV]: files.requestKey },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let stdout = ''

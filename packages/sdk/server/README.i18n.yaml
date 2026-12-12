@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/sdk/server/README.md
 document:
-  en: fc95eccbe7cc0d562b76d7e524ec886da5e7dfae
-  zh: 08e108eb186ca8a388ce6b7a296bc6869b2c517f
+  en: 04f7b86a7cd257fd61e036d5f3dd155f28ab192f
+  zh: 2be9a8ca815284e9c472cbece9d58fda4b863301
 /:
   en: 3d0239c38d00c1c8
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: 0c231026b744cb8a
   zh: 97f15abdca2f501e
 /deepseek-ai-dsh-sdk-jsonrpc-server/config:
-  en: cff82f42b1be81a2
-  zh: 314d6b17e19ab4f4
+  en: fd5e810bde2831fb
+  zh: 99678b8cb660b9e4
 /deepseek-ai-dsh-sdk-jsonrpc-server/stdout-is-the-protocol:
   en: 3280487be06b58f2
   zh: ec7094a59e60be21

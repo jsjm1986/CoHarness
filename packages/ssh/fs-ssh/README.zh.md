@@ -36,7 +36,7 @@ kind: "package-reference"
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
-字节窗口与文本流接受 `expectedVersion`。远端提供方在读取时拒绝陈旧版本。目录列表将 `maxEntries` 传至远端枚举器。每次 `inspectPath()` 调用在一个请求中检查已授权路径的各个组件和目标元数据。
+字节窗口与文本流接受 `expectedVersion`。远端提供方在读取时拒绝陈旧版本。目录列表将 `maxEntries` 传至远端枚举器，并保留远端文件系统提供的 `isLink` 标记。每次 `inspectPath()` 调用在一个请求中检查已授权路径的各个组件和目标元数据。
 
 <details>
 <summary>实现细节 — 点击展开</summary>

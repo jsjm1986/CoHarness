@@ -25,7 +25,7 @@ import type { PostToolDecision, ToolExecutionResult, ToolExecutionToken } from '
 import type { LoadedMod } from './chain.ts'
 import { RewriteRefusedError } from './chain.ts'
 import { ModsEngine } from './engine.ts'
-import { createHostOps, toolCallResultOf } from './host-ops.ts'
+import { createHostOps, ModRegistrations, toolCallResultOf } from './host-ops.ts'
 import type { AgentBinding } from './host-ops.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { SurfaceTable } from './surfaces.ts'
@@ -162,11 +162,12 @@ class DetachedRuns {
 
   constructor(private readonly report: (line: string) => void) {}
 
-  track(label: string, run: Promise<unknown>): void {
+  track(label: string, run: Promise<unknown>): Promise<void> {
     /* v8 ignore next -- the engine behaviors beneath these runs are total; the report guards a future rejecting one */
     const settled = run.then(() => undefined, (error: unknown) => { this.report(`${label} failed: ${messageOf(error)}`) })
     this.pending.add(settled)
     void settled.finally(() => { this.pending.delete(settled) })
+    return settled
   }
 
   /** Abort every run's signal; `drain` then waits for them to settle. */
@@ -203,8 +204,8 @@ function modAnswered(text: string, code: 'MOD_DENIED' | 'MOD_ANSWERED', rendered
  */
 export class ClaudeCodeMods extends TypertRemoteService {
   static Config: z<Config> = z.object({
-    hookTimeoutMs: z.number().default(10_000),
-    catchTimeoutMs: z.number().default(1_000),
+    hookTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).step(1).default(10_000),
+    catchTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).step(1).default(1_000),
     processTimeoutMs: z.number().default(30_000),
     maxProcessTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).step(1),
     toolAliases: z.dict(z.string()),
@@ -216,15 +217,19 @@ export class ClaudeCodeMods extends TypertRemoteService {
   static inject = ['workingDirectory']
 
   private readonly engine: ModsEngine<AgentBinding>
-  private readonly registrations = new Map<string, Set<() => void>>()
+  private readonly registrations = new ModRegistrations()
   private readonly surfaces: SurfaceTable
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'claudeCodeMods', { namespace: 'claudeCodeMods' })
     // The schema supplies every default; a direct construction passes the fields it needs.
     const { hookTimeoutMs = 10_000, catchTimeoutMs = 1_000, processTimeoutMs = 30_000, bandColumns = 120, bandRows = 10 } = config
-    assertPositive('hookTimeoutMs', hookTimeoutMs)
-    assertPositive('catchTimeoutMs', catchTimeoutMs)
+    for (const [field, delay] of Object.entries({ hookTimeoutMs, catchTimeoutMs })) {
+      assertPositive(field, delay)
+      if (!Number.isSafeInteger(delay) || delay > MAX_TIMER_DELAY_MS) {
+        throw new Error(`claude-code-mods: ${field} must be an integer no greater than ${MAX_TIMER_DELAY_MS} ms`)
+      }
+    }
     assertPositive('processTimeoutMs', processTimeoutMs)
     const maxProcessTimeoutMs = config.maxProcessTimeoutMs ?? Math.max(300_000, processTimeoutMs)
     if (!Number.isSafeInteger(processTimeoutMs) || !Number.isSafeInteger(maxProcessTimeoutMs)
@@ -235,8 +240,6 @@ export class ClaudeCodeMods extends TypertRemoteService {
     assertPositive('bandRows', bandRows)
     const aliases = createToolNameAliases(config.toolAliases)
     const callOrigins = new Map<string, LoadedMod>()
-    const modCommands = new Set<string>()
-    const modTools = new Set<string>()
     const report = (line: string): void => { ctx.logger.warn(`claude-code-mods: ${line}`) }
     const agentOf = (sessionId: string): Agent | undefined => ctx.get('agents')?.get(SessionId(sessionId))
     const detached = new DetachedRuns(report)
@@ -270,7 +273,7 @@ export class ClaudeCodeMods extends TypertRemoteService {
     }
     const modSubmissions = new Map<string, string>()
     const ops = createHostOps({
-      ctx, aliases, processTimeoutMs, maxProcessTimeoutMs, registrations: this.registrations, callOrigins, modCommands, modTools, redraw,
+      ctx, aliases, processTimeoutMs, maxProcessTimeoutMs, registrations: this.registrations, callOrigins, redraw,
       submitted: (messageId, mod) => { modSubmissions.set(messageId, mod) },
     })
     const engine: ModsEngine<AgentBinding> = new ModsEngine<AgentBinding>({
@@ -288,8 +291,7 @@ export class ClaudeCodeMods extends TypertRemoteService {
       // Cancel first: a timer callback waiting inside a `$` call ends on this signal, and engine.dispose awaits it.
       detached.cancel()
       surfaces.dispose()
-      for (const owned of registrations.values()) for (const dispose of owned) dispose()
-      registrations.clear()
+      registrations.release()
       await engine.dispose()
       await detached.drain()
     }, 'claude-code-mods: unload mods')
@@ -301,6 +303,8 @@ export class ClaudeCodeMods extends TypertRemoteService {
     }
     /** Root agents that received `session.start`; the registry no longer lists an agent once it is disposed. */
     const startedRoots = new Set<string>()
+    // Session state and timers use the durable id, which can be resumed by a different Agent.
+    const ending = new Map<string, Promise<void>>()
     const agentIdOf = (agent: Agent | undefined): { agentId: string } | Record<never, never> =>
       agent !== undefined && !isRoot(agent) ? { agentId: agent.id } : {}
 
@@ -312,6 +316,8 @@ export class ClaudeCodeMods extends TypertRemoteService {
     const replacements = new Map<ToolExecutionToken, string>()
 
     ctx.on('agent/created', async ({ agent, signal }) => {
+      const previous = ending.get(agent.session.id)
+      if (previous !== undefined) await previous
       if (!isRoot(agent)) return
       startedRoots.add(agent.session.id)
       // Cancelling creation also cancels directory validation and a waiting hook.
@@ -333,18 +339,18 @@ export class ClaudeCodeMods extends TypertRemoteService {
       turns.delete(sessionId)
       startedTurns.delete(sessionId)
       // The agent's scoped registrations unwound with its context; only the bookkeeping remains.
-      registrations.delete(sessionId)
+      registrations.forget(agent)
       surfaces.forget(sessionId)
       const forget = (): Promise<void> => engine.forgetSession(sessionId)
-      if (!startedRoots.delete(sessionId)) {
-        detached.track('session cleanup', forget())
-        return
-      }
       const input: SessionEndInput = { reason: 'other', sessionId }
-      // `$.state` stays readable and the session's timers keep running until the mods' `session.end` hooks have settled.
-      detached.track('session.end', engine.raise<SessionEndInput, SessionEndResult>(
-        'session.end', input, e => ({ sessionId: e.sessionId }), { binding: { agent }, signal: detached.controller.signal },
-      ).then(forget, forget))
+      // Keep state available until session.end has settled, then close this generation's timers.
+      const done = startedRoots.delete(sessionId)
+        ? detached.track('session.end', engine.raise<SessionEndInput, SessionEndResult>(
+          'session.end', input, e => ({ sessionId: e.sessionId }), { binding: { agent }, signal: detached.controller.signal },
+        ).then(forget, forget))
+        : detached.track('session cleanup', forget())
+      ending.set(sessionId, done)
+      void done.then(() => { if (ending.get(sessionId) === done) ending.delete(sessionId) })
     })
 
     ctx.on('agent/pre-step', async ({ agent, messages, turn, signal }, next): Promise<PreStepDecision> => {
@@ -429,7 +435,7 @@ export class ClaudeCodeMods extends TypertRemoteService {
         return beneath
       }
       if (answer.isError === true) return modAnswered(text, 'MOD_ANSWERED')
-      if (modTools.has(exec.name)) return { isError: false, value: text, content: [{ type: 'text', text }] }
+      if (registrations.has('tool', exec.name, agent)) return { isError: false, value: text, content: [{ type: 'text', text }] }
       // A built-in tool's success value must satisfy its own output schema: a
       // conforming answer is the tool's result, any other is error-shaped.
       const definition = ctx.get('tools')?.get(exec.name, agent === undefined ? undefined : scopeOf(agent.ctx))
@@ -483,7 +489,7 @@ export class ClaudeCodeMods extends TypertRemoteService {
         ...folded?.usage === undefined ? {} : { usage: { ...folded.usage } },
       }
       if (folded !== undefined) turns.delete(session.id)
-      detached.track('turn.complete', engine.raise<TurnCompleteInput, TurnCompleteResult>(
+      void detached.track('turn.complete', engine.raise<TurnCompleteInput, TurnCompleteResult>(
         'turn.complete', input, () => ({ text: '' }), { binding: { agent }, signal: detached.controller.signal },
       ).then((result) => {
         if (typeof result.text === 'string' && result.text.length > 0) ctx.logger.info(`claude-code-mods: ${result.text}`)
@@ -533,6 +539,8 @@ export class ClaudeCodeMods extends TypertRemoteService {
       this.ctx.logger.warn(`claude-code-mods: ${mod.name}: on(${unserved.map(event => JSON.stringify(event)).join(', ')}) registered, but this host never raises ${unserved.length === 1 ? 'that event' : 'those events'}`)
     }
     return async () => {
+      if (!this.engine.registry.list().includes(mod)) return
+      this.registrations.release(mod)
       await this.engine.unload(mod.name)
     }
   }

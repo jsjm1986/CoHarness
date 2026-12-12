@@ -161,25 +161,22 @@ describe('web e2e: a finished turn ends with the files it produced', () => {
     await expect.poll(() => page.getByText(DONE, { exact: true }).count(), { timeout: 15_000 }).toBe(1)
     const row = page.locator('[data-produced-files-row]')
     await row.waitFor({ timeout: 15_000 })
-    const chips = row.getByRole('button')
-    await expect.poll(() => chips.count(), { timeout: 15_000 }).toBeGreaterThan(1)
-    const hiddenText = async () => row.locator('span').evaluateAll(spans => spans
-      .map(span => ({ text: span.textContent?.trim() ?? '', visible: span.getClientRects().length > 0 }))
-      .find(item => item.visible && /^\+ \d+ files$/.test(item.text))?.text ?? null)
-    await expect.poll(hiddenText, { timeout: 15_000 }).toMatch(/^\+ \d+ files$/)
     const assertSummary = async () => {
-      const text = await hiddenText()
-      const match = text === null ? null : /^\+ (\d+) files$/.exec(text)
-      expect(match).not.toBeNull()
-      expect(Number(match?.[1])).toBeGreaterThan(0)
+      await vi.waitFor(async () => {
+        const { visible, totals } = await row.evaluate(element => ({
+          visible: [...element.querySelectorAll('button')].filter(item => item.getClientRects().length)
+            .map(item => item.innerText.trim()),
+          totals: [...element.querySelectorAll('span[data-shown]')].filter(item => item.getClientRects().length)
+            .map(item => item.textContent?.trim()),
+        }))
+        expect(visible.length).toBeGreaterThan(1)
+        expect(visible.length).toBeLessThan(PRODUCED.length)
+        expect(visible).toEqual(PRODUCED.slice(0, visible.length))
+        expect(totals).toEqual([`+ ${PRODUCED.length - visible.length} files`])
+      }, { timeout: 15_000 })
     }
     await assertSummary()
-
     await page.setViewportSize({ width: 780, height: 900 })
-    await expect.poll(() => chips.count(), { timeout: 15_000 }).toBeGreaterThan(1)
-    expect(await chips.nth(0).innerText()).toBe('关于我.md')
-    expect(await chips.nth(1).innerText()).toBe('index.html')
-    await expect.poll(hiddenText, { timeout: 15_000 }).toMatch(/^\+ \d+ files$/)
     await assertSummary()
     const showFolder = page.getByRole('button', { name: 'Show in folder', exact: true })
     await expect.poll(() => showFolder.count(), { timeout: 15_000 }).toBe(1)

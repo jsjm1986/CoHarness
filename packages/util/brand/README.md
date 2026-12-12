@@ -1,5 +1,5 @@
 ---
-description: "Type-only Branded<B> nominal-typing primitive for the DeepSeek Harness"
+description: "Nominal types and identity functions for string and number identifiers"
 kind: "package-library"
 ---
 
@@ -7,7 +7,7 @@ kind: "package-library"
 
 English | [中文](README.zh.md)
 
-The `Branded<B>` and `BrandedNumber<B>` nominal-typing primitives — a tiny, **type-only** package (no runtime code, no harness-package dependency) shared by every package that owns a confusable cross-boundary value.
+`Branded<B>` and `BrandedNumber<B>` distinguish identifiers at compile time. `brandString()` and `brandNumber()` return their inputs unchanged at runtime. This package has no harness-package dependencies.
 
 ## Summary
 

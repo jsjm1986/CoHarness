@@ -141,7 +141,7 @@ export type SessionTelemetrySharingStatus = 'full' | 'feedback-only' | 'disabled
 
 /**
  * Loadable form of the backend contract: one implementation per context —
- * the cordis `Service` registration under the `telemetry` key throws on a
+ * the cordis `Service` registration under the `sessionTelemetry` key throws on a
  * duplicate, cordis' standard behavior. A backend composes a
  * {@link SessionTelemetryCoordinator} in its constructor to install the capture side.
  */

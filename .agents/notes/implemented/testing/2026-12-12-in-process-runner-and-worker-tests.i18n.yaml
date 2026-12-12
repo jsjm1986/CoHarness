@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-in-process-runner-and-worker-tests.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-12-12-in-process-runner-and-worker-tests.md
+document:
+  en: 8e0cc7da54d84b0fc5754f2afdb05bd9c0c951e1
+  zh: dc5fb4c30a652be4435cdbe0a8e9447e68596ef1
+/agent-note-testing-runner-and-worker-entry-points-inside-the-host-process:
+  en: 289b6d3f98e0a263
+  zh: e8f0b0afa0f2d4c7
+/agent-note-testing-runner-and-worker-entry-points-inside-the-host-process/problem:
+  en: 8985ce61168e866f
+  zh: 92c4fb7ef0414b84
+/agent-note-testing-runner-and-worker-entry-points-inside-the-host-process/decision:
+  en: 8a79c7e98dee6c37
+  zh: 814b4668b43b2b76
+/agent-note-testing-runner-and-worker-entry-points-inside-the-host-process/alternatives-considered:
+  en: 3a472430b5236486
+  zh: 945a99772eabaec8
+/agent-note-testing-runner-and-worker-entry-points-inside-the-host-process/consequences:
+  en: 19d28c30741db205
+  zh: 7622132da7c6767e

@@ -4,7 +4,7 @@
 #   pnpm run verify-translation-pairing --write packages/util/deque/README.md
 document:
   en: 5d7b91141a92383604ca0a7982757a9be83bf7a3
-  zh: 17b182c85367d5861e8cd2ed3b4e8e79ab134112
+  zh: d99d8390d0e08bdf093c563025a5c23c0ec32483
 /:
   en: d0d9e1665b0ea874
   zh: 6a8366be71b5d6d9
@@ -43,7 +43,7 @@ document:
   zh: 981d5f43c8efa61f
 /deepseek-ai-dsh-deque/known-limitations-and-deferred-work:
   en: ade2165d7c740ba7
-  zh: 05296ebd057e9beb
+  zh: 5c056214744b1d49
 /deepseek-ai-dsh-deque/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

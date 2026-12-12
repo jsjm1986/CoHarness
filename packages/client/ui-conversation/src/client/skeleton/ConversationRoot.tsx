@@ -200,7 +200,7 @@ function PendingIntentComposer({ intent, t, onInput, onRetry, onHide, onFocusCha
     data-intent-runtime={intent.target.runtimeId} data-intent-failure={intent.failure}>
     <div className={clsx(inputCss.card, css.pendingCard)}>
       <div className={inputCss.scroll}>
-        <textarea autoFocus value={intent.text} className={clsx(inputCss.input, css.pendingTextarea)}
+        <textarea autoFocus value={intent.text} className={inputCss.input}
           aria-label={t('placeholder.default')}
           placeholder={t('placeholder.default')} onChange={(event) => { onInput?.(intent.id, event.currentTarget.value) }}
           onFocus={() => { onFocusChange?.(true) }} onBlur={() => { onFocusChange?.(false) }} />

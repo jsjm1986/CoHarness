@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkspaceFileTextPage } from '@deepseek-ai/dsh-api-remotes/client'
-import { isWorkspaceAccessFailure } from '@deepseek-ai/dsh-client-runtime/client'
+import { isWorkspaceAccessFailure, supportsDesktopDocument } from '@deepseek-ai/dsh-client-runtime/client'
 import type { WorkspaceResourceOpenRequest } from '@deepseek-ai/dsh-client-runtime/client'
 import { ZoomViewport, zoomSurfaceClass } from '../contract/zoom/ZoomViewport.tsx'
 import { FIT_WIDTH, type ZoomLabels, type ZoomPreference } from '../contract/zoom/types.ts'
@@ -43,8 +43,8 @@ export function WorkspaceFilePreview({ request, read, readBytes, resource, close
   resource: WorkspacePreviewResource
   close: () => void
   /**
-   * The authorized native-open gesture for a file the preview cannot render;
-   * absent when the serving Host cannot open native paths (remote/Gateway).
+   * Local desktop fallback for binary files and oversized previews. The Host
+   * checks the path on each gesture. Remote and Gateway views omit this callback.
    */
   nativeOpen?: ((action: 'open' | 'reveal') => Promise<void>) | undefined
   labels: WorkspacePreviewActionLabels & {
@@ -71,11 +71,12 @@ export function WorkspaceFilePreview({ request, read, readBytes, resource, close
   const [page, setPage] = useState<WorkspaceFileTextPage>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<Error>()
+  const [nativeError, setNativeError] = useState<Error>()
   const [rawBytes, setRawBytes] = useState<string>()
   const [reloading, setReloading] = useState(false)
   const [source, setSource] = useState<{ version: string; bytes: number | undefined; revision: number }>()
   const settled = useRef<string | undefined>(undefined)
-  const denied = metadata.accessDenied || isWorkspaceAccessFailure(error)
+  const denied = metadata.accessDenied || isWorkspaceAccessFailure(error) || isWorkspaceAccessFailure(nativeError)
   // A retained page or binary read keeps its own source version and size
   // estimate while the resource reports a changed successor, so a revalidation
   // publication cannot re-read the already displayed content.
@@ -95,6 +96,7 @@ export function WorkspaceFilePreview({ request, read, readBytes, resource, close
     const isCancelled = (): boolean => abort.signal.aborted
     setPending(true)
     setError(undefined)
+    setNativeError(undefined)
     // Image extensions read bytes directly: a text-readable payload such as SVG
     // must still render as an image, not as source text.
     const loadBytes = async (): Promise<void> => {
@@ -143,6 +145,7 @@ export function WorkspaceFilePreview({ request, read, readBytes, resource, close
   const reload = async (): Promise<void> => {
     setReloading(true)
     setError(undefined)
+    setNativeError(undefined)
     try {
       if (!await resource.reload()) return
       setError(undefined)
@@ -154,7 +157,7 @@ export function WorkspaceFilePreview({ request, read, readBytes, resource, close
   const changed = metadata.value?.changed === true || (source !== undefined && source.version !== metadata.value?.version)
   /* v8 ignore next -- CSS modules always provide this generated class in a built client. */
   const previewClass = css.filePreview ?? ''
-  const message = error?.message ?? metadata.error?.message
+  const failure = nativeError ?? error ?? metadata.error
   const [, bumpZoom] = useReducer((version: number) => version + 1, 0)
   const preference = view.zoom ?? FIT_WIDTH
   const lifetime = useMemo(() => new AbortController(), [])
@@ -164,12 +167,15 @@ export function WorkspaceFilePreview({ request, read, readBytes, resource, close
     bumpZoom()
   }
   const image = rawBytes !== undefined && imageType !== undefined && !denied
+  const binary = rawBytes !== undefined && imageType === undefined && !denied
+  const tooLarge = error !== undefined && 'code' in error && error.code === 'workspace-file/too-large'
+  const nativeActions: readonly ('open' | 'reveal')[] = supportsDesktopDocument(request.path) ? ['open', 'reveal'] : ['reveal']
   const zoomSection = image ? ` ${css.filePreviewZoom ?? ''}` : ''
   return (
     <section aria-label={request.path} className={previewClass + zoomSection}>
       <WorkspacePreviewActions close={close} reload={reload}
         disabled={pending || metadata.status === 'loading' || denied || reloading} denied={denied}
-        hasContent={page !== undefined || rawBytes !== undefined} failure={error ?? metadata.error} message={message} labels={labels}>
+        hasContent={page !== undefined || rawBytes !== undefined} failure={failure} message={failure?.message} labels={labels}>
         {page !== undefined && (
           <>
             <Button size="sm" disabled={pending || changed || denied || offset <= 1}
@@ -191,22 +197,20 @@ export function WorkspaceFilePreview({ request, read, readBytes, resource, close
           status={labels.loading} failure={labels.imageFailed} alt={labels.imageAlt}
           signal={lifetime.signal} />
       )}
-      {rawBytes !== undefined && imageType === undefined && !denied && (
-        <>
-          {nativeOpen !== undefined && (
-            <div className={css.filePreviewActions}>
-              {(['open', 'reveal'] as const).map(action => <Button key={action} size="sm" onClick={() => {
-                setError(undefined)
-                void nativeOpen(action).catch((cause: unknown) => {
-                  setError(cause instanceof Error ? cause : new Error(String(cause)))
-                })
-              }}>{action === 'open' ? labels.openNative : labels.revealOriginal}</Button>)}
-            </div>
-          )}
-          <pre className={css.filePreviewText} data-workspace-file-bytes>
-            {labels.binary}{'\n'}{rawBytes}
-          </pre>
-        </>
+      {nativeOpen !== undefined && !denied && metadata.status === 'live' && (binary || tooLarge) && (
+        <div className={css.filePreviewActions}>
+          {nativeActions.map(action => <Button key={action} size="sm" onClick={() => {
+            setNativeError(undefined)
+            void nativeOpen(action).catch((cause: unknown) => {
+              setNativeError(cause instanceof Error ? cause : new Error(String(cause)))
+            })
+          }}>{action === 'open' ? labels.openNative : labels.revealOriginal}</Button>)}
+        </div>
+      )}
+      {binary && (
+        <pre className={css.filePreviewText} data-workspace-file-bytes>
+          {labels.binary}{'\n'}{rawBytes}
+        </pre>
       )}
       {!denied && metadata.value !== undefined && page !== undefined && rawBytes === undefined && (
         <pre className={css.filePreviewText} data-workspace-file-preview>{page.text}</pre>

@@ -354,7 +354,7 @@ describe('connection node half', () => {
       // and cookie-only traffic keeps its historical 'answer'.
       const observed: string[] = []
       ctx.on('connection/request', (_request, next) => {
-        observed.push(requestInteractions())
+        observed.push(requestInteractions(ctx))
         return next()
       })
       const boundary = (url: string, cookieHeader?: string): {
@@ -1128,7 +1128,7 @@ it('keeps the admitted interaction mode bound until ingress unregisters', async 
     const off = register(route)
     return () => {
       observations.push(ctx.waterfall('connection/request', { kind: 'http', pathname: '/api/session.list', headers: {},
-        url: '/api/session.list?interactions=none' }, async () => { observed.push(requestInteractions()) }))
+        url: '/api/session.list?interactions=none' }, async () => { observed.push(requestInteractions(ctx)) }))
       off()
     }
   }

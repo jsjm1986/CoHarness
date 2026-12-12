@@ -401,6 +401,21 @@ describe('model governance integration', () => {
     expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ defaultAllowed: false, models: [{ allowed: true }] })
   })
 
+  it('repairs a changed policy file even when its catalog revision remains cached', async () => {
+    const { cfg, user, governance } = await fixture()
+    const path = await writeModelGovernanceFile(cfg, governance, user)
+    const initial = JSON.parse(readFileSync(path, 'utf8'))
+    writeFileSync(path, JSON.stringify({ ...initial, models: [], intakeUrl: 'outdated' }))
+    await ensureModelGovernanceForUser(cfg, governance, user)
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(initial)
+    writeFileSync(path, '{')
+    await ensureModelGovernanceForUser(cfg, governance, user)
+    const restored = JSON.parse(readFileSync(path, 'utf8'))
+    expect(restored.intakeUrl).toBe(initial.intakeUrl)
+    expect(restored.models).toEqual(initial.models)
+    expect(await governance.subjectForIntakeToken(restored.intakeToken)).toMatchObject({ kind: 'user', id: user.id })
+  })
+
   it('preserves the policy and intake credential when stored-token validation fails', async () => {
     const { cfg, user, governance } = await fixture()
     const path = await writeModelGovernanceFile(cfg, governance, user)

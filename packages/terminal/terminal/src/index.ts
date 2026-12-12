@@ -175,7 +175,8 @@ export class TerminalSessionService extends Service {
   }
 
   /**
-   * Create and publish one owner-scoped session after backend setup succeeds.
+   * Publish one owner-scoped session after backend setup and the initial snapshot succeed.
+   * A failed initial read joins backend rollback before the owner can reuse the name.
    * @param owner - exact registered Agent that owns access and cleanup.
    * @param request - backend type plus optional owner-local name and cwd.
    * @param signal - cancellation of unpublished setup.
@@ -192,6 +193,11 @@ export class TerminalSessionService extends Service {
     const spawnReservation = this.reserveSpawn(owner, registration)
     const backendSignal = AbortSignal.any([spawnReservation.signal, registration.controller.signal,
       ...signal === undefined ? [] : [signal]])
+    const assertPublishable = (): void => {
+      signal?.throwIfAborted()
+      backendSignal.throwIfAborted()
+      if (!this.isLiveOwner(owner)) throw new TerminalError('PTY owner is no longer live', 'OWNER_NOT_LIVE')
+    }
     const sessionId = TerminalSessionId(`pty-${++this.nextId}`)
     let session: TerminalBackendSession | undefined
     let cleanupFailure: { error: unknown } | undefined
@@ -204,11 +210,7 @@ export class TerminalSessionService extends Service {
         ...request.cwd !== undefined ? { cwd: request.cwd } : {},
         signal: backendSignal,
       })
-      signal?.throwIfAborted()
-      backendSignal.throwIfAborted()
-      if (!this.isLiveOwner(owner)) {
-        throw new TerminalError('PTY owner is no longer live', 'OWNER_NOT_LIVE')
-      }
+      assertPublishable()
       const record: SessionRecord = {
         id: sessionId,
         owner,
@@ -218,14 +220,17 @@ export class TerminalSessionService extends Service {
         active: undefined,
         closing: undefined,
       }
+      const result = this.snapshot(record, session.motd)
+      // Extension getters can synchronously cancel setup or begin owner removal.
+      assertPublishable()
       this.sessions.set(sessionId, record)
-      return this.snapshot(record, session.motd)
+      return result
     } catch (error) {
       if (error instanceof TerminalBackendCleanupError) {
         cleanupFailure = { error: error.cleanupError }
       }
       let rollbackFailure: { error: unknown } | undefined
-      if (session !== undefined && !this.sessions.has(sessionId)) {
+      if (session !== undefined) {
         try {
           await session.close('PTY spawn rolled back')
         } catch (closeError: unknown) {
@@ -329,11 +334,12 @@ export class TerminalSessionService extends Service {
   }
 
   /**
-   * List fresh snapshots for exactly one owner.
+   * List sessions of a live owner. Removal reservations and teardown hide the list immediately.
    * @param owner - exact owner whose sessions are visible.
    * @returns owner-visible snapshots in publication order.
    */
   list(owner: Agent): TerminalSessionSnapshot[] {
+    if (this.disposing || !this.isLiveOwner(owner)) return []
     return [...this.sessions.values()]
       .filter(record => record.owner === owner)
       .map(record => this.snapshot(record))
@@ -419,17 +425,20 @@ export class TerminalSessionService extends Service {
     const record = this.sessions.get(id)
     if (record === undefined) throw new TerminalError(`unknown PTY session ${id}`, 'NO_SESSION')
     if (record.owner !== owner) throw new TerminalError(`PTY session ${id} belongs to another agent`, 'FOREIGN_SESSION')
+    this.assertActive()
+    if (!this.isLiveOwner(owner)) throw new TerminalError('PTY owner is no longer live', 'OWNER_NOT_LIVE')
     return record
   }
 
   private snapshot(record: SessionRecord): TerminalSessionSnapshot
   private snapshot(record: SessionRecord, motd: string): TerminalSpawnResult
   private snapshot(record: SessionRecord, motd?: string): TerminalSpawnResult | TerminalSessionSnapshot {
+    const pid = record.session.pid
     return {
       sessionId: record.id,
       ...record.name !== undefined ? { name: record.name } : {},
       type: record.type,
-      ...record.session.pid !== undefined ? { pid: record.session.pid } : {},
+      ...pid !== undefined ? { pid } : {},
       status: record.session.status(),
       ...motd !== undefined ? { motd } : {},
     }

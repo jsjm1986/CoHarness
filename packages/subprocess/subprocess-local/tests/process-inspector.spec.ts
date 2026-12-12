@@ -301,6 +301,16 @@ describe('Linux process inspector', () => {
     fake.files.set('/proc/101/task/102/syscall', syscall(232, 5, 0, 1))
     fake.files.set('/proc/101/task/102/fdinfo/5', 'pos: 0\ntfd: 0 events: 19\n')
     expect(inspector.isStdinWaiting(77, 100)).toBe(true)
+    fake.files.set('/proc/101/task/102/fdinfo/5', 'tfd: 0 events: 1c data: 0\ntfd: 4 events: 19 data: 4\n')
+    expect(inspector.isStdinWaiting(77, 100)).toBe(false)
+    fake.files.set('/proc/101/task/102/fdinfo/5', 'tfd:        0 events:       58 data: 0\n')
+    expect(inspector.isStdinWaiting(77, 100)).toBe(true)
+    fake.files.set('/proc/101/task/102/fdinfo/5', 'tfd: 0 events: 80000019 data: 0\n')
+    expect(inspector.isStdinWaiting(77, 100)).toBe(true)
+    fake.files.set('/proc/101/task/102/fdinfo/5', 'tfd: 0 events: 18 data: 0\n')
+    expect(inspector.isStdinWaiting(77, 100)).toBe(false)
+    fake.files.set('/proc/101/task/102/fdinfo/5', 'tfd: 0\n')
+    expect(inspector.isStdinWaiting(77, 100)).toBe(false)
   })
 
   it('uses the waiting thread fd table and recognizes the controlling-terminal alias', () => {
@@ -397,75 +407,145 @@ describe('Linux process inspector', () => {
 })
 
 describe('macOS process inspector', () => {
-  it('matches the independent native start identity of the spawned root', () => {
+  it('distinguishes descendants that reuse a PID within the same second', () => {
     const fake = fakeInternals()
-    let started: string | undefined = '500:125'
-    fake.internals.readMacChildStart = pid => pid === 10 ? started : undefined
+    let started = '500:125'
+    fake.setPs(' 10 1\n 11 10\n')
+    fake.internals.readMacProcess = pid => pid === 10
+      ? { parentPid: 1, started: '400:100', zombie: false }
+      : { parentPid: 10, started, zombie: false }
+    const inspector = createProcessInspector(1000, 'darwin', 'arm64', fake.internals)
+    const captured = inspector.snapshot()
+    const child = captured.tree(10)[0]!
+    expect(child).toEqual({ pid: 11, started: '500:125' })
+    started = '500:200'
+    inspector.signalProcess(child, 'SIGKILL')
+    expect(fake.kills).toEqual([])
+    expect(inspector.isAlive(child)).toBe(false)
+    expect(captured.alive(child)).toBe(true)
+    expect(inspector.snapshot().alive(child)).toBe(false)
+  })
+
+  it('matches the native start identity of a live direct child only', () => {
+    const fake = fakeInternals()
+    let child = { parentPid: process.pid, started: '500:125', zombie: false }
+    fake.internals.readMacProcess = pid => pid === 10 ? child : undefined
     const inspector = createProcessInspector(1000, 'darwin', 'arm64', fake.internals)
     const verify = inspector.captureTerminalRoot?.(10)
     expect(verify?.()).toBe(true)
-    started = '500:200'
+    child = { ...child, started: '500:200' }
     expect(verify?.()).toBe(false)
-    started = undefined
+    child = { parentPid: process.pid + 1, started: '500:125', zombie: false }
+    expect(verify?.()).toBe(false)
+    child = { parentPid: process.pid, started: '500:125', zombie: true }
     expect(verify?.()).toBe(false)
     expect(inspector.captureTerminalRoot?.(10)).toBeUndefined()
-    delete fake.internals.readMacChildStart
+    expect(inspector.captureTerminalRoot?.(11)).toBeUndefined()
+    delete fake.internals.readMacProcess
     expect(inspector.captureTerminalRoot?.(10)).toBeUndefined()
+    expect(() => inspector.isAlive({ pid: 10, started: child.started })).toThrow('native macOS reader unavailable')
   })
 
-  it('does not infer identity absence from an incomplete process table', () => {
+  it('keeps unreadable identities unknown and does not signal them', () => {
     const fake = fakeInternals()
-    fake.setPs(' 10 1 Mon Jul 21 10:00:00 2026\nunreadable row\n')
+    fake.setPs(' 10 1\nunreadable row\n')
+    fake.internals.readMacProcess = (pid) => {
+      if (pid === 10) return { parentPid: 1, started: '500:125', zombie: false }
+      throw new Error('proc_pidinfo unavailable')
+    }
     const inspector = createProcessInspector(1000, 'darwin', 'arm64', fake.internals)
-    const identity = { pid: 11, started: 'Mon Jul 21 10:00:01 2026' }
-    expect(() => inspector.isAlive(identity)).toThrow('incomplete')
+    const identity = { pid: 11, started: '501:125' }
     expect(() => inspector.snapshot().alive(identity)).toThrow('incomplete')
-    expect(() => { inspector.signalProcess(identity, 'SIGKILL') }).toThrow('incomplete')
+    fake.setPs(' 10 1\n 11 10\n')
+    expect(() => inspector.isAlive(identity)).toThrow('proc_pidinfo unavailable')
+    expect(() => inspector.snapshot().alive(identity)).toThrow('proc_pidinfo unavailable')
+    expect(() => { inspector.signalProcess(identity, 'SIGKILL') }).toThrow('proc_pidinfo unavailable')
     expect(fake.kills).toEqual([])
-    expect(inspector.isAlive({ pid: 10, started: 'Mon Jul 21 10:00:00 2026' })).toBe(true)
+    expect(inspector.isAlive({ pid: 10, started: '500:125' })).toBe(true)
     expect(inspector.isAlive({ pid: 10, started: 'different start' })).toBe(false)
   })
 
-  it('reads tpgid and process trees, contains cycles, and identity-fences signals', () => {
+  it('reads tpgid, shares native records within one tree and contains cycles', () => {
     const fake = fakeInternals()
     fake.setTpgid('55\n')
-    fake.setPs(' 10 1 Mon Jul 21 10:00:00 2026\n 11 10 Mon Jul 21 10:00:01 2026\n 12 11 Mon Jul 21 10:00:02 2026\n 13 99 Mon Jul 21 10:00:03 2026\nmalformed\n')
+    fake.setPs(' 10 1\n 11 10\n 12 11\n 13 99\nmalformed\n')
+    const reads: number[] = []
+    let rootParent = 1
+    fake.internals.readMacProcess = (pid) => {
+      reads.push(pid)
+      return { parentPid: pid === 10 ? rootParent : pid - 1, started: `500:${pid}`, zombie: false }
+    }
     const inspector = createProcessInspector(1000, 'darwin', 'arm64', fake.internals)
     expect(inspector.foregroundPgid(10)).toBe(55)
     expect(inspector.isStdinWaiting(55, 10)).toBe(false)
     const observed = inspector.snapshot()
     expect(observed.tree(10)).toEqual([
-      { pid: 12, started: 'Mon Jul 21 10:00:02 2026' },
-      { pid: 11, started: 'Mon Jul 21 10:00:01 2026' },
-      { pid: 10, started: 'Mon Jul 21 10:00:00 2026' },
+      { pid: 12, started: '500:12' },
+      { pid: 11, started: '500:11' },
+      { pid: 10, started: '500:10' },
     ])
     expect(observed.tree(99)).toEqual([])
     expect(observed.session(10)).toEqual([])
-    expect(observed.alive({ pid: 11, started: 'Mon Jul 21 10:00:01 2026' })).toBe(true)
+    expect(observed.alive({ pid: 11, started: '500:11' })).toBe(true)
+    expect(reads).toEqual([10, 11, 12])
     inspector.signalGroup(55, 'SIGTSTP')
-    inspector.signalProcess({ pid: 11, started: 'Mon Jul 21 10:00:01 2026' }, 'SIGKILL')
+    inspector.signalProcess({ pid: 11, started: '500:11' }, 'SIGKILL')
     inspector.signalProcess({ pid: 12, started: 'missing' }, 'SIGTERM')
     expect(fake.kills).toEqual([[-55, 'SIGTSTP'], [11, 'SIGKILL']])
 
-    fake.setPs(' 10 11 Mon Jul 21 10:00:00 2026\n 11 10 Mon Jul 21 10:00:01 2026\n')
+    rootParent = 11
+    fake.setPs(' 10 11\n 11 10\n')
     expect(inspector.snapshot().tree(10)).toEqual([
-      { pid: 11, started: 'Mon Jul 21 10:00:01 2026' },
-      { pid: 10, started: 'Mon Jul 21 10:00:00 2026' },
+      { pid: 11, started: '500:11' },
+      { pid: 10, started: '500:10' },
     ])
   })
 
-  it('re-reads the process table before signalling instead of trusting an earlier observation', () => {
+  it('drops a stale branch without losing an already tracked reparented identity', () => {
     const fake = fakeInternals()
-    fake.setPs(' 11 10 Mon Jul 21 10:00:01 2026\n')
+    fake.setPs(' 10 1\n 11 10\n 12 11\n')
+    const reads: number[] = []
+    fake.internals.readMacProcess = (pid) => {
+      reads.push(pid)
+      return { parentPid: 1, started: `500:${pid}`, zombie: false }
+    }
+    const observed = createProcessInspector(1000, 'darwin', 'arm64', fake.internals).snapshot()
+    expect(observed.tree(10)).toEqual([{ pid: 10, started: '500:10' }])
+    expect(observed.complete).toBe(false)
+    expect(observed.alive({ pid: 11, started: '500:11' })).toBe(true)
+    expect(reads).toEqual([10, 11])
+  })
+
+  it('checks current native state per signal without enumerating the table again', () => {
+    const fake = fakeInternals()
+    const identity = { pid: 11, started: '500:11' }
+    let tables = 0
+    let zombie = false
+    fake.internals.exec = () => { tables++; return ' 11 10\n' }
+    fake.internals.readMacProcess = () => ({ parentPid: 10, started: identity.started, zombie })
     const inspector = createProcessInspector(1000, 'darwin', 'arm64', fake.internals)
-    inspector.snapshot()
-    // The member exits after that observation; a recycled pid would otherwise
-    // inherit the observed identity and take the signal meant for the original.
-    fake.setPs('')
-
-    inspector.signalProcess({ pid: 11, started: 'Mon Jul 21 10:00:01 2026' }, 'SIGKILL')
-
+    const captured = inspector.snapshot()
+    expect(captured.alive(identity)).toBe(true)
+    zombie = true
+    inspector.signalProcess(identity, 'SIGTERM')
+    expect(inspector.isAlive(identity)).toBe(false)
+    fake.internals.readMacProcess = () => undefined
+    inspector.signalProcess(identity, 'SIGKILL')
+    expect(tables).toBe(1)
     expect(fake.kills).toEqual([])
+    expect(inspector.snapshot().alive(identity)).toBe(false)
+    expect(captured.alive(identity)).toBe(true)
+  })
+
+  it('excludes a zombie from live descendants and observes its later disappearance', () => {
+    const fake = fakeInternals()
+    fake.setPs(' 11 10\n')
+    fake.internals.readMacProcess = () => ({ parentPid: 10, started: '500:11', zombie: true })
+    const inspector = createProcessInspector(1000, 'darwin', 'arm64', fake.internals)
+    const identity = { pid: 11, started: '500:11' }
+    expect(inspector.snapshot().alive(identity)).toBe(false)
+    fake.setPs('')
+    expect(inspector.snapshot().alive(identity)).toBe(false)
   })
 
   it('returns undefined for missing or invalid foreground groups and dispatches platform inspectors', () => {

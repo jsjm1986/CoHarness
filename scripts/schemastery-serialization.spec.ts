@@ -2,6 +2,27 @@
 import { expect, it } from 'vitest'
 import z from '@deepseek-ai/schemastery'
 
+it('preserves extension keys while dropping defaults in nested and intersected objects', () => {
+  const config = z.object({ port: z.number().default(42), nested: z.object({ label: z.string().default('local') }) })
+  const extra = { provider: { region: 'local' }, fallback: null, nested: { additional: false } }
+  expect(config.simplify(config(extra))).toEqual(extra)
+  expect(config.simplify({ fallback: null })).toEqual({ fallback: null })
+  const both = z.intersect([config, z.object({ limit: z.number().default(8) })])
+  expect(both.simplify(both(extra))).toEqual(extra)
+})
+
+it.each([false, true])('passes the nested path into transform callbacks with preserve=%s', (preserve) => {
+  const paths: PropertyKey[][] = []
+  const config = z.object({
+    value: z.transform(z.string(), (text, options) => {
+      paths.push([...(options.path ?? [])])
+      return text.toUpperCase()
+    }, preserve),
+  })
+  expect(config({ value: 'example' })).toEqual({ value: 'EXAMPLE' })
+  expect(paths).toEqual(preserve ? [['value']] : [['value'], ['value']])
+})
+
 it('round trips a nested mutual cycle and the identity of shared schemas', () => {
   const folder: z = z.lazy(() => z.object({ name: z.string().required(), entries: z.array(entry) }))
   const entry: z = z.lazy(() => z.object({ bytes: z.number().required(), folder }))

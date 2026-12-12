@@ -156,6 +156,42 @@ describe('document request authority', () => {
     expect(ctx.userDocs.beginUpload).not.toHaveBeenCalled()
   })
 
+  it.each(['authorized', 'authorization unavailable', 'sync unavailable'] as const)(
+    'reports the committed restore independently of the catalog result (%s)', async (scenario) => {
+      const selection = {
+        docId: REF.docId, incarnationId: '11111111-1111-4111-8111-111111111111', revision: 2,
+        state: 'trash', trashId: '22222222-2222-4222-8222-222222222222',
+      }
+      const restore = vi.fn(async () => REF)
+      const sync = vi.fn(async () => scenario === 'sync unavailable'
+        ? Response.json({ error: 'DOCUMENT_CATALOG_UNAVAILABLE' }, { status: 503 })
+        : Response.json({ version: 1 }))
+      const ctx = context('rw', async (path) => {
+        if (path.endsWith('/authorize')) return scenario === 'authorization unavailable'
+          ? Response.json({ error: 'DOCUMENT_CATALOG_UNAVAILABLE' }, { status: 503 })
+          : Response.json({ version: 1, allowed: true, selections: [selection] })
+        if (path.endsWith('/sync') && restore.mock.calls.length > 0) return sync()
+        return Response.json({ version: 1 })
+      })
+      ctx.userDocs.listTrash = vi.fn(async () => [{ ...REF, directoryId: UserDocDirectoryId(''), trashedAt: 1, purgeAfter: 2 }])
+      ctx.userDocs.restore = restore
+      const result = response()
+      await handleUserDocHttp(ctx, request('POST', `${USERDOC_HTTP_PATH}/restore?id=report.txt`), result.res)
+      if (scenario === 'authorization unavailable') {
+        expect(result.status()).toBe(503)
+        expect(result.body()).toMatchObject({ error: { code: 'DOCUMENT_CATALOG_UNAVAILABLE' } })
+        expect(restore).not.toHaveBeenCalled()
+        expect(sync).not.toHaveBeenCalled()
+        return
+      }
+      expect(restore).toHaveBeenCalledTimes(1)
+      expect(sync).toHaveBeenCalledTimes(1)
+      expect(result.status()).toBe(200)
+      expect(result.body()).toEqual({ version: 1, document: { ...REF, path: '' },
+        ...(scenario === 'sync unavailable' ? { catalogSyncPending: true } : {}) })
+    },
+  )
+
   it.each([false, true])('does not use an old trash entry to hide an active replacement (trash authorized: %s)', async (trashAuthorized) => {
     const authorize = vi.fn(async (path: string, init?: RequestInit) => {
       if (!path.endsWith('/authorize')) return Response.json({ version: 1 })

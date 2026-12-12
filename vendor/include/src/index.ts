@@ -1,7 +1,8 @@
 import { EntryGroup, EntryTree, isJsExpr, type EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import { Context, Service } from '@deepseek-ai/cordis'
-import { extname } from 'node:path'
-import { access, constants, readFile, rename, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { dirname, extname, join } from 'node:path'
+import { access, constants, open, readFile, rename, unlink } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { NOT_RESOLVED, defineScalarTag } from 'js-yaml'
@@ -55,7 +56,7 @@ function retryableWriteError(error: unknown): boolean {
  * as they are added, so a later patch in the same list can target a row an
  * earlier patch inserted. A patch that matches nothing warns and is skipped.
  * @param data - the parsed entry list (JSON-safe plain data).
- * @param patches - the patch list to apply, in order.
+ * @param patches - ordered plain-data patches, including reusable insertion and replacement lists.
  * @param warn - sink for skipped-patch diagnostics (printf-style, `%C` = code).
  * @returns a detached entry list with every applicable patch applied.
  */
@@ -64,8 +65,8 @@ export function applyEntryPatches(
   patches: PatchOptions[] | undefined,
   warn: (message: string, ...args: any[]) => void,
 ): EntryOptions[] {
-  if (!patches?.length) return [...data]
   data = structuredClone(data)
+  if (!patches?.length) return data
 
   const entryMap = new Map<string, EntryOptions>()
   const buildMap = (entries: EntryOptions[]) => {
@@ -78,7 +79,7 @@ export function applyEntryPatches(
   }
   buildMap(data)
 
-  for (const patch of patches) {
+  for (const patch of structuredClone(patches)) {
     const { id, insert, name, ...overrides } = patch
 
     if (insert) {
@@ -125,6 +126,10 @@ export function applyEntryPatches(
     for (const [key, value] of Object.entries(overrides)) {
       if (key === 'id') continue
       target[key] = value
+    }
+    if ('group' in overrides || (target.group && 'config' in overrides)) {
+      entryMap.clear()
+      buildMap(data)
     }
   }
 
@@ -195,10 +200,9 @@ export class Include extends EntryTree {
 
     ctx.on('internal/update', (config, _, next) => {
       if (config.path !== this.config.path) return next()
-      // Veto the fiber restart (children update in place), but persist the new
-      // config ourselves — `Fiber.update` only assigns `this.config` behind
-      // `next()`, and a stale `this.config.patches` would make the next
-      // `refresh()` re-apply the old overlay.
+      if (this.stopping) return
+      // This tree accepts literal config in place. A later restart needs the same patch list.
+      ctx.fiber._config = ctx.fiber.config = config
       this.mutate(async () => {
         this.config = config
         await this.root.update(this.applyPatches(this.data!))
@@ -296,6 +300,7 @@ export class Include extends EntryTree {
       await this.flushWrite()
     } finally {
       this.root.stop()
+      await this.await()
       await this.flushWrite()
     }
   }
@@ -320,20 +325,28 @@ export class Include extends EntryTree {
     if (this.readonly) {
       throw new Error(`cannot overwrite readonly config`)
     }
-    if (this.type === 'application/yaml') {
-      this.content = yaml.dump(config, { schema })
-    } else if (this.type === 'application/json') {
-      this.content = JSON.stringify(config, null, 2)
-    }
-    await writeFile(this.filename + '.tmp', this.content!)
-    for (let retry = 0; ; retry++) {
+    const content = this.type === 'application/yaml' ? yaml.dump(config, { schema }) : JSON.stringify(config, null, 2)
+    const temporary = join(dirname(this.filename), `.cordis-${randomUUID()}.tmp`)
+    const file = await open(temporary, 'wx', 0o600)
+    try {
       try {
-        await rename(this.filename + '.tmp', this.filename)
-        return
-      } catch (error) {
-        if (!retryableWriteError(error) || retry >= WRITE_RETRY_LIMIT) throw error
-        await delay((retry + 1) * WRITE_RETRY_DELAY_MS)
+        await file.writeFile(content)
+      } finally {
+        await file.close()
       }
+      for (let retry = 0; ; retry++) {
+        try {
+          await rename(temporary, this.filename)
+          this.content = content
+          return
+        } catch (error) {
+          if (!retryableWriteError(error) || retry >= WRITE_RETRY_LIMIT) throw error
+          await delay((retry + 1) * WRITE_RETRY_DELAY_MS)
+        }
+      }
+    } catch (error) {
+      await unlink(temporary).catch(reason => this.ctx.logger.warn(reason))
+      throw error
     }
   }
 
@@ -367,7 +380,9 @@ export class Include extends EntryTree {
   write() {
     this.context.emit('loader/config-update')
     if (this.config.patches?.length) return
-    return this.writeFile(this.root.data)
+    // An overlay admitted before the debounced write must see the same base as the writer.
+    this.data = this.root.data
+    return this.writeFile(this.data)
   }
 }
 

@@ -160,6 +160,24 @@ export interface DecodeCollectedOutputOptions {
   readonly splitEnd?: boolean
 }
 
+/** Count a trailing UTF-8 prefix that can still become a complete character. */
+function pendingUtf8Bytes(bytes: Buffer): number {
+  for (let count = 1; count <= Math.min(3, bytes.length); count++) {
+    const lead = bytes.readUInt8(bytes.length - count)
+    if ((lead & 0xc0) === 0x80) continue
+    if (lead < 0xc2 || lead > 0xf4) return 0
+    const width = lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4
+    if (count >= width) return 0
+    if (count > 1) {
+      const second = bytes.readUInt8(bytes.length - count + 1)
+      if ((lead === 0xe0 && second < 0xa0) || (lead === 0xed && second >= 0xa0)
+        || (lead === 0xf0 && second < 0x90) || (lead === 0xf4 && second >= 0x90)) return 0
+    }
+    return count
+  }
+  return 0
+}
+
 /**
  * Detect a buffer that is valid UTF-8 everywhere except an incomplete
  * multi-byte character split across an explicitly permitted slice boundary.
@@ -169,18 +187,7 @@ function isEdgeSplitUtf8(bytes: Buffer, splitStart: boolean, splitEnd: boolean):
   if (splitStart) {
     while (start < bytes.length && start < 3 && (bytes.readUInt8(start) & 0xc0) === 0x80) start++
   }
-  let end = bytes.length
-  if (splitEnd) {
-    for (let trim = 1; trim <= 3 && end - trim >= start; trim++) {
-      const lead = bytes.readUInt8(end - trim)
-      const expected = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 0
-      if (expected > 0) {
-        if (trim < expected) end -= trim
-        break
-      }
-      if ((lead & 0xc0) !== 0x80) break
-    }
-  }
+  const end = bytes.length - (splitEnd ? pendingUtf8Bytes(bytes) : 0)
   if (start === 0 && end === bytes.length) return false
   try {
     strictUtf8Decoder.decode(bytes.subarray(start, end))
@@ -306,7 +313,10 @@ export class OutputCollector {
         // Trim the head so the retained window is byte-exact at the cap — a
         // diagnostic tail (an LSP server's stderr) must hold the LAST
         // maxBytes regardless of how the stream was chunked.
-        this.chunks[0] = head.subarray(excess)
+        const tail = head.subarray(excess)
+        this.chunks[0] = head.buffer.byteLength > Math.max(this.maxBytes, Buffer.poolSize)
+          ? Buffer.from(tail)
+          : tail
         this.bytes -= excess
       }
       this.dropped = true
@@ -393,7 +403,8 @@ export class OutputCollector {
 
   /**
    * Incremental read in whole-stream byte coordinates: returns everything
-   * pushed since `fromByte`. When `fromByte` has already slid out of the
+   * pushed since `fromByte`. Until EOF, an incomplete UTF-8 character remains
+   * at the next read offset. When `fromByte` has already slid out of the
    * in-memory tail window, the read is `lossy` — it returns the whole
    * retained tail and the gap is only recoverable from the spill file.
    * @param fromByte - whole-stream offset to resume from (a prior read's `nextOffset`; 0 for the first read).
@@ -404,12 +415,12 @@ export class OutputCollector {
     const buffer = Buffer.concat(this.chunks)
     const lossy = fromByte < windowStart
     const slice = lossy ? buffer : buffer.subarray(fromByte - windowStart)
+    const pending = this.sealed ? 0 : pendingUtf8Bytes(slice)
     return {
-      text: decodeCollectedOutput(slice, this.fallbackEncoding, {
+      text: decodeCollectedOutput(slice.subarray(0, slice.length - pending), this.fallbackEncoding, {
         splitStart: lossy || fromByte > 0,
-        splitEnd: !this.sealed,
       }),
-      nextOffset: this.total,
+      nextOffset: this.total - pending,
       lossy,
       ...this.spillFile !== undefined ? { spillPath: this.spillFile } : {},
     }

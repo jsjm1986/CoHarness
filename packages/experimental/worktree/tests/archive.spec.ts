@@ -159,6 +159,24 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     expect(await f.ctx.worktrees.cleanupOf(f.session, null)).toMatchObject({ status: 'retained' })
   })
 
+  it('keeps cleanup and later observers independent of a failed notification', async () => {
+    const f = await fixture()
+    const statuses: WorktreeCleanup['status'][] = []
+    const warn = vi.spyOn(f.ctx.logger, 'warn').mockImplementation(() => {})
+    f.ctx.on('worktree/cleanup', ({ cleanup }) => {
+      if (cleanup.status === 'scheduled') throw new Error('scheduled observer failed')
+      return Promise.reject(new Error('settled observer failed')) as never
+    })
+    f.ctx.on('worktree/cleanup', ({ cleanup }) => { statuses.push(cleanup.status) })
+    try {
+      await f.ctx.workspaceRegistry.archiveSession(f.session.id)
+      expect(await settled(f)).toMatchObject({ status: 'removed' })
+      expect(statuses).toEqual(['scheduled', 'removed'])
+      expect(warn).toHaveBeenCalledTimes(2)
+      await f.ctx.workspaceRegistry.unarchiveSession(f.session.id)
+    } finally { warn.mockRestore() }
+  })
+
   it('removes the clean checkout the archived Session created and keeps its branch and commits', async () => {
     const f = await fixture()
     await writeFile(join(f.worktree.path, 'local.txt'), 'not pushed\n')
@@ -239,7 +257,7 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     expect(await f.ctx.workingDirectory.ensure(f.agent)).toBe(f.root)
   })
 
-  it('retains an untracked file but not ignored files', async () => {
+  it('retains untracked and ignored files across archive attempts', async () => {
     const f = await fixture()
     await writeFile(join(f.worktree.path, 'keep.txt'), 'keep')
     await f.ctx.workspaceRegistry.archiveSession(f.session.id)
@@ -251,7 +269,8 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     await writeFile(join(f.root, 'exclude'), '.env\n')
     await writeFile(join(f.worktree.path, '.env'), 'private fixture')
     await f.ctx.workspaceRegistry.archiveSession(f.session.id)
-    expect(await settled(f)).toMatchObject({ status: 'removed' })
+    expect(await settled(f)).toMatchObject({ status: 'retained' })
+    await access(join(f.worktree.path, '.env'))
   })
 
   it('registers nothing for a Session that created no checkout or only inherited one', async () => {
@@ -476,27 +495,43 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     await access(f.worktree.path)
   })
 
-  it('cancels an unadmitted removal on unarchive and waits for an admitted one', async () => {
+  it.each(['before', 'after'] as const)('unarchives %s admission to Git removal', async (phase) => {
     const f = await fixture()
     const entered = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
-    removeCheckout.mockImplementation(async (...args) => {
+    const unarchiving = Promise.withResolvers<undefined>()
+    f.ctx.on('workspace/session-unarchiving', () => { unarchiving.resolve(undefined) })
+    const pause = async (): Promise<void> => {
       entered.resolve(undefined)
       await release.promise
-      return await actualRemoveCheckout(...args)
+    }
+    removeCheckout.mockImplementation(async (ctx, directory, request, commands, signal, admit) => {
+      if (phase === 'before') await pause()
+      return await actualRemoveCheckout(ctx, directory, request, {
+        ...commands,
+        read: async (cwd, args) => {
+          if (phase === 'after' && args[0] === 'worktree' && args[1] === 'remove') await pause()
+          return await commands.read(cwd, args)
+        },
+      }, signal, admit)
     })
     cleanups.push(async () => { release.resolve(undefined) })
     await f.ctx.workspaceRegistry.archiveSession(f.session.id)
     await entered.promise
     const unarchive = f.ctx.workspaceRegistry.unarchiveSession(f.session.id)
-    await new Promise(resolve => setTimeout(resolve, 20))
+    await unarchiving.promise
     expect(f.ctx.workspaceRegistry.archivedSessionIds).toContain(f.session.id)
     release.resolve(undefined)
     await unarchive
     expect(f.ctx.workspaceRegistry.archivedSessionIds).not.toContain(f.session.id)
     expect(await f.ctx.worktrees.cleanupOf(f.session, null)).toBeNull()
-    await access(f.worktree.path)
-    expect(await f.ctx.workingDirectory.ensure(f.agent)).toBe(f.worktree.path)
+    if (phase === 'before') {
+      await access(f.worktree.path)
+      expect(await f.ctx.workingDirectory.ensure(f.agent)).toBe(f.worktree.path)
+    } else {
+      await expect(access(f.worktree.path)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await f.ctx.workingDirectory.ensure(f.agent)).toBe(f.root)
+    }
   })
 
   it.each(['absolute', 'relative', 'relative alias subdirectory'] as const)('holds %s directory entry into a checkout being removed and leaves other paths alone', async (spelling) => {

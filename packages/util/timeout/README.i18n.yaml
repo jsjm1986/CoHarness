@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/timeout/README.md
 document:
-  en: 9c94b8f2146a5779ca2491b099ced0c35f0dd10d
-  zh: 4124177fdcf52869a4e7e8b4c619cdd696ebb52d
+  en: 7ae2ce1d730e7d4fa6610c958a933b7ab1ba972c
+  zh: 95f31c0213cb817d32594ae015d6d927177c2ee1
 /:
-  en: fb62472acb68b006
-  zh: 0a51af1cad6486b4
+  en: bb5ef47b51141376
+  zh: 12ce0db56b618d0e
 /dsh-timeout:
-  en: 64daf091fe2905e7
-  zh: 1b8ead36320fbd86
+  en: 4d22da2077119110
+  zh: 99275d50a244de76
 /dsh-timeout/summary:
   en: 13fc36a866f4ae6d
   zh: 02a9ab4bd48e968a
@@ -36,8 +36,8 @@ document:
   en: ceea0b46e6b8e15f
   zh: de87dccf08764061
 /dsh-timeout/usage-shape/why-an-idle-watchdog-rearms:
-  en: b4002d7e5ea7203d
-  zh: 71044765ae2dc08f
+  en: 56104e6ec6586e9f
+  zh: 23c6c5b86027b582
 /dsh-timeout/what-does-not-get-a-timeout:
   en: c1eab85b6902b9d2
   zh: f52762d47f24787f

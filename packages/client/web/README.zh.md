@@ -9,6 +9,8 @@ kind: "package-library"
 
 Web 启动内核等待 Host 提供的就绪信号，通过 `new AppWebEntry(el, seams?).run()` 挂载客户端。Host 的 `window.__ModuleLoader__.create()` 接收 `window.__DSH_BOOT__`、外壳静态模块和可选的测试传输覆盖。它接纳解析器预载的注册，返回模块系统和已解析的清单。内核预取必需的 `immediately` 条目，将模块系统安装为 Cordis Loader 的 `internal`，由 `ClientEntries` 激活必需条目。必需 fiber 全部激活后，内核把带标记的启动 DOM 交给 `ctx.uiRenderer.mount(el)`。渲染器先接管该 DOM，再渲染应用。后续浏览器任务通过同一个控制器启动可选条目。启动图、解析器预载与注册接口归 Host 所有。
 
+应用代码加载失败或外壳尚未来得及报告错误就启动失败时，Web 入口会取消预取请求并提示重新加载。应用挂载后，即使推送注册失败，用户也可以继续使用应用。
+
 启动页只使用原生 DOM 与本地 CSS，因此客户端 bundle 或插件激活失败时仍能显示。其回退字体和颜色与加载期间到达的主题 token 一致。fiber 更新会保留同一个 spinner 节点，并在 entry 首次进入 active 时增长其 CSS 圆弧；hydrate 会继续保留该节点及其动画相位，直到应用提交。React 挂载、slot 渲染、应用组装和浏览器标题投影位于 [`ui-renderer`](../ui-renderer/README.zh.md)。Modules bundle 会缓存自身已物化导出，并在其普通图 entry 激活时提供闭包中的系统；Cordis service 等待使图 row 创建顺序不依赖该激活时点。
 
 `PLATFORM_MODULES`（src/platform.ts）是外壳播种共享模块的唯一事实来源。它与 `PRELOADED_CLIENT_EXTERNALS` 一起定义全部动态 bundle 的隐式 external 基座；`dsh.client.external` 只添加基座之外的精确请求。
@@ -24,6 +26,8 @@ Web 启动内核等待 Host 提供的就绪信号，通过 `new AppWebEntry(el, 
 `ClientEntries` 同时负责最初的 Loader 条目创建，以及之后的页面级图协调、重试和重建代码替换。Host 输出 bootstrap 与 application 批次；显式的页面载体通过 `applyIndexInjections` 执行同一结构化注入表。CoHarness 保留 runtime 预加载、静态平台模块、鉴权和 AbortSignal 兼容实现。销毁入口时会取消在途的 bundle 请求，并等待首次启动和当前 Runtime 切换结束。
 
 主入口 Gateway 可以在连接目标电脑前，为已认证的远端 Runtime 渲染发布包中的公共页面。前端通过 `@deepseek-ai/dsh-client-web/boot` 入口提供当前标签页内的未发送草稿，同时加载渲染器的共享模块并读取该 Runtime 的已认证启动配置。等待期间以及必需插件加载失败后，仍可编辑当前草稿，也可通过完整工作区链接在新标签页打开选定账号、电脑、作用域和 Runtime 对应的页面。浏览器只在原来保存的会话和 Gateway 账号能使用草稿写入服务时交接文字。找不到可交接的原会话时，文字保留在原页面供复制。
+
+草稿写入端仍在准备时，浏览器会合并期间到达的变更，等准备结束后复查一次。转移最新的未发送文本前，会重新核实账号、电脑与会话。
 
 远端入口发送 `x-dsh-bootstrap-preload: 1` 请求应用预加载行。安装注册队列后，页面按顺序以高优先级执行启动脚本；带固定修订号的启动脚本下载失败时，按原 URL 重试一次。页面可同时以低优先级执行一个同源且带固定修订号的应用组合脚本。[模块系统](../modules/README.zh.md) 得到脚本的实际执行或下载结果，不假定浏览器会复用预加载提示对应的下载。完整渲染器等待必需插件激活后挂载。
 

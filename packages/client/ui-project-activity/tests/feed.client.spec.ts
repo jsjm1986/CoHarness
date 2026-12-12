@@ -33,6 +33,17 @@ function item(partial: Partial<ActivityItem> & Pick<ActivityItem, 'kind' | 'occu
 const TITLE = (sessionId: string): string => `untitled ${sessionId}`
 
 describe('groupItems', () => {
+  it('orders sections and labels the latest activity by instant across UTC offsets', () => {
+    const sections = groupItems([
+      item({ kind: 'message', sessionId: 'a', occurredAt: '2026-10-17T08:00:00Z' }),
+      item({ kind: 'message', sessionId: 'b', occurredAt: '2026-10-17T14:00:00+08:00' }),
+      item({ kind: 'message', sessionId: 'a', occurredAt: '2026-10-17T13:00:00+08:00' }),
+    ], 'conversation', TITLE)
+    expect(sections.map(section => [section.id, section.latest])).toEqual([
+      ['a', '2026-10-17T08:00:00Z'], ['b', '2026-10-17T14:00:00+08:00'],
+    ])
+  })
+
   it('keeps different conversation IDs separate when title concatenations collide', () => {
     const sections = groupItems([
       item({ kind: 'message', occurredAt: '2026-10-17T10:00:00Z', sessionId: 'c', conversationTitle: 'ab' }),

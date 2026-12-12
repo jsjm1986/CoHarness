@@ -6,6 +6,24 @@
 import type { RpcRequest, RpcResponse } from './rpc.ts'
 import type { ComputerUseUnavailableReason } from '@deepseek-ai/dsh-computer-use/types'
 
+const documentExtensions = new Set([
+  '.txt', '.md', '.markdown', '.log', '.csv', '.tsv', '.json', '.yaml', '.yml', '.toml', '.xml',
+  '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.odt', '.ods', '.odp', '.rtf',
+  '.html', '.htm', '.xhtml', '.svg', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.heic',
+  '.bmp', '.tif', '.tiff', '.mp3', '.wav', '.m4a', '.flac', '.mp4', '.webm', '.mov',
+])
+
+/**
+ * Check the filename types offered for opening a private desktop copy.
+ * @param path - Host document path or filename in either desktop path syntax.
+ * @returns whether the final component has a supported suffix. The Host separately verifies the file and workspace.
+ */
+export function supportsDesktopDocument(path: string): boolean {
+  const start = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1
+  const dot = path.lastIndexOf('.')
+  return dot > start && documentExtensions.has(path.slice(dot).toLowerCase())
+}
+
 /** One directory row of a listing: a child entry or a breadcrumb ancestor. */
 export interface DirectoryEntry {
   /** Base name shown in a browser row (a root crumb carries its full path). */
@@ -20,7 +38,7 @@ export interface DirectoryEntry {
 export interface DirectoryListing {
   /** Absolute path of the listed directory. */
   path: string
-  /** The host account's home directory (breadcrumb "Home" rooting). */
+  /** Browser home anchor. With directory grants this is the first authorized root. */
   home: string
   /**
    * Ancestor chain from the filesystem root to the listed directory
@@ -76,9 +94,10 @@ export interface HostApi {
   ): Promise<RpcResponse<{ path: string | null }>>
 
   /**
-   * List one directory level for the in-app browser; an absent path lists the
-   * host account's home directory. Only served under the `browse` capability;
-   * unreadable or missing targets fail with `directory-unreadable`. The
+   * List one directory level using the `browse` capability. With no path,
+   * project requests list the configured project root. Other requests use the
+   * browse backend's default, the account home or the list of authorized roots.
+   * Unreadable or missing targets fail with `directory-unreadable`. The
    * carrier's request signal follows the caller, stopping the backend's scan
    * on disconnect or timeout.
    */

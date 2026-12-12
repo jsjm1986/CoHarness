@@ -50,7 +50,7 @@ None; this package neither assembles nor sends a provider request.
 
 ## Known Limitations and Deferred Work
 
-- **A failed or refused settings describe stays unavailable** — the binder always uses Host persistence; a throw or non-ok `settings.describe` publishes `unavailable` so plugin cards hide instead of hanging on `loading`. The Host privileged-method fence still requires a loopback `Host` header; a gateway that rewrites `Host`/`Origin` to the instance loopback is what makes a public page succeed. `settings.openDocument` remains a loopback-page action because it opens a file on the host desktop.
+- **Settings reads can retry.** The Host mirror reports the first `settings.describe` failure as `idle` with an error so `ensure()` can retry. Later failures keep the last successful view. The memory mirror stays `unavailable`. Unloading discards pending reads and queued refreshes. The Host privileged-method fence still requires a loopback `Host` header; a gateway that rewrites `Host`/`Origin` to the instance loopback is what makes a public page succeed. `settings.openDocument` remains a loopback-page action because it opens a file on the host desktop.
 - **Atomic writes are Host-only** — account preference scopes retain their scalar transport. Host `mutate` shares the namespace queue and rejects the entire mutation on validation or revision failure; independent namespaces are separate transactions.
 
 <a id="dev-note"></a>

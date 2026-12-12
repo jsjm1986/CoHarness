@@ -158,6 +158,34 @@ describe('conversation slot inject API', () => {
     await b.runtime.dispose()
   })
 
+  it('reports an unconfirmed branch in the source composer without opening another conversation', async () => {
+    const b = await bench()
+    try {
+      const notices = b.composerApi(ROOT).hooks.notices
+      const fork = vi.spyOn(b.runtime.ctx.sessions, 'fork').mockRejectedValueOnce(new Error('write failed'))
+      b.chatViewApi(ROOT).injected.forkAt(17)
+      await vi.waitFor(() => {
+        expect(notices.getSnapshot()).toMatchObject({ level: 'error', text: '无法确认分支是否已创建，请先检查对话列表' })
+      })
+      expect(fork).toHaveBeenCalledOnce()
+      expect(b.runtime.sessions.calls.some(call => call.method === 'open')).toBe(false)
+    } finally { await b.runtime.dispose() }
+  })
+
+  it('drops a branch failure after the user starts another navigation', async () => {
+    const b = await bench()
+    try {
+      const notices = b.composerApi(ROOT).hooks.notices
+      const save = Promise.withResolvers<SessionId>()
+      vi.spyOn(b.runtime.ctx.sessions, 'fork').mockReturnValueOnce(save.promise)
+      b.chatViewApi(ROOT).injected.forkAt(17)
+      b.runtime.ctx.sessions.beginNavigation()
+      save.reject(new Error('rename failed'))
+      await expect(save.promise).rejects.toThrow('rename failed')
+      expect(notices.getSnapshot()).toBeNull()
+    } finally { await b.runtime.dispose() }
+  })
+
   it('binds the live scope policy into the pane hooks while the service is present', async () => {
     const b = await bench()
     // The absent service binds the static personal placeholder; a provided
@@ -379,6 +407,53 @@ describe('conversation slot inject API', () => {
     })
     expect(state.getSnapshot().draft).toBe('')
     await b.runtime.dispose()
+  })
+
+  it.each([true, false])('preserves both drafts after editing during workspace selection (discard = %s)', async (discardDraft) => {
+    const b = await bench()
+    try {
+      const target = 'draft-target' as SessionId
+      await b.runtime.sessions.add({ id: target }, { current: false })
+      const source = b.inputApi(ROOT)
+      const destination = b.inputApi(target)
+      source.actions.setDraft('original')
+      destination.actions.setDraft('saved on target')
+      const opening = Promise.withResolvers<SessionId>()
+      b.runtime.workspaces.stub('openWorkspace', () => opening.promise)
+      const selecting = b.residentApi(ROOT).selectWorkspace('another-workspace' as never, { discardDraft })
+      source.actions.setDraft('edited while opening')
+      opening.resolve(target)
+      await selecting
+      expect(b.runtime.sessions.list.getSnapshot().current).toBe(target)
+      expect(source.state.getSnapshot().draft).toBe('edited while opening')
+      expect(destination.state.getSnapshot().draft).toBe('saved on target')
+    } finally {
+      await b.runtime.dispose()
+    }
+  })
+
+  it('keeps an occupied destination and attachments added after confirmation in their own Sessions', async () => {
+    const b = await bench()
+    try {
+      const target = 'occupied-target' as SessionId
+      await b.runtime.sessions.add({ id: target }, { current: false })
+      const source = b.inputApi(ROOT)
+      const destination = b.inputApi(target)
+      source.actions.setDraft('original')
+      destination.actions.setDraft('saved on target')
+      b.runtime.workspaces.stub('openWorkspace', () => Promise.resolve(target))
+      await b.residentApi(ROOT).selectWorkspace('another-workspace' as never)
+      expect(destination.state.getSnapshot().draft).toBe('saved on target')
+      expect(source.state.getSnapshot().draft).toBe('original')
+      b.runtime.sessions.open(ROOT)
+      const selecting = b.residentApi(ROOT).selectWorkspace('another-workspace' as never, { discardDraft: true })
+      const image = 'later-image' as InputState['imageIds'][number]
+      source.actions.addImages([image])
+      await selecting
+      expect(source.state.getSnapshot()).toMatchObject({ draft: 'original', imageIds: [image] })
+    } finally {
+      await b.runtime.dispose()
+    }
   })
 
   it('keeps a pending prompt image in its Session across removal, navigation and explicit discard', async () => {

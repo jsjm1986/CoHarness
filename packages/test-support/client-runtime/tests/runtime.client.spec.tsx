@@ -381,6 +381,39 @@ describe('workspaces', () => {
     await runtime.dispose()
   })
 
+  it.each([{ kind: 'project', projectId: 8 } as const, null])('records and forwards directory targets and archive options for %j', async (target) => {
+    const runtime = await runtimeWithFrame()
+    try {
+      const ws = runtime.workspaces
+      const pick = vi.fn(async () => '/project')
+      const list = vi.fn(async () => ({ path: '/project', home: '/project', crumbs: [], entries: [], truncated: false }))
+      const create = vi.fn(async () => '/project/docs')
+      const archive = vi.fn(async () => {})
+      ws.stub('pickDirectory', pick)
+      ws.stub('listDirectory', list)
+      ws.stub('createDirectory', create)
+      ws.stub('archiveSession', archive)
+      const { signal } = new AbortController()
+      const options = { stopActivity: true }
+      await ws.pickDirectory(target)
+      await ws.listDirectory('/project', signal, target)
+      await ws.createDirectory('/project', 'docs', target)
+      await ws.archiveSession('s1' as SessionId, options)
+      expect(ws.calls).toEqual([
+        { method: 'pickDirectory', args: [target] },
+        { method: 'listDirectory', args: ['/project', signal, target] },
+        { method: 'createDirectory', args: ['/project', 'docs', target] },
+        { method: 'archiveSession', args: ['s1', options] },
+      ])
+      expect(pick).toHaveBeenCalledWith(target)
+      expect(list).toHaveBeenCalledWith('/project', signal, target)
+      expect(create).toHaveBeenCalledWith('/project', 'docs', target)
+      expect(archive).toHaveBeenCalledWith('s1', options)
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
   it('records the browse calls: listDirectory serves an empty home, createDirectory joins, stubs override', async () => {
     const runtime = await runtimeWithFrame()
     // Defaults: an empty home level and parent/name joining.

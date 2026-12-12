@@ -332,10 +332,6 @@ export class WorkspaceAnalyzer {
     WorkspaceAnalyzerOptions,
     'root' | 'hostConfig' | 'clientConfig' | 'faces' | 'checkDiagnostics' | 'mode' | 'rejectBuildOutputs'
   >> & Pick<WorkspaceAnalyzerOptions, 'packages'>
-  private queuedEdit: SourceEdit | undefined
-  private readonly crossFaceLinks = new Map<string, CrossFaceLink>()
-  private readonly checkedProjects = new Set<string>()
-  private registrations: PackageRegistration[] = []
   private readonly caches: WorkspaceCaches
 
   constructor(options: WorkspaceAnalyzerOptions) {
@@ -358,18 +354,25 @@ export class WorkspaceAnalyzer {
    * @returns the independent face models and their explicit cross-face links.
    */
   analyze(): WorkspaceModel {
-    this.registrations = this.loadRegistrations()
+    const allRegistrations = this.loadRegistrations()
+    const checkedProjects = new Set<string>()
+    const crossFaceLinks = new Map<string, CrossFaceLink>()
+    let queuedEdit: SourceEdit | undefined
     const selected = this.options.packages === undefined
       ? undefined
       : new Set(this.options.packages)
     const faces: FaceModel[] = []
     try {
       for (const face of this.options.faces) {
-        const registrations = this.registrations.filter(registration =>
+        const registrations = allRegistrations.filter(registration =>
           registration.face === face && (selected === undefined || selected.has(registration.name)))
         if (registrations.length === 0) continue
         if (this.options.checkDiagnostics) {
-          for (const registration of registrations) this.checkProject(registration)
+          for (const registration of registrations) {
+            if (checkedProjects.has(registration.config.path)) continue
+            this.checkProject(registration)
+            checkedProjects.add(registration.config.path)
+          }
         }
         const aggregatePath = resolve(this.options.root, face === 'host' ? this.options.hostConfig : this.options.clientConfig)
         const aggregate = this.caches.aggregate(aggregatePath)
@@ -397,18 +400,18 @@ export class WorkspaceAnalyzer {
           program,
           host,
           registrations,
-          allRegistrations: this.registrations,
+          allRegistrations,
           mode: this.options.mode,
-          queueEdit: (edit) => { this.queueEdit(edit) },
-          crossFaceLinks: this.crossFaceLinks,
+          queueEdit: (edit) => { queuedEdit = edit },
+          crossFaceLinks,
         }).analyze())
       }
     } catch (error) {
-      if (!(error instanceof SourceEditQueued) || this.options.mode !== 'write' || this.queuedEdit === undefined) throw error
+      if (!(error instanceof SourceEditQueued) || this.options.mode !== 'write' || queuedEdit === undefined) throw error
     }
 
-    if (this.queuedEdit !== undefined) {
-      this.applyEdit(this.queuedEdit)
+    if (queuedEdit !== undefined) {
+      this.applyEdit(queuedEdit)
       return new WorkspaceAnalyzer({ ...this.options, caches: this.caches, mode: 'write' }).analyze()
     }
 
@@ -418,7 +421,7 @@ export class WorkspaceAnalyzer {
 
     return {
       faces,
-      crossFaceLinks: [...this.crossFaceLinks.values()].sort(compareCrossFaceLinks),
+      crossFaceLinks: [...crossFaceLinks.values()].sort(compareCrossFaceLinks),
     }
   }
 
@@ -620,8 +623,6 @@ export class WorkspaceAnalyzer {
   }
 
   private checkProject(registration: PackageRegistration): void {
-    if (this.checkedProjects.has(registration.config.path)) return
-    this.checkedProjects.add(registration.config.path)
     const program = ts.createProgram({
       rootNames: registration.config.parsed.fileNames,
       options: {
@@ -647,10 +648,6 @@ export class WorkspaceAnalyzer {
         .map(diagnostic => formatProgramDiagnostic(this.options.root, registration.face, diagnostic))
         .join('\n'),
     )
-  }
-
-  private queueEdit(edit: SourceEdit): void {
-    this.queuedEdit = edit
   }
 
   private applyEdit(edit: SourceEdit): void {
@@ -719,7 +716,7 @@ class FaceAnalyzer {
     const packages = this.registrations
       .map(registration => this.analyzePackage(registration))
       .filter(hasPackageSurface)
-    this.validateInvocationIdentity(packages)
+    validateInvocationIdentity(this.face, packages)
     return {
       face: this.face,
       packages,
@@ -1112,7 +1109,7 @@ class FaceAnalyzer {
         if (binding === undefined) {
           this.fail(
             first.method,
-            'Remote methods require TypertRemoteService or readonly typertGateway = bindTypertRemote(this, serviceKey)',
+            'Remote methods require TypertRemoteService or readonly typertRemote = bindTypertRemote(this, serviceKey)',
           )
         }
         for (const { method, invocation } of marked) {
@@ -1311,16 +1308,16 @@ class FaceAnalyzer {
       ts.isPropertyDeclaration(member) && memberName(member.name) === 'typertRemote')
     const [property, duplicate] = candidates
     if (property === undefined) return undefined
-    if (duplicate !== undefined) this.fail(duplicate, 'Service has more than one typertGateway field')
+    if (duplicate !== undefined) this.fail(duplicate, 'Service has more than one typertRemote field')
     if (visibilityOf(property) !== 'public'
       || hasModifier(property, ts.SyntaxKind.StaticKeyword)
       || !hasModifier(property, ts.SyntaxKind.ReadonlyKeyword)) {
-      this.fail(property, 'typertGateway must be a public readonly instance field')
+      this.fail(property, 'typertRemote must be a public readonly instance field')
     }
     if (property.initializer === undefined
       || !ts.isCallExpression(property.initializer)
       || !this.isTypeMetaSymbol(property.initializer.expression, 'bindTypertRemote')) {
-      this.fail(property, 'typertGateway must call bindTypertRemote()')
+      this.fail(property, 'typertRemote must call bindTypertRemote()')
     }
     const call = property.initializer
     if (call.arguments.length < 2 || call.arguments.length > 3) {
@@ -2098,28 +2095,6 @@ class FaceAnalyzer {
     return false
   }
 
-  private validateInvocationIdentity(packages: readonly PackageModel[]): void {
-    const endpoints = new Map<string, InvocationModel>()
-    const ids = new Map<string, InvocationModel>()
-    for (const invocation of packages.flatMap(packageModel => packageModel.invocations)) {
-      const endpoint = `${invocation.namespace}/${invocation.method}`
-      const existingEndpoint = endpoints.get(endpoint)
-      if (existingEndpoint !== undefined) {
-        throw new TypertAnalysisError(
-          `typert(${this.face}): ${invocation.location.file}:${String(invocation.location.line)}:${String(invocation.location.column)}: Remote endpoint ${endpoint} conflicts with ${existingEndpoint.id}`,
-        )
-      }
-      const existingId = ids.get(invocation.id)
-      if (existingId !== undefined) {
-        throw new TypertAnalysisError(
-          `typert(${this.face}): ${invocation.location.file}:${String(invocation.location.line)}:${String(invocation.location.column)}: Remote invocation id ${invocation.id} conflicts with ${existingId.id}`,
-        )
-      }
-      endpoints.set(endpoint, invocation)
-      ids.set(invocation.id, invocation)
-    }
-  }
-
   private collectEvents(events: ts.InterfaceDeclaration): EventModel[] {
     const result: EventModel[] = []
     for (const member of events.members) {
@@ -2816,6 +2791,28 @@ class FaceAnalyzer {
   }
 }
 
+function validateInvocationIdentity(face: TypertFace, packages: readonly PackageModel[]): void {
+  const endpoints = new Map<string, InvocationModel>()
+  const ids = new Map<string, InvocationModel>()
+  for (const invocation of packages.flatMap(packageModel => packageModel.invocations)) {
+    const endpoint = `${invocation.namespace}/${invocation.method}`
+    const existingEndpoint = endpoints.get(endpoint)
+    if (existingEndpoint !== undefined) {
+      throw new TypertAnalysisError(
+        `typert(${face}): ${invocation.location.file}:${String(invocation.location.line)}:${String(invocation.location.column)}: Remote endpoint ${endpoint} conflicts with ${existingEndpoint.id}`,
+      )
+    }
+    const existingId = ids.get(invocation.id)
+    if (existingId !== undefined) {
+      throw new TypertAnalysisError(
+        `typert(${face}): ${invocation.location.file}:${String(invocation.location.line)}:${String(invocation.location.column)}: Remote invocation id ${invocation.id} conflicts with ${existingId.id}`,
+      )
+    }
+    endpoints.set(endpoint, invocation)
+    ids.set(invocation.id, invocation)
+  }
+}
+
 function mergeWorkspaceModels(models: readonly WorkspaceModel[]): WorkspaceModel {
   const faces = new Map<TypertFace, {
     packages: Map<string, PackageModel>
@@ -2850,6 +2847,7 @@ function mergeWorkspaceModels(models: readonly WorkspaceModel[]): WorkspaceModel
       ].join('\0'), link)
     }
   }
+  for (const [face, model] of faces) validateInvocationIdentity(face, [...model.packages.values()])
   return {
     faces: [...faces].sort(([left], [right]) =>
       (left === 'host' ? 0 : 1) - (right === 'host' ? 0 : 1)).map(([face, model]) => ({
@@ -3286,7 +3284,11 @@ function annotationPosition(
   node: ts.Node,
   purpose: 'property' | 'parameter' | 'return',
 ): number {
-  if (purpose === 'return') return (node as ts.SignatureDeclarationBase).parameters.end + 1
+  if (purpose === 'return') {
+    const closing = node.getChildren().find(token => token.kind === ts.SyntaxKind.CloseParenToken)
+    if (!closing) throw new TypertAnalysisError('typert: cannot infer a return annotation without a closing parenthesis')
+    return closing.end
+  }
   return (node as ts.ParameterDeclaration | ts.PropertyDeclaration | ts.PropertySignature).name.end
 }
 

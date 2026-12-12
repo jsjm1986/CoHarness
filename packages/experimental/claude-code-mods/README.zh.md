@@ -47,7 +47,7 @@ export default defineMod({ name: 'token-weather', version: '0.1.0', root: import
 | 桥接字段 | 默认值 | 含义 |
 |---|---|---|
 | `hookTimeoutMs` | `10000` | 钩子每个事件自身的运行时间（Claude Code 的限制）；`next` 或 `$` 调用内部的时间不计入 |
-| `catchTimeoutMs` | `1000` | `.catch` 处理器的运行时间 |
+| `catchTimeoutMs` | `1000` | `.catch` 处理器的运行时间。钩子和异常处理的超时必须是 1 至 2,147,483,647 之间的整数毫秒。 |
 | `processTimeoutMs` | `30000` | `$.process.run` 与 `$.http.fetch` 的默认超时 |
 | `maxProcessTimeoutMs` | `max(300000, processTimeoutMs)` | 进程与 HTTP 调用可请求的最大整数毫秒值。进程结果在整个托管进程范围退出后返回。 |
 | `toolAliases` | — | 追加到内置表的 Claude Code 工具名 → harness 工具名条目 |
@@ -55,6 +55,8 @@ export default defineMod({ name: 'token-weather', version: '0.1.0', root: import
 | `bandRows` | `10` | 横幅报告的 `maxRows` 行数 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-experimental-claude-code-mods)是所有可接受字段的完整来源。[examples](examples/) 目录以插件目录的形式收录了 Anthropic [Getting started with Claude Code mods](https://claude.dev/blog/getting-started-with-claude-code-mods/) 一文中的三个模组，它们同样可在 `claude --plugin-dir` 下运行：Token Weather 的已发布模块、类型与测试原样保留，Blast Radius 与 Replay Theater 则由已发布片段补全。[可选叠加层](cordis.source.patch.yml)把桥接、三个模组与 [Web 横幅](../client-ui-claude-code-mods/README.zh.md)组合起来用于源码启动。
+
+npm 包包含三个示例目录。可从 `@deepseek-ai/dsh-experimental-claude-code-mods/examples/token-weather/index.mjs` 导入插件，将 `token-weather` 换成所需的模组名。以 `/index.ts` 结尾的示例包路径解析到同一个 JavaScript 入口。源码测试将 JavaScript 示例对自身包名的引用解析到桥接层源码，可在打包前执行。
 
 Blast Radius 的 DSH 包装使用当前运行的可执行文件提供 Node 计时子进程，因此 Proceed/Cancel 等待在 Windows 上不依赖 POSIX `sleep`。等待仍通过 `$.process.run` 执行，暂停钩子自身的运行时间预算，并随事件取消子进程。独立的 Claude Code hooks 模块默认使用 `sleep 0.25`；其预演命令也需要宿主机提供相应工具。
 
@@ -91,8 +93,8 @@ Blast Radius 的 DSH 包装使用当前运行的可执行文件提供 Node 计�
 | `$.session` | `id`、`cwd`、`root`、`model`、`turns`、`messages`、`usage`、`version` | 智能体的 Session 及 `turnBoundary`、`contextPressure` 投影；`cwd` 通过 `ctx.workingDirectory` 报告已提交的当前目录；`root` 保留原始项目 |
 | `$.state` | `get`、`set` | 为会话持有的内存，以模组命名的 `{ plugin, key }` 寻址；`ui.render` 期间的读取会让横幅订阅 |
 | `$.store` | `get`、`set`、`delete`、`keys` | `claude_code_mods` 存储域，每插件一个 JSON 对象，4 MiB |
-| `$.clock` | `now`、`sleep`、`after`、`every` | 由安排它们的事件所属会话拥有的定时器；事件取消时 `sleep` 拒绝 |
-| `$.fs` | `read`、`write`、`list`、`exists`、`stat` | `ctx.fs`，相对于已验证的 Session 当前目录，每文件 4 MiB |
+| `$.clock` | `now`、`sleep`、`after`、`every` | 发起调度的 Session 拥有定时器。只有 `now` 和 `sleep` 派发事件。取消时 `sleep` 拒绝。 |
+| `$.fs` | `read`、`write`、`list`、`exists`、`stat` | `ctx.fs`，相对于已验证的 Session 当前目录，每文件 4 MiB。目录列表同时保留条目的 `isLink` 标记和目标类型。 |
 | `$.process` | `run` | `ctx.subprocess`，不经 shell 的 argv；未提供 `init.cwd` 时，新进程默认使用已验证的 Session 当前目录 |
 | `$.http` | `fetch` | 进程的 `fetch`，正文最多 4 MiB |
 | `$.env` | `get`、`set` | 本进程的环境变量，所有会话与插件共享 |
@@ -108,6 +110,8 @@ Blast Radius 的 DSH 包装使用当前运行的可执行文件提供 Node 计�
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
+
+移除单个模组会释放它在所有存活智能体上注册的命令和工具。重新打开同一会话会等待旧实例的 `session.end` 和定时器清理完成。桥接服务关闭存储域前会等待已受理的 `$.store` 操作。即使文件大小未知，`$.fs.read` 仍会在读取过程中按 UTF-8 字节数检查上限。
 
 <details>
 <summary>实现内部 — 点击展开</summary>

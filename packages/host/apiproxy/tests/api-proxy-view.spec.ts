@@ -346,9 +346,20 @@ describe('mux live view computation', () => {
     // session/disposed listener must clear its open-call table entry.
     await fiber.dispose()
 
-    const frames = await collect(stream, 2, abort)
+    const replacement = ctx.sessions.create('session-doomed' as SessionId)
+    replacement.append('turn/start', { turn: 1 })
+    replacement.append('tool/result', {
+      turn: 1, step: 1,
+      message: createToolResultMessage({
+        callId: ToolCallId('c-doomed'), content: [{ type: 'text', text: 'late' }], isError: false,
+      }),
+    }, { surfaceOp: 'append' })
+    const frames = await collect(stream, 4, abort)
     const call = frames.find(f => f.type === 'session/event' && f.event.type === 'tool/call')
     expect(call?.type === 'session/event' && call.view?.for).toBe('call')
+    const result = frames.find(f => f.type === 'session/event' && f.event.type === 'tool/result')
+    expect(result).toBeDefined()
+    expect(result?.type === 'session/event' && result.view).toBeUndefined()
   })
 
   it('pairs a result after turn/end via the in-memory backscan fallback', async () => {

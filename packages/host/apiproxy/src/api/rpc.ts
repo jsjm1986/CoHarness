@@ -221,30 +221,7 @@ export interface ServerRequest {
   payload: unknown
 }
 
-const serverRequestJsonMemo = Symbol('serverRequestJson')
-
-/**
- * Serialize one server-initiated frame as its wire `ServerRequest` envelope,
- * memoized per frame object: the stream queue's byte accounting and the
- * carrier that later writes the frame share one serialization instead of
- * stringifying a large tool result twice. Throws like `JSON.stringify` for a
- * payload it cannot serialize.
- * @param frame - narrow request form whose payload carries the method as `type`.
- * @returns the envelope JSON text.
- */
-export function serverRequestJson(frame: RpcRequest<{ type: string }>): string {
-  const cached = (frame as { [serverRequestJsonMemo]?: string })[serverRequestJsonMemo]
-  if (cached !== undefined) return cached
-  const envelope: ServerRequest = {
-    type: 'server-request',
-    rpcId: frame.rpcId,
-    method: frame.payload.type,
-    payload: frame.payload,
-  }
-  const json = JSON.stringify(envelope)
-  if (Object.isExtensible(frame)) Object.defineProperty(frame, serverRequestJsonMemo, { value: json })
-  return json
-}
+export { serverRequestJson } from '../queued-frame.ts'
 
 /** Response to a ServerRequest (wire carrier: POST /api/respond body); rpcId echoed, never minted anew. */
 export interface ClientResponse {

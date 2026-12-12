@@ -47,7 +47,7 @@ export default defineMod({ name: 'token-weather', version: '0.1.0', root: import
 | Bridge field | Default | Meaning |
 |---|---|---|
 | `hookTimeoutMs` | `10000` | A hook's own running time per event (Claude Code's limit); time inside `next` or a `$` call does not count |
-| `catchTimeoutMs` | `1000` | A `.catch` handler's running time |
+| `catchTimeoutMs` | `1000` | A `.catch` handler's running time. Both hook and catch timeouts accept integer milliseconds from 1 through 2,147,483,647. |
 | `processTimeoutMs` | `30000` | Default `$.process.run` and `$.http.fetch` timeout |
 | `maxProcessTimeoutMs` | `max(300000, processTimeoutMs)` | Largest integer timeout a mod may request for process and HTTP calls. A process result settles after its managed process range exits. |
 | `toolAliases` | — | Claude Code tool name → harness tool name entries added to the built-in table |
@@ -55,6 +55,8 @@ export default defineMod({ name: 'token-weather', version: '0.1.0', root: import
 | `bandRows` | `10` | Rows the band reports as `maxRows` |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-experimental-claude-code-mods) is the exhaustive source for every accepted field. The [examples](examples/) directory holds the three mods from Anthropic's [Getting started with Claude Code mods](https://claude.dev/blog/getting-started-with-claude-code-mods/) post as plugin directories that also run under `claude --plugin-dir`: Token Weather with its published module, types, and test unchanged, and Blast Radius and Replay Theater completed from the published fragments. The [opt-in overlay](cordis.source.patch.yml) composes the bridge, the three mods, and the [Web band](../client-ui-claude-code-mods/README.md) for a source launch.
+
+The npm package includes all three example directories. Import a plugin from `@deepseek-ai/dsh-experimental-claude-code-mods/examples/token-weather/index.mjs`, replacing `token-weather` with the desired mod name. Package imports ending in `/index.ts` resolve to the same JavaScript entry. The source tests resolve the JavaScript examples’ self-import to the bridge source so they can run before packaging.
 
 Blast Radius's DSH wrapper supplies a Node timer subprocess using the running executable, so its Proceed/Cancel hold does not require POSIX `sleep` on Windows. The wait still uses `$.process.run`, which pauses the hook's running-time budget and cancels the child with the event. The standalone Claude Code hooks module defaults to `sleep 0.25`; its dry-run commands also require the corresponding host utilities.
 
@@ -91,8 +93,8 @@ The band is one instance per session, drawn by the first mod in load order whose
 | `$.session` | `id`, `cwd`, `root`, `model`, `turns`, `messages`, `usage`, `version` | the agent's Session and the `turnBoundary` and `contextPressure` projections; `cwd` reports the committed current directory through `ctx.workingDirectory`; `root` keeps the original project |
 | `$.state` | `get`, `set` | memory held for the session, addressed by the `{ plugin, key }` a mod names; a read during `ui.render` subscribes the band |
 | `$.store` | `get`, `set`, `delete`, `keys` | the `claude_code_mods` storage domain, one JSON object per plugin, 4 MiB |
-| `$.clock` | `now`, `sleep`, `after`, `every` | timers owned by the session whose event scheduled them; `sleep` rejects when the event is cancelled |
-| `$.fs` | `read`, `write`, `list`, `exists`, `stat` | `ctx.fs`, relative to the validated current Session directory, 4 MiB per file |
+| `$.clock` | `now`, `sleep`, `after`, `every` | The scheduling Session owns each timer. Only `now` and `sleep` dispatch events. Cancellation rejects `sleep`. |
+| `$.fs` | `read`, `write`, `list`, `exists`, `stat` | `ctx.fs`, relative to the validated current Session directory, 4 MiB per file. Listings preserve the entry’s `isLink` flag alongside the target type. |
 | `$.process` | `run` | `ctx.subprocess`, argv without a shell; new processes default to the validated current Session directory unless `init.cwd` is supplied |
 | `$.http` | `fetch` | the process's `fetch`, bodies up to 4 MiB |
 | `$.env` | `get`, `set` | this process's environment, shared by every session and plugin |
@@ -108,6 +110,8 @@ A call whose service is not composed rejects with the missing service's package 
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
+
+Removing one mod releases its commands and tools from all live Agents. Reopening a Session waits for its previous `session.end` and timer cleanup. Bridge shutdown waits for admitted `$.store` operations before closing the domain. `$.fs.read` checks the UTF-8 bytes as text arrives, including when the file size is unknown.
 
 <details>
 <summary>Implementation internals — click to expand</summary>

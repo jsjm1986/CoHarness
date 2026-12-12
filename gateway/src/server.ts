@@ -3495,7 +3495,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
           if (access.projectId !== resolved.context.scope.projectId || (requestedProject !== undefined && access.projectId !== requestedProject)) {
             send(res, 404, '{"error":"conversation-not-found"}', 'application/json'); return
           }
-          const items = await deps.collaboration.listConversations(user.id, runtimeId, access.projectId)
+          const items = await deps.collaboration.listConversations(user.id, runtimeId, access.projectId, access.rootSessionId)
           await sendCompressed(req, res, 200, JSON.stringify({ access, conversation: items.find(item => item.sessionId === access.rootSessionId) ?? null }), 'application/json')
           return
         }

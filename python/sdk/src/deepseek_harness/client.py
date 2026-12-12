@@ -666,7 +666,7 @@ class HarnessClient:
         if proc is None or proc.stderr is None:
             return
         buffer = _TextLineBuffer(MAX_STDERR_LINE_BYTES, truncate=True)
-        decoder = codecs.getincrementaldecoder("utf-8")()
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         while True:
             chunk = _read_available(proc.stderr)
             if chunk == b"":
@@ -890,7 +890,7 @@ class HarnessClient:
                     "Unable to locate the bundled DeepSeek Harness dsh runtime. "
                     "Install deepseek-harness-runtime-bin."
                 ) from exc
-            base = resolve_bundled_launch_args()
+            base = resolve_bundled_launch_args(env.get("DSH_RUNTIME_MODE"))
         else:
             base = (str(Path(self.config.dsh_bin).expanduser().resolve()),)
 

@@ -4,7 +4,8 @@ import { escapeLiteral, type Pool, type PoolClient } from 'pg'
 import type { RuntimeId, RuntimeNodeId } from '../runtime-catalog.ts'
 import type { ConversationArchiveId } from '../archive-identity.ts'
 import type { ArchiveFileCleanup, ArchiveFileStaging } from '../archive-file-staging.ts'
-import { transaction } from './database.ts'
+import { DEFAULT_DATABASE_IDLE_TRANSACTION_TIMEOUT_MS, transaction } from './database.ts'
+import { queueConversationFileCleanup, type ConversationFileProof } from './conversation-file-cleanup.ts'
 import { encodeSearchText, literalSearchParts } from './search-text.ts'
 import { literalLikePattern } from './literal-like-pattern.ts'
 import { publicNumber, type PostgresRuntimeContext } from './runtime-context.ts'
@@ -52,7 +53,7 @@ const MAX_ARCHIVE_DETAIL_EVENT_BYTES = 64 * 1024 * 1024
 /** Stable refusal raised when an archive detail cannot fit the service budget. */
 export class ConversationArchiveError extends Error {
   /** @param code - stable error code. @param status - HTTP status for admin callers. @param message - safe diagnostic. */
-  constructor(readonly code: 'ARCHIVE_TOO_LARGE', readonly status: 413, message: string) {
+  constructor(readonly code: 'ARCHIVE_TOO_LARGE' | 'INVALID_ARCHIVE_CURSOR', readonly status: 400 | 413, message: string) {
     super(message)
     this.name = 'ConversationArchiveError'
   }
@@ -99,6 +100,24 @@ export interface ConversationArchiveDetail {
   readonly descendants: readonly { sessionId: string; parentSessionId: string | null; title: string }[]
   readonly events: readonly ConversationArchiveEvent[]
   readonly hasMore: boolean
+  /** Resume this tree in chronological order, retaining the original per-Session sequence floor. */
+  readonly nextCursor?: string
+}
+
+type EventPosition = Pick<ConversationArchiveEvent, 'time' | 'sessionId' | 'seq'>
+
+function decodeEventCursor(cursor: string, archiveId: ConversationArchiveId, fromSeq: number): EventPosition {
+  const invalid = new ConversationArchiveError('INVALID_ARCHIVE_CURSOR', 400, 'invalid archive continuation')
+  const data = Buffer.from(cursor, 'base64url')
+  if (data.toString('base64url') !== cursor) throw invalid
+  let position: unknown
+  try { position = JSON.parse(data.toString('utf8')) } catch { throw invalid }
+  if (!Array.isArray(position) || position.length !== 5 || position[0] !== archiveId || position[1] !== fromSeq) throw invalid
+  const [, , time, sessionId, seq] = position as unknown[]
+  if (typeof time !== 'number' || !Number.isSafeInteger(time) || time < 0
+    || typeof sessionId !== 'string' || !sessionId || sessionId.includes('\u0000')
+    || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < fromSeq) throw invalid
+  return { time, sessionId, seq }
 }
 
 /** Runtime metadata used to create or refresh an archive index record. */
@@ -153,6 +172,7 @@ export interface ConversationArchiveRuntimeRead {
  * @param fromSeq - first requested event sequence.
  * @param limit - bounded event count.
  * @param administratorUserId - authenticated administrator; omitted only by trusted internal readers.
+ * @param after - exclusive event position in chronological tree order.
  * @returns the owning Runtime page, or absence while its transcript is unavailable.
  */
 export type ConversationArchiveRuntimeReader = (
@@ -161,6 +181,7 @@ export type ConversationArchiveRuntimeReader = (
   fromSeq: number,
   limit: number,
   administratorUserId?: number,
+  after?: EventPosition,
 ) => Promise<ConversationArchiveRuntimeRead | undefined>
 
 interface ArchiveSearchInput {
@@ -181,6 +202,8 @@ const ARCHIVE_FILE_CLEANUP_BATCH_SIZE = 200
 const ARCHIVE_FILE_CLEANUP_LEASE_MS = 5 * 60 * 1_000
 const ARCHIVE_FILE_CLEANUP_INITIAL_BACKOFF_MS = 5 * 1_000
 const ARCHIVE_FILE_CLEANUP_MAX_BACKOFF_MS = 60 * 60 * 1_000
+const AWAITING_FILE_ACK = "next_attempt_at='-infinity' AND last_error='Archive file cleanup awaits acknowledgement.'"
+type CleanupAcknowledgement = (current?: ConversationArchiveService) => Promise<void>
 
 /** Validate and deduplicate runtime search rows before they enter a transaction. */
 function normalizeArchiveSearch(search: readonly ArchiveSearchInput[] | undefined): readonly ArchiveSearchInput[] {
@@ -258,6 +281,7 @@ interface ArchiveFileCleanupDbRow {
   attempts: number
   expected_sha256?: string | null
   expected_bytes?: string | null
+  awaiting_ack?: boolean
 }
 
 interface EmptyDraftDbRow {
@@ -403,7 +427,7 @@ export class ConversationArchiveService {
 
   constructor(private readonly context: PostgresRuntimeContext, private readonly retentionDays = 30,
     private readonly local?: ArchiveVolumeSession, private readonly hidePublished = false,
-    private readonly retainedNodeFiles?:(paths:readonly string[],client:PoolClient)=>Promise<Set<string>>,
+    private readonly retainedNodeFiles?:(paths:readonly string[],client:PoolClient,whileUnused?:()=>Promise<void>)=>Promise<Set<string>>,
     /** Shared archive operations join this caller-owned transaction without acquiring or releasing a connection. */
     private readonly sharedTransaction?: PoolClient,
     private readonly fileStaging?: ArchiveFileStaging) {
@@ -450,40 +474,6 @@ export class ConversationArchiveService {
     this.runtimeReader = reader
   }
 
-  /** Queue an archive tree's filesystem paths and retain conflicting byte proofs for manual review. */
-  private async enqueueFileCleanup(
-    client: PoolClient,
-    archiveId: ConversationArchiveId,
-    paths: readonly string[],
-  ): Promise<void> {
-    const unique = [...new Set(paths)]
-    if (unique.length === 0) return
-    if (unique.some(path => path.length === 0 || path.length > 4_096)) {
-      throw new Error('archive content path is outside the cleanup path limit')
-    }
-    await client.query(`WITH proofs AS (
-        SELECT DISTINCT f.local_path,f.sha256::text AS sha256,f.byte_length
-        FROM ${this.schema}.content_files f JOIN ${this.schema}.conversation_sessions s
-          ON (s.organization_id,s.runtime_namespace,s.id)=(f.organization_id,f.runtime_namespace,f.session_id)
-        JOIN ${this.nodeRows('conversation_archive_records')} a ON ${archiveSessionSql('s')}
-        WHERE f.organization_id=$1 AND a.archive_id=$2 AND f.local_path=ANY($3::text[])
-      )
-      INSERT INTO ${this.schema}.conversation_archive_file_cleanup AS queued
-        (node_id,organization_id,archive_id,local_path,expected_sha256,expected_bytes,next_attempt_at,last_error)
-      SELECT ${this.nodeSql},$1,$2,local_path,
-        CASE WHEN count(*)=1 THEN min(sha256) END,
-        CASE WHEN count(*)=1 THEN min(byte_length) END,
-        CASE WHEN count(*)=1 THEN now() ELSE 'infinity'::timestamptz END,
-        CASE WHEN count(*)>1 THEN jsonb_build_object('reason','conflicting-attachment-proofs','proofs',
-          jsonb_agg(jsonb_build_object('sha256',sha256,'bytes',byte_length::text) ORDER BY sha256,byte_length))::text END
-      FROM proofs GROUP BY local_path
-      ON CONFLICT (organization_id,archive_id,local_path) DO UPDATE SET
-        expected_sha256=NULL,expected_bytes=NULL,next_attempt_at='infinity',lease_until=NULL,last_error=EXCLUDED.last_error
-      WHERE queued.node_id=EXCLUDED.node_id AND EXCLUDED.next_attempt_at='infinity'`, [
-      this.context.organizationId, archiveId, unique,
-    ])
-  }
-
   /** Claim a bounded cleanup page with a lease so another Gateway cannot race it. */
   private async claimFileCleanupRows(client: PoolClient, limit: number): Promise<ArchiveFileCleanupDbRow[]> {
     const pageLimit = Math.min(Math.max(limit, 1), ARCHIVE_FILE_CLEANUP_BATCH_SIZE)
@@ -493,7 +483,8 @@ export class ConversationArchiveService {
     const verifiedClause=eligible?' AND id=ANY($'+values.push(eligible)+'::uuid[])':''
     values.push(pageLimit)
     const limitArg = `$${String(values.length)}`
-    const rows = await client.query<ArchiveFileCleanupDbRow>(`SELECT id::text,archive_id,local_path,attempts,expected_sha256,expected_bytes::text
+    const rows = await client.query<ArchiveFileCleanupDbRow>(`SELECT id::text,archive_id,local_path,attempts,expected_sha256,expected_bytes::text,
+          (${AWAITING_FILE_ACK}) AS awaiting_ack
         FROM ${this.nodeRows('conversation_archive_file_cleanup')} conversation_archive_file_cleanup
         WHERE organization_id=$1${verifiedClause}
           AND next_attempt_at<=now() AND (lease_until IS NULL OR lease_until<=now())
@@ -510,7 +501,7 @@ export class ConversationArchiveService {
   }
 
   /** Read remaining database references for a cleanup page in one indexed query. */
-  private async referencedContentPaths(client: PoolClient, paths: readonly string[]): Promise<Set<string> | undefined> {
+  private async referencedContentPaths(client: PoolClient, paths: readonly string[], nodeChecked = false): Promise<Set<string> | undefined> {
     if (paths.length === 0) return new Set()
     try {
       if (this.local) return await this.local.retainedPaths(paths)
@@ -519,7 +510,7 @@ export class ConversationArchiveService {
         LEFT JOIN harness.runtime_environments runtime ON runtime.organization_id=session.organization_id AND runtime.id=session.runtime_id
         WHERE file.organization_id=$1 AND file.local_path=ANY($2::text[]) AND (runtime.node_id=$3 OR session.runtime_id IS NULL)`,
       [this.context.organizationId, paths, this.context.nodeId])
-      const extra = await this.retainedNodeFiles?.(paths,client)
+      const extra = nodeChecked ? undefined : await this.retainedNodeFiles?.(paths,client)
       return new Set([...references.rows.map(row => row.local_path),...extra??[]])
     } catch {
       return undefined
@@ -558,7 +549,43 @@ export class ConversationArchiveService {
     ])
   }
 
-  private async cleanupPage(client: PoolClient, limit: number, acknowledged: (() => Promise<void>)[]): Promise<number> {
+  /** Only the final indexed reference checks and private unlink hold the nonblocking writer locks. */
+  private async discardUnreferenced(client: PoolClient, path: string, discard: () => Promise<void>): Promise<boolean> {
+    const guarded = async (db: PoolClient, schema: 'harness' | 'node_content', operation: () => Promise<void>) => {
+      await db.query('SAVEPOINT archive_file_discard')
+      try {
+        await db.query(`LOCK TABLE ${schema}.content_files IN SHARE MODE NOWAIT`)
+        await operation()
+      } finally {
+        // Release the reference lock before any restoration, receipt sync or other attachment.
+        await db.query('ROLLBACK TO SAVEPOINT archive_file_discard')
+        await db.query('RELEASE SAVEPOINT archive_file_discard')
+      }
+    }
+    let discarded = false
+    const checkShared = () => guarded(this.local?.control ?? client, 'harness', async () => {
+      const references = await this.referencedContentPaths(client, [path], true)
+      if (references === undefined) throw new Error('content reference recheck failed')
+      if (references.has(path)) return
+      await discard()
+      discarded = true
+    })
+    if (this.local) await guarded(client, 'node_content', checkShared)
+    else if (this.retainedNodeFiles) await this.retainedNodeFiles([path], client, checkShared)
+    else await checkShared()
+    return discarded
+  }
+
+  /** The row remains recoverable until its committed decision and the staging receipt both settle. */
+  private async cleanupPage(client: PoolClient, limit: number, acknowledged: CleanupAcknowledgement[]): Promise<number> {
+    const interval = DEFAULT_DATABASE_IDLE_TRANSACTION_TIMEOUT_MS / 3
+    let due = performance.now() + interval
+    const checkTransactions = async () => {
+      await client.query('SELECT 1')
+      if (this.local) await this.local.control.query('SELECT 1')
+      due = performance.now() + interval
+    }
+    const progress = () => performance.now() >= due ? checkTransactions() : undefined
     const rows = await this.claimFileCleanupRows(client, limit)
     const references = await this.referencedContentPaths(client, [...new Set(rows.map(row => row.local_path))])
     let completed = 0
@@ -573,12 +600,40 @@ export class ConversationArchiveService {
           const current = await this.referencedContentPaths(client, [row.local_path])
           if (current === undefined) throw new Error('content reference recheck failed')
           return !current.has(row.local_path)
-        })
-      await this.finishFileCleanup(client, row, outcome)
+        }, progress, row.awaiting_ack)
       if (outcome.status === 'deleted' || outcome.status === 'missing' || outcome.status === 'retained') {
-        completed += 1
-        if (outcome.acknowledge) acknowledged.push(outcome.acknowledge)
+        if (!row.awaiting_ack) completed += 1
+        const acknowledge = outcome.acknowledge
+        if (acknowledge) {
+          await client.query(`UPDATE ${this.schema}.conversation_archive_file_cleanup
+            SET lease_until=NULL,next_attempt_at='-infinity',last_error='Archive file cleanup awaits acknowledgement.'
+            WHERE node_id=${this.nodeSql} AND organization_id=$1 AND id=$2`, [this.context.organizationId, row.id])
+          acknowledged.push(async (current = this) => {
+            if (current === this && (this.local || this.sharedTransaction)) throw new Error('Archive acknowledgement needs a fresh transaction.')
+            await current.inTransaction(async db => {
+              const task = await db.query(`SELECT id FROM ${current.nodeRows('conversation_archive_file_cleanup')} pending
+                WHERE organization_id=$1 AND id=$2 AND archive_id=$3 AND local_path=$4 AND attempts=$5
+                  AND expected_sha256=$6 AND expected_bytes=$7 AND ${AWAITING_FILE_ACK} FOR UPDATE SKIP LOCKED`, [
+                current.context.organizationId, row.id, row.archive_id, row.local_path, row.attempts + 1, row.expected_sha256, row.expected_bytes,
+              ])
+              if (!task.rowCount) return
+              try {
+                await acknowledge(discard => current.discardUnreferenced(db, row.local_path, discard))
+              } catch {
+                await db.query(`UPDATE ${current.schema}.conversation_archive_file_cleanup
+                  SET lease_until=now()+($3::bigint*interval '1 millisecond')
+                  WHERE node_id=${current.nodeSql} AND organization_id=$1 AND id=$2`, [
+                  current.context.organizationId, row.id, ARCHIVE_FILE_CLEANUP_INITIAL_BACKOFF_MS,
+                ])
+                return
+              }
+              await current.finishFileCleanup(db, row, outcome)
+            })
+          })
+          continue
+        }
       }
+      await this.finishFileCleanup(client, row, outcome)
     }
     return completed
   }
@@ -588,10 +643,10 @@ export class ConversationArchiveService {
    * @param afterCommit - receipt cleanup to run after the caller's retained transaction commits.
    * @returns the number of tasks that can be removed from the queue.
    */
-  async cleanupDue(limit = ARCHIVE_FILE_CLEANUP_BATCH_SIZE, afterCommit?: (() => Promise<void>)[]): Promise<number> {
+  async cleanupDue(limit = ARCHIVE_FILE_CLEANUP_BATCH_SIZE, afterCommit?: CleanupAcknowledgement[]): Promise<number> {
     const acknowledged = afterCommit ?? []
     const completed = await this.inTransaction(client => this.cleanupPage(client, limit, acknowledged))
-    if (!this.local && !this.sharedTransaction) await Promise.allSettled(acknowledged.map(discard => discard()))
+    if (!this.local && !this.sharedTransaction) for (const acknowledge of acknowledged) await acknowledge()
     return completed
   }
 
@@ -828,13 +883,14 @@ export class ConversationArchiveService {
   /**
    * Load an archive page with current administrator qualification before database access and after Runtime work.
    * @param archiveId - immutable archive identity on this computer.
-   * @param fromSeq - first requested event sequence.
+   * @param fromSeq - inclusive sequence floor in each Session.
    * @param limit - bounded event count.
    * @param actorUserId - authenticated administrator; omission permits trusted internal reads.
+   * @param cursor - continuation from the preceding page for this archive and sequence floor.
    * @returns the archive page, or null when absent.
    */
-  async detail(archiveId: ConversationArchiveId, fromSeq = 0, limit = 200, actorUserId?: number): Promise<ConversationArchiveDetail | null> {
-    return await this.detailPage(archiveId, fromSeq, limit, 200, actorUserId)
+  async detail(archiveId: ConversationArchiveId, fromSeq = 0, limit = 200, actorUserId?: number, cursor?: string): Promise<ConversationArchiveDetail | null> {
+    return await this.detailPage(archiveId, fromSeq, limit, 200, actorUserId, cursor)
   }
 
   /**
@@ -853,7 +909,9 @@ export class ConversationArchiveService {
     limit: number,
     maximum: number,
     actorUserId: number | undefined,
+    cursor?: string,
   ): Promise<ConversationArchiveDetail | null> {
+    const after = cursor === undefined ? undefined : decodeEventCursor(cursor, archiveId, fromSeq)
     const local = await this.administratorRead(actorUserId, async database => {
       const result = await database.query<ArchiveDbRow>(`SELECT ${archiveColumns(this.schema)}
         FROM ${this.nodeRows('conversation_archive_records')} a
@@ -880,16 +938,28 @@ export class ConversationArchiveService {
       if (descendants.rows.length > MAX_ARCHIVE_DETAIL_DESCENDANTS) {
         throw new ConversationArchiveError('ARCHIVE_TOO_LARGE', 413, 'archive detail exceeds the descendant limit')
       }
+      // A rejected page returns only the budget result. No event JSON crosses the driver on that path.
       const events = await database.query<{
-        session_id: string; seq: string; event_type: string; occurred_at_ms: string; event: unknown
-      }>(`SELECT e.session_id,e.seq::text,e.event_type,
-        (extract(epoch FROM e.occurred_at)*1000)::bigint::text occurred_at_ms,e.event
-        FROM ${this.schema}.conversation_events e
-        JOIN ${this.schema}.conversation_sessions s ON s.id=e.session_id AND s.organization_id=$1 AND s.organization_id=e.organization_id AND s.runtime_namespace=e.runtime_namespace
-        JOIN ${this.nodeRows('conversation_archive_records')} a ON ${archiveSessionSql('s')}
-        WHERE a.archive_id=$2 AND s.status<>'deleted' AND e.seq >= $3
-        ORDER BY e.occurred_at,e.session_id,e.seq LIMIT $4`,
-      [this.context.organizationId, archiveId, boundedFrom, bounded + 1])
+        session_id: string; seq: string; event_type: string; occurred_at_ms: string; event: unknown; too_large: boolean
+      }>(`WITH page AS MATERIALIZED (
+          SELECT e.session_id,e.seq,e.event_type,(extract(epoch FROM e.occurred_at)*1000)::bigint occurred_at_ms,e.event
+          FROM ${this.schema}.conversation_events e
+          JOIN ${this.schema}.conversation_sessions s ON s.id=e.session_id AND s.organization_id=$1 AND s.organization_id=e.organization_id AND s.runtime_namespace=e.runtime_namespace
+          JOIN ${this.nodeRows('conversation_archive_records')} a ON ${archiveSessionSql('s')}
+          WHERE a.archive_id=$2 AND s.status<>'deleted' AND e.seq >= $3
+            AND ($5::bigint IS NULL OR ((extract(epoch FROM e.occurred_at)*1000)::bigint,e.session_id COLLATE "C",e.seq)
+              > ($5::bigint,$6::text COLLATE "C",$7::bigint))
+          ORDER BY occurred_at_ms,e.session_id COLLATE "C",e.seq LIMIT $4
+        ), budget AS (SELECT SUM(octet_length(event::text)) > $8::bigint too_large FROM page)
+        SELECT p.session_id,p.seq::text,p.event_type,p.occurred_at_ms::text,p.event,budget.too_large
+        FROM budget LEFT JOIN page p ON NOT budget.too_large
+        WHERE p.seq IS NOT NULL OR budget.too_large
+        ORDER BY p.occurred_at_ms,p.session_id COLLATE "C",p.seq`,
+      [this.context.organizationId, archiveId, boundedFrom, bounded + 1,
+        after?.time ?? null, after?.sessionId ?? null, after?.seq ?? null, MAX_ARCHIVE_DETAIL_EVENT_BYTES])
+      if (events.rows[0]?.too_large) {
+        throw new ConversationArchiveError('ARCHIVE_TOO_LARGE', 413, 'archive detail exceeds the event byte limit')
+      }
       await this.local?.hydrate([row])
       let projectedRecord = archiveRow(row)
       let projectedDescendants = descendants.rows.map(item => ({
@@ -929,6 +999,7 @@ export class ConversationArchiveService {
           Math.max(fromSeq, 0),
           bounded,
           actorUserId,
+          after,
         )
         if (remote !== undefined) {
           assertRuntimeReadBudget(remote, bounded)
@@ -943,11 +1014,15 @@ export class ConversationArchiveService {
       }
     }
     await this.administratorRead(actorUserId, async () => undefined)
+    const last = projectedEvents.at(-1)
     return {
       record: projectedRecord,
       descendants: projectedDescendants,
       events: projectedEvents,
       hasMore: projectedHasMore,
+      ...(projectedHasMore && last ? {
+        nextCursor: Buffer.from(JSON.stringify([archiveId, fromSeq, last.time, last.sessionId, last.seq])).toString('base64url'),
+      } : {}),
     }
   }
 
@@ -1221,6 +1296,7 @@ export class ConversationArchiveService {
    */
   async setState(archiveId: ConversationArchiveId, state: Exclude<ConversationArchiveState, 'purged'>, actorUserId: number, idempotencyKey?: string): Promise<ConversationArchiveRow | null> {
     return await this.inTransaction(async client => {
+      await this.lockRequest(client, idempotencyKey)
       await lockAdministrator(this.local?.control ?? client, this.context, actorUserId)
       const actor = await this.internalUserId(client, actorUserId)
       if (actor === null) throw new Error('archive actor not found')
@@ -1257,7 +1333,7 @@ export class ConversationArchiveService {
       }
       await client.query(`INSERT INTO ${this.schema}.conversation_archive_commands(
         organization_id,archive_id,action,requested_by_user_id,desired_revision,idempotency_key
-      ) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (organization_id,idempotency_key) DO NOTHING`, [
+      ) VALUES($1,$2,$3,$4,$5,$6)`, [
         this.context.organizationId, archiveId, state === 'archived' ? 'restore' : 'trash', actor, nextRevision,
         idempotencyKey ?? null,
       ])
@@ -1270,10 +1346,12 @@ export class ConversationArchiveService {
    * @param archiveId - owning computer's archived conversation.
    * @param actorUserId - administrator rechecked and retained until commit; omission permits trusted maintenance.
    * @param idempotencyKey - optional identity of this permanent cleanup request.
+   * @param intent - retention scans must still find expired trash when locking the record.
    * @returns whether the archive exists and its cleanup request is accepted.
    */
-  async purge(archiveId: ConversationArchiveId, actorUserId?: number, idempotencyKey?: string): Promise<boolean> {
+  async purge(archiveId: ConversationArchiveId, actorUserId?: number, idempotencyKey?: string, intent: 'manual' | 'expired' = 'manual'): Promise<boolean> {
     return this.inTransaction(async client => {
+      await this.lockRequest(client, idempotencyKey)
       if (actorUserId !== undefined) await lockAdministrator(this.local?.control ?? client, this.context, actorUserId)
       const actor = actorUserId === undefined ? null : await this.internalUserId(client, actorUserId)
       if (actorUserId !== undefined && actor === null) throw new Error('archive actor not found')
@@ -1287,7 +1365,8 @@ export class ConversationArchiveService {
         }
       }
       const row = await client.query<{ state: ConversationArchiveState; sync_revision: string; sync_state: string }>(`SELECT state,sync_revision::text,sync_state
-        FROM ${this.nodeRows('conversation_archive_records')} conversation_archive_records WHERE organization_id=$1 AND archive_id=$2 FOR UPDATE`, [this.context.organizationId, archiveId])
+        FROM ${this.nodeRows('conversation_archive_records')} conversation_archive_records WHERE organization_id=$1 AND archive_id=$2
+        ${intent === 'expired' ? "AND state='trash' AND purge_after<=now()" : ''} FOR UPDATE`, [this.context.organizationId, archiveId])
       const current = row.rows[0]
       if (current === undefined) return false
       if (current.state === 'purged' && current.sync_state === 'synced') return true
@@ -1358,6 +1437,14 @@ export class ConversationArchiveService {
     })
   }
 
+  /** Serialize a retried command before reading its marker or superseding an older command. */
+  private async lockRequest(client: PoolClient, key: string | undefined): Promise<void> {
+    if (key === undefined) return
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+      `archive-request:${JSON.stringify([this.context.organizationId, key])}`,
+    ])
+  }
+
   private async pendingPurge(client: PoolClient, archiveId: ConversationArchiveId): Promise<boolean> {
     const result = await client.query(`SELECT 1 FROM ${this.schema}.conversation_archive_commands
       WHERE organization_id=$1 AND archive_id=$2 AND action='purge' AND status='pending' LIMIT 1`,
@@ -1378,10 +1465,12 @@ export class ConversationArchiveService {
     const ownedSessions = `SELECT s.organization_id,s.runtime_namespace,s.id FROM ${this.schema}.conversation_sessions s
       JOIN ${this.nodeRows('conversation_archive_records')} a ON ${archiveSessionSql('s')}
       WHERE a.organization_id=$1 AND a.archive_id=$2`
-    const files = await client.query<{ local_path: string }>(`SELECT DISTINCT f.local_path
+    const files = await client.query<ConversationFileProof>(`SELECT DISTINCT f.local_path,f.sha256::text,f.byte_length::text
       FROM ${this.schema}.content_files f WHERE (f.organization_id,f.runtime_namespace,f.session_id) IN (${ownedSessions})`,
     [this.context.organizationId, archiveId])
-    await this.enqueueFileCleanup(client, archiveId, files.rows.map(row => row.local_path))
+    await queueConversationFileCleanup(client, this.schema, {
+      organizationId: this.context.organizationId, nodeId: this.context.nodeId, archiveId,
+    }, files.rows)
     await client.query(`DELETE FROM ${this.schema}.content_files WHERE (organization_id,runtime_namespace,session_id) IN (${ownedSessions})`, [this.context.organizationId, archiveId])
     await client.query(`DELETE FROM ${this.schema}.conversation_events WHERE (organization_id,runtime_namespace,session_id) IN (${ownedSessions})`, [this.context.organizationId, archiveId])
     await client.query(`DELETE FROM ${this.schema}.conversation_search WHERE (organization_id,runtime_namespace,session_id) IN (${ownedSessions})`, [this.context.organizationId, archiveId])
@@ -1392,11 +1481,14 @@ export class ConversationArchiveService {
       WHERE node_id=${this.nodeSql} AND organization_id=$1 AND archive_id=$2`, [this.context.organizationId, archiveId])
   }
 
-  /** @param limit - maximum number of pending expirations. @returns owning archive IDs already past retention. */
+  /** @param limit - maximum number of expirations to queue. @returns expired archive IDs without a pending purge. */
   async dueIds(limit: number): Promise<ConversationArchiveId[]> {
     const due = await this.database.query<{ archive_id: ConversationArchiveId }>(`SELECT archive_id
       FROM ${this.nodeRows('conversation_archive_records')} a WHERE organization_id=$1 AND state='trash'
-        AND purge_after IS NOT NULL AND purge_after <= now() ORDER BY purge_after,archive_id LIMIT $2`,
+        AND purge_after IS NOT NULL AND purge_after <= now()
+        AND NOT EXISTS (SELECT FROM ${this.schema}.conversation_archive_commands c
+          WHERE c.organization_id=a.organization_id AND c.archive_id=a.archive_id AND c.action='purge' AND c.status='pending')
+      ORDER BY purge_after,archive_id LIMIT $2`,
     [this.context.organizationId, Math.min(Math.max(limit, 1), 200)])
     return due.rows.map(row => row.archive_id)
   }
@@ -1404,7 +1496,7 @@ export class ConversationArchiveService {
   /** Queue cleanup for trash whose recovery window elapsed; runtimes must confirm resource release. */
   async purgeDue(limit = 50): Promise<number> {
     let purged = 0
-    for (const id of await this.dueIds(limit)) if (await this.purge(id)) purged++
+    for (const id of await this.dueIds(limit)) if (await this.purge(id, undefined, undefined, 'expired')) purged++
     await this.cleanupDue(ARCHIVE_FILE_CLEANUP_BATCH_SIZE)
     return purged
   }

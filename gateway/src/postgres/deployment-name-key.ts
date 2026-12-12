@@ -9,10 +9,11 @@ import { MaintenanceError } from './maintenance-service.ts'
 import type { PostgresRuntimeContext } from './runtime-context.ts'
 
 const owner='gateway-project-name-key'
-async function required(context:PostgresRuntimeContext,cfg:GatewayConfig):Promise<Record<string,string>>{
+async function required(context:PostgresRuntimeContext,cfg:GatewayConfig){
   const policy=await projectNamePolicy(context.pool,context.organizationId)
-  if(policy && !cfg.projectNameKeyFile) throw new MaintenanceError(409,'project-name-key-not-configured')
-  return policy?.fingerprints ?? {}
+  if(!policy)return undefined
+  if(!cfg.projectNameKeyFile)throw new MaintenanceError(409,'project-name-key-not-configured')
+  return {file:cfg.projectNameKeyFile,fingerprints:policy.fingerprints}
 }
 async function verify(file:string,context:PostgresRuntimeContext,fingerprints:Record<string,string>):Promise<void>{
   try {await verifyProjectNameKeyring(file,context.organizationId,context.nodeId,fingerprints)}
@@ -24,10 +25,10 @@ async function verify(file:string,context:PostgresRuntimeContext,fingerprints:Re
  * @returns one separately owned file, or no file when name governance has never been configured.
  */
 export async function deploymentProjectNameKey(context:PostgresRuntimeContext,cfg:GatewayConfig):Promise<ManagedDataPath[]>{
-  const fingerprints=await required(context,cfg)
-  if(!cfg.projectNameKeyFile)return []
-  await verify(cfg.projectNameKeyFile,context,fingerprints)
-  return [{owner,kind:'file',path:cfg.projectNameKeyFile}]
+  const key=await required(context,cfg)
+  if(!key)return []
+  await verify(key.file,context,key.fingerprints)
+  return [{owner,kind:'file',path:key.file}]
 }
 
 /** Validate copied key bytes before backup registration or restoring any database row.
@@ -37,13 +38,13 @@ export async function deploymentProjectNameKey(context:PostgresRuntimeContext,cf
  */
 export async function verifyDeploymentProjectNameKey(snapshot:ManagedSnapshot,filesDir:string,
   context:PostgresRuntimeContext,cfg:GatewayConfig):Promise<string[]>{
-  const fingerprints=await required(context,cfg),roots=snapshot.roots.filter(root=>root.owner===owner)
+  const key=await required(context,cfg),roots=snapshot.roots.filter(root=>root.owner===owner)
   if(roots.length>1 || roots.some(root=>root.kind!=='file'))throw new MaintenanceError(409,'backup-project-name-key-identity-ambiguous')
-  if(!cfg.projectNameKeyFile) return roots.length?['HGW_PROJECT_NAME_KEY_FILE']:[]
+  if(!key) return roots.length?['HGW_PROJECT_NAME_KEY_FILE']:[]
   if(roots.length!==1)throw new MaintenanceError(409,'backup-project-name-key-evidence-missing')
   const root=roots[0]!,members=snapshot.files.filter(file=>file.sourcePath===root.path)
   if(members.length!==1)throw new MaintenanceError(409,'backup-project-name-key-evidence-missing')
-  await verify(join(filesDir,members[0]!.member),context,fingerprints)
-  const current=(await normalizeManagedRoots([{owner,kind:'file',path:resolve(cfg.projectNameKeyFile)}]))[0]!.path
+  await verify(join(filesDir,members[0]!.member),context,key.fingerprints)
+  const current=(await normalizeManagedRoots([{owner,kind:'file',path:resolve(key.file)}]))[0]!.path
   return root.path===current?[]:['HGW_PROJECT_NAME_KEY_FILE']
 }

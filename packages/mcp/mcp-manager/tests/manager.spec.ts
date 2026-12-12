@@ -1194,6 +1194,7 @@ describe('entry schema bounds', () => {
   it.each([
     [{ startupTimeoutMs: 0 }],
     [{ startupTimeoutMs: -5 }],
+    [{ startupTimeoutMs: 5_000.5 }],
   ])('refuses %j at the write instead of at mount', (patch) => {
     expect(() => {
       McpServerManager.Config({ servers: { a: { transport: 'stdio', command: 'echo', ...patch } } })

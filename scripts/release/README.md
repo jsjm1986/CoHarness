@@ -16,9 +16,13 @@ Publication requires accepted upstream decisions and CI evidence for the exact c
 
 ## Candidate and evidence
 
-The publishing workflow's `evidence_runs` input names comma-separated CI run IDs for its exact commit. The authenticated preparation step downloads `gate-evidence-*` artifacts and writes `.artifacts/release-evidence/readiness.json`. The publish job also consumes the current run's completed pack or wheel-validation job. It does not rebuild those artifacts.
+The npm packer stops before creating the output directory if no publishable members remain after filtering private packages. Before a registry call, the npm publisher matches `publish-order.txt` to the complete ordered family at the verified tag. It verifies the listed tarball paths and bytes against the publication evidence. An empty or incomplete list fails before upload.
+
+The publishing workflow's `evidence_runs` input names comma-separated CI run IDs for its exact commit. The authenticated preparation step downloads `gate-evidence-*` artifacts and writes `.artifacts/release-evidence/readiness.json`. The publish job reuses the current run’s completed pack or wheel-validation job. For `npm-pack`, preparation and publication require the selected family’s workflow. The Vendor packer checks declared entry points, source trees and file patterns against tar members.
 
 [Requirements](requirements.ts) derive mandatory proof from the candidate diff. The report cannot subtract checks. [The guard](readiness.ts) checks the actual job and run, downloaded report bytes, environment and SHA-256 artifact inventory before registry writes. Stable report fields retain outcomes and identities; wall clocks, timestamps and runner instances remain observations.
+
+Python releases and changes affecting Python in any release family require an SDK check and one native runtime report for every [wheel platform](../../python/sdk-runtime/platforms.json). Preparation and verification match the target job, runner OS, process platform and architecture. Python preflight can use the current run’s completed wheel jobs alongside the supplied runs.
 
 An alignment release matches exactly one manifest: `targetVersion` owns dsh; `releaseVersions` names other families. An ordinary product release needs one previously accepted record with `accepted.upstreamCommit` and an ancestor `accepted.localCommit`. The current upstream target must remain that accepted target. Changed paths, including both rename sides and vendor inputs, need recorded ownership. These fields record reviewed facts; copying them from an unrelated run cannot satisfy the guard.
 

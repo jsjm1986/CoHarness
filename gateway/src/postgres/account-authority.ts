@@ -20,13 +20,14 @@ export interface ActiveAccount {
  * @returns current identity; unavailable account eligibility rejects with forbidden.
  */
 export async function lockActiveAccount(client: PoolClient, context: Pick<PostgresRuntimeContext, 'organizationId'>, publicId: number): Promise<ActiveAccount> {
-  const organization = await client.query("SELECT 1 FROM harness.organizations WHERE id=$1 AND status='active' FOR SHARE", [context.organizationId])
-  if (organization.rowCount !== 1) throw new CollaborationDeniedError('forbidden')
   const result = await client.query<ActiveAccount>(`SELECT u.id,u.username FROM harness.users u
     JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id
     WHERE u.organization_id=$1 AND u.public_id=$2 AND u.deleted_at IS NULL AND u.status='active' AND m.status='active'
     FOR SHARE OF u,m`, [context.organizationId, publicId])
   const account = result.rows[0]
   if (account === undefined) throw new CollaborationDeniedError('forbidden')
+  // Account and membership writers update the organization access revision from row triggers.
+  const organization = await client.query("SELECT 1 FROM harness.organizations WHERE id=$1 AND status='active' FOR SHARE", [context.organizationId])
+  if (organization.rowCount !== 1) throw new CollaborationDeniedError('forbidden')
   return account
 }

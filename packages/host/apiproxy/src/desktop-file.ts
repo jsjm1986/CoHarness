@@ -4,14 +4,8 @@ import { lstat, realpath, stat } from 'node:fs/promises'
 import { extname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { nativeFileManager } from './native-path-opener.ts'
+import { supportsDesktopDocument } from './api/host.ts'
 import type { RpcError } from './api/rpc.ts'
-
-const documentExtensions = new Set([
-  '.txt', '.md', '.markdown', '.log', '.csv', '.tsv', '.json', '.yaml', '.yml', '.toml', '.xml',
-  '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.odt', '.ods', '.odp', '.rtf',
-  '.html', '.htm', '.xhtml', '.svg', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.heic',
-  '.bmp', '.tif', '.tiff', '.mp3', '.wav', '.m4a', '.flac', '.mp4', '.webm', '.mov',
-])
 
 const packageExtensions = new Set(['.app', '.bundle', '.action', '.workflow', '.prefpane', '.plugin', '.framework', '.appex', '.pkg', '.kext'])
 
@@ -71,7 +65,7 @@ Promise<{ verified: string; directory: boolean; document?: BigIntStats } | { err
     if (reveal) return { verified: target, directory: info.isDirectory() }
     if (packaged) return refused('Reveal this directory in the file manager.')
     if (info.isDirectory()) return { verified: target, directory: true }
-    if (!info.isFile() || !documentExtensions.has(extname(target).toLowerCase())
+    if (!info.isFile() || !supportsDesktopDocument(target)
       || (manager !== 'explorer' && (info.mode & 0o111n) !== 0n)) {
       return refused('Only regular documents can open in an application. Reveal this item in the file manager.')
     }

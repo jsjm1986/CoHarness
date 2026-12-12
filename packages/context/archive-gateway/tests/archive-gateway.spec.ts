@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Context } from '@deepseek-ai/cordis'
 import { SESSION_FORMAT_VERSION, Session, SessionId, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import type { ArchivedSessionEntry, WorkspaceArchiveSnapshot } from '@deepseek-ai/dsh-workspace'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { GoalId } from '@deepseek-ai/dsh-goal'
 import { describe, expect, it, vi } from 'vitest'
 import * as ArchiveGateway from '../src/index.ts'
@@ -26,15 +26,12 @@ function response(): { value: ServerResponse; state: ResponseState } {
   }
 }
 
-function event(type: SessionEvent['type'], seq: number, text: string): SessionEvent {
-  return {
-    type,
-    seq,
-    time: seq + 1,
-    data: type === 'user/message'
-      ? { content: [{ type: 'text', text }], source: { kind: 'user' } }
-      : { message: { content: [{ type: 'text', text }] } },
-  } as SessionEvent
+function event(type: 'user/message' | 'assistant/message', seq: number, text: string): SessionEvent {
+  const envelope = { seq: SessionSeq(seq), time: seq + 1, surfaceOp: 'append' as const }
+  const content = [{ type: 'text' as const, text }]
+  if (type === 'user/message') return { ...envelope, type, data: createUserMessage({ content, source: { kind: 'user' } }) }
+  const message = createAssistantMessage({ content, source: { provider: 'fixture', model: 'fixture' } })
+  return { ...envelope, type, data: { turn: 1, step: 1, stream: [], message } }
 }
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -158,8 +155,7 @@ describe('archive-gateway runtime reader', () => {
     await handler({ method: 'GET', url: '/api/internal/archive/read?sessionId=archive-root&limit=10' } as IncomingMessage, second.value)
     expect(second.state.status).toBe(200)
     expect(list).toHaveBeenCalledOnce()
-    const emit = ctx.emit.bind(ctx) as unknown as (event: string, payload: unknown) => void
-    emit('session/created', { id: SessionId('new-session') })
+    ctx.emit('session/created', Session.create(SessionId('new-session')))
     const third = response()
     await handler({ method: 'GET', url: '/api/internal/archive/read?sessionId=archive-root&limit=10' } as IncomingMessage, third.value)
     expect(third.state.status).toBe(200)
@@ -297,8 +293,7 @@ describe('archive-gateway synchronization', () => {
       request,
     })
     await vi.waitFor(() => { expect(request).toHaveBeenCalledOnce() })
-    const emit = ctx.emit.bind(ctx) as unknown as (eventName: string, session: unknown, event: SessionEvent) => void
-    emit('session/event', { id }, injectedEvent(1, '<goal_complete> Objective: "x"'))
+    ctx.emit('session/event', Session.create(id), injectedEvent(1, '<goal_complete> Objective: "x"'))
     await vi.waitFor(() => { expect(request).toHaveBeenCalledTimes(2) })
     expect(readFrom).toHaveBeenCalledOnce()
     const payload = JSON.parse(requestBody(request.mock.calls[1]?.[1])) as {
@@ -394,6 +389,24 @@ describe('archive-gateway synchronization', () => {
     })
     expect(readFrom.mock.calls.filter(([id]) => id === root).map(([, floor]) => floor)).toEqual([0, 1])
     expect(readFrom.mock.calls.filter(([id]) => id === child).map(([, floor]) => floor)).toEqual([0, 1])
+    const next = response()
+    await handler({
+      method: 'GET',
+      url: `/api/internal/archive/read?sessionId=${root}&limit=2&afterTime=1&afterSessionId=${child}&afterSeq=0`,
+    } as IncomingMessage, next.value)
+    expect(JSON.parse(next.state.body)).toMatchObject({
+      events: [{ sessionId: root, seq: 0 }, { sessionId: child, seq: 1 }],
+      hasMore: true,
+    })
+    const last = response()
+    await handler({
+      method: 'GET',
+      url: `/api/internal/archive/read?sessionId=${root}&limit=2&afterTime=2&afterSessionId=${child}&afterSeq=1`,
+    } as IncomingMessage, last.value)
+    expect(JSON.parse(last.state.body)).toMatchObject({ events: [{ sessionId: root, seq: 1 }], hasMore: false })
+    const incomplete = response()
+    await handler({ method: 'GET', url: `/api/internal/archive/read?sessionId=${root}&afterTime=1` } as IncomingMessage, incomplete.value)
+    expect(incomplete.state.status).toBe(400)
     await ctx.fiber.dispose()
   })
 
@@ -415,8 +428,7 @@ describe('archive-gateway synchronization', () => {
     await vi.waitFor(() => { expect(request).toHaveBeenCalledOnce() })
     expect(readFrom).toHaveBeenCalledTimes(2)
 
-    const emit = ctx.emit.bind(ctx) as unknown as (event: string, payload: unknown) => void
-    emit('session/event', { id: root })
+    ctx.emit('session/event', Session.create(root), event('assistant/message', 2, 'late update'))
     await vi.waitFor(() => { expect(request).toHaveBeenCalledTimes(2) })
     expect(readFrom.mock.calls.filter(([id]) => id === root)).toHaveLength(2)
     expect(readFrom.mock.calls.filter(([id]) => id === sibling)).toHaveLength(1)
@@ -438,8 +450,7 @@ describe('archive-gateway synchronization', () => {
       request,
     })
     await vi.waitFor(() => { expect(request).toHaveBeenCalledOnce() })
-    const emit = ctx.emit.bind(ctx) as unknown as (eventName: string, session: unknown, event: SessionEvent) => void
-    emit('session/event', { id: root }, event('assistant/message', 1, 'incremental'))
+    ctx.emit('session/event', Session.create(root), event('assistant/message', 1, 'incremental'))
     await vi.waitFor(() => { expect(request).toHaveBeenCalledTimes(2) })
     expect(readFrom).toHaveBeenCalledOnce()
     const payload = JSON.parse(requestBody(request.mock.calls[1]?.[1])) as {
@@ -504,8 +515,7 @@ describe('archive-gateway synchronization', () => {
       request,
     })
     await vi.waitFor(() => { expect(readFrom).toHaveBeenCalledOnce() })
-    const emit = ctx.emit.bind(ctx) as unknown as (event: string, payload: unknown) => void
-    emit('session/event', { id: root })
+    ctx.emit('session/event', Session.create(root), event('user/message', 1, 'concurrent update'))
     releaseRead?.()
     await vi.waitFor(() => { expect(request).toHaveBeenCalledTimes(2) })
     expect(readFrom).toHaveBeenCalledTimes(2)

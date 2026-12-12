@@ -94,7 +94,7 @@ const ServerEntrySchema = z.object({
   headers: z.dict(String).default({}),
   enabled: z.boolean().default(true),
   toolCallTimeoutMs: z.number(),
-  startupTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).default(30_000),
+  startupTimeoutMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(30_000),
   closeTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
   reconnect: ReconnectSchema,
 }) as z<EntryInput, McpManagedServerEntry>

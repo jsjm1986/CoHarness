@@ -80,6 +80,69 @@ const storeDomainSpec = defineDomain({
   tables: { store: domainTable<string, Record<string, JsonValue>>(zod.record(zod.string(), zod.json())) },
 })
 
+interface Registration {
+  readonly mod: LoadedMod
+  readonly agent: Agent | undefined
+  readonly kind: 'command' | 'tool'
+  readonly name: string
+  readonly dispose: () => void
+}
+
+/** Tracks the actual owner of each command and tool across mod and Agent reloads. */
+export class ModRegistrations {
+  private readonly entries = new Set<Registration>()
+  private readonly retired = new WeakSet<LoadedMod>()
+  private closed = false
+
+  /**
+   * Associate a scoped registration with its owners, including late hook returns.
+   * @param entry - registration and its exact registry disposer.
+   */
+  add(entry: Registration): void {
+    if (this.closed || this.retired.has(entry.mod)) {
+      entry.dispose()
+      throw new Error(`Mod "${entry.mod.name}" is unloaded`)
+    }
+    this.entries.add(entry)
+  }
+
+  /**
+   * Check the registrations visible in an Agent scope.
+   * @param kind - registry to inspect.
+   * @param name - registered name.
+   * @param agent - calling Agent, absent for sessionless calls.
+   * @returns whether the global or matching Agent registration is live.
+   */
+  has(kind: Registration['kind'], name: string, agent: Agent | undefined): boolean {
+    for (const entry of this.entries) {
+      if (entry.kind === kind && entry.name === name && (entry.agent === undefined || entry.agent === agent)) return true
+    }
+    return false
+  }
+
+  /**
+   * Drop bookkeeping after the Agent context has released its registry entries.
+   * @param agent - exact retiring Agent.
+   */
+  forget(agent: Agent): void {
+    for (const entry of this.entries) if (entry.agent === agent) this.entries.delete(entry)
+  }
+
+  /**
+   * Release a mod's entries or all remaining entries on bridge shutdown.
+   * @param mod - exact loaded instance, omitted for the entire bridge.
+   */
+  release(mod?: LoadedMod): void {
+    if (mod === undefined) this.closed = true
+    else this.retired.add(mod)
+    for (const entry of this.entries) {
+      if (mod !== undefined && entry.mod !== mod) continue
+      this.entries.delete(entry)
+      entry.dispose()
+    }
+  }
+}
+
 /** Options the host op table is built from. */
 export interface HostOpsOptions {
   readonly ctx: Context
@@ -88,18 +151,10 @@ export interface HostOpsOptions {
   readonly processTimeoutMs: number
   /** Deployment ceiling for a mod-provided process or HTTP timeout. */
   readonly maxProcessTimeoutMs: number
-  /**
-   * Disposers of registrations mods made, keyed by the session they were scoped to
-   * (`''` for global ones), so bridge disposal undoes them and a disposed agent's
-   * entries can be dropped.
-   */
-  readonly registrations: Map<string, Set<() => void>>
+  /** Registrations owned by individual mod instances and their Agent scopes. */
+  readonly registrations: ModRegistrations
   /** The mod that raised each in-flight `$.tool.call`, by call id, so the pipeline raises `tool.call` from it. */
   readonly callOrigins: Map<string, LoadedMod>
-  /** Names of commands mods registered, for `$.command.list` sources. */
-  readonly modCommands: Set<string>
-  /** Full names of tools mods registered, whose calls a `tool.call` hook may answer with a successful result. */
-  readonly modTools: Set<string>
   /** Redraw a session's band after a `$.ui` call that changes what it shows; absent when no surface is drawn. */
   readonly redraw?: (sessionId: string) => void
   /** Note a prompt a mod submitted, so the `prompt.submit` it raises carries the mod as its origin. */
@@ -184,13 +239,8 @@ export function createHostOps(options: HostOpsOptions): OpTable<AgentBinding> {
     if (domains === undefined) throw new Error('$.store needs a storage domain service (dsh-storage-domain), which this deployment did not compose')
     const opened = domains.open(storeDomainSpec)
     storeDomain = opened
-    const closeOnUnload = ctx.effect(
-      () => () => opened.then(domain => domain.close(), () => { /* open failed; no domain was acquired */ }),
-      'claude-code-mods: close store domain',
-    )
     void opened.catch(() => {
       if (storeDomain === opened) storeDomain = undefined
-      void closeOnUnload()
     })
     return opened
   }
@@ -216,24 +266,26 @@ export function createHostOps(options: HostOpsOptions): OpTable<AgentBinding> {
     return service
   }
 
-  function track(dispose: () => void, agent: Agent | undefined): void {
-    const key = agent?.session.id ?? ''
-    let owned = options.registrations.get(key)
-    if (owned === undefined) {
-      owned = new Set()
-      options.registrations.set(key, owned)
-    }
-    owned.add(dispose)
-  }
-
-  /** Per-plugin write chains: `$.store` read-modify-write runs one at a time per plugin. */
   const storeWrites = new Map<string, Promise<void>>()
+  let closing = false
+  ctx.effect(() => async () => {
+    closing = true
+    await Promise.all(storeWrites.values())
+    await storeDomain?.then(domain => domain.close(), () => { /* An unsuccessful open acquired no domain. */ })
+  }, 'claude-code-mods: drain store operations before close')
 
-  function serializeStore(plugin: string, write: () => Promise<void>): Promise<void> {
-    const previous = storeWrites.get(plugin) ?? Promise.resolve()
-    const next = previous.then(write, write)
-    storeWrites.set(plugin, next.catch(() => undefined))
-    return next
+  /** Acquire the domain on admission so queued operations need no new services during teardown. */
+  async function serializeStore<T>(plugin: string, run: (domain: Domain<typeof storeDomainSpec>) => T | Promise<T>): Promise<T> {
+    if (closing) throw new Error('Mod storage is closing')
+    const previous = storeWrites.get(plugin)
+    const next = Promise.all([previous, store()]).then(([, domain]) => run(domain))
+    const tail = next.then(() => undefined, () => undefined)
+    storeWrites.set(plugin, tail)
+    try {
+      return await next
+    } finally {
+      if (storeWrites.get(plugin) === tail) storeWrites.delete(plugin)
+    }
   }
 
   /** Ask the band of the event's session to redraw, when a surface is drawn at all. */
@@ -314,9 +366,7 @@ export function createHostOps(options: HostOpsOptions): OpTable<AgentBinding> {
           return { kind: 'success', ...run.text === undefined ? {} : { text: `${mod.name}: ${run.text}` } }
         },
       }
-      const dispose = registry.register(definition)
-      options.modCommands.add(lowered)
-      track(dispose, binding.agent)
+      options.registrations.add({ mod, agent: binding.agent, kind: 'command', name: lowered, dispose: registry.register(definition) })
     },
     'command.run': async (input, context) => {
       const agent = requireAgent(context, 'command.run')
@@ -338,7 +388,7 @@ export function createHostOps(options: HostOpsOptions): OpTable<AgentBinding> {
       return registry.list(agent).map((descriptor): CommandInfo => ({
         name: descriptor.name,
         description: descriptor.description,
-        source: options.modCommands.has(descriptor.name) ? 'plugin' : 'builtin',
+        source: options.registrations.has('command', descriptor.name, agent) ? 'plugin' : 'builtin',
       }))
     },
 
@@ -367,8 +417,7 @@ export function createHostOps(options: HostOpsOptions): OpTable<AgentBinding> {
           return Promise.reject(new Error(`${mod.name} registered ${fullName} but no tool.call hook answered it; add on('tool.call', { tool: '${fullName}' }, hook)`))
         },
       }
-      track(registry.register(definition), binding.agent)
-      options.modTools.add(fullName)
+      options.registrations.add({ mod, agent: binding.agent, kind: 'tool', name: fullName, dispose: registry.register(definition) })
     },
     'tool.call': async (input, context) => {
       const agent = context.binding.agent
@@ -450,12 +499,13 @@ export function createHostOps(options: HostOpsOptions): OpTable<AgentBinding> {
     'session.version': () => MODS_API_VERSION,
 
     // ---- store: one durable JSON object per plugin ----
-    'store.get': async (input, { mod }) => (await store()).table('store').get(mod.name)?.[requireString(record(input).key, '$.store.get key')],
+    'store.get': (input, { mod }) => serializeStore(mod.name, domain =>
+      domain.table('store').get(mod.name)?.[requireString(record(input).key, '$.store.get key')]),
     'store.set': async (input, { mod }) => {
       const { key, value } = record(input)
       const name = requireString(key, '$.store.set key')
-      await serializeStore(mod.name, async () => {
-        const table = (await store()).table('store')
+      await serializeStore(mod.name, async (domain) => {
+        const table = domain.table('store')
         const next = { ...table.get(mod.name), [name]: value as JsonValue }
         const encoded = stringify(next)
         if (encoded === undefined || Buffer.byteLength(encoded, 'utf8') > STORE_MAX_BYTES) {
@@ -466,15 +516,15 @@ export function createHostOps(options: HostOpsOptions): OpTable<AgentBinding> {
     },
     'store.delete': async (input, { mod }) => {
       const name = requireString(record(input).key, '$.store.delete key')
-      await serializeStore(mod.name, async () => {
-        const table = (await store()).table('store')
+      await serializeStore(mod.name, async (domain) => {
+        const table = domain.table('store')
         const current = table.get(mod.name)
         if (current === undefined || !(name in current)) return
         const { [name]: _removed, ...rest } = current
         await table.put(mod.name, rest)
       })
     },
-    'store.keys': async (_input, { mod }) => Object.keys((await store()).table('store').get(mod.name) ?? {}),
+    'store.keys': (_input, { mod }) => serializeStore(mod.name, domain => Object.keys(domain.table('store').get(mod.name) ?? {})),
 
     // ---- files: through the filesystem seam, relative to the session workspace ----
     'fs.read': async (input, context) => {
@@ -482,7 +532,14 @@ export function createHostOps(options: HostOpsOptions): OpTable<AgentBinding> {
       const resolved = await target(path, context.binding.agent, context.signal)
       const info = await fs().stat(resolved, context.signal)
       if (info?.size !== undefined && info.size > FS_MAX_BYTES) throw new Error(`$.fs.read: ${path} is larger than ${FS_MAX_BYTES} bytes`)
-      return fs().readText(resolved, context.signal)
+      const chunks: string[] = []
+      let size = 0
+      for await (const chunk of await fs().streamText(resolved, context.signal)) {
+        size += Buffer.byteLength(chunk, 'utf8')
+        if (size > FS_MAX_BYTES) throw new Error(`$.fs.read: ${path} is larger than ${FS_MAX_BYTES} bytes`)
+        chunks.push(chunk)
+      }
+      return chunks.join('')
     },
     'fs.write': async (input, context) => {
       const { path, text } = record(input)
@@ -494,7 +551,9 @@ export function createHostOps(options: HostOpsOptions): OpTable<AgentBinding> {
     'fs.list': async (input, context) => {
       const resolved = await target(requireString(record(input).path, '$.fs.list path'), context.binding.agent, context.signal)
       const entries = await fs().listDir(resolved, context.signal)
-      return entries.map((entry): FsEntry => ({ name: entry.name, kind: kindOf(entry.type), size: sizeOf(entry), isLink: false }))
+      return entries.map((entry): FsEntry => ({
+        name: entry.name, kind: kindOf(entry.type), size: sizeOf(entry), isLink: entry.isLink === true,
+      }))
     },
     'fs.exists': async (input, context) => {
       const resolved = await target(requireString(record(input).path, '$.fs.exists path'), context.binding.agent, context.signal)

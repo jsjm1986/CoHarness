@@ -13,7 +13,7 @@ Only text blocks from human `user/message` events are eligible, and a text openi
 
 ## Summary
 
-Use `dsh-session-title` to give each session a client-visible title from the first eligible human message, an optional asynchronous generator, or an explicit user rename. Accepted titles persist through replay, resume, and paging. The title stays outside model input. Newer title requests supersede older work. `refresh()` explicitly regenerates a title with the configured length limits.
+Use `dsh-session-title` to give each session a client-visible title from the first eligible human message, an optional asynchronous generator, or an explicit user rename. Accepted titles persist through replay, resume, and paging. The title stays outside model input. Newer title requests supersede older work. `refresh()` explicitly regenerates a title with the configured length limits. Cancelling a queued fallback suppresses that caller’s write. Independent automatic and explicit requests can still supply the first title.
 
 ## Table of Contents
 

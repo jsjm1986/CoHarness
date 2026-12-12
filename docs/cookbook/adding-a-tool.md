@@ -20,14 +20,13 @@ export function apply(ctx: Context) {
     description: 'Read a file from disk.',          // what the model sees
     parameters: {
       path: { type: 'string', required: true, description: 'Absolute path' },
-      limit: { type: 'number' },                     // optional by default
     },
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args, exec) {
-      // args is TYPED from the schema: { path: string; limit?: number }
+      // args is TYPED from the schema: { path: string }
       // exec carries immutable identity + token; signal is the operational field
       return readFile(args.path, { encoding: 'utf8', signal: exec.signal })
     },

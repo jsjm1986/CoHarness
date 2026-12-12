@@ -156,7 +156,7 @@ export function remoteSessionId(endpoint: string, args: Readonly<Record<string, 
 /** Rewrite only declared Session address fields for a browser transport.
  * @param endpoint - mounted Remote method.
  * @param args - original arguments; content and unrelated strings remain untouched.
- * @param map - map each declared Session ID to its wire identity.
+ * @param map - map each distinct Session address field to its wire identity once.
  * @param scopeWire - generated Agent lookup field, when this Remote is scoped.
  * @param ctx - optional Client composition containing extension policies.
  * @returns original object when no declared address changed, otherwise a detached path copy.
@@ -177,7 +177,9 @@ export function mapRemoteSessionIds(
     ...(endpoint === 'subagents/interruptByParent' ? [['childSessionId']] : []),
   ]
   let result = args
-  for (const path of paths) {
+  for (const [index, path] of paths.entries()) {
+    if (paths.some((other, earlier) => earlier < index && other.length === path.length
+      && other.every((field, i) => field === path[i]))) continue
     const rewrite = (value: unknown, offset: number): unknown => {
       if (offset === path.length) return typeof value === 'string' ? map(value as SessionId) : value
       const field = path[offset] as string

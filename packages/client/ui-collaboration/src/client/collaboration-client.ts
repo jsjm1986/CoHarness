@@ -652,6 +652,12 @@ export function conversationProject(snapshot: CollaborationSnapshot, sessionId?:
   return snapshot.context?.scope.kind === 'project' ? snapshot.context.scope.projectId : undefined
 }
 
+interface ConversationRead {
+  readonly signal: AbortSignal
+  readonly settled: Promise<void>
+  refreshed: boolean
+}
+
 function conversationUrl(sessionId: string): string {
   const address = parseClientSessionKey(sessionId)
   const path = `/account/api/conversations/${encodeURIComponent(address?.sessionId ?? sessionId)}`
@@ -740,6 +746,7 @@ export function createBrowserCollaborationTransport(options: {
       const items: CollaborationEnvironment[] = []
       for (let offset = 0; offset < ids.length; offset += 32) {
         const selected = ids.slice(offset, offset + 32)
+        const seen = new Set<string>()
         let cursor: string | null = null
         do {
           const query = new URLSearchParams({ ids: selected.join(',') })
@@ -747,6 +754,8 @@ export function createBrowserCollaborationTransport(options: {
           const page = await jsonRequest(fetcher, `/account/api/runtimes?${query}`, { signal }, environmentPage)
           items.push(...page.items)
           cursor = page.nextCursor
+          if (cursor !== null && seen.has(cursor)) throw new Error('Runtime directory repeated a cursor')
+          if (cursor !== null) seen.add(cursor)
         } while (cursor !== null && !signal.aborted)
       }
       return items
@@ -896,7 +905,8 @@ function initialSnapshot(): CollaborationSnapshot {
 export class CollaborationClient {
   private readonly store = createSnapshotStore(initialSnapshot())
   private readonly abortController = new AbortController()
-  private readonly conversationLoads = new Map<string, Promise<void>>()
+  private conversationController = new AbortController()
+  private readonly conversationLoads = new Map<string, ConversationRead>()
   private readonly conversationRefreshPending = new Set<string>()
   private membershipRevision = 0
   private contextLoad: { promise: Promise<void>; controller: AbortController } | undefined
@@ -1096,7 +1106,10 @@ export class CollaborationClient {
       .then(() => this.transport.loadContext(controller.signal))
       .then((context) => {
         if (this.disposed || controller.signal.aborted || this.contextLoad?.controller !== controller) return
-        if (this.getSnapshot().context?.user.id !== context.user.id) this.clearEnvironments()
+        if (this.getSnapshot().context?.user.id !== context.user.id) {
+          this.resetConversationRequests()
+          this.clearEnvironments()
+        }
         this.membershipRevision++
         this.store.update((draft) => {
           draft.status = 'ready'
@@ -1139,13 +1152,25 @@ export class CollaborationClient {
     return operation
   }
 
+  private resetConversationRequests(): void {
+    this.conversationController.abort()
+    this.conversationController = new AbortController()
+    this.conversationLoads.clear()
+    this.conversationRefreshPending.clear()
+  }
+
   /** Revoke account eligibility and pending context reads from an old connection generation. */
   invalidateContext(): void {
     this.membershipRevision++
     this.contextLoad?.controller.abort()
     this.contextLoad = undefined
     this.clearEnvironments()
-    this.store.update((draft) => { draft.contextVerified = false; hideOwnerProjectNames(draft.context) })
+    this.resetConversationRequests()
+    this.store.update((draft) => {
+      draft.contextVerified = false
+      draft.conversations = {}
+      hideOwnerProjectNames(draft.context)
+    })
   }
 
   /**
@@ -1154,7 +1179,7 @@ export class CollaborationClient {
    */
   async refresh(): Promise<void> {
     await this.load(true)
-    if (this.disposed || this.getSnapshot().context?.scope.kind !== 'project') return
+    if (this.disposed || !this.getSnapshot().contextVerified) return
     await Promise.all(Object.keys(this.getSnapshot().conversations)
       .map(sessionId => this.loadConversation(sessionId, { force: true })))
   }
@@ -1489,26 +1514,36 @@ export class CollaborationClient {
    * @returns settlement after the request or a deliberate no-op.
    */
   loadConversation(sessionId: string, options: { force?: boolean } = {}): Promise<void> {
+    return this.readConversation(sessionId, options.force === true)?.settled ?? Promise.resolve()
+  }
+
+  /** A failed refresh may keep the previous detail on screen, but cannot authorize reuse. */
+  private readConversation(sessionId: string, force: boolean): ConversationRead | undefined {
     const snapshot = this.getSnapshot()
     const projectId = conversationProject(snapshot, sessionId)
-    if (this.disposed || projectId === undefined) return Promise.resolve()
+    if (this.disposed || !snapshot.contextVerified || projectId === undefined) return undefined
     const existing = snapshot.conversations[sessionId]
-    const force = options.force === true
     const inFlight = this.conversationLoads.get(sessionId)
     if (inFlight !== undefined) {
-      if (!force) return Promise.resolve()
+      if (!force) return undefined
       this.conversationRefreshPending.add(sessionId)
       return inFlight
     }
-    if (existing?.status === 'ready' && !force) return Promise.resolve()
+    if (existing?.status === 'ready' && !force) return undefined
     if (existing?.status === 'ready' && existing.saving) {
       this.conversationRefreshPending.add(sessionId)
-      return Promise.resolve()
+      return undefined
     }
 
-    const operation = this.runConversationLoads(sessionId, projectId, force)
-      .finally(() => { this.conversationLoads.delete(sessionId) })
+    const { signal } = this.conversationController
+    const pending = Promise.withResolvers<void>()
+    const operation: ConversationRead = { signal, refreshed: false, settled: pending.promise }
     this.conversationLoads.set(sessionId, operation)
+    pending.resolve(this.runConversationLoads(sessionId, projectId, operation)
+      .then((refreshed) => { operation.refreshed = refreshed })
+      .finally(() => {
+        if (this.conversationLoads.get(sessionId) === operation) this.conversationLoads.delete(sessionId)
+      }))
     return operation
   }
 
@@ -1524,16 +1559,23 @@ export class CollaborationClient {
     expected: CollaborationVisibility,
   ): Promise<boolean> {
     if (this.disposed) return false
-    await this.loadConversation(sessionId, { force: true })
-    if (this.abortController.signal.aborted) return false
+    const { signal } = this.conversationController
+    const operation = this.readConversation(sessionId, true)
+    if (operation === undefined) return false
+    await operation.settled
+    if (!operation.refreshed || signal.aborted || !this.getSnapshot().contextVerified) return false
     const state = this.getSnapshot().conversations[sessionId]
     return state?.status === 'ready' && !state.saving
       && state.detail.access.visibility === expected
   }
 
-  private async runConversationLoads(sessionId: string, projectId: number, force: boolean): Promise<void> {
-    let refresh = force
+  private async runConversationLoads(sessionId: string, projectId: number, operation: ConversationRead): Promise<boolean> {
+    const { signal } = operation
+    const currentRead = (): boolean => !signal.aborted && this.conversationLoads.get(sessionId) === operation
+      && conversationProject(this.getSnapshot(), sessionId) === projectId
+    let refreshed: boolean
     do {
+      refreshed = false
       this.conversationRefreshPending.delete(sessionId)
       const existing = this.getSnapshot().conversations[sessionId]
       if (existing?.status !== 'ready') {
@@ -1542,24 +1584,27 @@ export class CollaborationClient {
         })
       }
       try {
-        const detail = await this.transport.loadConversation(sessionId, this.abortController.signal)
-        if (this.disposed || conversationProject(this.getSnapshot(), sessionId) !== projectId) return
+        const detail = await this.transport.loadConversation(sessionId, signal)
+        if (!currentRead()) return false
         if (detail.access.projectId !== projectId) throw new Error('Conversation response belongs to another project')
         this.store.update((draft) => {
           const current = draft.conversations[sessionId]
           const saving = current?.status === 'ready' && current.saving
-          draft.conversations[sessionId] = { status: 'ready', detail, saving }
+          const error = current?.status === 'ready' && current.detail.access.visibility === detail.access.visibility
+            ? current.error : undefined
+          draft.conversations[sessionId] = { status: 'ready', detail, saving, ...(error === undefined ? {} : { error }) }
         })
+        refreshed = true
       } catch (_conversationLoadFailure) {
-        if (this.disposed || conversationProject(this.getSnapshot(), sessionId) !== projectId) return
+        if (!currentRead()) return false
         if (this.getSnapshot().conversations[sessionId]?.status !== 'ready') {
           this.store.update((draft) => {
             draft.conversations[sessionId] = { status: 'error', saving: false, error: 'load-failed' }
           })
         }
       }
-      refresh = this.conversationRefreshPending.delete(sessionId)
-    } while (refresh)
+    } while (currentRead() && this.conversationRefreshPending.has(sessionId))
+    return refreshed
   }
 
   /**
@@ -1570,15 +1615,18 @@ export class CollaborationClient {
    */
   async setVisibility(sessionId: string, nextVisibility: CollaborationVisibility): Promise<void> {
     const state = this.getSnapshot().conversations[sessionId]
-    if (this.disposed || state?.status !== 'ready'
+    if (this.disposed || !this.getSnapshot().contextVerified || state?.status !== 'ready'
       || !state.detail.access.canManage || state.saving
       || state.detail.access.visibility === nextVisibility) return
+    const { signal } = this.conversationController
+    // A read issued before this write cannot confirm the new visibility.
+    this.conversationLoads.delete(sessionId)
     this.store.update((draft) => {
       draft.conversations[sessionId] = { status: 'ready', detail: state.detail, saving: true }
     })
     try {
-      await this.transport.setVisibility(sessionId, nextVisibility, this.abortController.signal)
-      if (this.abortController.signal.aborted) return
+      await this.transport.setVisibility(sessionId, nextVisibility, signal)
+      if (signal.aborted) return
       this.store.update((draft) => {
         const current = draft.conversations[sessionId]
         if (current?.status !== 'ready') return
@@ -1587,7 +1635,7 @@ export class CollaborationClient {
         if (current.detail.conversation !== null) current.detail.conversation.visibility = nextVisibility
       })
     } catch (error) {
-      if (this.abortController.signal.aborted) return
+      if (signal.aborted) return
       this.store.update((draft) => {
         const current = draft.conversations[sessionId]
         if (current?.status !== 'ready') return
@@ -1597,7 +1645,7 @@ export class CollaborationClient {
           : 'update-failed'
       })
     } finally {
-      if (this.conversationRefreshPending.delete(sessionId)) {
+      if (!signal.aborted && this.conversationRefreshPending.delete(sessionId)) {
         void this.loadConversation(sessionId, { force: true })
       }
     }
@@ -1610,6 +1658,7 @@ export class CollaborationClient {
     this.scopeSwitch?.abort()
     if (this.disposed) return
     this.disposed = true
+    this.conversationController.abort()
     this.abortController.abort()
   }
 }

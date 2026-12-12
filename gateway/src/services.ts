@@ -248,7 +248,8 @@ export interface GatewayCollaborationService {
    */
   projectForUser(projectId: number, userId: number): Awaitable<ProjectAuthorityView | null>
   access(userId: number, runtimeId: RuntimeId, sessionId: string, action: CollaborationAction): Awaitable<ConversationAccess>
-  listConversations(userId: number, runtimeId: RuntimeId, projectId: number): Awaitable<ConversationCollaborationView[]>
+  /** Limit participant aggregation to one root when returning conversation details. */
+  listConversations(userId: number, runtimeId: RuntimeId, projectId: number, rootSessionId?: string): Awaitable<ConversationCollaborationView[]>
   /** Account-wide, ACL-filtered conversation catalog for the multi-runtime workbench. */
   listAccountConversations?(userId: number): Awaitable<AccountConversationView[]>
   readableSessionIds(userId: number, runtimeId: RuntimeId, projectId: number, sessionIds: readonly string[]): Awaitable<string[]>

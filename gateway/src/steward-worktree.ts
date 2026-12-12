@@ -53,7 +53,9 @@ export async function prepareStewardWorktree(
   await context.plugin(LocalSubprocessRuntime)
   const allowed = scrubbedGatewayChildEnv()
   const environment: NodeJS.ProcessEnv = Object.fromEntries(Object.keys(process.env).map(key => [key, undefined]))
-  Object.assign(environment, allowed, { LC_ALL: 'C' })
+  Object.assign(environment, allowed, {
+    LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+  })
   const executable = await context.subprocess.resolveExecutable('git', allowed, signal)
   const git = async (args: string[]): Promise<void> => {
     const collected = { maxBytes: 1024 * 1024 }

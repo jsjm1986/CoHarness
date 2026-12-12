@@ -34,7 +34,7 @@ kind: "package-reference"
 <a id="exit-lifecycle"></a>
 ## 退出生命周期
 
-stdin EOF 和 `SIGTERM` 会 dispose（释放资源）根上下文，等待完全停稳后以 0 退出；`SIGINT` 完成同样的 dispose 后以 130 退出。EOF 可能按[分发 Agent Note](../../../.agents/notes/implemented/architecture/2026-07-10-single-file-executable-sdk-runtime-distribution.zh.md) 所述截断正在处理的轮次。`jsonrpc` 插件拥有先响应再退出的协议关闭流程；两条路径均幂等，即使发生竞态也安全。
+标准输入结束（EOF）或收到 `SIGTERM` 后，bin 会等待根上下文完成 dispose（资源释放），然后以 0 退出。收到 `SIGINT` 后会完成同样的资源释放，再以 130 退出。若启动期间收到 EOF，bin 会等启动成功后再释放根上下文。启动失败时仍以非零状态码退出。EOF 可能按[分发 Agent Note](../../../.agents/notes/implemented/architecture/2026-07-10-single-file-executable-sdk-runtime-distribution.zh.md) 所述截断正在处理的轮次。`jsonrpc` 插件在退出前发送协议关闭响应。两条关闭路径均幂等，即使发生竞态也安全。
 
 <a id="stdout-is-the-protocol"></a>
 ## stdout 是协议
@@ -55,7 +55,7 @@ stdout 只承载 JSON-RPC 帧。bin 和启动守卫在 stderr 上输出诊断，
 
 - **bin 无法证明配置提供 JSON-RPC 服务**：不含 `dsh-sdk-jsonrpc-server` 条目的有效配置也能成功启动，但不会提供任何服务。
 - **不存在内置或默认配置**：每次启动都必须提供 `DSH_CORDIS_CONFIG` 或位置路径；部署方负责完整的插件树和 stdout 纪律。
-- **stdin EOF 会截断正在处理的工作**：客户端消失时立即释放根上下文；需要有序完成的调用方应使用协议级 `shutdown` 请求。
+- **stdin EOF 会截断正在处理的工作** — 启动完成后，客户端断开会立即触发根上下文释放。需要有序完成的调用方应使用协议级 `shutdown` 请求。
 
 <a id="dev-note"></a>
 ### 开发备注

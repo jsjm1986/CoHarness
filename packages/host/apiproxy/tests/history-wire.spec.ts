@@ -156,7 +156,7 @@ function conversation(): HistoryValue {
   const unicodeTexts = ['你', '好', '🙂', '世界'] as const
   const toolView: ToolEventView = { for: 'call', view: { card: 'terminal', title: 'ls' } }
   const projections: SessionProjectionsBlock = {
-    asOfSeq: 20,
+    asOfSeq: 17,
     values: { sessionListMetadata: { blank: false, visibleContentSeq: 6, lastPromptAt: 1000 } },
   }
   const events: HistoryEntry[] = [
@@ -224,6 +224,9 @@ describe('history wire codec', () => {
     const { encoded, decoded, wire } = roundTrip(value, DEFAULT_HISTORY_PAGE_TARGET_BYTES)
     expect(decoded.events).toStrictEqual(value.events)
     expect(decoded.projections).toStrictEqual(value.projections)
+    const lastSeq = decoded.events?.at(-1)?.event?.seq
+    expect(lastSeq).toBe(17)
+    expect(decoded.projections?.asOfSeq).toBe(lastSeq)
     expect(decoded.hasMore).toBe(false)
     expect(decoded.omittedSpans).toBeUndefined()
     const records = (wire as { records: Array<{ event?: SessionEvent }> }).records
@@ -442,14 +445,14 @@ describe('history wire codec', () => {
 
   it('binary-searches large multi-group pages to the exact largest fitting suffix', () => {
     const events: HistoryEntry[] = []
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 630; i++) {
       events.push(i % 2 === 0 ? userEntry(i, 1000 + i, `turn-${String(i)}-${'x'.repeat(80)}`) : assistantEntry(i, 1000 + i, `reply-${String(i)}-${'y'.repeat(80)}`))
     }
     const value: HistoryValue = { events, hasMore: false }
     const suffixFrom70 = encodeHistoryServerResponse(RPC, {
       events: events.filter(entry => entry.event.seq >= 70),
       hasMore: true,
-    }, DEFAULT_HISTORY_PAGE_TARGET_BYTES)
+    }, Number.MAX_SAFE_INTEGER)
     const exactBytes = utf8Bytes(suffixFrom70)
 
     const fit = encodeHistoryServerResponse(RPC, value, exactBytes)

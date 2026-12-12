@@ -38,7 +38,7 @@ describe('ConversationArchiveService', () => {
     const query = vi.fn().mockResolvedValueOnce({ rows: [{ runtime_id: runtimeUUID }] })
       .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] }).mockResolvedValueOnce({ rows: [{ runtime_id: runtimeUUID }] })
       .mockResolvedValueOnce({ rows: [] })
-    const service = new ConversationArchiveService({ ...context, pool: { query } as unknown as Pool })
+    const service = new ConversationArchiveService({ ...context, pool: Object.assign(new Pool(), { query }) })
     expect(await service.hasPendingCommands({ kind: 'user', id: 2 })).toBe(true)
     expect(await service.hasPendingCommands({ kind: 'project', id: 3 })).toBe(false)
     expect(query.mock.calls[1]?.[1]).toEqual(['org-1', 'user', 2, runtimeUUID])
@@ -48,7 +48,7 @@ describe('ConversationArchiveService', () => {
 
   it('projects bounded administrator list rows', async () => {
     const query = vi.fn(async () => ({ rows: [archiveRow], rowCount: 1 }))
-    const service = new ConversationArchiveService({ ...context, pool: { query } as unknown as Pool })
+    const service = new ConversationArchiveService({ ...context, pool: Object.assign(new Pool(), { query }) })
     await expect(service.adminList({ query: 'Archive', limit: 10 })).resolves.toEqual([expect.objectContaining({
       rootSessionId: 'session-1', title: 'Archive', creator: { id: 2, displayName: 'Worker' },
       state: 'archived', childCount: 1, messageCount: 4,
@@ -59,7 +59,7 @@ describe('ConversationArchiveService', () => {
 
   it('sanitizes stored titles and skips injected search rows in list projections', async () => {
     const query = vi.fn(async () => ({ rows: [archiveRow], rowCount: 1 }))
-    const service = new ConversationArchiveService({ ...context, pool: { query } as unknown as Pool })
+    const service = new ConversationArchiveService({ ...context, pool: Object.assign(new Pool(), { query }) })
     await service.adminList({ limit: 10 })
     const text = (query.mock.calls[0] as unknown as [string])[0]
     expect(text).toContain('harness.human_session_title(COALESCE(a.title,r.title))')
@@ -72,7 +72,7 @@ describe('ConversationArchiveService', () => {
       .mockResolvedValueOnce({ rows: [archiveRow], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [], rowCount: 0 })
       .mockResolvedValueOnce({ rows: [], rowCount: 0 })
-    const service = new ConversationArchiveService({ ...context, pool: { query } as unknown as Pool })
+    const service = new ConversationArchiveService({ ...context, pool: Object.assign(new Pool(), { query }) })
     await service.detail(archiveId)
     const text = (query.mock.calls[1] as unknown as [string])[0]
     expect(text).toContain('harness.human_session_title(s.title) title')
@@ -86,11 +86,20 @@ describe('ConversationArchiveService', () => {
         { session_id: 'session-1', seq: '0', event_type: 'user/message', occurred_at_ms: '1000', event: { content: 'hello' } },
         { session_id: 'session-1', seq: '1', event_type: 'assistant/message', occurred_at_ms: '1001', event: { content: 'world' } },
       ], rowCount: 2 })
-    const service = new ConversationArchiveService({ ...context, pool: { query } as unknown as Pool })
+    const service = new ConversationArchiveService({ ...context, pool: Object.assign(new Pool(), { query }) })
     await expect(service.detail(archiveId, 0, 1)).resolves.toMatchObject({
       record: { rootSessionId: 'session-1' }, descendants: [{ sessionId: 'session-1' }],
       events: [{ seq: 0, type: 'user/message', data: { content: 'hello' } }], hasMore: true,
     })
+  })
+
+  it('reports a page refused by the database without reading event payloads', async () => {
+    const query = vi.fn()
+      .mockResolvedValueOnce({ rows: [archiveRow], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+      .mockResolvedValueOnce({ rows: [{ too_large: true, event: null }], rowCount: 1 })
+    const service = new ConversationArchiveService({ ...context, pool: Object.assign(new Pool(), { query }) })
+    await expect(service.exportDetail(archiveId)).rejects.toMatchObject({ code: 'ARCHIVE_TOO_LARGE', status: 413 })
   })
 
   it('rejects an archive tree that exceeds the descendant budget', async () => {
@@ -102,7 +111,7 @@ describe('ConversationArchiveService', () => {
         })),
         rowCount: 10_001,
       })
-    const service = new ConversationArchiveService({ ...context, pool: { query } as unknown as Pool })
+    const service = new ConversationArchiveService({ ...context, pool: Object.assign(new Pool(), { query }) })
     await expect(service.detail(archiveId)).rejects.toMatchObject({
       code: 'ARCHIVE_TOO_LARGE', status: 413,
     })
@@ -114,7 +123,7 @@ describe('ConversationArchiveService', () => {
       .mockResolvedValueOnce({ rows: [archiveRow], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [], rowCount: 0 })
       .mockResolvedValueOnce({ rows: [], rowCount: 0 })
-    const service = new ConversationArchiveService({ ...context, pool: { query } as unknown as Pool })
+    const service = new ConversationArchiveService({ ...context, pool: Object.assign(new Pool(), { query }) })
     const reader = vi.fn(async () => ({
       title: '来自运行时',
       descendants: [{ sessionId: 'session-1', parentSessionId: null, title: '来自运行时' }],
@@ -126,7 +135,7 @@ describe('ConversationArchiveService', () => {
       record: { title: '来自运行时' },
       events: [{ data: { content: 'runtime' } }],
     })
-    expect(reader).toHaveBeenCalledWith({ kind: 'user', id: 2, runtimeId: runtimeUUID, nodeId: context.nodeId }, 'session-1', 0, 200, undefined)
+    expect(reader).toHaveBeenCalledWith({ kind: 'user', id: 2, runtimeId: runtimeUUID, nodeId: context.nodeId }, 'session-1', 0, 200, undefined, undefined)
   })
 
   it('keeps the indexed detail when a runtime returns an oversized page', async () => {
@@ -134,7 +143,7 @@ describe('ConversationArchiveService', () => {
       .mockResolvedValueOnce({ rows: [archiveRow], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [], rowCount: 0 })
       .mockResolvedValueOnce({ rows: [], rowCount: 0 })
-    const service = new ConversationArchiveService({ ...context, pool: { query } as unknown as Pool })
+    const service = new ConversationArchiveService({ ...context, pool: Object.assign(new Pool(), { query }) })
     service.setRuntimeReader(async () => ({
       title: 'untrusted',
       descendants: [],
@@ -390,6 +399,42 @@ describe('ConversationArchiveService', () => {
     expect(insert?.[0]).toContain("status='pending'")
     expect(insert?.[1]).toEqual(['org-1', archiveId, 7])
     expect(calls.some(([text]) => text.includes('INSERT INTO harness.conversation_archive_records'))).toBe(false)
+  })
+
+  it('checks the transaction during both long attachment reads and stops if the connection fails', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-archive-progress-'))
+    temporaryRoots.push(root)
+    const file = join(root, 'owned.bin'), content = Buffer.alloc(200_000, 3)
+    await writeFile(file, content)
+    const row = { id: 'file', archive_id: archiveId, local_path: file, attempts: 1,
+      expected_sha256: createHash('sha256').update(content).digest('hex'), expected_bytes: String(content.length) }
+    let checks = 0, fail = true
+    const client = {
+      query: vi.fn(async (text: string) => {
+        if (text.startsWith('SELECT id::text,archive_id,local_path')) return { rows: [row] }
+        if (text === 'SELECT 1') {
+          checks++
+          if (fail) throw new Error('lost cleanup transaction')
+        }
+        return { rows: [] }
+      }),
+      release: vi.fn(),
+    }
+    const pool = Object.assign(new Pool(), { connect: vi.fn(async () => client) })
+    const service = new ConversationArchiveService({ ...context, pool }, 30, undefined, false, undefined, undefined, new ArchiveFileStaging(root))
+    let elapsed = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed += 60_000)
+    try {
+      expect(await service.cleanupDue()).toBe(0)
+      expect(checks).toBe(1)
+      expect((await stat(file)).size).toBe(content.length)
+      fail = false
+      expect(await service.cleanupDue()).toBe(1)
+      expect(checks).toBeGreaterThan(2)
+      await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('does not recursively remove a directory recorded as a content path', async () => {

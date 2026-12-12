@@ -335,6 +335,23 @@ describe('release families', () => {
     expect(() => { vendor.validatePayload(vendored, []) }).toThrow(/empty tarball/)
   })
 
+  it('requires the vendor entry points, declaration files and exported source trees', () => {
+    const vendor = releaseFamily('vendor')
+    const library = member('vendor/example', '@deepseek-ai/example', {
+      bin: { example: './bin.js' }, types: 'lib/types/index.d.ts', main: 'lib/index.js',
+      files: ['lib/types/**/*.d.ts.map', 'src', 'bin.js'],
+      exports: { '.': { default: './lib/index.js', browser: './lib/browser.js' }, './src/*': './src/*' },
+    })
+    const files = ['bin.js', 'lib/index.js', 'lib/browser.js', 'lib/types/index.d.ts', 'lib/types/index.d.ts.map', 'src/deep/file.ts']
+      .map(path => 'package/' + path)
+    expect(() => { vendor.validatePayload(library, files) }).not.toThrow()
+    for (const missing of files) {
+      expect(() => { vendor.validatePayload(library, files.filter(path => path !== missing)) }).toThrow(/missing/)
+    }
+    const cli = member('vendor/example', '@deepseek-ai/example', { bin: 'cli.js' })
+    expect(() => { vendor.validatePayload(cli, files) }).toThrow(/cli.js/)
+  })
+
   it('drives the installed entry only for the family that publishes one', () => {
     expect(releaseFamily('dsh').installedEntry).toEqual({ packageName: '@deepseek-ai/dsh', binPath: 'lib/bin.js' })
     expect(releaseFamily('vendor').installedEntry).toBeUndefined()

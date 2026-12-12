@@ -119,8 +119,8 @@ export class AssistantStreamAttempt {
   }
 
   /** Safe visible prefix when cancellation interrupts the attempt. */
-  interruptedBlocks(): ContentBlock[] {
-    return this.assembler.interruptedBlocks()
+  interrupted(): ReturnType<BlockAssembler['interrupted']> {
+    return this.assembler.interrupted()
   }
 
   /** Latest adapter-reported usage in the stream. */

@@ -1120,7 +1120,7 @@ function SearchResults({
         )}
         {results.hasMore && (
           <div className={css.searchStatus}>
-            {t('search.hasMore', { n: resultLimit })}
+            {t('search.hasMore', { n: results.items.length })}
           </div>
         )}
       </div>
@@ -1315,9 +1315,7 @@ export function WorkspaceBrowser({
     setRevealSessionId(current => current === sessionId ? undefined : current)
   }
   const onSessionUnarchive = (sessionId: SessionId): void => {
-    unarchiveSession(sessionId).catch((reason: unknown) => {
-      console.warn('session unarchive rejected:', reason)
-    })
+    void unarchiveSession(sessionId)
   }
   const home = useHostDescription(description => description?.home)
   const viewportMode = useViewport(state => state.mode)

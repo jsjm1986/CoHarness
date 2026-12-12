@@ -20,6 +20,7 @@ import {
 } from '../collaboration.ts'
 import type { PostgresRuntimeContext } from './runtime-context.ts'
 import { publicNumber } from './runtime-context.ts'
+import { claimInteractionResponse } from './interaction-response.ts'
 import { transaction, type Queryable } from './database.ts'
 import type { ConversationVisibility } from './conversation-repository.ts'
 import type { ProjectActivityOptions, ProjectActivityPage } from '../services.ts'
@@ -430,9 +431,9 @@ export class PostgresCollaborationService {
     return result.receipt
   }
 
-  async listConversations(userId: number, runtimeId: RuntimeId, projectId: number): Promise<ConversationCollaborationView[]> {
+  async listConversations(userId: number, runtimeId: RuntimeId, projectId: number, rootSessionId?: string): Promise<ConversationCollaborationView[]> {
     const local = await this.localContent(runtimeId)
-    if (local !== undefined) return local.listConversations(userId,runtimeId,projectId)
+    if (local !== undefined) return local.listConversations(userId, runtimeId, projectId, rootSessionId)
     if (await this.projectForUser(projectId, userId) === null) throw new CollaborationDeniedError('not-member')
     const result = await this.context.pool.query<{
       session_id: string
@@ -469,6 +470,7 @@ export class PostgresCollaborationService {
       LEFT JOIN harness.users participant ON participant.id=cp.user_id
         AND participant.organization_id=cp.organization_id
       WHERE r.organization_id=$1 AND ${this.runtimePredicate('r', runtimeId)} AND p.public_id=$2 AND r.id=r.root_session_id
+        AND ($4::text IS NULL OR r.id=$4)
         AND harness.project_computer_use_allowed(actor.organization_id,actor.id,p.id)
         AND r.status<>'deleted'
         AND (membership.role='admin' OR r.visibility='project' OR creator.id=actor.id)
@@ -477,7 +479,7 @@ export class PostgresCollaborationService {
             WHERE sp.organization_id=actor.organization_id AND sp.user_id=actor.id AND sp.node_id=harness.project_node_id(p.organization_id,p.id) AND sp.enabled)
           OR p.kind<>'steward' AND (membership.role='admin' OR member.user_id IS NOT NULL))
       GROUP BY r.organization_id,r.runtime_namespace,r.id,creator.public_id,creator.display_name
-      ORDER BY r.updated_at DESC,r.runtime_namespace,r.id`, [this.context.organizationId, projectId, userId])
+      ORDER BY r.updated_at DESC,r.runtime_namespace,r.id`, [this.context.organizationId, projectId, userId, rootSessionId ?? null])
     return result.rows.map(row => ({
       sessionId: row.session_id,
       creatorUserId: publicNumber(row.creator_public_id, 'user'),
@@ -686,13 +688,10 @@ export class PostgresCollaborationService {
           && locked.access.visibility === 'private' && creatorUserId !== userId)) {
         throw new CollaborationDeniedError('forbidden')
       }
-      const responderId = locked.authority.userId
-      const inserted = await client.query(`INSERT INTO harness.conversation_interaction_responses(
-        organization_id,runtime_id,interaction_kind,interaction_id,conversation_id,responder_user_id,outcome,call_id
-      ) VALUES($1,$8,$2,$3,$4,$5,$6::jsonb,$7)
-      ON CONFLICT(organization_id,runtime_namespace,interaction_kind,interaction_id) DO NOTHING`,
-      [this.context.organizationId, kind, interactionId, locked.access.root_session_id, responderId, JSON.stringify(outcome), callId ?? null, runtimeId])
-      return inserted.rowCount === 1
+      return claimInteractionResponse(client, 'harness', {
+        organizationId: this.context.organizationId, runtimeId, rootId: locked.access.root_session_id, responderId: locked.authority.userId,
+        kind, interactionId, outcome, callId,
+      })
     })
   }
 

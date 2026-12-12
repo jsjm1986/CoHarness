@@ -43,6 +43,14 @@ interface WorkspaceOwner {
   workspaceId: WorkspaceId
 }
 
+function draftStore(key: 'localStorage' | 'sessionStorage'): Storage | undefined {
+  try { return globalThis[key] }
+  catch {
+    // Browsers can deny access to the storage object itself.
+    return undefined
+  }
+}
+
 function loadActiveDrafts(storage: Storage | undefined, name: string): Map<WorkspaceId, ActiveDraft> {
   if (storage === undefined) return new Map()
   try {
@@ -430,10 +438,10 @@ export class WorkspaceRuntime implements IWorkspaces {
     // Programmatic clients can instantiate this service without a browser Location.
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     const runtimeId = new URLSearchParams(globalThis.location?.search).get('dshRuntime')
-    if (runtimeId === null) return { storage: globalThis.localStorage, name: ACTIVE_DRAFTS_KEY }
+    if (runtimeId === null) return { storage: draftStore('localStorage'), name: ACTIVE_DRAFTS_KEY }
     const accountId = this.rootCtx.get('projectUiPolicy')?.getSnapshot().verifiedAccountId
     if (accountId === undefined) return undefined
-    return { storage: globalThis.sessionStorage, name: `dsh.workspace.drafts.v2.account:${accountId}.runtime:${runtimeId}` }
+    return { storage: draftStore('sessionStorage'), name: `dsh.workspace.drafts.v2.account:${accountId}.runtime:${runtimeId}` }
   }
 
   private restoreDrafts(): void {

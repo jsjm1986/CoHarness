@@ -144,7 +144,7 @@ agent-presets:
   modeSelectionEnabled: false
 ```
 
-The default is read per resolution rather than snapshotted, so a hot-reloaded document takes effect on the next session created and every running session stays on the preset it was composed from. Clearing the user field re-inherits the composition default. A default naming a preset no root supplies is stored without complaint and fails at the next `resolve()` — the roster is a live directory, so a name absent now may exist by the time a session asks for it.
+The default is read per resolution rather than snapshotted, so a hot-reloaded document takes effect on the next session created and every running session stays on the preset it was composed from. Clearing the user field re-inherits the composition default. Deleting a preset clears the saved selection only if it still names that preset when the settings provider writes. A default naming a preset no root supplies is stored without complaint and fails at the next `resolve()` — the roster is a live directory, so a name absent now may exist by the time a session asks for it.
 
 `modeSelectionEnabled` (base `true`) decides whether an unnamed session consults the saved `default` at all: while `false` the effective default is `config.default` for every unnamed session and the saved value stays parked until the flag returns. The roster reports both halves of that answer — the flag itself and `isDefault` already resolved — so a client with no settings access stays consistent with the surfaces that have one. Running sessions keep their composition either way; the flag only removes the choice from new-session surfaces.
 

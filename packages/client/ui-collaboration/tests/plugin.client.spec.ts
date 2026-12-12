@@ -295,6 +295,7 @@ describe('ui-collaboration apply', () => {
         credentials: 'same-origin',
       }))
       await b.fiber.dispose()
+      expect(b.policy.getSnapshot().scope).toBe('personal')
       await b.scope.switchScope({ kind: 'personal' })
       await share.setVisibility('private')
     } finally {
@@ -330,6 +331,30 @@ describe('ui-collaboration apply', () => {
     } finally {
       b.restore()
     }
+  })
+
+  it('does not reuse a cached project visibility after a failed refresh', async () => {
+    const b = await bench(baseContext)
+    try {
+      const confirm = () => b.ctx.waterfall('sessions/confirm-blank-reuse', {
+        sessionId: 'private-blank' as SessionId, options: { visibility: 'private' },
+      }, () => Promise.resolve(true))
+      await expect(confirm()).resolves.toBe(true)
+      b.fetcher.mockRejectedValueOnce(new Error('offline'))
+      await expect(confirm()).resolves.toBe(false)
+      await expect(confirm()).resolves.toBe(true)
+    } finally { b.restore(); await b.ctx.fiber.dispose() }
+  })
+
+  it('checks a project target from a personal pane', async () => {
+    const b = await bench({ ...baseContext, scope: { kind: 'personal' } })
+    try {
+      const options: SessionCreateOptions = { runtimeTarget: { kind: 'project', projectId: 9 }, visibility: 'project' }
+      b.fetcher.mockRejectedValueOnce(new Error('offline'))
+      await expect(b.ctx.waterfall('sessions/confirm-blank-reuse', {
+        sessionId: 'private-blank' as SessionId, options,
+      }, () => Promise.resolve(true))).resolves.toBe(false)
+    } finally { b.restore(); await b.ctx.fiber.dispose() }
   })
 
   it('preserves create options in personal scope, refreshes on connection reset, and tears down every entry', async () => {

@@ -13,6 +13,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Translator from '../src/index.ts'
 
+/**
+ * Release dependent fixtures in reverse order even if a disposer fails.
+ * @param cleanups - pending disposers owned by one test.
+ */
+export async function releaseStorageFixtures(cleanups: Array<() => Promise<void>>): Promise<void> {
+  const failures: unknown[] = []
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    try { await cleanup() } catch (error) { failures.push(error) }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'Translation storage fixture teardown failed')
+}
+
 /** One external anonymous request, with only the relevant protocol facts. */
 export interface StorageWireCall { provider: 'bing' | 'google'; path: string; text: string; source: string; target: string }
 /** Fixture-owned response control; no Host or model requests are intercepted. */

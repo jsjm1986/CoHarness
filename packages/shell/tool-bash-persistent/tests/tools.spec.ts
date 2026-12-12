@@ -105,6 +105,9 @@ type StubMode =
   | 'exit-after-send'
   | 'drain-exit'
   | 'drain-completion'
+  | 'drain-rollover'
+  | 'drain-shorter'
+  | 'drain-split'
   | 'drain-echoed-end'
   | 'drain-torn'
   | 'drain-flood'
@@ -155,11 +158,12 @@ class StubPtySession implements TerminalBackendSession {
       return this.operation(done)
     }
     if (this.mode === 'drain-flood') {
+      request.signal?.throwIfAborted()
       // An unbounded producer keeps the capture growing through every drain
       // read without ever printing the end marker; only the command deadline
       // ends the wait.
       const start = /__DSH_PERSISTENT_BASH_START_[^_]+(?:-[^_]+)*__/.exec(request.text)?.[0]
-      const output = request.text.length > 0 ? `${start ?? ''}\n` : ''
+      const output = request.text.length > 0 ? `${start ?? ''}\nstill running\n` : ''
       this.scrollback += output
       return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
     }
@@ -201,7 +205,8 @@ class StubPtySession implements TerminalBackendSession {
       setTimeout(() => { this.statusValue = { kind: 'exited', exitCode: 0, signal: null } }, 5)
       return this.operation(Promise.resolve(settled))
     }
-    if (this.mode === 'drain-completion') {
+    if (this.mode === 'drain-completion' || this.mode === 'drain-rollover'
+      || this.mode === 'drain-shorter' || this.mode === 'drain-split') {
       // The end marker's bytes are still in flight when the premature
       // stdin_read settles: the first send captures only the start, and the
       // completion reaches the scrollback through the drain reads.
@@ -209,11 +214,15 @@ class StubPtySession implements TerminalBackendSession {
         const start = /__DSH_PERSISTENT_BASH_START_[^_]+(?:-[^_]+)*__/.exec(request.text)?.[0]
         const end = /__DSH_PERSISTENT_BASH_END_[^:]+:/.exec(request.text)?.[0]
         const output = `${start ?? ''}\n`
-        this.scrollback += output
         const completion = `full output\n${end ?? ''}0\n${this.motd}`
+        const rollover = this.mode === 'drain-rollover' || this.mode === 'drain-shorter'
+        const padding = completion.length + (this.mode === 'drain-shorter' ? 512 : 0)
+        this.scrollback = rollover
+          ? 'x'.repeat(padding) + output
+          : output + (this.mode === 'drain-split' ? `full output\n${end ?? ''}` : '')
         // The settle-to-first-read gap is synchronous, so a short timer keeps
         // the in-flight completion invisible until the drain pause reads.
-        setTimeout(() => { this.scrollback += completion }, 5)
+        setTimeout(() => { this.scrollback = output + completion }, 5)
         return this.operation(Promise.resolve(this.result(output, 'stdin_read')))
       }
       return this.operation(Promise.resolve(this.result('', 'stdin_read')))
@@ -568,14 +577,17 @@ describe('tool-bash-persistent', () => {
     expect(result).not.toContain('DSH_PERSISTENT_BASH_START')
   })
 
-  it('completes through the in-flight drain when the end marker arrives after a premature stdin_read', async () => {
-    const { ctx, owner, stub } = await setup({ backendType: 'stub' })
-    await call(ctx, owner, 'warm up')
-    stub.sessions[0]!.mode = 'drain-completion'
-    const result = text(await call(ctx, owner, 'flooding'))
-    expect(result.startsWith('full output')).toBe(true)
-    expect(result).not.toContain('beginning of this command output was dropped')
-  })
+  it.each(['drain-completion', 'drain-rollover', 'drain-shorter', 'drain-split'] as const)(
+    'captures the final output after a premature stdin_read in %s',
+    async (mode) => {
+      const { ctx, owner, stub } = await setup({ backendType: 'stub' })
+      await call(ctx, owner, 'warm up')
+      stub.sessions[0]!.mode = mode
+      const result = text(await call(ctx, owner, 'flooding'))
+      expect(result.startsWith('full output')).toBe(true)
+      expect(result).not.toContain('beginning of this command output was dropped')
+    },
+  )
 
   it('keeps draining past an echoed wrapper end marker until the real exit status arrives', async () => {
     const { ctx, owner, stub } = await setup({ backendType: 'stub' })
@@ -609,6 +621,7 @@ describe('tool-bash-persistent', () => {
     stub.sessions[0]!.mode = 'drain-flood'
     const result = text(await call(ctx, owner, 'flood'))
     expect(result).toContain('timed out')
+    expect(result).toContain('still running')
   }, 15_000)
 
   it('does not attribute old scrollback truncation to a complete current command', async () => {

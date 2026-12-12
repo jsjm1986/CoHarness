@@ -416,7 +416,10 @@ export class LocaleRuntime {
     }
     for (const [locale, entries] of pairs) locales.set(localeKey(locale), entries)
     this.publish(this.snapshot.active, false)
+    let disposed = false
     return () => {
+      if (disposed) return
+      disposed = true
       const owner = this.dicts.get(ns)
       /* v8 ignore next -- defensive: a namespace's locales map is created on
        * first register and never removed, so the disposer always finds it. */

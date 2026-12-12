@@ -7,13 +7,13 @@ import { TeamError } from './error.ts'
  * Normalize one required human-authored string.
  * @param value - raw input value.
  * @param field - diagnostic field name.
- * @param maxLength - maximum normalized character count.
+ * @param maxLength - maximum Unicode code points after trimming.
  * @returns trimmed non-empty text.
  */
 export function requiredText(value: string, field: string, maxLength: number): string {
   const text = value.trim()
   if (text.length === 0) throw new TeamError(`${field} must be non-empty`, 'TEAM_INVALID_ARGUMENT')
-  if (text.length > maxLength) {
+  if (text.length > maxLength && (text.length > 2 * maxLength || Array.from(text).length > maxLength)) {
     throw new TeamError(`${field} exceeds ${maxLength} characters`, 'TEAM_INVALID_ARGUMENT')
   }
   return text
@@ -30,7 +30,7 @@ function writeScope(value: string): string {
   }
   const normalized = value.replaceAll('\\', '/').replace(/^\.\//u, '').replace(/\/+$/u, '')
   const segments = normalized.split('/')
-  if (normalized.length === 0 || normalized.startsWith('/') || /^[a-z]:/iu.test(normalized)
+  if (normalized.length === 0 || normalized.includes('\0') || normalized.startsWith('/') || /^[a-z]:/iu.test(normalized)
     || segments.some(segment => segment.length === 0 || segment === '.' || segment === '..')) {
     throw new TeamError(`invalid workspace-relative write scope ${JSON.stringify(value)}`, 'TEAM_INVALID_WRITE_SCOPE')
   }

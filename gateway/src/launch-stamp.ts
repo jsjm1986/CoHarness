@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import type { GatewayConfig } from './config.ts'
 import { readReleaseRuntimeDigest, runtimeDependencyDigest, runtimeTreeDigest } from './runtime-dependency-fingerprint.ts'
 import { readSystemdProjectSupervisor } from './systemd-project-supervisor.ts'
@@ -103,7 +103,7 @@ function supervisorDigest(cfg: GatewayConfig): string | undefined {
   const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js'
   const modules = ['local-runtime-supervisor', 'local-runtime-protocol', 'local-runtime-owner', 'local-runtime-owner-win32-acl',
     'local-runtime-control', 'local-runtime-darwin', 'local-runtime-linux', 'local-runtime-win32-job', 'runtime-shutdown', 'runtime-log',
-    'node-private-file', 'child-command', 'child-environment']
+    'node-private-file', 'child-command', 'child-environment', 'windows-system-executable']
   return createHash('sha256').update(JSON.stringify(modules.map(name =>
     [name, fileDigest(fileURLToPath(new URL(`./${name}.${extension}`, import.meta.url)))],
   ))).digest('hex')
@@ -121,12 +121,21 @@ function preloadAt(command: readonly string[], index: number): boolean {
   return ['--import', '--require', '-r'].includes(command[index - 1] ?? '')
 }
 
+/** Node options may precede the entry script. Paths after the Web subcommand belong to the application. */
+function entryPaths(command: readonly string[]): string[] {
+  const executable = command[0] ?? ''
+  if (executable !== process.execPath && !/^node(?:js|\.exe)?$/iu.test(basename(executable))) return command.slice(1, 2)
+  const web = command.indexOf('web', 1)
+  return command.slice(1, web === -1 ? undefined : web)
+    .filter((entry, index) => isAbsolute(entry) && !preloadAt(command, index + 1))
+}
+
 function configuredCli(command: readonly string[]): string | undefined {
   const executable = command[0]
   const direct = executable === 'dsh'
     ? (process.env.PATH ?? '').split(delimiter).filter(Boolean).map(path => join(path, executable)).find(existsSync)
     : executable
-  for (const entry of [direct, command[1]]) {
+  for (const entry of [direct, ...entryPaths(command)]) {
     const root = entry === undefined ? undefined : packageContaining(entry)
     if (root === undefined) continue
     const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { name?: string }
@@ -164,11 +173,12 @@ function codeDigest(cfg: GatewayConfig): string | undefined {
 function commandSignature(cfg: GatewayConfig): string[] {
   const cli = join(cfg.dshRepoRoot, 'apps', 'cli')
   const commands = new Map([[join(cli, 'lib', 'bin.js'), 'apps/cli/lib/bin.js'], [join(cli, 'src', 'bin.ts'), 'apps/cli/src/bin.ts']])
+  const entries = new Set(entryPaths(cfg.dshCommand))
   return cfg.dshCommand.map((element, index) => {
     if (index === 0 && element === process.execPath) return `node:${process.version}`
     const shipped = commands.get(element)
     if (shipped !== undefined) return `${shipped}:${fileDigest(element)}`
-    if ((index <= 1 || preloadAt(cfg.dshCommand, index)) && isAbsolute(element) && statSync(element, { throwIfNoEntry: false })?.isFile()) {
+    if ((index === 0 || entries.has(element) || preloadAt(cfg.dshCommand, index)) && isAbsolute(element) && statSync(element, { throwIfNoEntry: false })?.isFile()) {
       return `sha256:${fileDigest(element)}`
     }
     return element

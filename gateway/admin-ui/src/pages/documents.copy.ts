@@ -3,6 +3,7 @@
 export const zh = {
   errorStateChange: '文档状态变更失败',
   errorBatchFailed: '{count} 条记录处理失败',
+  metricsUnavailable: '文档统计暂时不可用，请刷新重试。',
   pageTitle: '文档',
   pageDescription: '组织级文档元数据、所有权、复制谱系和操作历史。文件内容只在授权作用域内查看。',
   refresh: '刷新',
@@ -89,6 +90,7 @@ export type DocumentsCopyKey = keyof typeof zh
 export const en = {
   errorStateChange: 'The document state change failed',
   errorBatchFailed: 'Failed to process {count} records',
+  metricsUnavailable: 'Document statistics are unavailable. Refresh to try again.',
   pageTitle: 'Documents',
   pageDescription: 'Organization-wide document metadata, ownership, copy lineage, and operation history. File content is only visible inside an authorized scope.',
   refresh: 'Refresh',

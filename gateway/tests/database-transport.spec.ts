@@ -5,11 +5,13 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { createSecureContext, TLSSocket, type SecureContext } from 'node:tls'
 import type { Pool, PoolClient } from 'pg'
 import { afterEach, describe, expect, it } from 'vitest'
 import { materializeTlsFixture } from '../../packages/host/webserver/tests/tls-fixture.ts'
 import { ConversationRepository } from '../src/postgres/conversation-repository.ts'
+import { GatewayPostgresClient } from '../src/postgres/client.ts'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
 import {
   connectFromPool, createPostgresPool, errorCodeForDiagnostics, isTransientDatabaseError,
@@ -286,6 +288,25 @@ describe('Gateway PostgreSQL transport classification', () => {
     await pool.end()
     expect(errors).toEqual([])
     expect(remote.connections()).toBe(1)
+  })
+
+  it('moves peer EOF tracking from the underlying socket to the negotiated TLS stream', () => {
+    const raw = new PassThrough(), secured = new PassThrough()
+    const initial = (stream: PassThrough) => [stream.listenerCount('end'), stream.listenerCount('close')]
+    const before = initial(raw)
+    try {
+      const client = new GatewayPostgresClient({ stream: () => raw })
+      expect(initial(raw)).not.toEqual(before)
+      Object.assign(client.connection, { stream: secured })
+      client.connection.emit('sslconnect')
+      expect(initial(raw)).toEqual(before)
+      expect(initial(secured)).not.toEqual(before)
+      client.emit('end')
+      expect(initial(secured)).toEqual(before)
+    } finally {
+      raw.destroy()
+      secured.destroy()
+    }
   })
 
   it('connects and shuts down normally through verified PostgreSQL TLS negotiation', async () => {

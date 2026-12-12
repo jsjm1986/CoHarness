@@ -164,6 +164,7 @@ describe('session export compression config', () => {
       workspaceFileMaxResources: 512,
       desktopCopyMaxBytes: 512 * 1024 * 1024,
       desktopCopyMaxFiles: 64,
+      desktopCopyMinRetentionMs: 60_000,
     })
     for (const level of [0, 9] as const) {
       expect(ApiProxyService.Config({ sessionExportCompressionLevel: level }).sessionExportCompressionLevel).toBe(level)
@@ -192,6 +193,7 @@ describe('desktop document copy config', () => {
     for (const value of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
       expect(() => ApiProxyService.Config({ desktopCopyMaxBytes: value })).toThrow()
       expect(() => ApiProxyService.Config({ desktopCopyMaxFiles: value })).toThrow()
+      expect(() => ApiProxyService.Config({ desktopCopyMinRetentionMs: value })).toThrow()
     }
   })
 })
@@ -314,6 +316,20 @@ describe('session.export download endpoint', () => {
     expect(flushed).toEqual([sid('session-root'), sid('child-a')])
     expect(strFromU8(files['session.jsonl'] as Uint8Array)).toBe('durable root')
     expect(strFromU8(files['subagents/child-a/session.jsonl'] as Uint8Array)).toBe('durable child')
+  })
+
+  it.each(['session-root', 'child-a'])('refuses stale data when a live %s has no flush listener', async (live) => {
+    const readRaw = vi.fn(async (id: SessionId) => artifact(id))
+    const api = await buildApi({}, [node('child-a')], {
+      readRaw,
+      sessions: { get: id => id === live ? { id } : undefined, flush: async () => false },
+    })
+    const response = await api.downloads.sessionLog(
+      { sessionId: sid('session-root'), includeDescendants: true }, new AbortController().signal,
+    )
+    if (live === 'session-root') expect(response.status).toBe(500)
+    else await expect(response.arrayBuffer()).rejects.toThrow(/flush/)
+    expect(readRaw.mock.calls.map(([id]) => id)).not.toContain(live)
   })
 
   it('reads a cold artifact without asking the live-session store to flush', async () => {
@@ -904,6 +920,27 @@ describe('session.export download endpoint', () => {
     )
     const files = unzipSync(await responseBytes(response))
     expect(files[`files/11/${digest}/empty.txt`]).toEqual(new Uint8Array())
+  })
+
+  it('exports the original log and valid attachments alongside an unnamed legacy file', async () => {
+    const digest = '9'.repeat(64)
+    const id = 'sha256:' + digest
+    const root = artifact('session-root', undefined, [
+      '{"type":"session","version":0,"id":"session-root","createdAt":1000}',
+      fileEventLine(id).replace('"name":"notes.txt",', ''),
+      fileEventLine(id, 'notes.txt', 5, 2),
+    ].join('\n') + '\n')
+    const api = await buildApi({ 'session-root': root }, [], {
+      readFileStream: async function* (ref) {
+        if (ref.name === undefined) throw new AttachmentError('Unnamed file reference.', 'INVALID_ATTACHMENT_REF')
+        yield Uint8Array.of(1, 2, 3, 4, 5)
+      },
+    })
+    const response = await toFetchHandler(api).fetch('http://host/api/session.export?sessionId=session-root')
+    const files = unzipSync(await responseBytes(response))
+    expect(strFromU8(files['session.jsonl']!)).toBe(root.content)
+    expect(files['files/99/' + digest + '/notes.txt']).toEqual(Uint8Array.of(1, 2, 3, 4, 5))
+    expect(strFromU8(files['attachments-missing.txt']!)).toContain('files/99/' + digest + '/file\tUnnamed file reference.')
   })
 
   it('keeps the export and reports a reference the store rejects as invalid', async () => {

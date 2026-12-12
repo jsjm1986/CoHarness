@@ -14,8 +14,8 @@ const NAME = 'dsh-jsonrpc-agent'
  * Boot the explicitly selected external configuration and own process exit.
  * @param bareModuleBaseUrl - optional installed-runtime base for bare plugins;
  * omit it when the configuration project owns its plugin packages.
- * @returns after process handlers are installed; process lifetime then belongs
- * to stdin and signal events.
+ * @returns after installing the process handlers. EOF during boot triggers
+ * disposal as soon as startup succeeds.
  */
 export async function runJsonrpcAgent(bareModuleBaseUrl?: string): Promise<void> {
   installFailLoud(NAME)
@@ -50,8 +50,9 @@ export async function runJsonrpcAgent(bareModuleBaseUrl?: string): Promise<void>
     }
   }
 
-  process.stdin.on('end', () => { void disposeAndExit(0) })
   process.on('SIGTERM', () => { void disposeAndExit(0) })
   process.on('SIGINT', () => { void disposeAndExit(130) })
+  if (process.stdin.readableEnded) await disposeAndExit(0)
+  else process.stdin.once('end', () => { void disposeAndExit(0) })
 }
 /* v8 ignore stop */

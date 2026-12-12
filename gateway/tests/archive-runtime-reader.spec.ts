@@ -10,6 +10,7 @@ import type { InstanceManager, RuntimeEndpoint } from '../src/instances.ts'
 import { RuntimeLeaseUnavailableError } from '../src/instances.ts'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
 import { GatewayPrincipalSigner, PRINCIPAL_HEADER, type GatewayPrincipalClaims } from '../src/principal.ts'
+import { barrier } from './barrier.ts'
 
 const runtimeId = '11000000-0000-4000-8000-000000000099' as RuntimeId
 const runtime = { kind: 'user' as const, id: 22, runtimeId }
@@ -55,7 +56,8 @@ async function fixture(options: { body?: unknown; raw?: string; status?: number;
   const ensureRunning = vi.fn(async (..._args: Parameters<InstanceManager['ensureRunning']>): Promise<RuntimeEndpoint> => ({ port, generation: 7, runtimeId }))
   const operationRef = vi.fn(async (..._args: Parameters<InstanceManager['operationRef']>): Promise<void> => {})
   const authorizeAdministrator = vi.fn(async (_id: number): Promise<void> => {})
-  const read = createArchiveRuntimeReader({ cfg: { readinessTimeoutMs: 5000, upstreamResponseLimitBytes: options.responseLimit ?? 4096 },
+  const cfg = { readinessTimeoutMs: 1000, upstreamTimeoutMs: 5000, upstreamResponseLimitBytes: options.responseLimit ?? 4096 }
+  const read = createArchiveRuntimeReader({ cfg,
     users: { getById }, projects: { getById: projectById }, instances: { ensureRunning, operationRef }, principals, authorizeAdministrator })
   return { read, accounts, owner, administrator, project, received, ensureRunning, operationRef, authorizeAdministrator, port }
 }
@@ -85,6 +87,14 @@ describe('archive Runtime reader', () => {
     expect(await f.read(runtime, 'root', 0, 200, f.administrator.id)).toEqual(page)
   })
 
+  it('forwards the exclusive tree position and refuses to repeat an earlier page', async () => {
+    const f = await fixture()
+    const after = { time: 1000, sessionId: 'child', seq: 9 }
+    expect(await f.read(runtime, 'root', 0, 1, f.administrator.id, after)).toEqual(validPage)
+    expect(f.received[0]?.path).toBe('/api/internal/archive/read?sessionId=root&fromSeq=0&limit=1&afterTime=1000&afterSessionId=child&afterSeq=9')
+    await expect(f.read(runtime, 'root', 0, 1, f.administrator.id, validPage.events[0])).rejects.toThrow('did not advance')
+  })
+
   it('retains generation ownership for a legacy endpoint without an explicit Runtime identity', async () => {
     const f = await fixture()
     f.ensureRunning.mockResolvedValueOnce({ port: f.port, generation: 7 })
@@ -109,12 +119,21 @@ describe('archive Runtime reader', () => {
     expect(f.received).toEqual([])
   })
 
-  it('keeps omitted actors reserved for the trusted internal reader', async () => {
+  it('leaves an internal read without a named administrator on the indexed archive', async () => {
     const f = await fixture()
-    expect(await f.read(runtime, 'root', 0, 200)).toEqual(validPage)
-    expect(f.ensureRunning).toHaveBeenCalledWith({ ...f.owner, runtimeId }, 'passive', undefined)
+    expect(await f.read(runtime, 'root', 0, 200)).toBeUndefined()
+    expect(f.ensureRunning).not.toHaveBeenCalled()
     expect(f.authorizeAdministrator).not.toHaveBeenCalled()
-    expect(f.received[0]?.claims.user).toMatchObject({ id: 1, username: 'gateway-archive-reader' })
+    expect(f.received).toEqual([])
+  })
+
+  it('uses the upstream timeout for the complete archive response after readiness', async () => {
+    const f = await fixture()
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    try {
+      expect(await f.read(runtime, 'root', 0, 200, f.administrator.id)).toEqual(validPage)
+      expect(timeout).toHaveBeenCalledWith(5000)
+    } finally { timeout.mockRestore() }
   })
 
   it('does not borrow a newer generation when operation admission refuses the ready result', async () => {
@@ -147,10 +166,47 @@ describe('archive Runtime reader', () => {
     expect(f.operationRef.mock.calls).toEqual([[runtime, 1, 7], [runtime, -1, 7]])
   })
 
+  it('finishes cancelling an unread 404 body before releasing the lease', async () => {
+    const f = await fixture()
+    const started = barrier()
+    const finished = barrier()
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('not found')) },
+      cancel() { started.resolve(); return finished.promise },
+    })
+    const response = new Response(body, { status: 404 })
+    const transport = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(response)
+    const reading = f.read(runtime, 'root', 0, 200, f.administrator.id)
+    try {
+      await Promise.race([started.promise, reading])
+      expect(response.bodyUsed).toBe(true)
+      expect(f.operationRef.mock.calls).toEqual([[runtime, 1, 7]])
+    } finally {
+      finished.resolve()
+      await Promise.allSettled([reading])
+      transport.mockRestore()
+    }
+    await expect(reading).resolves.toBeUndefined()
+    expect(f.operationRef.mock.calls).toEqual([[runtime, 1, 7], [runtime, -1, 7]])
+  })
+
+  it('keeps a missing transcript result when the 404 stream has already failed', async () => {
+    const f = await fixture()
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.error(new Error('Runtime connection closed')) },
+    })
+    const transport = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(body, { status: 404 }))
+    try {
+      await expect(f.read(runtime, 'root', 0, 200, f.administrator.id)).resolves.toBeUndefined()
+      expect(f.operationRef.mock.calls).toEqual([[runtime, 1, 7], [runtime, -1, 7]])
+    } finally { transport.mockRestore() }
+  })
+
   it.each([
     { raw: 'not-json', status: 200, message: 'invalid JSON' },
     { raw: 'not-json', status: 503, message: 'HTTP 503' },
-    { raw: 'partial', truncated: true, status: 200, message: 'HTTP 200' },
+    { raw: 'partial', truncated: true, status: 200, message: 'could not read response body' },
+    { raw: 'partial', truncated: true, status: 503, message: 'HTTP 503' },
     { body: { error: 'unavailable' }, status: 503, message: 'HTTP 503' },
     { body: validPage, responseLimit: 16, message: 'response is too large' },
     { body: null, message: 'invalid JSON' },

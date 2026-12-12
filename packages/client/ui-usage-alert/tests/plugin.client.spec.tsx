@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { Context } from '@deepseek-ai/cordis'
+import * as React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
@@ -8,6 +9,9 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { UsageAlert } from '../src/client/UsageAlert.tsx'
 import { apply, inject, type UsageAlertInjected, type UsageView } from '../src/client/index.ts'
 import { zh } from '../src/client/locales.ts'
+
+// Keep the real hooks and expose a configurable namespace for the setter probe.
+vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>() }))
 
 const t = makeTranslate(zh)
 import { apply as nodeApply } from '../src/index.ts'
@@ -138,14 +142,21 @@ describe('UsageAlert', () => {
     await b.fiber.dispose()
   })
 
-  it('ignores a load that settles after unmount', async () => {
+  it.each([false, true])('publishes a late response only to a mounted alert (unmounted = %s)', async (unmounted) => {
     const pending = deferred<UsageView | null>()
-    const view = render(<UsageAlert {...kit} loadUsage={() => pending.promise} />)
-    view.unmount()
-
-    await act(async () => { pending.resolve({
-      month: '2026-08',
-      alerts: [{ metric: 'tokens', threshold: 80, createdAt: 1 }],
-    }) })
+    const useState = React.useState
+    const publish = vi.fn()
+    const state = vi.spyOn(React, 'useState').mockImplementationOnce(() => {
+      const [value, update] = useState<unknown>(null)
+      return [value, (next: unknown) => { publish(next); update(next) }]
+    })
+    try {
+      const view = render(<UsageAlert {...kit} loadUsage={() => pending.promise} />)
+      if (unmounted) view.unmount()
+      const result: UsageView = { month: '2026-08', alerts: [{ metric: 'tokens', threshold: 80, createdAt: 1 }] }
+      await act(async () => { pending.resolve(result) })
+      if (unmounted) expect(publish).not.toHaveBeenCalled()
+      else expect(publish).toHaveBeenCalledExactlyOnceWith(result)
+    } finally { state.mockRestore() }
   })
 })

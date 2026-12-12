@@ -138,20 +138,20 @@ interface Win32Types {
 
 let cachedTypes: Win32Types | undefined
 
-/** Resolve Koffi pointer and process layouts on the first native operation. */
+/** Anonymous layouts let multiple module instances share Koffi's type registry. */
 function win32Types(): Win32Types {
   if (cachedTypes !== undefined) return cachedTypes
   const koffi = requireKoffi()
   const PVOID = koffi.pointer('void')
   const PPVOID = koffi.pointer(PVOID)
-  const STARTUPINFOW = koffi.struct('DSH_STARTUPINFOW', {
+  const STARTUPINFOW = koffi.struct({
     cb: 'uint32', lpReserved: 'str16', lpDesktop: 'str16', lpTitle: 'str16',
     dwX: 'uint32', dwY: 'uint32', dwXSize: 'uint32', dwYSize: 'uint32',
     dwXCountChars: 'uint32', dwYCountChars: 'uint32', dwFillAttribute: 'uint32',
     dwFlags: 'uint32', wShowWindow: 'uint16', cbReserved2: 'uint16',
     lpReserved2: koffi.pointer('uint8'), hStdInput: PVOID, hStdOutput: PVOID, hStdError: PVOID,
   })
-  const PROCESS_INFORMATION = koffi.struct('DSH_PROCESS_INFORMATION', {
+  const PROCESS_INFORMATION = koffi.struct({
     hProcess: PVOID, hThread: PVOID, dwProcessId: 'uint32', dwThreadId: 'uint32',
   })
   /* v8 ignore start -- ABI guards are pinned by native header probes. */

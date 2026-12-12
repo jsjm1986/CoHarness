@@ -530,6 +530,26 @@ describe('coverage partition coordinator', () => {
     expect(readFileDurations(root).get('a.spec.ts')).toBe(failure === 'none' ? 10 : 99)
   })
 
+  it('keeps a competing run from removing live blobs and releases ownership after merge', async () => {
+    const root = await temporaryRoot()
+    const options = { root, partitions: 2, files: ['a.spec.ts', 'b.spec.ts'], pnpmEntrypoint: '/pnpm.cjs' }
+    const other = new CoveragePartitionCoordinator({ ...options, runCommand: successfulCommandRecorder([]) })
+    const run = new CoveragePartitionCoordinator({
+      ...options,
+      async runCommand(command) {
+        await writeBlob(command)
+        if (command.label === 'partition 1/2') {
+          await expect(other.run()).rejects.toThrow('writer lock')
+          if (!command.blobPath) throw new Error('Expected a partition blob')
+          expect(await readFile(command.blobPath, 'utf8')).toBe('{}')
+        }
+        return passed
+      },
+    })
+    await expect(run.run()).resolves.toBe(0)
+    await expect(other.run()).resolves.toBe(0)
+  })
+
   it('passes the canonicalizing reporter to every partition', async () => {
     const root = await temporaryRoot()
     const commands: CoverageCommand[] = []

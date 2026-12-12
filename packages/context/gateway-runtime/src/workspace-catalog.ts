@@ -142,7 +142,7 @@ export function publishWorkspaceCatalog(ctx: Context, runtime: CatalogTransport,
     debounceTimer = undefined
   }
   const retryFull = (): void => {
-    if (source === undefined || lifetime.signal.aborted || pending || retryTimer !== undefined) return
+    if (lifetime.signal.aborted || pending || retryTimer !== undefined) return
     retryTimer = setTimeout(() => { retryTimer = undefined; publish() }, timeoutMs)
     retryTimer.unref()
   }

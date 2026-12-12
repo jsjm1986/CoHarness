@@ -56,8 +56,13 @@ export function packedIdentity(tarball: string): PackedIdentity {
 /**
  * Read a packed directory's upload order.
  * @param directory - absolute path of a pack output directory.
+ * @param expected - complete family order for the verified checkout.
  * @returns Tarball filenames in upload order.
  */
-export function readPublishOrder(directory: string): string[] {
-  return readFileSync(join(directory, PUBLISH_ORDER_FILE), 'utf8').split('\n').filter(line => line !== '')
+export function readPublishOrder(directory: string, expected: readonly string[]): string[] {
+  const order = readFileSync(join(directory, PUBLISH_ORDER_FILE), 'utf8').split(/\r?\n/u).filter(line => line !== '')
+  if (order.length === 0 || order.length !== expected.length || order.some((filename, index) => filename !== expected[index])) {
+    throw new Error('release publish: publish order does not match the complete release family')
+  }
+  return order
 }

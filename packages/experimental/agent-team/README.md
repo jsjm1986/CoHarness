@@ -45,6 +45,8 @@ The service requires Agent, Session, Session persistence, Session projections, a
 
 Team mode is a durable per-root selection, not a plugin presence. `agentTeams.setEnabled()` is the root-only Remote that appends `team/mode`; the selection takes effect before persistence finishes and applies to the caller's whole subagent tree. Task tools and the Team prompt section resolve availability at each step, so enabling or disabling mid-session changes the model's next turn without restarting children or deleting tasks. Retrying the same selection flushes without a duplicate event.
 
+If no persistence listener participates, `setEnabled` reports `TEAM_MODE_PERSISTENCE_UNCONFIRMED`. The selection remains effective in memory. Retry the same selection after restoring persistence to flush it without another event.
+
 <a id="members-and-names"></a>
 ## Members and names
 
@@ -53,9 +55,13 @@ A teammate is a named continuable descendant in the root's subagent tree. Names 
 <a id="shared-task-board"></a>
 ## Shared task board
 
-Tasks are complete versioned snapshots appended as `team/task` records. Every mutation carries `expectedRevision`; stale callers receive `TEAM_TASK_STALE_REVISION` instead of overwriting a newer value. Any member may create an unowned pending task; ready unowned tasks are claimed by members, and only the root reassigns an owner to itself or another continuable descendant. Numeric `task-<n>` ids require a safe-integer suffix.
+Tasks are complete versioned snapshots appended as `team/task` records. During unload the board stops accepting mutations and waits for every accepted transaction before releasing the projection. Every mutation carries `expectedRevision`; stale callers receive `TEAM_TASK_STALE_REVISION` instead of overwriting a newer value. Any member may create an unowned pending task; ready unowned tasks are claimed by members, and only the root reassigns an owner to itself or another continuable descendant. Numeric `task-<n>` ids require a safe-integer suffix.
 
 Dependencies must name current non-deleted tasks and form a complete DAG with no self or duplicate edge; a pending task is ready only when every blocker is complete. Deleting a task with live dependents is rejected; deleted tasks remain tombstones for replay but consume no `maxTasks` budget and never appear in listings. `writeScopes` are normalized workspace-relative prefixes that warn on overlap with in-progress tasks — coordination hints, not filesystem locks. Each new task revision accepts at most 64 submitted prefixes, 4,096 UTF-8 bytes per prefix and 16,384 UTF-8 bytes for the normalized JSON array. Previously committed task records remain readable. When editing a task with oversized historical scopes, include replacement scopes in the same edit. Claims and other transitions also require the repaired scopes.
+
+Team projection version 2 keeps deleted tasks in separate batches. Lookup by ID still returns a deleted task. Only current tasks take up board capacity or enter dependency checks. Restoring a checkpoint advances the next numeric ID past current and deleted tasks, up to the largest safe integer.
+
+Task subjects allow 200 Unicode code points after trimming. Descriptions allow 16,384. Write scope limits count UTF-8 bytes, and a prefix cannot contain a NUL character.
 
 <a id="model-experience"></a>
 ## Model Experience

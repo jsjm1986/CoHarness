@@ -428,7 +428,15 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
     client.on('notification', (notification) => {
       if (notification.channel === 'harness_access_invalidation' && notification.payload === this.context.organizationId) this.wake()
       if (notification.channel === questionChannel && notification.payload && this.client === client && this.available) {
-        this.questionListeners.get(notification.payload)?.forEach(deliver => deliver())
+        const subscribers = this.questionListeners.get(notification.payload)
+        if (subscribers === undefined) return
+        for (const deliver of [...subscribers]) {
+          try {
+            deliver()
+          } catch (error) {
+            console.warn(`[gateway] project question subscriber failed (${errorCodeForDiagnostics(error)})`)
+          }
+        }
       }
     })
     await client.query("SELECT set_config('application_name',$1,false)", [`hgw-access:${this.context.nodeName}`])

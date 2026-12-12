@@ -4,7 +4,7 @@
 #   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-11-29-project-question-decisions.md
 document:
   en: 31cf174bd2baf0f11af73b12893898a55989dbf9
-  zh: 2f6ef2c504502e8b7bf929e33b914461e455e759
+  zh: 1f651b98d0fb2c66ff3eb5319c111eae35edbebf
 /:
   en: 3d5a424ae7d7e46b
   zh: c22a8e4a62d8cc1a
@@ -25,7 +25,7 @@ document:
   zh: e10e5cb548b375e3
 /2026-11-29-project-question-decisions/verification:
   en: 04c4cf9760b2ed52
-  zh: 7f1abb57ce3e7326
+  zh: e4e669ae5443dbe9
 /2026-11-29-project-question-decisions/dev-note:
   en: b75c8458928b72b9
   zh: 003ba4e17b4b5269

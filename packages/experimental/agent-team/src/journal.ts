@@ -12,6 +12,7 @@ import type { TeamTaskSnapshot } from './types.ts'
 /** Owns per-Lead transaction order and committed Team event publication. */
 export class TeamJournal {
   private readonly tails = new Map<SessionId, Promise<void>>()
+  private closing = false
 
   /**
    * @param ctx - Team service context with the injected Session services.
@@ -40,6 +41,7 @@ export class TeamJournal {
    * @returns the operation result.
    */
   async transact<T>(rootId: SessionId, operation: () => Promise<T>): Promise<T> {
+    if (this.closing) throw new Error('Team task board is closing')
     using _admission = this.ctx.agents.reserveUse([rootId])
     const prior = this.tails.get(rootId) ?? Promise.resolve()
     const run = prior.then(operation, operation)
@@ -50,6 +52,12 @@ export class TeamJournal {
     } finally {
       if (this.tails.get(rootId) === tail) this.tails.delete(rootId)
     }
+  }
+
+  /** Stop accepting transactions and wait for each Lead's last admitted checkpoint. */
+  async close(): Promise<void> {
+    this.closing = true
+    await Promise.all(this.tails.values())
   }
 
   /**

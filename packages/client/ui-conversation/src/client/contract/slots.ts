@@ -698,7 +698,7 @@ export type ChatStore = ReturnType<typeof createChatStore>
 
 /** Options for entering a Workspace from the Hero picker. */
 export interface WorkspaceSelectionOptions {
-  /** Clear the current unsent draft after the target Session resolves. */
+  /** Clear only the unchanged draft that initiated the selection. */
   discardDraft?: boolean
 }
 
@@ -706,8 +706,8 @@ export interface WorkspaceSelectionOptions {
 export interface ConversationInjected {
   /**
    * Open the selected Workspace's latest historical Session, falling back to
-   * its reusable/new blank Session when no history exists. A confirmed draft
-   * discard is applied only after the target Session resolves.
+   * its reusable/new blank Session when no history exists. Only an unchanged
+   * draft may be discarded or moved into an empty same-Runtime Session.
    * @param workspaceId - target Workspace.
    * @param options - optional confirmed draft-discard instruction.
    */

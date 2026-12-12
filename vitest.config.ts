@@ -101,6 +101,11 @@ const processBoundTests = [
 // lane only: tsconfig.base.json keeps these out so doc-typecheck maps them to
 // the built declarations.
 const claudeCodeTestingAliases = [
+  // The published .mjs examples import their own package. Vite skips tsconfig paths for JavaScript importers.
+  {
+    find: /^@deepseek-ai\/dsh-experimental-claude-code-mods$/,
+    replacement: fileURLToPath(new URL('./packages/experimental/claude-code-mods/src/index.ts', import.meta.url)),
+  },
   {
     find: /^claude-code\/testing$/,
     replacement: fileURLToPath(new URL('./packages/experimental/claude-code-mods/tests/support/claude-code-testing.ts', import.meta.url)),

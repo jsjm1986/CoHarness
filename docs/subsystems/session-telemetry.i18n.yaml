@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/session-telemetry.md
 document:
-  en: 229e35e259810f74a04ed32ec27cfed4c47775db
-  zh: e7ddc345697a4fa6db37b8896959861aaa897a5a
+  en: a65f12166915fc44468be574f5a6885efdc73134
+  zh: ab25e9de906f135974bfdd054aa6f841c8abb091
 /sessiontelemetrybackend:
   en: 884f34185f394624
   zh: 08a057a6eb7223e4

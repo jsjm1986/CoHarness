@@ -9,8 +9,9 @@
 import { createServer } from 'node:http'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import { randomBytes } from 'node:crypto'
-import { isIP, type AddressInfo } from 'node:net'
+import type { AddressInfo } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
+import { listenerOrigin } from './listener-url.ts'
 
 /** Request-scoped behaviors accepted by {@link startMockLlmServer}. */
 export const MOCK_LLM_BEHAVIORS = [
@@ -764,9 +765,8 @@ export async function startMockLlmServer(options: MockLlmServerOptions): Promise
   })
 
   const address = server.address() as AddressInfo
-  const advertisedHost = isIP(resolved.host) === 6 ? `[${resolved.host}]` : resolved.host
   return {
-    baseURL: `http://${advertisedHost}:${address.port}`,
+    baseURL: listenerOrigin(resolved.host, address.port),
     port: address.port,
     randomSeed: resolved.randomSeed,
     requests,

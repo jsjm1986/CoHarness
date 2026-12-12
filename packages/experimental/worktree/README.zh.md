@@ -25,9 +25,11 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-工作树池及父目录应使用实体目录。创建时拒绝链接池和被重定向的分支目录。`maxCleanupResults` 默认保留最近 256 条已完成的归档清理结果。执行中的尝试和正在等待指定版本的读取者仍能取得结果。创建和恢复在检出完成后再次校验目录。活动 Session 的工作目录解析到检出目录的子目录时也会保留该工作树。移除期间进入该目录的请求会等到清理结束。
+工作树池及父目录应使用实体目录。创建时拒绝链接池和被重定向的分支目录。`maxCleanupResults` 默认保留最近 256 条已完成的归档清理结果。执行中的尝试和正在等待指定版本的读取者仍能取得结果。创建和恢复在检出完成后再次校验目录。活动 Session 的工作目录解析到检出目录的子目录时也会保留该工作树。移除期间进入该目录的请求会等到清理结束。自动归档清理保留含被忽略文件、未跟踪文件、已跟踪改动或 `skip-worktree`、`assume-unchanged` 标记的检出目录。即使 Git 状态为空，这些标记也可能隐藏本地修改。清理时仅允许嵌套池内只有星号和换行符的普通 `.gitignore` 文件作为忽略项。
 
-将服务与 `workingDirectory`、`fs`、`subprocess`、`sandbox` 和 `sandboxPolicy` 提供方一起挂载。模型需要此操作时，再添加工具包。
+`worktree/cleanup` 监听器异常会单独记录。其他监听器仍可收到事件，调用方仍可读取清理结果或取消归档。
+
+将服务与 `workingDirectory`、`fs`、`subprocess`、`sandbox`、`sandboxPolicy` 和 `sessionProjections` 提供方一起挂载。模型需要此操作时，再添加工具包。
 
 挂载设置提供方时，`worktree` 命名空间在组合默认值之上持久化 `retainOnArchive`。Forge 客户端在插件页的 Worktree 设置卡片提供该开关。每次归档在安排清理前读取已接受的偏好；更改不影响已排队的清理。没有设置提供方时，使用组合的实时值。
 
@@ -38,7 +40,7 @@ kind: "package-reference"
 
 `ctx.worktrees.create(agent, { name?, from? }, signal?)` 创建新分支与检出目录，再通过 `ctx.workingDirectory.set` 进入规范化的检出目录。`from` 在创建前解析为本地提交，默认是 `HEAD`；暂存、未暂存、未跟踪以及被忽略的源文件均不复制。`baseCommit` 报告解析出的提交对象名称；仓库本地的替换引用仍作用于检出的内容。检出操作禁用已配置的 Git clean、smudge 和 process 过滤器，不修改仓库配置。分支或检出路径已存在时会报错。返回记录包含 `path`、`branch`、`baseCommit` 和 `repositoryRoot`。
 
-默认检出目录是 `<current checkout root>/.agents/worktrees/<name>`。返回的 `repositoryRoot` 是调用方当前检出目录的顶层目录；如果它是链接检出目录，工作树父目录就嵌套在其中。省略名称时，使用 `worktree-` 加 UUID。仅当服务的分配操作创建了父目录时，服务才会写入内容为 `*` 加换行符的 `.gitignore`；已有文件与忽略规则保持不变。相对路径 `directory`、生成名称使用的 `namePrefix`、可执行程序与进程限制可在[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-experimental-worktree)中查阅。
+默认检出目录是 `<current checkout root>/.agents/worktrees/<name>`。返回的 `repositoryRoot` 是调用方当前检出目录的顶层目录；如果它是链接检出目录，工作树父目录就嵌套在其中。自动生成的名称默认以 `dsh-` 开头。后缀由会话标识中首个 UUID 的前八位十六进制数字、连字符和四位随机十六进制数字组成。没有 UUID 时，后缀使用八位随机十六进制数字。仅当服务的分配操作创建了父目录时，服务才会写入内容为 `*` 加换行符的 `.gitignore`；已有文件与忽略规则保持不变。相对路径 `directory`、生成名称使用的 `namePrefix`、可执行程序与进程限制可在[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-experimental-worktree)中查阅。
 
 -----
 

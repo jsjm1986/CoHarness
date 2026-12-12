@@ -79,6 +79,8 @@ This product saves layouts, tabs, ratios, floating positions, and presentation b
 
 Persisted ownership uses the original Host ID alongside its account and runtime, preserving existing terminal bindings and layouts. Restore qualifies only declared Session segments in built-in file, tool and historical-review addresses before validating their owner; content and unrelated extension addresses are not rewritten.
 
+`sidebarRight.openResourceIn` returns `false` while the target Session has no adopted store and `true` after placement. `openSessionResource` requires an adopted store and throws if it is absent. Both operations reject invalid resource ownership before placement.
+
 `sidebarRight.openTabs` publishes metadata only for adopted Sessions under the current verified identity. Product startup does not discover unauthenticated localStorage layouts. Adopted stores remain authoritative for the current window; other windows’ writes cannot replace a live layout.
 
 Each Session has one current store generation. Recreating that store releases the previous generation's persistence and identity subscriptions before adopting the replacement. Runtime pruning clears the current generation's saved layout, adoption, and resource holds; a retired instance cannot overwrite or clear its replacement.

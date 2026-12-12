@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/ptc-runtime/ptc-runtime-node/README.md
 document:
-  en: bbacf724ef169425c0c865eff67827cdd4f412cc
-  zh: 69e7167f95b357c1185c0a8011441037f74578dc
+  en: d723c47b52aa88bb3d9d579eca34aff298809515
+  zh: 317112c98e4915bc5d19f1645b1757fa662debb1
 /:
   en: 66cfe944c731a54f
   zh: 30b9e7f852723301
@@ -39,8 +39,8 @@ document:
   en: 50e6cd38e298da31
   zh: c8b252b3acf59147
 /deepseek-ai-dsh-ptc-runtime-node/understand-the-implementation/launch-and-control:
-  en: f27d477e3ccb10de
-  zh: 0f14a4899bae6c39
+  en: a65ce978ac976247
+  zh: 1021bbfa81421fdf
 /deepseek-ai-dsh-ptc-runtime-node/understand-the-implementation/source-and-built-bootstraps:
   en: b944263ce0b1d200
   zh: c25a99f01a0d9af5

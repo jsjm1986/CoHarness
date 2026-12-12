@@ -42,7 +42,7 @@ export interface QueuedInboxItem {
   rpcId?: RpcId
   /** Agent-resolved FIFO placement; queued and steering items render on different surfaces, context items stay invisible until claimed. */
   placement: 'queued' | 'steering' | 'context'
-  /** Complete pending message; it is not durable until the Agent claims it. */
+  /** Pending message recorded by `agent/inbox/spliced` before the Agent claims it. */
   message: Message
 }
 
@@ -153,21 +153,19 @@ export type MuxFrame =
   | { type: 'question/requested'; sessionId: SessionId; questions: AskUserQuestionItem[]; wait?: { callId: ToolCallId; timed?: boolean } }
   | { type: 'question/resolved'; sessionId: SessionId; questionRpcId: RpcId; outcome: 'answered' | 'cancelled' | 'pending' }
   /**
-   * Complete transient inbox state after every enqueue, mutation, claim, or
-   * discard. Pending work is not model-visible and therefore has no durable
-   * session event; the whole snapshot makes edit, deletion, cancel, and
-   * reconnect converge through one authoritative signal. `session/queue`
-   * covers both resolved placements: queued items render
-   * in QueueDock, while pending steering renders at the conversation tail.
+   * Transient snapshot of both inbox lists after each mutation. On reconnect,
+   * attached Agents with pending work send their current snapshot. Durable
+   * `agent/inbox/spliced` events let the Host rebuild the inbox without
+   * activating an Agent. User input reaches the model only after claim and
+   * step admission. QueueDock shows queued items, the conversation tail shows
+   * steering, and pending context stays hidden.
    */
   | { type: 'session/queue'; sessionId: SessionId; items: QueuedInboxItem[] }
   /**
    * Complete set of background jobs this session can see, after every registry
    * commit that changes it: registration, the stopping transition, settlement,
-   * and owner-disposal removal. The registry is process-local and holds no
-   * durable event, so — exactly like `session/queue` — the whole snapshot is
-   * what makes a start, a kill, a reconnect, and a second tab converge on one
-   * authoritative value.
+   * and owner-disposal removal. The process-local registry has no durable
+   * events. Full snapshots keep tabs in sync across starts, stops and reconnects.
    *
    * Sent as a subscription baseline only for a session that currently has
    * tasks; an absent key means an empty set. A change that empties the set

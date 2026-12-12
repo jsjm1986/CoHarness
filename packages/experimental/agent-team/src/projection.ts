@@ -71,7 +71,10 @@ export interface TeamState {
   /** Saved selection; absent until an explicit selection or historical task. */
   readonly enabled?: boolean
   readonly id: TeamId
+  /** Active and completed tasks. Only this list contributes to the board and dependency graph. */
   readonly tasks: readonly TeamTaskSnapshot[]
+  /** Deleted tasks grouped by powers of two for immutable lookup and retention. */
+  readonly retired: readonly (Readonly<Record<string, TeamTaskSnapshot>> | null)[]
   readonly nextTaskNumber: number
 }
 
@@ -86,6 +89,7 @@ export function emptyTeamState(rootId: SessionId, inheritedEventCount = 0): Team
     inheritedEventCount,
     id: toTeamId(rootId),
     tasks: [],
+    retired: [],
     nextTaskNumber: 1,
   }
 }
@@ -102,10 +106,68 @@ const teamProjectionEntrySchema = z.object({
   inheritedEventCount: nonNegativeSafeInteger,
   enabled: z.boolean().optional(),
   id: teamIdSchema,
-  tasks: z.array(teamTaskSnapshotSchema),
+  tasks: z.array(teamTaskSnapshotSchema.refine(task => task.status !== 'deleted')),
+  retired: z.array(z.record(z.string(), teamTaskSnapshotSchema).nullable()),
   nextTaskNumber: positiveSafeInteger,
   failure: z.string().optional(),
-}).strict() as z.ZodType<TeamProjectionState>
+}).strict().transform((state, context) => {
+  const ids = new Set<string>()
+  let next = state.nextTaskNumber
+  const include = (task: TeamTaskSnapshot) => {
+    if (ids.has(task.id)) context.addIssue({ code: 'custom', message: 'Duplicate Team task id' })
+    ids.add(task.id)
+    next = nextAfter(next, task.id)
+  }
+  for (const task of state.tasks) include(task)
+  for (const batch of state.retired) {
+    if (!batch) continue
+    for (const [key, task] of Object.entries(batch)) {
+      if (key !== retiredKey(task.id) || task.status !== 'deleted') {
+        context.addIssue({ code: 'custom', message: 'Invalid retired Team task' })
+      }
+      include(task)
+    }
+  }
+  return { ...state, nextTaskNumber: next }
+}) as z.ZodType<TeamProjectionState>
+
+function nextAfter(next: number, id: string): number {
+  const match = numericTaskIdPattern.exec(id)
+  return match === null ? next : Math.max(next, Math.min(Number.MAX_SAFE_INTEGER, Number(match[1]) + 1))
+}
+
+// Prefix historical free-form IDs so every key survives a plain JSON object round trip.
+function retiredKey(id: string): string {
+  return `t:${id}`
+}
+
+/**
+ * Look up a retired task without traversing earlier task revisions.
+ * @param state - current Team checkpoint.
+ * @param id - exact task identifier.
+ * @returns the deleted task, or undefined if it has never been retired.
+ */
+export function retiredTask(state: TeamState, id: string): TeamTaskSnapshot | undefined {
+  const key = retiredKey(id)
+  for (const batch of state.retired) {
+    const task = batch?.[key]
+    if (task) return task
+  }
+  return undefined
+}
+
+function retireTask(state: TeamState, task: TeamTaskSnapshot): TeamState['retired'] {
+  const batches = state.retired.slice()
+  let carry: Readonly<Record<string, TeamTaskSnapshot>> = { [retiredKey(task.id)]: task }
+  let level = 0
+  for (const batch of batches) {
+    if (!batch) break
+    carry = { ...batch, ...carry }
+    batches[level++] = null
+  }
+  batches[level] = carry
+  return batches
+}
 
 /** Decode one persisted Team value and retain the schema failure as its cause. */
 function parsePersisted<T>(type: 'team/task' | 'team/mode', schema: z.ZodType<T>, value: unknown): T {
@@ -145,6 +207,7 @@ function replaceAt<T>(items: readonly T[], index: number, item: T): T[] {
 function applyTask(state: TeamProjectionState, task: TeamTaskSnapshot): TeamProjectionState {
   const index = state.tasks.findIndex(candidate => candidate.id === task.id)
   const prior = state.tasks[index]
+  if (!prior && retiredTask(state, task.id)) throw new Error(`team task "${task.id}" is deleted`)
   if (prior === undefined && task.revision !== 1) {
     throw new Error(`team task "${task.id}" must begin at revision 1`)
   }
@@ -152,16 +215,14 @@ function applyTask(state: TeamProjectionState, task: TeamTaskSnapshot): TeamProj
     throw new Error(`team task "${task.id}" revision is not contiguous`)
   }
   assertTaskGraphCandidate(state.tasks, task)
-  let nextTaskNumber = state.nextTaskNumber
-  const match = numericTaskIdPattern.exec(task.id)
-  if (match !== null) {
-    const number = Number(match[1])
-    nextTaskNumber = Math.max(
-      nextTaskNumber,
-      number === Number.MAX_SAFE_INTEGER ? number : number + 1,
-    )
+  const deleted = task.status === 'deleted'
+  return {
+    ...state,
+    enabled: state.enabled ?? true,
+    tasks: deleted ? state.tasks.filter(item => item.id !== task.id) : replaceAt(state.tasks, index, task),
+    retired: deleted ? retireTask(state, task) : state.retired,
+    nextTaskNumber: nextAfter(state.nextTaskNumber, task.id),
   }
-  return { ...state, enabled: state.enabled ?? true, tasks: replaceAt(state.tasks, index, task), nextTaskNumber }
 }
 
 const teamTaskViewSchema = z.object({
@@ -187,9 +248,7 @@ const teamProjectionSchema = z.object({
 function buildTeamProjection(state: TeamProjectionState): TeamProjection {
   return {
     enabled: state.enabled === true,
-    tasks: state.tasks
-      .filter(task => task.status !== 'deleted')
-      .map(task => projectTaskView(state, task)),
+    tasks: state.tasks.map(task => projectTaskView(state, task)),
     ...state.failure === undefined ? {} : { failure: state.failure },
   }
 }
@@ -202,7 +261,7 @@ export function createTeamProjectionDefinition(): Required<ProjectionDefinition<
   const views = new WeakMap<readonly TeamTaskSnapshot[], TeamProjection>()
   return {
     key: 'agentTeam',
-    stateVersion: 1,
+    stateVersion: 2,
     stateSchema: teamProjectionEntrySchema,
     init: (header, inheritedEventCount: SessionLogOffset) => emptyTeamState(header.id, inheritedEventCount),
     apply: applyProjectionEvent,

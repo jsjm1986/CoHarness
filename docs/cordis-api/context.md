@@ -292,7 +292,9 @@ Only the fiber that provided the service may set it; setting an unprovided name 
  * The service becomes visible to dependents in the same isolation scope
  * once the fiber is active; it is unregistered (waking dependents) when
  * the returned disposer runs or the fiber unloads. Throws if the name is
- * already provided in this scope or declared as an accessor.
+ * already provided in this scope or declared as an accessor. If a
+ * synchronous notification fails during registration, the implementation
+ * is withdrawn before the exception reaches the caller.
  *
  * @param name — the service name.
  * @param value — the service value.
@@ -304,14 +306,14 @@ provide(name: string, value?: any): () => void
 
 Register a service implementation owned by the current fiber.
 
-The service becomes visible to dependents in the same isolation scope once the fiber is active; it is unregistered (waking dependents) when the returned disposer runs or the fiber unloads. Throws if the name is already provided in this scope or declared as an accessor.
+The service becomes visible to dependents in the same isolation scope once the fiber is active; it is unregistered (waking dependents) when the returned disposer runs or the fiber unloads. Throws if the name is already provided in this scope or declared as an accessor. If a synchronous notification fails during registration, the implementation is withdrawn before the exception reaches the caller.
 
 - `name` — the service name.
 - `value` — the service value.
 
 **Returns** a disposer that unregisters the service.
 
-[Source](../../vendor/cordis/src/reflect.ts#L44)
+[Source](../../vendor/cordis/src/reflect.ts#L46)
 
 ### ctx.accessor(name, options)
 
@@ -335,7 +337,7 @@ The accessor is removed when the current fiber unloads. Throws if the name is al
 - `name` — the context property name.
 - `options` — the `get` hook and optional `set` hook.
 
-[Source](../../vendor/cordis/src/reflect.ts#L56)
+[Source](../../vendor/cordis/src/reflect.ts#L58)
 
 ### ctx.mixin(name, mixins)
 
@@ -361,4 +363,4 @@ Each mixed-in key becomes an accessor that forwards to the service (binding meth
 - `name` — the context property holding the source service.
 - `mixins` — keys to forward, or a source-key → ctx-key map.
 
-[Source](../../vendor/cordis/src/reflect.ts#L67)
+[Source](../../vendor/cordis/src/reflect.ts#L69)

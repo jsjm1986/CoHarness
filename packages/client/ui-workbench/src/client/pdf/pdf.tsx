@@ -249,7 +249,7 @@ function PdfPage({
     return () => { lifetime.abort(); newText?.cancel() }
   }, [document, page, requested, visible, zoom, signal, attempt, onWidth, onRendered, evictCanvas])
   const placeholderStyle = height === undefined ? undefined : ({ height: `${height * zoom}px`, aspectRatio: 'auto' } as CSSProperties)
-  return <div ref={host} className={css.page} data-pdf-page={page}>
+  return <div ref={host} className={css.page} data-pdf-page={page} data-document-zoom-row>
     {failure === undefined && state !== 'ready' && (requested
       ? <div className={css.placeholder} style={placeholderStyle} role="status" aria-label={t('rendering')} />
       : <div className={css.placeholder} style={placeholderStyle} />)}

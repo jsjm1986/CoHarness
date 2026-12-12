@@ -17,11 +17,11 @@ describe('native process control deadlines', () => {
 
   it('bounds macOS table and foreground queries with an uncatchable timeout signal', () => {
     const execute = vi.mocked(execFileSync)
-    execute.mockReturnValueOnce('77 1 start\n').mockReturnValueOnce('77')
+    execute.mockReturnValueOnce('77 1\n').mockReturnValueOnce('77')
     const inspector = createProcessInspector(37, 'darwin', 'arm64')
-    expect(inspector.snapshot().tree(77)).toEqual([{ pid: 77, started: 'start' }])
+    expect(inspector.snapshot().complete).toBe(true)
     expect(inspector.foregroundPgid(77)).toBe(77)
-    expect(execute).toHaveBeenNthCalledWith(1, '/bin/ps', ['-axo', 'pid=,ppid=,lstart='], {
+    expect(execute).toHaveBeenNthCalledWith(1, '/bin/ps', ['-axo', 'pid=,ppid='], {
       encoding: 'utf8', timeout: 37, killSignal: 'SIGKILL',
     })
     expect(execute).toHaveBeenNthCalledWith(2, '/bin/ps', ['-o', 'tpgid=', '-p', '77'], {

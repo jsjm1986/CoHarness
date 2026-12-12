@@ -77,13 +77,13 @@ export function apply(ctx: ClientContext): void {
   const reads = new PlanReadStore(ctx.sessions)
   ctx.effect(() => () => reads.dispose(), 'ui-plan: plan reads')
   ctx.on('connection/reset', () => { reads.reset() })
+  const planOwner = (sessionId: SessionId): PlanSessionAddress => {
+    const child = ctx.sessions.subagentAddress(sessionId)
+    return child === undefined ? { kind: 'session', sessionId } : { kind: 'subagent', ...child }
+  }
   const open = (sessionId: SessionId): PlanOpenInjected => ({
     openPlan: (callId) => {
-      const child = ctx.sessions.subagentAddress(sessionId)
-      const session: PlanSessionAddress = child === undefined
-        ? { kind: 'session', sessionId }
-        : { kind: 'subagent', ...child }
-      ctx.sidebarRight.openSessionResource(sessionId, planAddress({ session, callId }))
+      ctx.sidebarRight.openSessionResource(sessionId, planAddress({ session: planOwner(sessionId), callId }))
     },
   })
   const reviewWindow = randomUUID()
@@ -99,14 +99,13 @@ export function apply(ctx: ClientContext): void {
     name: 'conversation.plan-review.actions', id: PLAN_TAB_ID, locale: NS, store: reviewStore,
     inject: (sessionId: SessionId): PlanReviewOpenInjected => ({
       openReview: (review, requestKey) => {
-        // Read at call time, not from a render: between a departing seat's
-        // release and the arriving seat's bind no seat can take the open.
         if (ctx.sidebarRight.mounted.getSnapshot() === undefined) return false
-        if (review.callId !== undefined) { open(sessionId).openPlan(review.callId); return true }
-        ctx.sidebarRight.openSessionResource(sessionId, reviewPreviewAddress(sessionId, `${reviewWindow}:${requestKey}`), {
+        if (review.callId !== undefined) {
+          return ctx.sidebarRight.openResourceIn(sessionId, planAddress({ session: planOwner(sessionId), callId: review.callId }))
+        }
+        return ctx.sidebarRight.openResourceIn(sessionId, reviewPreviewAddress(sessionId, `${reviewWindow}:${requestKey}`), {
           params: { planReview: { markdown: review.plan, title: extractMarkdownPlainText(review.plan, { mode: 'first-line' }) } },
         })
-        return true
       },
       hooks: { sidebarMounted: ctx.sidebarRight.mounted },
     }),

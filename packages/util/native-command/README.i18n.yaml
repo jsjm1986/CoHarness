@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/native-command/README.md
 document:
-  en: ff16b5486b61a9abc48f367999966dd95a7704d2
-  zh: 7fe8bbe3885e9b500dfe2830a100c0f411477e71
+  en: 8e46f654b531e196e64564e891ce8259a947ed3d
+  zh: 4797336b9e2ecf3b4eaab945d3c943bc4892986e
 /:
   en: 3e0acbcc586810bb
   zh: 688d34f126d1450e
@@ -27,8 +27,8 @@ document:
   en: 987bed629737b59d
   zh: 258e30f813b0edcb
 /deepseek-ai-dsh-native-command/use-this-package/opening-a-host-path:
-  en: 328917f37729532a
-  zh: 7f7845166c15e625
+  en: e22d884c88ae12cb
+  zh: 9b17bfa68b40375c
 /deepseek-ai-dsh-native-command/understand-the-implementation:
   en: 78e86818bea36f9f
   zh: 71dc1ad3e4cbe9f1

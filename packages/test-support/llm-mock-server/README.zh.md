@@ -47,7 +47,7 @@ DEEPSEEK_API_KEY=mock-key \
 pnpm dsh --profile headless "test provider recovery"
 ```
 
-仓库脚本将 JSONL 写入 stdout：`ready` 记录携带以 `/v1` 结尾的 base URL 与随机种子，后续请求/结果记录同时命名脚本行为与实际选中的具体行为。本包不公开可安装的二进制命令。
+仓库脚本将 JSONL 写入 stdout。使用 `connection_refused` 时，最先发出的 `unavailable` 记录与随后的 `ready` 记录会公布相同的 `/v1` 基础 URL。两者都用方括号括起 IPv6 地址。`ready` 记录包含随机种子，请求和结果记录同时列出脚本指定的行为及实际选中的行为。本包不公开可安装的二进制命令。
 
 ### 脚本化行为
 

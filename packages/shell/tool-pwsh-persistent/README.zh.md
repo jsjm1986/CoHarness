@@ -76,6 +76,8 @@ kind: "package-reference"
 
 ### 设计理念
 
+提前观察到 stdin 等待时，即使历史缓冲区已满，工具仍会跟进保留文本的变化。超时后工具返回部分输出并重置 Shell，不再发送请求。
+
 重置或卸载关闭持久 Shell 后，工具释放登记在其 Agent 上的缓存清理 effect。
 
 - **`dsh-tool-bash-persistent` 的刻意孪生。** 会话注册表、轮询循环与重置约定按设计镜像持久 bash 工具（[pwsh 持久 PTY Agent Note](../../../.agents/notes/archived/architecture/2026-08-11-pwsh-persistent-pty.md)）。

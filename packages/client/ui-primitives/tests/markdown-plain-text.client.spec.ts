@@ -34,6 +34,23 @@ describe('extractMarkdownPlainText', () => {
       .toBe('First paragraph with a link and diagram.')
   })
 
+  it('ends a title at a hard break but folds soft wraps and paragraph summaries', () => {
+    const source = 'Soft\nwrap with **bold**  \nnext'
+    expect(extractMarkdownPlainText(source, { mode: 'first-line' })).toBe('Soft wrap with bold')
+    expect(extractMarkdownPlainText('> first\\\n> second', { mode: 'first-line' })).toBe('first')
+    expect(extractMarkdownPlainText(source, { mode: 'first-paragraph' })).toBe('Soft wrap with bold next')
+  })
+
+  it('retains empty outer columns of GFM tables', () => {
+    const source = '| | name | |\n|---|---|---|\n| | middle | |'
+    expect(extractMarkdownPlainText(source)).toBe('\tname\t\n\tmiddle\t')
+  })
+
+  it('preserves fenced indentation and blank lines within code', () => {
+    const code = '  if (ready) {\n    go()\n\n\n  }'
+    expect(extractMarkdownPlainText(['~~~ts', code, '~~~'].join('\n'))).toBe(code)
+  })
+
   it('preserves raw HTML while removing Markdown presentation markup', () => {
     const block = [
       '<background-job-complete id="trajectory-ui-watch">',

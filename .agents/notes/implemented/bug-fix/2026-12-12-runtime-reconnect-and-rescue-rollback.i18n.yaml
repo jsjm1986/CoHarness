@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-runtime-reconnect-and-rescue-rollback.md
 document:
-  en: c61ced8a343023f798d843913882b0f3cbb401b4
-  zh: cb28be5ec10157fcd714f7028f88b387692b3284
+  en: 600a3a96fbde382827309f5df1878b9a6ae1ee6d
+  zh: d0816fc156cc5534444b9de3fd9780846d5c7ab4
 /agent-note-recover-idle-generations-after-a-node-reconnects:
   en: 1ddcf30c40a2b0a7
   zh: 8badd49494f9425a
@@ -12,8 +12,8 @@ document:
   en: 38660b821360d460
   zh: 7da27c39d93d7a1a
 /agent-note-recover-idle-generations-after-a-node-reconnects/decision:
-  en: 8138836d8503c0a9
-  zh: 5783f07c8fbfb50b
+  en: 264eff3f042bee53
+  zh: d07874ee363ecd93
 /agent-note-recover-idle-generations-after-a-node-reconnects/alternatives-considered:
   en: 66286f7b9cdd363d
   zh: eda58ceccb35a93a

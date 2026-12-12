@@ -118,6 +118,16 @@ it('uses the production command adapter and current platform when no override is
 })
 
 
+it('requires Windows to return an application list even for a single handler', async () => {
+  const handler = { id: 'Music.Player', name: 'Music', default: true, icon: null }
+  const run = vi.fn<runner.NativeCommandRunner>()
+    .mockResolvedValueOnce({ stdout: JSON.stringify(handler), stderr: '' })
+    .mockResolvedValueOnce({ stdout: JSON.stringify([handler]), stderr: '' })
+  const query = () => nativeFileApplications('C:\\Music\\track.mp3', signal, { platform: 'win32', run })
+  await expect(query()).rejects.toThrow('Invalid native application list')
+  await expect(query()).resolves.toEqual([handler])
+})
+
 it('encodes Windows query and invocation data separately from native adapter source', async () => {
   const scripts: string[] = []
   const run = vi.fn<runner.NativeCommandRunner>(async (_command, args) => {

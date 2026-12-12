@@ -1,8 +1,39 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { MAX_MOCK_LLM_TIMER_DELAY_MS } from '../src/index.ts'
 import {
   MOCK_LLM_CLI_USAGE,
   parseMockLlmCliArgs,
 } from '../src/cli.ts'
+
+it.each([
+  ['::1', '[::1]'],
+  ['127.0.0.1', '127.0.0.1'],
+  ['localhost', 'localhost'],
+])('announces a parseable URL before listening on %s', async (host, authority) => {
+  // Keep the CLI in its pre-listen phase until the announcement has been read.
+  const child = spawn(process.execPath, [
+    fileURLToPath(new URL('../src/bin.ts', import.meta.url)),
+    '--host', host, '--port', '8001', '--sequence', 'connection_refused,success',
+    '--listen-delay-ms', String(MAX_MOCK_LLM_TIMER_DELAY_MS),
+  ], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000, killSignal: 'SIGKILL' })
+  const closed = once(child, 'close')
+  const lines = createInterface({ input: child.stdout })
+  try {
+    const line = await lines[Symbol.asyncIterator]().next()
+    if (line.done) throw new Error('Mock server closed before announcing its listener')
+    const notice = JSON.parse(line.value) as { type: string; baseURL: string }
+    expect(notice.type).toBe('unavailable')
+    expect(new URL(notice.baseURL).href).toBe(`http://${authority}:8001/v1`)
+  } finally {
+    lines.close()
+    child.kill()
+    await closed
+  }
+}, 15_000)
 
 describe('mock LLM server CLI parser', () => {
   it('returns help without requiring a sequence', () => {

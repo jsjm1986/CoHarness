@@ -44,10 +44,13 @@ describe('PostgreSQL isolated database provisioning', () => {
     expect(postgresTestDatabaseUrl(isolated.url)).toBe(isolated.url)
     expect(isolated.database).not.toBe(new Client({ connectionString: databaseUrl }).database)
     const probe = new Client({ connectionString: isolated.url })
-    await probe.connect()
-    await probe.end()
-    await isolated.drop()
-    await expect(probe.connect()).rejects.toThrow()
+    try {
+      try { await probe.connect() } finally { await probe.end() }
+    } finally { await isolated.drop() }
+    const afterDrop = new Client({ connectionString: isolated.url })
+    try {
+      await expect(afterDrop.connect()).rejects.toMatchObject({ code: '3D000' })
+    } finally { await afterDrop.end() }
   })
 })
 

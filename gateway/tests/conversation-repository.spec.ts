@@ -305,6 +305,16 @@ describe('ConversationRepository history index', () => {
     expect(result?.truncated).toBe(true)
   })
 
+  it('uses sequence positions for unnumbered messages and includes the final event in its turn', () => {
+    const events = [
+      { type: 'turn/start', seq: 0, time: 1000, data: { turn: 1 } },
+      { type: 'user/message', seq: 1, time: 1001, data: { content: [{ type: 'text', text: 'Question' }], source: { kind: 'user' } } },
+      { type: 'turn/start', seq: 2, time: 1002, data: { turn: 2 } },
+    ]
+    const index = conversationHistoryIndexFromEvents(events, 'r3')
+    expect(index.items).toEqual([{ turn: 1, startSeq: 0, endSeq: 1, prompt: 'Question' }, { turn: 2, startSeq: 2, endSeq: 2 }])
+  })
+
   it('previews only human-authored prompts from the folded event range', () => {
     const events = [
       { type: 'turn/start', seq: 0, time: 1000, data: { turn: 1 } },
@@ -326,7 +336,7 @@ describe('ConversationRepository history index', () => {
       },
     ]
     const index = conversationHistoryIndexFromEvents(events as never, '1:4')
-    expect(index.items).toEqual([{ turn: 1, startSeq: 0, endSeq: 2, prompt: 'Real question', response: 'Real answer' }])
+    expect(index.items).toEqual([{ turn: 1, startSeq: 0, endSeq: 3, prompt: 'Real question', response: 'Real answer' }])
   })
 })
 

@@ -33,6 +33,17 @@ async function fixture(options: { executionWatchHeartbeatMs?: number; executionW
   return value
 }
 
+/** A destroyed HTTP stream may end or reject a read. Neither proves server closure after client cancellation. */
+async function watchEnd(reader: ReadableStreamDefaultReader<Uint8Array>, client: AbortSignal,
+  mode: 'next' | 'drain'): Promise<'closed' | 'client-abort' | 'event'> {
+  for (;;) {
+    const done = await reader.read().then(chunk => chunk.done, () => true)
+    if (client.aborted) return 'client-abort'
+    if (done) return 'closed'
+    if (mode === 'next') return 'event'
+  }
+}
+
 async function endpointFor(f: Awaited<ReturnType<typeof fixture>>, kind: 'user' | 'project' = 'user'): Promise<{ endpointId: WebhookEndpointId; configurationRevision: string }> {
   await pool.query(`INSERT INTO harness.password_credentials(user_id,password_hash,must_change_password)
     VALUES($1,$2,false) ON CONFLICT (user_id) DO NOTHING`, [f.admin.uuid, await hashPassword('webhook-fixture-password')])
@@ -1028,22 +1039,38 @@ describePg('Gateway execution identities', () => {
     expect((await f.call('authorize', { sessionId: id, capability: 'plugin-management' }, undefined, runtime)).status).toBe(kind === 'project' ? 403 : 200)
   })
 
+  it('distinguishes a client timeout from a closed execution watch', async () => {
+    const f = await fixture()
+    const client = new AbortController()
+    const response = await fetch(`${f.base}/internal/runtime/execution/watch`, {
+      headers: f.headers(f.project), signal: client.signal,
+    })
+    const reader = response.body!.getReader()
+    try {
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain('"type":"ready"')
+      const ending = watchEnd(reader, client.signal, 'drain')
+      client.abort(new DOMException('Client deadline elapsed', 'TimeoutError'))
+      await expect(ending).resolves.toBe('client-abort')
+    } finally {
+      await reader.cancel().catch(() => { /* Client cancellation deliberately errors the HTTP stream. */ })
+      reader.releaseLock()
+    }
+  })
+
   it('closes an execution watch on expired node authority even when its change hint is lost', async () => {
     const f = await fixture({ executionWatchHeartbeatMs: 10, nodeConnection: { id: randomUUID(), epoch: 1 } })
     const subscribe = f.accessMonitor.subscribe.bind(f.accessMonitor)
     // Drop only this hint; periodic credential checks must still detect expiration.
     f.accessMonitor.subscribe = listener => subscribe(subject => subject.nodeId === f.context.nodeId ? undefined : listener(subject))
+    const deadline = AbortSignal.timeout(5_000)
     const response = await fetch(`${f.base}/internal/runtime/execution/watch`, {
-      headers: f.headers(f.project), signal: AbortSignal.timeout(5_000),
+      headers: f.headers(f.project), signal: deadline,
     })
     const reader = response.body!.getReader()
     try {
       expect(new TextDecoder().decode((await reader.read()).value)).toContain('"type":"ready"')
       await pool.query("UPDATE harness.node_agents SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE node_id=$1", [f.context.nodeId])
-      for (;;) {
-        const ended = await reader.read().then(chunk => chunk.done, () => true)
-        if (ended) break
-      }
+      await expect(watchEnd(reader, deadline, 'drain')).resolves.toBe('closed')
       expect(await f.instances.authenticateRuntimeToken(f.project.token)).toBeNull()
       expect(await f.instances.authenticateRuntimeCleanupToken(f.project.token)).not.toBeNull()
       await pool.query(`UPDATE harness.node_agents SET connection_id=$2,connection_epoch=2,
@@ -1059,8 +1086,9 @@ describePg('Gateway execution identities', () => {
 
   it('closes a stalled authority read without overlapping checks or publishing another heartbeat', async () => {
     const f = await fixture({ executionWatchHeartbeatMs: 5, executionWatchAuthorizationTimeoutMs: 25 })
+    const deadline = AbortSignal.timeout(5_000)
     const response = await fetch(`${f.base}/internal/runtime/execution/watch`, {
-      headers: f.headers(f.project), signal: AbortSignal.timeout(5_000),
+      headers: f.headers(f.project), signal: deadline,
     })
     const reader = response.body!.getReader(), entered = barrier(), release = barrier(), settled = barrier()
     const authenticate = f.instances.authenticateRuntimeToken.bind(f.instances)
@@ -1070,10 +1098,7 @@ describePg('Gateway execution identities', () => {
     })
     try {
       await entered.promise
-      for (;;) {
-        const ended = await reader.read().then(chunk => chunk.done, () => true)
-        if (ended) break
-      }
+      await expect(watchEnd(reader, deadline, 'drain')).resolves.toBe('closed')
       expect(check).toHaveBeenCalledTimes(1)
     } finally {
       release.resolve(); await settled.promise; check.mockRestore()
@@ -1100,8 +1125,9 @@ describePg('Gateway execution identities', () => {
 
   it('closes watches on listener loss and rejects readiness until cancellation and catch-up finish', async () => {
     const f = await fixture()
+    const deadline = AbortSignal.timeout(5_000)
     const response = await fetch(`${f.base}/internal/runtime/execution/watch`, {
-      headers: f.headers(f.project), signal: AbortSignal.timeout(5_000),
+      headers: f.headers(f.project), signal: deadline,
     })
     const reader = response.body!.getReader()
     expect(new TextDecoder().decode((await reader.read()).value)).toBe('{"type":"ready"}\n')
@@ -1114,7 +1140,7 @@ describePg('Gateway execution identities', () => {
     })
     const diagnostics = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
-      const ended = reader.read().then(chunk => chunk.done, () => true)
+      const ended = watchEnd(reader, deadline, 'next')
       const stopped = await pool.query<{ stopped: boolean }>(
         'SELECT pg_terminate_backend(pid) AS stopped FROM pg_stat_activity WHERE application_name=$1',
         [`hgw-access:${f.context.nodeName}`],
@@ -1122,7 +1148,7 @@ describePg('Gateway execution identities', () => {
       expect(stopped.rows).toEqual([{ stopped: true }])
       await disconnected.promise
       expect((await pool.query('SELECT 1')).rowCount).toBe(1)
-      expect(await ended).toBe(true)
+      expect(await ended).toBe('closed')
       const unavailable = await fetch(`${f.base}/internal/runtime/execution/watch`, { headers: f.headers(f.project) })
       try { expect(unavailable.status).toBe(503) } finally { await unavailable.body?.cancel() }
       release.resolve()

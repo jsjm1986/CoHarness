@@ -1,12 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentFactory } from '@deepseek-ai/dsh-agent'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
+import { SessionDraftId } from '@deepseek-ai/dsh-session/types'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
@@ -64,14 +65,19 @@ function stubAgent(session: Session): Agent {
 
 /** Compose the API over real Session, Agent, Storage, Domain, and Workspace services. */
 async function harness(
-  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-apiproxy-workspace-'))),
+  suppliedRoot?: string,
   picker: DirectoryPickerCapability = { kind: 'native', pick: async () => null },
   extras: {
     openPath?: (path: string, signal: AbortSignal) => Promise<void>
     canOpenPath?: () => boolean
   } = {},
 ) {
+  const root = suppliedRoot ?? realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-apiproxy-workspace-')))
   const ctx = new Context()
+  onTestFinished(async () => {
+    try { await ctx.fiber.dispose() }
+    finally { if (suppliedRoot === undefined) rmSync(root, { recursive: true, force: true }) }
+  })
   await ctx.plugin(LocalFileSystem, { cwd: process.cwd() })
   await ctx.plugin(SessionStore)
   await ctx.plugin(AgentRegistry)
@@ -244,10 +250,16 @@ describe('host.openPath', () => {
     expect(expectOk(await visible.api.host.describe(request({}))).home).toBe(homedir())
   })
 
-  it('opens through the injected native boundary', async () => {
+  it('opens through the injected native boundary', async ({ onTestFinished }) => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-apiproxy-workspace-')))
+    onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
     const opened: string[] = []
-    const { api, root } = await harness(undefined, undefined, {
+    const { api, ctx } = await harness(root, undefined, {
       openPath: async (path) => { opened.push(path) },
+    })
+    onTestFinished(async () => {
+      await ctx.fiber.dispose()
+      for (const copy of opened) expect(existsSync(copy)).toBe(false)
     })
     // The filesystem round-trip accepts only the canonical Host path a
     // resolved target reports back, so the fixture names its realpathed root.
@@ -530,6 +542,38 @@ describe('session creation and Workspace membership', () => {
       sessionId: SessionId('session-missing-workspace'),
     }))
     expect(missing.result).toMatchObject({ ok: false, error: { code: 'workspace-not-found' } })
+  })
+
+  it('retries attaching a materialized draft on create without a second message', async ({ onTestFinished }) => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-apiproxy-draft-')))
+    onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
+    const { api, ctx } = await harness(root)
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    const sessionId = SessionId('session-draft-retry')
+    const draftId = SessionDraftId('draft-retry')
+    Object.assign(ctx.sessionPersistence, { reserveDraft: async () => ({ sessionId }) })
+    const { workspaceId } = expectOk(await api.workspace.create(request({ path: stageDir(root, 'project') }))).workspace
+    const workspace = ctx.workspaceRegistry.list()[0]
+    if (workspace === undefined) throw new Error('workspace missing from registry')
+    const attach = vi.spyOn(workspace, 'attachSession').mockRejectedValueOnce(new Error('simulated write failure'))
+    onTestFinished(() => { attach.mockRestore() })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    onTestFinished(() => { warn.mockRestore() })
+    const create = () => api.sessions.create(request({ workspaceId, draftId, sessionId }))
+    expectOk(await create())
+    expect(attach).not.toHaveBeenCalled()
+    const agent = ctx.agents.get(sessionId)
+    if (!agent) throw new Error('Missing draft Session')
+    onTestFinished(async () => { await agent.ctx.fiber.dispose() })
+    const message = createUserMessage({ content: [{ type: 'text', text: 'first turn' }], source: { kind: 'user' } })
+    agent.session.append('user/message', message, { surfaceOp: 'append' })
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringContaining('workspace attach failed')) })
+    expect(attach).toHaveBeenCalledOnce()
+    expect(workspace.sessionIds).toEqual([])
+
+    expectOk(await create())
+    expect(workspace.sessionIds).toEqual([sessionId])
+    expect(attach).toHaveBeenCalledTimes(2)
   })
 
   it('retains a published session when attachment fails and repairs it on retry', async () => {

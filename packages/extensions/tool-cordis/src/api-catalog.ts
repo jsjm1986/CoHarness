@@ -433,7 +433,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: '@Remote async setEnabled(agent: Agent, enabled: boolean, signal?: AbortSignal): Promise<void>',
         description: 'Save a root Session\'s Team selection without stopping children or deleting tasks. The selection takes effect before awaiting persistence. Tools resolve availability at step preparation; prompt providers read the selection when evaluated. Task mutations check the current mode when their queued operation starts; admitted operations finish.',
         parameters: [{ name: 'agent', description: 'exact live root whose tree receives the selection.' }, { name: 'enabled', description: 'selected Team mode.' }, { name: 'signal', description: 'cancellation checked before changing the selection.' }],
-        returns: 'fulfillment after the selection flushes.',
+        returns: 'fulfillment after a persistence listener confirms the selection.',
         throws: ['when called by a descendant or persistence fails. An appended selection remains active; retrying the same selection flushes without a duplicate event.'],
       },
       {
@@ -3395,6 +3395,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the current revision, or undefined when the session is absent.',
       },
       {
+        signature: 'readAccessRevision?(id: SessionId, signal?: AbortSignal): Promise<SessionPersistenceRevision | undefined>',
+        description: 'Recheck permission to reuse a previously read body and its exact stored revision. Providers that can verify only catalog visibility must omit this method.',
+        parameters: [{ name: 'id', description: 'stored Session whose body the caller previously read.' }, { name: 'signal', description: 'optional cancellation for the access check.' }],
+        returns: 'the authorized revision, or undefined if the Session is absent or outside the caller\'s scope.',
+      },
+      {
         signature: 'async readPage( id: SessionId, request: SessionPersistencePageRequest = {}, signal?: AbortSignal, ): Promise<SessionPersistencePage>',
         description: 'Read a bounded event-log page. Third-party providers inherit a safe compatibility fallback through readFrom; seek-capable providers override this method so source acquisition remains bounded.',
         parameters: [{ name: 'id', description: 'persisted session to read.' }, { name: 'request', description: 'revision-aware page request.' }, { name: 'signal', description: 'optional cancellation for backend read work.' }],
@@ -3451,7 +3457,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'sessionProjectionCache',
     summary: 'The persisted projection cache service.',
-    description: 'The persisted projection cache service. Opens the `session_projcache` domain at init, checkpoints live sessions on a throttled write-behind (count/interval triggers from Config) plus three mandatory points — session creation, `turn/end`, and session disposal (the live-to-cold moment) — and serves the cached rows for a session header. Every durable write is fail-soft: failures log a warning and the cache self-heals on the next write.',
+    description: 'The persisted projection cache service. Opens the `session_projcache` domain at init, checkpoints live sessions on a throttled write-behind (count/interval triggers from Config) plus three mandatory points — session creation, `turn/end`, and session disposal (the live-to-cold moment) — and serves cached rows for a session header. Background checkpoint failures log a warning and leave the cache stale until a later successful write. Explicit `write(session)` calls reject on storage failure.',
     methods: [
       {
         signature: 'checkpointRevision(id: SessionId): object | undefined',
@@ -3511,7 +3517,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'onChanged(listener: ProjectionChangeListener): () => void',
         description: 'Subscribe to the change feed. The registration is an effect on the calling context\'s fiber.',
-        parameters: [{ name: 'listener', description: 'called once per client-visible unit whose state reference changed, per committed event.' }],
+        parameters: [{ name: 'listener', description: 'called once per committed event for each client-visible unit whose state and raw view both change by `Object.is`.' }],
         returns: 'the exact disposer that unsubscribes.',
       },
       {
@@ -3737,9 +3743,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['if a session with this id is already in the store.'],
       },
       {
-        signature: 'announce(session: Session): void',
+        signature: 'announce(session: Session, setupStart: SessionLogOffset = session.seq): void',
         description: 'Emit `session/created` exactly once for an entered session (with the carrier enter captured). Separate from enter so the caller can yield the detach disposer first (rollback safety — see enter).',
-        parameters: [{ name: 'session', description: 'the entered session to announce to listeners.' }],
+        parameters: [{ name: 'session', description: 'the entered session to announce to listeners.' }, { name: 'setupStart', description: 'log offset at the start of private setup. Omit when no setup events need publication.' }],
         throws: ['if the session is not live or its announcement already began, including a reentrant call from a creation listener.'],
       },
       {
@@ -3778,8 +3784,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'sessionTelemetry',
-    summary: 'Loadable form of the backend contract: one implementation per context — the cordis `Service` registration under the `telemetry` key throws on a duplicate, cordis\' standard behavior.',
-    description: 'Loadable form of the backend contract: one implementation per context — the cordis `Service` registration under the `telemetry` key throws on a duplicate, cordis\' standard behavior. A backend composes a SessionTelemetryCoordinator in its constructor to install the capture side.',
+    summary: 'Loadable form of the backend contract: one implementation per context — the cordis `Service` registration under the `sessionTelemetry` key throws on a duplicate, cordis\' standard behavior.',
+    description: 'Loadable form of the backend contract: one implementation per context — the cordis `Service` registration under the `sessionTelemetry` key throws on a duplicate, cordis\' standard behavior. A backend composes a SessionTelemetryCoordinator in its constructor to install the capture side.',
     methods: [
       {
         signature: 'abstract readonly sharing: SessionTelemetrySharingStatus',
@@ -3813,7 +3819,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'get(session: Session): SessionTitleSnapshot | undefined',
         description: 'Read the latest folded title from one live or replayed session.',
         parameters: [{ name: 'session', description: 'session whose log is the title source of truth.' }],
-        returns: 'latest title snapshot, or `undefined` before eligible input.',
+        returns: 'the latest recorded title, including a manual title set before any eligible message, or `undefined` if no title has been recorded.',
       },
       {
         signature: 'rename(session: Session, title: string): SessionTitleSnapshot',
@@ -3895,6 +3901,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Apply path-addressed edits to one registered namespace\'s user section, validate, persist, then commit and emit. The ops are applied to the section as it stands when the write reaches the front of the queue, so a caller never has to restate fields it did not touch — and, crucially, cannot delete fields it never saw. This is the write path for any caller holding a redacted view; `replace` remains the wholesale reset.',
         parameters: [{ name: 'ns', description: 'the registered namespace to edit.' }, { name: 'ops', description: 'ordered path edits; later ops observe earlier ones.' }, { name: 'expectedRevision', description: 'the descriptor `revision` the caller read; a namespace that moved past it rejects with {@link SettingsConflictError}.' }],
         throws: ['{TypeError} when `ns` is not a lowercase hyphenated identifier.'],
+      },
+      {
+        signature: 'async unsetIfEqual<const Namespace extends string>( ns: Namespace & SettingsNamespaceInput<Namespace>, key: string, expected: string, ): Promise<void>',
+        description: 'Remove a stored string reference only if it still names the deleted entry. The comparison uses the raw user section inside the provider transaction.',
+        parameters: [{ name: 'ns', description: 'the registered namespace.' }, { name: 'key', description: 'a top-level field in its user section.' }, { name: 'expected', description: 'the reference to remove.' }],
       },
     ],
   },
@@ -4296,7 +4307,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'prompt\') async prompt(request: SubagentPromptRequest, signal: AbortSignal): Promise<SubagentPromptReceipt>',
-        description: 'Deliver one browser-authored message to a continuable child through the exact live direct parent, retaining the caller-minted request identity, validated browser zone, and authenticated project participant on the accepted message. Success identifies the message the child\'s inbox accepted; later execution is independent of this call. The captured collaboration provider cancels admission and delivery until that acceptance; a replacement cannot authorize this request. Queue delivery targets a later turn; steer delivery targets the nearest step and retains the Agent loop\'s best-effort fallback semantics. Image parts are admitted and persisted through the attachment store before delivery, and the child\'s model must accept image input. Cold resume at capacity rejects with `subagent/delivery-unavailable`.',
+        description: 'Deliver one browser-authored message to a continuable child through the exact live direct parent, retaining the caller-minted request identity, validated browser zone, and authenticated project participant on the accepted message. Success identifies the message the child\'s inbox accepted. A retry by the same participant returns the existing message id. Reusing an id for different content fails before delivery. The captured collaboration provider cancels admission and delivery until that acceptance; a replacement cannot authorize this request. Queue delivery targets a later turn; steer delivery targets the nearest step and retains the Agent loop\'s best-effort fallback semantics. Image parts are admitted and persisted through the attachment store before delivery, and the child\'s model must accept image input. Cold resume at capacity rejects with `subagent/delivery-unavailable`.',
         parameters: [{ name: 'request', description: 'durable address, delivery, minted identity, content, and optional browser zone.' }, { name: 'signal', description: 'carrier cancellation, owning the call until inbox acceptance.' }],
         returns: 'the accepted message\'s inbox identity.',
         throws: ['{RemoteError} `gateway/bad-request`, `collaboration-forbidden`, `subagent/attachment-invalid`, `subagent/invalid-time-zone`, `subagent/parent-unavailable`, `subagent/not-resumable`, `subagent/unauthorized`, `subagent/delivery-unavailable`, `gateway/cancelled`, or `gateway/internal`.'],
@@ -4542,7 +4553,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async spawn(owner: Agent, request: TerminalSpawnRequest, signal?: AbortSignal): Promise<TerminalSpawnResult>',
-        description: 'Create and publish one owner-scoped session after backend setup succeeds.',
+        description: 'Publish one owner-scoped session after backend setup and the initial snapshot succeed. A failed initial read joins backend rollback before the owner can reuse the name.',
         parameters: [{ name: 'owner', description: 'exact registered Agent that owns access and cleanup.' }, { name: 'request', description: 'backend type plus optional owner-local name and cwd.' }, { name: 'signal', description: 'cancellation of unpublished setup.' }],
         returns: 'published identity, metadata, status, and MOTD.',
       },
@@ -4578,7 +4589,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'list(owner: Agent): TerminalSessionSnapshot[]',
-        description: 'List fresh snapshots for exactly one owner.',
+        description: 'List sessions of a live owner. Removal reservations and teardown hide the list immediately.',
         parameters: [{ name: 'owner', description: 'exact owner whose sessions are visible.' }],
         returns: 'owner-visible snapshots in publication order.',
       },
@@ -6082,10 +6093,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'session/created',
     mode: 'emit',
-    signature: '\'session/created\'(this: Scoped<Session>, session: Session): void',
+    signature: '\'session/created\'(this: Scoped<Session>, session: Session, setupEvents?: readonly SessionEvent[]): void',
     summary: 'Creation announcement during session publication.',
     description: 'Creation announcement during session publication. A synchronous throw vetoes and rolls back with a paired disposal; detach requested during dispatch is deferred. A returned-promise rejection is logged but cannot retroactively veto this synchronous boundary. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only sessions entered through that agent\'s context.',
-    parameters: [{ name: 'session', description: 'the session just entered and announced.' }],
+    parameters: [{ name: 'session', description: 'the session just entered and announced.' }, { name: 'setupEvents', description: 'events appended during private setup, omitted when empty. They do not repeat on `session/event`.' }],
   },
   {
     name: 'session/disposed',
@@ -7641,7 +7652,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'FsDirEntry',
-    declaration: 'export interface FsDirEntry {\n    name: string;\n    type: \'file\' | \'directory\' | \'other\';\n    target: FsTarget;\n    version?: FsVersion;\n    size?: number;\n}',
+    declaration: 'export interface FsDirEntry {\n    isLink?: boolean;\n    name: string;\n    type: \'file\' | \'directory\' | \'other\';\n    target: FsTarget;\n    version?: FsVersion;\n    size?: number;\n}',
   },
   {
     name: 'FsEditOutcome',
@@ -10557,7 +10568,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolBatchInput',
-    declaration: 'export interface ToolBatchInput {\n    readonly calls: readonly ToolCallBlock[];\n    readonly signal: AbortSignal;\n    readonly maxParallelToolCalls?: number;\n    readonly agent?: Agent;\n    readonly toolSet?: ResolvedToolSet;\n    readonly log?: {\n        readonly turn: number;\n        readonly step: number;\n    };\n}',
+    declaration: 'export interface ToolBatchInput {\n    readonly calls: readonly ToolCallBlock[];\n    readonly signal: AbortSignal;\n    readonly maxParallelToolCalls?: number | (() => number);\n    readonly agent?: Agent;\n    readonly toolSet?: ResolvedToolSet;\n    readonly log?: {\n        readonly turn: number;\n        readonly step: number;\n    };\n}',
   },
   {
     name: 'ToolBatchResult',

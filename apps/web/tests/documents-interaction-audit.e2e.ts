@@ -1,9 +1,9 @@
 /** Read-only document UI journeys through the assembled Web app. */
-import { responsiveBrowser, responsiveBrowserName, responsiveMobileEmulation, responsiveViewports } from './responsive-browser.ts'
+import { nativeTabKey, responsiveBrowser, responsiveBrowserName, responsiveMobileEmulation, responsiveViewports } from './responsive-browser.ts'
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { type Browser, type Page } from 'playwright'
-import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { launchWebScaffold, seedBlankSession, watchConsole, type WebScaffold } from './scaffold.ts'
 import { compareOrRefreshGolden, webSnapshotMode } from './expected.ts'
 import { completionBarrier, saveFailureShot } from './support.ts'
@@ -46,7 +46,10 @@ describe('web e2e: document interaction coverage', () => {
   afterEach(async ({ task }) => {
     try {
       if (task.result?.state === 'fail' && page && !page.isClosed()) {
-        await saveFailureShot(page, `documents-interaction-${page.viewportSize()?.width}`)
+        const viewport = page.viewportSize()
+        const theme = await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+          .catch(() => 'unknown')
+        await saveFailureShot(page, `documents-interaction-${responsiveBrowserName}-${task.id}-${viewport?.width}x${viewport?.height}-${theme}`)
       }
       expect(consoleState?.pageErrors ?? []).toEqual([])
     }
@@ -57,6 +60,46 @@ describe('web e2e: document interaction coverage', () => {
     await browser?.close().catch((error: unknown) => failures.push(error))
     await scaffold?.close().catch((error: unknown) => failures.push(error))
     if (failures.length) throw new AggregateError(failures, 'document UI audit cleanup failed')
+  })
+
+  it.each([390, 1280])('uses the first cursor of an uncached project at %i px', async (width) => {
+    const compact = width < 768
+    page = await browser.newPage({
+      viewport: { width, height: 844 }, hasTouch: compact, isMobile: compact && responsiveMobileEmulation,
+      locale: 'en-US', reducedMotion: 'reduce',
+    })
+    consoleState = watchConsole(page)
+    await fixture(page)
+    const cursors: Array<string | null> = []
+    await page.route(url => url.pathname === '/api/documents/scope', async (route) => {
+      const query = new URL(route.request().url()).searchParams
+      expect(query.get('scope')).toBe('project:41')
+      const cursor = query.get('cursor')
+      cursors.push(cursor)
+      const documents = Array.from({ length: cursor === null ? 20 : 1 }, (_, i) => {
+        const name = `project-file-${Number(cursor) + i + 1}.txt`
+        return { ...item, docId: name, name }
+      })
+      await route.fulfill({ json: {
+        version: 1, scope: { kind: 'project', label: 'Compiler' }, directoryId: '', directories: [], documents,
+        limits, totalDocuments: 21, ...(cursor === null ? { nextCursor: '20' } : {}),
+      } })
+    })
+    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    if (compact) await page.getByRole('button', { name: 'Open sidebar', exact: true }).tap()
+    await page.getByRole('button', { name: 'Documents', exact: true }).click()
+    const manager = page.getByRole('dialog', { name: 'Document Manager', exact: true })
+    await manager.getByText(documentName, { exact: true }).waitFor()
+    if (compact) {
+      await manager.locator('[data-documents-scope-trigger]').tap()
+      await page.locator('[data-documents-sheet="scope-view"]').getByRole('button', { name: /Compiler/ }).tap()
+    } else await manager.getByRole('button', { name: /Compiler/ }).click()
+    await manager.getByText('project-file-1.txt', { exact: true }).waitFor()
+    const next = manager.getByRole('button', { name: 'Next page', exact: true })
+    if (compact) await next.tap()
+    else await next.click()
+    await manager.getByText('project-file-21.txt', { exact: true }).waitFor()
+    expect(cursors).toEqual([null, '20'])
   })
 
   it('keeps a document with an out-of-range timestamp available in its date group', async () => {
@@ -142,7 +185,6 @@ describe('web e2e: document interaction coverage', () => {
   ])('complete menus and dialogs fit $width × $height ($theme)', async ({ width, height, touch, theme }) => {
     page = await browser.newPage({ viewport: { width, height }, hasTouch: touch, isMobile: responsiveMobileEmulation && width < 768, locale: 'en-US', colorScheme: theme, reducedMotion: 'reduce' })
     consoleState = watchConsole(page)
-    onTestFailed(() => saveFailureShot(page, `documents-interaction-${width}`))
     const iconRequests: string[] = []
     page.on('request', (request) => {
       const pathname = new URL(request.url()).pathname
@@ -166,9 +208,11 @@ describe('web e2e: document interaction coverage', () => {
     if (out) await mkdir(out, { recursive: true })
     const shot = async (name: string) => {
       if (out) {
+        const viewport = page.viewportSize()
+        if (!viewport) throw new Error('Missing document audit viewport')
         await page.screenshot({ path: join(out, `${responsiveBrowserName}-${name}-${width}-${theme}.png`) })
         await appendFile(join(out, `${responsiveBrowserName}.jsonl`), JSON.stringify({
-          domain: 'documents', state: name, width, height, theme, status: 'passed',
+          domain: 'documents', state: name, ...viewport, theme, status: 'passed',
         }) + '\n')
       }
     }
@@ -352,10 +396,14 @@ describe('web e2e: document interaction coverage', () => {
     await shot('upload-scope')
     await uploadScope.getByRole('button', { name: compact ? 'Close' : 'Cancel', exact: true }).click()
     expect(await manager.locator('[data-documents-browse-body]').getAttribute('inert')).not.toBeNull()
-    const visibleButtons = manager.locator('button:visible:not([disabled])')
-    await visibleButtons.last().focus()
-    await page.keyboard.press('Tab')
-    expect(await manager.evaluate(el => el.contains(document.activeElement))).toBe(true)
+    const stops = manager.locator(':is(button, input, textarea, select, a[href], [tabindex="0"]):visible:not(:disabled):not([tabindex="-1"]):not([inert], [inert] *)')
+    expect(await stops.count()).toBeGreaterThan(1)
+    await stops.last().focus()
+    expect(await stops.last().evaluate(el => el === document.activeElement)).toBe(true)
+    await page.keyboard.press(nativeTabKey())
+    expect(await stops.first().evaluate(el => el === document.activeElement)).toBe(true)
+    await page.keyboard.press(nativeTabKey('backward'))
+    expect(await stops.last().evaluate(el => el === document.activeElement)).toBe(true)
     await manager.getByRole('button', { name: 'Close', exact: true }).click()
     expect(await page.getByRole('dialog').count()).toBe(0)
   }, 90_000)

@@ -46,7 +46,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 /** One selectable row's id: an opaque row key (resolved by lookup, never parsed). */
 function rowId(providerId: string, modelId: string): string {
-  return `${providerId}/${modelId}`
+  return JSON.stringify([providerId, modelId])
 }
 
 /** Flatten the directory into grouped popup rows; failure rows are listed for visibility but never selectable. */
@@ -68,6 +68,7 @@ function optionsOf(directory: SessionModels, t: TranslateNS<'model'>): SelectOpt
   for (const failure of directory.failures) {
     rows.push({
       id: `failure/${failure.id}`,
+      disabled: true,
       label: failure.id === 'deepseek-account' ? t('provider.account') : failure.name,
       detail: t('option.loadError', { message: failure.message }),
     })

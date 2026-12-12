@@ -97,6 +97,25 @@ it.each(['plain', 'encoded-looking'] as const)('keeps %s draft reservations in w
   } finally { await ctx.fiber.dispose(); vi.unstubAllGlobals() }
 })
 
+it.each(['localStorage', 'sessionStorage'] as const)('opens a workspace when the %s getter is denied', async (name) => {
+  const ctx = new Context()
+  await ctx.plugin(() => {}).await()
+  const api = new FakeApiClient()
+  const sessions = new SessionRuntime(ctx, api, fakeRemote(api))
+  if (name === 'sessionStorage') {
+    vi.stubGlobal('location', { search: '?dshRuntime=mine' })
+    ctx.provide('projectUiPolicy', { getSnapshot: () => ({ verifiedAccountId: 1 }), subscribe: () => () => {} } as never)
+  }
+  const getter = vi.fn(() => { throw new DOMException('Unavailable', 'SecurityError') })
+  vi.stubGlobal(name, undefined)
+  Object.defineProperty(globalThis, name, { configurable: true, get: getter })
+  try {
+    const workspaces = new WorkspaceRuntime(ctx, api, sessions)
+    workspaces.setDirectoryState('ready')
+    expect(getter).toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals(); await ctx.fiber.dispose() }
+})
+
 it('retries failed workspace recovery writes and skips unchanged indices on subsequent directory updates', async () => {
   let blocked = true
   const write = vi.fn(() => { if (blocked) throw new Error('Storage busy') })

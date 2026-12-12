@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/session-projection.md
 document:
-  en: 7a5ddbc86b12315923873f2aeef3ff3457205ed4
-  zh: 33c8a3b1b576f7de147c7198c35c3dc2b311292f
+  en: 7ba49f32ec85f5c9827afb76327adc964aa951a4
+  zh: 3b871c9e099baffc94602f434b734d90107a6ed2
 /session-projections:
   en: a19fcbea9dcaa1ff
   zh: e85480df0c298560
@@ -12,8 +12,8 @@ document:
   en: b95d38c8ac032e57
   zh: 44842295f485472a
 /session-projections/the-snapshot-and-the-change-feed:
-  en: ac35f98602b205fd
-  zh: e0a696ce29948756
+  en: 2857d20fa45669e7
+  zh: 9fa3e238a49b7bd1
 /session-projections/the-registry-ctx-sessionprojections:
-  en: b4c455e3cc471fe7
-  zh: 79d20995af78b9d3
+  en: a5a35e19880f9088
+  zh: 03167d89dbfb4d6a

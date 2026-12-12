@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { TsdownBundle } from 'tsdown'
 import { stampClientArtifact } from '../packages/client/modules/src/artifact-revision.ts'
@@ -184,6 +185,36 @@ it('discovers client-preset packages the shell links, excluding loader-delivered
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('re-emits a statically linked stylesheet on successive CSS-only rebuilds', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-dev-web-sheet-'))
+  let bundles: TsdownBundle[] = []
+  try {
+    const repo = join(import.meta.dirname, '..')
+    await symlink(join(repo, 'node_modules'), join(root, 'node_modules'), 'dir')
+    const name = '@dsh-test/dev-web-sheet'
+    const preset = pathToFileURL(join(repo, 'packages/client/tsdown.client.ts')).href
+    await writeFile(join(root, 'package.json'), JSON.stringify({ name, private: true, type: 'module' }))
+    await writeFile(join(root, 'tsdown.config.ts'), [
+      `import { staticLinked } from ${JSON.stringify(preset)}`,
+      `export default staticLinked(${JSON.stringify(name)}, ['src/index.js'])`,
+    ].join('\n'))
+    await mkdir(join(root, 'src'))
+    const source = join(root, 'src/palette.css')
+    const output = join(root, 'lib/palette.css')
+    await writeFile(join(root, 'src/index.js'), "import './palette.css'\nexport const value = 1\n")
+    await writeFile(source, '.root{color:tomato}')
+    bundles = await watchClientPlugins(root, ['.'], 50)
+    expect(await readFile(output, 'utf8')).toContain('tomato')
+    for (const color of ['royalblue', 'green']) {
+      await writeFile(source, `.root{color:${color}}`)
+      await expect.poll(() => readFile(output, 'utf8'), { timeout: 6_000 }).toContain(color)
+    }
+  } finally {
+    for (const bundle of bundles) await bundle[Symbol.asyncDispose]()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 20_000)
 
 it('rebuilds a client-plugin bundle after its source changes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-dev-web-watch-'))

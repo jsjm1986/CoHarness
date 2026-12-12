@@ -494,6 +494,11 @@ declare class BlockAssembler {
      * @returns the kept blocks; empty when nothing streamed before the interruption.
      */
   interruptedBlocks(): ContentBlock[];
+  /**
+     * Assemble the interrupted content with the corresponding replay metadata.
+     * @returns Visible text and reasoning with only their own adapter entries in stream order.
+     */
+  interrupted(): { blocks: ContentBlock[]; replay: ReplayEnvelope | undefined };
   /** Usage from the `usage` chunk; undefined until one arrives. */
   get usage(): TokenUsage | undefined;
   /** Finish reason from the `finish` chunk; `{kind: 'stop'}` when the stream ended without one. */

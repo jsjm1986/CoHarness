@@ -3,7 +3,7 @@
  * ACP expected outputs own transcript-facing coverage.
  */
 
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, ToolCallId, StreamChunk  } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionEvent, SessionId, TOOL_NOT_STARTED, TOOL_OUTCOME_UNKNOWN } from '@deepseek-ai/dsh-session'
@@ -294,6 +294,35 @@ describe('tool-call scheduler: rolling pool honors maxParallelToolCalls', () => 
   it('rejects invalid global maxParallelToolCalls config at plugin load', async () => {
     await expect(harness(new MockAdapter([]), 0)).rejects.toThrow()
     await expect(harness(new MockAdapter([]), 1.5)).rejects.toThrow()
+  })
+
+  it('reads the current cap after an exclusive call in the same batch', async () => {
+    const adapter = new MockAdapter([
+      multiCall([
+        { id: 'c1', name: 'w', args: { id: 'gate' } },
+        { id: 'c2', name: 'p', args: { id: '1' } },
+        { id: 'c3', name: 'p', args: { id: '2' } },
+      ]),
+      textResponse('done'),
+    ])
+    const ctx = await harness(adapter, 2)
+    const cap = vi.spyOn(ctx.agentLoop.config, 'maxParallelToolCalls', 'get')
+    const barrier = gatedExclusiveTool('w')
+    const parallel = gatedParallelTool('p')
+    ctx.tools.register(barrier.tool)
+    ctx.tools.register(parallel.tool)
+    const agent = await ctx.agentLoop.create(SessionId('dynamic-cap'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await until(() => barrier.started.length === 1)
+    cap.mockReturnValue(1)
+    barrier.release('gate')
+    await until(() => parallel.started.length > 0)
+    const initial = [...parallel.started]
+    parallel.release('1')
+    await until(() => parallel.started.length === 2)
+    parallel.release('2')
+    await agent.whenIdle()
+    expect(initial).toEqual(['1'])
   })
 
   it('starts at most the cap, replenishing as calls settle', async () => {

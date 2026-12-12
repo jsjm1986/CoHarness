@@ -60,6 +60,7 @@ async function bench() {
   const sidebarRight = {
     mounted: createSnapshotStore<SessionId | undefined>(SID),
     openSessionResource: vi.fn(),
+    openResourceIn: vi.fn<(...args: unknown[]) => boolean>(() => true),
   }
   const disposers: ReturnType<typeof vi.fn>[] = []
   const conversationEvents = { register: vi.fn((_definition: unknown) => { const d = vi.fn(); disposers.push(d); return d }) }
@@ -150,25 +151,40 @@ describe('ui-plan browser apply', () => {
     expect(injected.openReview(
       { id: 'q', question: 'approve?', plan: '# Logged', callId: 'c-9', approve: { label: 'ok' } }, 'req-9',
     )).toBe(true)
-    expect(b.sidebarRight.openSessionResource).toHaveBeenLastCalledWith(SID, 'dsh-resource://plan/s-plan/c-9')
+    expect(b.sidebarRight.openResourceIn).toHaveBeenLastCalledWith(SID, 'dsh-resource://plan/s-plan/c-9')
 
     expect(injected.openReview(
       { id: 'q', question: 'approve?', plan: '# Pending\nbody', approve: { label: 'ok' } }, 'req-1',
     )).toBe(true)
-    const [, previewAddress, previewOptions] = b.sidebarRight.openSessionResource.mock.calls.at(-1) as [
+    const [, previewAddress, previewOptions] = b.sidebarRight.openResourceIn.mock.calls.at(-1) as [
       SessionId, string, { params: { planReview: { markdown: string; title: string } } },
     ]
     expect(previewAddress.startsWith('dsh-resource://plan-review/s-plan/')).toBe(true)
     expect(decodeURIComponent(previewAddress.split('/').at(-1) ?? '').endsWith(':req-1')).toBe(true)
     expect(previewOptions.params.planReview).toEqual({ markdown: '# Pending\nbody', title: 'Pending' })
 
-    ;(b.sidebarRight as { mounted?: unknown }).mounted = createSnapshotStore<SessionId | undefined>(undefined)
-    expect(injected.openReview({ id: 'q', question: '', plan: '', approve: { label: 'ok' } }, 'req-2')).toBe(false)
+    const pending = { id: 'q', question: '', plan: '', approve: { label: 'ok' } }
+    b.sidebarRight.mounted.set(undefined)
+    expect(injected.openReview(pending, 'req-2')).toBe(false)
+    expect(b.sidebarRight.openResourceIn).toHaveBeenCalledTimes(2)
+    b.sidebarRight.mounted.set(SID)
+    expect(injected.hooks.sidebarMounted).toBe(b.sidebarRight.mounted)
+    b.sidebarRight.openResourceIn.mockReturnValueOnce(false).mockReturnValueOnce(false)
+    expect(injected.openReview(pending, 'req-2')).toBe(false)
+    expect(injected.openReview({ ...pending, callId: 'c-2' }, 'req-2')).toBe(false)
+    expect(injected.openReview(pending, 'req-2')).toBe(true)
+    expect(b.sidebarRight.openResourceIn).toHaveBeenCalledTimes(5)
+    b.sidebarRight.openResourceIn.mockImplementationOnce(() => { throw new Error('unverified resource') })
+    expect(() => injected.openReview(pending, 'req-3')).toThrow('unverified resource')
     await fiber.dispose()
   })
 
   it('drives plan reads from both preview seats and resets them on reconnection', async () => {
     const b = await bench()
+    const release = vi.fn()
+    b.sessions.retain.mockImplementation(() => ({
+      sessionId: 's-1', ready: Promise.reject(new Error('Session disconnected')), release, [Symbol.dispose]: release,
+    }))
     const fiber = b.ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
     for (const slot of ['sidebar.right.pane.tab', 'sidebar.right.pane.tab.title'] as const) {
@@ -179,9 +195,10 @@ describe('ui-plan browser apply', () => {
       })()
       await injected.loadPlan('dsh-resource://plan/s-1/c-1')
       expect(injected.hooks.planDocument.getSnapshot()['dsh-resource://plan/s-1/c-1']).toMatchObject({
-        status: 'failed', failure: { code: 'plan/unavailable' },
+        status: 'failed', failure: { code: 'plan/unavailable', message: 'Session disconnected' },
       })
     }
+    expect(release).toHaveBeenCalledTimes(2)
     b.ctx.emit('connection/reset')
     const reads = (b.slots.entries('sidebar.right.pane.tab')[0]?.inject as never as () => {
       hooks: { planDocument: { getSnapshot(): Record<string, unknown> } }

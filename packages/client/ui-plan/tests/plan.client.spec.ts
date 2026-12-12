@@ -205,6 +205,18 @@ describe('submittedPlanDefinition', () => {
 })
 
 describe('plansForTurn', () => {
+  it('scans each immutable node collection once across subscribed turns', () => {
+    let scans = 0
+    const entry = { get kind() { scans++; return 'text' } }
+    let values = [entry]
+    const nodes = { values: () => values }
+    for (let turn = 1; turn <= 10; turn++) plansForTurn({ nodes } as never, turn)
+    expect(scans).toBe(1)
+    values = [entry]
+    plansForTurn({ nodes } as never, 1)
+    expect(scans).toBe(2)
+  })
+
   it('collects only plan Nodes anchored inside the Turn', () => {
     const chat = {
       nodes: {

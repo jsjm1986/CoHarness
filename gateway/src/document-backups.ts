@@ -1,5 +1,5 @@
 /** Deployment integration for the Gateway-owned document identity inventory. */
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { readManagedDataPaths } from '@deepseek-ai/dsh-managed-data'
@@ -79,7 +79,7 @@ function locations(snapshot: ManagedSnapshot, filesDir: string): DocumentLocatio
   }).filter(domain => {
     if (snapshot.absent.includes(domain.stateRoot) && snapshot.absent.includes(domain.filesRoot)) return false
     if (snapshot.absent.includes(domain.stateRoot) && snapshot.directories.some(dir => dir.path === domain.filesRoot)
-      && !snapshot.files.some(file => file.sourcePath.startsWith(`${domain.filesRoot}/`))) return false
+      && !snapshot.files.some(file => file.sourcePath.startsWith(join(domain.filesRoot, sep)))) return false
     return true
   })
   const roots = new Map(snapshot.directories.map(directory => [directory.path, directory.object]))
@@ -102,7 +102,7 @@ function evidence(snapshot: ManagedSnapshot): DocumentBackupEntry[] {
 }
 
 /**
- * Validate active identity domains and retired archive membership within a byte-verified managed snapshot.
+ * Validate active identity domains and retired archives. Any retained private file requires metadata, even if its directory is missing.
  * @param snapshot - complete, byte-verified data copied while all writers are quiesced.
  * @param filesDir - immutable snapshot members containing the Gateway-owned inventory.
  * @param signal - deployment data lease lifetime.

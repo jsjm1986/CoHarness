@@ -12,7 +12,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import { SessionAlreadyExistsError, type SessionHandle } from '@deepseek-ai/dsh-session-persistence'
+import type { SessionHandle } from '@deepseek-ai/dsh-session-persistence'
 
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -35,7 +35,9 @@ async function persistentHarness(adapter: MockAdapter, executor?: (ctx: Context)
   return { ctx: await mountPersistentHarness(root, adapter, undefined, executor), root }
 }
 
-async function mountPersistentHarness(root: string, adapter: MockAdapter, compression?: 'none', executor?: (ctx: Context) => void): Promise<Context> {
+async function mountPersistentHarness(
+  root: string, adapter: MockAdapter, compression?: 'none', executor?: (ctx: Context) => void, maxPendingEvents?: number,
+): Promise<Context> {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
@@ -47,7 +49,11 @@ async function mountPersistentHarness(root: string, adapter: MockAdapter, compre
   await ctx.plugin(AgentRegistry)
   // The backend mounts BEFORE the loop so root teardown unwinds the loop
   // first: live agents drain their writers into still-open handles.
-  await ctx.plugin(JsonlSessionPersistence, { root, ...compression === undefined ? {} : { compression } })
+  await ctx.plugin(JsonlSessionPersistence, {
+    root,
+    ...compression === undefined ? {} : { compression },
+    ...maxPendingEvents === undefined ? {} : { maxPendingEvents },
+  })
   await ctx.plugin(AgentLoop, { agents: [] })
   ctx.llm.registerAdapter(['mock'], adapter)
   return ctx
@@ -301,7 +307,7 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
   })
 
 
-  it('stores setup events exactly once after Session creation completes', async () => {
+  it('stores setup events once as private history before exposing live appends', async () => {
     const { ctx } = await persistentHarness(new MockAdapter([]))
     const sessionId = SessionId('setup-event-feed')
     const pending = createUserMessage({ content: [{ type: 'text', text: 'setup context' }], source: { kind: 'user' } })
@@ -310,8 +316,10 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
       expect(ctx.sessions.get(sessionId)).toBe(session)
       seen.push(event)
     })
-    ctx.on('session/created', () => {
+    const created: (readonly SessionEvent[])[] = []
+    ctx.on('session/created', (_session, setupEvents) => {
       expect(seen).toEqual([])
+      if (setupEvents !== undefined) created.push(setupEvents)
     })
     const handle = await ctx.agents.create({
       sessionId,
@@ -320,17 +328,19 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
       },
     })
     expect(handle.agent.inbox.nextStep).toEqual([pending])
-    expect(seen).toHaveLength(1)
-    expect(seen[0]?.type).toBe('agent/inbox/spliced')
+    expect(seen).toEqual([])
     await handle.dispose()
     const stored = await readStoredEvents(ctx, sessionId)
-    expect(stored).toEqual(seen)
+    expect(stored[0]?.type).toBe('agent/inbox/spliced')
+    expect(created).toEqual([[stored[0]]])
+    expect(Object.isFrozen(created[0])).toBe(true)
+    expect(stored.slice(1)).toEqual(seen)
     expect(stored).toHaveLength(2)
     expect(stored[1]?.data).toMatchObject({ removedCount: 1, outcome: 'canceled' })
     await ctx.fiber.dispose()
   })
 
-  it('a setup failure retains stored constructor history and releases the write handle', async () => {
+  it.each(['setup', 'commit'] as const)('keeps a seeded id reusable when %s fails before publication', async (phase) => {
     const { ctx } = await persistentHarness(new MockAdapter([]))
     const sessionId = SessionId('setup-fail-history')
     const seed: SessionEvent[] = [
@@ -340,17 +350,19 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     await expect(ctx.agents.create({
       sessionId,
       seed,
-      setup: () => { throw new Error('setup refused') },
+      setup: () => {
+        if (phase === 'setup') throw new Error('setup refused')
+        return { commit: () => { throw new Error('setup refused') } }
+      },
     })).rejects.toThrow('setup refused')
 
     expect(ctx.sessions.get(sessionId)).toBeUndefined()
     expect(ctx.agents.get(sessionId)).toBeUndefined()
+    await expect(ctx.sessionPersistence.open(sessionId, 'read')).rejects.toThrow(/not found/)
+    const retry = await ctx.agents.create({ sessionId, seed })
+    await retry.dispose()
     const stored = await readStoredEvents(ctx, sessionId)
     expect(stored.map(event => event.type)).toEqual(['turn/start', 'turn/end', 'session/end-seed'])
-    await expect(ctx.agents.create({ sessionId })).rejects.toBeInstanceOf(SessionAlreadyExistsError)
-    const retry = await ctx.agents.resume({ resumeSessionId: sessionId })
-    expect(retry.agent.session.snapshotEvents()).toEqual(stored)
-    await retry.dispose()
     await ctx.fiber.dispose()
   })
 
@@ -513,6 +525,69 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
       data: { reason: { kind: 'completed' } },
     })
     await ctx.fiber.dispose()
+  })
+
+  it('recovers an unentered batch after exhausting the JSONL pending event budget', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-resume-budget-'))
+    dirs.push(root)
+    const adapter = new MockAdapter([])
+    const ctx = await mountPersistentHarness(root, adapter, 'none', undefined, 3)
+    const sessionId = SessionId('interrupted-budget')
+    const handle = await ctx.agents.create({ sessionId })
+    const { agent } = handle
+    const make = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    const first = make('pending context')
+    const second = make('pending turn')
+    ctx.on('agent/pre-step', async (_, next) => {
+      await ctx.sessions.flush(agent.session)
+      return next()
+    })
+    await agent.runMaintenance(async () => {
+      agent.inbox.append('next-step', first)
+      agent.followup(second)
+      await ctx.sessions.flush(agent.session)
+    })
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(0)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'user/message')).toHaveLength(0)
+    await expect(ctx.sessions.flush(agent.session)).rejects.toThrow(/pending.event limit/u)
+    await expect(handle.dispose()).rejects.toThrow()
+    await ctx.fiber.dispose()
+
+    const resumed = await mountPersistentHarness(root, new MockAdapter([]), 'none')
+    const retry = await resumed.agents.resume({ resumeSessionId: sessionId })
+    expect(retry.agent.inbox.nextStep).toEqual([first])
+    expect(retry.agent.inbox.nextTurn).toEqual([second])
+    await retry.dispose()
+    await resumed.fiber.dispose()
+  })
+
+  it('restores both queues once when an interrupted claim never entered a step', async () => {
+    const sessionId = SessionId('interrupted-claim')
+    const { ctx, root } = await persistentHarness(new MockAdapter([]))
+    const make = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    const first = make('step')
+    const second = make('turn')
+    const later = make('later')
+    const seed = Session.create(sessionId)
+    seed.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [first] })
+    seed.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [second] })
+    seed.append('turn/start', { turn: 1 })
+    for (const target of ['next-step', 'next-turn'] as const) {
+      seed.append('agent/inbox/spliced', { target, start: 0, inserted: [], removedCount: 1 })
+    }
+    seed.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [later] })
+    await seedStoredSession(ctx, sessionId, seed.snapshotEvents())
+    await ctx.fiber.dispose()
+    const resumed = await mountPersistentHarness(root, new MockAdapter([]))
+    const handle = await resumed.agents.resume({ resumeSessionId: sessionId })
+    expect(handle.agent.inbox.nextStep).toEqual([first])
+    expect(handle.agent.inbox.nextTurn).toEqual([second, later])
+    await resumed.sessions.flush(handle.agent.session)
+    const saved = await readStoredEvents(resumed, sessionId)
+    expect(saved.filter(event => event.type === 'agent/inbox/spliced')).toHaveLength(7)
+    await handle.dispose()
+    await resumed.fiber.dispose()
   })
 
   it('resume appends interrupted-turn closers durably through the handle', async () => {
@@ -695,7 +770,7 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     await ctx2.fiber.dispose()
   })
 
-  it('resume announces the Session before setup and the composed Agent afterward', async () => {
+  it('keeps the restored Session private through setup and its commit', async () => {
     const sessionId = SessionId('resume-setup-success')
     const root = await persistSession(sessionId)
     const ctx = await mountPersistentHarness(root, new MockAdapter([textResponse('next')]))
@@ -721,6 +796,7 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
         expect(agent.id).toBe(sessionId)
         // The two persisted events plus the end-seed marker.
         expect(agent.session.snapshotEvents()).toHaveLength(3)
+        agentCtx.on('session/created', () => void order.push('setup-listener:session/created'))
         agentCtx.on('agent/created', () => void order.push('setup-listener:agent/created'))
         order.push('setup:start')
         setupStarted.resolve(undefined)
@@ -729,7 +805,7 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
         return {
           commit: () => {
             expect(ctx.agents.get(sessionId)).toBeUndefined()
-            expect(ctx.sessions.get(sessionId)?.id).toBe(sessionId)
+            expect(ctx.sessions.get(sessionId)).toBeUndefined()
             order.push('setup:commit')
           },
         }
@@ -738,16 +814,17 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
 
     await setupStarted.promise
     expect(ctx.agents.get(sessionId)).toBeUndefined()
-    expect(ctx.sessions.get(sessionId)?.id).toBe(sessionId)
-    expect(order).toEqual(['session/created', 'setup:start'])
+    expect(ctx.sessions.get(sessionId)).toBeUndefined()
+    expect(order).toEqual(['setup:start'])
 
     gate.resolve(undefined)
     const handle = await resuming
     expect(order).toEqual([
-      'session/created',
       'setup:start',
       'setup:end',
       'setup:commit',
+      'session/created',
+      'setup-listener:session/created',
       'agent/created',
       'setup-listener:agent/created',
     ])
@@ -823,7 +900,7 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     await ctx.fiber.dispose()
   })
 
-  it('resume setup rejection disposes the announced Session and releases the identity', async () => {
+  it('resume setup rejection keeps the Session private and releases the identity', async () => {
     const sessionId = SessionId('resume-setup-reject')
     const root = await persistSession(sessionId)
     const ctx = await mountPersistentHarness(root, new MockAdapter([textResponse('next')]))
@@ -841,7 +918,7 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
       },
     })).rejects.toThrow('resume setup failed')
 
-    expect(published).toEqual(['session/created', 'session/disposed'])
+    expect(published).toEqual([])
     expect(ctx.agents.get(sessionId)).toBeUndefined()
     expect(ctx.sessions.get(sessionId)).toBeUndefined()
     const retry = await ctx.agents.resume({
@@ -852,7 +929,7 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     await ctx.fiber.dispose()
   })
 
-  it('resume setup commit rejection disposes the announced Session and releases the identity', async () => {
+  it('resume setup commit rejection keeps the Session private and releases the identity', async () => {
     const sessionId = SessionId('resume-setup-commit-reject')
     const root = await persistSession(sessionId)
     const ctx = await mountPersistentHarness(root, new MockAdapter([textResponse('next')]))
@@ -869,7 +946,7 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
       }),
     })).rejects.toThrow('resume setup commit failed')
 
-    expect(published).toEqual(['session/created', 'session/disposed'])
+    expect(published).toEqual([])
     expect(ctx.agents.get(sessionId)).toBeUndefined()
     expect(ctx.sessions.get(sessionId)).toBeUndefined()
     const retry = await ctx.agents.resume({
@@ -906,13 +983,13 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
 
     await owner.dispose()
     await expect(resuming).rejects.toThrow(/owner disposed during setup/)
-    expect(published).toEqual(['session/created', 'session/disposed'])
+    expect(published).toEqual([])
     expect(ctx.agents.get(sessionId)).toBeUndefined()
     expect(ctx.sessions.get(sessionId)).toBeUndefined()
 
     gate.resolve(undefined)
     await Promise.resolve()
-    expect(published).toEqual(['session/created', 'session/disposed'])
+    expect(published).toEqual([])
     await ctx.fiber.dispose()
   })
 
@@ -1283,8 +1360,8 @@ describe('creation and resume cancellation edges', () => {
 
     await expect(promptly(creating)).rejects.toThrow('setup synchronously cancelled')
     expect(ctx.agents.get(SessionId('setup-synchronous-abort'))).toBeUndefined()
-    expect(created).toHaveBeenCalledTimes(1)
-    expect(disposed).toHaveBeenCalledExactlyOnceWith(created.mock.calls[0]![0])
+    expect(created).not.toHaveBeenCalled()
+    expect(disposed).not.toHaveBeenCalled()
     expect(agentCreated).not.toHaveBeenCalled()
     await ctx.fiber.dispose()
   })
@@ -1352,6 +1429,43 @@ describe('creation and resume cancellation edges', () => {
 
     expect(await run('error', new Error('late abort error'))).toMatchObject({ message: 'late abort error' })
     expect(await run('string', 'late abort string')).toMatchObject({ message: expect.stringMatching(/creation aborted/) as unknown })
+  })
+
+  it('owner unload cancels pending Session creation and closes a late writer without publishing it', async () => {
+    const sessionId = SessionId('create-owner-unload')
+    const { ctx } = await persistentHarness(new MockAdapter([]))
+    const pending = Promise.withResolvers<SessionHandle>()
+    const entered = Promise.withResolvers<AbortSignal | undefined>()
+    const create = ctx.sessionPersistence.create.bind(ctx.sessionPersistence)
+    ctx.sessionPersistence.create = (_header, options) => {
+      entered.resolve(options?.signal)
+      return pending.promise
+    }
+    const abandoned = abandonedHandleStub()
+    let creating!: ReturnType<typeof ctx.agents.create>
+    const owner = await ctx.plugin(Object.assign((inner: Context) => {
+      creating = inner.agents.create({ sessionId })
+    }, { inject: ['agents'] }))
+    const signal = await entered.promise
+    const outcome = creating.catch((error: unknown) => error)
+    try {
+      await promptly(owner.dispose())
+      expect(signal?.aborted).toBe(true)
+      expect(await promptly(outcome)).toBeInstanceOf(Error)
+      expect(String(await outcome)).toContain('owner disposed during setup')
+      expect(ctx.agents.get(sessionId)).toBeUndefined()
+      expect(ctx.sessions.get(sessionId)).toBeUndefined()
+      ctx.sessionPersistence.create = create
+      const retry = await promptly(ctx.agents.create({ sessionId }))
+      pending.resolve(abandoned.handle)
+      await expect.poll(() => abandoned.close.mock.calls.length).toBe(1)
+      expect(ctx.agents.get(sessionId)).toBe(retry.agent)
+      await retry.dispose()
+    } finally {
+      pending.resolve(abandoned.handle)
+      await outcome
+      await ctx.fiber.dispose()
+    }
   })
 
   it('an aborted create closes the write handle its abandoned backend create later resolves', async () => {

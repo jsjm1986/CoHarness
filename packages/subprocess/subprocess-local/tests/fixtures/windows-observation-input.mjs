@@ -10,11 +10,12 @@ export function installWindowsObservationInput(inspectorEntry, posix, ownedPids)
   const originalSystemRoot = process.env.SystemRoot
   process.env.SystemRoot = 'R:\\Windows'
   let unavailable = false, error = 18, nextHandle = 2000n, row = 0, rows = []
+  let processEntry, fileTime
   const handles = new Map()
   const writeRow = entry => {
     const value = rows[row]
     if (value === undefined) { error = 18; return 0 }
-    koffi.encode(entry, 'PROCESSENTRY32W', value)
+    koffi.encode(entry, processEntry, value)
     return 1
   }
   const operations = {
@@ -41,10 +42,10 @@ export function installWindowsObservationInput(inspectorEntry, posix, ownedPids)
       const identity = handles.get(handle)
       assert.ok(identity !== undefined)
       // Preserve monotonic creation order so parent-before-child PID-reuse checks match real Win32 FILETIME semantics.
-      const parsed = /^\d+$/u.test(identity.started) ? BigInt(identity.started) : Date.parse(identity.started)
-      assert.ok(typeof parsed === 'bigint' || (Number.isFinite(parsed) && parsed >= 0), `Unexpected POSIX process start time: ${identity.started}`)
-      const value = typeof parsed === 'bigint' ? parsed : BigInt(parsed)
-      koffi.encode(creation, 'FILETIME', {
+      const parsed = /^(\d+)(?::(\d{1,6}))?$/u.exec(identity.started)
+      assert.ok(parsed, `Unexpected POSIX process start time: ${identity.started}`)
+      const value = parsed[2] === undefined ? BigInt(parsed[1]) : BigInt(parsed[1]) * 1_000_000n + BigInt(parsed[2])
+      koffi.encode(creation, fileTime, {
         dwHighDateTime: Number((value >> 32n) & 0xffff_ffffn),
         dwLowDateTime: Number(value & 0xffff_ffffn),
       })
@@ -59,8 +60,10 @@ export function installWindowsObservationInput(inspectorEntry, posix, ownedPids)
   }
   koffi.load = function (library, ...args) {
     if (library !== 'kernel32.dll') return originalLoad.call(this, library, ...args)
-    return { func: (_convention, name) => {
+    return { func: (_convention, name, _result, types) => {
       assert.ok(name in operations, `Unexpected Win32 operation: ${name}`)
+      if (name === 'Process32FirstW') processEntry = types[1].ref
+      if (name === 'GetProcessTimes') fileTime = types[1].ref
       return operations[name]
     } }
   }

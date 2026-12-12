@@ -141,6 +141,28 @@ it('keeps a centred surface point under the pointer while crossing into overflow
   }
 })
 
+it.each([20, 480])('anchors the current page across a fixed virtual spacer at margin x=%i', (clientX) => {
+  const view = render(<ZoomViewport preference={{ kind: 'fixed', scale: 1 }} intrinsicWidth={300}
+    labels={{ controls: 'Zoom controls', menu: 'Choose zoom', out: 'Zoom out', into: 'Zoom in',
+      fitWidth: 'Fit width', value: percent => `${String(percent)}%` }} signal={new AbortController().signal}
+    onPreference={() => {}}>
+    <div style={{ height: 50_000 }} />
+    <div data-document-zoom-row><div data-document-zoom-surface /></div>
+  </ZoomViewport>)
+  const frame = view.container.querySelector('[data-document-zoom-frame]') as HTMLElement
+  const scrollport = view.container.querySelector('[data-document-zoom-scrollport]') as HTMLElement
+  const row = view.container.querySelector('[data-document-zoom-row]') as HTMLElement
+  const surface = view.container.querySelector('[data-document-zoom-surface]') as HTMLElement
+  scrollport.scrollTop = 50_120
+  surface.getBoundingClientRect = () => {
+    const scale = Number(frame.style.getPropertyValue('--document-zoom'))
+    return new DOMRect((width - 300 * scale) / 2, 50_000 - scrollport.scrollTop, 300 * scale, 600 * scale)
+  }
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => row })
+  fireEvent.wheel(scrollport, { ctrlKey: true, clientX, clientY: 100, deltaY: -20 })
+  expect(scrollport.scrollTop).toBeCloseTo(50_000 + 220 * Math.exp(0.2) - 100)
+})
+
 it('reveals from the bottom zone and delays hiding while controls stay active', async () => {
   vi.useFakeTimers()
   const view = render(<ZoomViewport preference={FIT_WIDTH} intrinsicWidth={400}

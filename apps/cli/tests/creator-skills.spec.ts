@@ -37,12 +37,19 @@ function markdownFiles(dir: string): string[] {
 }
 
 describe('the shipped creator skills', () => {
-  it('render below the pruner threshold and name only files that exist', () => {
+  it('keeps instructions below the pruner threshold in local and deep installations', () => {
     for (const name of names) {
-      const rendered = renderSkillContent({
-        name, provider: 'filesystem', resourceBase: { kind: 'directory', path: join(skills, name) }, content: body(name),
-      })
-      expect(codePointLength(rendered), name).toBeLessThan(PRUNER_THRESHOLD_CHARS)
+      for (const root of [skills, join('/opt', 'components/'.repeat(90))]) {
+        const rendered = renderSkillContent({
+          name, provider: 'filesystem', resourceBase: { kind: 'directory', path: join(root, name) }, content: body(name),
+        })
+        expect(codePointLength(rendered), name).toBeLessThan(PRUNER_THRESHOLD_CHARS)
+      }
+    }
+  })
+
+  it('names only files that exist', () => {
+    for (const name of names) {
       const referenced = [...body(name).matchAll(/`((?:references|templates)\/[^`]+)`/g)].map(match => match[1] ?? match[0])
       for (const path of referenced) expect(() => statSync(join(skills, name, path)), `${name}: ${path}`).not.toThrow()
     }

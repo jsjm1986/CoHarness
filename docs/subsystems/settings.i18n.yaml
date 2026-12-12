@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/settings.md
 document:
-  en: edb1e45169f1702b9f319f530a2df214109fb9a0
-  zh: fc6b4315f6501bc32a4efea17a82042d60c8df1d
+  en: 5b5391c99ad8a8319f1c0058e306f4e8725e2dc8
+  zh: af3be7757f4e8d391b06d1d582a310faaa672b5d
 /user-settings:
   en: ab240fd048bc8c2e
   zh: 3a1fe2b751998ad4

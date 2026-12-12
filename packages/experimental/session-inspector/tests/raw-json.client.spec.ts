@@ -28,6 +28,11 @@ it('serializes a real Chat Node after its Location source has been materialized'
   expect(detail.text).toContain('"kind": "assistant"')
 })
 
+it('keeps distinct Map keys that stringify to the same field name', () => {
+  const entries: [number | string, string][] = [[1, 'first'], ['1', 'second']]
+  expect(JSON.parse(inspectorJson(new Map(entries)).text)).toEqual(entries)
+})
+
 it('marks self-referencing objects, maps, and sets without modifying them', () => {
   const object: Record<string, unknown> = {}
   object.self = object

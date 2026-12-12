@@ -8,10 +8,22 @@ import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { JpushRestSender, PostgresPushService, type PushProvider } from '../src/push-notifications.ts'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 import { removeFixtureOrganization } from './postgres-fixture-cleanup.ts'
+import { barrier } from './barrier.ts'
 import { resolve } from 'node:path'
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
 const describePg = databaseUrl === undefined ? describe.skip : describe
+
+async function waitForDeliveryStep(observed: Promise<void>, pending: Promise<void>): Promise<void> {
+  await Promise.race([observed, pending.then(() => { throw new Error('Delivery ended before the expected step') })])
+}
+
+it('reports a notification that settles before its sender is called', async () => {
+  const observed = barrier()
+  await expect(waitForDeliveryStep(observed.promise, Promise.resolve())).rejects.toThrow('Delivery ended before the expected step')
+  const failed = new Error('delivery stopped early')
+  await expect(waitForDeliveryStep(observed.promise, Promise.reject(failed))).rejects.toBe(failed)
+})
 
 describePg('PostgreSQL push ownership', () => {
   let pool: Pool
@@ -123,13 +135,13 @@ describePg('PostgreSQL push ownership', () => {
     let first: Promise<void> | undefined, second: Promise<void> | undefined
     try {
       first = f.service.notifyCompleted(f.runtimeId, f.sessionId, 17)
-      await observed
+      await waitForDeliveryStep(observed, first)
       second = f.service.notifyCompleted(f.runtimeId, f.sessionId, 17)
       await second
       expect(calls).toBe(1)
       release(); await first
       expect((await pool.query('SELECT status,attempts FROM harness.push_deliveries WHERE organization_id=$1', [f.context.organizationId])).rows).toEqual([{ status: 'sent', attempts: 1 }])
-    } finally { release(); await Promise.all([first, second]); await f.close() }
+    } finally { release(); try { await Promise.allSettled([first, second]) } finally { await f.close() } }
   })
 
   it('drops a captured device after another account takes ownership before delivery admission', async () => {
@@ -151,12 +163,12 @@ describePg('PostgreSQL push ownership', () => {
     try {
       const service = new PostgresPushService({ ...f.context, pool: lane }, f.cfg, fetch, f.sender)
       pending = service.notifyCompleted(f.runtimeId, f.sessionId, 18)
-      await observed
+      await waitForDeliveryStep(observed, pending)
       expect(await f.service.registerDevice(f.other.publicId, { token: f.token, platform: 'android', previousRegistrationId: f.device.id })).toEqual(f.device)
       release(); await pending
       expect(f.sender.send).not.toHaveBeenCalled()
       expect((await pool.query('SELECT user_id FROM harness.push_devices WHERE id=$1', [f.device.id])).rows[0]?.user_id).toBe(f.other.id)
-    } finally { release(); await pending; await f.close() }
+    } finally { release(); try { await pending } finally { await f.close() } }
   })
 
   it.each(['disabled-account', 'deleted-account', 'disabled-membership', 'missing-membership', 'disabled-organization'] as const)('does not notify a creator with %s', async change => {
@@ -179,7 +191,7 @@ describePg('PostgreSQL push ownership', () => {
     let calls = 0, first: Promise<void> | undefined
     f.sender.send.mockImplementation(async () => { calls += 1; if (calls === 1) { entered(); await gate; throw new Error('late-worker-failure') } return {} })
     try {
-      first = f.service.notifyCompleted(f.runtimeId, f.sessionId, 20); await observed
+      first = f.service.notifyCompleted(f.runtimeId, f.sessionId, 20); await waitForDeliveryStep(observed, first)
       await pool.query("UPDATE harness.push_deliveries SET updated_at=clock_timestamp()-($2+1)*interval '1 millisecond' WHERE organization_id=$1", [f.context.organizationId, f.cfg.pushDeliveryLeaseMs])
       await f.service.notifyCompleted(f.runtimeId, f.sessionId, 20)
       release(); await first
@@ -187,7 +199,34 @@ describePg('PostgreSQL push ownership', () => {
       expect((await pool.query('SELECT status,attempts,last_error FROM harness.push_deliveries WHERE organization_id=$1', [f.context.organizationId])).rows)
         .toEqual([{ status: 'sent', attempts: 2, last_error: null }])
       expect(log).toHaveBeenCalledOnce()
-    } finally { release(); await first; log.mockRestore(); await f.close() }
+    } finally { release(); try { await first } finally { log.mockRestore(); await f.close() } }
+  })
+
+  it('accepts a personal JSONL completion and its receipt without a shared conversation row', async () => {
+    const f = await fixture()
+    try {
+      const sessionId = 'local-child'
+      const source = { kind: 'personal' as const, userId: f.creator.publicId }
+      await f.service.notifyCompleted(f.runtimeId, sessionId, 14, source)
+      await f.service.notifyCompleted(f.runtimeId, sessionId, 14, source)
+      expect(f.sender.send).toHaveBeenCalledOnce()
+      await expect(f.service.recordReceipt(f.creator.publicId, {
+        provider: f.provider, token: f.token, sessionId, runtimeId: f.runtimeId, eventSeq: 14, kind: 'arrived',
+      })).resolves.toBe('recorded')
+      expect((await f.service.listDevices(f.creator.publicId)).devices[0]?.lastDelivery?.sessionId).toBe(sessionId)
+      await pool.query('UPDATE harness.computer_use_permissions SET enabled=false WHERE node_id=$1 AND user_id=$2',
+        [f.personalNode, f.creator.id])
+      await f.service.notifyCompleted(f.runtimeId, sessionId, 15, source)
+      expect(f.sender.send).toHaveBeenCalledOnce()
+    } finally { await f.close() }
+  })
+
+  it('skips devices without an existing claim on replay', async () => {
+    const f = await fixture()
+    try {
+      await f.service.notifyCompleted(f.runtimeId, f.sessionId, 28, { kind: 'retry' })
+      expect(f.sender.send).not.toHaveBeenCalled()
+    } finally { await f.close() }
   })
 
   it('releases its transaction before sending and can retry an explicitly failed delivery', async () => {
@@ -198,10 +237,33 @@ describePg('PostgreSQL push ownership', () => {
       const service = new PostgresPushService({ ...f.context, pool: limited }, f.cfg, fetch, sender)
       await service.notifyCompleted(f.runtimeId, f.sessionId, 21)
       expect((await pool.query('SELECT status FROM harness.push_deliveries WHERE organization_id=$1', [f.context.organizationId])).rows[0]?.status).toBe('failed')
-      await service.notifyCompleted(f.runtimeId, f.sessionId, 21)
+      for (const kind of ['arrived', 'opened'] as const) {
+        expect(await service.recordReceipt(f.creator.publicId, { provider: f.provider, token: f.token,
+          sessionId: f.sessionId, eventSeq: 21, runtimeId: f.runtimeId, kind })).toBe('missing')
+      }
+      expect((await service.listDevices(f.creator.publicId)).devices[0]?.lastDelivery)
+        .toMatchObject({ status: 'failed', deliveredAt: null, openedAt: null })
+      await service.notifyCompleted(f.runtimeId, f.sessionId, 21, { kind: 'retry' })
       expect((await pool.query('SELECT status,attempts FROM harness.push_deliveries WHERE organization_id=$1', [f.context.organizationId])).rows).toEqual([{ status: 'sent', attempts: 2 }])
       expect(calls).toBe(2); expect(log).toHaveBeenCalledOnce()
     } finally { log.mockRestore(); await limited.end(); await f.close() }
+  })
+
+  it('keeps an accepted delivery when its optional provider identifier arrives too late', async () => {
+    const f = await fixture('jpush')
+    const request = vi.fn(async (_url: unknown, options?: RequestInit) => new Response(new ReadableStream({
+      start(controller) { options?.signal?.addEventListener('abort', () => controller.close(), { once: true }) },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    const cfg = loadConfig({ HGW_PUSH_DELIVERY_TIMEOUT_MS: '50', HGW_PUSH_DELIVERY_LEASE_MS: '1000' })
+    try {
+      const service = new PostgresPushService(f.context, cfg, fetch, new JpushRestSender('fixture', 'fixture', request))
+      await service.notifyCompleted(f.runtimeId, f.sessionId, 22)
+      await service.notifyCompleted(f.runtimeId, f.sessionId, 22, { kind: 'retry' })
+      expect(request).toHaveBeenCalledOnce()
+      expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+      expect((await service.listDevices(f.creator.publicId)).devices[0]?.lastDelivery)
+        .toMatchObject({ status: 'sent', attempts: 1, providerMsgId: null })
+    } finally { await f.close() }
   })
 
   it('bounds a sender that never settles and aborts its transport without removing the device', async () => {
@@ -226,12 +288,12 @@ describePg('PostgreSQL push ownership', () => {
     const request = vi.fn(async () => { entered(); await gate; return new Response('invalid registration id', { status: 400 }) })
     try {
       const service = new PostgresPushService(f.context, f.cfg, fetch, new JpushRestSender('fixture-app', 'fixture-secret', request))
-      pending = service.notifyCompleted(f.runtimeId, f.sessionId, 23); await observed
+      pending = service.notifyCompleted(f.runtimeId, f.sessionId, 23); await waitForDeliveryStep(observed, pending)
       await f.service.registerDevice(f.other.publicId, { token: f.token, platform: 'android', provider: 'jpush', previousRegistrationId: f.device.id })
       release(); await pending
       expect((await pool.query('SELECT user_id FROM harness.push_devices WHERE id=$1', [f.device.id])).rows[0]?.user_id).toBe(f.other.id)
       expect(log).toHaveBeenCalledOnce()
-    } finally { release(); await pending; log.mockRestore(); await f.close() }
+    } finally { release(); try { await pending } finally { log.mockRestore(); await f.close() } }
   })
 
   it.each(['register', 'remove'] as const)('rechecks current account eligibility for queued %s operations', async operation => {
@@ -277,18 +339,18 @@ describePg('PostgreSQL push ownership', () => {
   it.each(['member', 'admin'] as const)('does not notify a child creator with role %s who cannot read another account\'s personal root', async role => {
     const f = await fixture()
     try {
-      await pool.query('DELETE FROM harness.conversation_sessions WHERE id=$1', [f.sessionId])
-      await pool.query(`INSERT INTO harness.conversation_sessions(id,organization_id,creator_user_id,session_format_version,
-        created_at,updated_at,visibility,root_session_id) VALUES($1,$2,$3,0,now(),now(),'personal',$1)`, [f.sessionId, f.context.organizationId, f.other.id])
       await pool.query('UPDATE harness.memberships SET role=$2 WHERE user_id=$1', [f.creator.id, role])
       const child = `push-child-${randomUUID()}`
       await pool.query(`INSERT INTO harness.conversation_sessions(id,organization_id,creator_user_id,session_format_version,
         created_at,updated_at,visibility,root_session_id,parent_session_id) VALUES($1,$2,$3,0,now(),now(),'personal',$4,$4)`,
-      [child, f.context.organizationId, f.other.id, f.sessionId])
-      // Legacy child attribution must not grant access to its retained personal root.
-      await pool.query('UPDATE harness.conversation_sessions SET creator_user_id=$2 WHERE id=$1', [child, f.creator.id])
-      await f.service.notifyCompleted(f.otherRuntimeId, child, 25)
-      expect(f.sender.send).not.toHaveBeenCalled()
+      [child, f.context.organizationId, f.creator.id, f.sessionId])
+      await f.service.notifyCompleted(f.runtimeId, child, 24)
+      expect(f.sender.send).toHaveBeenCalledOnce()
+      const root = await pool.query(`UPDATE harness.conversation_sessions SET creator_user_id=$2
+        WHERE id=$1 AND organization_id=$3 RETURNING runtime_id`, [f.sessionId, f.other.id, f.context.organizationId])
+      expect(root.rows).toEqual([{ runtime_id: f.runtimeId }])
+      await f.service.notifyCompleted(f.runtimeId, child, 25)
+      expect(f.sender.send).toHaveBeenCalledOnce()
     } finally { await f.close() }
   })
 
@@ -340,6 +402,10 @@ describePg('PostgreSQL push ownership', () => {
       expect(await f.service.recordReceipt(f.creator.publicId, receipt)).toBe('missing')
       expect(await f.service.recordReceipt(f.creator.publicId, { ...receipt, runtimeId: sibling })).toBe('recorded')
       expect(await f.service.recordReceipt(f.creator.publicId, { ...receipt, runtimeId: sibling })).toBe('recorded')
+      const overview = await f.service.adminOverview()
+      expect(overview.deliveries.map(row => row.runtimeId).sort()).toEqual([f.runtimeId, sibling].sort())
+      expect(overview.devices[0]?.lastDelivery?.runtimeId).toBe(sibling)
+      expect((await f.service.listDevices(f.creator.publicId)).devices[0]?.lastDelivery?.runtimeId).toBe(sibling)
       expect((await pool.query('SELECT runtime_id FROM harness.push_deliveries WHERE organization_id=$1 AND opened_at IS NOT NULL', [f.context.organizationId])).rows)
         .toEqual([{ runtime_id: sibling }])
       await Promise.all([f.service.notifyCompleted(f.runtimeId, f.sessionId, 33), f.service.notifyCompleted(sibling, f.sessionId, 33)])

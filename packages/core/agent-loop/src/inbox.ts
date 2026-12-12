@@ -7,7 +7,7 @@
 import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import type { Session, SessionEventMap, UserMessage } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionEventInput, SessionEventMap, UserMessage } from '@deepseek-ai/dsh-session'
 import type {
   AgentEventDispatch,
   Inbox as InboxContract,
@@ -78,6 +78,41 @@ function messageBytes(message: UserMessage): number {
   return Buffer.byteLength(serialized, 'utf8')
 }
 
+/**
+ * Restore a claim when admission failed before any input reached history.
+ * Completed requests, explicit discards and replacements consume their inputs.
+ * @param session - live or prepared owner of the durable queues.
+ * @param events - log ending before the failed step or interrupted turn closer.
+ */
+export function restoreUnenteredClaim(session: Session, events: readonly SessionEvent[]): void {
+  // A crash repair may already have closed the unfinished step. Ignore
+  // that final closer, but never recover from a preceding step or turn.
+  const boundary = events.findLastIndex((event, index) => event.type === 'turn/start' || event.type === 'turn/end'
+    || event.type === 'session/end-seed' || event.type === 'user/message' || event.type === 'assistant/message'
+    || event.type === 'request/header' || (event.type === 'step/end' && index !== events.length - 1))
+  const last = events.at(boundary)
+  if (boundary < 0 || (last?.type !== 'turn/start' && last?.type !== 'step/end')) return
+  const claims = events.slice(boundary + 1).filter(event => event.type === 'agent/inbox/spliced'
+    && event.data.outcome === undefined && event.data.start === 0 && event.data.inserted.length === 0
+    && (event.data.removedCount ?? 0) > 0)
+  if (claims.length === 0) return
+  let state = inboxProjectionDefinition.init()
+  const restore: Record<InboxTarget, UserMessage[]> = { 'next-step': [], 'next-turn': [] }
+  for (const event of events) {
+    if (event.type !== 'agent/inbox/spliced') continue
+    const { target, removedCount } = event.data
+    if (claims.includes(event)) restore[target].push(...state[target].slice(0, removedCount))
+    state = inboxProjectionDefinition.apply(state, event)
+  }
+  const pending = new Set([...state['next-step'], ...state['next-turn']].map(message => message.id))
+  const inputs: SessionEventInput[] = []
+  for (const target of ['next-step', 'next-turn'] as const) {
+    const inserted = restore[target].filter(message => !pending.has(message.id))
+    if (inserted.length > 0) inputs.push(['agent/inbox/spliced', { target, start: 0, inserted }])
+  }
+  session.append(inputs)
+}
+
 /** Optional admission limits for one live inbox. Omitted limits are unlimited. */
 export interface InboxLimits {
   /** Maximum number of pending messages across both targets. */
@@ -101,7 +136,7 @@ function resolveLimit(value: number | undefined, name: string): number | undefin
  * @param projections - registry with the agent inbox projection registered by AgentLoop.
  * @param session - session whose durable events store pending input.
  * @param dispatch - agent-scoped notifications for Inbox lifecycle events.
- * @param limits - optional admission quota applied before each durable commit.
+ * @param limits - optional quota on insertions, including replacements. Removal can drain an oversized restored inbox.
  */
 export class ReactLoopInbox implements InboxContract {
   private admission: 'open' | 'inserts-closed' | 'draining' = 'open'
@@ -146,8 +181,8 @@ export class ReactLoopInbox implements InboxContract {
 
   /** Durably cancel all pending input, clearing next-step before next-turn. */
   clear(): void {
-    this.splice('next-step', 0, this.nextStep.length, [])
-    this.splice('next-turn', 0, this.nextTurn.length, [])
+    const removed = this.take('clear')
+    for (const message of removed) this.dispatch.emit('agent/inbox/discarded', { message })
   }
 
   /**
@@ -157,10 +192,35 @@ export class ReactLoopInbox implements InboxContract {
    * @returns next-step input followed by the queued turn, when requested.
    */
   claim(target: InboxTarget, turn: number): UserMessage[] {
-    const claimed = this.mutate('next-step', 0, this.nextStep.length, [], false)
-    if (target === 'next-turn') claimed.push(...this.mutate('next-turn', 0, 1, [], false))
+    const claimed = this.take(target)
     for (const message of claimed) this.dispatch.emit('agent/inbox/claimed', { message, turn })
     return claimed
+  }
+
+  /** Admit both removals before either becomes visible or publishes a notification. */
+  private take(mode: InboxTarget | 'clear'): UserMessage[] {
+    const state = this.current()
+    const step = state['next-step']
+    const turn = mode === 'clear' ? state['next-turn'] : state['next-turn'].slice(0, mode === 'next-turn' ? 1 : 0)
+    const removed = [...step, ...turn]
+    if (removed.length === 0) return removed
+    this.assertRemovable(removed)
+    const inputs: SessionEventInput[] = []
+    for (const [target, messages] of [['next-step', step], ['next-turn', turn]] as const) {
+      if (messages.length === 0) continue
+      inputs.push(['agent/inbox/spliced', {
+        target, start: 0, removedCount: messages.length, inserted: [],
+        ...(mode === 'clear' ? { outcome: 'canceled' } : {}),
+      }])
+    }
+    this.session.append(inputs)
+    return removed
+  }
+
+  private assertRemovable(removed: readonly UserMessage[]): void {
+    if (this.admission === 'draining' && removed.some(message => message.source.kind === 'user')) {
+      throw new Error(`agent "${this.session.id}" input is closed`)
+    }
   }
 
   /**
@@ -220,7 +280,7 @@ export class ReactLoopInbox implements InboxContract {
     deleteCount: number,
     inserted: UserMessage[],
   ): UserMessage[] {
-    return this.mutate(target, start, deleteCount, inserted, true)
+    return this.mutate(target, start, deleteCount, inserted)
   }
 
   /** Locate one pending identity across both owned lists. */
@@ -250,7 +310,6 @@ export class ReactLoopInbox implements InboxContract {
     start: number,
     deleteCount: number,
     inserted: UserMessage[],
-    discardRemoved: boolean,
   ): UserMessage[] {
     if (this.admission !== 'open' && inserted.length > 0) {
       throw new Error(`agent "${this.session.id}" input is closed`)
@@ -269,9 +328,7 @@ export class ReactLoopInbox implements InboxContract {
     )
     if (actualDeleteCount === 0 && inserted.length === 0) return []
     const removed = inbox.slice(actualStart, actualStart + actualDeleteCount)
-    if (this.admission === 'draining' && removed.some(message => message.source.kind === 'user')) {
-      throw new Error(`agent "${this.session.id}" input is closed`)
-    }
+    this.assertRemovable(removed)
     const candidate = inbox.toSpliced(actualStart, actualDeleteCount, ...inserted)
     const other = target === 'next-turn' ? state['next-step'] : state['next-turn']
     const pending = target === 'next-turn' ? [...candidate, ...other] : [...other, ...candidate]
@@ -290,13 +347,13 @@ export class ReactLoopInbox implements InboxContract {
       if (newMessages.has(message)) insertedSizes.set(message.id, bytes)
       else retainedSizes.set(message, bytes)
     }
-    if (this.maxMessages !== undefined && pending.length > this.maxMessages) {
+    if (inserted.length > 0 && this.maxMessages !== undefined && pending.length > this.maxMessages) {
       throw new Error(`inbox message limit reached (limit: ${this.maxMessages})`)
     }
-    if (this.maxBytes !== undefined && pendingBytes > this.maxBytes) {
+    if (inserted.length > 0 && this.maxBytes !== undefined && pendingBytes > this.maxBytes) {
       throw new Error(`inbox byte limit reached (limit: ${this.maxBytes})`)
     }
-    const outcome = discardRemoved && actualDeleteCount > 0 ? 'canceled' as const : undefined
+    const outcome = actualDeleteCount > 0 ? 'canceled' as const : undefined
     const splice: SessionEventMap['agent/inbox/spliced'] = {
       target,
       start: actualStart,
@@ -309,9 +366,7 @@ export class ReactLoopInbox implements InboxContract {
       retainedSizes.set(committed, insertedSizes.get(committed.id))
     }
     this.pendingMessageSizes = retainedSizes
-    if (discardRemoved) {
-      for (const message of removed) this.dispatch.emit('agent/inbox/discarded', { message })
-    }
+    for (const message of removed) this.dispatch.emit('agent/inbox/discarded', { message })
     for (const message of event.data.inserted) {
       this.dispatch.emit('agent/inbox/inserted', { message })
     }

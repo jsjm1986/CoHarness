@@ -111,6 +111,8 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
   const stateRead = useRef(0)
   const language = adminLanguage()
   const t = translatePlugin(language)
+  const runtimeId = target.target.runtimeId
+  const readState = useCallback((signal: AbortSignal) => pluginManagementState(kind, id, signal, runtimeId), [kind, id, runtimeId])
 
   useEffect(() => {
     setView(null); setStorageDown(false); setDraft(null); setPlugins(null); setBundles(null); setError(''); setNotice(''); setBusy(false); setBusyRow('')
@@ -118,7 +120,7 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
     const abort = new AbortController()
     lifetimeRef.current = abort
     const read = ++stateRead.current
-    void pluginManagementState(kind, id, abort.signal, target.target.runtimeId).then((next) => {
+    void readState(abort.signal).then((next) => {
       if (!abort.signal.aborted && read === stateRead.current) setView(next)
     }).catch((cause: unknown) => {
       // Deployments without the PostgreSQL store still manage live instances; degrade instead of failing the page.
@@ -132,7 +134,7 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
       remoteRef.current = remote
     }
     return () => { abort.abort() }
-  }, [kind, id, target, live, invalidate])
+  }, [readState, target, live, invalidate])
 
   const acceptCatalog = useCallback((catalog: PluginManagementCatalog) => {
     if (lifetimeRef.current === null || lifetimeRef.current.signal.aborted) return
@@ -232,7 +234,7 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
       const hadDraft = dirty
       // The live change already applied; a refresh failure must not mask that fact.
       const read = ++stateRead.current
-      const nextView = await pluginManagementState(kind, id, lifetime.signal).catch((cause: unknown) => {
+      const nextView = await readState(lifetime.signal).catch((cause: unknown) => {
         if (lifetime !== lifetimeRef.current || lifetime.signal.aborted || read !== stateRead.current) return null
         if (!(cause instanceof AdminRequestError && cause.status === 503)) setError(String(cause))
         return null
@@ -251,7 +253,7 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
     if (view === null || lifetime === null || lifetime.signal.aborted) return
     setBusy(true)
     try {
-      const next = await pluginManagementSaveState({ target: { kind, id, runtimeId: target.target.runtimeId }, revision: view.revision, state })
+      const next = await pluginManagementSaveState({ target: { kind, id, runtimeId }, revision: view.revision, state })
       if (lifetime !== lifetimeRef.current || lifetime.signal.aborted) return
       stateRead.current++
       setView(next); setDraft(null); setError('')
@@ -260,7 +262,7 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
       if (lifetime !== lifetimeRef.current || lifetime.signal.aborted) return
       if (cause instanceof AdminRequestError && cause.status === 409) {
         const read = ++stateRead.current
-        const latest = await pluginManagementState(kind, id, lifetime.signal).catch(() => null)
+        const latest = await readState(lifetime.signal).catch(() => null)
         if (lifetime !== lifetimeRef.current || lifetime.signal.aborted) return
         if (latest !== null && read === stateRead.current) { setView(latest); setDraft(null) }
         setError(t('compositionConflict'))
@@ -272,10 +274,10 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
     const lifetime = lifetimeRef.current
     if (lifetime === null || lifetime.signal.aborted) return
     const read = ++stateRead.current
-    void pluginManagementState(kind, id, lifetime.signal).then(next => {
+    void readState(lifetime.signal).then(next => {
       if (lifetime === lifetimeRef.current && !lifetime.signal.aborted && read === stateRead.current) setView(next)
     }).catch(() => { /* A background state refresh leaves the current startup draft available. */ })
-  }, [kind, id])
+  }, [readState])
 
   const persist = !storageDown
   const pending = entries.filter(row => effective(row.desired) !== effective(row.observed)).length

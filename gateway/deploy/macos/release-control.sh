@@ -46,8 +46,44 @@ load_environment() {
 
 lock_release_operations() {
   RELEASE_LOCK="$RELEASES_ROOT/.activation.lock"
-  mkdir "$RELEASE_LOCK" 2>/dev/null || fail "another release operation holds $RELEASE_LOCK"
-  trap 'rmdir "$RELEASE_LOCK" 2>/dev/null || true' EXIT
+  # This controller also runs before the first Gateway is installed. Use the
+  # configuration writer's PID record and record-specific takeover protocol.
+  "$NODE" - "$RELEASE_LOCK" "$$" <<'NODE' || fail "another release operation holds $RELEASE_LOCK"
+const fs = require('node:fs')
+const { createHash, randomUUID } = require('node:crypto')
+const [lock, owner] = process.argv.slice(2)
+const temporary = lock + '.owner-' + randomUUID()
+function exited(record) {
+  if (!/^[1-9]\d*\n$/.test(record) || Number(record) > 0x7fffffff) return false
+  try { process.kill(Number(record), 0) }
+  catch (error) { return error.code === 'ESRCH' }
+  return false
+}
+function acquire(path) {
+  try { fs.linkSync(temporary, path); return true }
+  catch (error) { if (error.code !== 'EEXIST') throw error }
+  // A legacy directory or incomplete record cannot prove its owner exited.
+  if (!fs.lstatSync(path).isFile()) return false
+  const record = fs.readFileSync(path, 'utf8')
+  if (!exited(record)) return false
+  const claim = path + '.takeover-' + createHash('sha256').update(record).digest('hex').slice(0, 16)
+  if (!acquire(claim)) return false
+  try {
+    if (fs.readFileSync(path, 'utf8') !== record || !exited(record)) return false
+    fs.unlinkSync(path)
+    fs.linkSync(temporary, path)
+    return true
+  } finally { fs.unlinkSync(claim) }
+}
+fs.writeFileSync(temporary, owner + '\n', { mode: 0o600, flag: 'wx' })
+try {
+  if (!acquire(lock)) process.exitCode = 1
+} catch (error) {
+  if (error.code !== 'EEXIST' && error.code !== 'ENOENT') throw error
+  process.exitCode = 1
+} finally { fs.unlinkSync(temporary) }
+NODE
+  trap 'if [[ -f "$RELEASE_LOCK" && "$(cat "$RELEASE_LOCK")" == "$$" ]]; then rm -f "$RELEASE_LOCK"; fi' EXIT
 }
 
 assert_direct_release() {

@@ -163,6 +163,22 @@ describe('publint package runner', () => {
     expect(result.exitCode, result.stderr).toBe(0)
   })
 
+  it('requires exact ESM paths and resolves URL suffixes and CommonJS JSON requests', async ({ signal }) => {
+    const result = await run(fixture({
+      indexSource: "import './absent-extension'\nimport './helper.js?theme=1#v'\nimport './legacy.cjs'\n",
+      files: {
+        'lib/absent-extension.js': 'export {}\n',
+        'lib/helper.js': 'export {}\n',
+        'lib/legacy.cjs': "require('./settings')\n",
+        'lib/settings.json': '{}\n',
+      },
+    }), signal)
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain('imports "./absent-extension"')
+    expect(result.stderr).not.toContain('imports "./helper.js?theme=1#v"')
+    expect(result.stderr).not.toContain('imports "./settings"')
+  })
+
   it('rejects unpublished relative JavaScript and CSS targets', async ({ signal }) => {
     const result = await run(fixture({
       indexSource: "export { helper } from './missing.js'\nimport './missing.css'\n",

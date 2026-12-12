@@ -598,7 +598,7 @@ describe('SSE stream path', () => {
   })
 
   it('stops consuming when the caller aborts', async () => {
-    let implSawAbort = false
+    const stopped = Promise.withResolvers<unknown>()
     const api = scriptedApi({
       events: {
         async *mux(_request, signal): AsyncGenerator<RpcRequest<MuxFrame>> {
@@ -610,23 +610,22 @@ describe('SSE stream path', () => {
               if (signal.aborted) return
             }
           } finally {
-            implSawAbort = true
+            stopped.resolve(signal.reason)
           }
         },
       },
     })
     const abort = new AbortController()
     let count = 0
-    // In-process abort ends the stream (impl returns on signal.aborted); over a real
-    // network fetch the same abort surfaces as a rejection — both stop the loop.
-    await (async () => {
+    const reason = new Error('subscription closed by caller')
+    const consume = async () => {
       for await (const _ of client(api).events.mux({}, abort.signal)) {
-        if (++count === 2) abort.abort()
+        if (++count === 2) abort.abort(reason)
       }
-    })().catch(() => undefined)
+    }
+    await expect(consume()).rejects.toBe(reason)
     expect(count).toBe(2)
-    // Generator teardown may lag the abort by a microtask; poll briefly.
-    await vi.waitFor(() => { expect(implSawAbort).toBe(true) })
+    await expect(stopped.promise).resolves.toBe(reason)
   })
 })
 

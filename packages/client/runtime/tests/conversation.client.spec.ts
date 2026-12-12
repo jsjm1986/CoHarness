@@ -6,6 +6,15 @@ import type { ContentBlock } from '@deepseek-ai/dsh-api-remotes/client'
 import { sanitizeAssistantText, toAssistantBlock, toAssistantBlocks } from '../src/client/sessions/conversation.ts'
 
 describe('toAssistantBlock', () => {
+  it('displays a custom XML element intact once its name is complete', () => {
+    const text = '  <analysis-report month="June">Sales</analysis-report>'
+    expect(sanitizeAssistantText('  <analysis ')).toBe('')
+    expect(sanitizeAssistantText('  <analysis-report')).toBe('')
+    expect(toAssistantBlock({ type: 'text', text })).toEqual({ kind: 'text', text })
+    expect(sanitizeAssistantText('<thinking-地图/>')).toBe('<thinking-地图/>')
+    expect(sanitizeAssistantText('<thinker/>')).toBe('<thinker/>')
+  })
+
   it('classifies the four block shapes', () => {
     const attachment = {
       attachmentId: AttachmentId(`sha256:${'a'.repeat(64)}`),

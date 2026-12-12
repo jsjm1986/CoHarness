@@ -727,7 +727,8 @@ listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<Subagen
  * exact live direct parent, retaining the caller-minted request identity,
  * validated browser zone, and authenticated project participant on the
  * accepted message. Success identifies the message the child's inbox
- * accepted; later execution is independent of this call. The captured
+ * accepted. A retry by the same participant returns the existing message id.
+ * Reusing an id for different content fails before delivery. The captured
  * collaboration provider cancels admission and delivery until that acceptance;
  * a replacement cannot authorize this request. Queue delivery
  * targets a later turn; steer delivery targets the nearest step and retains

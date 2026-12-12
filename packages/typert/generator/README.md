@@ -46,6 +46,8 @@ After the build, `lib/typert.host.js` and `lib/typert.host.d.ts` exist and the [
 <a id="ordinary-remote-metadata"></a>
 ### Ordinary Remote metadata
 
+The generator recognizes two ways to bind a service with Remote methods. Extend `TypertRemoteService` or declare a public instance field such as `readonly typertRemote = bindTypertRemote(this, 'goals')`. Use only one binding per service.
+
 The emitter writes one static `TypertRemoteMethodSpec` per endpoint and calls the pure `createTypertRemoteInfo` factory with the spec and `{ strictObject: z.strictObject }` from the artifact's own Zod import. Ordinary consumer `./remote` artifacts retain their default export and `TYPERT_REMOTE`, typed as `TypertRemoteInfo` with precise `TypertRemoteMethod<Input, Output, Mode, Uplink, DecodedOutput>` entries in `TYPERT_REMOTE.methods`. Each entry is the same object as its direct descriptor in `TYPERT_REMOTE.descriptors`; Context-only receivers remain in descriptors and scoped declarations. There is no separate `REMOTE_METHODS` export, nested `metadata`, or second `output` codec. The [protocol](<../protocol/README.md>) owns the factory and method API.
 
 The factory returns a class instance that retains the spec until its `descriptors` or `methods` getter builds their shared index. Each consumer-selected input-policy view, parser, and projection is independently lazy and cached, and generated individual Zod factories also materialize and cache on first use. Ordinary Host `./typert` builds a private info instance whose descriptors are exposed by the `TYPERT.invocations` getter. Host and consumer artifacts share definitions, not object identity across Programs or processes.
@@ -61,6 +63,8 @@ Every generated parameter spec contains both `codec` and `strictCodec`, derived 
 ### Analyzing a workspace statically
 
 Static consumers call `WorkspaceAnalyzer` directly against the workspace's `tsconfig.host.json` and `tsconfig.client.json` aggregates, select a face and package subset, and read the resulting `FaceModel` and type graph without emitting or loading runtime artifacts. `analyzeInBatches()` processes a large package selection through bounded compiler programs with the same model shape, and `discoverPackages()` finds contributing packages without building a type-checker program; its optional `package.json` predicate skips a package before its sources or project config are read. Typert parses only the tsconfigs of packages it analyzes; validating every referenced tsconfig belongs to the preceding `tsc -b`.
+
+Every analysis checks Remote endpoints and invocation IDs across the selected packages of each face, including packages in different batches. Each call starts with fresh project diagnostics and pending edits. Write mode places a return type after the closing parenthesis, preserving comments and trailing commas in the parameter list.
 
 JSON, YAML, SVG, PNG, JPEG, and WebP resource exports contribute no TypeScript declarations and are excluded from the API model. Missing JavaScript or TypeScript export sources remain errors.
 

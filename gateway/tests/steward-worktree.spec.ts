@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, delimiter } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, expect, it, vi } from 'vitest'
+import { scrubbedGatewayChildEnv } from '../src/child-environment.ts'
 import { prepareStewardWorktree } from '../src/steward-worktree.ts'
 
 const execute = promisify(execFile)
@@ -40,6 +41,13 @@ it('refuses cancellation before directory preparation', async () => {
   await expect(prepareStewardWorktree({ workspacePath: join(root, 'absent'), sourcePath: '', prepareTimeoutMs: 15000, prepareKillGraceMs: 1000, runtimeUser: '' }, signal))
     .rejects.toThrow('preparation cancelled')
   await expect(readFile(join(root, 'absent'))).rejects.toHaveProperty('code', 'ENOENT')
+})
+
+it('keeps Git configuration choices local to the provisioning process', () => {
+  for (const name of ['GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM']) {
+    vi.stubEnv(name, 'host-setting')
+  }
+  expect(Object.keys(scrubbedGatewayChildEnv()).filter(name => /^GIT_CONFIG/i.test(name))).toEqual([])
 })
 
 it('creates the provisioning branch once and preserves existing worktree edits', async () => {

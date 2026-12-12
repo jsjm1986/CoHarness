@@ -76,8 +76,11 @@ export class TeamService extends TypertRemoteService {
 
   protected [Service.init](): void {
     const ctx = this.ctx
-    ctx.sessionProjections.register(createTeamProjectionDefinition())
-    this.journal = new TeamJournal(ctx)
+    const journal = this.journal = new TeamJournal(ctx)
+    ctx.effect(function* () {
+      yield ctx.sessionProjections.register(createTeamProjectionDefinition())
+      yield () => journal.close()
+    }, 'agent-team: finish accepted updates before releasing the projection')
     this.tasks = new TeamTaskBoard(ctx, this.journal, this.maxTasks)
     if (this.defaultEnabled) {
       ctx.on('agent/created', async ({ agent, source, signal }) => {
@@ -107,7 +110,7 @@ export class TeamService extends TypertRemoteService {
    * @param agent - exact live root whose tree receives the selection.
    * @param enabled - selected Team mode.
    * @param signal - cancellation checked before changing the selection.
-   * @returns fulfillment after the selection flushes.
+   * @returns fulfillment after a persistence listener confirms the selection.
    * @throws when called by a descendant or persistence fails. An appended selection remains active;
    * retrying the same selection flushes without a duplicate event.
    */
@@ -117,7 +120,9 @@ export class TeamService extends TypertRemoteService {
     if (root !== agent) throw new TeamError('change Team mode from the root Session', 'TEAM_LEAD_REQUIRED')
     signal?.throwIfAborted()
     if (this.isEnabled(root) !== enabled) root.session.append('team/mode', { enabled })
-    await this.ctx.sessions.flush(root.session)
+    if (!await this.ctx.sessions.flush(root.session)) {
+      throw new TeamError('Team mode is active in memory but no persistence listener confirmed the selection', 'TEAM_MODE_PERSISTENCE_UNCONFIRMED')
+    }
   }
 
   /**

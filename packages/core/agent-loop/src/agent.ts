@@ -28,14 +28,14 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import type { EpochHeader, RequestContext, Session, SessionId, SessionSeq, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
+import type { EpochHeader, RequestContext, Session, SessionEvent, SessionEventInput, SessionId, SessionSeq, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
 import type { ResolvedToolSet } from '@deepseek-ai/dsh-tools'
 import { canonicalHeader, headerEquals, ToolCallRecovery } from '@deepseek-ai/dsh-session'
 import { joinContextSections, renderContextSections, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import type { PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type { Context } from '@deepseek-ai/cordis'
-import { ReactLoopInbox, type InboxLimits } from './inbox.ts'
+import { ReactLoopInbox, restoreUnenteredClaim, type InboxLimits } from './inbox.ts'
 import { RuntimeContextProjection } from './runtime-context.ts'
 import { AssistantStreamAttempt } from './assistant-stream.ts'
 import { SystemPromptProjection } from './runtime-context.ts'
@@ -480,7 +480,7 @@ export class ReactLoopAgent implements Agent {
             return false
           }
           signal.throwIfAborted()
-          this.session.append('step/start', { turn, step })
+          this.appendStepInput([['step/start', { turn, step }]])
           if (decision.history && queuedTurns !== undefined) parkedTurns = queuedTurns
           phase.step = step
           const toolRecovery = new ToolCallRecovery()
@@ -558,6 +558,21 @@ export class ReactLoopAgent implements Agent {
     return true
   }
 
+  /** A failed admission leaves input pending. A closed writer recovers on resume. */
+  private appendStepInput(inputs: SessionEventInput[]): readonly SessionEvent[] {
+    try {
+      return this.session.append(inputs)
+    } catch (error: unknown) {
+      try {
+        // oxlint-disable-next-line typescript/no-deprecated -- Recovery needs the original claim and later splices.
+        restoreUnenteredClaim(this.session, this.session.snapshotEvents())
+      } catch (recoveryError: unknown) {
+        throw new AggregateError([error, recoveryError], 'Step opening and input restoration failed', { cause: error })
+      }
+      throw error
+    }
+  }
+
   private async step(decision: Extract<PreparedStep, { kind: 'enter' }>): Promise<StepEndReason | null> {
     /* v8 ignore next -- private callers establish the running phase before executing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": step outside running phase`)
@@ -566,23 +581,17 @@ export class ReactLoopAgent implements Agent {
 
     const { assembly } = decision
     const renderedPrompt = renderPrompt(assembly)
-    // Reserve the system surface node before user messages enter the surface.
-    // Reconciliation against the prepared route happens in the retry loop; an
-    // unchanged prompt produces no duplicate event.
+    const inputs: SessionEventInput[] = []
     for (const commit of this.systemPrompt.reserve(renderedPrompt)) {
-      this.session.append('system/message', { turn, step, message: commit.message }, commit.intent)
+      inputs.push(['system/message', { turn, step, message: commit.message }, commit.intent])
     }
-    // The entered batch commits before request preparation: a failed or
-    // vetoed admission still leaves the accepted input durable, all of it
-    // appends before any `agent/message-entered` dispatch, and that dispatch
-    // precedes the `agent/request` waterfall so its listeners can publish the
-    // per-turn state admission checks read. Runtime-context candidates mark
-    // the slot instead: admission refreshes registered context and commits
-    // its current snapshot inside the retry loop below.
-    const entered = decision.messages
-      .filter(message => message.source.kind !== 'runtime-context')
-      .map(message => this.session.append('user/message', message, { surfaceOp: 'append' }))
-    for (const event of entered) {
+    // All accepted input is durable before the first message-entered listener.
+    // Runtime context is refreshed separately on each admission attempt.
+    for (const message of decision.messages) {
+      if (message.source.kind !== 'runtime-context') inputs.push(['user/message', message, { surfaceOp: 'append' }])
+    }
+    for (const event of this.appendStepInput(inputs)) {
+      if (event.type !== 'user/message') continue
       await this.dispatch.serial('agent/message-entered', { event, turn, step, signal })
       signal.throwIfAborted()
     }
@@ -636,7 +645,7 @@ export class ReactLoopAgent implements Agent {
         if (!started) throw error
         try {
           if (signal.aborted) {
-            const content = live.interruptedBlocks()
+            const { blocks: content, replay } = live.interrupted()
             if (content.length > 0) {
               live.settle('assistant/message', () => this.session.append('assistant/message', {
                 turn,
@@ -646,7 +655,7 @@ export class ReactLoopAgent implements Agent {
                   source: {
                     provider: request.provider,
                     model: request.model,
-                    ...live.replayState === undefined ? {} : { replayState: live.replayState },
+                    ...replay === undefined ? {} : { replayState: replay },
                   },
                 }),
                 interrupted: true,

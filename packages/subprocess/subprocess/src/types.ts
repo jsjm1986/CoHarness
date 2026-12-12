@@ -173,7 +173,7 @@ export interface SubprocessCollectedOutputs {
  * and observation limits.
  */
 export interface SubprocessHandle {
-  /** The spawned operating-system process id, when the provider launched one. */
+  /** The directly launched process id, which may identify a runner wrapping the requested program. */
   readonly pid: number | undefined
   /** The child's stdin, present iff spawned with `stdin: 'pipe'`. */
   readonly stdin: Writable | undefined

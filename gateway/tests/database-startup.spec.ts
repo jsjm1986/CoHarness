@@ -2,17 +2,37 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
-import type { Pool, PoolClient } from 'pg'
+import { Pool, type PoolClient } from 'pg'
 import { describe, expect, it, vi } from 'vitest'
 import {
   errorCodeForDiagnostics,
   isDatabaseContentionError,
   isTransientDatabaseError,
   runMigrations,
+  transaction,
   withDatabaseStartupRetry,
 } from '../src/postgres/database.ts'
 
 describe('database startup retry', () => {
+  it('does not start the first attempt after cancellation', async () => {
+    const operation = vi.fn(async () => 'ready')
+    await expect(withDatabaseStartupRetry(operation, { initialDelayMs: 1, maxDelayMs: 2, signal: AbortSignal.abort() }))
+      .rejects.toMatchObject({ name: 'AbortError' })
+    expect(operation).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('reuses the connection only after a confirmed rollback (rollback succeeds: %s)', async (ok) => {
+    const release = vi.fn(), business = new Error('selection unavailable'), rollback = new Error('connection closed')
+    const query = vi.fn(async (sql: string) => {
+      if (!ok && sql === 'ROLLBACK') throw rollback
+      return { rows: [] }
+    })
+    const pool = Object.assign(new Pool(), { connect: async () => ({ query, release }) })
+    await expect(transaction(pool, async () => { throw business })).rejects.toBe(business)
+    expect(query).toHaveBeenLastCalledWith('ROLLBACK')
+    expect(release.mock.calls).toEqual(ok ? [[]] : [[rollback]])
+  })
+
   it('classifies bounded database contention without replaying connection or integrity failures', () => {
     for (const code of ['55P03', '57014', '40P01', '40001']) {
       expect(isDatabaseContentionError({ code })).toBe(true)

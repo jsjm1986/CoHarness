@@ -62,6 +62,7 @@ async function main(): Promise<void> {
   const root = process.cwd()
   const destination = resolve(root, values.out ?? DEFAULT_OUTPUT)
   const members = family.publishOrder(family.members(root)).order
+  if (members.length === 0) throw new Error(`release family ${family.id} has no publishable members`)
   family.verifyBuildArtifacts(root)
   family.verifyVersions(members)
 

@@ -9,10 +9,7 @@ export interface CalendarIconProps {
 }
 
 /**
- * Draw the 14px calendar outline the Date row's trigger carries.
- *
- * The shared product icon set has no calendar glyph, so this package draws the
- * one its own picker needs, at that set's regular 1px stroke.
+ * Render the shared 14px calendar glyph for the date picker trigger.
  * @param props - extra class for layout placement.
  * @returns the decorative glyph.
  */

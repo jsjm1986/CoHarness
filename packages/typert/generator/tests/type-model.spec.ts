@@ -442,6 +442,29 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     expect(echo.signature.parameters[0]?.initializer).toBe("'value'")
   })
 
+  it('places inferred return types after the closing parenthesis and preserves trailing comments', () => {
+    const root = copyFixture('typert-write-trivia-')
+    const file = join(root, 'packages/write/src/index.ts')
+    const signature = "echo(input: string = 'value', // kept )\n  )"
+    writeFileSync(file, readFileSync(file, 'utf8').replace("echo(input = 'value')", signature))
+    new WorkspaceAnalyzer({
+      root, hostConfig: 'tsconfig.write.json', faces: ['host'], packages: ['@fixture/write'], mode: 'write',
+    }).analyze()
+    expect(readFileSync(file, 'utf8')).toContain(signature + ': string {')
+  })
+
+  it('does not repeat an inferred edit when the same analyzer runs twice', () => {
+    const root = copyFixture('typert-write-reuse-')
+    const file = join(root, 'packages/write/src/index.ts')
+    const analyzer = new WorkspaceAnalyzer({
+      root, hostConfig: 'tsconfig.write.json', faces: ['host'], packages: ['@fixture/write'], mode: 'write',
+    })
+    const model = analyzer.analyze()
+    const source = readFileSync(file, 'utf8')
+    expect(analyzer.analyze()).toEqual(model)
+    expect(readFileSync(file, 'utf8')).toBe(source)
+  })
+
   it('rejects relative imports across face boundaries', () => {
     const root = copyFixture('typert-relative-face-')
     const sourcePath = join(root, 'packages/client', 'src/index.ts')
@@ -868,9 +891,10 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     const sourcePath = join(root, 'packages/host/src/index.ts')
     writeFileSync(sourcePath, `${readFileSync(sourcePath, 'utf8')}\nconst invalidFixture: string = 1\n`)
 
-    expect(() => new WorkspaceAnalyzer({ root }).analyze()).toThrow(
-      /packages\/host\/src\/index\.ts:\d+:\d+: TypeScript TS2322/,
-    )
+    const analyzer = new WorkspaceAnalyzer({ root })
+    const diagnostic = /packages\/host\/src\/index\.ts:\d+:\d+: TypeScript TS2322/
+    expect(() => analyzer.analyze()).toThrow(diagnostic)
+    expect(() => analyzer.analyze()).toThrow(diagnostic)
   })
 
   it('retains every authored part of a merged interface', () => {

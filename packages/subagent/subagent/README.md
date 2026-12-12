@@ -159,6 +159,8 @@ Caller cancellation and the exact provider registration are checked after prepar
 <a id="continuable-children-and-activations"></a>
 ## Continuable children and Activations
 
+A browser retry with the same request ID, participant and accepted content returns the original message ID, even after disposal. A different payload with that ID is rejected. The Host checks the parent and child before returning a receipt and excludes the inherited log prefix.
+
 A continuable child has one durable Session and at most one process-local **Activation** — one residency epoch for a reconstructed child Agent, not a request, result, cancellation, or Task boundary. The Agent inbox is the only turn queue, so the continuation manager owns residency while the Agent loop owns all turn ordering and execution. No continuable path creates a Task or an intermediate result-bearing wrapper.
 
 The manager derives three internal residency conditions from Agent quiescence and the owned-child set rather than maintaining a second state machine: running (an active admission, open turn, or waking inbox work), waiting (quiescent but still owning at least one undisposed child), and settled (quiescent with every owned child disposed, so the manager disposes the `AgentHandle` and removes the Activation). A model-authored `sendMessage()` reaches any other member of the sender's tree through Steer: a running target admits it at its nearest step boundary, an idle target starts a turn, and an absent member cold-resumes a new Activation under the shared tree root. Host-protocol prompts keep the Queue path (`Agent.followup()`, one later FIFO turn) through the internal adapter.

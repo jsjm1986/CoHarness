@@ -1,5 +1,6 @@
 /** Win32 observation failures retain terminal ownership until exact process reads recover. */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TypeObject } from 'koffi'
 import type { IPty } from 'node-pty'
 import { createWindowsProcessInspector } from '../src/windows-inspector.ts'
 import { LocalTerminalHandle } from '../src/terminal.ts'
@@ -11,6 +12,7 @@ const native = vi.hoisted(() => ({
 
 vi.mock('@deepseek-ai/dsh-lazy-require', async () => {
   const { default: koffi } = await import('koffi')
+  let processEntry: TypeObject, fileTime: TypeObject
   const rows = () => [
     ...native.rootAlive ? [{ th32ProcessID: 123, th32ParentProcessID: 0 }] : [],
     ...native.childAlive ? [{ th32ProcessID: 124, th32ParentProcessID: native.rootAlive ? 123 : 0 }] : [],
@@ -26,7 +28,7 @@ vi.mock('@deepseek-ai/dsh-lazy-require', async () => {
       if (native.failure === 'first') { native.error = 5; return 0 }
       const row = rows()[native.row]
       if (row === undefined) { native.error = 18; return 0 }
-      koffi.encode(entry, 'PROCESSENTRY32W', row)
+      koffi.encode(entry, processEntry, row)
       return 1
     },
     Process32NextW: (_handle: unknown, entry: unknown) => {
@@ -34,7 +36,7 @@ vi.mock('@deepseek-ai/dsh-lazy-require', async () => {
       native.row++
       const row = rows()[native.row]
       if (row === undefined) { native.error = 18; return 0 }
-      koffi.encode(entry, 'PROCESSENTRY32W', row)
+      koffi.encode(entry, processEntry, row)
       return 1
     },
     OpenProcess: (_access: number, _inherit: number, pid: number) => {
@@ -44,7 +46,7 @@ vi.mock('@deepseek-ai/dsh-lazy-require', async () => {
     },
     GetProcessTimes: (handle: bigint, creation: unknown) => {
       if (handle === 124n && native.failure === 'times') { native.error = 5; return 0 }
-      koffi.encode(creation, 'FILETIME', { dwHighDateTime: 0, dwLowDateTime: Number(handle) })
+      koffi.encode(creation, fileTime, { dwHighDateTime: 0, dwLowDateTime: Number(handle) })
       return 1
     },
     WaitForSingleObject: (handle: bigint) => {
@@ -56,8 +58,12 @@ vi.mock('@deepseek-ai/dsh-lazy-require', async () => {
   }
   return {
     createLazyRequire: () => () => ({ ...koffi,
-      load: () => ({ func: (_callingConvention: string, name: string) => {
+      load: () => ({ func: (_callingConvention: string, name: string, _result: unknown, args: Array<TypeObject | string>) => {
         if (!(name in operations)) throw new Error(`Unexpected Win32 binding: ${name}`)
+        if (typeof args[1] === 'object') {
+          if (name === 'Process32FirstW') processEntry = args[1].ref!
+          if (name === 'GetProcessTimes') fileTime = args[1].ref!
+        }
         return operations[name as keyof typeof operations]
       } }),
     }),
@@ -71,6 +77,16 @@ beforeEach(() => {
 })
 
 describe('Win32 process observation failure', () => {
+  it('reads the same process table and identities across an inspector module reload', async () => {
+    const first = createWindowsProcessInspector(1000)
+    const identities = first.snapshot().tree(123)
+    expect(identities).toHaveLength(2)
+    vi.resetModules()
+    const reloaded = await import('../src/windows-inspector.ts')
+    expect(reloaded.createWindowsProcessInspector(1000).snapshot().tree(123)).toEqual(identities)
+    expect(first.snapshot().tree(123)).toEqual(identities)
+  })
+
   it.each([
     ['open', 'OpenProcess failed (Win32 5)'],
     ['times', 'GetProcessTimes failed (Win32 5)'],

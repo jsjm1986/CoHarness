@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -34,14 +34,40 @@ async function setup(
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(SubagentService)
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
-  await ctx.plugin(TeamService, config)
+  const team = await ctx.plugin(TeamService, config)
   const adapter = new MockAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
   const lead = await ctx.agentLoop.create(SessionId('lead'), { provider: 'mock', model: 'mock' })
-  return { ctx, lead, adapter, storageRoot }
+  return { ctx, lead, adapter, storageRoot, team }
 }
 
 describe('TeamService', () => {
+  it('drains accepted task revisions before the Team projection is replaced', async () => {
+    const { ctx, lead, team } = await setup()
+    await ctx.agentTeams.setEnabled(lead, true)
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    ctx.on('session/flush', async () => {
+      entered.resolve(undefined)
+      await release.promise
+    })
+    const create = (subject: string) => ctx.agentTeams.createTask(lead, { subject, description: 'work' })
+    const first = create('first')
+    await entered.promise
+    const second = create('second')
+    const writes = Promise.allSettled([first, second])
+    let drained = false
+    const stopping = team.dispose().then(() => { drained = true })
+    await new Promise(resolve => setImmediate(resolve))
+    const early = drained
+    release.resolve(undefined)
+    await stopping
+    expect(early).toBe(false)
+    expect((await writes).map(entry => entry.status)).toEqual(['fulfilled', 'fulfilled'])
+    await ctx.plugin(TeamService)
+    expect(ctx.agentTeams.listTasks(lead).map(task => task.subject)).toEqual(['first', 'second'])
+  })
+
   it('gates task mutations behind the root Team selection', async () => {
     const { ctx, lead } = await setup()
     expect(ctx.agentTeams.isEnabled(lead)).toBe(false)
@@ -56,6 +82,20 @@ describe('TeamService', () => {
     expect(created.id).toBe(TeamTaskId('task-1'))
   })
 
+  it('retains the selected mode when no persistence participant confirms it and retries without a duplicate', async () => {
+    const { ctx, lead } = await setup()
+    const flush = vi.spyOn(ctx.sessions, 'flush').mockResolvedValueOnce(false)
+    try {
+      await expect(ctx.agentTeams.setEnabled(lead, true)).rejects.toMatchObject({ code: 'TEAM_MODE_PERSISTENCE_UNCONFIRMED' })
+      expect(ctx.agentTeams.isEnabled(lead)).toBe(true)
+      await ctx.agentTeams.setEnabled(lead, true)
+      expect(flush).toHaveBeenCalledTimes(2)
+    } finally {
+      flush.mockRestore()
+    }
+    expect(lead.session.snapshotEvents().filter(row => row.type === 'team/mode')).toHaveLength(1)
+  })
+
   it('persists team/mode and defaults to enabled on historical task logs', async () => {
     const { ctx, lead, storageRoot } = await setup()
     await ctx.agentTeams.setEnabled(lead, true)
@@ -66,6 +106,20 @@ describe('TeamService', () => {
     await ctx.agentTeams.setEnabled(lead, true)
     expect(lead.session.snapshotEvents().filter(row => row.type === 'team/mode')).toHaveLength(1)
     void storageRoot
+  })
+
+  it('keeps deleted tasks addressable across a projection restart while reusing board capacity', async () => {
+    const { ctx, lead, team } = await setup(undefined, { maxTasks: 1 })
+    await ctx.agentTeams.setEnabled(lead, true)
+    const info = { subject: 'first', description: 'work' }
+    const first = await ctx.agentTeams.createTask(lead, info)
+    await ctx.agentTeams.updateTask(lead, { taskId: first.id, expectedRevision: 1, action: 'delete' }, SIGNAL)
+    await team.dispose()
+    await ctx.plugin(TeamService, { maxTasks: 1 })
+    expect(ctx.agentTeams.getTask(lead, first.id).status).toBe('deleted')
+    const second = await ctx.agentTeams.createTask(lead, { ...info, subject: 'second' })
+    expect(second.id).toBe(TeamTaskId('task-2'))
+    expect(ctx.agentTeams.listTasks(lead)).toEqual([second])
   })
 
   it('runs create/read/update with expected-revision compare-and-set', async () => {
@@ -93,13 +147,24 @@ describe('TeamService', () => {
     expect(ctx.agentTeams.listTasks(lead)).toHaveLength(1)
   })
 
+  it('counts task text in Unicode code points on create and edit', async () => {
+    const { ctx, lead } = await setup()
+    await ctx.agentTeams.setEnabled(lead, true)
+    const subject = '𠮷'.repeat(200)
+    const valid = await ctx.agentTeams.createTask(lead, { subject, description: 'coordinate writes' })
+    expect(valid.subject).toBe(subject)
+    await expect(ctx.agentTeams.updateTask(lead, {
+      taskId: valid.id, expectedRevision: 1, action: 'edit', subject: subject + '文',
+    })).rejects.toMatchObject({ code: 'TEAM_INVALID_ARGUMENT' })
+  })
+
   it('bounds new and edited task scopes before appending a revision', async () => {
     const { ctx, lead } = await setup()
     await ctx.agentTeams.setEnabled(lead, true)
     const info = { subject: 'scope', description: 'coordinate writes' }
     const long = '界'.repeat(1366)
     const escaped = Array.from({ length: 4 }, (_, index) => String(index) + '"'.repeat(2050))
-    for (const scopes of [Array<string>(65).fill('src'), [long], escaped]) {
+    for (const scopes of [Array<string>(65).fill('src'), [long], escaped, ['src/\0file']]) {
       await expect(ctx.agentTeams.createTask(lead, { ...info, writeScopes: scopes }))
         .rejects.toMatchObject({ code: 'TEAM_INVALID_WRITE_SCOPE' })
     }

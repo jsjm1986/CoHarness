@@ -22,6 +22,7 @@ import {
 import type { LinuxScopeInternals } from '../src/linux-scope.ts'
 import {
   consumeLinuxLaunchRequest,
+  LINUX_REQUEST_KEY_ENV,
   linuxLaunchFilesFromLocator,
   writeLinuxStartupError,
 } from '../src/runner-protocol.ts'
@@ -407,15 +408,18 @@ describe('Linux native capability selection', () => {
     const bin = join(root, 'bin')
     mkdirSync(bin)
     const binary = join(bin, 'systemd-run')
-    writeFileSync(binary, 'v253')
+    writeFileSync(binary, 'v253', { mode: 0o755 })
+    const blocked = join(root, 'blocked')
+    mkdirSync(blocked)
+    writeFileSync(join(blocked, 'systemd-run'), 'not a launcher', { mode: 0o644 })
     try {
-      vi.stubEnv('PATH', ['', join(root, 'missing'), fileEntry, loop, shadow, bin].join(':'))
+      vi.stubEnv('PATH', ['', join(root, 'missing'), fileEntry, loop, shadow, blocked, bin].join(':'))
       const installed = systemdRunIdentity()
       expect(installed).toMatch(/^\d+:\d+:4:/u)
       expect(systemdRunIdentity()).toBe(installed)
       // A package upgrade replaces the file, which changes its identity.
       rmSync(binary)
-      writeFileSync(binary, 'v258.1')
+      writeFileSync(binary, 'v258.1', { mode: 0o755 })
       const upgraded = systemdRunIdentity()
       expect(upgraded).not.toBe(installed)
       expect(systemdRunIdentity({ systemdRun: binary })).toBe(upgraded)
@@ -495,10 +499,10 @@ describe('Linux scope establishment and quiescence', () => {
   it.each([undefined, 'pipe'] as const)('accepts request consumption and rapid --collect unload with control %s', async (control) => {
     const states = [activeUnit(), unloadedUnit()]
     const controlOptions = control === undefined ? {} : { control }
-    const { child, result, requestPath } = launch(async () => states.shift() ?? missingUnit(), {}, {
+    const { child, result, options, requestPath } = launch(async () => states.shift() ?? missingUnit(), {}, {
       ...spec(), stdio: { ...spec().stdio, stdout: 'inherit', ...controlOptions },
     })
-    expect(consumeLinuxLaunchRequest(requestPath)).toEqual({ cwd: '/target', env: { TARGET: 'yes' }, pipeFds: [0, 2], ...controlOptions })
+    expect(consumeLinuxLaunchRequest(requestPath, options?.env?.[LINUX_REQUEST_KEY_ENV])).toEqual({ cwd: '/target', env: { TARGET: 'yes' }, pipeFds: [0, 2], ...controlOptions })
     expect(result.control).toBe(control === undefined ? undefined : child.control)
     const waiting = result.owner.waitForExit()
     child.exit(0, null)
@@ -513,10 +517,10 @@ describe('Linux scope establishment and quiescence', () => {
     const spawnSync = vi.fn()
       .mockReturnValueOnce({ status: 0, stdout: '', stderr: '' })
       .mockReturnValueOnce({ status: 1, stdout: '', stderr: 'scope signal failed' })
-    const { child, result, requestPath } = launch(async () => activeUnit(), {
+    const { child, result, options, requestPath } = launch(async () => activeUnit(), {
       spawnSync: spawnSync as never,
     })
-    consumeLinuxLaunchRequest(requestPath)
+    consumeLinuxLaunchRequest(requestPath, options?.env?.[LINUX_REQUEST_KEY_ENV])
     const processKill = vi.spyOn(process, 'kill').mockReturnValue(true)
 
     result.owner.signal('SIGTERM')
@@ -596,7 +600,7 @@ describe('Linux scope establishment and quiescence', () => {
     const waiting = launched.result.owner.waitForExit().then(() => { settled = true })
     // The first query starts while requestPath still exists (pending). While it
     // is in flight, the bootstrap consumes requestPath and starts the payload.
-    consumeLinuxLaunchRequest(launched.requestPath)
+    consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     firstQuery.resolve(absent)
     await vi.waitFor(() => { expect(query).toHaveBeenCalledTimes(2) })
     expect(settled).toBe(false)
@@ -641,7 +645,7 @@ describe('Linux scope establishment and quiescence', () => {
       await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     })
     const launched = launch(async () => states.shift() ?? activeUnit('inactive'), { sleep })
-    consumeLinuxLaunchRequest(launched.requestPath)
+    consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     const waiting = launched.result.owner.waitForExit()
     await sleeping.promise
     launched.result.owner.signal('SIGTERM')
@@ -660,7 +664,7 @@ describe('Linux scope establishment and quiescence', () => {
       .mockResolvedValueOnce(activeUnit('inactive'))
     const sleep = vi.fn(async () => {})
     const launched = launch(query, { sleep })
-    consumeLinuxLaunchRequest(launched.requestPath)
+    consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     const waiting = launched.result.owner.waitForExit()
     launched.result.owner.signal('SIGTERM')
     firstQuery.resolve(activeUnit())
@@ -732,7 +736,7 @@ describe('Linux scope establishment and quiescence', () => {
       sleep,
       spawnSync: vi.fn(() => ({ status: 1, stdout: '', stderr: 'Invalid argument' })) as never,
     })
-    consumeLinuxLaunchRequest(launched.requestPath)
+    consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     const waiting = launched.result.owner.waitForExit()
     launched.result.owner.signal('SIGKILL')
     launched.child.exit(null, 'SIGKILL')
@@ -753,7 +757,7 @@ describe('Linux scope establishment and quiescence', () => {
     const launched = launch(query, {
       spawnSync: vi.fn(() => ({ status: 1, stdout: '', stderr: 'Invalid argument' })) as never,
     })
-    consumeLinuxLaunchRequest(launched.requestPath)
+    consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     const waiting = launched.result.owner.waitForExit()
     launched.result.owner.signal('SIGKILL')
     launched.child.exit(null, 'SIGKILL')
@@ -769,7 +773,7 @@ describe('Linux scope establishment and quiescence', () => {
     const spawnSync = recordingSystemctl()
       .mockReturnValueOnce({ status: 1, stdout: '', stderr: 'Invalid argument' })
     const launched = launch(async () => activeUnitWithTasks('0'), { spawnSync: spawnSync as never })
-    consumeLinuxLaunchRequest(launched.requestPath)
+    consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     launched.result.owner.signal('SIGKILL')
     launched.child.exit(null, 'SIGKILL')
     await expect(launched.result.owner.waitForExit()).resolves.toBeUndefined()
@@ -801,7 +805,7 @@ describe('Linux scope establishment and quiescence', () => {
       const launched = launch(query, { sleep, spawnSync: spawnSync as never }, {
         ...spec(), stdio: { ...spec().stdio, control: 'pipe' },
       })
-      consumeLinuxLaunchRequest(launched.requestPath)
+      consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
       launched.result.owner.signal('SIGKILL')
       let completed = false
       const waiting = launched.result.owner.waitForExit().finally(() => { completed = true })
@@ -839,7 +843,7 @@ describe('Linux scope establishment and quiescence', () => {
     const launched = launch(query, {
       spawnSync: vi.fn(() => ({ status: 1, stdout: '', stderr: 'permission denied' })) as never,
     })
-    consumeLinuxLaunchRequest(launched.requestPath)
+    consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     launched.result.owner.signal('SIGKILL')
     try {
       await expect(launched.result.owner.waitForExit()).rejects.toThrow('permission denied')
@@ -873,7 +877,7 @@ describe('Linux scope establishment and quiescence', () => {
     let directSettled = false
     const direct = launched.result.direct.finally(() => { directSettled = true })
     void direct.catch(() => {})
-    consumeLinuxLaunchRequest(launched.requestPath)
+    consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     launched.result.owner.signal('SIGKILL')
     let failure: unknown
     const waiting = launched.result.owner.waitForExit().catch((error: unknown) => { failure = error })
@@ -904,7 +908,7 @@ describe('Linux scope establishment and quiescence', () => {
     const launched = launch(query, {
       spawnSync: vi.fn(() => ({ status: 1, stdout: '', stderr: 'Invalid argument' })) as never,
     })
-    consumeLinuxLaunchRequest(launched.requestPath)
+    consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     launched.result.owner.signal('SIGKILL')
     launched.child.exit(null, 'SIGKILL')
     await expect(launched.result.owner.waitForExit()).rejects.toThrow('Invalid argument')
@@ -922,7 +926,7 @@ describe('Linux scope establishment and quiescence', () => {
     const launched = launch(query, {
       spawnSync: vi.fn(() => ({ status: 1, stdout: '', stderr: 'Invalid argument' })) as never,
     })
-    consumeLinuxLaunchRequest(launched.requestPath)
+    consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     launched.result.owner.signal('SIGKILL')
     const waiting = launched.result.owner.waitForExit()
     firstRead.resolve(activeUnitWithTasks('1'))
@@ -942,7 +946,7 @@ describe('Linux scope establishment and quiescence', () => {
     const launched = launch(async () => { throw failure }, {
       spawnSync: vi.fn(() => ({ status: 1, stdout: '', stderr: 'Invalid argument' })) as never,
     })
-    consumeLinuxLaunchRequest(launched.requestPath)
+    consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     launched.result.owner.signal('SIGKILL')
     await expect(launched.result.owner.waitForExit()).rejects.toBe(failure)
     expect(launched.child.signalCode).toBeNull()
@@ -956,7 +960,7 @@ describe('Linux scope establishment and quiescence', () => {
     const spawnSync = recordingSystemctl()
       .mockReturnValueOnce({ status: 1, stdout: '', stderr: 'Invalid argument' })
     const launched = launch(async () => activeUnitWithTasks('0'), { spawnSync: spawnSync as never })
-    consumeLinuxLaunchRequest(launched.requestPath)
+    consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     launched.result.owner.signal('SIGKILL')
     try {
       await expect(launched.result.owner.waitForExit()).resolves.toBeUndefined()
@@ -982,7 +986,7 @@ describe('Linux scope establishment and quiescence', () => {
     if (clientRunning) {
       vi.spyOn(process, 'kill').mockImplementation(() => { throw Object.assign(new Error('denied'), { code: 'EPERM' }) })
     }
-    if (!clientRunning) consumeLinuxLaunchRequest(launched.requestPath)
+    if (!clientRunning) consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     launched.result.owner.signal('SIGKILL')
     if (!clientRunning) launched.child.exit(null, 'SIGKILL')
     await expect(launched.result.owner.waitForExit()).rejects.toThrow('Invalid argument')
@@ -1002,7 +1006,7 @@ describe('Linux scope establishment and quiescence', () => {
       return new EventEmitter()
     })
     const stopped = launch(undefined)
-    consumeLinuxLaunchRequest(stopped.requestPath)
+    consumeLinuxLaunchRequest(stopped.requestPath, stopped.options?.env?.[LINUX_REQUEST_KEY_ENV])
     await expect(stopped.result.owner.waitForExit()).resolves.toBeUndefined()
     stopped.result.owner.cleanup?.()
 
@@ -1145,7 +1149,7 @@ describe('Linux scope establishment and quiescence', () => {
     childError.result.owner.cleanup?.()
 
     const lateError = launch(async () => missingUnit())
-    consumeLinuxLaunchRequest(lateError.requestPath)
+    consumeLinuxLaunchRequest(lateError.requestPath, lateError.options?.env?.[LINUX_REQUEST_KEY_ENV])
     lateError.child.exit(0, null)
     lateError.child.emit('error', new Error('late child error'))
     await expect(lateError.result.direct).resolves.toEqual({ exitCode: 0, signal: null })
@@ -1167,15 +1171,15 @@ describe('Linux scope establishment and quiescence', () => {
     launched.result.owner.signal('SIGTERM')
     expect(processKill).not.toHaveBeenCalled()
     expect(launched.child.kills).toEqual([])
-    consumeLinuxLaunchRequest(launched.requestPath)
+    consumeLinuxLaunchRequest(launched.requestPath, launched.options?.env?.[LINUX_REQUEST_KEY_ENV])
     launched.child.exit(0, null)
     await expect(launched.result.direct).resolves.toEqual({ exitCode: 0, signal: null })
     launched.result.owner.cleanup?.()
   })
 
   it('does not signal the direct group after the launcher exits', async () => {
-    const { child, result, requestPath, spawnSync } = launch(async () => activeUnit())
-    consumeLinuxLaunchRequest(requestPath)
+    const { child, result, options, requestPath, spawnSync } = launch(async () => activeUnit())
+    consumeLinuxLaunchRequest(requestPath, options?.env?.[LINUX_REQUEST_KEY_ENV])
     child.exit(0, null)
     await expect(result.direct).resolves.toEqual({ exitCode: 0, signal: null })
     const processKill = vi.spyOn(process, 'kill')
@@ -1247,7 +1251,7 @@ describe('Linux PTY bootstrap reuse', () => {
       '--user', '--scope', '--quiet', '--collect', expect.stringMatching(/^--unit=dsh-terminal-/u),
       '--', '/usr/bin/node', '/runner.js', '--', 'bash', '--noprofile',
     ])
-    expect(consumeLinuxLaunchRequest(requestPath)).toEqual({ cwd: '/target', env: { TARGET: 'yes' } })
+    expect(consumeLinuxLaunchRequest(requestPath, scope.env[LINUX_REQUEST_KEY_ENV])).toEqual({ cwd: '/target', env: { TARGET: 'yes' } })
     const owner = scope.bindOwner({ running: () => false, signal: vi.fn(() => true), settled: Promise.resolve() })
     await expect(owner.waitForExit()).resolves.toBeUndefined()
     expect(scope.resolveOutcome({ exitCode: 0, signal: null })).toEqual({ exitCode: 0, signal: null })
@@ -1295,7 +1299,7 @@ describe('Linux ordinary launch adapters', () => {
     expect((call?.[1] as string[] | undefined)?.slice(0, 5)).toEqual([
       '--user', '--scope', '--quiet', '--collect', '--expand-environment=no',
     ])
-    expect(consumeLinuxLaunchRequest(requestPath)).toEqual({ cwd: '/target', env: { TARGET: 'yes' }, pipeFds: [0, 1, 2] })
+    expect(consumeLinuxLaunchRequest(requestPath, options?.env?.[LINUX_REQUEST_KEY_ENV])).toEqual({ cwd: '/target', env: { TARGET: 'yes' }, pipeFds: [0, 1, 2] })
     child.exit(0, null)
     await expect(result.direct).resolves.toEqual({ exitCode: 0, signal: null })
     result.owner.cleanup?.()

@@ -139,14 +139,20 @@ export class Logger {
   }
 
   private _method(type: LoggerType, level: number): LoggerMethod {
-    return (...args: any[]) => {
+    const write = (args: unknown[], ancestors?: Set<Error>) => {
       if (args.length === 1 && args[0] instanceof Error) {
-        if (args[0].cause) {
-          this[type](args[0].cause)
-        } else if (isAggregateError(args[0])) {
-          args[0].errors.forEach(error => this[type](error))
+        const error = args[0]
+        if (ancestors?.has(error)) return
+        const path = ancestors ?? new Set<Error>()
+        path.add(error)
+        if (error.cause) {
+          write([error.cause], path)
+        } else if (isAggregateError(error)) {
+          for (const child of error.errors) write([child], path)
+          path.delete(error)
           return
         }
+        path.delete(error)
       }
 
       const sn = ++this.service._snMessage
@@ -158,6 +164,7 @@ export class Logger {
         exporter.export(message)
       }
     }
+    return (...args: unknown[]) => write(args)
   }
 }
 
@@ -192,6 +199,7 @@ export interface LoggerService extends Record<LoggerType, LoggerMethod> {
  * directly to log with the current fiber-derived name.
  */
 export class LoggerService {
+  /** Maximum messages retained after each write. Zero disables retention. */
   bufferSize = 1000
   buffer: Message[] = []
   ctx!: Context
@@ -215,7 +223,7 @@ export class LoggerService {
       export: (message) => {
         self.buffer.push(message)
         if (self.buffer.length > self.bufferSize) {
-          self.buffer = self.buffer.slice(-self.bufferSize)
+          self.buffer = self.buffer.slice(self.buffer.length - self.bufferSize)
         }
       },
     })

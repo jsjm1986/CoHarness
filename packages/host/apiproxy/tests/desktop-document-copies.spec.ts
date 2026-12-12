@@ -5,10 +5,14 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DesktopDocumentCopies, sameDesktopDocument } from '../src/desktop-document-copies.ts'
 
+const removing = vi.hoisted(() => vi.fn<(path: string) => void>())
 const outputOpened = vi.hoisted(() => vi.fn<(handle: FileHandle, path: string) => void>())
 vi.mock('node:fs/promises', async (load) => {
   const fs = await load<typeof import('node:fs/promises')>()
-  return { ...fs, open: async (...args: Parameters<typeof fs.open>) => {
+  return { ...fs, rm: async (...args: Parameters<typeof fs.rm>) => {
+    removing(String(args[0]))
+    return fs.rm(...args)
+  }, open: async (...args: Parameters<typeof fs.open>) => {
     const handle = await fs.open(...args)
     if (args[1] === 'wx') outputOpened(handle, String(args[0]))
     return handle
@@ -28,6 +32,8 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   outputOpened.mockReset()
+  removing.mockReset()
+  vi.restoreAllMocks()
   await copies.dispose()
   await rm(root, { recursive: true, force: true })
 })
@@ -75,7 +81,41 @@ describe('desktop document snapshots', () => {
     expect(launch).toHaveBeenCalledOnce()
   })
 
-  it('keeps in-progress handoffs and evicts the oldest completed copy to admit a new document', async () => {
+  it('protects a recent handoff until the application can read it and counts later edits', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+    copies = new DesktopDocumentCopies(11, 2)
+    let path = ''
+    await writeFile(file, 'first')
+    await openFile(async (copy) => { path = copy })
+    await writeFile(file, 'second')
+    await writeFile(path, 'edited content that exceeds the copy allowance')
+    clock.mockReturnValue(120_000)
+    await expect(openFile(accept)).rejects.toThrow('busy')
+    expect(await readFile(path, 'utf8')).toContain('edited content')
+  })
+
+  it('skips busy copies under pressure and drains other copies during shutdown', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+    const paths: string[] = []
+    const collect = async (path: string) => { paths.push(path) }
+    await openFile(collect)
+    await openFile(collect)
+    clock.mockReturnValue(120_000)
+    removing.mockImplementation((directory) => {
+      if (paths[0] === join(directory, 'notes.txt')) throw Object.assign(new Error('occupied'), { code: 'EBUSY' })
+    })
+    await openFile(collect)
+    expect(await readFile(paths[0]!, 'utf8')).toBe('source')
+    await expect(access(paths[1]!)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(copies.dispose()).rejects.toThrow()
+    await expect(access(paths[2]!)).rejects.toMatchObject({ code: 'ENOENT' })
+    removing.mockReset()
+    await copies.dispose()
+    await expect(access(paths[0]!)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('protects active and recent handoffs before retiring an unchanged completed copy', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
     const entered = Promise.withResolvers<string>()
     const release = Promise.withResolvers<undefined>()
     const slow = openFile(async (path) => { entered.resolve(path); await release.promise })
@@ -83,6 +123,9 @@ describe('desktop document snapshots', () => {
     let settled = ''
     try {
       await openFile(async (path) => { settled = path })
+      await expect(openFile(accept)).rejects.toThrow('busy')
+      expect(await readFile(settled, 'utf8')).toBe('source')
+      clock.mockReturnValue(120_000)
       let newest = ''
       await openFile(async (path) => { newest = path })
       await expect(access(settled)).rejects.toMatchObject({ code: 'ENOENT' })
@@ -96,7 +139,7 @@ describe('desktop document snapshots', () => {
   })
 
   it('cleans up an aborted or failed handoff and admits empty and multi-chunk documents', async () => {
-    copies = new DesktopDocumentCopies(200_000, 1)
+    copies = new DesktopDocumentCopies(200_000, 2)
     const expected = await stat(file, { bigint: true })
     const cancelled = new AbortController()
     const launch = vi.fn(accept)

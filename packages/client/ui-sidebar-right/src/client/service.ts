@@ -367,23 +367,22 @@ export class SidebarRightController implements ISidebarRight {
    * @throws when the resource owner is unverified; no placement is committed.
    */
   openSessionResource(sessionId: SessionId, address: string, options: SidebarRightOpenResourceOptions = {}): void {
-    const actions = this.actionsFor(sessionId)
-    if (actions === undefined) throw new Error('Sidebar Session is not available')
-    this.placeResource(sessionId, actions, address, options)
+    if (!this.openResourceIn(sessionId, address, options)) throw new Error('Sidebar Session is not available')
   }
 
   /**
-   * Open a resource in one session, for a tab's own action; nothing happens
-   * for a session whose store was never adopted or whose adoption was released.
-   * Not part of `ISidebarRight`: the Tab domain's path.
+   * Open a resource for a Session that can temporarily lack a Sidebar store.
    * @param sessionId - the session the acting tab is in.
    * @param address - a `dsh-resource://<type>/…` address.
    * @param options - placement, the opening type, and navigation parameters.
-   * @throws when the resource owner is unverified; no placement is committed.
+   * @returns false when the Session has no adopted store, true after placement.
+   * @throws when the resource owner is unverified. No placement is committed.
    */
-  openResourceIn(sessionId: SessionId, address: string, options: SidebarRightOpenResourceOptions = {}): void {
+  openResourceIn(sessionId: SessionId, address: string, options: SidebarRightOpenResourceOptions = {}): boolean {
     const actions = this.actionsFor(sessionId)
-    if (actions !== undefined) this.placeResource(sessionId, actions, address, options)
+    if (actions === undefined) return false
+    this.placeResource(sessionId, actions, address, options)
+    return true
   }
 
   /**

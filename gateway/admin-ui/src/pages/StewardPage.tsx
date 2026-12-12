@@ -1,7 +1,7 @@
 /** Maintenance-space admission management: admin-layered grants, space state, and member table. */
 import { usePendingEdits } from '../pending-edits.tsx'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AdminLink } from '../admin-navigation.tsx'
 import {
   getStewardOverview,
@@ -49,29 +49,28 @@ export function StewardPage() {
   const [pending, setPending] = useState<PendingGrant | null>(null)
   const [saving, setSaving] = useState(false)
   usePendingEdits(saving || pending !== null)
-  const generation = useRef(0)
+  const [read, setRead] = useState<{ savedNotice?: string }>({})
 
-  const reload = useCallback(async (showLoading = false) => {
-    const attempt = ++generation.current
-    if (showLoading) setLoading(true)
-    try {
-      const next = await getStewardOverview()
-      if (attempt !== generation.current) return
-      setOverview(next)
-      setError('')
-    } catch (cause) {
-      if (attempt === generation.current) {
-        setError(cause instanceof Error ? cause.message : t('operationFailed'))
-      }
-    } finally {
-      if (attempt === generation.current) setLoading(false)
-    }
-  }, [t])
+  function reload(savedNotice?: string) {
+    setLoading(true)
+    setNotice('')
+    setRead({ savedNotice })
+  }
 
   useEffect(() => {
-    void reload(true)
-    return () => { generation.current++ }
-  }, [reload])
+    const controller = new AbortController()
+    void getStewardOverview(controller.signal).then(next => {
+      if (controller.signal.aborted) return
+      setOverview(next)
+      setError('')
+      if (read.savedNotice !== undefined) setNotice(read.savedNotice)
+    }, (cause: unknown) => {
+      if (!controller.signal.aborted) {
+        setError(read.savedNotice !== undefined ? t('errorReread') : cause instanceof Error ? cause.message : t('operationFailed'))
+      }
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => { controller.abort() }
+  }, [read, t])
 
   async function confirmGrant() {
     if (pending === null || saving) return
@@ -86,16 +85,10 @@ export function StewardPage() {
       setSaving(false)
       return
     }
-    try {
-      await reload()
-    } catch (cause) {
-      // The write already landed; only the follow-up read failed.
-      setError(t('errorReread', { error: cause instanceof Error ? cause.message : t('operationFailed') }))
-      setSaving(false)
-      return
-    }
-    setNotice(grant ? t('noticeGranted', { name: entry.username }) : t('noticeRevoked', { name: entry.username }))
+    // A saved policy omits the computer access needed to determine effective admission.
     setPending(null)
+    setOverview(null)
+    reload(grant ? t('noticeGranted', { name: entry.username }) : t('noticeRevoked', { name: entry.username }))
     setSaving(false)
   }
 
@@ -110,7 +103,7 @@ export function StewardPage() {
         meta={overview === null ? undefined : (
           <StatusBadge tone={overview.enabled ? 'success' : 'neutral'}>{overview.enabled ? t('enabled') : t('disabled')}</StatusBadge>
         )}
-        actions={<Button icon={RefreshCw} loading={loading && overview !== null} onClick={() => void reload()}>{t('refresh')}</Button>}
+        actions={<Button icon={RefreshCw} disabled={saving || loading} loading={loading && overview !== null} onClick={() => reload()}>{t('refresh')}</Button>}
       />
       <ErrorBanner message={pending === null ? error : ''} />
       {notice === '' ? null : <p role="status">{notice}</p>}
@@ -147,7 +140,7 @@ export function StewardPage() {
         title={t('sectionMembers')}
         meta={overview === null ? undefined : t('membersMeta', { count: String(members.length), effective: String(effectiveCount) })}
       >
-        {loading && overview === null ? <LoadingState label={t('loading')} /> : members.length === 0 ? (
+        {overview === null ? (loading ? <LoadingState label={t('loading')} /> : null) : members.length === 0 ? (
           <EmptyState icon={ShieldCheck} title={t('emptyTitle')} detail={t('emptyDetail')} />
         ) : (
           <>
@@ -166,7 +159,7 @@ export function StewardPage() {
                     <MemberRow
                       key={entry.userId}
                       entry={entry}
-                      busy={saving}
+                      busy={saving || loading}
                       onToggle={next => { setError(''); setPending({ entry, grant: next }) }}
                     />
                   ))}
@@ -178,7 +171,7 @@ export function StewardPage() {
                 <MemberCard
                   key={entry.userId}
                   entry={entry}
-                  busy={saving}
+                  busy={saving || loading}
                   onToggle={next => { setError(''); setPending({ entry, grant: next }) }}
                 />
               ))}

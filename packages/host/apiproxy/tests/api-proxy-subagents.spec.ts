@@ -63,7 +63,7 @@ function bench(options: {
   const inspect = vi.fn(() => Promise.resolve({
     meta: childHeader, inheritedEventCount: SessionLogOffset(0), events: childEvents,
   }))
-  const liveBlock = { values: {}, asOfSeq: 3 }
+  const liveBlock = { values: {}, asOfSeq: childEvents.at(-1)!.seq }
   const coldBlock = { values: {}, asOfSeq: 0 }
   const standingScope = { agentPreset: options.agentPreset ?? 'default' }
   const acquireScope = vi.fn(() => Promise.resolve({ key: standingScope, dispose: async () => {} }))
@@ -140,7 +140,7 @@ describe('subagent gateway', () => {
     }))
     expect(response.result).toMatchObject({
       ok: true,
-      value: { hasMore: false, projections: { asOfSeq: 3 } },
+      value: { hasMore: false, events: [{ event: { seq: 0 } }], projections: { asOfSeq: 0 } },
     })
     expect(snapshot).toHaveBeenCalledTimes(1)
     expect(restore).not.toHaveBeenCalled()
@@ -315,7 +315,9 @@ describe('subagent gateway', () => {
   it('serializes concurrent image admission behind the same parent Agent', async () => {
     const { ctx, parent } = bench()
     const gate = Promise.withResolvers<true>()
+    const entered = Promise.withResolvers<true>()
     const saveImages = vi.fn(async () => {
+      entered.resolve(true)
       await gate.promise
       return []
     })
@@ -330,12 +332,13 @@ describe('subagent gateway', () => {
 
     const first = ctx.serial('subagent/prompt-admission', parent as never, content)
     const second = ctx.serial('subagent/prompt-admission', parent as never, content)
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(saveImages).toHaveBeenCalledOnce()
-    gate.resolve(true)
-    await first
-    await second
+    try {
+      await entered.promise
+      expect(saveImages).toHaveBeenCalledOnce()
+    } finally {
+      gate.resolve(true)
+      await Promise.all([first, second])
+    }
     expect(saveImages).toHaveBeenCalledTimes(2)
   })
 })

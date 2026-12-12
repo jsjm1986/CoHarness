@@ -1,6 +1,6 @@
 /**
  * Failure-path unit tests with minimal stub binding tables: the spawn
- * helpers must close every handle they created before throwing, and
+ * helpers retain an unassigned process until its exit is observed, and
  * every generic process failure remains owned by the shared package.
  * Pure stubs — no real Win32 calls, so these run on every platform.
  */
@@ -164,6 +164,27 @@ describe('spawn pipe failures close their handles', () => {
     expect(() => spawnPipedProcess(api, { command: 'probe.exe', args: [], cwd: 'C:\\', token }))
       .toThrow(/null process\/thread handles/u)
   })
+
+  it('releases all pipes while the suspended process finishes an accepted termination', () => {
+    vi.useFakeTimers()
+    try {
+      const terminateProcess = vi.fn(() => 1)
+      const { api, closed } = pipeOkApi({
+        assignProcessToJobObject: vi.fn(() => 0),
+        terminateProcess,
+        waitForSingleObject: vi.fn(() => 0).mockReturnValueOnce(abi.WAIT_TIMEOUT),
+      })
+      expect(() => spawnPipedProcess(api, { command: 'probe.exe', args: [], cwd: 'C:\\', token }))
+        .toThrow('AssignProcessToJobObject failed')
+      expect(closed).toEqual([201n, 50n, 1n, 2n, 3n, 4n, 5n, 6n])
+      vi.advanceTimersToNextTimer()
+      expect(terminateProcess).toHaveBeenCalledExactlyOnceWith(200n, 1)
+      expect(closed).toEqual([201n, 50n, 1n, 2n, 3n, 4n, 5n, 6n, 200n])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('spawnInheritedJobProcess failure paths', () => {
@@ -196,11 +217,12 @@ describe('spawnInheritedJobProcess failure paths', () => {
       assignProcessToJobObject: vi.fn(() => 1),
       resumeThread: vi.fn(() => 0),
       terminateProcess: vi.fn(() => 1),
+      waitForSingleObject: vi.fn(() => 0),
       getLastError: vi.fn(() => 5),
       closeHandle,
       formatMessageW: vi.fn(() => 0),
       ...overrides,
-    } as unknown as Win32ProcessBindings
+    } as Win32ProcessBindings
     return { api, closed, closeHandle }
   }
 
@@ -274,6 +296,63 @@ describe('spawnInheritedJobProcess failure paths', () => {
     expect(closeHandle).toHaveBeenCalledWith(201n)
     expect(closeHandle).toHaveBeenCalledWith(200n)
     expect(closeHandle).toHaveBeenCalledWith(100n)
+    expect(closed).toEqual([201n, 200n, 100n])
+  })
+
+  it.each([abi.WAIT_TIMEOUT, 0xFFFFFFFF])('retains the original process after failed termination and wait result %i', (initialWait) => {
+    vi.useFakeTimers()
+    try {
+      let exited = false
+      const waitForSingleObject = vi.fn((): number => exited ? 0 : abi.WAIT_TIMEOUT).mockReturnValueOnce(initialWait)
+      const terminateProcess = vi.fn(() => 1).mockReturnValueOnce(0)
+      const resumeThread = vi.fn(() => 0)
+      const { api, closed } = inheritedApi({
+        resumeThread,
+        assignProcessToJobObject: vi.fn(() => 0),
+        getLastError: vi.fn(() => 87).mockReturnValueOnce(5).mockReturnValueOnce(31),
+        terminateProcess, waitForSingleObject,
+      })
+      let caught: unknown
+      try {
+        spawnInheritedJobProcess(api, { command: 'probe.exe', args: [], cwd: 'C:\\', token })
+      } catch (error) {
+        caught = error
+      }
+      expect(caught).toMatchObject({
+        name: 'AggregateError',
+        errors: [
+          { api: 'AssignProcessToJobObject', win32Code: 5 },
+          { api: 'TerminateProcess', win32Code: 31 },
+          ...initialWait === abi.WAIT_TIMEOUT ? [] : [{ api: 'WaitForSingleObject', win32Code: 87 }],
+        ],
+      })
+      expect((caught as Error).message).toContain('TerminateProcess failed (Win32 31)')
+      expect(resumeThread).not.toHaveBeenCalled()
+      expect(closed).toEqual([201n, 100n])
+      vi.advanceTimersToNextTimer()
+      vi.advanceTimersToNextTimer()
+      expect(terminateProcess.mock.calls).toEqual([[200n, 1], [200n, 1]])
+      expect(closed).toEqual([201n, 100n])
+      exited = true
+      vi.advanceTimersToNextTimer()
+      expect(waitForSingleObject).toHaveBeenLastCalledWith(200n, 0)
+      expect(closed).toEqual([201n, 100n, 200n])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('recognizes an already exited process when termination was refused', () => {
+    const waitForSingleObject = vi.fn(() => 0)
+    const { api, closed } = inheritedApi({
+      waitForSingleObject,
+      assignProcessToJobObject: vi.fn(() => 0),
+      terminateProcess: vi.fn(() => 0),
+    })
+    expect(() => spawnInheritedJobProcess(api, { command: 'probe.exe', args: [], cwd: 'C:\\', token }))
+      .toThrow('TerminateProcess failed')
+    expect(waitForSingleObject).toHaveBeenCalledExactlyOnceWith(200n, 0)
     expect(closed).toEqual([201n, 200n, 100n])
   })
 

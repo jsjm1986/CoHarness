@@ -36,6 +36,28 @@ class FakeListenerClient extends EventEmitter {
 
 afterEach(() => { vi.useRealTimers() })
 
+it('keeps delivering project question notifications when another subscriber fails', async () => {
+  const client = new FakeListenerClient()
+  const monitor = new PostgresAccessMonitor({
+    pool: { connect: async () => client } as never,
+    organizationId: 'org-1', organizationSlug: 'org', nodeName: 'node-1', nodeId: 'node-1',
+  }, 1_000)
+  const address = { organizationId: 'org-1', projectId: 2, runtimeId: 'runtime' as never, generation: 3 }
+  const received = vi.fn()
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    await monitor.synchronize()
+    monitor.subscribeProjectQuestions(address, () => { throw new Error('subscriber failed') })
+    monitor.subscribeProjectQuestions(address, received)
+    client.emit('notification', { channel: 'harness_project_questions', payload: '["org-1",2,"runtime"]@3' })
+    expect(received).toHaveBeenCalledOnce()
+    expect(warn).toHaveBeenCalledOnce()
+  } finally {
+    warn.mockRestore()
+    await monitor.close()
+  }
+})
+
 it('fences cached revisions while control readiness can observe a pending revocation', async () => {
   const client = new FakeListenerClient()
   const pool = { connect: async () => client }

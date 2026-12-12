@@ -270,9 +270,20 @@ function migrateLegacyGrants(db: Database.Database): void {
   }
 }
 
+function rejectNewerSchema(db: Database.Database): void {
+  if (!tableNames(db).has('schema_meta')) return
+  const version = db.prepare('SELECT version FROM schema_meta WHERE version > ? LIMIT 1').pluck().get(SCHEMA_VERSION)
+  if (version !== undefined) {
+    throw new Error(`Gateway SQLite schema ${String(version)} is newer than supported version ${String(SCHEMA_VERSION)}`)
+  }
+}
+
 function migrate(db: Database.Database): void {
   // Copy, drops, and the version stamp commit together so a failed upgrade retries from the original tables.
   const upgrade = db.transaction(() => {
+    // Another opener may have upgraded the database since the preflight read.
+    rejectNewerSchema(db)
+    db.exec(SCHEMA)
     const names = tableNames(db)
     const hasLegacy = names.has('groups') || names.has('dir_grants')
 
@@ -344,15 +355,26 @@ function migrate(db: Database.Database): void {
     db.exec('DELETE FROM schema_meta')
     db.prepare('INSERT INTO schema_meta (version) VALUES (?)').run(SCHEMA_VERSION)
   })
-  upgrade()
+  upgrade.immediate()
 }
 
+/**
+ * Open or upgrade a Gateway SQLite file. A newer schema is left untouched.
+ * @param file - SQLite database path.
+ * @returns the open database, owned by the caller.
+ */
 export function openDb(file: string): Database.Database {
   mkdirSync(dirname(file), { recursive: true })
   const db = new Database(file)
-  db.pragma('journal_mode = WAL')
-  db.pragma('foreign_keys = ON')
-  db.exec(SCHEMA)
-  migrate(db)
-  return db
+  try {
+    // Setting WAL mode changes the database file even before the migration begins.
+    rejectNewerSchema(db)
+    db.pragma('journal_mode = WAL')
+    db.pragma('foreign_keys = ON')
+    migrate(db)
+    return db
+  } catch (error) {
+    db.close()
+    throw error
+  }
 }

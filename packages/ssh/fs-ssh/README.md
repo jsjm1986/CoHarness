@@ -36,7 +36,7 @@ Reads preserve the shared filesystem error codes. All five mutations send the re
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-Byte windows and text streams accept `expectedVersion`. The remote provider rejects stale versions during reads. Directory listing passes `maxEntries` to remote enumeration. Each `inspectPath()` call checks the authorized path components and target metadata in one request.
+Byte windows and text streams accept `expectedVersion`. The remote provider rejects stale versions during reads. Directory listing passes `maxEntries` to remote enumeration and preserves `isLink` when the remote filesystem reports it. Each `inspectPath()` call checks the authorized path components and target metadata in one request.
 
 <details>
 <summary>Implementation internals — click to expand</summary>

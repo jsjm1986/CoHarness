@@ -100,6 +100,7 @@ function commandOutput(
 ): CapturedOutput | undefined {
   const text = snapshot.text
   const end = text.lastIndexOf(marker.end)
+  if (end < 0) return undefined
   const status = /^(\d+)\r?\n/.exec(text.slice(end + marker.end.length))?.[1]
   if (status === undefined) return undefined
   const startMarker = text.lastIndexOf(marker.start, end)
@@ -336,8 +337,29 @@ async function executeCommand(
   let first = true
   let fallback = ''
   let fallbackTruncated = false
+  const cancelled = (): boolean => commandDeadline.signal.aborted
+  const finishCancelled = async (snapshot: RetainedOutput): Promise<string> => {
+    const timedOut = timeoutOf(commandDeadline.signal, TIMEOUT_CODE)
+    if (timedOut !== undefined) {
+      const partial = renderCaptured(
+        partialOutput(snapshot, marker, fallback, fallbackTruncated),
+        config.maxOutputChars,
+      )
+      await shells.reset(owner, 'persistent bash command timed out')
+      return [
+        // TODO: Report a timeout only; this signal does not establish an OOM.
+        `Your command timed out after ${Math.round(timedOut.timeoutMs / 1000)} seconds or experienced an OOM error. Below is partial output:`,
+        appendStatusMarker(partial, TIMEOUT_STATUS_MARKER),
+        SHELL_RESET_MESSAGE,
+      ].join('\n')
+    }
+    await shells.reset(owner, 'persistent bash command aborted')
+    // ToolRuntime publishes ABORTED after this cancelled invocation settles.
+    return ''
+  }
 
   while (true) {
+    if (cancelled()) return await finishCancelled(retainedScrollback(ctx, owner, id))
     // The shell may flip to exited between iterations (a fast `exit` can
     // settle the previous send while its exit event is still in flight);
     // re-observing status before the next send closes that gap.
@@ -358,6 +380,9 @@ async function executeCommand(
       first = false
       result = await operation.done
     } catch (error: unknown) {
+      if (cancelled() && error === commandDeadline.signal.reason) {
+        return await finishCancelled(retainedScrollback(ctx, owner, id))
+      }
       await shells.reset(owner, 'persistent bash send failed')
       throw error
     }
@@ -365,26 +390,7 @@ async function executeCommand(
     fallback = incremental.delta.length > 0 ? fallback + incremental.delta : result.viewport
     fallbackTruncated ||= incremental.truncated || result.truncated
     const latest = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
-    const timedOut = timeoutOf(commandDeadline.signal, TIMEOUT_CODE)
-    if (timedOut !== undefined) {
-      const snapshot = retainedScrollback(ctx, owner, id, latest)
-      const partial = renderCaptured(
-        partialOutput(snapshot, marker, fallback, fallbackTruncated),
-        config.maxOutputChars,
-      )
-      await shells.reset(owner, 'persistent bash command timed out')
-      return [
-        // TODO: Report a timeout only; this signal does not establish an OOM.
-        `Your command timed out after ${Math.round(timedOut.timeoutMs / 1000)} seconds or experienced an OOM error. Below is partial output:`,
-        appendStatusMarker(partial, TIMEOUT_STATUS_MARKER),
-        SHELL_RESET_MESSAGE,
-      ].join('\n')
-    }
-    if (commandDeadline.signal.aborted) {
-      await shells.reset(owner, 'persistent bash command aborted')
-      // ToolRuntime publishes ABORTED after this cancelled invocation settles.
-      return ''
-    }
+    if (cancelled()) return await finishCancelled(retainedScrollback(ctx, owner, id, latest))
     if (latest.text.includes(marker.end)) {
       const complete = commandOutput(retainedScrollback(ctx, owner, id, latest), marker)
       if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
@@ -402,19 +408,16 @@ async function executeCommand(
       // A premature stdin_read observation does not mean the shell's writes
       // reached the scrollback: under load the reader trails the writer, and
       // the stream's quiet window closes while bytes are still in flight or
-      // the command is still producing. While the capture keeps growing, wait
+      // the command is still producing. While the retained text changes, wait
       // for the end marker that completion actually prints; only a capture
       // that stays quiet across the drain reads is the interrupt, replaced
       // shell, or interactive child whose marker never comes.
       let snapshot = retainedScrollback(ctx, owner, id, latest)
       let complete = commandOutput(snapshot, marker)
       let quiet = 0
-      // Read the signal through a function boundary: it can abort while the
-      // drain awaits, past the narrowing the early exits established above.
-      const expired = (): boolean => commandDeadline.signal.aborted
       while (complete === undefined && quiet < IN_FLIGHT_DRAIN_POLLS) {
-        if (expired()) break
         await pause()
+        if (cancelled()) return await finishCancelled(retainedScrollback(ctx, owner, id))
         const drainedExit = exitedSessionStatus(ctx, owner, id)
         if (drainedExit !== undefined) {
           return await respondToSessionExit(
@@ -423,7 +426,7 @@ async function executeCommand(
         }
         const page = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
         const next = retainedScrollback(ctx, owner, id, page)
-        if (next.text.length > snapshot.text.length) {
+        if (next.text !== snapshot.text) {
           snapshot = next
           complete = commandOutput(snapshot, marker)
           quiet = 0
@@ -432,7 +435,6 @@ async function executeCommand(
         }
       }
       if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
-      if (expired()) continue
       return renderCaptured(
         partialOutput(snapshot, marker, fallback, fallbackTruncated),
         config.maxOutputChars,

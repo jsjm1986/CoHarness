@@ -208,8 +208,10 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
         await access(candidate, constants.X_OK)
         signal?.throwIfAborted()
         return candidate
-      } catch {
-        // Try the next PATH candidate; the final miss receives one stable error.
+      } catch (error: unknown) {
+        signal?.throwIfAborted()
+        const code = (error as NodeJS.ErrnoException).code
+        if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM') throw error
       }
     }
     signal?.throwIfAborted()

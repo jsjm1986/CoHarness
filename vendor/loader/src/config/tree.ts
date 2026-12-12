@@ -13,6 +13,7 @@ export abstract class EntryTree {
   public store: Dict<Entry> = Object.create(null)
   /** Last admitted file or overlay update, included when a caller waits for the tree to settle. */
   protected pendingUpdate?: Promise<void> | undefined
+  private readonly pendingTasks = new Set<Promise<void>>()
 
   constructor(ctx: Context) {
     this.ctx = ctx.extend({ baseUrl: ctx.baseUrl })
@@ -34,14 +35,33 @@ export abstract class EntryTree {
     }
   }
 
-  /** Return pending imports and fiber lifecycles. Explicit tree settlement also includes file and overlay updates. */
+  /**
+   * Keep group updates and removed entries visible until their tasks settle.
+   * @param task - Pending update, cleanup or import, absent for an idle disabled row.
+   */
+  _trackTask(task: Promise<void> | undefined) {
+    if (!task) return
+    this.pendingTasks.add(task)
+    const settled = () => { this.pendingTasks.delete(task) }
+    void task.then(settled, error => {
+      settled()
+      this.ctx.logger.error(error)
+    })
+  }
+
+  private collectUpdates(tasks: Promise<void>[]) {
+    if (this.pendingUpdate) tasks.push(this.pendingUpdate)
+    tasks.push(...this.pendingTasks)
+  }
+
+  /** Return pending imports and fiber lifecycles. Explicit settlement includes tree updates and removed rows. */
   getTasks(includeTreeUpdates = false) {
     const tasks: Promise<void>[] = []
-    if (includeTreeUpdates && this.pendingUpdate) tasks.push(this.pendingUpdate)
+    if (includeTreeUpdates) this.collectUpdates(tasks)
     for (const entry of this.entries()) {
       const task = entry._initTask || entry.fiber?.inertia
       if (task) tasks.push(task)
-      if (includeTreeUpdates && entry.subtree?.pendingUpdate) tasks.push(entry.subtree.pendingUpdate)
+      if (includeTreeUpdates) entry.subtree?.collectUpdates(tasks)
     }
     return tasks
   }
@@ -106,10 +126,19 @@ export abstract class EntryTree {
     const source = entry.parent
     if (parent !== undefined) {
       const target = this.resolveGroup(parent)
+      const localId = entry.options.id
+      for (let owner = target.ctx.fiber.entry; owner; owner = owner.parent.ctx.fiber.entry) {
+        if (owner === entry) throw new Error(`cannot move entry ${id} into its own subtree`)
+      }
+      if (target.tree !== source.tree) {
+        if (target.tree.store[localId]) throw new Error(`destination already contains entry ${localId}`)
+        delete source.tree.store[localId]
+        target.tree.store[localId] = entry
+      }
       source.unlink(entry.options)
       target.data.splice(position ?? Infinity, 0, entry.options)
-      target.tree.write()
       entry.parent = target
+      target.tree.write()
     }
     source.tree.write()
     return entry.update(options, false, true)

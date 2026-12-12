@@ -6,6 +6,7 @@ import { copyFile, lstat, mkdir, readdir, readFile, rm, unlink, writeFile } from
 import { availableParallelism } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import type { TestUserConfig } from 'vitest/config'
+import { withFileLock } from '../packages/util/atomic-write/src/index.ts'
 import { coverageExemptHeavySuites } from './coverage-exempt.ts'
 import { pnpmInvocation } from './pnpm-invocation.ts'
 
@@ -671,7 +672,13 @@ export class CoveragePartitionCoordinator {
    * @returns zero only when every executed partition and (outside shard mode) the merge command succeed.
    */
   public async run(): Promise<number> {
-    await removeOwnedTree(join(this.root, 'coverage'))
+    const output = join(this.root, 'coverage')
+    return withFileLock(output, () => this.runExclusive(output), { waitMs: 0 })
+  }
+
+  /** Keep ownership through cleanup so only one coordinator can replace a checkout's reports. */
+  private async runExclusive(output: string): Promise<number> {
+    await removeOwnedTree(output)
     await mkdir(this.blobsRoot, { recursive: true })
 
     try {

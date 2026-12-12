@@ -11,6 +11,7 @@ import { nativeFileManager } from '../src/native-path-opener.ts'
 import { RpcId } from '../src/api/rpc.ts'
 
 import * as native from '../src/native-path-opener.ts'
+import { supportsDesktopDocument } from '../src/api/index.ts'
 import { verifyDesktopPath } from '../src/desktop-file.ts'
 
 let root: string
@@ -40,6 +41,41 @@ describe('native opening deployment policy', () => {
       expect(response.result.ok).toBe(false)
       expect(open).not.toHaveBeenCalled()
     } finally { await ctx.fiber.dispose() }
+  })
+
+  it('offers a desktop copy for document suffixes on either path syntax', () => {
+    expect(supportsDesktopDocument('C:\\work\\readme.MD')).toBe(true)
+    expect(supportsDesktopDocument('/work/notes.pdf')).toBe(true)
+    for (const name of ['.pdf', '/work/.pdf', '/work/name.pdf/file', 'C:\\work\\.txt', 'audio.ogg']) {
+      expect(supportsDesktopDocument(name)).toBe(false)
+    }
+  })
+
+  it.each(['copy', 'directory', 'reveal'] as const)('cancels and drains the %s opener on Host unload', async (intent) => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(UserQuestionService)
+    const entered = Promise.withResolvers<AbortSignal>()
+    const release = Promise.withResolvers<undefined>()
+    const open = async (_path: string, signal: AbortSignal) => { entered.resolve(signal); await release.promise }
+    const api = createApiProxy(ctx, {
+      cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }),
+      canOpenPath: () => true, openDirectory: open, revealPath: open, openPath: open,
+    })
+    const request = api.host.openPath({
+      rpcId: RpcId('desktop-dispose'), payload: {
+        path: intent === 'directory' ? workspace : documentPath, action: intent === 'reveal' ? 'reveal' : 'open',
+      },
+    }, new AbortController().signal)
+    const active = await entered.promise
+    let closed = false
+    const closing = ctx.fiber.dispose().then(() => { closed = true })
+    try {
+      await vi.waitFor(() => { expect(active.aborted || closed).toBe(true) })
+      expect(closed).toBe(false)
+      expect(active.aborted).toBe(true)
+    } finally { release.resolve(undefined); await closing }
+    expect((await request).result).toMatchObject({ ok: false, error: { code: 'cancelled' } })
   })
 
   it('keeps explicit desktop opening available', async () => {
@@ -277,11 +313,11 @@ describe('desktop path verification', () => {
       expect(handlers).not.toHaveBeenCalled()
       expect(reveal).toHaveBeenCalledTimes(2)
       expect((await submit(second)).result.ok).toBe(true)
-      expect(folder).toHaveBeenCalledWith(second, signal)
+      expect(folder).toHaveBeenCalledWith(second, expect.any(AbortSignal))
       const ordinary = join(workspace, 'docs.v2')
       await mkdir(ordinary)
       expect((await submit(ordinary)).result.ok).toBe(true)
-      expect(folder).toHaveBeenCalledWith(ordinary, signal)
+      expect(folder).toHaveBeenCalledWith(ordinary, expect.any(AbortSignal))
       expect((await submit(join(second, 'readme.md'))).result.ok).toBe(true)
       expect(open).toHaveBeenCalledOnce()
     } finally { await ctx.fiber.dispose() }

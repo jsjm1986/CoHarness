@@ -294,7 +294,9 @@ set(name: string, value: any): void
  * The service becomes visible to dependents in the same isolation scope
  * once the fiber is active; it is unregistered (waking dependents) when
  * the returned disposer runs or the fiber unloads. Throws if the name is
- * already provided in this scope or declared as an accessor.
+ * already provided in this scope or declared as an accessor. If a
+ * synchronous notification fails during registration, the implementation
+ * is withdrawn before the exception reaches the caller.
  *
  * @param name — the service name.
  * @param value — the service value.
@@ -306,14 +308,14 @@ provide(name: string, value?: any): () => void
 
 注册一个归当前 fiber 所有的服务实现。
 
-fiber 激活后，该服务对同一隔离作用域内的依赖方可见；当返回的资源释放函数运行或 fiber 卸载时，该服务会被取消注册，并唤醒依赖方。如果该名称已在此作用域中被提供，或已声明为访问器，则抛出异常。
+fiber 激活后，该服务对同一隔离作用域内的依赖方可见；当返回的资源释放函数运行或 fiber 卸载时，该服务会被取消注册，并唤醒依赖方。如果该名称已在此作用域中被提供，或已声明为访问器，则抛出异常。注册期间的同步通知失败时，运行时先撤回该实现，再向调用方抛出异常。
 
 - `name`：服务名称。
 - `value`：服务值。
 
 **返回**一个用于取消注册该服务的资源释放函数。
 
-[源码](../../vendor/cordis/src/reflect.ts#L44)
+[源码](../../vendor/cordis/src/reflect.ts#L46)
 
 ### ctx.accessor(name, options)
 
@@ -337,7 +339,7 @@ accessor(name: string, options: Omit<Property.Accessor, 'type'>): void
 - `name`：上下文属性名称。
 - `options`：`get` 钩子和可选的 `set` 钩子。
 
-[源码](../../vendor/cordis/src/reflect.ts#L56)
+[源码](../../vendor/cordis/src/reflect.ts#L58)
 
 ### ctx.mixin(name, mixins)
 
@@ -363,4 +365,4 @@ mixin<T extends {}>(source: T, mixins: (keyof this & keyof T)[] | Dict<string>):
 - `name`：存放源服务的上下文属性。
 - `mixins`：要转发的键，或从源键到 ctx 键的映射。
 
-[源码](../../vendor/cordis/src/reflect.ts#L67)
+[源码](../../vendor/cordis/src/reflect.ts#L69)

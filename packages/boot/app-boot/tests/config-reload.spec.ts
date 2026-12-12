@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { Include } from '@deepseek-ai/cordis-plugin-include'
+import { applyEntryPatches, type Include } from '@deepseek-ai/cordis-plugin-include'
 import { boot } from '../src/index.ts'
 
 const NAME = 'dsh-test-bin'
@@ -38,6 +38,206 @@ async function bootTree(configBody: string, files: Record<string, string> = {}):
 function entryConfig(ctx: Context, id: string): unknown {
   return [...ctx.loader.entries()].find(entry => entry.options.id === id)?.options.config
 }
+
+describe('Include and Loader configuration changes', () => {
+  it('replaces the running plugin when only the name of a file entry changes', async () => {
+    const config = (name: string): string => `- id: selected\n  name: ./${name}.mjs\n`
+    const { ctx, dir, include } = await bootTree(config('first'), {
+      'first.mjs': 'export function apply(ctx) { ctx.provide("selectedModule", "first") }\n',
+      'second.mjs': 'export function apply(ctx) { ctx.provide("selectedModule", "second") }\n',
+    })
+    try {
+      const first = include.resolve('selected').fiber!
+      expect(ctx.get('selectedModule')).toBe('first')
+      writeFileSync(join(dir, 'cordis.yml'), config('second'))
+      await include.refresh()
+      await ctx.loader.await()
+      expect(first.uid).toBeNull()
+      expect(ctx.get('selectedModule')).toBe('second')
+      expect(include.resolve('selected').options.disabled).toBeUndefined()
+      await ctx.fiber.dispose()
+      expect(readFileSync(join(dir, 'cordis.yml'), 'utf8')).toBe(config('second'))
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it.each(['resolve', 'reject'])('imports a replacement name when the previous import ends in %s', async (outcome) => {
+    const { ctx, include } = await bootTree('[]\n')
+    const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+    const stale = vi.fn()
+    const imports = vi.spyOn(include, 'import').mockImplementationOnce(async () => {
+      entered.resolve(undefined)
+      await release.promise
+      if (outcome === 'reject') throw new Error('superseded import')
+      return { apply: stale }
+    })
+    try {
+      const adding = include.create({ name: './first.mjs' })
+      await entered.promise
+      const row = Object.values(include.store)[0]!
+      const replacing = row.update({ name: './noop.mjs' })
+      release.resolve(undefined)
+      await Promise.all([adding, replacing])
+      await ctx.loader.await()
+      expect(imports.mock.calls.map(call => call[0])).toEqual(['./first.mjs', './noop.mjs'])
+      expect(stale).not.toHaveBeenCalled()
+      expect(row.fiber?.uid).toBeTruthy()
+    } finally {
+      release.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('waits for asynchronous cleanup after a row has left the Include and Loader indexes', async () => {
+    const { ctx, include } = await bootTree('- id: slow\n  name: ./noop.mjs\n')
+    const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+    try {
+      const row = include.resolve('slow')
+      row.fiber!.ctx.effect(() => async () => {
+        entered.resolve(undefined)
+        await release.promise
+      })
+      ctx.loader.remove(row.id)
+      await entered.promise
+      expect(include.store.slow).toBeUndefined()
+      const finished: string[] = []
+      const loaderDone = ctx.loader.await().then(() => finished.push('loader'))
+      const includeDone = include.await().then(() => finished.push('include'))
+      await Promise.resolve()
+      expect(finished).toEqual([])
+      release.resolve(undefined)
+      await Promise.all([loaderDone, includeDone])
+      expect(finished.sort()).toEqual(['include', 'loader'])
+    } finally {
+      release.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('uses the original insertion again after an override is withdrawn', async () => {
+    const { ctx, include } = await bootTree('[]\n')
+    const entry = include.ctx.fiber.entry!
+    const insert = { insert: [{ id: 'extra', name: './noop.mjs', config: { value: 'initial' } }] }
+    try {
+      await entry.update({ config: { ...include.config, patches: [insert, { id: 'extra', config: { value: 'override' } }] } })
+      await ctx.loader.await()
+      expect(entryConfig(ctx, 'extra')).toEqual({ value: 'override' })
+      await entry.update({ config: { ...include.config, patches: [insert] } })
+      await ctx.loader.await()
+      expect(entryConfig(ctx, 'extra')).toEqual({ value: 'initial' })
+      expect(insert.insert[0]?.config).toEqual({ value: 'initial' })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps a saved entry when an overlay is added, refreshed and removed', async () => {
+    const { ctx, include, dir } = await bootTree('[]\n')
+    const entry = include.ctx.fiber.entry!
+    try {
+      const created = await include.create({ name: './noop.mjs', config: { value: 'saved' } })
+      const id = ctx.loader.resolve(created).options.id
+      const file = join(dir, 'cordis.yml')
+      await expect.poll(() => readFileSync(file, 'utf8')).toContain(id)
+      await entry.update({ config: { ...include.config, patches: [{ id, config: { value: 'override' } }] } })
+      await ctx.loader.await()
+      await include.refresh()
+      expect(entryConfig(ctx, id)).toEqual({ value: 'override' })
+      await entry.update({ config: { ...include.config, patches: [] } })
+      await ctx.loader.await()
+      expect(entryConfig(ctx, id)).toEqual({ value: 'saved' })
+      expect(readFileSync(file, 'utf8')).toContain('value: saved')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('indexes the children of the replacement group and forgets removed children', () => {
+    const child = (id: string) => ({ id, name: './noop.mjs' })
+    const group = { id: 'group', name: 'cordis:group', group: true, config: [child('old')] }
+    const replacement = [child('new')]
+    const warn = vi.fn()
+    const rows = applyEntryPatches([group], [
+      { id: 'group', config: replacement }, { id: 'new', disabled: true }, { id: 'old', disabled: true },
+    ], warn)
+    expect(rows[0]?.config).toEqual([{ ...child('new'), disabled: true }])
+    expect(warn).toHaveBeenCalledExactlyOnceWith('patch: entry %C not found', 'old')
+    expect(replacement).toEqual([child('new')])
+  })
+
+  it('moves a plugin to the destination Include and releases its old owner', async () => {
+    const { ctx, dir, include } = await bootTree([
+      '- id: source', '  name: cordis:include', '  config: { path: ./source.json }',
+      '- id: target', '  name: cordis:include', '  config: { path: ./target.json }', '',
+    ].join('\n'), {
+      'source.json': '[{"id":"moving","name":"./noop.mjs"}]',
+      'target.json': '[]',
+    })
+    try {
+      const source = include.resolve('source')
+      const target = include.resolve('target')
+      const originalId = `${source.id}:moving`
+      const movedId = `${target.id}:moving`
+      await ctx.loader.update(originalId, { config: { value: 'edited' } }, target.id)
+      await ctx.loader.await()
+      expect(() => ctx.loader.resolve(originalId)).toThrow('cannot resolve entry')
+      const moved = ctx.loader.resolve(movedId)
+      expect(moved.id).toBe(movedId)
+      expect(moved.fiber?.config).toEqual({ value: 'edited' })
+      ctx.loader.remove(source.id)
+      await ctx.loader.await()
+      expect(moved.fiber?.uid).toBeTruthy()
+      await ctx.fiber.dispose()
+      expect(JSON.parse(readFileSync(join(dir, 'source.json'), 'utf8'))).toEqual([])
+      expect(JSON.parse(readFileSync(join(dir, 'target.json'), 'utf8'))).toEqual([
+        { id: 'moving', name: './noop.mjs', config: { value: 'edited' } },
+      ])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('leaves both trees intact when a move would overwrite an id or introduce a cycle', async () => {
+    const { ctx, include } = await bootTree([
+      '- id: nested', '  name: cordis:include', '  config: { path: ./nested.json }',
+      '- id: shared', '  name: ./noop.mjs', '',
+    ].join('\n'), { 'nested.json': '[{"id":"shared","name":"./noop.mjs"}]' })
+    try {
+      const nested = include.resolve('nested')
+      const first = include.resolve('shared')
+      const second = include.resolve('nested:shared')
+      await expect(ctx.loader.update(first.id, {}, nested.id)).rejects.toThrow('already contains entry shared')
+      await expect(ctx.loader.update(nested.id, {}, nested.id)).rejects.toThrow('own subtree')
+      expect(include.resolve('shared')).toBe(first)
+      expect(include.resolve('nested:shared')).toBe(second)
+      expect(include.resolve('nested')).toBe(nested)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('retains custom Group and Include updates across fiber restarts', async () => {
+    const { ctx, include } = await bootTree('- id: g\n  name: cordis:group\n  group: true\n  config: []\n')
+    const child = { id: 'child', name: './noop.mjs' }
+    const group = include.resolve('g').fiber!
+    const owner = include.ctx.fiber
+    try {
+      group.update([child], true)
+      await ctx.loader.await()
+      await group.restart()
+      await ctx.loader.await()
+      expect(include.resolve('child').fiber?.uid).toBeTruthy()
+      owner.update({ ...include.config, patches: [{ insert: [{ id: 'extra', name: './noop.mjs' }] }] }, true)
+      await ctx.loader.await()
+      await owner.restart()
+      await ctx.loader.await()
+      expect(ctx.loader.resolve('include:extra').fiber?.uid).toBeTruthy()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})
 
 it('orders a file refresh before a later patch and includes both in Loader settlement', async () => {
   const { ctx, dir, include } = await bootTree('[]\n')

@@ -31,7 +31,7 @@ export interface ModelDirectoryState {
   failures: readonly ModelCatalogFailure[]
   /** Lifecycle of the in-flight operation. */
   status: 'idle' | 'loading' | 'ready' | 'selecting' | 'error'
-  /** Current selection attempt; null after settlement or a directory read takes ownership. */
+  /** Current selection attempt, retained until settlement or a connection reset. */
   pending: ModelSelection | null
   /** Whole-request or selection failure text; null when none. */
   error: string | null
@@ -51,8 +51,9 @@ export class ModelDirectory {
     current: null, routable: null, groups: [], failures: [], status: 'idle', pending: null, error: null,
   })
 
-  /** Latest operation wins; an older response never overwrites a newer one. */
+  /** Reads can supersede other reads, but only a newer selection or reset retires a confirmed write. */
   private generation = 0
+  private latestSelection = 0
   private readonly lifetime = new AbortController()
 
   /**
@@ -80,7 +81,8 @@ export class ModelDirectory {
   async load(): Promise<SessionModels> {
     this.assertAvailable()
     const generation = ++this.generation
-    this.store.update((s) => { s.status = 'loading'; s.pending = null; s.error = null })
+    const refreshing = this.store.getSnapshot().pending !== null
+    if (!refreshing) this.store.update((s) => { s.status = 'loading'; s.error = null })
     let response: Awaited<ReturnType<IApiClient['sessions']['models']>>
     try {
       response = await this.sessions.models({ sessionId: this.sessionId }, this.lifetime.signal)
@@ -93,7 +95,7 @@ export class ModelDirectory {
       return result.value
     }
     if (!result.ok) {
-      this.store.update((s) => { s.status = 'error'; s.error = `${result.error.code}: ${result.error.message}` })
+      if (!refreshing) this.store.update((s) => { s.status = 'error'; s.error = `${result.error.code}: ${result.error.message}` })
       throw new Error(`session.models failed: ${result.error.code}: ${result.error.message}`)
     }
     const { current, routable, groups, failures } = result.value
@@ -102,6 +104,7 @@ export class ModelDirectory {
       s.routable = routable
       s.groups = groups
       s.failures = failures
+      if (refreshing) return
       s.status = 'ready'
       s.error = null
     })
@@ -117,7 +120,9 @@ export class ModelDirectory {
    */
   async select(selection: ModelSelection): Promise<void> {
     this.assertAvailable()
+    if (this.store.getSnapshot().pending !== null) throw new Error('Model selection is already in progress')
     const generation = ++this.generation
+    this.latestSelection = generation
     this.store.update((s) => { s.status = 'selecting'; s.pending = selection; s.error = null })
     let response: Awaited<ReturnType<IApiClient['sessions']['selectModel']>>
     try {
@@ -133,10 +138,12 @@ export class ModelDirectory {
       this.rejectTransport(generation, 'select', error)
     }
     const { result } = response
-    if (this.lifetime.signal.aborted || generation !== this.generation) {
+    if (this.lifetime.signal.aborted || generation !== this.latestSelection) {
       if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
       return
     }
+    // A read launched before settlement may still carry the prior route or clear a rejection.
+    ++this.generation
     if (!result.ok) {
       const model = this.modelInfo(selection)
       const message = this.formatSelectionError?.(result.error, selection, model.name, model.capability)
@@ -162,7 +169,7 @@ export class ModelDirectory {
    */
   resetConnected(): void {
     if (this.lifetime.signal.aborted) return
-    ++this.generation
+    this.latestSelection = ++this.generation
     this.store.update((s) => {
       s.current = null
       s.routable = null
@@ -182,7 +189,11 @@ export class ModelDirectory {
   }
 
   private rejectTransport(generation: number, operation: 'load' | 'select', error: unknown): never {
-    if (!this.lifetime.signal.aborted && generation === this.generation) {
+    const current = operation === 'select'
+      ? generation === this.latestSelection
+      : generation === this.generation && this.store.getSnapshot().pending === null
+    if (!this.lifetime.signal.aborted && current) {
+      if (operation === 'select') ++this.generation
       const message = this.formatTransportError(operation)
       this.store.update((s) => { s.status = 'error'; s.pending = null; s.error = message })
     }

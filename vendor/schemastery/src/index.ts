@@ -378,7 +378,7 @@ function extractKeys(data: any) {
 Schema.prototype.i18n = function i18n(messages) {
   const schema = Schema(this)
   const desc = mergeDesc(schema.meta.description, messages)
-  if (Object.keys(desc).length) schema.meta.description = desc
+  if (Object.keys(desc).length) schema.meta = { ...schema.meta, description: desc }
   if (schema.dict) {
     schema.dict = valueMap(schema.dict, (inner, key) => {
       return inner.i18n(valueMap(messages, (data) => getInner(data)?.[key] ?? data?.[key]))
@@ -422,17 +422,11 @@ for (const key of ['required', 'disabled', 'collapse', 'hidden', 'loose']) {
 }
 
 Schema.prototype.deprecated = function deprecated() {
-  const schema = Schema(this)
-  schema.meta.badges ||= []
-  schema.meta.badges.push({ text: 'deprecated', type: 'danger' })
-  return schema
+  return this.extra('badges', [...(this.meta.badges ?? []), { text: 'deprecated', type: 'danger' }])
 }
 
 Schema.prototype.experimental = function experimental() {
-  const schema = Schema(this)
-  schema.meta.badges ||= []
-  schema.meta.badges.push({ text: 'experimental', type: 'warning' })
-  return schema
+  return this.extra('badges', [...(this.meta.badges ?? []), { text: 'experimental', type: 'warning' }])
 }
 
 Schema.prototype.pattern = function pattern(regexp) {
@@ -442,18 +436,33 @@ Schema.prototype.pattern = function pattern(regexp) {
   return schema
 }
 
-Schema.prototype.simplify = function simplify(this: Schema, value) {
+Schema.prototype.simplify = function (this: Schema, value) {
+  return simplify.call(this, value)
+}
+
+// Intersections share the unclaimed keys so one member cannot restore a sibling's omitted defaults.
+// The selected schema determines both the input type and the simplified output at runtime.
+function simplify(this: Schema, value: any, extensions?: Set<string>): any {
   if (isVolatile(value)) value = value.get()
-  if (deepEqual(value, this.meta.default, this.type === 'dict')) return null
+  if (extensions && this.type === 'object') {
+    for (const key of Object.keys(this.dict!)) extensions.delete(key)
+  }
+  if (this.type === 'dict') extensions?.clear()
+  const keyed = this.type === 'dict' || this.type === 'object'
+  if (deepEqual(value, this.meta.default, keyed)) return null
   if (isNullable(value)) return value
   if (this.type === 'object' || this.type === 'dict') {
     const result: Dict = {}
-    for (const key in value) {
+    for (const key of Object.keys(value)) {
+      if (this.type === 'object' && !Object.hasOwn(this.dict!, key)) {
+        if (!extensions) Object.defineProperty(result, key, { value: value[key], enumerable: true, writable: true, configurable: true })
+        continue
+      }
       const schema = this.type === 'object' ? this.dict![key] : this.inner
       const item = schema?.simplify(value[key])
       if (this.type === 'dict' || !isNullable(item)) result[key] = item
     }
-    if (deepEqual(result, this.meta.default, this.type === 'dict')) return null
+    if (deepEqual(result, this.meta.default, keyed)) return null
     return result
   } else if (this.type === 'array' || this.type === 'tuple') {
     const result: any[] = []
@@ -465,15 +474,17 @@ Schema.prototype.simplify = function simplify(this: Schema, value) {
     return result
   } else if (this.type === 'intersect') {
     const result: Dict = {}
+    const remaining = extensions ?? new Set(Object.keys(value))
     for (const item of this.list!) {
-      Object.assign(result, item.simplify(value))
+      Object.assign(result, simplify.call(item, value, remaining))
     }
-    return result
+    if (extensions || !isPlainObject(value)) return result
+    return { ...Object.fromEntries(Array.from(remaining, key => [key, value[key]])), ...result }
   } else if (this.type === 'union') {
     for (const schema of this.list!) {
       try {
         Schema.resolve(value, schema, {})
-        return schema.simplify(value)
+        return simplify.call(schema, value, extensions)
       } catch {}
     }
   }
@@ -880,18 +891,9 @@ Schema.extend('intersect', (data, { list, toString }, options, strict) => {
 Schema.extend('transform', (data, { inner, callback, preserve }, options) => {
   const [result, adapted = data] = Schema.resolve(data, inner!, options, true)
   if (preserve) {
-    return [callback!(result)]
-  // } else if (isPlainObject(data)) {
-  //   const temp: any = {}
-  //   for (const key in result) {
-  //     if (!(key in data)) continue
-  //     temp[key] = data[key]
-  //     delete data[key]
-  //   }
-  //   Object.assign(data, callback!(temp))
-  //   return [callback!(result)]
+    return [callback!(result, options)]
   } else {
-    return [callback!(result), callback!(adapted)]
+    return [callback!(result, options), callback!(adapted, options)]
   }
 })
 
