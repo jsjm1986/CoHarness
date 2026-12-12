@@ -37,7 +37,7 @@ it('reloads two authenticated computer tabs without reading the other computer\'
       })
       const url = new URL(fixture.url)
       url.searchParams.set('dshRuntime', target.runtimeId)
-      await page.goto(url.href, { waitUntil: 'networkidle' })
+      await page.goto(url.href, { waitUntil: 'domcontentloaded' })
       const group = page.getByRole('region', { name: target.nodeName, exact: true })
       await selectComputerConversation(group, target.nodeName,
         index === 0 ? 'Office work' : 'Compute work', index === 0 ? 'Office conversation' : 'Compute conversation')
@@ -84,7 +84,7 @@ it('keeps typed input in the same conversation while its authenticated connectio
   try {
     const url = new URL(fixture.url)
     url.searchParams.set('dshRuntime', target.runtimeId)
-    await page.goto(url.href, { waitUntil: 'networkidle' })
+    await page.goto(url.href, { waitUntil: 'domcontentloaded' })
     const computer = page.getByRole('region', { name: target.nodeName, exact: true })
     await selectComputerConversation(computer, target.nodeName, 'Office work', 'Office conversation')
     await page.locator('[data-conversation-intent]').waitFor({ state: 'hidden' })
@@ -139,9 +139,18 @@ it('restores the offline computer after reload and transfers input only to its o
     })
     await page.goto(fixture.url, { waitUntil: 'networkidle' })
     const group = page.getByRole('region', { name: 'Compute computer', exact: true })
-    await group.getByRole('button', { name: 'Compute computer', exact: true }).click()
-    await group.getByText('Compute work', { exact: true }).click()
-    await group.getByText('Compute conversation', { exact: true }).click()
+    // A visible editor can precede the destination's workspace refresh. Reload and
+    // teardown must let that POST finish, including when the browser still reports networkidle.
+    const switchAndRefresh = async (select: () => Promise<unknown>): Promise<void> => {
+      const [response] = await Promise.all([page.waitForResponse((item) => {
+        const url = new URL(item.url())
+        return item.request().method() === 'POST' && url.pathname === '/api/workspace.list'
+          && url.searchParams.get('dshRuntime') === remote!.runtimeId
+      }), select()])
+      expect(response.ok()).toBe(true)
+      expect(await response.finished()).toBeNull()
+    }
+    await switchAndRefresh(() => selectComputerConversation(group, 'Compute computer', 'Compute work', 'Compute conversation'))
     const stored = () => page.evaluate(key => sessionStorage.getItem(key), pointer)
     const exact = JSON.stringify({ sessionId: saved, nodeId: remote!.nodeId })
     await expect.poll(stored).toBe(exact)
@@ -172,7 +181,7 @@ it('restores the offline computer after reload and transfers input only to its o
     expect(fixture.receipts.some(row => row.path === '/api/admit/v1/session.prompt')).toBe(false)
     expect(await stored()).toBe(exact)
     unavailable = false
-    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await switchAndRefresh(() => page.evaluate(() => window.dispatchEvent(new Event('online'))))
     await editor.waitFor({ state: 'hidden' })
     await expect.poll(() => page.locator('textarea:enabled').last().inputValue()).toBe(unsent)
     expect(reads).toEqual([remote!.runtimeId, remote!.runtimeId])

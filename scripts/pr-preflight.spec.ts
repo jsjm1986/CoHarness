@@ -96,6 +96,15 @@ function state(root: string): { head: string; index: string; status: string } {
 }
 
 describe('local PR preflight', () => {
+  it('identifies untracked keyless smoke tests that would land in the provider suite', () => {
+    const { root, base } = fixture()
+    const path = 'apps/cli/tests/alternate/keyless-smoke.e2e.ts'
+    write(root, path, "const env = { DEEPSEEK_API_KEY: 'fixture-no-call' }\n")
+    expect(planPrPreflight(base, root).diagnostics).toContainEqual(expect.objectContaining({
+      code: 'unrouted-keyless-suite', path,
+    }))
+  })
+
   it('requires an explicit unambiguous base through the actual CLI', { timeout: 30_000 }, () => {
     const { root } = fixture()
     for (const args of [[], ['--base', 'absent'], ['--base', 'HEAD', '--check', '--fix-generated']]) {

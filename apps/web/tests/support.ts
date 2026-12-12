@@ -17,15 +17,26 @@ import { expect } from 'vitest'
  */
 export async function selectComputerConversation(group: Locator, computer: string, workspace: string, title: string): Promise<void> {
   const heading = group.getByRole('button', { name: computer, exact: true })
-  if (await heading.getAttribute('aria-expanded') === 'false') await heading.click()
   const conversation = group.getByText(title, { exact: true })
   const label = group.getByText(workspace, { exact: true })
-  await conversation.or(label).first().waitFor()
-  if (!await conversation.isVisible()) {
-    const row = label.locator('xpath=ancestor::*[@role="treeitem"][1]')
-    if (await row.getAttribute('aria-expanded') === 'false') await label.click()
+  try {
+    // Restoring the active computer can expand it during Playwright's actionability wait.
+    // Read and toggle in one browser task so a stale click cannot close the restored tree.
+    await heading.evaluate((button) => {
+      if (button instanceof HTMLButtonElement && button.getAttribute('aria-expanded') === 'false') button.click()
+    })
+    await expect.poll(() => heading.getAttribute('aria-expanded')).toBe('true')
+    const first = conversation.or(label).filter({ visible: true }).first()
+    await first.evaluate((item) => {
+      const row = item.closest('[role="treeitem"][data-row-key^="workspace:"]')
+      if (item instanceof HTMLElement && row?.getAttribute('aria-expanded') === 'false') item.click()
+    })
+    await conversation.click()
+  } catch (error) {
+    const name = 'web-e2e-conversation-' + (expect.getState().currentTestName ?? 'selection').replace(/[^a-z0-9]+/giu, '-').slice(0, 64)
+    await Promise.allSettled([saveFailureShot(group.page(), name), saveFailureDom(group.page(), name)])
+    throw error
   }
-  await conversation.click()
 }
 
 /** The built page under test; `pnpm run test:web` rebuilds it before running. */
@@ -165,7 +176,7 @@ export async function saveFailureDom(page: Page, name: string): Promise<void> {
   try {
     const dump = await page.evaluate(() => {
       const entries: string[] = [`viewport: ${window.innerWidth}x${window.innerHeight}`]
-      for (const el of document.querySelectorAll('[data-composer-seat], [data-queue-dock], [data-question-key], [role="treeitem"], [role="dialog"], [class*="composerStack"], [class*="centerCol"]')) {
+      for (const el of document.querySelectorAll('[role="region"] button[aria-expanded], [data-composer-seat], [data-queue-dock], [data-question-key], [role="treeitem"], [role="dialog"], [class*="composerStack"], [class*="centerCol"]')) {
         const rect = el.getBoundingClientRect()
         const style = getComputedStyle(el)
         entries.push(

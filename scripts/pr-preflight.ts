@@ -9,6 +9,7 @@ import { load as parseYaml } from 'js-yaml'
 import { readChangeScope, type ChangeScopeReport } from './change-scope.ts'
 import { resolveCiPrScopePlans, type CiPrScope, type CiPrScopePlans } from './ci-pr-scope.ts'
 import { classifyCiPrProofs, type CiPrProofs } from './ci-pr-proofs.ts'
+import { isUnroutedKeylessSuite } from './keyless-e2e-suites.ts'
 import { verifyConsumerReferences } from './ci-consumer-relations.ts'
 import { loadWebTestPolicy, WEB_TESTS_ROOT } from './web-test-policy.ts'
 import { pairAnchorOfArgument, parseTranslationPairingManifest, translationPairSourcePredicate } from './translation-pairing.ts'
@@ -321,6 +322,9 @@ export function planPrPreflight(base: string, cwd: string, environment: NodeJS.P
     runtimeSelection = selectionPlans.execution
     proofs = classifyCiPrProofs(paths, root)
   } catch (error) { diagnostics.push({ code: 'selection-policy', path: 'scripts/web-test-policy.json', message: message(error) }) }
+  for (const path of paths) if (isUnroutedKeylessSuite(path) && existsSync(resolve(root, path))) {
+    diagnostics.push({ code: 'unrouted-keyless-suite', path, message: 'Register this test in scripts/keyless-e2e-suites.ts.' })
+  }
   const commands = runtimeSelection === null ? [] : plannedCommands(runtimeSelection, paths, environment)
   if (proofs !== null) commands.push(...proofCommands(proofs, commands))
   for (const command of commands) {

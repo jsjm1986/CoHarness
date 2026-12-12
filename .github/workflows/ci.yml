@@ -117,7 +117,7 @@ jobs:
         run: pnpm run verify-dependency-cohorts
 
       - name: Validate workflow contracts before lane selection
-        run: pnpm exec vitest run scripts/ci-workflow.spec.ts
+        run: pnpm exec vitest run scripts/ci-workflow.spec.ts scripts/ci-pr-proofs.spec.ts scripts/e2e-tier-separation.spec.ts scripts/verify-pr-results.spec.ts
 
       - name: Classify pull-request scope
         id: scope
@@ -2265,7 +2265,7 @@ jobs:
           && github.event.pull_request.user.login != 'dependabot[bot]'
           && fromJSON('["self-hosted", "linux", "x64", "vm-backup"]')
           || 'ubuntu-latest' }}
-    needs: [pr-scope, node-24, node-24-coverage, node-24-bench, node-24-consumers, web-verification, node-compat, python-sdk, python-runtime, windows, gateway, gateway-admin-ui, gateway-windows, windows-native, release-pack, vendor-pack, native-pack, sandbox-proof, provider-proof, pi-ai-proof, android-build]
+    needs: [pr-scope, node-24, node-24-coverage, node-24-bench, node-24-consumers, web-verification, node-compat, python-sdk, python-runtime, windows, gateway, gateway-admin-ui, gateway-windows, windows-native-coverage, windows-native, release-pack, vendor-pack, native-pack, sandbox-proof, provider-proof, pi-ai-proof, android-build]
     if: always() && github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v7

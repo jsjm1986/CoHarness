@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BUILT_BIN_SMOKE_SUITES, KEYLESS_INTEGRATION_E2E_SUITES } from './keyless-e2e-suites.ts'
+import { BUILT_BIN_SMOKE_SUITES, isUnroutedKeylessSuite, KEYLESS_INTEGRATION_E2E_SUITES } from './keyless-e2e-suites.ts'
 
 const root = resolve(import.meta.dirname, '..')
 
@@ -23,6 +23,7 @@ const BUILT_ONLY_SUFFIX_PATTERN = /(?:bundle-split|devtools-build|built-runtime)
 const SANDBOX_SUFFIX_PATTERN = /\/(?:bwrap|landlock|seatbelt|acl|packed-install)\.e2e\.ts$/
 
 function isJustifiedProviderOrOptInE2e(file: string, source: string): boolean {
+  if (isUnroutedKeylessSuite(file)) return false
   if (PROVIDER_KEY_PATTERN.test(source)) return true
   if (OPT_IN_OR_SANDBOX_PATTERN.test(source)) return true
   if (SANDBOX_SUFFIX_PATTERN.test(file)) return true
@@ -47,7 +48,6 @@ describe('keyless vs credentialed e2e tier separation', () => {
     expect(new Set(BUILT_BIN_SMOKE_SUITES).size).toBe(BUILT_BIN_SMOKE_SUITES.length)
     expect([...KEYLESS_INTEGRATION_E2E_SUITES]).toEqual([...KEYLESS_INTEGRATION_E2E_SUITES].sort())
     const builtSet = new Set(BUILT_BIN_SMOKE_SUITES)
-    expect(builtSet.has('apps/cli/tests/profiles/sdk/keyless-smoke.e2e.ts')).toBe(true)
     expect(KEYLESS_INTEGRATION_E2E_SUITES.filter(file => builtSet.has(file))).toEqual([])
   })
 
@@ -84,6 +84,16 @@ describe('keyless vs credentialed e2e tier separation', () => {
       misplaced,
       'Register pure keyless integration suites in scripts/keyless-e2e-suites.ts so keyless CI executes them instead of hiding them in provider-proof.',
     ).toEqual([])
+  })
+
+  it('rejects an unregistered keyless suite even when its local fixture supplies a dummy key', () => {
+    const source = "const env = { DEEPSEEK_API_KEY: 'fixture-no-call' }"
+    for (const file of ['apps/cli/tests/profiles/new/keyless-smoke.e2e.ts', 'examples/local/tests/memory-keyless.e2e.ts',
+      'packages/core/example/tests/keyless.e2e.ts']) {
+      expect(isJustifiedProviderOrOptInE2e(file, source), file).toBe(false)
+    }
+    expect(isUnroutedKeylessSuite('apps/web/tests/keyless.e2e.ts')).toBe(false)
+    expect(isUnroutedKeylessSuite('apps/cli/tests/keyless.expected.e2e.ts')).toBe(false)
   })
 
   it('proves the classifier rejects a synthetic pure keyless e2e suite', () => {

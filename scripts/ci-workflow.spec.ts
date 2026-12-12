@@ -296,6 +296,7 @@ describe('CI workflow', () => {
     // Both Windows owners participate when selected; standby drills do not.
     expect(aggregate.needs).toContain('pr-scope')
     expect(aggregate.needs).toContain('windows')
+    expect(aggregate.needs).toContain('windows-native-coverage')
     expect(aggregate.needs).toContain('windows-native')
     expect(aggregate.needs).not.toContain('serial-windows')
 
@@ -1288,7 +1289,7 @@ function assertWorkflowPreflight(workflow: unknown): void {
   expect(selection).toBeGreaterThan(contracts)
   expect(steps[contracts]).toMatchObject({
     name: 'Validate workflow contracts before lane selection',
-    run: 'pnpm exec vitest run scripts/ci-workflow.spec.ts',
+    run: 'pnpm exec vitest run scripts/ci-workflow.spec.ts scripts/ci-pr-proofs.spec.ts scripts/e2e-tier-separation.spec.ts scripts/verify-pr-results.spec.ts',
   })
   expect(steps[contracts]?.if).toBeUndefined()
   expect(steps[contracts]?.['continue-on-error']).toBeUndefined()

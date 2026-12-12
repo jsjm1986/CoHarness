@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { classifyCiPrProofs } from './ci-pr-proofs.ts'
 import { classifyCiPrScope, resolveCiPrScopePlans } from './ci-pr-scope.ts'
 import { requiredPrJobs, verifyPrResults } from './verify-pr-results.ts'
@@ -146,7 +148,7 @@ describe('current candidate CI result admission', () => {
     expect(jobs).not.toContain('provider-proof')
     expect(jobs).not.toContain('pi-ai-proof')
     expect(verifyPrResults(input, results(jobs), commit)).toEqual(jobs)
-    for (const job of ['native-pack', 'windows-native']) {
+    for (const job of ['native-pack', 'windows-native', 'windows-native-coverage']) {
       for (const result of ['skipped', 'cancelled', 'failure', undefined] as const) {
         const outcomes = results(jobs)
         if (result === undefined) Reflect.deleteProperty(outcomes, job)
@@ -165,7 +167,7 @@ describe('current candidate CI result admission', () => {
     expect(jobs).toEqual([
       'android-build', 'gateway', 'gateway-admin-ui', 'gateway-windows', 'native-pack', 'node-24', 'node-24-bench', 'node-24-consumers', 'node-24-coverage',
       'node-compat', 'pi-ai-proof', 'pr-scope', 'provider-proof', 'python-runtime', 'python-sdk',
-      'release-pack', 'sandbox-proof', 'vendor-pack', 'web-verification', 'windows', 'windows-native',
+      'release-pack', 'sandbox-proof', 'vendor-pack', 'web-verification', 'windows', 'windows-native', 'windows-native-coverage',
     ])
     expect(verifyPrResults(input, results(jobs), commit)).toEqual(jobs)
   })
@@ -202,18 +204,43 @@ describe('current candidate CI result admission', () => {
 
   it('accepts and rejects evidence through the public command', () => {
     const input = plan()
+    const root = mkdtempSync(join(tmpdir(), 'ci-summary-'))
+    onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
+    const summary = join(root, 'summary.md')
     const invoke = (outcomes: unknown) => spawnSync(process.execPath, [resolve(import.meta.dirname, 'verify-pr-results.ts')], {
       encoding: 'utf8', env: {
-        ...process.env, GITHUB_SHA: commit, DSH_PR_VALIDATION_PLAN: JSON.stringify(input),
+        ...process.env, GITHUB_SHA: commit, GITHUB_STEP_SUMMARY: summary, DSH_PR_VALIDATION_PLAN: JSON.stringify(input),
         DSH_CI_RESULTS: JSON.stringify(outcomes),
       },
     })
     const accepted = invoke(results(requiredPrJobs(input, commit)))
     expect(accepted.status, accepted.stderr).toBe(0)
+    expect(readFileSync(summary, 'utf8')).toContain('All 4 required jobs passed')
+    rmSync(summary)
+    input.proofs.nativeWindows = true
+    input.proofs.provider = true
+    const failed = invoke({
+      ...results(requiredPrJobs(input, commit)),
+      'windows-native-coverage': { result: 'failure' }, 'windows-native': { result: 'skipped' },
+      'provider-proof': { result: 'failure', outputs: { data: 'private-output' } },
+      'node-24': { result: 'unexpected-state-example' }, 'node-24-bench': { result: 'cancelled' },
+    })
+    expect(failed.status).toBe(1)
+    const text = readFileSync(summary, 'utf8')
+    expect(text).toContain('3 of 8 passed')
+    expect(text).toContain('provider-proof / e2e')
+    expect(text).toContain('windows-native-coverage: failure')
+    expect(text.indexOf('windows-native-coverage: failure')).toBeLessThan(text.indexOf('windows-native: skipped'))
+    expect(text).toContain('node-24-bench: cancelled')
+    expect(text).toContain('node-24: invalid')
+    expect(text).not.toMatch(/private-output|unexpected-state-example/)
     const rejected = invoke({})
     expect(rejected.status).toBe(1)
     expect(rejected.stderr).toContain('node-24: missing')
     expect(rejected.stderr).toContain('node-24-bench: missing')
     expect(rejected.stderr).toContain('web-verification: missing')
+    const invalid = invoke(null)
+    expect(invalid.status).toBe(1)
+    expect(invalid.stderr).toContain('Cannot verify this commit')
   })
 })

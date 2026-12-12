@@ -110,6 +110,10 @@ The project discovery handler follows the internal error chain to distinguish bl
 
 An exclusive organization writer may also revoke membership. A membership writer updates the organization access revision by trigger. Account and administrator admission acquire a key-share lock on the organization before waiting for the actor. That lock admits the revision update. The final shared read of organization status follows the actor locks.
 
+A placeholder credential can let a local test start without any external request. The registered suites determine which files run without provider secrets. Each remaining input independently selects its proofs. The verdict requires both native Windows coverage and the aggregate, and reports skipped dependencies separately from direct failures.
+
+The active computer can expand while Playwright waits to click. The browser checks expansion and toggles a collapsed row in the same task. The conversation opens through a pointer click. During offline recovery the editor can mount before the destination workspace response finishes. The browser waits for that response before reloading or closing the page.
+
 ## Alternatives considered
 
 **Replay by text alone.** A user can intentionally send the same prompt twice. Only a matching request identity within the child and participant can prove acceptance.

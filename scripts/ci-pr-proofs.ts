@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { posix, resolve } from 'node:path'
 import { load as parseYaml } from 'js-yaml'
+import { isRegisteredKeylessSuite } from './keyless-e2e-suites.ts'
 import scopePolicy from './ci-scope-policy.json' with { type: 'json' }
 
 /** Existing proof owners joined by the PR's required summary. */
@@ -118,9 +119,14 @@ export function classifyCiPrProofs(
     releasePack: [], vendorPack: [], nativePack: [], sandbox: [], provider: [], piAi: [], nativeWindows: [],
   }
   const policies = Object.fromEntries(Object.entries(WORKFLOW_INPUTS).map(([proof, file]) => [proof, workflowPaths(root, file)]))
-  const add = (proof: PrProofName, reason: string): void => { reasons[proof].push(reason) }
   const changed = [...new Set(paths.map(path => path.replaceAll('\\', '/')))].sort()
   for (const path of changed.filter(runtimeInput)) {
+    const add = (proof: PrProofName, reason: string): void => {
+      // Only the exact files excluded from provider E2E belong to the keyless consumer job.
+      // A shared helper, registry edit or any other input still contributes its own proofs.
+      if ((proof === 'provider' || proof === 'piAi') && isRegisteredKeylessSuite(path)) return
+      reasons[proof].push(reason)
+    }
     let known = false
     for (const [proof, patterns] of Object.entries(policies)) if (matchesWorkflow(path, patterns)) {
       add(proof as keyof typeof WORKFLOW_INPUTS, `workflow-input:${path}`)
@@ -166,7 +172,7 @@ export function classifyCiPrProofs(
     if (['python', 'gateway', 'apps/web', 'apps/android-shell'].some(prefix => inTree(path, prefix))) known = true
     if (!known) for (const proof of NAMES) add(proof, `unknown-impact:${path}`)
   }
-  if (changed.length === 0) for (const proof of NAMES) add(proof, 'unknown-or-empty-diff')
+  if (changed.length === 0) for (const proof of NAMES) reasons[proof].push('unknown-or-empty-diff')
   const withheldProofs: UnsupportedPrProof[] = options.untrustedActor === true
     ? (['provider', 'piAi'] as const).flatMap(proof => reasons[proof].length === 0 ? [] : [{
       proof, status: 'withheld' as const, affected: true,

@@ -8,7 +8,7 @@ import { mkdir } from 'node:fs/promises'
 import { expect, it, onTestFailed } from 'vitest'
 import { launchPersonalComputersFixture, personalTargets } from './personal-computers-fixture.ts'
 import { acknowledgeReloadConnectionLoss, captureStableAria, watchConsole, webSnapshotMode } from './scaffold.ts'
-import { completionBarrier, saveFailureShot } from './support.ts'
+import { completionBarrier, saveFailureShot, selectComputerConversation } from './support.ts'
 
 async function revealSidebar(page: Page): Promise<void> {
   const drawer = page.locator('[data-viewport] > [class*="drawer"]')
@@ -29,16 +29,7 @@ it('publishes a fast computer search before a slow peer and keeps computer and c
     await page.goto(fixture.url, { waitUntil: 'networkidle' })
     for (const owner of ['Office', 'Compute']) {
       const computer = page.getByRole('region', { name: `${owner} computer`, exact: true })
-      const heading = computer.getByRole('button', { name: `${owner} computer`, exact: true })
-      await heading.evaluate((button) => {
-        if (button instanceof HTMLButtonElement && button.getAttribute('aria-expanded') === 'false') button.click()
-      })
-      await expect.poll(() => heading.getAttribute('aria-expanded')).toBe('true')
-      const row = computer.locator('[data-row-key^="session:"]').first()
-      const workspace = computer.getByText(`${owner} work`, { exact: true })
-      await expect.poll(async () => await row.isVisible() || await workspace.isVisible()).toBe(true)
-      if (!await row.isVisible()) await workspace.click()
-      await row.click()
+      await selectComputerConversation(computer, `${owner} computer`, `${owner} work`, `${owner} conversation`)
       await page.locator('[data-conversation-intent]').waitFor({ state: 'hidden' })
     }
     await page.locator('textarea:enabled').last().fill('The active Compute draft stays intact')
