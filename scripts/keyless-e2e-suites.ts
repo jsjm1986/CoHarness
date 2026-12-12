@@ -43,6 +43,7 @@ export const KEYLESS_INTEGRATION_E2E_SUITES: readonly string[] = [
  */
 export const BUILT_BIN_SMOKE_SUITES: readonly string[] = [
   'apps/cli/tests/profiles/headless/tests/keyless-smoke.e2e.ts',
+  'apps/cli/tests/profiles/sdk/keyless-smoke.e2e.ts',
   'apps/cli/tests/built-bin.e2e.ts',
   'apps/cli/tests/profiles/web/tests/web-default-isolation.expected.e2e.ts',
   'apps/cli/tests/profiles/web/tests/steward-rescue.expected.e2e.ts',

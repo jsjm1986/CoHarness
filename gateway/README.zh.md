@@ -427,7 +427,7 @@ Admin 页面标题在浏览器标签页中标识当前页面。较长的账号�
 
 用量汇总保留所选个人或项目的计费归属，并在准备完成后再次核验浏览器资格。项目汇总要求当前项目和精确电脑权限；个人汇总仍归属账号。被拒绝的项目读取不会回退为个人总数。月份校验与自定义适配器遵循[用量读取指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/account-usage-publication/guide.zh.md)。
 
-模型列表请求遭拒返回 `model-discovery-failed`，密钥格式不可用返回 `invalid-model-credential`。两种响应都不含上游地址、响应正文或凭据。超时仍单独返回 504。目标账户或项目不存在、摘要模型不可用时返回 400。
+模型列表请求遭拒返回 `model-discovery-failed`，密钥格式不可用返回 `invalid-model-credential`。项目接口会根据底层错误识别被拦截的地址。网关仅返回固定错误码，不公开上游地址、响应正文和凭据。超时仍单独返回 504。目标账户或项目不存在、摘要模型不可用时返回 400。
 
 项目模型设置、凭据状态及发现结果在返回前重新检查当前账户、成员资格、项目和目标电脑访问权限。当前所有权决定可编辑控件；转移所有权后，仍有成员资格的用户保留只读访问。已发出的目录请求可以完成，但已撤权的读取返回403且不包含元数据。非 Gateway 管理员账号发起的项目模型发现只连接公网单播地址：每次请求及同源重定向都检查连接时解析出的地址，拒绝回环、私有、链路本地和保留网段；失败时返回400 `model-discovery-target-not-public` 或 `model-discovery-failed`，不包含上游 URL、状态或响应正文。参见[项目权限升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/project-manager-authority/guide.zh.md)。
 

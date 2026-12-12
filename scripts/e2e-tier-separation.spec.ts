@@ -47,6 +47,7 @@ describe('keyless vs credentialed e2e tier separation', () => {
     expect(new Set(BUILT_BIN_SMOKE_SUITES).size).toBe(BUILT_BIN_SMOKE_SUITES.length)
     expect([...KEYLESS_INTEGRATION_E2E_SUITES]).toEqual([...KEYLESS_INTEGRATION_E2E_SUITES].sort())
     const builtSet = new Set(BUILT_BIN_SMOKE_SUITES)
+    expect(builtSet.has('apps/cli/tests/profiles/sdk/keyless-smoke.e2e.ts')).toBe(true)
     expect(KEYLESS_INTEGRATION_E2E_SUITES.filter(file => builtSet.has(file))).toEqual([])
   })
 

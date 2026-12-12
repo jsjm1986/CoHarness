@@ -342,7 +342,7 @@ export function organizationModelSettingsSchema(): unknown {
  * Discover models through the shared protocol HTTP interrogation layer.
  * @param request - draft endpoint, protocol, credential, and whether the endpoint may be a non-public address.
  * @returns advertised models in endpoint order.
- * @throws Error wrapping NonPublicNetworkTargetError when `allowPrivateNetwork` is false and any connection targets a non-public address.
+ * @throws GatewayInputError with a fixed message on discovery failure. The internal cause identifies a non-public target when private networking is disabled.
  */
 export async function discoverOrganizationModels(request: {
   baseURL?: string
@@ -365,9 +365,10 @@ export async function discoverOrganizationModels(request: {
     })]
   } catch (error) {
     request.signal?.throwIfAborted()
-    // Discovery errors can include the upstream URL or response body.
+    // The project route recognizes non-public targets in the cause chain.
+    // Only the fixed message may reach the caller, never upstream details.
     if (error instanceof Error && 'code' in error) {
-      if (error.code === 'DISCOVERY_FAILED') throw new GatewayInputError('model-discovery-failed')
+      if (error.code === 'DISCOVERY_FAILED') throw new GatewayInputError('model-discovery-failed', { cause: error })
       if (error.code === 'INVALID_CREDENTIAL') throw new GatewayInputError('invalid-model-credential')
     }
     throw error

@@ -22,7 +22,7 @@ export interface ActiveAccount {
 export async function lockActiveAccount(client: PoolClient, context: Pick<PostgresRuntimeContext, 'organizationId'>, publicId: number): Promise<ActiveAccount> {
   // Wait for exclusive organization changes before locking the actor. A role
   // writer can still advance access_revision while holding the membership.
-  await client.query('SELECT id FROM harness.organizations WHERE id=$1 FOR KEY SHARE', [context.organizationId])
+  await client.query('SELECT 1 FROM harness.organizations WHERE id=$1 FOR KEY SHARE', [context.organizationId])
   const result = await client.query<ActiveAccount>(`SELECT u.id,u.username FROM harness.users u
     JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id
     WHERE u.organization_id=$1 AND u.public_id=$2 AND u.deleted_at IS NULL AND u.status='active' AND m.status='active'

@@ -100,11 +100,13 @@ Blank Session reuse records a changed preset before publication through the resu
 
 Dictionary registration checks all case-insensitive locale IDs in each batch before publishing any translation. Disposal releases those IDs once, even when a new registration reuses the same dictionary object.
 
-The base SDK, ACP and headless profiles already supply the Node PTC runtime for workflows. Overlays select the tool mode and reuse that provider. They must not register a second entry under the same identifier. The headless PTY example reuses the base sandbox policy. Codex and Claude Code bundles register their default tools, so the examples add only the extra instances.
+The base SDK, ACP and headless profiles already supply the Node PTC runtime for workflows. Overlays select the tool mode and reuse that provider. They must not register a second entry under the same identifier. The full SDK profile also owns the string replacement editor. The keyless artifact checks cover configuring its existing entry and rejecting duplicate IDs. The headless PTY example reuses the base sandbox policy. Codex and Claude Code bundles register their default tools, so the examples add only the extra instances.
 
 A rejected Agent creation emits disposal even when the bridge has not yet seen creation. While a previous Session end is pending, that disposal cannot clear the earlier hooks or replace the promise awaited by a later attempt.
 
 The desktop application can move or change a copy before the launch returns. Admission counts all files in each live handoff directory. Retirement rechecks the file revision and directory contents, removes at most the selected unchanged file and uses an empty-directory removal. Shutdown and failed launches preserve edits and neighboring files.
+
+The project discovery handler follows the internal error chain to distinguish blocked network addresses. Only a fixed error code is returned to the caller.
 
 An exclusive organization writer may also revoke membership. A membership writer updates the organization access revision by trigger. Account and administrator admission acquire a key-share lock on the organization before waiting for the actor. That lock admits the revision update. The final shared read of organization status follows the actor locks.
 

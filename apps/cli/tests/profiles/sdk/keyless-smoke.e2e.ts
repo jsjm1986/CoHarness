@@ -65,14 +65,15 @@ describe('Python SDK dsh profile keyless smoke', () => {
     { label: 'reports max-token turns with the default mapping config', envValue: undefined },
     { label: 'reports max-token turns with mapping enabled through env', envValue: 'true' },
     { label: 'reports max-token turns with mapping disabled through env', envValue: 'false' },
-    { label: 'tolerates an explicit patch re-declaring str_replace_editor', envValue: undefined, patchEditor: true },
+    { label: 'keeps exactly one str_replace_editor when a patch configures the bundled editor', envValue: undefined, patchEditor: true },
   ])('$label', async ({ envValue, patchEditor = false }) => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-python-sdk-runtime-smoke-'))
     const editorPatch = join(root, 'editor.patch.yml')
     if (patchEditor) await writeFile(editorPatch, [
-      '- insert:',
-      '    - id: tool-str-replace-editor',
-      "      name: '@deepseek-ai/dsh-tool-str-replace-editor'",
+      '- id: tool-str-replace-editor',
+      "  name: '@deepseek-ai/dsh-tool-str-replace-editor'",
+      '  config:',
+      '    maxOutputChars: 4096',
       '',
     ].join('\n'))
     const modelRequests: Record<string, unknown>[] = []
@@ -177,7 +178,7 @@ describe('Python SDK dsh profile keyless smoke', () => {
       expect(modelRequests[0]?.output_config).toEqual({ effort: 'max' })
       expect(modelRequests[0]?.max_tokens).toBe(1234)
       expect(toolNames).toEqual(expect.arrayContaining(['read', 'write', 'edit', 'web_fetch', 'web_search']))
-      expect(toolNames).toContain('str_replace_editor')
+      expect(toolNames.filter(name => name === 'str_replace_editor')).toHaveLength(1)
       expect(toolNames).not.toContain('list_subagent_models')
 
       child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'shutdown' })}\n`)
@@ -396,13 +397,19 @@ describe('Python SDK dsh profile keyless smoke', () => {
     }
   }, 40_000)
 
-  it.each([false, true])('exits after startup failure with stdin open (logs blocked: %s)', async (blocked) => {
+  it.each([
+    { blocked: false, duplicate: false },
+    { blocked: true, duplicate: false },
+    { blocked: false, duplicate: true },
+  ])('exits after startup failure with stdin open (logs blocked: $blocked, duplicate editor: $duplicate)', async ({ blocked, duplicate }) => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-sdk-startup-exit-'))
     const home = join(root, '.dsh')
     const patch = join(root, 'failure.yml')
     await mkdir(home)
     if (blocked) await writeFile(join(home, 'logs'), 'blocked')
-    await writeFile(patch, '- id: agent-loop\n  config:\n    maxParallelToolCalls: 0\n')
+    await writeFile(patch, duplicate
+      ? "- insert:\n    - id: tool-str-replace-editor\n      name: '@deepseek-ai/dsh-tool-str-replace-editor'\n"
+      : '- id: agent-loop\n  config:\n    maxParallelToolCalls: 0\n')
     const child = execa(launch.command, [
       ...launch.args, '--profile', 'sdk', '--patch', patch,
     ], {
@@ -420,7 +427,7 @@ describe('Python SDK dsh profile keyless smoke', () => {
       expect(result.signal, result.stderr).toBeUndefined()
       expect(result.exitCode, result.stderr).toBe(1)
       expect(result.stderr).toContain('startup failed:')
-      expect(result.stderr).toContain('maxParallelToolCalls')
+      expect(result.stderr).toContain(duplicate ? 'Duplicate child entry id: tool-str-replace-editor' : 'maxParallelToolCalls')
       if (blocked) {
         expect(result.stderr).toContain('Full diagnostics:\nWARNING: Raw diagnostics')
         expect(result.stderr.trimEnd()).toMatch(/\}$/u)

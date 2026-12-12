@@ -12,7 +12,7 @@ import type { PostgresRuntimeContext } from './runtime-context.ts'
 export async function lockAdministrator(client: Pick<PoolClient, 'query'>, context: Pick<PostgresRuntimeContext, 'organizationId'>, actorUserId: number): Promise<void> {
   // Wait for exclusive organization changes before locking the actor. A role
   // writer can still advance access_revision while holding the membership.
-  await client.query('SELECT id FROM harness.organizations WHERE id=$1 FOR KEY SHARE', [context.organizationId])
+  await client.query('SELECT 1 FROM harness.organizations WHERE id=$1 FOR KEY SHARE', [context.organizationId])
   const current = await client.query<{ role: string; user_status: string; membership_status: string }>(`SELECT
     m.role,u.status user_status,m.status membership_status
     FROM harness.users u JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id
