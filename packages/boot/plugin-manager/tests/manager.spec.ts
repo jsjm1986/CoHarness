@@ -176,10 +176,10 @@ it('disposal waits for an active GitHub check to stop', async () => {
 })
 
 it.each(['github:acme/connected', 'https://github.com/acme/connected.git', 'git+ssh://git@github.com/acme/connected.git'])(
-  'installs %s through real Git and pnpm with private repository SSH fallback', { timeout: 60_000 }, async (spec) => {
+  'installs %s through real Git and pnpm with private repository SSH fallback', { timeout: 150_000 }, async (spec) => {
     const pnpm = fileURLToPath(new URL('../../../../node_modules/pnpm/bin/pnpm.mjs', import.meta.url))
-    const env = { GIT_CONFIG_GLOBAL: '', GIT_CONFIG_NOSYSTEM: '1' }
-    const { manager, dir, connection } = await fixture('startup', false, undefined, {}, {
+    const env = { GIT_CONFIG_GLOBAL: '', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' }
+    const { manager, dir, connection } = await fixture('startup', false, undefined, { githubConnectionTimeoutMs: 25_000 }, {
       command: process.execPath, args: ['--expose-internals', pnpm], env,
     })
     connection.mockRestore()
@@ -223,8 +223,9 @@ it.each(['github:acme/connected', 'https://github.com/acme/connected.git', 'git+
     const manifest = readProfileManifest('test', dir)
     delete manifest.dependencies
     writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
-    writeFileSync(join(dir, '.npmrc'), `store-dir=${join(dir, 'store').replaceAll('\\', '/')}\nhttps-proxy=${proxyUrl}\nproxy=${proxyUrl}\nnoproxy=\n`)
-    const result = await manager.installBundle(spec, { enabled: false })
+    writeFileSync(join(dir, '.npmrc'), `store-dir=${join(dir, 'store').replaceAll('\\', '/')}\nhttps-proxy=${proxyUrl}\nproxy=${proxyUrl}\nnoproxy=\nfetch-retries=0\n`)
+    // Stop the package process while the proxy and the temporary profile are still available.
+    const result = await manager.installBundle(spec, { enabled: false }, AbortSignal.timeout(110_000))
     expect(result.error).toBeUndefined()
     expect(result).toMatchObject({ changed: true, bundle: name, packageResult: { exitCode: 0 } })
     expect(readProfileManifest('test', dir).dependencies).toHaveProperty(name)
