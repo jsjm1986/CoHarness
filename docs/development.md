@@ -126,7 +126,7 @@ Dependency changes go through executed preflight and proof selection rather than
 
 Register non-browser suites named `keyless` in the integration or built smoke list in `scripts/keyless-e2e-suites.ts`, including tests that pass placeholder keys to local endpoints. PR preflight reports missing registrations. An edit confined to registered suite files runs the keyless consumer checks without requiring a live provider. Changes to the registry, shared runtime or provider code still select their own checks.
 
-Before selecting PR jobs, CI checks workflow dependencies, provider selection, test ownership and the required verdict. The `all checks passed` summary separates failures from missing, skipped or cancelled jobs. If a Windows coverage shard fails, start there before investigating a skipped Windows aggregate. For DeepSeek, open the first failed step under `provider-proof / e2e`. Its verdict repeats the outcome.
+Before selecting PR jobs, CI checks workflow dependencies, provider selection, test ownership and the required verdict. The `all checks passed` summary separates failures from missing, skipped or cancelled jobs. If a Windows coverage shard fails, start there before investigating a skipped Windows aggregate. When the plan requires DeepSeek, `DeepSeek prerequisites` checks that every other selected job passed for this commit before CI starts the paid tests. For a skipped provider job, resolve the earlier failure first. For a failed provider job, inspect the first failed step under `provider-proof / e2e`. Its verdict repeats the outcome.
 
 ### Daily commands
 

@@ -130,7 +130,7 @@ keyless [CI 工作流](../.github/workflows/ci.yml) 按影响范围选择 lane�
 
 名称含 `keyless` 的非浏览器测试需在 `scripts/keyless-e2e-suites.ts` 的集成测试或构建产物冒烟测试清单中登记，向本地服务传入占位密钥的测试也适用。PR 预检会报告漏登的文件。仅修改清单内的测试文件时，CI 执行无密钥检查。修改清单本身、共享运行时或提供方代码时，CI 仍按这些改动选择检查。
 
-CI 在选择 PR 任务前检查工作流依赖、提供方选择、测试分组和最终判定规则。`all checks passed` 摘要分开列出失败的任务与缺失、跳过或取消的任务。如果 Windows 覆盖率分组失败导致汇总跳过，先看对应分组。如果 DeepSeek 检查失败，先看 `provider-proof / e2e` 中第一个失败的步骤。提供方的汇总检查反映同一次运行的结果。
+CI 在选择 PR 任务前检查工作流依赖、提供方选择、测试分组和最终判定规则。`all checks passed` 摘要分开列出失败的任务与缺失、跳过或取消的任务。如果 Windows 覆盖率分组失败导致汇总跳过，先看对应分组。计划要求验证 DeepSeek 时，`DeepSeek prerequisites` 会先核对本次提交的其他必需检查，全部通过后 CI 才启动付费测试。若跳过 DeepSeek，请先处理前面失败的检查。若 DeepSeek 验证失败，请查看 `provider-proof / e2e` 中第一个失败的步骤。提供方的汇总检查反映同一次运行的结果。
 
 ### 日常命令
 

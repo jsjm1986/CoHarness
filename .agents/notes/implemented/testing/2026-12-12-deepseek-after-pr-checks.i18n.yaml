@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-deepseek-after-pr-checks.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-12-12-deepseek-after-pr-checks.md
+document:
+  en: 38073af9b32edb56744f4c7b0f7a8ce1e39f79f5
+  zh: 644030f10dc5900742f4003457f8a89fa98ec026
+/agent-note-run-deepseek-after-the-other-required-pr-checks:
+  en: d63fc20504f8a1c4
+  zh: 5bd59d5ef786d677
+/agent-note-run-deepseek-after-the-other-required-pr-checks/problem:
+  en: d0294dec36d066b9
+  zh: 5132a6e921902228
+/agent-note-run-deepseek-after-the-other-required-pr-checks/decision:
+  en: 9af5d2a29eb0f082
+  zh: 3923a5aa696efffa
+/agent-note-run-deepseek-after-the-other-required-pr-checks/alternatives-considered:
+  en: 51d8ae14978d1064
+  zh: 1fe6dd1d66038ce6
+/agent-note-run-deepseek-after-the-other-required-pr-checks/consequences:
+  en: a11e916b80e132a6
+  zh: 1e164f7ed5ad3691

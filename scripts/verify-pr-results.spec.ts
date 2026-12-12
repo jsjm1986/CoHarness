@@ -202,6 +202,33 @@ describe('current candidate CI result admission', () => {
     expect(() => requiredPrJobs(input, commit)).toThrow('browser selection')
   })
 
+  it('defers only the selected DeepSeek job until its prerequisites pass', () => {
+    const input = plan()
+    input.proofs.nativeWindows = true
+    input.proofs.provider = true
+    const before = results(requiredPrJobs(input, commit).filter(id => id !== 'provider-proof'))
+    const invoke = (outcomes: unknown, sha = commit) => spawnSync(process.execPath, [
+      resolve(import.meta.dirname, 'verify-pr-results.ts'), '--before-deepseek',
+    ], {
+      encoding: 'utf8', env: {
+        ...process.env, GITHUB_SHA: sha, GITHUB_STEP_SUMMARY: '', DSH_PR_VALIDATION_PLAN: JSON.stringify(input),
+        DSH_CI_RESULTS: JSON.stringify(outcomes),
+      },
+    })
+    const accepted = invoke({ ...before, 'pi-ai-proof': { result: 'skipped' } })
+    expect(accepted.status, accepted.stderr).toBe(0)
+    expect(accepted.stdout).toContain('7 prerequisites passed')
+    expect(() => verifyPrResults(input, before, commit)).toThrow('provider-proof: missing')
+    for (const result of ['failure', 'skipped', 'cancelled', 'neutral', undefined]) {
+      const rejected = invoke({ ...before, 'windows-native-coverage': result && { result } })
+      expect(rejected.status, result).toBe(1)
+      expect(rejected.stderr).toContain('windows-native-coverage:')
+    }
+    expect(invoke(before, 'b'.repeat(40)).status).toBe(1)
+    input.proofs.provider = false
+    expect(invoke(before).status).toBe(1)
+  })
+
   it('accepts and rejects evidence through the public command', () => {
     const input = plan()
     const root = mkdtempSync(join(tmpdir(), 'ci-summary-'))

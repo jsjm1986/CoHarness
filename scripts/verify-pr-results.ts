@@ -98,7 +98,10 @@ class IncompleteChecks extends Error {}
  * @returns required result names after every selected job succeeds.
  */
 export function verifyPrResults(input: unknown, outcomes: unknown, commit: string): string[] {
-  const jobs = requiredPrJobs(input, commit)
+  return checkResults(requiredPrJobs(input, commit), outcomes, commit)
+}
+
+function checkResults(jobs: string[], outcomes: unknown, commit: string): string[] {
   const needs = record(outcomes, 'CI results')
   const failures: string[] = []
   const incomplete: string[] = []
@@ -129,11 +132,16 @@ export function verifyPrResults(input: unknown, outcomes: unknown, commit: strin
 
 function verdict(): string {
   const plan = JSON.parse(process.env.DSH_PR_VALIDATION_PLAN ?? '') as unknown
-  const jobs = verifyPrResults(
-    plan,
-    JSON.parse(process.env.DSH_CI_RESULTS ?? '') as unknown,
-    process.env.GITHUB_SHA ?? '',
-  )
+  const outcomes = JSON.parse(process.env.DSH_CI_RESULTS ?? '') as unknown
+  const commit = process.env.GITHUB_SHA ?? ''
+  if (process.argv[2] === '--before-deepseek') {
+    const selected = requiredPrJobs(plan, commit)
+    if (!selected.includes(proofJobs.provider)) throw new Error('DeepSeek is outside this plan')
+    const other = selected.filter(job => job !== proofJobs.provider)
+    checkResults(other, outcomes, commit)
+    return `All ${other.length} prerequisites passed for ${commit}. DeepSeek verification can start.`
+  }
+  const jobs = verifyPrResults(plan, outcomes, commit)
   const unsupported = record(record(plan, 'validation plan').proofs, 'validation proofs').unsupportedProofs
   const scopeNote = unsupported === undefined ? ''
     : `\nOutside the supported acceptance scope (unverified):\n\n\`\`\`json\n${JSON.stringify(unsupported, null, 2)}\n\`\`\`\n`
