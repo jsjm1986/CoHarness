@@ -79,6 +79,12 @@ it('authenticates, runs a terminal and a direct model request, and restores loca
   ]))
   const sessionId = SessionId('standalone-rescue-session')
   const options = { home, patches: [overlay, patch] }
+  // The mock returns the same text for title generation. Only a settled reply proves the turn ran.
+  const message: unknown = expect.objectContaining({ role: 'assistant', content: [{ type: 'text', text: 'rescue-ready' }] })
+  const data: unknown = expect.objectContaining({ message })
+  const event: unknown = expect.objectContaining({ type: 'assistant/message', data })
+  const records: unknown = expect.arrayContaining([expect.objectContaining({ event })])
+  const replyHistory = { ok: true, value: { records } }
   const receipt = await withDefaultWeb(test, async ({ url, request }) => {
     const anonymous = await webGet(new URL('/api/host.describe', url), test.signal)
     expect(anonymous.status).toBe(401)
@@ -160,7 +166,7 @@ it('authenticates, runs a terminal and a direct model request, and restores loca
       { type: 'image', mediaType: 'image/png', data: png, name: 'rescue.png' },
       { type: 'text', text: 'Report rescue readiness.' },
     ] })).toMatchObject({ ok: true })
-    await expect.poll(async () => JSON.stringify(await post('session.history', { sessionId })).includes('rescue-ready'), { timeout: test.task.timeout }).toBe(true)
+    await expect.poll(() => post('session.history', { sessionId }), { timeout: test.task.timeout }).toMatchObject(replyHistory)
     return { anonymousStatus: anonymous.status, disabledServicesActive: [], terminalClosed: true, modelReply: 'rescue-ready',
       rescueModels: { discovered: choices.map(item => item.id), selected: selected.id, configured: true,
         inputs: group?.models[0]?.inputModalities, efforts, imageRequest,
@@ -170,7 +176,7 @@ it('authenticates, runs a terminal and a direct model request, and restores loca
   }, options)
   await withDefaultWeb(test, async ({ url }) => {
     const { post } = await connectDefaultWeb(url, test.signal)
-    expect(JSON.stringify(await post('session.history', { sessionId }))).toContain('rescue-ready')
+    expect(await post('session.history', { sessionId })).toMatchObject(replyHistory)
     const after = await post('llm.models', {})
     if (!after.ok) throw new Error('Unable to reload rescue models')
     expect(after.value.groups.find(group => group.id === 'rescue-example')?.models).toMatchObject([{
