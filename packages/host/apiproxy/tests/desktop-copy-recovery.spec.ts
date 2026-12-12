@@ -1,11 +1,11 @@
 /** Recovery uses a private temporary directory per test and never opens a desktop application. */
 import { execFileSync } from 'node:child_process'
-import { access, chmod, link, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { access, chmod, link, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
-import { desktopCopyRoot, recordDesktopCopy } from '../src/desktop-copy-recovery.ts'
+import { desktopCopyRoot, privateDesktopDirectory, recordDesktopCopy } from '../src/desktop-copy-recovery.ts'
 import { DesktopDocumentCopies } from '../src/desktop-document-copies.ts'
 
 let root: string, original: string
@@ -54,6 +54,29 @@ it.each(['recent', 'edited'] as const)('counts and preserves a %s handoff from a
   await pause(10)
   await expect(handoff()).rejects.toThrow('busy')
   expect(await readFile(copy, 'utf8')).toBe(mode === 'edited' ? 'user edit' : 'document')
+})
+
+it('requires a real directory on both platforms and a matching owner with private permissions on POSIX', () => {
+  const entry = { isDirectory: () => true, uid: 501n, mode: 0o40700n }
+  const posix = { platform: 'linux', getuid: () => 501 } as const
+  expect(privateDesktopDirectory(entry, posix)).toBe(true)
+  expect(privateDesktopDirectory(entry, { platform: 'linux' })).toBe(false)
+  expect(privateDesktopDirectory({ ...entry, uid: 502n }, posix)).toBe(false)
+  expect(privateDesktopDirectory({ ...entry, mode: 0o40750n }, posix)).toBe(false)
+  expect(privateDesktopDirectory({ ...entry, mode: 0o40701n }, posix)).toBe(false)
+  expect(privateDesktopDirectory({ ...entry, mode: 0o40777n }, { platform: 'win32' })).toBe(true)
+  for (const platform of ['linux', 'win32'] as const) {
+    expect(privateDesktopDirectory({ ...entry, isDirectory: () => false }, { ...posix, platform })).toBe(false)
+  }
+})
+
+it('rejects a linked handoff root before writing into its target', async () => {
+  const directory = await desktopCopyRoot()
+  const target = join(root, 'other-directory')
+  await rename(directory, target)
+  await symlink(target, directory, process.platform === 'win32' ? 'junction' : 'dir')
+  await expect(handoff()).rejects.toThrow('not private')
+  expect(await readdir(target)).toEqual([])
 })
 
 it.skipIf(process.platform === 'win32')('rejects a profile directory open to other users', async () => {

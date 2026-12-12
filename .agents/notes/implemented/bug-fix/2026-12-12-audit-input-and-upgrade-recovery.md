@@ -130,6 +130,8 @@ An old lock directory without a PID still requires operator verification. Existi
 
 ## Verification
 
+The desktop handoff tests exercise POSIX ownership and access bits independently of the runner's operating system. A real directory link on POSIX and a junction on Windows must be rejected before any document enters the linked directory.
+
 The POSIX executable smoke launches the built runner with the same one-use request writer as the Host. The target checks the working directory, the restored environment marker and the absence of the bootstrap key. The caller checks that the request was consumed before cleanup.
 
 Focused tests cover a bounded JSONL writer, concurrent and cold child delivery, shared file settings, both shell tools, Python callbacks and diagnostics, and an interrupted controller in a temporary release directory. Disposable PostgreSQL databases exercise the original migration prefixes and governance recovery inventories. The [earlier remediation](2026-12-06-baseline-audit-remediation.md) documents the separate lifecycle fixes.

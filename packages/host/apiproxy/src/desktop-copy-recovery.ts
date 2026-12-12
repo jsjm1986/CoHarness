@@ -35,9 +35,18 @@ function exited(pid: number): boolean {
   }
 }
 
-function privateDirectory(stat: BigIntStats): boolean {
-  return stat.isDirectory() && (process.platform === 'win32' ||
-    (process.getuid !== undefined && stat.uid === BigInt(process.getuid()) && (stat.mode & 0o077n) === 0n))
+/**
+ * Check the handoff root and each recovered copy directory before access.
+ * @param stat - directory entry from lstat without following links.
+ * @param host - operating system and local user identity.
+ * @returns whether a direct directory passes the host's handoff checks. POSIX also requires owner-only access.
+ */
+export function privateDesktopDirectory(
+  stat: Pick<BigIntStats, 'isDirectory' | 'uid' | 'mode'>,
+  host: Pick<NodeJS.Process, 'platform' | 'getuid'>,
+): boolean {
+  return stat.isDirectory() && (host.platform === 'win32' ||
+    (host.getuid !== undefined && stat.uid === BigInt(host.getuid()) && (stat.mode & 0o077n) === 0n))
 }
 
 /**
@@ -48,7 +57,7 @@ export async function desktopCopyRoot(): Promise<string> {
   const profile = createHash('sha256').update(JSON.stringify([hostname(), process.getuid?.(), resolveDshHome()])).digest('hex')
   const root = join(await realpath(tmpdir()), 'coharness-handoffs-' + profile)
   await mkdir(root, { recursive: true, mode: 0o700 })
-  if (!privateDirectory(await lstat(root, { bigint: true }))) throw new Error('Desktop copy storage is not private')
+  if (!privateDesktopDirectory(await lstat(root, { bigint: true }), process)) throw new Error('Desktop copy storage is not private')
   return root
 }
 
@@ -98,7 +107,7 @@ export async function recoverDesktopCopies(root: string, signal: AbortSignal): P
         const record = receipt.parse(JSON.parse(await readFile(marker, 'utf8')))
         if (!exited(record.pid)) continue
         const owner = await lstat(directory, { bigint: true })
-        if (!privateDirectory(owner) || identity(owner) !== record.directory) continue
+        if (!privateDesktopDirectory(owner, process) || identity(owner) !== record.directory) continue
         const entries = await readdir(directory)
         if (entries.length === 1 && entries[0] !== undefined) {
           const path = join(directory, entries[0])
