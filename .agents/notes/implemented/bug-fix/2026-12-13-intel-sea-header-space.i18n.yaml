@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-intel-sea-header-space.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-intel-sea-header-space.md
+document:
+  en: fbf4db63601bdf67f915640fa2296e8731227ed5
+  zh: d3adc7cdd8384b4803191f273f20e29ef2e9c3bf
+/agent-note-keep-intel-macos-executable-code-in-place-during-sea-injection:
+  en: 8487852a4a71896a
+  zh: dafb5cdf9eb2a39e
+/agent-note-keep-intel-macos-executable-code-in-place-during-sea-injection/problem:
+  en: 3919fd3ca1b58e92
+  zh: 1e2f614ea934c562
+/agent-note-keep-intel-macos-executable-code-in-place-during-sea-injection/decision:
+  en: db90afa731771535
+  zh: 03aa54cffcab8d1b
+/agent-note-keep-intel-macos-executable-code-in-place-during-sea-injection/alternatives-considered:
+  en: 319e859c61a71971
+  zh: 7126edfb65b3b273
+/agent-note-keep-intel-macos-executable-code-in-place-during-sea-injection/consequences:
+  en: 1bf2ed724b965e50
+  zh: faf98d889e09778e

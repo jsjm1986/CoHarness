@@ -1,3 +1,52 @@
+diff --git a/lib-es5/mach-o.js b/lib-es5/mach-o.js
+--- a/lib-es5/mach-o.js
++++ b/lib-es5/mach-o.js
+@@ -52,6 +52,28 @@
+     return file;
+ }
+ exports.patchMachOExecutable = patchMachOExecutable;
++// postject adds a segment_command_64 (72) and section_64 (80). Reserve
++// another 16 bytes for LC_CODE_SIGNATURE when re-signing the unsigned copy.
++// With less space LIEF moves __text and breaks x86_64 thread-local storage.
++exports.prepareIntelSea = function prepareIntelSea(file, run = child_process_1.execFileSync) {
++    const available = () => {
++        const report = run('xcrun', ['vtool', '-show-space', file], { encoding: 'utf8' });
++        const match = /^\s*Available space:\s*(\d+)\s*$/m.exec(report);
++        if (!match)
++            throw new Error('vtool did not report available Mach-O header space for ' + file);
++        return Number(match[1]);
++    };
++    const required = 72 + 80 + 16;
++    if (available() >= required)
++        return;
++    // Only the output copy loses Node's original signature, UUID and source version.
++    run('codesign', ['--remove-signature', file]);
++    run('xcrun', ['strip', '-S', '-no_uuid', file]);
++    run('xcrun', ['vtool', '-remove-source-version', '-output', file, file]);
++    const remaining = available();
++    if (remaining < required)
++        throw new Error('Intel SEA needs ' + required + ' bytes of Mach-O header space, found ' + remaining + ' in ' + file);
++};
+ function signMachOExecutable(executable) {
+     try {
+         (0, child_process_1.execFileSync)('codesign', ['-f', '--sign', '-', executable], {
+diff --git a/lib-es5/sea.js b/lib-es5/sea.js
+--- a/lib-es5/sea.js
++++ b/lib-es5/sea.js
+@@ -325,11 +325,9 @@
+     }
+     // copy the executable as the output executable
+     await (0, promises_1.copyFile)(nodePath, outPath);
++    if (target.platform === 'macos' && target.arch === 'x64' && process.platform === 'darwin')
++        (0, mach_o_1.prepareIntelSea)(outPath);
+     log_1.log.info(`Injecting the blob into ${outPath}...`);
+-    // No pre-strip of the downloaded node binary's signature on macOS:
+-    // the final `codesign -f --sign -` in signMacOSIfNeeded force-replaces
+-    // any existing signature after postject injection, so a preliminary
+-    // `codesign --remove-signature` is redundant.
+     // Use postject JS API directly instead of spawning npx.
+     // This avoids two CI issues:
+     // 1. "Text file busy" race condition from concurrent npx invocations
 diff --git a/prelude/sea-bootstrap.bundle.js b/prelude/sea-bootstrap.bundle.js
 index ac14980e953134f2285e326a5111cf52de717cf5..1b1c00d1274cba5f63487898a9d940e8870f4f19 100644
 --- a/prelude/sea-bootstrap.bundle.js

@@ -6,7 +6,7 @@
  * runtime imports that pkg cannot discover statically.
  */
 
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { chmod, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -328,6 +328,9 @@ class SingleExeBuild {
     else await withIsolatedPkgInput(this.staging, tmpdir(), pack)
     if (!this.cli.dryRun && !existsSync(product)) {
       throw new Error(`build-exe-for-python-sdk: product ${product} is missing after the pkg run; inspect ${this.outDir}.`)
+    }
+    if (!this.cli.dryRun && target.platform === 'macos' && target.arch === 'x64') {
+      execFileSync('codesign', ['--verify', product], { stdio: 'inherit' })
     }
     const office = `${productBase}-office`
     if (this.cli.dryRun) {
