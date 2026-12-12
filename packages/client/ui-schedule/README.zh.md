@@ -60,6 +60,8 @@ kind: "package-reference"
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
+目标电脑支持预先准备会话时，点击「新建」会立即打开草稿编辑器。编辑器负责在选定的电脑上取消或重试，任务页随之关闭时会保留未发送的输入。直接创建会话时，离开任务页会取消尚未完成的跳转。
+
 <details>
 <summary>实现内部细节 — 点击展开</summary>
 

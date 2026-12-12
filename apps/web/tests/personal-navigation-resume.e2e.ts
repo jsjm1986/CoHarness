@@ -1,32 +1,13 @@
 /** Restore one personal selection and refresh only directory sections visible in the document. */
-import { completionBarrier } from './support.ts'
+import { completionBarrier, selectComputerConversation } from './support.ts'
 import { writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
-import type { Locator } from 'playwright'
 import { computerBrowser } from './computer-browser.ts'
 import { launchPersonalComputersFixture, personalTargets } from './personal-computers-fixture.ts'
 import { clientSessionKey, type ClientRuntimeTarget } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { compareOrRefreshGolden, webSnapshotMode } from './scaffold.ts'
-
-async function selectComputerConversation(group: Locator, computer: string, workspace: string, title: string): Promise<void> {
-  const heading = group.getByRole('button', { name: computer, exact: true })
-  await heading.evaluate((button) => {
-    if (button instanceof HTMLButtonElement && button.getAttribute('aria-expanded') === 'false') button.click()
-  })
-  await expect.poll(() => heading.getAttribute('aria-expanded')).toBe('true')
-  const conversation = group.getByText(title, { exact: true })
-  const workspaceLabel = group.getByText(workspace, { exact: true })
-  await expect.poll(async () => await conversation.isVisible() || await workspaceLabel.isVisible()).toBe(true)
-  if (!await conversation.isVisible()) {
-    await workspaceLabel.evaluate((label) => {
-      const row = label.closest<HTMLElement>('[role="treeitem"]')
-      if (row?.getAttribute('aria-expanded') === 'false') row.click()
-    })
-  }
-  await conversation.click()
-}
 
 it('reloads two authenticated computer tabs without reading the other computer\'s raw conversation', async () => {
   const sessionIds = ['office-only-history', 'compute-only-history'] as const
@@ -224,9 +205,15 @@ it('refreshes only visible expanded computer sections on page focus without star
     await page.waitForLoadState('networkidle')
     const before = new Map(fixture.passive)
     const grants = page.waitForResponse(r => new URL(r.url()).pathname === '/account/api/runtimes')
+    const visibleRows = page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return url.pathname === '/account/api/workbench/rows' && url.searchParams.get('dshRuntime') === personalTargets[0]!.runtimeId
+    })
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-    await (await grants).finished()
-    await expect.poll(() => fixture.passive.get(personalTargets[0]!.runtimeId)!).toBeGreaterThan(before.get(personalTargets[0]!.runtimeId)!)
+    const [authority, rows] = await Promise.all([grants, visibleRows])
+    expect([authority.ok(), rows.ok()]).toEqual([true, true])
+    await Promise.all([authority.finished(), rows.finished()])
+    expect(fixture.passive.get(personalTargets[0]!.runtimeId)).toBe(before.get(personalTargets[0]!.runtimeId)! + 1)
     await page.waitForLoadState('networkidle')
     const counts = personalTargets.map(target => (fixture.passive.get(target.runtimeId) ?? 0) - (before.get(target.runtimeId) ?? 0))
     const file = process.env['DSH_BROWSER_FOCUS_RECEIPT']

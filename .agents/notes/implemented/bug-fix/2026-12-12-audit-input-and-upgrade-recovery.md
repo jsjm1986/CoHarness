@@ -96,6 +96,8 @@ Markdown titles stop at hard breaks and fold soft wraps into spaces. The complet
 
 Native addon preparation validates all staged binaries before replacing the installed set. Each replacement has a reverse move. A failed version change restores the exact manifest and lockfile bytes. These steps handle reported errors while the script is running. A hard interruption still requires checking the files.
 
+Blank Session reuse records a changed preset before publication through the resume writer. A live flush would reject this unpublished Session. Preparing a new scheduled task hands the draft to the editor before the task page unmounts. Direct creation retains the page lifetime. The hidden list footer reserves space without intercepting clicks during a directory refresh.
+
 Dictionary registration checks all case-insensitive locale IDs in each batch before publishing any translation. Disposal releases those IDs once, even when a new registration reuses the same dictionary object.
 
 The base SDK, ACP and headless profiles already supply the Node PTC runtime for workflows. Overlays select the tool mode and reuse that provider. They must not register a second entry under the same identifier. The headless PTY example reuses the base sandbox policy. Codex and Claude Code bundles register their default tools, so the examples add only the extra instances.

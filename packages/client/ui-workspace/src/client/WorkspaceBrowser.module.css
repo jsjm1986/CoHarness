@@ -667,6 +667,11 @@
 .listFooter {
   flex: none;
   min-width: 0;
+  pointer-events: none;
+}
+
+.listFooter > .listNotice[data-visible] {
+  pointer-events: auto;
 }
 
 .listFooter > .listNotice:not([data-visible]) {

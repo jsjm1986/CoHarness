@@ -7,9 +7,7 @@ import { launchWebScaffold, seedSession, watchConsole } from './scaffold.ts'
 import { newEnglishPage, saveFailureShot } from './support.ts'
 
 it.each([false, true])('retains the mounted application across WebSocket recovery with an active Session: %s', async (activeSession) => {
-  const scaffold = await launchWebScaffold({
-    extraOverlayPath: fileURLToPath(new URL('./pin-browse-picker.overlay.yml', import.meta.url)),
-  })
+  const scaffold = await launchWebScaffold({})
   onTestFinished(() => scaffold.close())
   const draft = 'Unsent draft retained across connection recovery'
   if (activeSession) {

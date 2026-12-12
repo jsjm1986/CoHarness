@@ -60,6 +60,8 @@ Time-zone inventory and localization are offline. `Intl` reads ICU/CLDR tables e
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+When a computer supports preparing a conversation, New opens the draft editor immediately. The editor owns cancellation and retry on the chosen computer, so closing the task page during this handoff preserves unsent input. If creation proceeds directly, leaving the task page cancels the pending navigation.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

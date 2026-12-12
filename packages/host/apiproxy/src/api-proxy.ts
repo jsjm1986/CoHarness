@@ -3809,11 +3809,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                 const commit = await composition.setup(agentCtx, agent)
                 const target = composition.agentPreset
                 if (target !== undefined && resolveSessionPreset(agent.session) !== target) {
+                  // Resume persists the setup suffix through its writer before publishing
+                  // the Session. The live flush service cannot accept an unpublished Session.
                   agent.session.append('agent-preset/selected', { agentPreset: target })
-                  // The reuse contract records the new composition durably with
-                  // the operation: an inspecting reader must not observe the
-                  // stored preset still naming the old composition.
-                  await ctx.sessions.flush(agent.session)
                 }
                 return commit
               },

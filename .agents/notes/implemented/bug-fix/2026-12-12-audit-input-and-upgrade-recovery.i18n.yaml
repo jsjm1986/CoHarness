@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-audit-input-and-upgrade-recovery.md
 document:
-  en: c5e9fa349be1a73ce1afea71cd0947e8a67f3387
-  zh: 51f3f933abe560fd6ea005301cc34ed91543349e
+  en: 412ab9b91bcff638b4a769b2948a71585d28e607
+  zh: 6d70b74c29ec98c7f154c98bb08844419c5e94e5
 /agent-note-preserve-accepted-input-user-selections-and-retained-upgrade-data:
   en: d79a89fc44477ae6
   zh: 2a55b6ce083eeb28
@@ -12,8 +12,8 @@ document:
   en: fe82bfa187b5a118
   zh: 38e762c94f84c7ff
 /agent-note-preserve-accepted-input-user-selections-and-retained-upgrade-data/decision:
-  en: e2606f3061871c21
-  zh: eabbeea80c56b4ce
+  en: 67cddc4fe67d75ef
+  zh: aeee2eabae90cf7d
 /agent-note-preserve-accepted-input-user-selections-and-retained-upgrade-data/alternatives-considered:
   en: 02c8c84f2d8041eb
   zh: 9449a50ca6ab2185

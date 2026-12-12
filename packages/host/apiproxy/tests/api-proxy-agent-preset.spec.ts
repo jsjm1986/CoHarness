@@ -784,14 +784,16 @@ describe('session.create reusing a workspace blank session', () => {
     // The bug: the blank's recorded preset was deleted, so resolving it made
     // every New Session fail. A blank replays nothing, so nothing binds it
     // to the stale composition.
-    const { api } = await reuseHarness({
+    const { api, ctx } = await reuseHarness({
       presets: ['standard'],
       stored: { id: 'b2', preset: 'gone', events: [selected('gone')] },
       members: ['b2'],
     })
 
+    const flush = vi.spyOn(ctx.sessions, 'flush')
     const response = await api.sessions.create(reuseCreate('b2'))
 
+    expect(flush).not.toHaveBeenCalled()
     expect(response.result.ok).toBe(true)
     if (!response.result.ok) throw new Error('unreachable')
     expect(response.result.value).toMatchObject({ sessionId: 'b2', agentPreset: 'standard' })

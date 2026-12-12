@@ -6,6 +6,28 @@ import { fileURLToPath } from 'node:url'
 import type { Browser, Locator, Page } from 'playwright'
 import { expect } from 'vitest'
 
+/**
+ * Open a conversation after the computer directory delivers its rows. Expanding
+ * an already open workspace during a refresh would hide the requested row.
+ * @param group - computer region.
+ * @param computer - accessible heading name.
+ * @param workspace - workspace label.
+ * @param title - conversation title.
+ * @returns after a pointer click on the conversation.
+ */
+export async function selectComputerConversation(group: Locator, computer: string, workspace: string, title: string): Promise<void> {
+  const heading = group.getByRole('button', { name: computer, exact: true })
+  if (await heading.getAttribute('aria-expanded') === 'false') await heading.click()
+  const conversation = group.getByText(title, { exact: true })
+  const label = group.getByText(workspace, { exact: true })
+  await conversation.or(label).first().waitFor()
+  if (!await conversation.isVisible()) {
+    const row = label.locator('xpath=ancestor::*[@role="treeitem"][1]')
+    if (await row.getAttribute('aria-expanded') === 'false') await label.click()
+  }
+  await conversation.click()
+}
+
 /** The built page under test; `pnpm run test:web` rebuilds it before running. */
 export const DIST_INDEX = fileURLToPath(new URL('../dist/index.html', import.meta.url))
 
