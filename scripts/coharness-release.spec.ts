@@ -36,7 +36,11 @@ it('round-trips Unicode paths with the built release files', async () => {
     await extract({ cwd: installed, file: archive, strict: true })
     expect(readFileSync(join(installed, document), 'utf8')).toBe('CoHarness release notes\n')
     expect(readFileSync(join(installed, 'lib', 'index.js'), 'utf8')).toBe('export const loaded = true\n')
-    if (process.platform !== 'win32') expect(statSync(join(installed, 'lib', 'index.js')).mode & 0o111).toBe(0o111)
+    if (process.platform !== 'win32') {
+      const executable = statSync(join(source, 'lib', 'index.js')).mode & 0o111
+      expect(executable & 0o100).toBe(0o100)
+      expect(statSync(join(installed, 'lib', 'index.js')).mode & 0o111).toBe(executable)
+    }
     expect(existsSync(join(installed, '.env'))).toBe(false)
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 5 })
