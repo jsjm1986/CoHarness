@@ -74,7 +74,6 @@ async function harness(
     idleSilenceMs: timing.idleSilenceMs ?? 250,
     handoffGraceMs: timing.handoffGraceMs ?? 250,
     timeoutMs: timing.timeoutMs ?? 2_000,
-    disposeGraceMs: 500,
     scrollbackLines: 100,
     scrollbackMaxBytes: 32_768,
     maxReadBytes: 16_384,
