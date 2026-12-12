@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-09-node-owned-rescue-deployment.md
 document:
-  en: 16dbd8c4601e6f29304496eec99fdce9a9498b29
-  zh: 415642651c96cfbf623cf5ec182987b0870305a3
+  en: 2bff8f3755078be926991a86139ffefeb0987254
+  zh: 5a3364d9bc129499237af46d59f70d07ccb4fbd3
 /agent-note-node-owned-independent-rescue-deployment:
   en: 1fd6f3bafaf0b3cf
   zh: 2c12de821592d5f7
@@ -12,8 +12,8 @@ document:
   en: 58bb31b02c69d70c
   zh: 232e87bfa0425e99
 /agent-note-node-owned-independent-rescue-deployment/decision:
-  en: 79a072eeb2cef2ca
-  zh: 06cf1ec87de8bb42
+  en: 2157ca6a60488c29
+  zh: 2b804da58bdffa43
 /agent-note-node-owned-independent-rescue-deployment/alternatives-considered:
   en: aee3b559cf003eac
   zh: 2833c1c2ee246e5e

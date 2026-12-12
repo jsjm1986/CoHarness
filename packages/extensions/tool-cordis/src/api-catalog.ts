@@ -7703,7 +7703,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GatewayRuntimeCredential',
-    declaration: 'export interface GatewayRuntimeCredential {\n    version: 1;\n    gatewayUrl: string;\n    organization: string;\n    runtime: GatewayRuntimeIdentity;\n    nodeId?: Branded<\'RuntimeNodeId\'>;\n    token: string;\n    principalPublicKey: string;\n    streamPrincipalRenewal?: StreamPrincipalRenewalConfig;\n    approvedPluginMarketIndexes?: readonly string[];\n    pluginInstallSources?: string;\n    trustedWebProxyOrigins?: readonly string[];\n}',
+    declaration: 'export interface GatewayRuntimeCredential {\n    version: 1;\n    gatewayUrl: string;\n    organization: string;\n    runtime: GatewayRuntimeIdentity;\n    nodeId?: Branded<\'RuntimeNodeId\'>;\n    token: string;\n    reconnectProbeKey?: string;\n    principalPublicKey: string;\n    streamPrincipalRenewal?: StreamPrincipalRenewalConfig;\n    approvedPluginMarketIndexes?: readonly string[];\n    pluginInstallSources?: string;\n    trustedWebProxyOrigins?: readonly string[];\n}',
   },
   {
     name: 'GatewayRuntimeIdentity',
@@ -8472,6 +8472,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ModelMessageSource',
     declaration: 'export interface ModelMessageSource extends AssistantProviderMetadata {\n    kind: \'model\';\n}',
+  },
+  {
+    name: 'ModelModality',
+    declaration: 'export type ModelModality = ModelModalityMap[keyof ModelModalityMap];',
+  },
+  {
+    name: 'ModelModalityMap',
+    declaration: 'export interface ModelModalityMap {\n    text: \'text\';\n    image: \'image\';\n}',
   },
   {
     name: 'ModelProviderConfigSnapshot',

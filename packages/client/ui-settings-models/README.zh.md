@@ -25,6 +25,8 @@ Models 分区声明 `settings.models.provider-card`（按 settings namespace key
 
 分阶段加载的远端入口在对话的工作区基线请求结束后执行首次使用的模型发现。用户打开模型面板时，面板可以立即加载自己的数据。
 
+[独立救援配置](../../../docs/user/guide/steward-rescue.zh.md#configure-independent-access)启用 `rescueModels`。救援页复用提供方列表、自定义卡片、编辑器、模型选择和 pi-ai 上游发现，通过各节点的专用接口通信。经登录认证的 HTTPS 接口 `POST /api/rescue-models` 只返回救援提供方、密钥状态和编辑器所需的模式定义，接受模型发现草稿或一次核对修订号的提供方变更。已有凭据只用于原地址和协议。通用设置和凭据 RPC 仍只允许回环访问。
+
 ## 概述
 
 `dsh-client-ui-settings-models` 是 dsh Web 客户端的 Models 设置页面：用户可以配置 API 密钥（以只写方式存入 profile 的凭据引用之下）、编辑每个提供方的模型列表，并手工声明自定义 pi-ai 路由；页面以提供方行展示，一次只展开一张编辑卡片。该页面把提供方目录、设置文档与凭据描述合并为一个共享快照，因此行的状态在三个方面始终一致。它还会带首次运行的用户走两个有序弹窗——版本化内测声明，以及按条件显示的官方 DeepSeek 凭据步骤。

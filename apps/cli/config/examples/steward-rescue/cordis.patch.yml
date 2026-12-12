@@ -19,8 +19,15 @@
 - id: userdoc-gateway
   disabled: true
 
+- id: llm-deepseek
+  disabled: true
+
 - id: session-log-deepseek
   disabled: true
 
 - id: session-telemetry-otel
   disabled: true
+
+- id: ui-settings-models
+  config:
+    rescueModels: true

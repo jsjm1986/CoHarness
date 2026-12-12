@@ -1913,6 +1913,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
           const entry = scope.nodeId === undefined || scope.rescueUrl === undefined ? undefined : deps.cfg.steward.rescueUrls?.get(scope.nodeId)
           return entry === undefined ? [] : [{ name: scope.nodeName ?? scope.name, ...entry }]
         })
+        res.setHeader('cache-control', 'private, no-store')
         send(res, 200, environmentsPage(await deps.runtimeCatalog.pageForAccount(user, {
           ...(selection.has('cursor') ? { cursor: selection.get('cursor')! } : {}),
         }), gateLanguage(req.headers.cookie), (await deps.topology?.read())?.mode === 'multi', rescueEntries), 'text/html')

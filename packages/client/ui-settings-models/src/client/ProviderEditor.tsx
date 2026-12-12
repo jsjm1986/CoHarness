@@ -36,6 +36,7 @@ import { deriveKeyRef, messageOf, protocolChoices, reasoningLevelChoices } from 
 import { protocolLabel } from './protocol-label.ts'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 import type { en } from './locales.ts'
+import type { RescueModelsStore } from './rescue-store.ts'
 import { ApiKeyInput } from './ApiKeyInput.tsx'
 import styles from './ModelsSection.module.css'
 
@@ -79,6 +80,8 @@ export interface ProviderEditorProps {
   api: Pick<IApiClient, 'settings' | 'credentials'>
   /** Discovery probe for interrogating a provider endpoint. */
   discoverModels: ModelDiscoveryProbe
+  /** Scoped rescue persistence keeps credentials and settings paths on the Host. */
+  scoped?: RescueModelsStore
   /** Section copy. */
   t: (key: keyof typeof en) => string
   /** Disable writes (read-only settings provider). */
@@ -225,6 +228,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   )
 
   useEffect(() => {
+    if (props.scoped) return
     let stale = false
     setKeyStates({})
     // The key states are placeholder hints, not a precondition for editing:
@@ -239,8 +243,8 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       () => undefined,
     )
     return () => { stale = true }
-  }, [api.credentials, keyRef, authRefs])
-  const keyState = keyStates[keyRef]
+  }, [api.credentials, keyRef, authRefs, props.scoped])
+  const keyState = props.scoped?.credential(props.provider) ?? keyStates[keyRef]
 
   const stringAt = (source: unknown, key: string): string | undefined => {
     const value = schema.getPath(source, [key])
@@ -270,7 +274,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   // An organization provider can never be enabled without a model, so an
   // owned empty list is a delete-the-provider decision, not a valid write —
   // the organization validator would reject it with a raw path message.
-  const emptyOrgModels = props.credentialScope === 'organization'
+  const missingRequiredModels = (props.scoped || props.credentialScope === 'organization')
     && Array.isArray(ownedModels) && ownedModels.length === 0
   const keyFailure = apiKeyFailure(keyDraft)
   // What a probe or a write must carry: the typed key with paste whitespace
@@ -286,7 +290,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   // What the form currently shows, which is what an interrogation must ask:
   // an edited-but-unsaved endpoint, and a key typed but not yet stored.
   const probeApi = stringAt(draft, 'api') ?? stringAt(fallback, 'api')
-  const probeBaseURL = stringAt(draft, 'baseURL') ?? stringAt(fallback, 'baseURL')
+  const probeBaseURL = stringAt(draft, 'baseURL') ?? (props.scoped ? undefined : stringAt(fallback, 'baseURL'))
   const probe = {
     settingsNs: namespace.ns,
     // Naming the route lets an adapter that already describes it answer from
@@ -303,6 +307,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
    * outside the card. Ops name only the fields this card can see.
    */
   const applyOnce = async (): Promise<string | undefined> => {
+    if (props.scoped) return props.scoped.save('save', props.provider, draft, keyValue)
     const ns = namespace.ns
     // A provider names the conventional reference when this page stores a key.
     // Native pi-ai profiles preserve an inherited reference when one exists.
@@ -459,7 +464,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       : keyHint === undefined || props.credentialRequired === true
         ? keyState?.configured === true && props.credentialRequired !== true
           ? t('keyStored')
-          : family === 'pi-ai' ? t('keyPlaceholderNative') : t('keyPlaceholder')
+          : family === 'pi-ai' && !props.scoped ? t('keyPlaceholderNative') : t('keyPlaceholder')
         : t(savedCredential ? 'keyPlaceholderSaved' : 'keyPlaceholderFallback').replace('{hint}', () => keyHint)
     /** What both family editors take: the rows, whose layer owns them, and the two writes. */
     const catalogProps = {
@@ -471,7 +476,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       onChange: (next: Record<string, unknown>[]) => {
         setDraft(current => schema.setPath(current, ['models'], next))
       },
-      ...props.credentialScope === 'organization'
+      ...(props.scoped || props.credentialScope === 'organization')
         ? {}
         : { onReset: () => { setDraft(current => schema.deletePath(current, ['models'])) } },
     }
@@ -507,7 +512,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
               {shownKeyFailure === undefined ? null : <p className={styles['error']}>{t(shownKeyFailure)}</p>}
             </div>
           )}
-        {props.credentialOnly === true ? null : <details className={styles['customized']}>
+        {props.credentialOnly === true ? null : <details className={styles['customized']} open={props.scoped !== undefined || undefined}>
           <summary className={styles['customizedSummary']}>{t('customized')}</summary>
           <div className={styles['customizedBody']}>
             {/* The name and the protocol are the create card's two remaining
@@ -579,7 +584,8 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                         reader announces it either way, and an empty one is
                         announced as a choice with no identity. */}
                     {probeApi === undefined ? <option value="">{t('customApiUnset')}</option> : null}
-                    {protocols.map(choice => <option key={choice} value={choice}>{protocolLabel(t, choice)}</option>)}
+                    {protocols.filter(choice => !props.scoped || props.scoped.protocols.includes(choice))
+                      .map(choice => <option key={choice} value={choice}>{protocolLabel(t, choice)}</option>)}
                   </select>
                 </div>
               )
@@ -627,14 +633,14 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
             {`${t('model')} ${String(modelFailure.index + 1)}: ${t(modelFailure.key)}`}
           </p>
         )}
-      {emptyOrgModels && props.credentialOnly !== true
+      {missingRequiredModels && props.credentialOnly !== true
         ? <p className={styles['advancedHint']}>{t('providerModelsRequired')}</p>
         : null}
       <EditorFooter
         t={t}
         busy={busy}
         submitDisabled={disabled || layout === 'unknown'
-          || (props.credentialOnly !== true && (modelFailure !== undefined || emptyOrgModels))
+          || (props.credentialOnly !== true && (modelFailure !== undefined || missingRequiredModels))
           || shownKeyFailure !== undefined
           || (props.credentialRequired === true && keyValue.length === 0)}
         submitLabelKey={props.submitLabelKey ?? 'apply'}

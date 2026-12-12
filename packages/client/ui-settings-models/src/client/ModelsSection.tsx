@@ -25,6 +25,7 @@ import { deriveKeyRef, messageOf, protocolChoices, providerUsable, reasoningLeve
 import type { ModelsSettingsStore, ProviderRow } from './store.ts'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 import { ProviderEditor, type ProviderEditorProps } from './ProviderEditor.tsx'
+import { RescueModelsStore } from './rescue-store.ts'
 import type { ProjectModelsApi } from './project-store.ts'
 import type { en } from './locales.ts'
 import styles from './ModelsSection.module.css'
@@ -34,6 +35,8 @@ const PROJECT_PROVIDER_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 
 /** Injected dependencies of {@link ModelsSection} (slot `inject`). */
 export interface ModelsSectionInjected {
+  /** Use the dedicated rescue endpoint instead of privileged Host RPCs. */
+  rescueModels?: boolean
   /** The page store (loaded on mount, refreshed on pushed invalidations). */
   controller: ModelsSettingsStore
   hooks: {
@@ -108,7 +111,7 @@ interface EditorTarget extends ProviderIdentity {
 /** Values that vary around the shared provider-editor rendering. */
 interface ProviderEditorRenderProps extends Pick<
   ProviderEditorProps,
-  'namespace' | 'schema' | 'api' | 'discoverModels' | 't' | 'readOnly' | 'credentialScope' | 'projectId' | 'onClose'
+  'namespace' | 'schema' | 'api' | 'discoverModels' | 'scoped' | 't' | 'readOnly' | 'credentialScope' | 'projectId' | 'onClose'
 > {
   target: EditorTarget
 }
@@ -253,6 +256,7 @@ export function ModelsSection(props: ModelsSectionProps): ReactNode {
   return (
     <Loaded
       injected={{
+        ...props.rescueModels ? { rescueModels: true } : {},
         close: props.close ?? (() => {}),
         controller,
         useSnapshot,
@@ -277,15 +281,17 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
   renderSlot: ModelsRenderSlot
   onEditingChange?: (editing: boolean) => void
 }): ReactNode {
-  const projectRequested = injected.settingsScope === 'project'
+  const [rescue] = useState(() => injected.rescueModels ? new RescueModelsStore(injected.t) : undefined)
+  useEffect(() => () => { rescue?.close() }, [rescue])
+  const projectRequested = !rescue && injected.settingsScope === 'project'
   const binding = projectRequested && injected.projectId !== undefined
     ? injected.projectBinding?.(injected.projectId)
     : undefined
-  const controller = binding?.controller ?? injected.controller
+  const controller = rescue ?? binding?.controller ?? injected.controller
   const api = binding?.api ?? injected.api
-  const discoverModels = binding?.discoverModels ?? injected.discoverModels
+  const discoverModels = rescue?.discoverModels ?? binding?.discoverModels ?? injected.discoverModels
   const { schema, t } = injected
-  const managementScope = injected.settingsScope === 'project'
+  const managementScope = rescue ? 'personal' : injected.settingsScope === 'project'
     ? 'project'
     : injected.managementScope ?? 'personal'
   const projectId = injected.projectId
@@ -344,7 +350,15 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
   }
 
   /** Fire-and-forget refresh: the snapshot publishes whatever the caller cannot act on. */
-  const refresh = (): void => { void controller.load().catch(() => {}) }
+  const refresh = (): void => {
+    if (rescue) {
+      setEditing(undefined)
+      setAddMode(undefined)
+      setVisitedModes(new Set())
+      setDeleteTarget(undefined)
+    }
+    void controller.load().catch(() => {})
+  }
 
   const closeEditor = (changed: boolean, target: ProviderIdentity): void => {
     setEditing(undefined)
@@ -386,7 +400,9 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
     if (deleteTarget === undefined || deleting) return
     setDeleting(true)
     setDeleteFailure(undefined)
-    void removeProviderProfile(api, controller, deleteTarget)
+    const remove = rescue ? rescue.remove(deleteTarget.provider)
+      : removeProviderProfile(api, binding?.controller ?? injected.controller, deleteTarget)
+    void remove
       .then((failure) => {
         if (failure !== undefined) {
           setDeleteFailure(failure)
@@ -412,6 +428,8 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
       </div>
     )
   }
+  const title = t(rescue ? 'rescueTitle' : managementScope === 'project' ? 'projectTitle' : 'title')
+  const intro = t(rescue ? 'rescueHelp' : managementScope === 'project' ? 'projectIntro' : 'intro')
   if (state.status === 'error') {
     /* v8 ignore next -- an error status always carries text; the fallback satisfies the nullable type */
     const errorText = state.error ?? ''
@@ -427,8 +445,8 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
   if (!hasReadySnapshot && state.status !== 'ready') {
     return (
       <div className={styles['section']}>
-        <h2 className={styles['title']}>{managementScope === 'project' ? t('projectTitle') : t('title')}</h2>
-        <p className={styles['intro']}>{managementScope === 'project' ? t('projectIntro') : t('intro')}</p>
+        <h2 className={styles['title']}>{title}</h2>
+        <p className={styles['intro']}>{intro}</p>
       </div>
     )
   }
@@ -463,14 +481,14 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
   // without it mounted there is nothing to declare and the entry point stays
   // disabled.
   const piAi = state.namespaces.get('llm-pi-ai')
-  const protocols = protocolChoices(piAi, schema)
+  const protocols = protocolChoices(piAi, schema).filter(api => !rescue || rescue.protocols.includes(api))
   const reasoningLevels = reasoningLevelChoices(piAi, schema)
 
   // Each add mode is offered while its namespace is mounted and enabled while
   // it has something to offer: adopt needs a dormant adapter route, custom
   // needs the pi-ai protocol list. The card shows the chosen mode where both
   // are offered, else the only one there is.
-  const adoptOffered = scopedRows.some(row => state.namespaces.has(row.entry.settingsNs))
+  const adoptOffered = !rescue && scopedRows.some(row => state.namespaces.has(row.entry.settingsNs))
   const adoptEnabled = addable.length > 0
   const customOffered = piAi !== undefined
   const customEnabled = protocols.length > 0
@@ -504,8 +522,8 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
 
   return (
     <div className={styles['section']}>
-      <h2 className={styles['title']}>{managementScope === 'project' ? t('projectTitle') : t('title')}</h2>
-      <p className={styles['intro']}>{managementScope === 'project' ? t('projectIntro') : t('intro')}</p>
+      <h2 className={styles['title']}>{title}</h2>
+      <p className={styles['intro']}>{intro}</p>
       {!state.writable && state.status === 'ready' ? (
         <p className={styles['notice']}>
           {state.writableReason === 'project' ? t('readOnlyProject')
@@ -573,7 +591,8 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
                   api,
                   discoverModels,
                   t,
-                  readOnly: !state.writable,
+                  readOnly: !state.writable || (rescue !== undefined && row.derivedCredential?.writable !== true),
+                  ...rescue ? { scoped: rescue } : {},
                   credentialScope: managementScope,
                   ...projectId === undefined ? {} : { projectId },
                   onClose: (changed) => { closeSetup(changed, target) },
@@ -587,10 +606,9 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
             )
           }
           const open = editing?.provider === row.entry.provider
-          const credentialConfigured = row.credential?.configured === true
-          const credentialMissing = !credentialConfigured
-            && row.apiKeyEnv !== undefined
-            && row.credential?.configured === false
+          const credential = rescue ? row.derivedCredential : row.credential
+          const credentialConfigured = credential?.configured === true
+          const credentialMissing = credential?.configured === false && (rescue !== undefined || row.apiKeyEnv !== undefined)
           return (
             <li key={row.entry.provider} className={styles['rowCard']}>
               <div className={styles['rowHead']}>
@@ -674,7 +692,8 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
                   api,
                   discoverModels,
                   t,
-                  readOnly: !state.writable,
+                  readOnly: !state.writable || (rescue !== undefined && row.derivedCredential?.writable !== true),
+                  ...rescue ? { scoped: rescue } : {},
                   credentialScope: managementScope,
                   ...projectId === undefined ? {} : { projectId },
                   onClose: (changed) => { closeEditor(changed, target) },
@@ -809,10 +828,12 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
                     hidden={shownMode !== 'custom'}
                   >
                     <CustomProviderCard
-                      taken={scopedRows.map(row => row.entry.provider)}
+                      taken={scopedRows.flatMap(row => rescue
+                        ? [row.entry.provider, row.entry.provider.slice('rescue-'.length)] : [row.entry.provider])}
+                      {...rescue ? { scoped: rescue } : {}}
                       protocols={protocols}
                       reasoningLevels={reasoningLevels}
-                      {...(managementScope === 'project'
+                      {...(rescue || managementScope === 'project'
                         ? { routePattern: PROJECT_PROVIDER_PATTERN }
                         : injected.providerIdPattern === undefined
                           ? {}
@@ -846,7 +867,7 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
         description={deleteTarget === undefined
           ? ''
           : providerCopy(
-            deleteTarget.credentialRef === undefined
+            !rescue && deleteTarget.credentialRef === undefined
               ? t('deleteDescription')
               : t('deleteDescriptionWithCredential'),
             deleteTarget,

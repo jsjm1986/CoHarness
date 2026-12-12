@@ -25,6 +25,8 @@ Disposal refuses new transport operations and stops mirror publication. Every di
 
 On a deferred remote entry, the first-run model discovery waits for the conversation's Workspace baseline to settle. The Models panel can load its own data as soon as the user opens it.
 
+The [independent rescue profile](../../../docs/user/guide/steward-rescue.md#configure-independent-access) enables `rescueModels`. It uses the shared provider list, custom card, editor, model picker and pi-ai discovery with a per-node transport. The authenticated HTTPS route `POST /api/rescue-models` exposes only rescue profiles, their key status and the editor schema. It accepts a discovery draft or one revision-checked profile change. Credentials stay with the original endpoint and protocol. Ordinary settings and credential RPCs remain loopback-only.
+
 ## Summary
 
 `dsh-client-ui-settings-models` is the Models settings page of the dsh web client: users configure API keys (stored write-only under the profile's credential reference), edit each provider's model list, and hand-declare custom pi-ai routes, with provider rows and one editor card at a time. The page joins the provider directory, the settings document, and the credential descriptions into one shared snapshot, so a row's state stays consistent across all three. It also walks first-run users through two ordered dialogs — a versioned internal-testing notice and the conditional official-DeepSeek credential step.

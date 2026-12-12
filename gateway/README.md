@@ -152,7 +152,8 @@ API requests can select an authorized environment with `dshRuntime=<environment 
 | `HGW_MEMORY_MAX` / `HGW_CPU_QUOTA` | `1G` / `100%` | Per-instance systemd resource limits |
 | `HGW_GATEWAY_DIR` | gateway root | Directory masked from instances (`InaccessiblePaths`); release mode pins it to `<HGW_RELEASE_ROOT>/gateway` |
 | `HGW_STEWARD` | `off` | `on` reserves one steward maintenance space per node in the organization (PostgreSQL deployments) |
-| `HGW_STEWARD_RESCUE_URLS` | unset | Optional JSON map of compute-node UUIDs to distinct credential-free HTTPS roots or primary/fallback entries; authorized administrators enter the [independent service](../docs/user/guide/steward-rescue.md) from the existing environment page, without managed Runtime preparation |
+| `HGW_STEWARD_RESCUE_URLS` | unset | Optional JSON map of compute-node UUIDs to distinct credential-free HTTPS roots or [rescue discovery entries](../docs/user/guide/steward-rescue.md#advertise-the-entry) with optional backup destinations |
+| `HGW_STEWARD_RESCUE_CONSOLE_URL` | unset | Optional /console/ URL on a configured primary rescue origin. Keep this outside the node map so earlier Gateways can start on rollback. |
 | `HGW_STEWARD_READ_DATABASE_URL_FILE` | unset | Absolute private file with the restricted organization login URL for Steward reads and previews |
 | `HGW_STEWARD_ROOT` | `~/harness-steward` | Absolute, non-root directory owning the steward workspace; joins the systemd project path roots while enabled and must not overlap reserved Gateway directories |
 | `HGW_STEWARD_WORKSPACE` | `<HGW_STEWARD_ROOT>/workspace` | Resident steward runtime working directory; must be a strict descendant of the steward root |

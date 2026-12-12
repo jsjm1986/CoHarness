@@ -61,7 +61,10 @@ export function apply(ctx: ClientContext): void {
   // the authority for rejecting direct, unauthenticated remote requests.
   const firstSubscription = connection.documentIdentity !== undefined && connection.hostDescription.getSnapshot() === undefined
     ? Promise.withResolvers<boolean>() : undefined
-  const mirror = new SettingsDescribeMirror(connection.api, 'host', firstSubscription?.promise)
+  // The standalone rescue origin has its own narrow editor. It cannot read
+  // the Host settings document, even with a signed browser session.
+  const rescueModels = !connection.isLoopback && Reflect.get(globalThis, '__DSH_RESCUE_MODELS__') === true
+  const mirror = new SettingsDescribeMirror(connection.api, rescueModels ? 'memory' : 'host', firstSubscription?.promise)
   const accountMirror = new AccountPreferencesMirror(connection.accountPreferences)
   ctx.effect(() => {
     const disposers = [
@@ -89,5 +92,5 @@ export function apply(ctx: ClientContext): void {
       await accountMirror.dispose()
     }
   }, 'ui-settings: describe mirror invalidations')
-  new SettingsScopeBinder(ctx, { mirror, accountMirror, schema })
+  new SettingsScopeBinder(ctx, { mirror, accountMirror, schema, rescueModels })
 }

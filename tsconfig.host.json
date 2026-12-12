@@ -256,6 +256,7 @@
     { "path": "./packages/client/modules" },
     { "path": "./packages/client/shortcuts/tsconfig.host.json" },
     { "path": "./packages/client/file-upload/tsconfig.host.json" },
+    { "path": "./packages/client/ui-settings-models/tsconfig.host.json" },
     { "path": "./vendor/cosmokit" },
     { "path": "./vendor/schemastery" },
     { "path": "./vendor/cordis" },

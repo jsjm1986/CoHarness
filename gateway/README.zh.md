@@ -152,7 +152,8 @@ API 请求可通过 `dshRuntime=<环境 UUID>` 选择获授权的环境。显式
 | `HGW_MEMORY_MAX` / `HGW_CPU_QUOTA` | `1G` / `100%` | 每实例 systemd 资源限额 |
 | `HGW_GATEWAY_DIR` | 网关根目录 | 对实例遮蔽的目录（`InaccessiblePaths`）；release 模式固定为 `<HGW_RELEASE_ROOT>/gateway` |
 | `HGW_STEWARD` | `off` | `on` 时为组织内每个节点保留一个维护中枢空间（仅 PostgreSQL 部署） |
-| `HGW_STEWARD_RESCUE_URLS` | 未设置 | 可选 JSON 映射，将计算节点 UUID 映射到各自不同且不含凭据的 HTTPS 根地址或主备条目；已获授权的管理员从现有环境页进入[独立服务](../docs/user/guide/steward-rescue.zh.md)，不准备受管 Runtime |
+| `HGW_STEWARD_RESCUE_URLS` | 未设置 | 可选 JSON 映射，将计算节点 UUID 映射到不同且不含凭据的 HTTPS 根地址，或带可选备用地址的[救援发现条目](../docs/user/guide/steward-rescue.zh.md#advertise-the-entry) |
+| `HGW_STEWARD_RESCUE_CONSOLE_URL` | 未设置 | 某个主救援地址下的 /console/ 入口。将此地址单列，旧版 Gateway 回退时仍能解析节点配置。 |
 | `HGW_STEWARD_READ_DATABASE_URL_FILE` | 未设置 | 绝对路径，指向存放维护中枢读取和预览专用组织登录 URL 的私有文件 |
 | `HGW_STEWARD_ROOT` | `~/harness-steward` | 拥有维护工作区的绝对非根目录；启用时并入 systemd 项目路径根，且不得与 Gateway 保留目录重叠 |
 | `HGW_STEWARD_WORKSPACE` | `<HGW_STEWARD_ROOT>/workspace` | 常驻维护运行时的工作目录；必须是 steward 根的严格子目录 |

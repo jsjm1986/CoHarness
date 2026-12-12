@@ -3,6 +3,16 @@
 /** English strings (the key-set source of truth for this pair). */
 export const en = {
   nav: 'Models',
+  rescueTitle: 'Rescue models',
+  rescueRouteHint: 'The rescue provider ID will start with rescue-.',
+  rescueRouteInvalid: 'Use lowercase letters, digits and single hyphens. Start with a letter.',
+  rescueHelp: 'Add a custom provider on this computer. Fetch models from its API or enter model IDs manually. Keys stay on this node.',
+  rescueLoadFailed: 'Could not load the rescue providers. Sign in again or retry.',
+  rescueSaveFailed: 'Could not confirm the change. Reload the list before trying again.',
+  rescueDiscoveryFailed: 'Could not fetch models. Check the URL, protocol and key, or add models manually.',
+  rescueNewKey: 'Enter a new API key for this endpoint and protocol.',
+  rescueInvalid: 'Check the model settings. Use an HTTPS base URL without credentials or a query. Localhost also accepts HTTP.',
+  rescueExpired: 'These settings changed or the form expired. Reopen Models before trying again.',
   title: 'Models',
   intro: 'Use models assigned by your organization, or add a personal provider with your own API key.',
   projectTitle: 'Project Providers',
@@ -160,6 +170,16 @@ export type ModelsKey = keyof typeof en
 /** Chinese strings (same keys as {@link en}). */
 export const zh: { [Key in keyof typeof en]: string } = {
   nav: '模型',
+  rescueTitle: '救援模型',
+  rescueRouteHint: '救援提供方 ID 会自动加上 rescue- 前缀。',
+  rescueRouteInvalid: '请用小写字母开头，只使用小写字母、数字和单个连字符。',
+  rescueHelp: '在本机添加自定义提供方，可从上游获取模型或手动填写模型 ID。密钥仅保存在本机。',
+  rescueLoadFailed: '无法加载救援提供方，请重试或重新登录。',
+  rescueSaveFailed: '未确认修改是否成功，请重新读取提供方列表后再试。',
+  rescueDiscoveryFailed: '无法获取模型，请检查接口地址、协议和密钥，也可以手动添加模型。',
+  rescueNewKey: '更换接口地址或协议后，请重新输入 API 密钥。',
+  rescueInvalid: '请检查模型配置。接口地址应使用 HTTPS，且不能带认证信息或查询参数。本机回环地址也可使用 HTTP。',
+  rescueExpired: '配置已变更或授权已过期，请重新打开“模型”设置后再试。',
   title: '模型',
   intro: '使用组织分配的模型，或通过自己的 API 密钥添加个人提供方。',
   projectTitle: '项目 Provider',

@@ -10,6 +10,23 @@ import {
 } from '../src/config.ts'
 
 describe('loadConfig', () => {
+  it('binds the separate console address only to its primary node while keeping the discovery map readable by older releases', () => {
+    const first = '10000000-0000-4000-8000-000000000001', second = '10000000-0000-4000-8000-000000000002'
+    const publicUrl = 'https://primary.example/', fallbackUrl = 'https://backup.example/', consoleUrl = publicUrl + 'console/'
+    const nodes = { [first]: { publicUrl, fallbackUrl }, [second]: 'https://other.example/' }
+    const env = { HGW_STEWARD_RESCUE_URLS: JSON.stringify(nodes), HGW_STEWARD_RESCUE_CONSOLE_URL: consoleUrl }
+    const expected = [[first, { publicUrl, fallbackUrl, consoleUrl }], [second, { publicUrl: nodes[second] }]]
+    expect(Array.from(loadConfig(env).steward.rescueUrls!)).toEqual(expected)
+    const embedded = { ...nodes, [first]: { publicUrl, fallbackUrl, consoleUrl } }
+    expect(Array.from(loadConfig({ ...env, HGW_STEWARD_RESCUE_URLS: JSON.stringify(embedded) }).steward.rescueUrls!)).toEqual(expected)
+    for (const value of [fallbackUrl + 'console/', publicUrl, consoleUrl + '?token=secret', 'http://primary.example/console/', 'https://unlisted.example/console/']) {
+      expect(() => loadConfig({ ...env, HGW_STEWARD_RESCUE_CONSOLE_URL: value })).toThrow('HGW_STEWARD_RESCUE_CONSOLE_URL')
+    }
+    expect(() => loadConfig({ HGW_STEWARD_RESCUE_CONSOLE_URL: consoleUrl })).toThrow('HGW_STEWARD_RESCUE_CONSOLE_URL')
+    expect(() => loadConfig({ ...env, HGW_STEWARD_RESCUE_URLS: JSON.stringify(embedded),
+      HGW_STEWARD_RESCUE_CONSOLE_URL: nodes[second] + 'console/' })).toThrow('one rescue console')
+  })
+
   it('keeps domain resolution delegation scoped to exact operator-approved proxy origins', () => {
     expect(loadConfig({}).trustedProjectWebProxyOrigins).toEqual([])
     expect(loadConfig({ HGW_TRUSTED_PROJECT_WEB_PROXY_ORIGINS: '["https://EDGE.example:3128/", "http://proxy.example"]' })

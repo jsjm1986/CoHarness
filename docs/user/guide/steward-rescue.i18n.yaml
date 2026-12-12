@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/steward-rescue.md
 document:
-  en: 907de4880ebf4c5b6467c8dc0f4e2d3e75a1a178
-  zh: c18b92f1f4b59e29c7c9f47bc7788d41380f2fe9
+  en: 484f151587bb839450baf939784d6f7dc3949e64
+  zh: 3465f99e5b4971b507ea7e0cd5bd34cd045ccf4d
 /run-an-independent-maintenance-service-on-each-computer:
   en: 1bb358e54984c23f
   zh: fd4914e03b52f9c3
@@ -21,11 +21,11 @@ document:
   en: 371fe7be4a03e9aa
   zh: 40aecbf62c07b633
 /run-an-independent-maintenance-service-on-each-computer/configure-independent-access:
-  en: 89178dc3b01b9169
-  zh: 0ee515388d582a6f
+  en: 72273683b2609ac2
+  zh: 319b546fbfc5805d
 /run-an-independent-maintenance-service-on-each-computer/advertise-the-entry:
-  en: 81d6813103563bd0
-  zh: 3cfa172e9133323e
+  en: aa2a4d38179096b1
+  zh: f2510f084b6f5f16
 /run-an-independent-maintenance-service-on-each-computer/verify-and-operate:
   en: 83998b9f668c9a11
   zh: e5fb8a9b3a966c79

@@ -1,4 +1,5 @@
 import { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH } from './password.ts'
+import type { StewardRescueEntry } from './steward-rescue-url.ts'
 
 /** Enforced on executable application pages that only open as top-level documents. */
 export const TOP_LEVEL_FRAME_POLICY = "frame-ancestors 'none'"
@@ -58,6 +59,7 @@ const GATE_COPY = {
     environmentsPersonal: '个人空间', environmentsOpen: '打开工作台', environmentsMore: '更多环境',
     environmentsEmpty: '尚未分配可用环境，请联系管理员',
     environmentsRescue: '独立维护入口', environmentsRescueOpen: '进入维护（新标签页）', environmentsRescueFallback: '隧道备用（新标签页）',
+    environmentsRescueConsole: '打开独立救援台（新标签页）',
     environmentsRescueBody: '使用独立认证，不启动或切换受管工作台。请收藏节点地址，主系统故障时直接访问。',
   },
   en: {
@@ -93,6 +95,7 @@ const GATE_COPY = {
     environmentsPersonal: 'Personal space', environmentsOpen: 'Open workbench', environmentsMore: 'More environments',
     environmentsEmpty: 'No environment is assigned. Contact your administrator.',
     environmentsRescue: 'Independent maintenance', environmentsRescueOpen: 'Enter maintenance (new tab)', environmentsRescueFallback: 'Backup tunnel (new tab)',
+    environmentsRescueConsole: 'Open rescue console (new tab)',
     environmentsRescueBody: 'Sign in independently, without starting or switching a managed workbench. Bookmark node addresses for main-system outages.',
   },
 } as const
@@ -326,13 +329,16 @@ ${form}<p><a class="navigation-action" href="/?environments=1">${t('startFailure
  * @param page - one bounded metadata page; rendering starts no processes.
  * @param language - authenticated browser's gate-page language.
  * @param showComputer - include each managed Runtime's computer name.
- * @param rescueEntries - already-authorized independent destinations; omission renders only managed assignments.
+ * @param rescueEntries - authorized independent destinations, including any console available on those nodes.
  * @returns escaped selection forms and independent links; neither rendering path starts processes.
  */
 export function environmentsPage(page: import('./runtime-catalog.ts').RuntimeCatalogPage, language: GatePageLanguage = 'zh', showComputer = false,
-  rescueEntries: readonly { name: string; publicUrl: string; fallbackUrl?: string }[] = []): string {
+  rescueEntries: readonly (StewardRescueEntry & { name: string })[] = []): string {
   const t = gateCopy(language)
-  const rescue = rescueEntries.length === 0 ? '' : `<section aria-labelledby="rescue-heading"><h2 id="rescue-heading">${t('environmentsRescue')}</h2><p>${t('environmentsRescueBody')}</p>${rescueEntries.map(entry => `<div class="card"><h3>${escapeHtml(entry.name)}</h3><p><a class="navigation-action" href="${escapeHtml(entry.publicUrl)}" target="_blank" rel="noopener noreferrer">${t('environmentsRescueOpen')}</a>${entry.fallbackUrl === undefined ? '' : ` <a class="navigation-action" href="${escapeHtml(entry.fallbackUrl)}" target="_blank" rel="noopener noreferrer">${t('environmentsRescueFallback')}</a>`}</p></div>`).join('')}</section>`
+  const rescueLink = (url: string, label: string) => `<a class="navigation-action" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+  const consoleUrl = rescueEntries.find(entry => entry.consoleUrl !== undefined)?.consoleUrl
+  const consoleLink = consoleUrl === undefined ? '' : `<p>${rescueLink(consoleUrl, t('environmentsRescueConsole'))}</p>`
+  const rescue = rescueEntries.length === 0 ? '' : `<section aria-labelledby="rescue-heading"><h2 id="rescue-heading">${t('environmentsRescue')}</h2>${consoleLink}<p>${t('environmentsRescueBody')}</p>${rescueEntries.map(entry => `<div class="card"><h3>${escapeHtml(entry.name)}</h3><p>${rescueLink(entry.publicUrl, t('environmentsRescueOpen'))}${entry.fallbackUrl === undefined ? '' : ` ${rescueLink(entry.fallbackUrl, t('environmentsRescueFallback'))}`}</p></div>`).join('')}</section>`
   const rows = page.items.map(item => `<div class="card"><h2>${escapeHtml(item.owner.kind === 'personal' ? t('environmentsPersonal') : item.owner.name)}</h2>
 <p>${showComputer ? `${escapeHtml(item.node.name)} · ` : ''}Runtime ${escapeHtml(item.id.slice(0, 8))}</p>
 <form method="post" action="/account/runtime/start?dshRuntime=${encodeURIComponent(item.id)}">

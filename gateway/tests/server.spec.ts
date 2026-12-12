@@ -18,7 +18,7 @@ import { openDb } from '../src/db.ts'
 import { InstanceManager, RuntimeStartBlockedError } from '../src/instances.ts'
 import type { ModelUsageSubject, UsageSummary } from '../src/model-governance.ts'
 import { ProjectService } from '../src/projects.ts'
-import { CollaborationDeniedError } from '../src/collaboration.ts'
+import { CollaborationDeniedError, type ProjectScopeView } from '../src/collaboration.ts'
 import type { GatewayCollaborationService } from '../src/services.ts'
 import { createGatewayServer, type GatewayDeps, type GatewayHandlers, type GatewayRuntimeHandler } from '../src/server.ts'
 import { UserService } from '../src/users.ts'
@@ -1903,32 +1903,48 @@ describe('gateway server', () => {
     const ensure = vi.spyOn(deps.instances, 'ensureRunning')
     installProjectCollaboration(deps)
     const node = randomUUID() as RuntimeNodeId, other = randomUUID() as RuntimeNodeId
-    deps.cfg.steward.rescueUrls = new Map([[node, { publicUrl: 'https://rescue.example.test/', fallbackUrl: 'https://tunnel.example.test/' }]])
-    deps.collaboration!.projectsForUser = async () => [
+    const consoleUrl = 'https://rescue.example.test/console/'
+    deps.cfg.steward.rescueUrls = new Map([
+      [node, { publicUrl: 'https://rescue.example.test/', fallbackUrl: 'https://tunnel.example.test/', consoleUrl }],
+      [other, { publicUrl: 'https://other.example.test/' }],
+    ])
+    const scopes: ProjectScopeView[] = [
       { projectId: 991, name: 'Steward', path: '/steward', mode: 'rw', nodeId: node, kind: 'steward', owner: null, origin: 'admin', uiThemePolicy: 'follow-user' },
       { projectId: 992, name: 'Other steward', path: '/elsewhere', mode: 'rw', nodeId: other, kind: 'steward', owner: null, origin: 'admin', uiThemePolicy: 'follow-user' },
       { projectId: 993, name: 'Standard', path: '/standard', mode: 'rw', nodeId: node, kind: 'standard', owner: null, origin: 'admin', uiThemePolicy: 'follow-user' },
     ]
+    deps.collaboration!.projectsForUser = async () => scopes
     const cookie = await login(base, 'root-admin', 'pw-12345678')
     const response = await fetch(`${base}/account/api/context`, { headers: { cookie } })
     expect(response.status).toBe(200)
     const body = await response.json() as { projects: Array<{ projectId: number; rescueUrl?: string }> }
     expect(body.projects.map(project => [project.projectId, project.rescueUrl])).toEqual([
-      [991, 'https://rescue.example.test/'], [992, undefined], [993, undefined],
+      [991, 'https://rescue.example.test/'], [992, 'https://other.example.test/'], [993, undefined],
     ])
     const directory = await fetch(`${base}/?environments=1`, { headers: { cookie } })
     const html = await directory.text()
     expect(directory.status, html).toBe(200)
+    expect(directory.headers.get('cache-control')).toBe('private, no-store')
     expect(html).toContain('独立维护入口')
     expect(html).toContain('href="https://rescue.example.test/"')
     expect(html).toContain('href="https://tunnel.example.test/"')
+    const section = html.match(/<section aria-labelledby="rescue-heading">.*?<\/section>/u)?.[0]
+    expect(section?.replaceAll('><', '>\n<').concat('\n')).toMatchFileSnapshot(join(import.meta.dirname, 'snapshots/steward-rescue-environments.expected.html'))
     expect(ensure).not.toHaveBeenCalled()
     const memberUser = await deps.users.create({ username: 'rescue-member', password: 'pw-12345678', role: 'user' })
     await deps.users.changeOwnPassword(memberUser.id, 'pw-12345678')
     const memberCookie = await login(base, 'rescue-member', 'pw-12345678')
     const member = await fetch(`${base}/?environments=1`, { headers: { cookie: memberCookie } })
     expect(member.status).toBe(200)
-    expect(await member.text()).not.toContain('https://rescue.example.test/')
+    const memberHtml = await member.text()
+    expect(memberHtml).not.toContain('https://rescue.example.test/')
+    expect(memberHtml).not.toContain('打开独立救援台')
+    deps.collaboration!.projectsForUser = async () => scopes.filter(scope => scope.projectId !== 991)
+    const otherSteward = await fetch(`${base}/?environments=1`, { headers: { cookie } })
+    const otherHtml = await otherSteward.text()
+    expect(otherSteward.status).toBe(200)
+    expect(otherHtml).toContain('https://other.example.test/')
+    expect(otherHtml).not.toContain(consoleUrl)
     deps.collaboration!.projectsForUser = async () => []
     const deniedDirectory = await fetch(`${base}/?environments=1`, { headers: { cookie } })
     expect(await deniedDirectory.text()).not.toContain('https://rescue.example.test/')

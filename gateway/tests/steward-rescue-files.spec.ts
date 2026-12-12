@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
@@ -87,6 +88,34 @@ it.skipIf(process.platform === 'win32')('preflights native TLS file permissions 
 it.skipIf(process.platform === 'win32')('does not loosen a public POSIX state directory to publish service files', async () => {
   const { config } = await fixture()
   await mkdir(config.stateRoot, { mode: 0o755 })
+  await chmod(config.stateRoot, 0o755)
   await expect(writeStewardRescueDeployment(config)).rejects.toThrow('must be private')
   await expect(stat(join(config.stateRoot, 'service'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('builds a self-contained console with pinned Mac commands and a separate, verifiable manifest', async () => {
+  const { root } = await fixture()
+  const spec = join(root, 'inventory.json'), output = join(root, 'console')
+  const route = { id: 'tunnel', title: 'SSH', address: 'host.example', standard: ['test@host.example'],
+    mac: ['-o', 'HostKeyAlias=fixture', 'test@host.example'], macKnownHosts: '~/.ssh/example.known_hosts',
+    fingerprint: 'SHA256:' + 'a'.repeat(43) }
+  const machine = { name: 'First <node>', directory: 'release-a', url: 'https://rescue.example/', routes: [route] }
+  async function render(entry: typeof machine) {
+    await writeFile(spec, JSON.stringify({ machines: [entry] }))
+    return promisify(execFile)(process.execPath, [join(import.meta.dirname, '../scripts/render-rescue-console.mjs'), spec, output])
+  }
+  await expect(render({ ...machine, url: 'https://user:secret@rescue.example/' })).rejects.toThrow('HTTPS root')
+  await expect(render({ ...machine, routes: [route, route] })).rejects.toThrow('Duplicate SSH route ID')
+  await expect(render({ ...machine, routes: [{ ...route, id: 'x" onclick="x' }] })).rejects.toThrow()
+  await render(machine)
+  const html = await readFile(join(output, 'index.html'), 'utf8')
+  const manifest = JSON.parse(await readFile(join(output, 'manifest.json'), 'utf8')) as { htmlSha256: string; policy: string }
+  expect(html).toContain('First &lt;node&gt;')
+  expect(html).toContain('data-standard-command="ssh test@host.example"')
+  expect(html).toContain('data-mac-command="ssh -o &quot;UserKnownHostsFile=~/.ssh/example.known_hosts ~/.ssh/known_hosts&quot; -o HostKeyAlias=fixture test@host.example"')
+  expect(html).toContain(route.fingerprint)
+  expect(manifest.htmlSha256).toBe(createHash('sha256').update(html).digest('hex'))
+  const script = /<script>([\s\S]+)<\/script>/u.exec(html)![1]!
+  expect(manifest.policy).toContain("script-src 'sha256-" + createHash('sha256').update(script).digest('base64') + "'")
+  await expect(render(machine)).rejects.toThrow('EEXIST')
 })

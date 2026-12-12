@@ -8,7 +8,8 @@
  * and the settings address does not exist until it is. One `settings.mutate`
  * sets the whole profile at `providers.<route>`; the key travels separately
  * through `credentials.set` under the reference the profile records, exactly as
- * an existing provider's key does.
+ * an existing provider's key does. The rescue scope submits both fields to
+ * its model-only endpoint, which allocates the credential reference.
  *
  * The three fields a hand-declared route cannot default — endpoint, protocol,
  * and at least one model — are required here rather than at load, so the
@@ -30,6 +31,7 @@ import type { ModelDiscoveryProbe, ModelDraft } from './ModelListEditor.tsx'
 import { deriveKeyRef, messageOf } from './store.ts'
 import { protocolLabel } from './protocol-label.ts'
 import type { en } from './locales.ts'
+import type { RescueModelsStore } from './rescue-store.ts'
 import styles from './ModelsSection.module.css'
 
 /** The settings namespace a hand-declared provider is written into. */
@@ -72,6 +74,8 @@ export interface CustomProviderCardProps {
   api: Pick<IApiClient, 'settings' | 'credentials'>
   /** Discovery probe for interrogating the endpoint. */
   discoverModels: ModelDiscoveryProbe
+  /** Scoped rescue persistence keeps credentials and settings paths on the Host. */
+  scoped?: RescueModelsStore
   /** Section copy. */
   t: (key: keyof typeof en) => string
   /** Disable writes (read-only settings provider). */
@@ -122,7 +126,8 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
   const routeId = route.trim()
   const routeReserved = props.credentialScope !== 'organization'
     && (routeId.startsWith('org-') || routeId.startsWith('project-'))
-  const routeInvalid = route.length > 0 && (invalidRoute(route, props.routePattern) || routeReserved)
+  const localId = props.scoped ? route.replace(/^rescue-/, '') : route
+  const routeInvalid = route.length > 0 && (invalidRoute(localId, props.routePattern) || routeReserved)
   const routeTaken = taken.includes(routeId)
   const normalizedBaseURL = baseURL.trim()
   const baseUrlInvalid = baseURL.length > 0 && !isHttpUrl(normalizedBaseURL)
@@ -137,7 +142,7 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
   const keyValue = keyDraft.trim()
   const ready = routeId.length > 0 && !routeInvalid && !routeTaken
     && normalizedBaseURL.length > 0 && !baseUrlInvalid && models.length > 0 && modelFailure === undefined
-    && keyFailure === undefined
+    && keyFailure === undefined && (!props.scoped || keyValue.length > 0)
   // The one blocked gate worth a line under the form. A satisfied card says
   // nothing at all rather than printing an empty paragraph.
   const hint = failure !== undefined || ready
@@ -154,10 +159,15 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
       ? t('customNeedsBaseUrl')
       : modelFailure !== undefined
         ? `${t('model')} ${String(modelFailure.index + 1)}: ${t(modelFailure.key)}`
-        : t('customNeedsModels')
+        : props.scoped && models.length && !keyValue ? t('keyRequired') : t('customNeedsModels')
 
   /** Perform the create, returning a failure message or undefined. */
   const createOnce = async (): Promise<string | undefined> => {
+    if (props.scoped) {
+      return props.scoped.save('create', routeId, {
+        ...displayName ? { displayName } : {}, api: protocol, baseURL: normalizedBaseURL, models,
+      }, keyValue)
+    }
     const keyRef = deriveKeyRef(routeId, props.credentialScope ?? 'personal', props.projectId)
     const storesKey = keyValue.length > 0
     if (!committed) {
@@ -238,9 +248,9 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
           key field below already makes between its failure and its hint. */}
       {routeInvalid || routeTaken
         ? <p id={`${fieldDescriptionId}-route`} className={styles['error']}>
-          {t(routeReserved ? 'customRouteReserved' : routeInvalid ? 'customRouteInvalid' : 'customRouteTaken')}
+          {t(routeReserved ? 'customRouteReserved' : routeInvalid ? props.scoped ? 'rescueRouteInvalid' : 'customRouteInvalid' : 'customRouteTaken')}
         </p>
-        : <p id={`${fieldDescriptionId}-route`} className={styles['advancedHint']}>{t('customRouteHint')}</p>}
+        : <p id={`${fieldDescriptionId}-route`} className={styles['advancedHint']}>{t(props.scoped ? 'rescueRouteHint' : 'customRouteHint')}</p>}
       <div className={styles['field']}>
         <span className={styles['fieldLabel']}>{t('customDisplayName')}</span>
         <input
@@ -288,6 +298,7 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
           className={styles['input']}
           type="password"
           autoComplete="new-password"
+          required={!!props.scoped}
           value={keyDraft}
           placeholder={t('keyPlaceholder')}
           aria-label={t('keyInput')}

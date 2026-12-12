@@ -3,6 +3,20 @@
   "disabledServicesActive": [],
   "terminalClosed": true,
   "modelReply": "rescue-ready",
+  "rescueModels": {
+    "discovered": ["fixture-alpha", "fixture-beta"],
+    "selected": "fixture-beta",
+    "configured": true,
+    "inputs": ["text", "image"],
+    "efforts": ["off", "high"],
+    "imageRequest": {
+      "model": "fixture-beta",
+      "mediaType": "image/webp",
+      "thinking": { "type": "enabled", "budget_tokens": 16384, "display": "summarized" }
+    },
+    "generalSettingsBlocked": true,
+    "grantReplayBlocked": true
+  },
   "independentEntries": {
     "count": 3,
     "cookieNamesDistinct": true,

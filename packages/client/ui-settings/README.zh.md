@@ -11,6 +11,8 @@ kind: "package-reference"
 
 该插件注入 `connection` 与 `remote`，并持有浏览器中唯一的 `settings.describe` 读取方：一面持有完整应答的共享镜像，在每次转发的 `settings/document-updated` 事件与 `connection/reset` 时刷新。已认证的 Gateway 页面在首次流订阅就绪后读取设置。独立和旧版载体提前读取，并在首次连接时刷新一次，以覆盖订阅前提交的变更。schema 操作为同步调用，由 `settingsSchema` 服务承载。`ctx.settingsScope.bind(spec)` 在**调用方**的 context 上返回一个由镜像**派生**的按命名空间 scope——scope 的 disposer 归调用方 fiber 所有，绑定不新增任何线路读取，某一行的激活绝不会阻塞在设置传输层上，且任一时刻每个派生面看到的都是同一份文档 revision。跨命名空间的表面（schema 内省、已服务命名空间目录、`hasDocument`）通过 `ctx.settingsScope.describe()` 读同一面镜像，这是一个读取／折叠面（`getSnapshot`／`subscribe`／`ensure`，另有把写应答折入的 `acceptView`）。binder 还持有 `developerTools`——`ui-settings` 命名空间上那份共享的开发者偏好，所有受其门控的表面（轨迹视图、Agent 预设选择器、改动文件差异）都读同一份已接受值。scope 快照携带解析后的分区、组合 `base`、原始 `user`、revision、可写性以及 host／内存模式；字段只要出现在 `user` 中即视为覆盖，即使其值与 `base` 相等，`unset` 会清除该覆盖。写入仍归各 scope：`set` 与 `unset` 操作单个字段，Host scope 还提供 `mutate(ops, expectedRevision)`，以草稿 revision 为围栏原子修改多个字段；提交成功的写入将应答折回镜像、不再重读，被拒绝或失败的最新写入触发一次镜像恢复读取，被取代的写入则把恢复留给后继者。若 spec 未提供 `decode`，则分区不是普通对象、未通过其重建后的 schema 校验、或携带本客户端无法重建的 schema 信封时，一律不发布任何值，于是行渲染自己的缺失状态，而不是一份半解码的值。冷启动读取次数由 `apps/web/tests/startup-rpc-budget.e2e.ts` 钉住；客户端代码中新增直连 `settings.describe` 调用即是对它的回归。
 
+独立救援服务在公网页面注入 `__DSH_RESCUE_MODELS__` 标记。绑定服务对外提供 `rescueModels`，使用内存镜像，启动和重连时跳过仅限回环访问的设置读取。[模型插件](../ui-settings-models/README.zh.md)通过救援接口复用提供方编辑器。回环页面和普通 Gateway 部署保留 Host 镜像。
+
 ## 概述
 
 使用本包公开保存在 Host 设置文档中的可编辑 Web 偏好。功能可以按命名空间读写、原子更新多个字段、校验 schema，并通过版本检查避免覆盖并发更改。功能经由插槽提供设置页面、标题栏操作、插件标签页和引导流程，由设置外壳渲染。
