@@ -524,6 +524,18 @@ describe('piped Job capture settlement', () => {
     expect(closeHandle.mock.calls.flat()).toEqual([child.stdoutRead, child.stderrRead, child.process, child.job])
   })
 
+  it('keeps both streams without a capture limit when the Job already drained', async () => {
+    const { api, terminateJobObject, queryJob } = fixture('complete', true)
+    queryJob.mockImplementationOnce((_job, _type, info) => {
+      info.writeUInt32LE(0, abi.JOBOBJECT_BASIC_ACCOUNTING_ACTIVE_PROCESSES_OFFSET)
+      return 1
+    })
+    await expect(waitForPipedProcess(api, child)).resolves.toEqual({
+      stdout: Buffer.from('complete'), stderr: Buffer.from('ok'), exitCode: 5,
+    })
+    expect(terminateJobObject).not.toHaveBeenCalled()
+  })
+
   it('waits for a fresh Job observation after termination starts', async () => {
     const { api, terminateJobObject, closeHandle, queryJob } = fixture('done', true)
     const query = queryJob.getMockImplementation()!

@@ -30,14 +30,6 @@
     backgroundMode: one-shot
     maxDepth: 'provider-managed'
 
-- id: tool-subagent-claude-code
-  name: '@deepseek-ai/dsh-tool-subagent'
-  config:
-    provider: claude-code
-    toolName: subagent_claude_code
-    backgroundMode: one-shot
-    maxDepth: 'provider-managed'
-
 - id: tool-subagent-claude-primary
   name: '@deepseek-ai/dsh-tool-subagent'
   config:

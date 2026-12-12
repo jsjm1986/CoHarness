@@ -23,8 +23,6 @@
 
             Verify your work by running the code or tests. Keep answers brief and factual.
       - insert:
-          - id: ptc-runtime
-            name: '@deepseek-ai/dsh-ptc-runtime-node'
           - id: cordis-host-runner
             name: '@deepseek-ai/dsh-cordis-host-runner'
           - id: tool-cordis

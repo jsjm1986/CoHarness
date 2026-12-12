@@ -136,8 +136,7 @@
     maxDepth: 1
 
 
-# The PTC runtime backs `ctx.ptcRuntime` for the workflow engine below; the
-# `demo:ptc` overlay mounts the same provider when it switches tools to PTC mode.
+# The workflow engine and PTC tool executor share this provider.
 - id: ptc-runtime
   name: '@deepseek-ai/dsh-ptc-runtime-node'
 

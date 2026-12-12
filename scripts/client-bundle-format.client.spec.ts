@@ -8,7 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import ts from 'typescript'
 import { build, type UserConfig } from 'tsdown'
 import { describe, expect, it } from 'vitest'
-import { clientBundle, staticLinked } from '../packages/client/tsdown.client.ts'
+import { clientBundle, isStaticLinkedConfig, staticLinked } from '../packages/client/tsdown.client.ts'
 import { ClientModuleSystem } from '../packages/client/modules/src/client/system.ts'
 import { ClientModuleRegistry } from '../packages/client/modules/src/index.ts'
 import { parseBootManifest, type ClientModuleLoaderTarget } from '../packages/client/modules/src/client/manifest.ts'
@@ -177,6 +177,9 @@ describe('dynamic Client output formatting', () => {
     const linked = staticLinked('@deepseek-ai/dsh-client-ui-primitives', ['lib/types/index.js'])(
       { env: { DSH_BUILD_FACE: 'client' } },
     )
+    expect(isStaticLinkedConfig(configs)).toBe(false)
+    expect(isStaticLinkedConfig(linked)).toBe(true)
+    expect(isStaticLinkedConfig([{ plugins: [false, null, undefined, [linked[0]?.plugins]] }])).toBe(true)
     expect(linked).toHaveLength(1)
     expect(linked[0]?.minify).toBeUndefined()
   })

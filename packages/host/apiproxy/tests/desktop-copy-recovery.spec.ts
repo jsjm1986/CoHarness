@@ -1,10 +1,11 @@
 /** Recovery uses a private temporary directory per test and never opens a desktop application. */
 import { execFileSync } from 'node:child_process'
-import { access, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { access, chmod, link, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { desktopCopyRoot, recordDesktopCopy } from '../src/desktop-copy-recovery.ts'
 import { DesktopDocumentCopies } from '../src/desktop-document-copies.ts'
 
 let root: string, original: string
@@ -53,6 +54,51 @@ it.each(['recent', 'edited'] as const)('counts and preserves a %s handoff from a
   await pause(10)
   await expect(handoff()).rejects.toThrow('busy')
   expect(await readFile(copy, 'utf8')).toBe(mode === 'edited' ? 'user edit' : 'document')
+})
+
+it.skipIf(process.platform === 'win32')('rejects a profile directory open to other users', async () => {
+  const directory = await desktopCopyRoot()
+  await chmod(directory, 0o755)
+  await expect(handoff()).rejects.toThrow('not private')
+})
+
+it('preserves an oversized receipt and reports invalid receipt contents', async () => {
+  const marker = join(await desktopCopyRoot(), 'coharness-document-aBC045.json')
+  await writeFile(marker, Buffer.alloc(4097))
+  await handoff()
+  expect((await stat(marker)).size).toBe(4097)
+  await writeFile(marker, 'incomplete')
+  await expect(handoff()).rejects.toThrow(SyntaxError)
+  expect(await readFile(marker, 'utf8')).toBe('incomplete')
+})
+
+it('leaves a replaced directory and a missing owner untouched', async () => {
+  const directory = dirname(abandoned('expired'))
+  await rename(directory, join(root, 'moved'))
+  await handoff()
+  await mkdir(directory, { mode: 0o700 })
+  await handoff()
+  await access(directory)
+  await access(directory + '.json')
+})
+
+it('retires an empty directory after its owner exits', async () => {
+  const copy = abandoned('expired')
+  await rm(copy)
+  await handoff()
+  await expect(access(dirname(copy) + '.json')).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('retains a handoff linked to another file even when its recorded metadata matches', async () => {
+  const copy = abandoned('expired')
+  const marker = dirname(copy) + '.json'
+  const { pid, digest } = JSON.parse(await readFile(marker, 'utf8')) as { pid: number; digest: string }
+  await link(copy, join(root, 'second'))
+  await recordDesktopCopy(dirname(copy), await stat(copy, { bigint: true }), digest, 1)
+  const current = JSON.parse(await readFile(marker, 'utf8')) as Record<string, unknown>
+  await writeFile(marker, JSON.stringify({ ...current, pid, protectedUntil: 0 }))
+  await expect(handoff()).rejects.toThrow('busy')
+  expect(await readFile(copy, 'utf8')).toBe('document')
 })
 
 it('preserves unexpected neighbors and isolates a separate Host home', async () => {

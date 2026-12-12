@@ -28,6 +28,8 @@ locale 插件：LocaleRuntime——偏好以 `locale.preference` 存储在 `$DSH
 <a id="language-pack-registration"></a>
 ## 语言包注册
 
+同一命名空间中的语言标识不区分大小写。一批字典中出现重复标识，或标识与已注册字典冲突时，整批注册失败，订阅者不会收到变更通知。
+
 语言包插件把语言定义和每个已翻译命名空间注册为自身拥有的 effect：
 
 ```js

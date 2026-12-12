@@ -53,7 +53,7 @@ function sourceOf(gateway: GatewayProbe): TypertRemoteEventSource {
 }
 
 function emitRaw(ctx: Context, event: string, args: readonly unknown[]): void {
-  const emit = ctx.emit.bind(ctx) as (name: string, ...values: readonly unknown[]) => void
+  const emit: (name: string, ...values: readonly unknown[]) => void = ctx.emit.bind(ctx)
   emit(event, ...args)
 }
 

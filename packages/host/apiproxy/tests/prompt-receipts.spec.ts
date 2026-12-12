@@ -25,6 +25,10 @@ function accepted(seq: number, operation = seq): SessionEvent {
   return { ...splicedEvent([{ source: { kind: 'user', admission } }]), seq: SessionSeq(seq) }
 }
 
+it('does not acknowledge input before the Session has a receipt projection', () => {
+  expect(promptReceipt(undefined, promptFingerprint('pending'))).toBeUndefined()
+})
+
 it('reuses prior receipt batches and finds the latest acceptance without changing earlier snapshots', () => {
   let state = promptReceiptProjection.init()
   for (let seq = 0; seq < 128; seq++) state = promptReceiptProjection.apply(state, accepted(seq))

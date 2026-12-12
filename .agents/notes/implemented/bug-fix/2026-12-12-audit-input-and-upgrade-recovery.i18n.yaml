@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-audit-input-and-upgrade-recovery.md
 document:
-  en: 871c050582282941e814bc6bff7745ffbbf4119f
-  zh: 83f2fed6cd4fa91264fdd41aafbc08a982f6b6d4
+  en: c5e9fa349be1a73ce1afea71cd0947e8a67f3387
+  zh: 51f3f933abe560fd6ea005301cc34ed91543349e
 /agent-note-preserve-accepted-input-user-selections-and-retained-upgrade-data:
   en: d79a89fc44477ae6
   zh: 2a55b6ce083eeb28
@@ -12,8 +12,8 @@ document:
   en: fe82bfa187b5a118
   zh: 38e762c94f84c7ff
 /agent-note-preserve-accepted-input-user-selections-and-retained-upgrade-data/decision:
-  en: 2e5b63dcb354dd7f
-  zh: 4d5381a03f9b3f6a
+  en: e2606f3061871c21
+  zh: eabbeea80c56b4ce
 /agent-note-preserve-accepted-input-user-selections-and-retained-upgrade-data/alternatives-considered:
   en: 02c8c84f2d8041eb
   zh: 9449a50ca6ab2185
@@ -21,5 +21,5 @@ document:
   en: b4571641df233aa8
   zh: 9cc8dca907de5f7f
 /agent-note-preserve-accepted-input-user-selections-and-retained-upgrade-data/verification:
-  en: 1a1027172a309fb0
-  zh: 4ab4250c0dc791e3
+  en: 25e66068196a2ff2
+  zh: 0c7e57d20abc5bce

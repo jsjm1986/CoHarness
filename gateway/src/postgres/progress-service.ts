@@ -1,3 +1,4 @@
+import { GatewayInputError } from '../input-error.ts'
 import { NodeContentCollaboration,type CollaborationContentStore } from '../node-content-collaboration.ts'
 import {requireNodeContentRelations,type NodeContentCheckInput} from '../node-content-publication.ts'
 import type { RuntimeId } from '../runtime-catalog.ts'
@@ -1046,7 +1047,7 @@ export class PostgresProgressService {
            WHERE c.organization_id=$1 AND c.enabled AND p.status='enabled' AND p.protocol='openai-completions'
              AND c.provider_key || '/' || c.model_key = $2 FOR SHARE OF c,p`,
           [this.context.organizationId, model])
-        if (found.rowCount === 0) throw new Error('digest-model-unavailable')
+        if (found.rowCount === 0) throw new GatewayInputError('digest-model-unavailable')
       }
       await client.query(
         `UPDATE harness.organizations SET digest_model=$2, updated_at=now() WHERE id=$1`,

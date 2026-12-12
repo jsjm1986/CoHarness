@@ -28,6 +28,8 @@ Use `dsh-client-locale` to switch the web GUI between the shipped English and Ch
 <a id="language-pack-registration"></a>
 ## Language-pack registration
 
+Within a namespace, locale IDs are case-insensitive. A duplicate in the same batch or among existing dictionaries rejects the whole registration before subscribers see any changes.
+
 Register the definition and each translated namespace as effects owned by the language-pack plugin:
 
 ```js

@@ -16,7 +16,7 @@ A continuable child checks its own inbox insertions under the delivery lock afte
 
 Workspace changes preserve edits made after confirmation and drafts already present at the destination. A settings transaction removes the default only while the stored user selection still points to the deleted preset. Cancelled title generation cannot write its result. Persistent shells follow changes to retained text during rollover and report partial output at the deadline. Python callbacks reject same-thread reentry into an active Session, and stderr continues past undecodable bytes.
 
-The Gateway recognizes one historical node migration checksum for a comment change. Compatibility steps apply only to identified governance SQL releases. They preserve original event bytes, human search rows with provenance, unassigned records from deleted accounts and archived cleanup with no known computer. A conflicting [Steward name](../architecture/2026-11-07-per-node-steward-projects.md) receives an available suffix. Migration 157 includes retained plugin inventory. Migration 158 fixes the digest time zone after checking existing document approvals. Both use the same recovery column inventory as version 156.
+The Gateway recognizes one historical node migration checksum for a comment change. Compatibility steps apply only to identified governance SQL releases. They preserve original event bytes, human search rows with their source event identifiers, unassigned records from deleted accounts and archived cleanup with no known computer. A conflicting [Steward name](../architecture/2026-11-07-per-node-steward-projects.md) receives an available suffix. Migration 157 includes retained plugin inventory. Migration 158 fixes the digest time zone after checking existing document approvals. Both use the same recovery column inventory as version 156.
 
 The npm publisher checks the complete order and the evidence for the exact tarballs before registry operations. The macOS controller publishes a complete PID record atomically, sharing the configuration worker’s lock and takeover rules.
 
@@ -96,6 +96,16 @@ Markdown titles stop at hard breaks and fold soft wraps into spaces. The complet
 
 Native addon preparation validates all staged binaries before replacing the installed set. Each replacement has a reverse move. A failed version change restores the exact manifest and lockfile bytes. These steps handle reported errors while the script is running. A hard interruption still requires checking the files.
 
+Dictionary registration checks all case-insensitive locale IDs in each batch before publishing any translation. Disposal releases those IDs once, even when a new registration reuses the same dictionary object.
+
+The base SDK, ACP and headless profiles already supply the Node PTC runtime for workflows. Overlays select the tool mode and reuse that provider. They must not register a second entry under the same identifier. The headless PTY example reuses the base sandbox policy. Codex and Claude Code bundles register their default tools, so the examples add only the extra instances.
+
+A rejected Agent creation emits disposal even when the bridge has not yet seen creation. While a previous Session end is pending, that disposal cannot clear the earlier hooks or replace the promise awaited by a later attempt.
+
+The desktop application can move or change a copy before the launch returns. Admission counts all files in each live handoff directory. Retirement rechecks the file revision and directory contents, removes at most the selected unchanged file and uses an empty-directory removal. Shutdown and failed launches preserve edits and neighboring files.
+
+An exclusive organization writer may also revoke membership. A membership writer updates the organization access revision by trigger. Account and administrator admission acquire a key-share lock on the organization before waiting for the actor. That lock admits the revision update. The final shared read of organization status follows the actor locks.
+
 ## Alternatives considered
 
 **Replay by text alone.** A user can intentionally send the same prompt twice. Only a matching request identity within the child and participant can prove acceptance.
@@ -109,5 +119,7 @@ Native addon preparation validates all staged binaries before replacing the inst
 An old lock directory without a PID still requires operator verification. Existing approval sets that match neither UTC nor the upgrade connection’s time zone block the migration. The search fix preserves surviving evidence during upgrade and cannot reconstruct deleted text. Reloading the browser discards its in-memory child retry identity.
 
 ## Verification
+
+The POSIX executable smoke launches the built runner with the same one-use request writer as the Host. The target checks the working directory, the restored environment marker and the absence of the bootstrap key. The caller checks that the request was consumed before cleanup.
 
 Focused tests cover a bounded JSONL writer, concurrent and cold child delivery, shared file settings, both shell tools, Python callbacks and diagnostics, and an interrupted controller in a temporary release directory. Disposable PostgreSQL databases exercise the original migration prefixes and governance recovery inventories. The [earlier remediation](2026-12-06-baseline-audit-remediation.md) documents the separate lifecycle fixes.

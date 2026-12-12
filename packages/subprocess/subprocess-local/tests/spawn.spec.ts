@@ -594,6 +594,17 @@ describe('OutputCollector', () => {
     expect(out.truncated).toBe(true)
   })
 
+  it.each([
+    [0xe0, 0x9f], [0xed, 0xa0], [0xf0, 0x8f], [0xf4, 0x90],
+  ])('delivers an already invalid UTF-8 prefix %i %i before EOF', (first, second) => {
+    const collector = new OutputCollector(32, 'test', undefined)
+    const bytes = Buffer.of(first, second)
+    collector.push(bytes)
+    expect(collector.readFrom(0)).toMatchObject({ text: bytes.toString('utf8'), nextOffset: bytes.length })
+    collector.seal()
+    expect(collector.readFrom(bytes.length).text).toBe('')
+  })
+
   it.each(['é', '中', '🌱'])('holds incomplete UTF-8 bytes until the next incremental read for %s', (character) => {
     const collector = new OutputCollector(32, 'test', undefined)
     collector.push(Buffer.from('a'))

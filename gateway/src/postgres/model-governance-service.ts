@@ -876,7 +876,7 @@ export class PostgresModelGovernanceService {
   /** List the active project-owned Provider rows without returning key values. */
   async listProjectProviders(projectId: number): Promise<ProjectModelProviderRow[]> {
     const project = await internalProjectId(this.context.pool, this.context.organizationId, projectId)
-    if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+    if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
     return this.projectProviderRows(this.context.pool, project, projectId)
   }
 
@@ -919,7 +919,7 @@ export class PostgresModelGovernanceService {
     return transaction(this.context.pool, async (client) => {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
       const project = await internalProjectId(client, this.context.organizationId, projectId)
-      if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+      if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
       const revisionResult = await client.query<{ revision: string }>(`SELECT
         project_model_configuration_revision::text revision FROM harness.projects
         WHERE organization_id=$1 AND id=$2`, [this.context.organizationId, project])
@@ -1020,7 +1020,7 @@ export class PostgresModelGovernanceService {
   /** Describe project-owned credential state without exposing values. */
   async describeProjectCredentials(projectId: number, refs: string[]): Promise<Record<string, ProjectCredentialView>> {
     const project = await internalProjectId(this.context.pool, this.context.organizationId, projectId)
-    if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+    if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
     const accepted = [...new Set(refs)].filter(ref => PROJECT_CREDENTIAL_REF_PATTERN.test(ref))
     const result = await this.context.pool.query<{ credential_ref: string }>(`SELECT provider.credential_ref
       FROM harness.project_model_providers provider
@@ -1189,7 +1189,7 @@ export class PostgresModelGovernanceService {
     model = nonEmpty(model, 'model')
     await this.configurationMutation(async (client) => {
       const user = await this.mutationUser(client, userId)
-      if (user === null) throw new Error(`unknown user ${String(userId)}`)
+      if (user === null) throw new GatewayInputError(`unknown user ${String(userId)}`)
       const catalog = await client.query<{ id: string }>(`SELECT model.id FROM harness.model_catalog model
         JOIN harness.model_providers provider ON provider.id=model.provider_id
           AND provider.organization_id=model.organization_id
@@ -1231,7 +1231,7 @@ export class PostgresModelGovernanceService {
     model = nonEmpty(model, 'model')
     await this.configurationMutation(async (client) => {
       const project = await this.mutationProject(client, projectId)
-      if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+      if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
       const catalog = await client.query<{ id: string }>(`SELECT model.id FROM harness.model_catalog model
         JOIN harness.model_providers provider ON provider.id=model.provider_id
           AND provider.organization_id=model.organization_id
@@ -1256,7 +1256,7 @@ export class PostgresModelGovernanceService {
   async setAllProjectAccess(projectId: number, allowed: true | null, actorUserId?: number): Promise<void> {
     await this.configurationMutation(async (client) => {
       const project = await this.mutationProject(client, projectId)
-      if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+      if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
       await client.query(`UPDATE harness.projects
         SET model_access_default_allowed=$3,updated_at=now()
         WHERE organization_id=$1 AND id=$2`, [this.context.organizationId, project, allowed === true])
@@ -1272,7 +1272,7 @@ export class PostgresModelGovernanceService {
 
   async projectOverrides(projectId: number): Promise<Array<{ provider: string; model: string; allowed: boolean }>> {
     const project = await internalProjectId(this.context.pool, this.context.organizationId, projectId)
-    if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+    if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
     const result = await this.context.pool.query<{ provider: string; model: string; allowed: boolean }>(`SELECT
       model.provider_key provider,model.model_key model,access.allowed
       FROM harness.model_project_access access
@@ -1310,7 +1310,7 @@ export class PostgresModelGovernanceService {
   async policyForProject(projectId: number): Promise<RuntimeModelPolicy> {
     return transaction(this.context.pool, async (client) => {
       const project = await internalProjectId(client, this.context.organizationId, projectId)
-      if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+      if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
       const version = await this.lockConfigurationRevision(client)
       const { rows } = await client.query<RuntimePolicyRow>(`SELECT ${runtimePolicyColumns},
         COALESCE(access.allowed,project.model_access_default_allowed) allowed,false project_owned
@@ -1524,7 +1524,7 @@ export class PostgresModelGovernanceService {
       await transaction(this.context.pool, async client => {
         const owner = subject.kind === 'user' ? await this.mutationUser(client, subject.id)
           : await internalProjectId(client, this.context.organizationId, subject.id)
-        if (owner === null) throw new Error(`unknown ${subject.kind} ${String(subject.id)}`)
+        if (owner === null) throw new GatewayInputError(`unknown ${subject.kind} ${String(subject.id)}`)
         const column = subject.kind === 'user' ? 'user_id' : 'project_id'
         const result = await client.query(`INSERT INTO harness.model_runtime_intake_tokens
           (organization_id,runtime_id,node_id,${column},token_hash)
@@ -1540,14 +1540,14 @@ export class PostgresModelGovernanceService {
     if (subject.kind === 'user') {
       await transaction(this.context.pool, async client => {
         const user = await this.mutationUser(client, subject.id)
-        if (user === null) throw new Error(`unknown user ${String(subject.id)}`)
+        if (user === null) throw new GatewayInputError(`unknown user ${String(subject.id)}`)
         await client.query(`INSERT INTO harness.model_intake_tokens(user_id,token_hash)
           VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET token_hash=excluded.token_hash,created_at=now()`,
         [user, tokenHash(token)])
       })
     } else {
       const project = await internalProjectId(this.context.pool, this.context.organizationId, subject.id)
-      if (project === null) throw new Error(`unknown project ${String(subject.id)}`)
+      if (project === null) throw new GatewayInputError(`unknown project ${String(subject.id)}`)
       await this.context.pool.query(`INSERT INTO harness.project_model_intake_tokens(project_id,token_hash)
         VALUES($1,$2) ON CONFLICT(project_id) DO UPDATE SET token_hash=excluded.token_hash,created_at=now()`,
       [project, tokenHash(token)])
@@ -1606,7 +1606,7 @@ export class PostgresModelGovernanceService {
       }
       if (subjectType === 'project') {
         const project = await this.mutationProject(client, publicId)
-        if (project === null) throw new Error(`unknown project ${subjectId}`)
+        if (project === null) throw new GatewayInputError(`unknown project ${subjectId}`)
         if (tokenLimit === 'inherit' && costLimit === 'inherit') {
           await client.query('DELETE FROM harness.project_quotas WHERE project_id=$1', [project])
           return
@@ -1625,7 +1625,7 @@ export class PostgresModelGovernanceService {
         return
       }
       const user = await this.mutationUser(client, publicId)
-      if (user === null) throw new Error(`unknown user ${subjectId}`)
+      if (user === null) throw new GatewayInputError(`unknown user ${subjectId}`)
       if (tokenLimit === 'inherit' && costLimit === 'inherit') {
         await client.query('DELETE FROM harness.user_quotas WHERE user_id=$1', [user])
         return
@@ -1645,7 +1645,7 @@ export class PostgresModelGovernanceService {
 
   async projectQuota(projectId: number): Promise<ProjectQuotaView> {
     const project = await internalProjectId(this.context.pool, this.context.organizationId, projectId)
-    if (project === null) throw new Error(`unknown project ${String(projectId)}`)
+    if (project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
     const quota = await this.context.pool.query<{ token_limit: string | null; company_cost_limit: string | null }>(`SELECT
       token_limit::text,company_cost_limit::text FROM harness.project_quotas WHERE project_id=$1`, [project])
     const projectLimits = quota.rows[0]
@@ -1675,7 +1675,7 @@ export class PostgresModelGovernanceService {
 
   async userQuota(userId: number): Promise<UserQuotaView> {
     const user = await internalUserId(this.context.pool, this.context.organizationId, userId)
-    if (user === null) throw new Error(`unknown user ${String(userId)}`)
+    if (user === null) throw new GatewayInputError(`unknown user ${String(userId)}`)
     const result = await this.context.pool.query<{
       token_mode: 'inherit' | 'unlimited' | 'custom'
       token_limit: string | null
@@ -2030,7 +2030,7 @@ export class PostgresModelGovernanceService {
     const project = projectId === undefined
       ? undefined
       : await internalProjectId(this.context.pool, this.context.organizationId, projectId)
-    if (projectId !== undefined && project === null) throw new Error(`unknown project ${String(projectId)}`)
+    if (projectId !== undefined && project === null) throw new GatewayInputError(`unknown project ${String(projectId)}`)
     const projectInternalId = project ?? undefined
     const rows = await this.contributorRows(this.context.pool, month, projectInternalId)
     const unattributed = await this.usageTotalsWhere(
@@ -2278,7 +2278,7 @@ export class PostgresModelGovernanceService {
         ON m.organization_id=u.organization_id AND m.user_id=u.id
       WHERE u.organization_id=$1 AND u.public_id=$2`, [this.context.organizationId, userId])
     const identity = user.rows[0]
-    if (identity === undefined) throw new Error(`unknown user ${String(userId)}`)
+    if (identity === undefined) throw new GatewayInputError(`unknown user ${String(userId)}`)
     const row = await this.usageTotals(queryable, { kind: 'user', id: userId }, identity.id, month)
     const userQuota = await queryable.query<{
       token_mode: 'inherit' | 'unlimited' | 'custom'
@@ -2320,7 +2320,7 @@ export class PostgresModelGovernanceService {
     const project = await queryable.query<{ id: string }>(`SELECT id FROM harness.projects
       WHERE organization_id=$1 AND public_id=$2`, [this.context.organizationId, projectId])
     const identity = project.rows[0]
-    if (identity === undefined) throw new Error(`unknown project ${String(projectId)}`)
+    if (identity === undefined) throw new GatewayInputError(`unknown project ${String(projectId)}`)
     const row = await this.usageTotals(queryable, { kind: 'project', id: projectId }, identity.id, month)
     const quota = await queryable.query<{ token_limit: string | null; company_cost_limit: string | null }>(`SELECT
       token_limit::text,company_cost_limit::text FROM harness.project_quotas WHERE project_id=$1`, [identity.id])

@@ -893,6 +893,20 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
     expect(await readFile(record)).toEqual(encoded)
   })
 
+  it('refuses incomplete and oversized repair records without rewriting the generation', async () => {
+    const root = await freshRoot()
+    const path = join(root, 'original')
+    const record = join(root, 'pending')
+    const bytes = await compressZstdFrame(JSON.stringify(toHeaderLine(meta('unfinished'))) + '\n')
+    await writeFile(path, bytes)
+    const original = await readStableJsonlFile(path)
+    await writeFile(record, Buffer.alloc(1))
+    await expect(readTailRepair(record, original, bytes.length)).rejects.toThrow('does not match')
+    await writeFile(record, Buffer.alloc(bytes.length + 1024))
+    await expect(readTailRepair(record, original, bytes.length)).rejects.toMatchObject({ code: 'too-large' })
+    expect(await readFile(path)).toEqual(bytes)
+  })
+
   it('drops a frame torn in its header before it has produced plaintext', async () => {
     const root = await freshRoot()
     const ctx = await mount(root)

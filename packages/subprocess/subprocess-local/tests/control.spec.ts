@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { once } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { SubprocessHandle, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { SUBPROCESS_CONTROL_ENV, SUBPROCESS_CONTROL_FD } from '@deepseek-ai/dsh-subprocess/control'
@@ -30,14 +30,17 @@ afterEach(async () => {
 })
 
 describe('managed subprocess control pipe', () => {
-  it('matches explicitly supplied marker names using the host environment rules', () => {
+  it.each(['win32', 'linux'])('compares supplied marker names using %s environment rules', (platform) => {
+    vi.stubGlobal('process', Object.create(process, { platform: { value: platform } }))
     const key = SUBPROCESS_CONTROL_ENV.toLowerCase()
     const env = { [key]: 'local' }
-    if (process.platform === 'win32') {
-      expect(() => controlEnvironment(env, 'pipe')).toThrow('reserved')
-    } else {
-      expect(controlEnvironment(env, 'pipe')).toEqual({ [key]: 'local', [SUBPROCESS_CONTROL_ENV]: 'pipe' })
-    }
+    try {
+      if (platform === 'win32') {
+        expect(() => controlEnvironment(env, 'pipe')).toThrow('reserved')
+      } else {
+        expect(controlEnvironment(env, 'pipe')).toEqual({ [key]: 'local', [SUBPROCESS_CONTROL_ENV]: 'pipe' })
+      }
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('treats a missing or null native fd 7 as absent and preserves a requested duplex', () => {

@@ -295,7 +295,6 @@ def write_advanced_profile_patch(
             },
         },
         {"insert": [
-            {"id": "ptc-runtime", "name": "@deepseek-ai/dsh-ptc-runtime-node"},
             {"id": "cordis-host-runner", "name": "@deepseek-ai/dsh-cordis-host-runner"},
             {"id": "cordis-tool", "name": "@deepseek-ai/dsh-tool-cordis"},
         ]},
@@ -1964,40 +1963,52 @@ def smoke_packaged_runner(executable: Path) -> None:
         target_script = (
             "import os,sys; "
             "ok = (os.getcwd() == os.environ['PACKAGED_RUNNER_EXPECTED_CWD'] "
-            "and os.environ.get('DSH_SUBPROCESS_RUNNER') == 'target-collision-restored'); "
+            "and os.environ.get('DSH_SUBPROCESS_RUNNER') == 'target-collision-restored' "
+            "and 'DSH_SUBPROCESS_REQUEST_KEY' not in os.environ); "
             "sys.exit(7 if ok else 9)"
         )
+        node = shutil.which("node")
+        if node is None:
+            raise AssertionError("packaged runner smoke requires node on PATH")
         if not IS_WINDOWS:
-            request_path = root / "launch-request.json"
-            target_env = dict(os.environ)
-            target_env["DSH_SUBPROCESS_RUNNER"] = "target-collision-restored"
-            target_env["PACKAGED_RUNNER_EXPECTED_CWD"] = str(root)
-            request_path.write_text(
-                json.dumps({"cwd": str(root), "env": target_env}),
-                encoding="utf-8",
-            )
-            request_path.chmod(0o600)
-            environment = dict(os.environ)
-            environment["DSH_SUBPROCESS_RUNNER"] = str(request_path)
+            # Use the same one-shot request writer as the Host. Keep its key inside
+            # the parent process and verify that the executable consumes the file.
             result = subprocess.run(
-                [str(executable), "--", sys.executable, "-c", target_script],
-                cwd=root,
-                env=environment,
+                [node, "--import", "tsx/esm", "--input-type=module", "-", str(executable), sys.executable, str(root), target_script],
+                cwd=Path(__file__).resolve().parents[1],
+                input="""import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { cleanupLinuxLaunchFiles, createLinuxLaunchFiles, LINUX_REQUEST_KEY_ENV } from './packages/subprocess/subprocess-local/src/runner-protocol.ts'
+const [runtime, target, cwd, script] = process.argv.slice(2)
+const env = { ...process.env, DSH_SUBPROCESS_RUNNER: 'target-collision-restored', PACKAGED_RUNNER_EXPECTED_CWD: cwd }
+delete env[LINUX_REQUEST_KEY_ENV]
+const files = createLinuxLaunchFiles({ cwd, env })
+try {
+  const child = spawnSync(runtime, ['--', target, '-c', script], {
+    cwd,
+    env: { ...process.env, DSH_SUBPROCESS_RUNNER: files.requestPath, [LINUX_REQUEST_KEY_ENV]: files.requestKey },
+    stdio: ['ignore', 'inherit', 'inherit'],
+    timeout: 30000,
+  })
+  if (child.error) throw child.error
+  if (existsSync(files.requestPath) || existsSync(files.startupErrorPath)) throw new Error('runner did not consume the launch request successfully')
+  process.exitCode = child.status ?? 1
+} finally {
+  cleanupLinuxLaunchFiles(files)
+}
+""",
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=40,
                 check=False,
             )
-            if result.returncode != 7 or request_path.exists() or (root / "startup-error.json").exists():
+            if result.returncode != 7:
                 raise AssertionError(
                     "packaged POSIX runner failed: "
                     f"exit={result.returncode}; stdout={result.stdout!r}; stderr={result.stderr!r}"
                 )
             return
 
-        node = shutil.which("node")
-        if node is None:
-            raise AssertionError("packaged Windows runner smoke requires node on PATH")
         helper = root / "windows-runner-smoke.mjs"
         helper.write_text(
             """import { spawn } from 'node:child_process'
@@ -2022,6 +2033,7 @@ const result = await new Promise((resolve, reject) => {
       cwd,
       env: {
         ...process.env,
+        DSH_SUBPROCESS_REQUEST_KEY: undefined,
         DSH_SUBPROCESS_RUNNER: 'target-collision-restored',
         PACKAGED_RUNNER_EXPECTED_CWD: cwd,
       },

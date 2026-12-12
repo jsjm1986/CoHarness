@@ -1,3 +1,4 @@
+import { GatewayInputError } from './input-error.ts'
 import { discoverModelsAtEndpoint } from '@deepseek-ai/dsh-llm/discovery'
 import { ORGANIZATION_PROVIDER_PATTERN, type ModelProviderProtocol } from './model-governance.ts'
 import { ORGANIZATION_MODEL_SETTINGS_SCHEMA } from './organization-model-settings-schema.ts'
@@ -352,13 +353,23 @@ export async function discoverOrganizationModels(request: {
   allowPrivateNetwork: boolean
 }): Promise<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>> {
   if (request.baseURL === undefined || request.baseURL.trim() === '') {
-    throw new Error('set a baseURL before discovering models')
+    throw new GatewayInputError('set a baseURL before discovering models')
   }
-  return [...await discoverModelsAtEndpoint({
-    baseURL: request.baseURL,
-    ...(request.api === undefined ? {} : { api: request.api }),
-    ...(request.apiKey === undefined ? {} : { apiKey: request.apiKey }),
-    ...(request.signal === undefined ? {} : { signal: request.signal }),
-    ...(request.allowPrivateNetwork ? {} : { fetch: publicNetworkFetch }),
-  })]
+  try {
+    return [...await discoverModelsAtEndpoint({
+      baseURL: request.baseURL,
+      ...(request.api === undefined ? {} : { api: request.api }),
+      ...(request.apiKey === undefined ? {} : { apiKey: request.apiKey }),
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
+      ...(request.allowPrivateNetwork ? {} : { fetch: publicNetworkFetch }),
+    })]
+  } catch (error) {
+    request.signal?.throwIfAborted()
+    // Discovery errors can include the upstream URL or response body.
+    if (error instanceof Error && 'code' in error) {
+      if (error.code === 'DISCOVERY_FAILED') throw new GatewayInputError('model-discovery-failed')
+      if (error.code === 'INVALID_CREDENTIAL') throw new GatewayInputError('invalid-model-credential')
+    }
+    throw error
+  }
 }

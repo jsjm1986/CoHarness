@@ -1,9 +1,9 @@
 /** Private, bounded document copies retained for the desktop applications launched by one Host. */
 import { constants, type BigIntStats } from 'node:fs'
-import { lstat, mkdtemp, open, rm } from 'node:fs/promises'
+import { lstat, mkdtemp, open, readdir, rm, rmdir } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { desktopCopyRoot, recordDesktopCopy, recoverDesktopCopies } from './desktop-copy-recovery.ts'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { preserveDesktopDocumentOrigin } from './desktop-document-origin.ts'
 
 /** Default disk reservation for all active and retained desktop copies in one Host. */
@@ -36,6 +36,29 @@ export function sameDesktopDocument(expected: BigIntStats, current: BigIntStats)
 
 function changed(): DesktopDocumentRefusal {
   return new DesktopDocumentRefusal('The document changed during opening. Select it again.')
+}
+
+function missing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === 'ENOENT'
+}
+
+/** Include editor-created neighbors in the allowance and leave those directories intact. */
+async function inspectHandoff(handoff: NonNullable<Reservation['handoff']>) {
+  const directory = dirname(handoff.path)
+  let bytes = 0n
+  let unchanged = false
+  let names: string[]
+  try { names = await readdir(directory) }
+  catch (error) {
+    if (!missing(error)) throw error
+    names = []
+  }
+  for (const name of names) {
+    const current = await lstat(join(directory, name), { bigint: true })
+    bytes += current.size
+    unchanged = names.length === 1 && name === basename(handoff.path) && sameDesktopDocument(handoff.revision, current)
+  }
+  return { files: names.length, bytes, unchanged }
 }
 
 /** Holds a unique private directory per handoff, including while an OS handler is being selected or launched. */
@@ -71,6 +94,7 @@ export class DesktopDocumentCopies {
     const admission = this.admission.then(() => this.reserve(root, Number(expected.size), signal))
     this.admission = admission.then(() => {}, () => {})
     const entry = await admission
+    let accepted = false
     try {
       await using source = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
       if (!sameDesktopDocument(expected, await source.stat({ bigint: true }))) throw changed()
@@ -98,11 +122,15 @@ export class DesktopDocumentCopies {
       const digest = hash.digest('hex')
       await recordDesktopCopy(entry.directory, revision, digest, this.minRetentionMs)
       signal.throwIfAborted()
-      await launch(copy, signal)
-      entry.handoff = { path: copy, revision, protectedUntil: performance.now() + this.minRetentionMs }
+      try {
+        await launch(copy, signal)
+        accepted = true
+      } finally {
+        entry.handoff = { path: copy, revision, protectedUntil: performance.now() + this.minRetentionMs }
+      }
       await recordDesktopCopy(entry.directory, revision, digest, this.minRetentionMs)
     } finally {
-      if (!entry.handoff) await this.remove(entry)
+      if (!accepted) await this.remove(entry)
     }
   }
 
@@ -110,60 +138,71 @@ export class DesktopDocumentCopies {
     signal.throwIfAborted()
     const candidates: { entry: Reservation; protectedUntil: number }[] = []
     const retained = await recoverDesktopCopies(root, signal)
+    let files = retained.files
     let reserved = retained.bytes
     let protectedBytes = retained.bytes
     for (const entry of this.entries) {
       signal.throwIfAborted()
       const handoff = entry.handoff
       if (!handoff) {
+        files++
         reserved += BigInt(entry.bytes)
         protectedBytes += BigInt(entry.bytes)
         continue
       }
-      const current = await lstat(handoff.path, { bigint: true }).catch((error: unknown) => {
-        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
-        throw error
-      })
-      if (current === undefined) {
-        await this.remove(entry)
+      const current = await inspectHandoff(handoff)
+      if (!current.files) {
+        if (!await this.remove(entry)) throw changed()
         continue
       }
-      reserved += current.size
-      if (performance.now() >= handoff.protectedUntil && sameDesktopDocument(handoff.revision, current)) {
+      files += current.files
+      reserved += current.bytes
+      if (performance.now() >= handoff.protectedUntil && current.unchanged) {
         candidates.push({ entry, protectedUntil: handoff.protectedUntil })
-      } else protectedBytes += current.size
+      } else protectedBytes += current.bytes
     }
     const remaining = BigInt(this.maxBytes - bytes)
     const busy = () => new DesktopDocumentRefusal('Desktop document copies are busy. Try again or reveal the original in the file manager.')
-    if (this.entries.size + retained.files - candidates.length >= this.maxFiles || protectedBytes > remaining) throw busy()
+    if (files - candidates.length >= this.maxFiles || protectedBytes > remaining) throw busy()
     candidates.sort((a, b) => a.protectedUntil - b.protectedUntil)
     for (const { entry } of candidates) {
-      if (this.entries.size + retained.files < this.maxFiles && reserved <= remaining) break
+      if (files < this.maxFiles && reserved <= remaining) break
       signal.throwIfAborted()
       try {
-        await this.remove(entry)
+        if (!await this.remove(entry)) throw changed()
       } catch (error: unknown) {
         if (error instanceof Error && 'code' in error && ['EBUSY', 'EPERM', 'EACCES'].includes(String(error.code))) continue
         throw error
       }
+      files--
       reserved -= BigInt(entry.bytes)
     }
     signal.throwIfAborted()
-    if (this.entries.size + retained.files >= this.maxFiles || reserved > remaining) throw busy()
+    if (files >= this.maxFiles || reserved > remaining) throw busy()
     const entry: Reservation = { bytes }
     this.entries.add(entry)
     return entry
   }
 
-  private async remove(entry: Reservation): Promise<void> {
+  private async remove(entry: Reservation): Promise<boolean> {
     if (entry.directory !== undefined) {
-      await rm(entry.directory, { recursive: true, force: true })
+      if (entry.handoff) {
+        const current = await inspectHandoff(entry.handoff)
+        if (current.files && !current.unchanged) return false
+        if (current.unchanged) await rm(entry.handoff.path, { force: true })
+        try { await rmdir(entry.directory) }
+        catch (error) { if (!missing(error)) throw error }
+      } else {
+        // The directory has not been given to a desktop application yet.
+        await rm(entry.directory, { recursive: true, force: true })
+      }
       await rm(entry.directory + '.json', { force: true })
     }
     this.entries.delete(entry)
+    return true
   }
 
-  /** Remove this Host's private copies after its desktop requests have drained. */
+  /** Retire unchanged single-file handoffs after this Host's desktop requests have drained. */
   async dispose(): Promise<void> {
     const failures: unknown[] = []
     for (const entry of this.entries) {

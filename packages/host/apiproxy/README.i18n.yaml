@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/host/apiproxy/README.md
 document:
-  en: 9d867e5b3d29463931cfc581938c4fca86d1645e
-  zh: 1f896e34a8b208343df36200361d75ab2a049ae8
+  en: c10b61c2033f48bb505f7964ab4429c5accb6a7f
+  zh: bd33c5694d89743926f3d679f060102907e42cf4
 /:
   en: 58a220bf8b4cd5b4
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: 9d22725372a187b5
   zh: 359e47d88a0b5906
 /deepseek-ai-dsh-host-apiproxy/contract-layer-api:
-  en: 0ddddf21cd97af08
-  zh: a0656afaa5929aec
+  en: 9a6bf4c3373b3d43
+  zh: 5280eac14b1d559d
 /deepseek-ai-dsh-host-apiproxy/carrier-layer-client-root:
   en: 883971b7ace22122
   zh: 69b74cf0c2df8f5a

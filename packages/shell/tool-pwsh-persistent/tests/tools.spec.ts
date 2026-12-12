@@ -89,6 +89,7 @@ type StubMode =
   | 'unknown-exit'
   | 'wait-for-abort'
   | 'end-on-abort'
+  | 'reject-on-abort'
   | 'idle-then-normal'
   | 'large'
   | 'nonzero'
@@ -141,7 +142,7 @@ class StubTerminalSession implements TerminalBackendSession {
     this.sends += 1
     if (this.mode === 'send-error') throw new Error('stub send failed')
     if (this.throwOnSend) throw new Error('PTY session has exited')
-    if (this.mode === 'wait-for-abort' || this.mode === 'end-on-abort') {
+    if (this.mode === 'wait-for-abort' || this.mode === 'end-on-abort' || this.mode === 'reject-on-abort') {
       const done = new Promise<ReturnType<StubTerminalSession['result']>>((resolve) => {
         request.signal?.addEventListener('abort', () => {
           const start = START_PATTERN.exec(request.text)?.[0]
@@ -153,7 +154,10 @@ class StubTerminalSession implements TerminalBackendSession {
           resolve(this.result(output, 'stdin_read'))
         }, { once: true })
       })
-      return this.operation(done)
+      return this.operation(done.then((result) => {
+        if (this.mode === 'reject-on-abort') request.signal?.throwIfAborted()
+        return result
+      }))
     }
     if (this.mode === 'idle-then-normal') {
       this.mode = 'normal'
@@ -739,7 +743,25 @@ describe('tool-pwsh-persistent', () => {
     expect(stub.sessions[0]?.closed).toContain('persistent pwsh command timed out')
   })
 
-  it.each(['wait-for-abort', 'end-on-abort'] as const)(
+  it('stops before the next send when cancelled between idle polls', async () => {
+    const { ctx, owner, stub } = await setup()
+    await call(ctx, owner, 'warm up')
+    const session = stub.sessions[0]!
+    session.mode = 'idle-then-normal'
+    const controller = new AbortController()
+    const read = ctx.terminals.read.bind(ctx.terminals)
+    vi.spyOn(ctx.terminals, 'read').mockImplementationOnce((...args) => {
+      const page = read(...args)
+      queueMicrotask(() => { controller.abort({ kind: 'user' }) })
+      return page
+    })
+    const result = await call(ctx, owner, 'idle', controller.signal)
+    expect(result.error?.info?.code).toBe('ABORTED')
+    expect(session.sends).toBe(2)
+    expect(session.closed).toContain('persistent pwsh command aborted')
+  })
+
+  it.each(['wait-for-abort', 'end-on-abort', 'reject-on-abort'] as const)(
     'cancels %s work, resets the shell, and releases a queued call',
     async (mode) => {
       const { ctx, owner, stub } = await setup({ backendType: 'stub', timeoutMs: 5_000 })

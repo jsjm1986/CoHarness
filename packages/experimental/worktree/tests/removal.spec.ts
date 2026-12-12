@@ -140,6 +140,8 @@ describe('safe worktree removal', () => {
     const { ctx, agent, worktree } = await fixture()
     const pool = join(worktree.path, '.agents/worktrees')
     await mkdir(pool, { recursive: true })
+    await writeFile(join(pool, '.gitignore'), '* ')
+    expect(await remove(ctx, agent, worktree)).toBe(false)
     await writeFile(join(pool, '.gitignore'), '*\n# local\n')
     expect(await remove(ctx, agent, worktree)).toBe(false)
     await writeFile(join(pool, '.gitignore'), '*\n')

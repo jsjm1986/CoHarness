@@ -141,6 +141,21 @@ it('keeps a centred surface point under the pointer while crossing into overflow
   }
 })
 
+it('keeps the pointer over the same scroll position when a virtual spacer has no page', () => {
+  const view = render(<ZoomViewport preference={{ kind: 'fixed', scale: 1 }} intrinsicWidth={300}
+    labels={{ controls: 'Zoom controls', menu: 'Choose zoom', out: 'Zoom out', into: 'Zoom in',
+      fitWidth: 'Fit width', value: percent => `${String(percent)}%` }} signal={new AbortController().signal}
+    onPreference={() => {}}>
+    <div data-document-zoom-row><div hidden data-document-zoom-surface /></div>
+  </ZoomViewport>)
+  const scrollport = view.container.querySelector('[data-document-zoom-scrollport]') as HTMLElement
+  const row = view.container.querySelector('[data-document-zoom-row]')
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => row })
+  scrollport.scrollTop = 80
+  fireEvent.wheel(scrollport, { ctrlKey: true, clientX: 50, clientY: 20, deltaY: -20 })
+  expect(scrollport.scrollTop).toBeCloseTo(100 * Math.exp(0.2) - 20)
+})
+
 it.each([20, 480])('anchors the current page across a fixed virtual spacer at margin x=%i', (clientX) => {
   const view = render(<ZoomViewport preference={{ kind: 'fixed', scale: 1 }} intrinsicWidth={300}
     labels={{ controls: 'Zoom controls', menu: 'Choose zoom', out: 'Zoom out', into: 'Zoom in',

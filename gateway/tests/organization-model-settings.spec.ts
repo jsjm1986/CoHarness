@@ -148,6 +148,17 @@ describe('organization model discovery', () => {
     expect(requests[0]?.headers.get('x-api-key')).toBeNull()
   })
 
+  it('keeps discovery failure details and rejected credentials out of input errors', async () => {
+    const request = { baseURL: 'https://gateway.example.test/private', allowPrivateNetwork: true }
+    vi.stubGlobal('fetch', async () => new Response('private upstream reply', { status: 403 }))
+    await expect(discoverOrganizationModels(request)).rejects.toMatchObject({
+      name: 'GatewayInputError', message: 'model-discovery-failed',
+    })
+    await expect(discoverOrganizationModels({ ...request, apiKey: 'fixture\ncredential' })).rejects.toMatchObject({
+      name: 'GatewayInputError', message: 'invalid-model-credential',
+    })
+  })
+
   it('uses the shared Anthropic listing path and authentication headers', async () => {
     const requests: Array<{ url: string; headers: Headers }> = []
     vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {

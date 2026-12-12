@@ -186,11 +186,14 @@ export function staticLinked(packageRef: string, libEntry: readonly string[]): B
  * The roster has no separate list: gates load each package's own
  * `tsdown.config.ts`, call it for the Client face, and ask this.
  * @param configs - configs a package's build-face function returned.
- * @returns true when at least one config was built by {@link staticLinked}.
+ * @returns true when a plugin or nested plugin list contains the synchronous marker from {@link staticLinked}.
  */
 export function isStaticLinkedConfig(configs: readonly UserConfig[]): boolean {
-  return configs.some(config => (config.plugins as readonly { name?: string }[] | undefined ?? [])
-    .some(plugin => plugin.name === STATIC_LINKED_PLUGIN))
+  function hasMarker(plugin: UserConfig['plugins']): boolean {
+    if (Array.isArray(plugin)) return plugin.some(hasMarker)
+    return typeof plugin === 'object' && plugin !== null && 'name' in plugin && plugin.name === STATIC_LINKED_PLUGIN
+  }
+  return configs.some(config => hasMarker(config.plugins))
 }
 
 /**

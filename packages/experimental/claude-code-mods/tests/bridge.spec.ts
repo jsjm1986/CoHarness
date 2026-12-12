@@ -901,7 +901,7 @@ describe('turn.complete reasons and sessions the bridge did not follow from the 
     expect(lines()).toHaveLength(4)
   })
 
-  it('finishes session.end before starting a new Agent with the same Session id', async () => {
+  it.each(['direct', 'rejected'] as const)('finishes session.end before reusing an Agent id after a %s reopen', async (mode) => {
     const order: string[] = []
     const entered = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
@@ -927,6 +927,13 @@ describe('turn.complete reasons and sessions the bridge did not follow from the 
     const first = await create()
     await first.dispose()
     await entered.promise
+    onTestFinished(() => { release.resolve(undefined) })
+    if (mode === 'rejected') {
+      const reject = h.ctx.on('agent/created', () => { throw new Error('setup refused') }, { prepend: true })
+      try {
+        await expect(create()).rejects.toThrow('setup refused')
+      } finally { reject() }
+    }
     const admitted = Promise.withResolvers<undefined>()
     h.ctx.on('agent/created', () => { admitted.resolve(undefined) }, { prepend: true })
     const resuming = create()

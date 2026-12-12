@@ -111,7 +111,7 @@ A call whose service is not composed rejects with the missing service's package 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-Removing one mod releases its commands and tools from all live Agents. Reopening a Session waits for its previous `session.end` and timer cleanup. Bridge shutdown waits for admitted `$.store` operations before closing the domain. `$.fs.read` checks the UTF-8 bytes as text arrives, including when the file size is unknown.
+Removing one mod releases its commands and tools from all live Agents. Reopening a Session waits for its previous `session.end` and timer cleanup, even if another attempt to reopen it failed during setup. Bridge shutdown waits for admitted `$.store` operations before closing the domain. `$.fs.read` checks the UTF-8 bytes as text arrives, including when the file size is unknown.
 
 <details>
 <summary>Implementation internals — click to expand</summary>

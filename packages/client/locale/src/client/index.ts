@@ -378,8 +378,8 @@ export class LocaleRuntime {
    * the typed form: each dictionary is checked against the namespace's
    * {@link LocaleNamespaceMap} key union (a missing or extra key is a
    * compile error), and every shipped locale is required (bilingual balance
-   * enforced at registration). Duplicate (ns, locale) throws (single occupant; a
-   * namespace's texts have one owner). Registration bumps the revision so
+   * enforced at registration). A duplicate locale, including a case variant in the
+   * same batch, rejects the entire registration. Registration bumps the revision so
    * mounted outlets pick up late-arriving dictionaries.
    * @param ns - a namespace merged into LocaleNamespaceMap.
    * @param dicts - complete dictionaries keyed by built-in locale id.
@@ -401,38 +401,26 @@ export class LocaleRuntime {
       // Overload guarantees dict on the single-locale arm.
       ? [[localeOrDicts, dict as LocaleDict]]
       : Object.entries(localeOrDicts)
-    for (const [locale] of pairs) {
+    const locales = this.dicts.get(ns) ?? new Map<string, LocaleDict>()
+    const additions = new Map<string, LocaleDict>()
+    for (const [locale, entries] of pairs) {
       if (!LOCALE_ID_PATTERN.test(locale)) {
         throw new Error(`locale id "${locale}" is not a BCP 47-style tag`)
       }
+      const key = localeKey(locale)
+      if (locales.has(key) || additions.has(key)) throw new Error(`locale namespace "${ns}" already has locale "${locale}"`)
+      additions.set(key, entries)
     }
-    let locales = this.dicts.get(ns)
-    if (!locales) {
-      locales = new Map()
-      this.dicts.set(ns, locales)
-    }
-    for (const [locale] of pairs) {
-      if (locales.has(localeKey(locale))) throw new Error(`locale namespace "${ns}" already has locale "${locale}"`)
-    }
-    for (const [locale, entries] of pairs) locales.set(localeKey(locale), entries)
+    for (const [key, entries] of additions) locales.set(key, entries)
+    this.dicts.set(ns, locales)
     this.publish(this.snapshot.active, false)
     let disposed = false
     return () => {
       if (disposed) return
       disposed = true
-      const owner = this.dicts.get(ns)
-      /* v8 ignore next -- defensive: a namespace's locales map is created on
-       * first register and never removed, so the disposer always finds it. */
-      if (!owner) return
-      let removed = false
-      for (const [locale, entries] of pairs) {
-        const key = localeKey(locale)
-        if (owner.get(key) === entries) {
-          owner.delete(key)
-          removed = true
-        }
-      }
-      if (removed) this.publish(this.snapshot.active, false)
+      for (const key of additions.keys()) locales.delete(key)
+      if (locales.size === 0) this.dicts.delete(ns)
+      this.publish(this.snapshot.active, false)
     }
   }
 

@@ -336,6 +336,9 @@ export class ClaudeCodeMods extends TypertRemoteService {
 
     ctx.on('agent/disposed', ({ agent }) => {
       const sessionId = agent.session.id
+      // A creation listener can reject the next Agent before this bridge receives it.
+      // The prior generation still owns the hooks and state for this Session.
+      if (ending.has(sessionId)) return
       turns.delete(sessionId)
       startedTurns.delete(sessionId)
       // The agent's scoped registrations unwound with its context; only the bookkeeping remains.
@@ -350,7 +353,7 @@ export class ClaudeCodeMods extends TypertRemoteService {
         ).then(forget, forget))
         : detached.track('session cleanup', forget())
       ending.set(sessionId, done)
-      void done.then(() => { if (ending.get(sessionId) === done) ending.delete(sessionId) })
+      void done.then(() => { ending.delete(sessionId) })
     })
 
     ctx.on('agent/pre-step', async ({ agent, messages, turn, signal }, next): Promise<PreStepDecision> => {

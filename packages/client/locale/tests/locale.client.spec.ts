@@ -4,6 +4,8 @@ import { Context } from '@deepseek-ai/cordis'
 import { stubSettingsScope, type StubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
 import type { LocaleSettings, LocaleSnapshot } from '@deepseek-ai/dsh-client-locale/client'
 import { FALLBACK_LOCALE, LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { en, zh } from '../src/locales/settings.ts'
+
 const make = (host?: StubSettingsScope<LocaleSettings>): {
   ctx: Context
   svc: LocaleRuntime
@@ -96,6 +98,25 @@ describe('LocaleRuntime', () => {
     const { svc } = make()
     expect(svc.bind('a')).toBe(svc.bind('a'))
     expect(svc.bind('a')).not.toBe(svc.bind('b'))
+  })
+
+  it('rejects case variants in a single batch without publishing any of its dictionaries', () => {
+    const { svc } = make()
+    const previous = svc.getSnapshot()
+    const dictionaries = { en, zh, ZH: en }
+    expect(() => svc.register('settings.locale', dictionaries)).toThrow('already has locale "ZH"')
+    expect(svc.getSnapshot()).toBe(previous)
+    const dispose = svc.register('settings.locale', { en, zh })
+    const releaseFrench = svc.register('settings.locale', 'fr', { 'language.title': 'Langue' })
+    const t = svc.bind('settings.locale')
+    expect(t('language.title')).toBe(zh['language.title'])
+    dispose()
+    expect(t('language.title')).toBe('language.title')
+    svc.addLanguage({ id: 'fr', label: 'Français', fallback: 'en' })
+    svc.setLocale('fr')
+    expect(t('language.title')).toBe('Langue')
+    releaseFrench()
+    expect(t('language.title')).toBe('language.title')
   })
 
   it('keeps a re-registered dictionary when its first disposer runs again', () => {
