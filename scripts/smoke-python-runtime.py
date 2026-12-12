@@ -30,6 +30,9 @@ if TYPE_CHECKING:
     from deepseek_harness import RunResult
 
 
+runtime_workspace = runpy.run_path(Path(__file__).resolve().parent / "fixtures/runtime-workspace.py")["runtime_workspace"]
+
+
 EXPECTED_TEXT = "runtime smoke ok"
 LIVE_API_SENTINEL = "PYTHON_SDK_LIVE_OK"
 
@@ -968,8 +971,7 @@ def smoke_sdk_authoring(base_url: str, executable: Path, update_snapshots: bool)
     resources = executable.with_name(executable.name.removeprefix("deepseek-harness-sdk-runtime-").removesuffix(".exe"))
     manifest = json.loads((resources / "primary-runtime/runtime.json").read_text())
     for mode in ("default", "replacement", "disabled"):
-        with tempfile.TemporaryDirectory(prefix="dsh-sdk-authoring-") as temporary:
-            root = Path(temporary).resolve()
+        with runtime_workspace(prefix="dsh-sdk-authoring-") as root:
             home = root / "home"
             if mode == "replacement":
                 skill = home / "skills/office-docx/SKILL.md"
@@ -1189,8 +1191,7 @@ def smoke_sdk_live() -> None:
     if not base_url:
         raise AssertionError("sdk-live requires an explicit DEEPSEEK_BASE_URL")
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-live-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-live-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         marker = root / "live-api-marker.txt"
@@ -1295,8 +1296,7 @@ def safe_turn_end(value: object) -> object:
 def smoke_sdk_default(base_url: str) -> None:
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-default-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-default-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         with DeepSeekHarness(
@@ -1326,8 +1326,7 @@ def smoke_sdk_custom(base_url: str, executable: Path) -> None:
         ("ptc", ((CODE_PROMPT, CODE_WORKER_TEXT),)),
     )
     for mode, turns in cases:
-        with tempfile.TemporaryDirectory(prefix=f"dsh-sdk-custom-{mode}-") as temporary:
-            root = Path(temporary).resolve()
+        with runtime_workspace(prefix=f"dsh-sdk-custom-{mode}-") as root:
             dsh_home = root / "home"
             sessions = dsh_home / "sessions"
             patch = write_advanced_profile_patch(root, "custom.patch.yml", sessions, mode)
@@ -1361,8 +1360,7 @@ def smoke_sdk_minimal(
 
     # One mock model serves every scenario of a run, so the snapshot takes this turn's slice.
     first_request = len(MockModelHandler.requests)
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-minimal-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-minimal-") as root:
         editor_path = root / "created.txt"
         prompt = MINIMAL_PROMPT if in_history else f"{MINIMAL_PROMPT}\n{MINIMAL_EDITOR_PATH_PREFIX}{editor_path}"
         dsh_home = root / "home"
@@ -1428,8 +1426,7 @@ def smoke_sdk_dynamic_tools(base_url: str, executable: Path, update_snapshots: b
     from deepseek_harness import DeepSeekHarness
 
     first_request = len(MockModelHandler.requests)
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-dynamic-tools-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-dynamic-tools-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         task = root / "dynamic-tool-task.txt"
@@ -1469,8 +1466,7 @@ def smoke_sdk_fs_search(base_url: str, executable: Path) -> None:
     """Exercise real grep and glob spawns through the packaged executable."""
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-fs-search-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-fs-search-") as root:
         (root / "needle.txt").write_text(f"{FS_SEARCH_MARKER}\n")
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
@@ -1499,8 +1495,7 @@ def smoke_sdk_spawn_node(base_url: str, executable: Path) -> None:
     """A shell command starting with `node` must reach the machine's Node, not the executable."""
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-spawn-node-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-spawn-node-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         patch = write_profile_patch(root, "spawn-node.patch.yml", sessions, [])
@@ -1529,8 +1524,7 @@ def smoke_sdk_mcp(base_url: str, executable: Path | None) -> None:
     """Discover and call an external stdio MCP tool through the packaged client."""
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-mcp-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-mcp-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         server_script = root / "mcp_server.py"
@@ -1566,8 +1560,7 @@ def smoke_sdk_profile_plugin(base_url: str) -> None:
     """Install an external bundle through Python's dsh command and load it in the SDK."""
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-profile-plugin-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-profile-plugin-") as root:
         dsh_home = root / "home"
         plugin = root / "plugin"
         plugin.mkdir()
@@ -1656,8 +1649,7 @@ def smoke_sdk_snapshot_mode(
     """Drive one supported presentation through the SDK and persistent Session log."""
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-snapshot-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-snapshot-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         patch = write_advanced_profile_patch(root, "snapshot.patch.yml", sessions, mode)
@@ -1737,8 +1729,7 @@ def smoke_sdk_restart_snapshot(base_url: str, executable: Path, update_snapshots
     """Check isolated sessions and explicit history restoration across runtime restarts."""
     from deepseek_harness import DeepSeekHarness
 
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-restart-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-restart-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         patch = write_advanced_profile_patch(root, "restart.patch.yml", sessions)
@@ -1845,8 +1836,7 @@ def smoke_sdk_scheduler_recovery(base_url: str, executable: Path, update_snapsho
     from deepseek_harness import DeepSeekHarness
 
     first_request = len(MockModelHandler.requests)
-    with tempfile.TemporaryDirectory(prefix="dsh-sdk-scheduler-recovery-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-sdk-scheduler-recovery-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         base_patch = write_advanced_profile_patch(root, "base.patch.yml", sessions)
@@ -1932,8 +1922,7 @@ def smoke_sdk_scheduler_recovery(base_url: str, executable: Path, update_snapsho
 
 
 def smoke_direct(base_url: str, executable: Path) -> None:
-    with tempfile.TemporaryDirectory(prefix="dsh-direct-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-direct-") as root:
         dsh_home = root / "home"
         sessions = dsh_home / "sessions"
         patch = write_advanced_profile_patch(root, "custom.patch.yml", sessions)
@@ -1971,8 +1960,7 @@ def smoke_direct(base_url: str, executable: Path) -> None:
 
 def smoke_packaged_runner(executable: Path) -> None:
     """Exercise the private subprocess runner through the single-file entry."""
-    with tempfile.TemporaryDirectory(prefix="dsh-packaged-runner-") as temporary:
-        root = Path(temporary).resolve()
+    with runtime_workspace(prefix="dsh-packaged-runner-") as root:
         target_script = (
             "import os,sys; "
             "ok = (os.getcwd() == os.environ['PACKAGED_RUNNER_EXPECTED_CWD'] "

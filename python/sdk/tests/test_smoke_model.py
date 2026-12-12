@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import runpy
+import shutil
 import stat
 import subprocess
 import urllib.request
@@ -20,6 +21,45 @@ SESSION_FORMAT_VERSION = int(
     (ROOT / "packages/core/session/src/types.ts").read_text(encoding="utf-8")
     .split("export const SESSION_FORMAT_VERSION = ", 1)[1].splitlines()[0]
 )
+
+
+@pytest.mark.parametrize("locked", ["briefly", "permanently", "unrelated"])
+def test_runtime_workspace_waits_only_for_windows_handle_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, locked: str,
+) -> None:
+    workspace = SMOKE["runtime_workspace"]
+    env = workspace.__wrapped__.__globals__
+    clock = iter([0, 0, 30])
+    sleeps: list[float] = []
+    attempts: list[Path] = []
+
+    def remove(root: Path) -> None:
+        attempts.append(root)
+        if locked == "unrelated":
+            raise OSError("disk failure")
+        if locked == "permanently" or len(attempts) == 1:
+            raise PermissionError("cwd still in use")
+        shutil.rmtree(root)
+
+    monkeypatch.setitem(env, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setitem(env, "time", SimpleNamespace(monotonic=lambda: next(clock), sleep=sleeps.append))
+    monkeypatch.setitem(env, "shutil", SimpleNamespace(rmtree=remove))
+    monkeypatch.setitem(env, "tempfile", SimpleNamespace(mkdtemp=lambda prefix: tmp_path / prefix))
+    root = tmp_path / "locked"
+    root.mkdir()
+    if locked == "briefly":
+        with pytest.raises(AssertionError, match="snapshot mismatch"):
+            with workspace(prefix="locked") as directory:
+                assert directory == root.resolve()
+                raise AssertionError("snapshot mismatch")
+        assert not root.exists()
+    else:
+        with pytest.raises(OSError, match="disk failure" if locked == "unrelated" else "cwd still in use"):
+            with workspace(prefix="locked"):
+                pass
+        assert root.exists()
+    assert attempts == [root] * (1 if locked == "unrelated" else 2)
+    assert sleeps == ([] if locked == "unrelated" else [0.5])
 
 
 def live_result(**overrides: object) -> RunResult:

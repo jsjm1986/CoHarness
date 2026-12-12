@@ -31,6 +31,8 @@ uv run --project python/sdk pytest
 
 将 `DSH_OFFICE_TEST_ARTIFACTS` 设为一个新目录，即可保留 installed-wheel smoke 的 Office 输入、PNG、manifest 与失败诊断。CI 在成功与失败时都会上传这些文件；临时运行时文件除外。
 
+Windows 上的打包运行时测试会在关闭运行时后清理工作目录。若 Shell 或 Office 进程仍占用目录，清理会在 30 秒内重试。持续占用会使测试失败。清理重试不会重跑场景或更新快照。
+
 该套件面向的是伪造的运行时对端。`scripts/smoke-python-runtime.py` 面向打包运行时。`python-runtime` CI 任务在拉取请求上通过可复用的 `build-exe-for-python-sdk` 工作流构建 Linux x64 与 Windows x64；发布验证保留全部五个原生目标。每个选定目标把匹配的 SDK wheel 包与运行时 wheel 包安装进新的 Python 3.10 虚拟环境，在 checkout 外清除 `PYTHONPATH` 与 `DSH_RUNTIME_MODE` 后运行，证明两个模块及可执行文件都来自这些 distribution，然后运行全部 keyless 场景。聚焦的本地源码 SDK 运行可以选择一个已构建可执行文件与场景：
 
 ```sh
