@@ -1,8 +1,8 @@
 /** Authenticated model settings for one standalone rescue host. */
 import { createHash, randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { credentialRef, type CredentialProvider, type CredentialRef } from '@deepseek-ai/dsh-credentials'
-import { MODEL_LISTING_PROTOCOLS, supportsModelListing, type LlmRuntime } from '@deepseek-ai/dsh-llm'
+import type { CredentialProvider, CredentialRef } from '@deepseek-ai/dsh-credentials'
+import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type { SettingsProvider } from '@deepseek-ai/dsh-settings'
 
 /** Sole HTTP route for the rescue editor. */
@@ -17,8 +17,15 @@ const MODEL_FIELDS = ['id', 'name', 'contextWindow', 'maxTokens', 'input', 'reas
 const PROFILE_FIELDS = ['displayName', 'api', 'baseURL', 'models']
 
 type Fields = Record<string, unknown>
-type Credentials = Pick<CredentialProvider, 'describe' | 'set' | 'unset'>
+type Credentials = Pick<CredentialProvider, 'reference' | 'describe' | 'set' | 'unset'>
 type Settings = Pick<SettingsProvider, 'describe' | 'mutate' | 'writable'>
+
+type Discovery = Pick<LlmRuntime, 'discoverModels' | 'modelListing'>
+interface Services {
+  credentials: Credentials
+  settings: Settings
+  llm: Discovery
+}
 
 function record(value: unknown): value is Fields {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -39,8 +46,8 @@ function validKey(value: unknown): value is string {
   return typeof value === 'string' && /^[!-~]{1,1024}$/u.test(value)
 }
 
-function editable(value: unknown): value is Fields & { models: Fields[]; api: string; baseURL: string } {
-  if (!record(value) || !endpoint(value.baseURL) || typeof value.api !== 'string' || !supportsModelListing(value.api)
+function editable(value: unknown, llm: Discovery): value is Fields & { models: Fields[]; api: string; baseURL: string } {
+  if (!record(value) || !endpoint(value.baseURL) || typeof value.api !== 'string' || !llm.modelListing.supports(value.api)
     || (value.displayName !== undefined && typeof value.displayName !== 'string')
     || !Array.isArray(value.models) || !value.models.length) return false
   const ids = new Set<string>()
@@ -58,17 +65,17 @@ function view(profile: Fields & { models: Fields[] }) {
   }
 }
 
-function ownedRef(id: string, profile: Fields, providers: Fields): CredentialRef | undefined {
+function ownedRef(credentials: Credentials, id: string, profile: Fields, providers: Fields): CredentialRef | undefined {
   const ref = profile.apiKeyEnv
   // Existing installations may have a deliberately provisioned legacy route.
   const legacy = id === 'rescue-deepseek-official' && ref === 'COHARNESS_RESCUE_DEEPSEEK_API_KEY'
     && profile.api === 'openai-completions' && profile.baseURL === 'https://api.deepseek.com'
   if (!ROUTE.test(id) || typeof ref !== 'string' || (!legacy && !OWN_KEY.test(ref))
     || Object.entries(providers).some(([name, other]) => name !== id && record(other) && other.apiKeyEnv === ref)) return
-  return credentialRef(ref)
+  return credentials.reference(ref)
 }
 
-function snapshot(settings: Settings) {
+function snapshot({ settings, credentials, llm }: Services) {
   const descriptor = settings.describe({ redactSecrets: true }).find(entry => entry.ns === NS)
   if (!descriptor) return
   const user = record(descriptor.user) && record(descriptor.user.providers) ? descriptor.user.providers : {}
@@ -76,8 +83,8 @@ function snapshot(settings: Settings) {
   const providers = record(descriptor.value) && record(descriptor.value.providers) ? descriptor.value.providers : {}
   const routes = new Map<string, { ref: CredentialRef; profile: Fields & { models: Fields[]; api: string; baseURL: string } }>()
   for (const [id, profile] of Object.entries(user)) {
-    if (Object.hasOwn(base, id) || !editable(profile)) continue
-    const ref = ownedRef(id, profile, providers)
+    if (Object.hasOwn(base, id) || !editable(profile, llm)) continue
+    const ref = ownedRef(credentials, id, profile, providers)
     if (ref !== undefined) routes.set(id, { ref, profile })
   }
   return { routes, providers, schema: descriptor.schema, revision: descriptor.revision }
@@ -108,8 +115,9 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 
 /** Change one server-owned route. A new credential stays unreachable until the revision-checked settings commit. */
 async function change(
-  credentials: Credentials, settings: Settings, state: Snapshot, body: Fields, id: string,
+  services: Services, state: Snapshot, body: Fields, id: string,
 ): Promise<number> {
+  const { credentials, settings, llm } = services
   const current = state.routes.get(id)
   if (!settings.writable || (current && !(await credentials.describe(current.ref)).writable)) return 403
   const path = ['providers', id]
@@ -120,13 +128,13 @@ async function change(
     return 200
   }
   const profile = body.profile
-  if (!editable(profile) || !only(profile, PROFILE_FIELDS) || !profile.models.every(model => only(model, MODEL_FIELDS))
+  if (!editable(profile, llm) || !only(profile, PROFILE_FIELDS) || !profile.models.every(model => only(model, MODEL_FIELDS))
     || (body.key !== undefined && !validKey(body.key))) return 400
   if (body.op === 'create' ? Object.hasOwn(state.providers, id) : !current) return 409
   const same = current && current.profile.api === profile.api && current.profile.baseURL === profile.baseURL
   if (!same && !body.key) return 422
   const ref = current && !body.key ? current.ref
-    : credentialRef('COHARNESS_RESCUE_' + randomBytes(16).toString('hex').toUpperCase() + '_API_KEY')
+    : credentials.reference('COHARNESS_RESCUE_' + randomBytes(16).toString('hex').toUpperCase() + '_API_KEY')
   const prior = same ? current.profile : undefined
   const previousModels = new Map(prior?.models.map(model => [model.id, model]))
   const models = profile.models.map((model) => {
@@ -140,7 +148,7 @@ async function change(
   try {
     await settings.mutate(NS, [{ op: 'set', path, value }], state.revision)
   } catch (error) {
-    const latest = snapshot(settings)
+    const latest = snapshot(services)
     if (body.key && latest && latest.routes.get(id)?.ref !== ref) await credentials.unset(ref)
     throw error
   }
@@ -158,7 +166,7 @@ async function change(
 export function createRescueAccess(
   credentials: Credentials,
   settings: Settings,
-  llm: Pick<LlmRuntime, 'discoverModels'>,
+  llm: Discovery,
 ): {
   handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>
   dispose(): Promise<void>
@@ -167,6 +175,7 @@ export function createRescueAccess(
   const lifetime = new AbortController()
   let saving: Promise<number> | undefined
   let revision = 0
+  const services = { credentials, settings, llm }
   const stopped = () => lifetime.signal.aborted
 
   async function execute(req: IncomingMessage, res: ServerResponse): Promise<[number, object?]> {
@@ -185,7 +194,7 @@ export function createRescueAccess(
     if (saving) return [409]
     const observed = revision
     const session = createHash('sha256').update(origin).update('\0').update(cookie).digest('hex')
-    const state = snapshot(settings)
+    const state = snapshot(services)
     if (!state) return [503]
     if (body.op === 'read' && only(body, ['op'])) {
       const providers = await Promise.all([...state.routes].map(async ([id, { profile, ref }]) => {
@@ -200,7 +209,7 @@ export function createRescueAccess(
       }
       const grant = randomBytes(32).toString('base64url')
       grants.set(grant, { session, expires: now + GRANT_LIFETIME, revision: state.revision })
-      return [200, { providers, protocols: MODEL_LISTING_PROTOCOLS, schema: state.schema,
+      return [200, { providers, protocols: llm.modelListing.protocols, schema: state.schema,
         revision: state.revision, writable: settings.writable, grant }]
     }
     if (typeof body.grant !== 'string') return [400]
@@ -210,7 +219,7 @@ export function createRescueAccess(
     if (body.op === 'discover') {
       const draft = body.draft
       if (!only(body, ['op', 'draft', 'grant']) || !record(draft) || !only(draft, ['api', 'baseURL', 'apiKey', 'provider'])
-        || !endpoint(draft.baseURL) || typeof draft.api !== 'string' || !supportsModelListing(draft.api)
+        || !endpoint(draft.baseURL) || typeof draft.api !== 'string' || !llm.modelListing.supports(draft.api)
         || (draft.apiKey !== undefined && !validKey(draft.apiKey))) return [400]
       const stored = typeof draft.provider === 'string' ? state.routes.get(draft.provider) : undefined
       if (draft.provider !== undefined && !stored) return [403]
@@ -236,7 +245,7 @@ export function createRescueAccess(
       || !only(body, body.op === 'remove' ? ['op', 'id', 'grant'] : ['op', 'id', 'grant', 'profile', 'key'])
       || typeof body.id !== 'string' || !ROUTE.test(body.id)) return [400]
     revision++
-    saving = change(credentials, settings, state, body, body.id)
+    saving = change(services, state, body, body.id)
     try {
       const result = await saving
       if (result === 200) grants.clear()

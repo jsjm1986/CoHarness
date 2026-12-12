@@ -20,7 +20,7 @@ interface Directory {
 }
 
 async function request(body: object, signal?: AbortSignal): Promise<Response> {
-  return await fetch('/api/rescue-models', {
+  return await fetch('api/rescue-models', {
     method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
     referrerPolicy: 'same-origin', cache: 'no-store',
     headers: { 'content-type': 'application/json', 'x-rescue-models': '1' },

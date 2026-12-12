@@ -44,6 +44,8 @@ The key is `<scope>/<id>`, where `scope` is the **owning plugin's registered nam
 <a id="surface"></a>
 ## Surface
 
+Host consumers can call `ctx.credentials.reference(name)` to validate and brand an environment reference using the installed service’s `credentialRef` function. Validation does not read a secret.
+
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'

@@ -1,4 +1,6 @@
 /** Security invariants of the rescue-only endpoint after browser authentication. */
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { MODEL_LISTING_PROTOCOLS, supportsModelListing } from '@deepseek-ai/dsh-llm'
 import { settingsNamespace, type SettingsDescriptor } from '@deepseek-ai/dsh-settings'
 import { Context } from '@deepseek-ai/cordis'
 import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -6,6 +8,7 @@ import { afterEach, expect, it, vi, type TestContext } from 'vitest'
 import { apply } from '../src/index.ts'
 import { createRescueAccess, RESCUE_PATH } from '../src/rescue-access.ts'
 
+const modelListing = { protocols: MODEL_LISTING_PROTOCOLS, supports: supportsModelListing }
 const ref = 'COHARNESS_RESCUE_DEEPSEEK_API_KEY'
 const route = 'rescue-deepseek-official'
 const profile = {
@@ -23,6 +26,7 @@ const descriptor = (providers: object, revision: number) => ({
 
 async function setup(test: TestContext) {
   const credentials = {
+    reference: credentialRef,
     describe: vi.fn(async () => ({ configured: false, writable: true })),
     unset: vi.fn(async (_ref: string) => {}),
     set: vi.fn(async (_ref: string, _key: string) => {}),
@@ -34,7 +38,7 @@ async function setup(test: TestContext) {
   const describe = vi.fn<() => SettingsDescriptor[]>(() => [descriptor(routes(), version.current)])
   const access = createRescueAccess(credentials, {
     describe, mutate, writable: true,
-  }, { discoverModels })
+  }, { discoverModels, modelListing })
   const send = await listen(test, access.handle)
   test.onTestFinished(() => access.dispose())
   return { access, credentials, mutate, describe, routes, discoverModels, version, send, grant: async () => (await send(read)).data.grant }
@@ -87,15 +91,15 @@ it('registers only the scoped route and page flag, then retires both with the pl
   const handlePrefix = vi.fn((_path: string, _handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>) => remove)
   ctx.provide('connection', { http: { handlePrefix } } as never)
   const describe = vi.fn(() => [descriptor(settings.providers, 1)])
-  ctx.provide('credentials', { describe: async () => ({ configured: false, writable: true }) } as never)
+  ctx.provide('credentials', { reference: credentialRef, describe: async () => ({ configured: false, writable: true }) } as never)
   ctx.provide('settings', { describe, writable: true } as never)
-  ctx.provide('llm', {} as never)
+  ctx.provide('llm', { modelListing } as never)
   ctx.provide('webServer', {} as never)
   const fiber = ctx.plugin({ apply }, { rescueModels: true })
   await fiber.await()
   expect(handlePrefix).toHaveBeenCalledWith(RESCUE_PATH, expect.any(Function), { authority: 'trusted-host' })
   const send = await listen(test, handlePrefix.mock.calls[0]![1])
-  expect((await send(read)).status).toBe(200)
+  expect(await send(read)).toMatchObject({ status: 200, data: { protocols: MODEL_LISTING_PROTOCOLS } })
   expect(describe).toHaveBeenCalledWith({ redactSecrets: true })
   const table: never[] = []
   ctx.emit('webserver/index-inject', table)

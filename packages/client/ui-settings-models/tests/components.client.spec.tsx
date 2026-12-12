@@ -319,7 +319,9 @@ describe('public rescue model settings', () => {
     fireEvent.click(screen.getByText(en.create))
     await screen.findByText('Example')
     expect(fetch).toHaveBeenCalledTimes(4)
-    expect(fetch.mock.calls.every(([path]) => path === '/api/rescue-models')).toBe(true)
+    for (const [path] of fetch.mock.calls) {
+      expect(new URL(path, 'https://rescue.example/isolated/').pathname).toBe('/isolated/api/rescue-models')
+    }
     expect(JSON.parse(fetch.mock.calls[1]![1].body as string)).toEqual({
       op: 'discover', grant: status.grant,
       draft: { baseURL: provider.profile.baseURL, api: provider.profile.api, apiKey: 'test-key' },
@@ -403,7 +405,7 @@ describe('public rescue model settings', () => {
     fireEvent.click(await screen.findByText(en.edit))
     expect(screen.getByLabelText<HTMLInputElement>(en.keyInput).value).toBe('')
     expect(fetch).toHaveBeenCalledTimes(3)
-    expect(fetch).toHaveBeenLastCalledWith('/api/rescue-models', expect.objectContaining({ body: '{"op":"read"}' }))
+    expect(fetch).toHaveBeenLastCalledWith('api/rescue-models', expect.objectContaining({ body: '{"op":"read"}' }))
   })
 
   it('keeps errors local to the requested action and never echoes failed upstream responses', async () => {

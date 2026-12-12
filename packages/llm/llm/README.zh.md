@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+宿主编辑器通过 `ctx.llm.modelListing.protocols` 读取协议列表，用 `ctx.llm.modelListing.supports(api)` 校验选择。这两项都复用已安装的模型发现实现。查询模型仍要求目标命名空间已注册提供方。
+
 `listModels` 描述目录驱动界面提供的模型。核心解析与流式调用仍可接受未列出的 ID。GUI 的模型选择与提交要求模型出现在目录中；供 GUI 使用的适配器必须实现 `listModels`，公布其可用模型。基类实现返回空列表，因此不向 GUI 提供模型。
 
 异步读取模型目录的适配器必须处理 `listModels` 的取消信号，并在清理结束后结算。卸载适配器注册时会取消其目录读取，并等待这些读取结算。

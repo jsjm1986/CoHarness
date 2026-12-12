@@ -25,6 +25,8 @@ Use `@deepseek-ai/dsh-llm` to stream model calls through configured provider ada
 <a id="use-this-package"></a>
 ## Use this package
 
+Host editors read `ctx.llm.modelListing.protocols` and validate a selection with `ctx.llm.modelListing.supports(api)`. Both use the installed discovery implementation. Discovering models still requires a registered provider for the requested namespace.
+
 `listModels` describes models offered by catalog-driven interfaces. Core resolution and streaming can still accept unlisted ids. The GUI requires catalog membership for selection and submission; adapters intended for GUI use must implement `listModels` and advertise their available models. The base implementation returns an empty list and therefore offers no GUI models.
 
 Adapters doing asynchronous catalog work must observe the `listModels` signal and settle after their cleanup finishes. Unloading an adapter registration cancels its catalog reads and waits for their settlement.
