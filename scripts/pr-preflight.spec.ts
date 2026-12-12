@@ -136,6 +136,14 @@ describe('local PR preflight', () => {
     expect(report.translationPairs).toEqual([{ source: 'docs/guide.md', zh: 'docs/guide.zh.md', meta: 'docs/guide.i18n.yaml', missing: [] }])
   })
 
+  it('checks the workflow guest when the bundled model entry changes, including import ordering', () => {
+    const { root, base } = fixture()
+    write(root, 'packages/client/ui-sample/src/index.ts', 'export const sample = 1\n')
+    expect(plan(base, root).generated.map(item => item.id)).not.toContain('workflow-guest')
+    write(root, 'packages/llm/llm/src/index.ts', "export * from './discovery.ts'\n")
+    expect(plan(base, root).generated.map(item => item.id)).toContain('workflow-guest')
+  })
+
   it('reports all missing entries and scripts together rather than stopping at the first consumer', () => {
     const { root, base } = fixture()
     rmSync(join(root, 'gateway/tests/runtime-api.spec.ts'))

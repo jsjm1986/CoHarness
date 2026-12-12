@@ -107,8 +107,9 @@ const GENERATORS = [
       || ['docs/dependency-catalog.json', 'scripts/gen-dependency-catalog.ts'].includes(path) },
   { id: 'workflow-guest', script: 'scripts/gen-workflow-guest.ts',
     outputs: ['packages/workflow/workflow-ptc/src/guest-source.ts'],
-    matches: (path: string): boolean => ['packages/workflow/workflow-ptc/src/guest.ts',
-      'packages/workflow/workflow-ptc/src/guest-source.ts', 'scripts/gen-workflow-guest.ts'].includes(path) },
+    matches: (path: string): boolean =>
+      /^packages\/(?:workflow\/workflow(?:-ptc)?|llm\/llm|core\/tools|util\/(?:brand|values))\/src\/.+\.ts$/.test(path)
+      || path === 'scripts/gen-workflow-guest.ts' },
   { id: 'doc-graphs', script: 'scripts/gen-doc-graphs.ts',
     outputs: ['docs/agent-lifecycle.md', 'docs/capability-seams.md', 'docs/event-producer-consumer.md', 'docs/graph-atlas.md', 'docs/tool-execution-pipeline.md'],
     matches: (path: string): boolean => /^packages\/core\/agent-loop\/src\/.+\.ts$/.test(path)

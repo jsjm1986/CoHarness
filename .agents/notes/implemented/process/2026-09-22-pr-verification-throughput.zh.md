@@ -16,6 +16,8 @@ Status: implemented
 
 [本地预检](../../../../scripts/pr-preflight.ts)报告未提交与已提交范围、公开检查（涉及 Gateway 时包含 `gateway/test:postgres`）、覆盖全部确定性源码面目录与图谱生成器的生成物工作、双语配对和缺失引用。默认只读。`--check` 针对变更路径执行与 CI 同构的登记机械检查（生成器、双语配对、变更文件类型感知 Oxlint、`verify-no-unknown-casts`、`verify-export-jsdoc`、`check-workspace-constraints`、`verify-coverage-exclusions`、`verify-test-honesty` 和活跃 Agent Note 检查），不执行产品库存；`--fix-generated` 仅调用登记的确定性生成器，并在不存在新增断言时清理已退役的 `no-unknown-casts` 基线条目。两者均不确认译文语义或刷新预期输出。报告始终明确产品检查未执行；没有完整输入和环境身份的证据不可复用。
 
+工作流客体检查同时覆盖工作流入口和随其打包的工作区源码。即使入口文件本身没有变化，调整 LLM 模块的导入顺序也可能改变生成文件中的代码顺序。
+
 [Web fixture 准入](../../../../scripts/verify-web-fixtures.ts)在独立浏览器车道构建前解析选中的已录制 Session。运行时创建的 fixture（测试前置数据）仍由所属场景负责。本地完整检查图让 typed lint 等待生成的声明。独立检查继续报告各自的失败。
 
 [必需结果验证器](../../../../scripts/verify-pr-results.ts)消费与 CI 生产方相同、绑定提交的计划。选中的包、内核、原生 Windows 和 provider 证明通过已有 job 与可复用工作流纳入汇总。必需结果缺失、失败、取消或跳过均拒绝验收。必需的 provider 运行保留可信 PR 限制，环境不可用时失败；不能以回放或密钥存在性检查代替真实调用。独立的手动与主线工作流保留各自职责。

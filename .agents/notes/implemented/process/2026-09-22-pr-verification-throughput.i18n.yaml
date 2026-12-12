@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-09-22-pr-verification-throughput.md
 document:
-  en: 541e02f538db766e37646b290353309dd1613518
-  zh: 3c597d42b204e652f2d11f36e1539e0a60d1612c
+  en: 4049246e1c068e7806b8c30ce457ae9f89f670cd
+  zh: 91c0c17a361439ec409fa7648756c68d7f992c69
 /agent-note-reuse-verification-work-without-weakening-pr-acceptance:
   en: d3e836165a632691
   zh: 8781345795c96112
@@ -12,8 +12,8 @@ document:
   en: 574d75588e1fdb1e
   zh: ee7ab8460ae5823f
 /agent-note-reuse-verification-work-without-weakening-pr-acceptance/decision:
-  en: 4eff03869a6b33e8
-  zh: a9dfd3e7981eeb7f
+  en: 39b4f637b2216d7b
+  zh: 3f407ad441baaade
 /agent-note-reuse-verification-work-without-weakening-pr-acceptance/alternatives-considered:
   en: 609bcc5863512f3c
   zh: 494b42021edee7f3
