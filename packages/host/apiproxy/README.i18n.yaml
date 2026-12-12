@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/host/apiproxy/README.md
 document:
-  en: 1619e8df2fa42d01b0b3238c745aa8a7af67cdc9
-  zh: 0e12c5e84e1692ed75e8b2b2bf353d6649372380
+  en: c29dcbc054e909dadc826cb3729783997fce4833
+  zh: 2fb3c88e207ed6faa2616192eed7636578b7c02a
 /:
   en: 58a220bf8b4cd5b4
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: 9d22725372a187b5
   zh: 359e47d88a0b5906
 /deepseek-ai-dsh-host-apiproxy/contract-layer-api:
-  en: 82f6689606996e3d
-  zh: 50c2c466c1a6fc5c
+  en: 93029ed048025dde
+  zh: efebbbb095cf6e33
 /deepseek-ai-dsh-host-apiproxy/carrier-layer-client-root:
   en: 883971b7ace22122
   zh: 69b74cf0c2df8f5a
@@ -33,8 +33,8 @@ document:
   en: 47f982e326fe77fd
   zh: 10b529588772b11d
 /deepseek-ai-dsh-host-apiproxy/known-limitations-and-deferred-work:
-  en: 9a474f2f485624e7
-  zh: 2dc9b685c516a870
+  en: 89ca01ecb6e69e1c
+  zh: 014df54e3d10eef0
 /deepseek-ai-dsh-host-apiproxy/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

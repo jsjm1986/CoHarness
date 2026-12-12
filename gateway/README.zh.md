@@ -280,7 +280,7 @@ Gateway 初始化保留活跃分配及其容量预留。macOS/Linux 本地 Runti
 
 本地所有者记录缺失时保留容量，直到持久化启动标识证明主机已重启，或 PostgreSQL 证明已进入 `stopping` 的启动代次从未获得分配准入。证据损坏时恢复流程保留容量。监督不可达时返回 `503 INSTANCE_UNAVAILABLE`。本地所有者记录缺失时，管理端停止和重启返回 `LOCAL_RUNTIME_OWNER_EVIDENCE_MISSING`，并依据已记录的启动标识提示重启主机或核实所有权证据。参见[本地 Runtime 重启恢复](../.agents/notes/implemented/bug-fix/2026-12-09-local-runtime-boot-id-recovery.zh.md)。
 
-生产构建记录 CLI 与 Web 实际解析到的运行依赖，以及随包分发的代码和资源摘要。macOS 激活会检查[必需产物清单](deploy/required-release-files.txt)，其中包含本地 Runtime 监督程序，并重新核对待激活版本的依赖摘要。Runtime 启动把已验证摘要与命令、监督器、凭据及各角色策略输入一起纳入启动指纹。源码启动直接计算已安装依赖及源码输入的指纹。
+生产构建记录 CLI 与 Web 实际解析到的运行依赖，以及随包分发的代码和资源摘要。macOS 激活会检查[必需产物清单](deploy/required-release-files.txt)，其中包含本地 Runtime 监督程序，并重新核对待激活版本的依赖摘要。Runtime 启动把已验证摘要与命令、监督器、凭据及各角色策略输入一起纳入启动指纹。源码启动直接计算已安装依赖及源码输入的指纹。用 Node 启动时，入口脚本和预加载模块应使用绝对路径。Gateway 对这些文件的内容计算指纹，并按原文记录应用参数。应用在参数指定的路径下写入就绪文件不会改变启动指纹。
 
 启动指纹不兼容时保留 Runtime 进程，新入口返回 `503 INSTANCE_UNAVAILABLE` 并提示等待安全升级。Gateway 重启可能因授权流中断而中断任务。管理员确认安全停止点后，再停止并重新启动 Runtime。在进程停止前保留其不可变发布文件。基础设施关闭和已确认故障保留 `desired_state='running'`，因此常驻与定时工作不依赖近期浏览器访问即可恢复；手动、空闲和撤权停止清除该意图。从未启动的分配保持停止。参见[升级保留策略](../.agents/notes/implemented/architecture/2026-11-11-runtime-survivor-retention.zh.md)和[期望状态恢复](../.agents/notes/implemented/architecture/2026-11-11-runtime-desired-state-reconcile.zh.md)。
 
@@ -427,7 +427,7 @@ Admin 页面标题在浏览器标签页中标识当前页面。较长的账号�
 
 用量汇总保留所选个人或项目的计费归属，并在准备完成后再次核验浏览器资格。项目汇总要求当前项目和精确电脑权限；个人汇总仍归属账号。被拒绝的项目读取不会回退为个人总数。月份校验与自定义适配器遵循[用量读取指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/account-usage-publication/guide.zh.md)。
 
-模型列表请求遭拒返回 `model-discovery-failed`，密钥格式不可用返回 `invalid-model-credential`。项目接口会根据底层错误识别被拦截的地址。网关仅返回固定错误码，不公开上游地址、响应正文和凭据。超时仍单独返回 504。目标账户或项目不存在、摘要模型不可用时返回 400。
+发现模型时，协议不受支持或列表请求遭拒均返回 HTTP 400 和 `model-discovery-failed`。密钥格式不可用时返回 `invalid-model-credential`。项目接口会根据底层错误识别被拦截的地址。网关仅返回固定错误码，不公开上游地址、响应正文和凭据。超时仍单独返回 504。目标账户或项目不存在、摘要模型不可用时返回 400。
 
 项目模型设置、凭据状态及发现结果在返回前重新检查当前账户、成员资格、项目和目标电脑访问权限。当前所有权决定可编辑控件；转移所有权后，仍有成员资格的用户保留只读访问。已发出的目录请求可以完成，但已撤权的读取返回403且不包含元数据。非 Gateway 管理员账号发起的项目模型发现只连接公网单播地址：每次请求及同源重定向都检查连接时解析出的地址，拒绝回环、私有、链路本地和保留网段；失败时返回400 `model-discovery-target-not-public` 或 `model-discovery-failed`，不包含上游 URL、状态或响应正文。参见[项目权限升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/project-manager-authority/guide.zh.md)。
 

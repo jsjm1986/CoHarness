@@ -24,6 +24,7 @@ import { LocalRuntimeOwnerEvidenceMissingError, LocalRuntimeRebootRequiredError 
 import { NodeResourceBudgetError } from '../src/node-resource-budget.ts'
 import { PostgresCheckoutQueueFullError } from '../src/postgres/database.ts'
 import { ModelGovernanceService } from '../src/model-governance.ts'
+import { discoverOrganizationModels } from '../src/organization-model-settings.ts'
 import { ProjectService } from '../src/projects.ts'
 import { createGatewayServer, type GatewayDeps } from '../src/server.ts'
 import { UserService } from '../src/users.ts'
@@ -335,6 +336,24 @@ describe('admin JSON API', () => {
     expect(response.status).toBe(503)
     expect(await response.json()).toEqual({ error: failure.message, code: 'LOCAL_RUNTIME_OWNER_EVIDENCE_MISSING' })
     expect(start).not.toHaveBeenCalled()
+  })
+
+  it('returns a fixed input error for an unsupported discovery protocol', async () => {
+    const { deps, base, cookie } = await setup()
+    deps.governance!.discoverOrganizationModels = request => discoverOrganizationModels({ ...request, allowPrivateNetwork: true })
+    const response = await fetch(`${base}/admin/api/model-settings/discover`, {
+      method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' },
+      body: JSON.stringify({ api: 'custom', baseURL: 'https://models.example.test' }),
+    })
+    const body: unknown = await response.json()
+    expect({ status: response.status, body }).toMatchInlineSnapshot(`
+      {
+        "body": {
+          "error": "model-discovery-failed",
+        },
+        "status": 400,
+      }
+    `)
   })
 
   it('rejects an invalid organization provider id before invoking the storage service', async () => {

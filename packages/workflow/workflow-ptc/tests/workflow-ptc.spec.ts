@@ -495,6 +495,31 @@ describe('dsh-workflow-ptc', { timeout: 120_000 }, () => {
       expect((result.value as { message: string }).message).toContain('backend exploded')
     })
 
+    it.each([
+      [true, 'AGENT_RESULT'],
+      [false, 'AGENT_DISPOSE'],
+    ] as const)('reports a fatal fault across a PTC cleanup retry (result rejected: %s, code: %s)', async (rejectResult, code) => {
+      const { ctx, parent, provider } = await setup()
+      let disposals = 0
+      vi.spyOn(provider, 'start').mockImplementationOnce(async () => ({
+        id: SessionId('cleanup-retry'),
+        localAgent: undefined,
+        result: rejectResult ? Promise.reject(new Error('result unavailable')) : Promise.resolve(text('ok')),
+        async dispose() {
+          if (++disposals === 1) throw new Error('cleanup unavailable')
+        },
+      }))
+      const result = await run(ctx, parent, scripted(`
+        try { return await parallel([() => agent('p')]) }
+        catch (e) { return { code: e.code, fatal: e.fatal, message: e.message } }
+      `))
+      expect(result.value).toMatchObject({ code, fatal: true })
+      const { message } = result.value as { message: string }
+      expect(message).toContain('cleanup unavailable')
+      if (rejectResult) expect(message).toContain('result unavailable')
+      expect(disposals).toBe(2)
+    })
+
     it('maps a non-JSON ready-child result to fatal AGENT_RESULT instead of wedging the bridge', async () => {
       const { ctx, parent } = await setup({
         reply: () => ({ output: [], structured: () => { /* deliberately outside lossless JSON */ }, stopReason: 'completed' }),

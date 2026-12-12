@@ -114,6 +114,8 @@ A placeholder credential can let a local test start without any external request
 
 The active computer can expand while Playwright waits to click. The browser checks expansion and toggles a collapsed row in the same task. The conversation opens through a pointer click. During offline recovery the editor can mount before the destination workspace response finishes. The browser waits for that response before reloading or closing the page.
 
+Gateway identifies the Node entry before hashing launch inputs. A custom command can name a readiness file after its entry script. The file appears while the original Runtime is starting. Hashing it as code would cause a restarted Gateway to deny forwarding to that live generation. The [launch stamp](../../../../gateway/src/launch-stamp.ts) retains the argument string, so changing the configured path still invalidates the stamp. Entry and preload file changes invalidate it as well.
+
 ## Alternatives considered
 
 **Replay by text alone.** A user can intentionally send the same prompt twice. Only a matching request identity within the child and participant can prove acceptance.

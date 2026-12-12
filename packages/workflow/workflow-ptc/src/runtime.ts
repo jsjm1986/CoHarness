@@ -192,6 +192,7 @@ export class WorkflowExecution {
       }
       const info: WorkflowAgentInfo = { seq, label, ...phase !== undefined ? { phase } : {}, childId: brandString<SessionId>(run.id) }
       this.observer.agentStart(info)
+      let resultFailure: WorkflowError | undefined
       try {
         let result
         try {
@@ -203,7 +204,8 @@ export class WorkflowExecution {
           // throw would dissolve to a per-item null inside the combinators,
           // and a broken provider must not read as a failed child.
           this.observer.agentEnd({ ...info, outcome: 'failed' })
-          throw new WorkflowError(`child agent run failed: ${renderThrown(error)}`, 'AGENT_RESULT', { cause: error })
+          resultFailure = new WorkflowError(`child agent run failed: ${renderThrown(error)}`, 'AGENT_RESULT', { cause: error })
+          throw resultFailure
         }
         if (result.stopReason === 'completed') {
           if (opts.schema !== undefined) {
@@ -222,10 +224,23 @@ export class WorkflowExecution {
         this.observer.agentEnd({ ...info, outcome: 'failed' })
         return null
       } finally {
-        await run.dispose()
+        await this.disposeChild(run, resultFailure)
       }
     } finally {
       this.releaseSlot()
+    }
+  }
+
+  /** Both faults are fatal to combinators. A rejected result keeps its code and leads the diagnostic. */
+  private async disposeChild(run: ChildHandle, resultFailure: WorkflowError | undefined): Promise<void> {
+    try {
+      await run.dispose()
+    } catch (error: unknown) {
+      const detail = `child agent cleanup failed: ${renderThrown(error)}`
+      if (resultFailure === undefined) throw new WorkflowError(detail, 'AGENT_DISPOSE', { cause: error })
+      throw new WorkflowError(`${resultFailure.message}\n${detail}`, 'AGENT_RESULT', {
+        cause: new AggregateError([resultFailure, error]),
+      })
     }
   }
 

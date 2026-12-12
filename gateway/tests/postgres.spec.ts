@@ -1035,12 +1035,18 @@ describePg('PostgreSQL baseline', () => {
         baseURL: relay.base,
         api: 'openai-completions',
       })).resolves.toEqual([{ id: 'discovered-chat', name: 'Discovered Chat' }])
+      const previousRequests = seenRequests.length
       await expect(governance.discoverOrganizationModels({
         provider: organizationProvider,
         baseURL: `${relay.base}/different-endpoint`,
         api: 'openai-completions',
-      })).rejects.toThrow(/model listing was not available/)
-      expect(seenRequests.at(-1)?.key).toBe('')
+      })).rejects.toMatchObject({
+        name: 'GatewayInputError', message: 'model-discovery-failed', cause: { code: 'DISCOVERY_FAILED' },
+      })
+      expect(seenRequests.slice(previousRequests)).toEqual([
+        { path: '/different-endpoint/models', key: '' },
+        { path: '/different-endpoint/v1/models', key: '' },
+      ])
 
       await pool.query(`INSERT INTO harness.projects(
         organization_id,public_id,name,created_by

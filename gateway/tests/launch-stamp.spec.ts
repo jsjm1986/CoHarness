@@ -97,7 +97,7 @@ describe('computeLaunchStamps', () => {
     } finally { supervisor.resolver = undefined }
   })
 
-  it.each([[['--enable-source-maps']], [['--conditions', 'development', '--no-warnings']]])(
+  it.each([[['--enable-source-maps']], [['--conditions', 'development', '--no-warnings']], [['--']], [['--diagnostic-dir', tmpdir()]]])(
     'retires an external entry updated in place after Node options %j', options => {
       const { root, cfg } = fixture()
       const script = join(root, 'custom.mjs')
@@ -108,6 +108,32 @@ describe('computeLaunchStamps', () => {
       const after = computeLaunchStamps(cfg, '', INSTANCE_PROFILE)
       for (const stamp of before.stamps) expect(after.stamps.has(stamp)).toBe(false)
     })
+
+  it('keeps application output paths literal while fingerprinting Node preloads and the entry', () => {
+    const { root, cfg } = fixture()
+    const preload = join(root, 'preload.mjs')
+    const entry = join(root, 'custom.mjs')
+    const output = join(root, 'ready.json')
+    writeFileSync(preload, 'void 0\n')
+    writeFileSync(entry, 'void 1\n')
+    cfg.dshCommand = [process.execPath, '--import', preload, '--conditions', 'development', entry, output, '--no-open']
+    const stamps = () => computeLaunchStamps(cfg, '', INSTANCE_PROFILE).stamps
+    const before = stamps()
+    writeFileSync(output, '{"ready":true}\n')
+    expect(stamps()).toEqual(before)
+    writeFileSync(output, '{"ready":false}\n')
+    expect(stamps()).toEqual(before)
+    cfg.dshCommand.push('--require', output)
+    const changedArguments = stamps()
+    expect(changedArguments).not.toEqual(before)
+    writeFileSync(output, '{}\n')
+    expect(stamps()).toEqual(changedArguments)
+    writeFileSync(preload, 'void 2\n')
+    const changedPreload = stamps()
+    expect(changedPreload).not.toEqual(changedArguments)
+    writeFileSync(entry, 'void 3\n')
+    expect(stamps()).not.toEqual(changedPreload)
+  })
 
   it('replaces the launch identities of both Runtime kinds after a package-source policy change', () => {
     const { cfg } = fixture()

@@ -148,6 +148,17 @@ describe('organization model discovery', () => {
     expect(requests[0]?.headers.get('x-api-key')).toBeNull()
   })
 
+  it('rejects an unsupported discovery protocol before making a provider request', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    await expect(discoverOrganizationModels({
+      api: 'custom', baseURL: 'https://models.example.test', allowPrivateNetwork: true,
+    })).rejects.toMatchObject({
+      name: 'GatewayInputError', message: 'model-discovery-failed', cause: { code: 'DISCOVERY_UNSUPPORTED' },
+    })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('keeps discovery failure details and rejected credentials out of input errors', async () => {
     const request = { baseURL: 'https://gateway.example.test/private', allowPrivateNetwork: true }
     vi.stubGlobal('fetch', async () => new Response('private upstream reply', { status: 403 }))

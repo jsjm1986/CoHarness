@@ -233,7 +233,7 @@ const SESSION_SEARCH_PROVIDER_CALL_LIMIT = 100
 
 /** Bound cold-log stat fan-out and settle each started batch before cancellation returns. */
 const COLD_SUMMARY_BATCH_SIZE = 16
-/** Default maximum artifact size eligible for one cold blankness read. */
+/** Default byte limit for optional blankness probes of ordinary cold Sessions. */
 export const DEFAULT_COLD_BLANK_PROBE_MAX_BYTES = 1024
 
 
@@ -1281,11 +1281,9 @@ function hasListedRevision(snapshot: CatalogSnapshot): snapshot is SessionPersis
 }
 
 /**
- * Verify a possibly blank cold Session only when its physical artifact passes
- * the configured per-Session size check. A stale `blank: true`, an
- * absent cache row, a large or location-less artifact, and read failures all
- * resolve to visible (`false`); listing must never hide a conversation on a
- * cache hint or an unavailable optimization.
+ * Ordinary logs have a size ceiling and stay visible on a probe miss. A draft
+ * header can predate the first visible message. Without authoritative content
+ * metadata the stored events decide whether to publish that row.
  */
 async function probeColdSessionMetadata(
   ctx: Context,
@@ -1301,8 +1299,9 @@ async function probeColdSessionMetadata(
   const location = persistence.locate(meta)
   if (location === undefined) return undefined
   try {
-    let prefix = hasListedRevision(snapshot) && snapshot.sizeBytes !== undefined && snapshot.sizeBytes <= maxBytes
-      ? await persistence.readListedPrefix?.(snapshot, maxBytes, signal) : undefined
+    const limit = meta.draft === true && snapshot.sizeBytes !== undefined ? Math.max(maxBytes, snapshot.sizeBytes) : maxBytes
+    let prefix = hasListedRevision(snapshot) && snapshot.sizeBytes !== undefined && snapshot.sizeBytes <= limit
+      ? await persistence.readListedPrefix?.(snapshot, limit, signal) : undefined
     if (prefix === undefined) {
       signal?.throwIfAborted()
       let size: number
@@ -1313,7 +1312,7 @@ async function probeColdSessionMetadata(
         retry?.add(meta.id)
         return undefined
       }
-      if (size > maxBytes) return undefined
+      if (size > maxBytes && meta.draft !== true) return undefined
       prefix = await persistence.readFrom(meta.id, SessionLogOffset(0), signal)
     }
     signal?.throwIfAborted()
@@ -1321,7 +1320,7 @@ async function probeColdSessionMetadata(
   } catch (error) {
     signal?.throwIfAborted()
     retry?.add(meta.id)
-    ctx.logger.warn(`session.list: blank probe for "${meta.id}" failed (serving it as visible): ${String(error)}`)
+    ctx.logger.warn(`session.list: blank probe for "${meta.id}" failed: ${String(error)}`)
     return undefined
   }
 }
@@ -1409,7 +1408,7 @@ export interface ApiProxyDefaults {
   promptReceiptLookupTimeoutMs?: number
   /** Validated DEFLATE level for session-log ZIP entries; defaults to 6. */
   sessionExportCompressionLevel?: SessionLogCompressionLevel
-  /** Maximum artifact size eligible for one cold blankness read. */
+  /** Byte limit for ordinary cold probes. Zero disables all probes, including draft verification. */
   coldBlankProbeMaxBytes?: number
   /** Maximum verified cold summaries retained per ApiProxy; zero disables reuse. */
   coldSummaryCacheMaxEntries?: number
@@ -3972,14 +3971,19 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         coldSummaryCacheMaxBytes,
       )
       try {
-        for (let offset = 0; offset < cold.length; offset += COLD_SUMMARY_BATCH_SIZE) {
+        for (let offset = 0; offset < cold.length;) {
           signal?.throwIfAborted()
           const batch = cold.slice(offset, offset + COLD_SUMMARY_BATCH_SIZE)
+          // A draft may need a full provider read. Isolate large or unsized
+          // drafts so a single list cannot start a batch of full log reads.
+          const largeDraft = batch.findIndex(row => row.header.draft === true && row.content === undefined
+            && (row.sizeBytes === undefined || row.sizeBytes > coldBlankProbeMaxBytes))
+          if (largeDraft >= 0) batch.length = Math.max(1, largeDraft)
+          offset += batch.length
           const settled = await Promise.allSettled(
             batch.map(async (snapshot) => {
               const meta = snapshot.header
-              // Projection hints remain optional. Blank verification may read
-              // this Session's artifact only when it passes the configured size check.
+              // Only the provider's snapshot can certify a blank draft without reading its log.
               const projections = listProjectionsFor(ctx, meta, undefined, false, selection?.retry)
               const metadata = snapshot.content ?? projections?.values.sessionListMetadata
               let summary = metadata?.blank === false ? undefined : coldSummaries.get(snapshot)

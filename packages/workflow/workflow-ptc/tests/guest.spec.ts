@@ -263,6 +263,30 @@ describe('workflow child results', () => {
     expect(test.events).toEqual([])
   })
 
+  it.each([
+    'parallel([() => agent("work")])',
+    'pipeline([1], () => agent("work"))',
+  ])('propagates child cleanup faults through %s in source and generated guests', async (expression) => {
+    const guest = await import(`data:text/javascript,${encodeURIComponent(WORKFLOW_GUEST_SOURCE)}`) as { runWorkflowGuest: typeof runWorkflowGuest }
+    for (const execute of [runWorkflowGuest, guest.runWorkflowGuest]) {
+      for (const rejectResult of [true, false]) {
+        const test = fixture(`return await ${expression}`, {
+          async childResult() {
+            if (rejectResult) throw new Error('provider result failed')
+            return { output: [], stopReason: 'completed' }
+          },
+          async disposeChild() { throw new Error('provider cleanup failed') },
+        })
+        const result = await execute(test.host)
+        expect(result).toMatchObject({ stopReason: 'error', value: null, agentsStarted: 1 })
+        expect(result.error).toContain('provider cleanup failed')
+        if (rejectResult) expect(result.error).toMatch(/provider result failed[\s\S]*provider cleanup failed/)
+        expect(test.events.map(event => event.type)).toEqual(['agent-start', 'agent-end'])
+        expect(test.events[1]).toMatchObject({ info: { outcome: rejectResult ? 'failed' : 'completed' } })
+      }
+    }
+  })
+
   it('pairs and disposes a child whose result rejects, preserving a fatal pipeline failure', async () => {
     const test = fixture('return await pipeline([1], () => agent("work"))', {
       childResult: async () => { throw new Error('provider result failed') },
