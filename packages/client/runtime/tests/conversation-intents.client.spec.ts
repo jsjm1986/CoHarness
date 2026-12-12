@@ -2,12 +2,47 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ConversationIntents } from '../src/client/conversation-intents.ts'
 import { SessionCreateError } from '../src/client/contract/session-create.ts'
+import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionRuntimeTarget } from '../src/client/contract/sessions.ts'
 
 const runtime = (suffix: string): SessionRuntimeTarget => ({ kind: 'personal',
   runtimeId: `00000000-0000-4000-8000-${suffix.padStart(12, '0')}` as NonNullable<SessionRuntimeTarget['runtimeId']> })
 
 describe('editable conversation intentions', () => {
+  it('reopens interrupted input only for its original Session, Runtime and computer', async () => {
+    const intents = new ConversationIntents()
+    const key = 'runtime-qualified-session' as SessionId
+    const node = (name: string) => name as NonNullable<SessionRuntimeTarget['nodeId']>
+    const entry = { target: { ...runtime('1'), nodeId: node('A') }, label: 'Office' }
+    const pending = Promise.withResolvers<undefined>()
+    const transfers: Array<() => void> = []
+    const owner = intents.begin(entry, (_draft, _signal, transfer) => {
+      transfers.push(transfer)
+      return pending.promise
+    }, key)
+    intents.edit(owner, 'original')
+    for (const [other, otherKey] of [
+      [entry, 'other-session' as SessionId],
+      [{ ...entry, target: runtime('2') }, key],
+      [{ ...entry, target: { ...entry.target, nodeId: node('B') } }, key],
+      [{ ...entry, target: { kind: 'personal' } }, key],
+    ] as const) {
+      expect(intents.begin(other, () => pending.promise, otherKey)).not.toBe(owner)
+      expect(intents.snapshot.getSnapshot().active?.text).toBe('')
+    }
+    const fresh = vi.fn(() => pending.promise)
+    expect(intents.begin(entry, fresh, key)).toBe(owner)
+    expect(fresh).not.toHaveBeenCalled()
+    transfers[0]!()
+    expect(intents.snapshot.getSnapshot().active).toMatchObject({ id: owner, text: 'original' })
+    transfers[1]!()
+    expect(intents.hasUnsavedDrafts()).toBe(false)
+    expect(intents.begin(entry, fresh, key)).not.toBe(owner)
+    intents.clear()
+    pending.resolve(undefined)
+    await pending.promise
+  })
+
   it.each(['agent-preset-invalid', 'agent-preset-not-found'] as const)('retains a safe %s category and the same reservation until an explicit retry', async (code) => {
     const intents = new ConversationIntents()
     const retried = Promise.withResolvers<undefined>()

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-interrupted-computer-drafts.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-interrupted-computer-drafts.md
+document:
+  en: 088e15eae1821c879d28fc317aa85617fd284922
+  zh: 88d838932dfe31415570a346dad5e2f8d09c1fd2
+/agent-note-resume-drafts-after-switching-computers-during-a-history-read:
+  en: 0021f46bff648e1d
+  zh: 7c9964bc597e7d44
+/agent-note-resume-drafts-after-switching-computers-during-a-history-read/problem:
+  en: 8005a4003e5f5954
+  zh: 41f368bc8e2bc2b1
+/agent-note-resume-drafts-after-switching-computers-during-a-history-read/decision:
+  en: 71f1b2172925286e
+  zh: c334cecb43992dea
+/agent-note-resume-drafts-after-switching-computers-during-a-history-read/alternatives-considered:
+  en: 4ef825ea24dd07bf
+  zh: 80c0d90a210d5b29
+/agent-note-resume-drafts-after-switching-computers-during-a-history-read/consequences:
+  en: 204a6b726c02972f
+  zh: faec8513d0a32e30

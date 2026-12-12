@@ -31,6 +31,7 @@ type Prepare = (intent: ConversationIntent, signal: AbortSignal, transfer: () =>
 interface Entry {
   intent: ConversationIntent
   readonly prepare: Prepare
+  readonly existingKey: SessionId | undefined
   controller?: AbortController
 }
 
@@ -48,16 +49,25 @@ export class ConversationIntents {
   }
 
   /** Set up an editable draft synchronously, before starting the exact target operation.
-   * @param target - captured allocation, Workspace and optional workbench pane.
+   * @param destination - captured allocation, Workspace and optional workbench pane.
    * @param prepare - authenticated operation; invokes transfer only after acquiring the real composer.
-   * @returns the identity for this action.
+   * @param existingKey - browser key of an existing Session, including its Runtime and project. Omit for new reservations.
+   * @returns the resumed draft identity or the identity for this action.
    */
-  begin(target: Pick<ConversationIntent, 'target' | 'workspaceId' | 'label' | 'paneId'>, prepare: Prepare): string {
+  begin(destination: Pick<ConversationIntent, 'target' | 'workspaceId' | 'label' | 'paneId'>, prepare: Prepare, existingKey?: SessionId): string {
     this.hide()
+    if (existingKey !== undefined && destination.target.runtimeId !== undefined) {
+      for (const { intent, existingKey: key } of this.entries.values()) {
+        if (key !== existingKey || intent.target.runtimeId !== destination.target.runtimeId
+          || intent.target.nodeId !== destination.target.nodeId) continue
+        this.resume(intent.id)
+        return intent.id
+      }
+    }
     const id = randomUUID()
-    const intent: ConversationIntent = { ...target, id, sessionId: `session-${id}` as SessionId,
+    const intent: ConversationIntent = { ...destination, id, sessionId: `session-${id}` as SessionId,
       draftId: `draft-${id}` as SessionDraftId, phase: 'preparing', text: '' }
-    this.entries.set(id, { intent, prepare })
+    this.entries.set(id, { intent, prepare, existingKey })
     this.resume(id)
     return id
   }

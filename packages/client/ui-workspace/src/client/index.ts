@@ -223,7 +223,7 @@ export function apply(ctx: ClientContext): void {
         }
         if (ctx.sessions.usingRuntime === undefined) return perform(current)
         await ctx.sessions.usingRuntime(target, current, perform)
-      })
+      }, sessionId)
       return
     }
     if (address !== undefined && ctx.sessions.runtimeIdentityFor?.(sessionId) === undefined

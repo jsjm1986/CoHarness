@@ -905,12 +905,13 @@ export function ConversationRoot(props: ConversationRootProps) {
         pendingIntent: pending, onIntentInput: props.onIntentInput, onIntentRetry: props.onIntentRetry, onIntentHide: props.onIntentHide })}
     </div>
   )
-  if (!workbench) return available ? (
+  if (!workbench) return (
     <div className={css.workbenchRoot}>
       {retryStorage}{saved}
-      {props.renderFactorySlot('conversation.content', { variant: 'main', compact, workbench: false, headerLeading: props.renderSlot('conversation.workbench.toolbar', { viewport, tabbed: false, inline: true }) })}
+      {props.renderFactorySlot('conversation.content', { variant: 'main', compact, workbench: false,
+        headerLeading: available ? props.renderSlot('conversation.workbench.toolbar', { viewport, tabbed: false, inline: true }) : undefined })}
     </div>
-  ) : props.renderFactorySlot('conversation.content', { variant: 'main', compact })
+  )
   return (
     <div ref={root} className={css.workbenchRoot} data-workbench="" data-tabbed={tabbed || undefined} data-maximized={maximized !== undefined || undefined}>
       {retryStorage}{saved}
