@@ -26,11 +26,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
       - name: Verify the tagged commit and its required CI
         id: tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           test "$GITHUB_REF_TYPE" = tag
           version=$(tr -d '\r\n' < VERSION)
           tag="coharness-v$version"
@@ -40,12 +44,14 @@ jobs:
           test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$head"
           git merge-base --is-ancestor "$head" refs/remotes/origin/master
           verified=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch master \
-            --commit "$head" --event push --status success --limit 1 --json databaseId \
+            --commit "$head" --event push --limit 1 --json databaseId \
             --jq '.[0].databaseId // empty')
-          test -n "$verified"
-          gh run view "$verified" --repo "$GITHUB_REPOSITORY" --json headSha,conclusion,jobs \
-            | jq -e --arg head "$head" '.headSha == $head and .conclusion == "success"
-              and any(.jobs[]; .name == "all checks passed" and .conclusion == "success")'
+          if [ -z "$verified" ]; then
+            echo "::error::No master push of ci.yml found for $head"
+            exit 1
+          fi
+          gh run view "$verified" --repo "$GITHUB_REPOSITORY" --json headSha,headBranch,event,status,conclusion,jobs \
+            | node scripts/verify-coharness-ci.ts "$head"
           printf 'tag=%s\nversion=%s\n' "$tag" "$version" >> "$GITHUB_OUTPUT"
 
   pack:

@@ -4,12 +4,23 @@ import { resolve } from 'node:path'
 import * as yaml from 'js-yaml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { gatesForMode } from './run-gates.ts'
+import { masterReleaseJobs } from './verify-coharness-ci.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const runnerPrivatePnpmDestination = '${{ runner.temp }}/setup-pnpm'
 
 describe('CI workflow', () => {
   afterEach(() => vi.unstubAllEnvs())
+
+  it('checks the latest master push before packaging a CoHarness tag', () => {
+    const job = workflowJob(loadWorkflow('.github/workflows/coharness-release.yml'), 'verify-tag')
+    if (!Array.isArray(job.steps)) throw new TypeError('Missing release verification steps')
+    const step = job.steps.filter(isRecord).find(entry => entry.id === 'tag')
+    expect(step?.run).toContain('--workflow ci.yml --branch master')
+    expect(step?.run).toContain('--commit "$head" --event push --limit 1')
+    expect(step?.run).not.toContain('--status success')
+    expect(step?.run).toContain('node scripts/verify-coharness-ci.ts "$head"')
+  })
 
   it('requires the root-locked plugin suites through both runtime consumer branches', () => {
     vi.stubEnv('npm_execpath', '/private/pnpm.cjs')
@@ -623,7 +634,24 @@ describe('CI workflow', () => {
         .map(([name]) => name)
         .sort()
     )
-    expect(pushReachableOf(workflow)).toEqual([
+    const pushJobs = pushReachableOf(workflow)
+    const releaseJobs = pushJobs.flatMap((id) => {
+      const { name, strategy } = workflowJob(workflow, id)
+      if (typeof name !== 'string') throw new TypeError(`Missing master job name for ${id}`)
+      if (strategy === undefined) return [name]
+      if (!isRecord(strategy) || !isRecord(strategy.matrix) || Object.keys(strategy.matrix).length !== 1) {
+        throw new TypeError(`Expected a single matrix axis for ${id}`)
+      }
+      const [axis] = Object.keys(strategy.matrix)
+      if (!axis) throw new TypeError(`Missing matrix axis for ${id}`)
+      const values = strategy.matrix[axis]
+      if (!Array.isArray(values) || !values.every(value => typeof value === 'string')) {
+        throw new TypeError(`Expected a string matrix for ${id}`)
+      }
+      return values.map(value => name.replace('${{ matrix.' + axis + ' }}', value))
+    })
+    expect(releaseJobs.sort()).toEqual([...masterReleaseJobs].sort())
+    expect(pushJobs).toEqual([
       'gateway-windows',
       'web-admin-sweep',
       'web-snapshot-sweep',

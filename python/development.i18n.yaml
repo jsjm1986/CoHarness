@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write python/development.md
 document:
-  en: 74f50801101c5e26bec0d7852ae5eb0503396246
-  zh: 01ee38633ab1850a25bb30ef6290d4939c4d460d
+  en: 989ca5df9dc02f011a392bf7db0434ffaddc6cb2
+  zh: e95103352dc315300691d6b0847cce1447ffd530
 /python-contributor-workflows:
   en: e14647f4d39e03f6
   zh: 354bd37e6aea1e86
 /python-contributor-workflows/build-runtime-artifacts:
-  en: cbfb11c553c6fc96
-  zh: 3be2e5b90a30aba9
+  en: 4465ac40da4d499f
+  zh: 044d4ab64f74e7e5
 /python-contributor-workflows/validate-the-sdk:
   en: a076275560d7d29e
   zh: db3277c1b69cefb9

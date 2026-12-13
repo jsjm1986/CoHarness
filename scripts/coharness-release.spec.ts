@@ -8,6 +8,7 @@ import { extract } from 'tar'
 import { expect, it } from 'vitest'
 import { coharnessPackageSchema } from '../gateway/src/coharness-release.ts'
 import { archiveReleasePayload } from './coharness-release.ts'
+import { masterReleaseJobs, verifyCoHarnessCi } from './verify-coharness-ci.ts'
 
 const script = resolve(import.meta.dirname, 'coharness-release.ts')
 const tsx = import.meta.resolve('tsx/esm')
@@ -83,5 +84,36 @@ it('binds all platform archives to their immutable bytes and rejects an altered 
     expect(rejected.stderr).toContain('CoHarness archive does not match the published manifest')
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+it('accepts a completed master push with the PR-only aggregate skipped', () => {
+  const jobs = masterReleaseJobs.map(name => ({ name, status: 'completed', conclusion: 'success' }))
+  const pr = { name: 'all checks passed', status: 'completed', conclusion: 'skipped' }
+  const run = { headSha: commit, event: 'push', headBranch: 'master', status: 'completed', conclusion: 'success', jobs: [...jobs, pr] }
+  verifyCoHarnessCi(run, commit)
+  function reject(change: Record<string, unknown>, reason: string): void {
+    expect(() => { verifyCoHarnessCi({ ...run, ...change }, commit) }).toThrow(reason)
+  }
+
+  for (const mismatch of [{ headSha: 'b'.repeat(40) }, { event: 'pull_request' }, { headBranch: 'feature' }]) {
+    reject(mismatch, 'master push')
+  }
+  for (const mismatch of [{ status: 'queued' }, { conclusion: 'failure' }, { jobs: null }]) {
+    reject(mismatch, 'finish successfully')
+  }
+  reject({ jobs: [null] }, 'Invalid')
+  reject({ jobs: [{ ...pr, conclusion: 'success' }] }, 'Missing')
+  for (const job of jobs) {
+    const others = jobs.filter(other => other !== job)
+    const invalid = [
+      [],
+      [job, job],
+      [{ ...job, status: 'in_progress' }],
+      ...['skipped', 'cancelled', 'failure'].map(conclusion => [{ ...job, conclusion }]),
+    ]
+    for (const replacements of invalid) {
+      reject({ jobs: [...others, ...replacements] }, job.name)
+    }
   }
 })

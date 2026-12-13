@@ -60,6 +60,8 @@ harness 的用途，且这两个包本来就在 Host 图中。另外，chat 场�
 
 `settings-compact.e2e.ts` 支持相同的浏览器选择。它在提供方表单打开时旋转并检查草稿与焦点保留，将渲染文字尺寸翻倍，并在 320 和 390 像素下编辑、保存、重置真实终端插件配置。翻倍计算字号是合成文字压力测试，不是浏览器缩放。`access-confirmation.e2e.ts` 同样支持浏览器选择，在缩小上报的可见视口后验证手机设置面板的确认层级、点击目标和焦点恢复。
 
+`experimental-responsive.e2e.ts` 中断一次翻译设置写入，等待恢复读取结束。已保存的语言应保持不变，表单应保留草稿。手动重试后应保存草稿并清除失败提示。
+
 矩阵依据 [Playwright 设备模拟](https://playwright.dev/docs/emulation)、其[持续维护的设备配置](https://github.com/microsoft/playwright/blob/main/packages/isomorphic/deviceDescriptorsSource.json)，以及 W3C 的 [320 CSS 像素重排](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html)和[文本间距](https://www.w3.org/WAI/WCAG22/Understanding/text-spacing.html)检查。新增布局断点时补充相邻宽度；新增用户流程时，在所属场景补充加载、失败、长内容、输入聚焦和浮层状态。
 
 浏览器模拟不等于物理设备验收。移动端发布前，还需在当前 iOS Safari 和 Android Chrome 上复验关键流程，覆盖系统软键盘、地址栏展开与收起、显示与文字缩放、编辑中旋转，以及异形屏安全区。检查聚焦字段和主要操作仍可访问，且调整尺寸后草稿保留。WebKit 使用 Playwright 构建，并非安装的 Safari；合成 visualViewport 变化或调整布局高度不能复现操作系统软键盘。设备与浏览器版本及这些人工结果须记入发布验收证据。
