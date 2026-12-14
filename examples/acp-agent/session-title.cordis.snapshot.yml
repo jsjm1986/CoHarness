@@ -26,7 +26,8 @@
           - id: llm-replay-main
             name: '@deepseek-ai/dsh-llm-replay'
             config:
-              overrideFile: ./.missing-main-replay-override.json
+              # Only the title provider uses this scenario's replay override.
+              overrideFile: ''
               providers:
                 - id: deepseek-official
                   name: DeepSeek
