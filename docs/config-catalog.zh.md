@@ -2578,7 +2578,7 @@ export interface ReconnectConfig {
   initialDelayMs?: number
   /** Maximum reconnect delay cap for exponential backoff, in milliseconds (default 30000). */
   maxDelayMs?: number
-  /** Consecutive failed attempts tolerated before giving up (default 10). */
+  /** Maximum reconnect attempts per outage, including brief reconnections (default 10). */
   maxAttempts?: number
 }
 ```

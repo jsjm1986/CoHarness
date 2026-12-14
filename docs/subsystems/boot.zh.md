@@ -473,12 +473,13 @@ Source: [`packages/boot/app-boot/src/profile-context.ts`](../../packages/boot/ap
 
 #### `app-boot/config-reload` — emit
 
-Profile patches were reconciled into the running Loader tree: every entry update settled and no new inactive entry was introduced. Carries no diff; listeners re-read Loader entries.
+Profile patches were reconciled into the running Loader tree and all entry updates settled. Optional entries may have started waiting for services during this reload. The event carries no diff. Listeners re-read Loader entries.
 
 ```ts cordis-catalog
 /**
- * Profile patches were reconciled into the running Loader tree: every entry update settled and no new
- * inactive entry was introduced. Carries no diff; listeners re-read Loader entries.
+ * Profile patches were reconciled into the running Loader tree and all entry updates settled.
+ * Optional entries may have started waiting for services during this reload.
+ * The event carries no diff. Listeners re-read Loader entries.
  * @mode emit
  */
 'app-boot/config-reload'(): void

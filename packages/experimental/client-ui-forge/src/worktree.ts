@@ -300,9 +300,10 @@ export class WorktreeCreations {
   }
 
   /**
-   * Make another attempt for the message that waits after a failed or stopped one.
+   * Request another attempt for the message waiting after a failed or stopped attempt.
    * @param session - Session whose message waits.
-   * @returns whether a waiting message without a running attempt took the decision.
+   * @returns Whether the creation hold still has a decision promise. An earlier
+   * decision or cancellation may already have settled it.
    */
   retry(session: Session): boolean {
     const hold = this.holds.get(session)
@@ -324,13 +325,15 @@ export class WorktreeCreations {
    * Run work on the removed worktree a message waits for, inside the wait; its success lets the message go on.
    * @param session - Session whose message waits.
    * @param work - restores or leaves the worktree.
-   * @returns the work's outcome, or undefined when no message waits for the removed worktree.
+   * @returns The accepted work's outcome, or undefined if no restoration wait can accept work.
    */
   within(session: Session, work: HeldWork): Promise<void> | undefined {
     const hold = this.holds.get(session)
     if (hold?.kind !== 'restoration' || hold.next === undefined) return undefined
+    const next = hold.next
+    hold.next = undefined
     const done = Promise.withResolvers<void>()
-    hold.next.resolve({ work, done })
+    next.resolve({ work, done })
     return done.promise
   }
 
@@ -549,12 +552,17 @@ export class WorktreeCreations {
 
   /** Admit the next decision on a hold before publishing that it can accept one. */
   private async wait<T>(
-    hold: { next: PromiseWithResolvers<T> | undefined }, signal: AbortSignal, onWaiting?: () => void,
+    hold: { readonly kind: Hold['kind']; next: PromiseWithResolvers<T> | undefined },
+    signal: AbortSignal,
+    onWaiting?: () => void,
   ): Promise<T> {
     signal.throwIfAborted()
     const next = Promise.withResolvers<T>()
     hold.next = next
-    const abort = (): void => { next.reject(signal.reason) }
+    const abort = (): void => {
+      if (hold.kind === 'restoration') hold.next = undefined
+      next.reject(signal.reason)
+    }
     signal.addEventListener('abort', abort, { once: true })
     try {
       onWaiting?.()

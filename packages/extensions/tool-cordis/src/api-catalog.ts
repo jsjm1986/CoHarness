@@ -1594,7 +1594,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote async retryWorktree(session: Session, signal: AbortSignal): Promise<void>',
-        description: 'Make another attempt, with a new branch name, at the worktree a message of the Session waits for after a failed or stopped attempt.',
+        description: 'Request another worktree attempt with a fresh branch name after a failed or stopped attempt. An earlier decision or cancellation can take precedence, so a successful return does not guarantee that another attempt will start.',
         parameters: [{ name: 'session', description: 'Session whose message waits.' }, { name: 'signal', description: 'request cancellation.' }],
         throws: ['`forgePanel/not-waiting` when no message waits or an attempt is running.'],
       },
@@ -5711,8 +5711,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'app-boot/config-reload',
     mode: 'emit',
     signature: '\'app-boot/config-reload\'(): void',
-    summary: 'Profile patches were reconciled into the running Loader tree: every entry update settled and no new inactive entry was introduced.',
-    description: 'Profile patches were reconciled into the running Loader tree: every entry update settled and no new inactive entry was introduced. Carries no diff; listeners re-read Loader entries.',
+    summary: 'Profile patches were reconciled into the running Loader tree and all entry updates settled.',
+    description: 'Profile patches were reconciled into the running Loader tree and all entry updates settled. Optional entries may have started waiting for services during this reload. The event carries no diff. Listeners re-read Loader entries.',
     parameters: [],
   },
   {

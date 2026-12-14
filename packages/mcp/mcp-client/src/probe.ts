@@ -10,6 +10,7 @@
  */
 
 import { assertRecoveryMcpConnection } from '@deepseek-ai/dsh-app-boot'
+import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type { Context } from '@deepseek-ai/cordis'
 import type { McpProbeFailure, McpProbeResult, McpProbeStage, McpProbeSuccess } from './types.ts'
 import { McpTemplateBinding } from './credentials.ts'
@@ -19,7 +20,10 @@ import type { Config } from './index.ts'
 
 /** Options for one {@link probeServer} call. */
 export interface McpProbeOptions {
-  /** Budget for the whole probe (connect + listing) in milliseconds; default 10000. */
+  /**
+   * Total time for connection and listing in milliseconds. Accepts positive values
+   * up to and including {@link MAX_TIMER_DELAY_MS}. Defaults to 10000.
+   */
   timeoutMs?: number
   /** Maximum listing pages before returning a truncated result; default 16. */
   maxPages?: number
@@ -46,6 +50,9 @@ function resolveProbeOptions(options: McpProbeOptions) {
   const maxPages = options.maxPages ?? PROBE_MAX_PAGES
   const maxToolNames = options.maxToolNames ?? PROBE_MAX_TOOL_NAMES
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new TypeError('probeServer: timeoutMs must be a positive finite number')
+  if (timeoutMs > MAX_TIMER_DELAY_MS) {
+    throw new TypeError(`probeServer: timeoutMs must not exceed ${MAX_TIMER_DELAY_MS} ms`)
+  }
   if (!Number.isSafeInteger(maxPages) || maxPages < 1) throw new TypeError('probeServer: maxPages must be a positive safe integer')
   if (!Number.isSafeInteger(maxToolNames) || maxToolNames < 1) throw new TypeError('probeServer: maxToolNames must be a positive safe integer')
   return { timeoutMs, maxPages, maxToolNames, signal: options.signal }

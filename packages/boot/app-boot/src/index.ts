@@ -52,8 +52,9 @@ declare module '@deepseek-ai/cordis' {
 
   interface Events {
     /**
-     * Profile patches were reconciled into the running Loader tree: every entry update settled and no new
-     * inactive entry was introduced. Carries no diff; listeners re-read Loader entries.
+     * Profile patches were reconciled into the running Loader tree and all entry updates settled.
+     * Optional entries may have started waiting for services during this reload.
+     * The event carries no diff. Listeners re-read Loader entries.
      * @mode emit
      */
     'app-boot/config-reload'(): void
@@ -300,7 +301,11 @@ export interface ProfileRecompositionOptions {
 
 /** The outcome of a {@link recomposeProfile} that applied or kept the composition. */
 export interface ProfileRecomposition {
-  /** Diagnostics for unchanged inactive entries or failures restoring the prior composition before restart. */
+  /**
+   * A successful reload reports unchanged failures and optional entries waiting for services,
+   * including those that started waiting during this reload. If a restart is required,
+   * warnings report failures restoring the prior composition.
+   */
   warnings: string[]
   /** Present when the runtime resolution could not publish a moved package or a changed installation mapping. */
   restartReason?: 'package-moved'
@@ -737,6 +742,7 @@ function groupedDump(
   composed: readonly unknown[],
   entryOrigins: readonly { origin: string; patchedBy: string[] }[],
 ): string {
+  if (composed.length === 0) return '[]\n'
   const lines: string[] = []
   let currentLabel: string | undefined
   let group: unknown[] = []
@@ -998,13 +1004,22 @@ const requiredStartupEntryIds = new Set<string>([
   'sdk-jsonrpc-server',
 ])
 
-/** Render plugin stacks, nested causes, and aggregate member failures once per error. */
+/**
+ * Render plugin stacks, nested causes, and aggregate member failures once per error.
+ * A non-Error value that cannot be converted to text gets its own placeholder.
+ */
 function formatActivationError(error: unknown, stacks = true): string {
   const details: string[] = []
   const seen = new Set<Error>()
   function visit(value: unknown): void {
     if (!(value instanceof Error)) {
-      details.push(String(value))
+      let text: string
+      try {
+        text = String(value)
+      } catch {
+        text = 'Could not display the failure reason.'
+      }
+      details.push(text)
       return
     }
     if (seen.has(value)) return
