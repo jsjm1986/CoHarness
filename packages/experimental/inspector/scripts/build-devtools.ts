@@ -42,8 +42,27 @@ async function compile(): Promise<{ files: number; bytes: number }> {
       files: files.sort((left, right) => left.path.localeCompare(right.path)),
     }, null, 2)}\n`)
     const output = join(lib, 'devtools')
-    await rm(output, { recursive: true, force: true })
-    await rename(temporary, output)
+    const previous = temporary + '.previous'
+    let backedUp = false
+    try {
+      await rename(output, previous)
+      backedUp = true
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+    }
+    try {
+      await rename(temporary, output)
+    } catch (publishError) {
+      if (backedUp) {
+        try {
+          await rename(previous, output)
+        } catch (restoreError) {
+          throw new AggregateError([publishError, restoreError], `Previous build retained at ${previous}`)
+        }
+      }
+      throw publishError
+    }
+    if (backedUp) await rm(previous, { recursive: true, force: true })
     console.log(`DevTools npm ${DEVTOOLS_NPM_VERSION}: ${files.length} files, ${bytes} bytes`)
     return { files: files.length, bytes }
   } finally {

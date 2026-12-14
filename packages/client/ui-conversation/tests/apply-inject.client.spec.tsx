@@ -152,11 +152,29 @@ describe('conversation slot inject API', () => {
     await vi.waitFor(() => {
       expect(b.runtime.sessions.calls).toContainEqual({ method: 'open', args: [ROOT] })
     })
+    const onRenameFailure: unknown = expect.any(Function)
     expect(b.runtime.sessions.calls).toContainEqual({
-      method: 'fork', args: [{ sessionId: ROOT, atSeq: 17, increaseTitle: true }],
+      method: 'fork', args: [{ sessionId: ROOT, atSeq: 17, increaseTitle: true, onRenameFailure }],
     })
     await b.runtime.dispose()
   })
+
+  it('opens a published fork with a title warning after the rename fails', async () => {
+    const b = await bench()
+    try {
+      const notices = b.composerApi(ROOT).hooks.notices
+      const create = vi.spyOn(b.runtime.ctx.sessions, 'fork').mockImplementationOnce(async (opts) => {
+        if (!opts.onRenameFailure) throw new Error('title unavailable')
+        opts.onRenameFailure('Roadmap (1)')
+        return ROOT
+      })
+      b.chatViewApi(ROOT).injected.forkAt(17)
+      await vi.waitFor(() => { expect(notices.getSnapshot()).toMatchObject({ text: '已创建分支，但未能设置标题。请在会话列表中重命名。' }) })
+      expect(b.runtime.sessions.calls).toContainEqual({ method: 'open', args: [ROOT] })
+      expect(create).toHaveBeenCalledOnce()
+    } finally { await b.runtime.dispose() }
+  })
+
 
   it('reports an unconfirmed branch in the source composer without opening another conversation', async () => {
     const b = await bench()

@@ -4,10 +4,10 @@
 #   pnpm run verify-translation-pairing --write packages/hooks/hook-protocol/README.md
 document:
   en: 7a9550d7cab6a7698d8c61083d1282765145f7b8
-  zh: e73b61711ec6f43278185d4a63d35d76b0b68a15
+  zh: 22f5f13cf46d43aa8a4d9b5ea0f746047d61ea77
 /:
   en: 3e8a2282afaf885d
-  zh: 0a51af1cad6486b4
+  zh: 12c44435a8ea590b
 /deepseek-ai-dsh-hook-protocol:
   en: 7b85bb86f79f9f64
   zh: 357dafc0ef29c179

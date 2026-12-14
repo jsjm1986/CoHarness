@@ -119,8 +119,24 @@ export interface ResidueReport {
   unadopted: ResidueEntry[]
 }
 
+function reportOwner(path: string): string {
+  return path.startsWith('packages/') ? path.split('/', 3).join('/') : path.split('/', 1)[0] ?? path
+}
+
+/** A move between owners removes a source and adds a destination. Copies leave the source unchanged. */
+function* changesByOwner(entries: readonly NameStatusEntry[]): Iterable<NameStatusEntry> {
+  for (const entry of entries) {
+    if (entry.status === 'R' && entry.oldPath !== undefined && reportOwner(entry.oldPath) !== reportOwner(entry.path)) {
+      yield { status: 'D', path: entry.oldPath }
+      yield { status: 'A', path: entry.path }
+    } else {
+      yield entry
+    }
+  }
+}
+
 /**
- * Bucket `packages/` name-status entries by manifest sovereignty.
+ * Bucket `packages/` name-status entries by manifest sovereignty, accounting for both owners of a move.
  * @param entries - parsed name-status records (any path scope).
  * @param manifest - the sovereignty manifest.
  * @returns entries under `packages/<group>/<pkg>/`, keyed per bucket; other
@@ -134,7 +150,7 @@ export function bucketPackageChanges(
     tracked: [], adapted: [], owned: [], replaced: [], upstreamOnly: [], unmanifested: [],
   }
   const upstreamOnly = new Set(manifest.upstreamOnly.map(item => item.package))
-  for (const entry of entries) {
+  for (const entry of changesByOwner(entries)) {
     if (!entry.path.startsWith('packages/')) continue
     const match = /^packages\/([0-9A-Za-z._-]+\/[0-9A-Za-z._-]+)\//.exec(entry.path)
     const key = match?.[1] ?? entry.path
@@ -192,9 +208,9 @@ export function findBelowBaselineResidue(
  */
 export function topLevelChangeCounts(entries: readonly NameStatusEntry[]): [string, number][] {
   const counts = new Map<string, number>()
-  for (const entry of entries) {
+  for (const entry of changesByOwner(entries)) {
     if (entry.path.startsWith('packages/')) continue
-    const top = entry.path.split('/')[0] ?? entry.path
+    const top = reportOwner(entry.path)
     counts.set(top, (counts.get(top) ?? 0) + 1)
   }
   return [...counts].sort(([left], [right]) => left.localeCompare(right))

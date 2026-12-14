@@ -4,7 +4,7 @@
  * file sections under a toolbar that jumps between files and switches the
  * layout. The view reads the changes when it opens, on each navigation, on
  * refresh, and when the change request's head or the checkout's `branch`
- * scope summary changes; a read keeps the previous changes on screen until it settles.
+ * scope summary changes. The previous changes stay visible during a read. A jump to a new local file waits for its section.
  * File sections receive values that keep their identity across renders, so a
  * render of the view redraws only the sections whose own values changed, and
  * an expanded file draws its lines once its section comes near the scrollport.
@@ -581,16 +581,19 @@ export function ChangesTab({
   const [treeWidth, setTreeWidth] = useState(0)
   const treeId = useId()
   const [chosen, setChosen] = useState<Readonly<Record<string, boolean>>>({})
+  const requestedScope = source.kind === 'local' && choices?.navigated !== navigation.revision
+    ? navigation.params?.scope : undefined
   // Each navigation applies once; its file, if it names one, opens and scrolls into view.
   useEffect(() => {
     if (choices?.navigated === navigation.revision) return
     actions.navigated(tab.id, navigation.revision)
+    if (requestedScope !== undefined) actions.scoped(tab.id, requestedScope)
     const path = navigation.params?.path
+    setWanted(path === undefined ? null : { path, center: null })
     if (path === undefined) return
     setTreeState(value => ({ ...value, selected: path }))
     setChosen(value => ({ ...value, [path]: true }))
-    setWanted({ path, center: null })
-  }, [choices, navigation.revision, navigation.params, actions, tab.id])
+  }, [choices, navigation.revision, navigation.params, requestedScope, actions, tab.id])
   // The tab's choices end with its record.
   useEffect(() => {
     const unmounted = new AbortController()
@@ -601,7 +604,7 @@ export function ChangesTab({
   useEffect(() => tab.actions.bindCommands({ refresh: () => { setAttempt(value => value + 1) } }), [tab.actions])
   const snapshot = usePanel(tab.visible ? 'visible' : 'inactive')
   const state = snapshot?.state ?? null
-  const scope = choices?.scope ?? 'branch'
+  const scope = requestedScope ?? choices?.scope ?? 'branch'
   const base = choices?.base ?? null
   const chosenCommits = choices?.commits ?? null
   const lens = choices?.lens ?? 'all'
@@ -682,6 +685,7 @@ export function ChangesTab({
     readonly claim: boolean
   }>({ open: false, filter: 'unresolved', claim: false })
   const threadsToggle = useRef<HTMLButtonElement>(null)
+  const diffContent = useRef<HTMLDivElement>(null)
   const [focus, setFocus] = useState<ThreadFocus | null>(null)
   const allFiles = useMemo(() => filesInTreeOrder(changedFileTree(data?.files ?? [])), [data])
   const files = useMemo(() => allFiles.filter(file => shownBy(file, lens, hideTests)), [allFiles, lens, hideTests])
@@ -757,20 +761,25 @@ export function ChangesTab({
     }
     // The browser's scroll anchoring keeps the section in place while the sections above it draw their lines.
     const section = sections.current.get(wanted.path)
-    section?.scrollIntoView({ block: 'start' })
+    if (section === undefined) {
+      // Only a successful read for this navigation can rule out a new local file.
+      if (source.kind !== 'local' || (read !== null && finished === read && failed === null)) setWanted(null)
+      return
+    }
+    section.scrollIntoView({ block: 'start' })
     // A thread the reader opened from the thread list or a file's unresolved count centers inside its file, which the jump
     // expanded and revealed; the jump ends here, so a later jump to the file stops at its header.
     const { center } = wanted
     if (center !== null) {
       /* v8 ignore next 4 -- a centered thread's file is drawn and its card unfolded, so both are found. */
-      const card = [...section?.querySelectorAll<HTMLElement>('[data-forge-thread]') ?? []]
+      const card = [...section.querySelectorAll<HTMLElement>('[data-forge-thread]')]
         .find(element => element.dataset.forgeThread === center.id)
       card?.scrollIntoView({ block: 'center' })
       if (center.focus) card?.focus({ preventScroll: true })
     }
     if (scrollport.current !== null) jumpPosition.current = { data, top: scrollport.current.scrollTop }
     setWanted(null)
-  }, [tab.visible, wanted, data, allFiles, lens, hideTests, actions, tab.id])
+  }, [tab.visible, wanted, data, allFiles, lens, hideTests, actions, tab.id, source.kind, read, finished, failed])
   const refresh = (): void => { setAttempt(value => value + 1) }
   const root = state !== null && state.checkout.state === 'ready' ? state.checkout.checkout.root : null
   // A chosen base branch that is gone or shares no history with HEAD offers the automatic fork point instead.
@@ -801,7 +810,7 @@ export function ChangesTab({
     const reading = owner.kind === 'local' ? localText(owner.scope, path) : changeRequestText(owner.url, owner.headSha, path)
     void reading.then((result) => {
       const lines = result.ok ? textLines(result.value) : undefined
-      if (lines !== undefined && matchesHunks(lines, file.hunks)) {
+      if (lines !== undefined && matchesHunks(lines, file.hunks, owner.kind === 'local')) {
         update(owner, value => ({ ...value, texts: { ...value.texts, [path]: lines } }))
         return
       }
@@ -884,10 +893,12 @@ export function ChangesTab({
     }} t={t} />
 
   /** Add a comment to the pending review on the code host at the head the comment was selected on. */
-  const addPending = (selection: ReviewSelection): Promise<string | undefined> => {
-    if (selection.source.kind !== 'change') return Promise.resolve(t('review.stale'))
+  const addPending = async (selection: ReviewSelection): Promise<string | undefined> => {
+    if (selection.source.kind !== 'change') return t('review.stale')
     const { path, side, startLine, endLine, body } = selection.comment
-    return writeReview(selection.source.url, { kind: 'add-pending', headSha: selection.source.headSha, comment: { path, side, startLine, endLine, body } })
+    const failure = await sendWrite(selection.source.url, { kind: 'add-pending', headSha: selection.source.headSha, comment: { path, side, startLine, endLine, body } })
+    if (failure?.unknown) throw new Error(failure.message)
+    return failure?.message
   }
 
   const recordActions: ReviewActions = {
@@ -922,7 +933,7 @@ export function ChangesTab({
   /** Show a file's next unresolved thread in display order after the one last shown, or its first. */
   const nextThread = (path: string): void => {
     const order = inFileOrder(placed.entries.filter(({ thread }) => thread.path === path && !thread.resolved),
-      allFiles.find(file => file.path === path))
+      allFiles.find(file => file.path === path), split)
     const next = order[(order.findIndex(({ thread }) => thread.id === focus?.id) + 1) % order.length]
     /* v8 ignore next -- the count that calls this shows only while the file has an unresolved thread. */
     if (next !== undefined) openThread(next, false)
@@ -1165,7 +1176,10 @@ export function ChangesTab({
   // The toolbar collapses every file while any is expanded, as the files on screen show, and expands every file otherwise.
   const anyExpanded = files.some(isExpanded)
   const expansionLabel = t(anyExpanded ? 'diff.collapseAll' : 'diff.expandAll')
-  const toggleExpansion = (): void => { setChosen(Object.fromEntries(files.map(file => [file.path, !anyExpanded]))) }
+  const toggleExpansion = (): void => {
+    const changes = Object.fromEntries(files.map(file => [file.path, !anyExpanded]))
+    setChosen(value => ({ ...value, ...changes }))
+  }
   const toggleSplit = (): void => { actions.toggledSplit(tab.id, split) }
   const toggleWrap = (): void => { actions.toggledWrap(tab.id) }
   const toggleTests = (): void => { actions.toggledTests(tab.id) }
@@ -1289,10 +1303,13 @@ export function ChangesTab({
       )}
       {reviewForm}
       <div className={css.body}>
-        {body}
-        {allFiles.length > 0 && <FileTreePane {...navigator} id={treeId} position={treePosition} onWidth={setTreeWidth} />}
+        <div className={css.diffContent} ref={diffContent}>
+          {body}
+          {allFiles.length > 0 && <FileTreePane {...navigator} id={treeId} position={treePosition} onWidth={setTreeWidth} />}
+        </div>
         {review !== null && data?.kind === 'change' && threadList.open && (
-          <ThreadList entries={placed.entries} files={allFiles} truncated={review.truncated} url={data.url}
+          <ThreadList split={split} background={diffContent} entries={placed.entries} files={allFiles}
+            truncated={review.truncated} url={data.url}
             filter={threadList.filter} choose={(filter) => { setThreadList(value => ({ ...value, filter })) }}
             claim={threadList.claim} claimed={() => { setThreadList(value => ({ ...value, claim: false })) }}
             open={(entry, covering) => {

@@ -872,8 +872,8 @@ export class AgentLoop extends Service implements AgentFactory {
 
   /**
    * Create an agent and session under one caller-supplied identity, owned by
-   * the accessing fiber. Constructor-driven config calls mint a fresh combined
-   * id before entering this boundary. When a persistence backend is mounted,
+   * the accessing fiber from the initial write request. Unloading that fiber
+   * cancels acquisition and closes any late writer. With persistence mounted,
    * the session's durable identity and any seed are stored before publication.
    * @param id - shared agent/session identity.
    * @param options - concrete loop options.
@@ -881,23 +881,8 @@ export class AgentLoop extends Service implements AgentFactory {
    * @returns the published running agent.
    */
   async create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, 'cwd'> = {}): Promise<Agent> {
-    assertAgentExecutionAllowed(this.ctx, [id])
-    if (!this.ownership.isActive()) throw new Error('agent loop is not active')
-    const ownerCtx = this.ctx
-    const published = (async () => {
-      using preparation = this.ownership.reserve(this.runtime.ctx.sessions.prepare(id, { meta }))
-      const stored = await this.createStoredSession(preparation.session, this.ownership.signal)
-      let prepared: PreparedAgent
-      try {
-        prepared = this.prepare(ownerCtx, id, options, preparation.session, undefined, stored)
-      } catch (error: unknown) {
-        await stored?.handle.close().catch(() => {})
-        throw error
-      }
-      return (await this.initializeAgent(prepared, () => prepared.initializeAndPublish('startup'))).agent
-    })()
-    this.ownership.trackWrapper(published)
-    return await published
+    const handle = await this.createAgent(this.ctx, { sessionId: id, agentOptions: options, meta })
+    return handle.agent
   }
 
   /**

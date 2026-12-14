@@ -860,11 +860,13 @@ export class WorkspaceRuntime implements IWorkspaces {
   /**
    * Open the Host's native directory picker (the `native` capability).
    * @param runtimeTarget - captured Runtime; null uses the bootstrap Host, omission uses current selection.
+   * @param signal - withdrawal of this picker request.
    * @returns the selected path, or null when the user cancelled.
    */
-  async pickDirectory(runtimeTarget?: SessionRuntimeTarget | null): Promise<string | null> {
+  async pickDirectory(runtimeTarget?: SessionRuntimeTarget | null, signal?: AbortSignal): Promise<string | null> {
     const api = await this.preparedApi(runtimeTarget)
-    const response = await api.host.pickDirectory({})
+    signal?.throwIfAborted()
+    const response = await api.host.pickDirectory({}, signal)
     if (!response.result.ok) {
       throw new Error(`directory picker failed: ${response.result.error.message}`)
     }
@@ -909,6 +911,9 @@ export class WorkspaceRuntime implements IWorkspaces {
     const response = await this.selectedApi(runtimeTarget).host.openPath(action === undefined ? { path } : { path, action })
     if (!response.result.ok) {
       throw new Error(`path open failed: ${response.result.error.message}`)
+    }
+    if (response.result.value.copyRecordWarning) {
+      console.warn('Desktop accepted the open request, but the copy retention record could not be refreshed.')
     }
   }
 

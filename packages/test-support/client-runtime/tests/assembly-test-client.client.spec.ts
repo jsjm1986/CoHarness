@@ -194,14 +194,13 @@ describe('TestClient (jsdom)', () => {
 
   it('mounts into a caller-supplied element and leaves it in place on dispose', async () => {
     const host = document.createElement('main')
+    onTestFinished(() => { host.remove() })
     document.body.appendChild(host)
-    const mock = RemoteMock.create().load(remoteDefaultResponses)
-    const client = await TestClient.start({ roster: webApp }, mock, { mount: host })
+    const client = await started({ roster: webApp }, { mount: host })
     expect(client.container).toBe(host)
     expect(host.childElementCount).toBeGreaterThan(0)
     await client.dispose()
     expect(document.body.contains(host)).toBe(true)
-    host.remove()
   })
 
   it('boots with a provided row in place of the real plugin', async () => {

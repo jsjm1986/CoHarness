@@ -11,7 +11,7 @@ Tool surface for the reserved **steward** maintenance runtime: one audited SQL c
 - `dry_run` returns the statement's `EXPLAIN` plan without executing — including for writes, which need no approval because nothing is applied.
 - `row_limit` bounds returned read rows and dry-run plan rows. The Gateway's result-size limit can truncate either response earlier; the tool marks truncated plans and read results explicitly.
 - Cancelling the tool stops its Gateway request. The Gateway owns the recorded outcome of any statement it has already accepted.
-- Every attempt — read, denied, failed, applied — is journaled by the Gateway in `harness.steward_query_log`.
+- Some preflight checks return before logging. The Gateway makes a best effort to record reads, dry runs, refusals and errors in `harness.steward_query_log`. Approved writes commit in the same transaction as their journal and audit records. If either record fails, the write rolls back.
 - Registers the `steward:policy` system-prompt section so the model knows it runs in the maintenance channel: audited SQL, read-only transactions, in-conversation write approval, journaling.
 
 ## Boundary (honest limits)

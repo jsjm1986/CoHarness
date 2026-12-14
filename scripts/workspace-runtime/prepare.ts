@@ -86,17 +86,17 @@ export async function preparePrimaryRuntime(options: {
       await unpackPrimaryRuntimeWheel(await downloadPrimaryRuntimeAsset(wheel.url, wheel.sha256, downloads), entries.pythonPackages)
     }
     writeFileSync(join(output, 'runtime.json'), `${JSON.stringify(manifest, undefined, 2)}\n`)
+    if (native) smokePrimaryRuntime(output)
     renameSync(output, destination)
   } finally {
     rmSync(staging, { recursive: true, force: true })
   }
-  if (native) smokePrimaryRuntime(destination)
   return { executionVerified: native }
 }
 
 /**
  * Execute the native payload's interpreters, package manager and Python libraries.
- * @param root - Final payload directory, including any platform signatures.
+ * @param root - Assembled payload directory, including any platform signatures.
  */
 export function smokePrimaryRuntime(root: string): void {
   const manifest = JSON.parse(readFileSync(join(root, 'runtime.json'), 'utf8')) as PrimaryRuntimeManifest

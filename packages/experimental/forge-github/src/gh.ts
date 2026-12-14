@@ -7,14 +7,14 @@ import { execa } from 'execa'
 export interface GhOutput {
   /** Process exit code. */
   readonly exitCode: number
-  /** Standard output without its final newline. */
+  /** Standard output retains the final newline for raw file reads only. */
   readonly stdout: string
-  /** Standard error without its final newline. */
+  /** Standard error follows the same newline policy as standard output. */
   readonly stderr: string
 }
 
 /** Runs `gh` with literal arguments; rejects when the process cannot run to an exit code. */
-export type GhRunner = (args: readonly string[], signal: AbortSignal, input?: string) => Promise<GhOutput>
+export type GhRunner = (args: readonly string[], signal: AbortSignal, input?: string, format?: 'raw') => Promise<GhOutput>
 
 /** Resolved executable and limits for `gh`. */
 export interface GhConfig {
@@ -50,11 +50,12 @@ export class GhOutputLimitError extends Error {
  * @returns the runner.
  */
 export function ghRunner(config: GhConfig): GhRunner {
-  return async (args, signal, input) => {
+  return async (args, signal, input, format) => {
     const result = await execa(config.ghCommand, args, {
       env: { ...scrubbedParentEnv(), GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', GH_PAGER: '', NO_COLOR: '1', CLICOLOR: '0' },
       extendEnv: false,
       ...input === undefined ? { stdin: 'ignore' as const } : { input },
+      stripFinalNewline: format !== 'raw',
       reject: false,
       timeout: config.timeoutMs,
       cancelSignal: signal,

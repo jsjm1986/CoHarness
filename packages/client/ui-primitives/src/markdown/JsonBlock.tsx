@@ -1,10 +1,15 @@
-// JsonBlock: collapsible JSON block (conversation side; independent from the RPC panel's PayloadJson to avoid cross-panel coupling).
+/** Collapsible JSON preview for conversations. */
 
 import { useMemo, useState } from 'react'
 import css from './JsonBlock.module.css'
 
 const MAX_CHARS = 20_000
 
+/**
+ * Format the payload only while expanded and cap the displayed text.
+ * @param props - label, payload, initial expansion state, and truncation message formatter.
+ * @returns the toggle and its expanded preview.
+ */
 export function JsonBlock({ label, payload, defaultOpen = false, truncatedLabel }: {
   label: string
   payload: unknown

@@ -7,7 +7,7 @@ const english = {
   title: 'Session Persistence Event Catalog',
   intro: 'Every repository-declared durable Session event appears here with its source declaration and resolved types. The catalog covers the logical and physical headers, event envelopes, and every SessionEventMap declaration merge. See [Session](subsystems/session.md) for replay and [persistence](subsystems/persistence.md) for storage.',
   generation: 'Run `pnpm run gen-persistence-catalog` to regenerate both catalog languages, their pairing record, the known-event module, and the machine schema inventory. `pnpm run verify-persistence-catalog` checks all generated files. Declaration fences preserve source JSDoc and type references; resolved definitions expose their transitive structure.',
-  envelopeIntro: 'The envelope carries `type`, `seq`, `time`, `data`, optional `ignorable`, and conditional `surfaceOp` / `sourceEventSeqs`. A **surface** event produces model history; a **log-only** event does not. The inventory covers this repository; external plugin types require their own declarations and are outside this catalog.',
+  envelopeIntro: 'The envelope carries `type`, `seq`, `time`, `data`, optional `ignorable`, and conditional `surfaceOp` / `sourceEventSeqs`. A **surface** event changes the history nodes. A **log-only** event adds no node. Events marked `@messageProjection`, such as `image/offload`, can still change the content sent to the model for existing nodes. The inventory covers this repository; external plugin types require their own declarations and are outside this catalog.',
   envelope: 'Event envelope', events: 'Events', sources: 'Sources: ', source: 'Source: ', types: 'Types: ',
   pluginRecords: 'Experimental Plugin Record Catalog',
   pluginRecordsLink: 'Experimental records appear in the separate [experimental plugin record catalog](experimental-persistence-catalog.md).',
@@ -35,7 +35,7 @@ const chinese: Record<keyof typeof english, string> = {
   title: '会话持久化事件目录',
   intro: '本目录列出仓库声明的每个持久化 Session 事件及其源码声明和解析类型，覆盖逻辑与物理 header、事件信封及所有 SessionEventMap 声明合并。回放规则参见 [Session](subsystems/session.zh.md)，存储规则参见[持久化](subsystems/persistence.zh.md)。',
   generation: '运行 `pnpm run gen-persistence-catalog` 可重新生成目录的两种语言、配对记录、已知事件模块和机器 schema 目录。`pnpm run verify-persistence-catalog` 检查所有生成文件。声明围栏保留源码 JSDoc 和类型引用；解析后的定义展开其传递引用结构。',
-  envelopeIntro: '信封包含 `type`、`seq`、`time`、`data`、可选的 `ignorable` 以及条件字段 `surfaceOp` / `sourceEventSeqs`。**surface** 事件产生模型历史，**log-only** 事件不产生模型历史。目录覆盖本仓库；外部插件类型需要独立声明，不属于本目录。',
+  envelopeIntro: '信封包含 `type`、`seq`、`time`、`data`、可选的 `ignorable` 以及条件字段 `surfaceOp` / `sourceEventSeqs`。**surface** 事件改变历史节点。**log-only** 事件不新增节点，其中标有 `@messageProjection` 的事件（如 `image/offload`）仍可改变已有节点送给模型的消息内容。目录覆盖本仓库；外部插件类型需要独立声明，不属于本目录。',
   envelope: '事件信封', events: '事件', sources: '来源：', source: '来源：', types: '类型：',
   pluginRecords: '实验性插件记录目录',
   pluginRecordsLink: '实验性记录单独列在[实验性插件记录目录](experimental-persistence-catalog.zh.md)中。',
@@ -61,3 +61,12 @@ const chinese: Record<keyof typeof english, string> = {
 
 /** Complete translated prose; adding an English key requires its Chinese counterpart. */
 export const persistenceCatalogText = { en: english, zh: chinese }
+
+/** Exact declaration text prevents a changed purpose from inheriting a stale translation. */
+export const chinesePluginRecordPurposes: ReadonlyMap<string, string> = new Map([
+  ['A request, withdrawal, or creation of the worktree a Session starts in.', '记录会话启动时对工作树的创建请求、请求撤回或创建结果。'],
+  ['A caller or discovery action that binds, restores, or hides one change request.', '记录调用方或发现流程对单个变更请求的绑定、恢复或隐藏操作。'],
+  ['Provider-independent translation input, retained before dispatch.', '在分发前保存与提供方无关的翻译输入。'],
+  ['Successful translation, retained before it is returned to the consumer.', '在向调用方返回译文前保存翻译结果。'],
+  ['A checkout the worktree service created for the Session, which entered it in the same operation.', '记录工作树服务为会话创建的检出副本。会话在同一次操作中进入该副本。'],
+])

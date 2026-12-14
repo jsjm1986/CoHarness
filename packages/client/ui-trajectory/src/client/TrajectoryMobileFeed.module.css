@@ -257,11 +257,6 @@
   outline-offset: -2px;
 }
 
-.boundary {
-  height: 0;
-  overflow: visible;
-}
-
 .virtualSpacer {
   pointer-events: none;
 }

@@ -192,6 +192,29 @@ describePg('PostgreSQL administrator model authority', () => {
     }
   })
 
+  it('rejects stale model drafts before appending price history', async () => {
+    const f = await fixture()
+    try {
+      const { governance, actor, context } = f
+      const original = (await governance.listModels())[0]!
+      await governance.upsertModel({ ...model, model: 'other' }, actor.id)
+      const first = { ...original, expected: original, userAllowed: true, outputMicrosPerMillion: 250_000 }
+      const stale = { ...original, expected: original, inputMicrosPerMillion: 500_000 }
+      await governance.upsertModel(first, actor.id)
+      const revision = await governance.configurationRevision()
+      await expect(governance.upsertModel(stale, actor.id)).rejects.toThrow('settings-conflict')
+      expect(await governance.configurationRevision()).toBe(revision)
+      const latest = (await governance.listModels()).find(row => row.model === model.model)!
+      expect(latest).toEqual({ ...original, userAllowed: true, outputMicrosPerMillion: 250_000 })
+      await governance.upsertModel({ ...latest, expected: latest, inputMicrosPerMillion: 500_000 }, actor.id)
+      const prices = await pool.query(`SELECT p.input_per_million::float8 AS input, p.output_per_million::float8 AS output
+        FROM harness.model_prices p JOIN harness.model_catalog m ON p.model_id=m.id
+        WHERE m.organization_id=$1 AND m.provider_key=$2 AND m.model_key=$3 ORDER BY p.effective_at, p.id`,
+      [context.organizationId, model.provider, model.model])
+      expect(prices.rows).toEqual([{ input: 0, output: 0 }, { input: 0, output: 0.25 }, { input: 0.5, output: 0.25 }])
+    } finally { await f.close() }
+  })
+
   it('preserves independent account quota modes on a single transaction connection', async () => {
     const f = await fixture(), reader = createPostgresPool(databaseUrl!, { max: 1 })
     const service = new PostgresModelGovernanceService({ ...f.context, pool: reader }, new OrganizationModelCredentialCipher(Buffer.alloc(32, 9)))

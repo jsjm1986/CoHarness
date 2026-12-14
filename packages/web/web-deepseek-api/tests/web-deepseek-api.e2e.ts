@@ -20,6 +20,7 @@ maybe('DeepSeek Search and Fetch real API', () => {
     const result = await provider.fetch({ url: 'https://example.com' }, AbortSignal.timeout(30_000))
     expect(result.body.kind).toBe('text')
     expect(result.body.content.length).toBeGreaterThan(0)
-    expect(result.statusCode).toBe(200)
+    expect(result.statusCode).toBeNull()
+    expect(result.url).toBeNull()
   }, 40_000)
 })

@@ -407,6 +407,99 @@ describe('ModelsPage', () => {
     expect(api.setOrganizationCredential).toHaveBeenCalledWith('DSH_ORG_SECONDARY_API_KEY', 'sk-secondary')
   })
 
+  describe('account overrides', () => {
+    const view = (allowed: boolean): api.ModelAccessView => ({
+      effective: { version: 1, defaultAllowed: false, models: [] },
+      overrides: [{ provider: 'org-primary', model: 'deepseek-chat', allowed }],
+    })
+
+    async function openDirectory() {
+      vi.mocked(api.listUsers).mockResolvedValue([...users, { ...users[0]!, id: 8, username: 'bob', displayName: 'Bob' }])
+      const user = userEvent.setup()
+      render(<ModelsPage />)
+      await screen.findByText('组织主连接')
+      await user.click(screen.getByRole('button', { name: '权限与计价' }))
+      const picker = await screen.findByRole('combobox', { name: '用户例外' })
+      return { user, picker }
+    }
+
+    const controls = (name: string) => screen.queryAllByRole<HTMLSelectElement>('combobox', { name: `${name} 的例外` })
+
+    it('offers retry without showing the previous account when the new read fails', async () => {
+      const next = Promise.withResolvers<api.ModelAccessView>()
+      vi.mocked(api.getModelAccess).mockResolvedValueOnce(view(true)).mockReturnValueOnce(next.promise).mockResolvedValue(view(false))
+      const { user, picker } = await openDirectory()
+      await waitFor(() => expect(controls('alice').map(row => row.value)).toEqual(['allow', 'allow']))
+      await user.selectOptions(picker, '8')
+      expect(controls('bob').map(row => row.value)).not.toContain('allow')
+      await act(async () => { next.reject(new Error('Could not load Bob')) })
+      expect((await screen.findByRole('alert')).textContent).toContain('Could not load Bob')
+      expect(controls('bob')).toHaveLength(0)
+      await user.click(screen.getByRole('button', { name: '刷新' }))
+      expect(api.getModelAccess).toHaveBeenLastCalledWith(8)
+      await waitFor(() => expect(controls('bob').map(row => row.value)).toEqual(['deny', 'deny']))
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it.each(['read', 'save readback', 'save error'] as const)('ignores a late %s after changing account', async phase => {
+      const delayedRead = Promise.withResolvers<api.ModelAccessView>()
+      const delayedSave = Promise.withResolvers<void>()
+      const read = vi.mocked(api.getModelAccess).mockResolvedValue(view(false))
+      if (phase !== 'read') read.mockResolvedValueOnce(view(false))
+      if (phase === 'save error') vi.mocked(api.setModelAccess).mockReturnValueOnce(delayedSave.promise)
+      else read.mockReturnValueOnce(delayedRead.promise)
+      const { user, picker } = await openDirectory()
+      if (phase !== 'read') {
+        await waitFor(() => expect(controls('alice')[0]?.value).toBe('deny'))
+        await user.selectOptions(controls('alice')[0]!, 'allow')
+        expect(api.setModelAccess).toHaveBeenCalledExactlyOnceWith(7, 'org-primary', 'deepseek-chat', true)
+        if (phase === 'save readback') await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+      }
+      await user.selectOptions(picker, '8')
+      await waitFor(() => expect(read).toHaveBeenLastCalledWith(8))
+      await act(async () => {
+        if (phase === 'save error') delayedSave.reject(new Error('Previous account write failed'))
+        else delayedRead.resolve(view(true))
+      })
+      expect(controls('bob').map(row => row.value)).toEqual(['deny', 'deny'])
+      expect(controls('bob').every(row => !row.disabled)).toBe(true)
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+  })
+
+  it.each(['refreshed', 'unavailable'] as const)('retains a conflicting model draft when the catalog is %s', async refresh => {
+    const original = models[0]!
+    const current = { ...original, outputMicrosPerMillion: 3_500_000 }
+    const list = vi.mocked(api.listModels).mockResolvedValueOnce([original])
+    if (refresh === 'refreshed') list.mockResolvedValue([current])
+    else list.mockRejectedValue(new Error('Catalog unavailable'))
+    vi.mocked(api.saveModel).mockRejectedValueOnce(new api.AdminRequestError(409, 'settings-conflict'))
+    const user = userEvent.setup()
+    render(<ModelsPage />)
+    await screen.findByText('组织主连接')
+    await user.click(screen.getByRole('button', { name: '权限与计价' }))
+    const edit = async () => {
+      await user.click((await screen.findAllByRole('button', { name: '配置模型治理' }))[0]!)
+      return within(screen.getByRole('dialog', { name: '配置模型治理' }))
+    }
+    const dialog = await edit()
+    await user.click(dialog.getByLabelText('普通用户默认允许'))
+    await user.click(dialog.getByRole('button', { name: '保存治理配置' }))
+    expect(api.saveModel).toHaveBeenCalledExactlyOnceWith({ ...original, userAllowed: true, expected: original })
+    expect((dialog.getByLabelText('普通用户默认允许') as HTMLInputElement).checked).toBe(true)
+    const message = (await dialog.findByRole('alert')).textContent
+    if (refresh === 'unavailable') {
+      expect(message).toMatchInlineSnapshot('"模型配置已更改，本次修改未保存。暂时无法读取最新配置，请记下改动，刷新页面后重试。"')
+      return
+    }
+    expect(message).toMatchInlineSnapshot('"模型配置已更改，本次修改未保存。请取消后重新打开编辑器，核对最新配置。"')
+    await user.click(dialog.getByRole('button', { name: '取消' }))
+    const reopened = await edit()
+    expect((reopened.getByLabelText('输出') as HTMLInputElement).value).toBe('3.500000')
+    await user.click(reopened.getByRole('button', { name: '保存治理配置' }))
+    expect(api.saveModel).toHaveBeenLastCalledWith({ ...current, expected: current })
+  })
+
   it.each([1, 1_234_567, Number.MAX_SAFE_INTEGER])('preserves all micro-unit prices when saving without edits: %s', async (inputMicrosPerMillion) => {
     const model = { ...models[0]!, inputMicrosPerMillion, cacheReadMicrosPerMillion: 1 }
     vi.mocked(api.listModels).mockResolvedValue([model])
@@ -417,7 +510,7 @@ describe('ModelsPage', () => {
     await user.click(screen.getAllByRole('button', { name: '配置模型治理' })[0]!)
     const dialog = within(screen.getByRole('dialog', { name: '配置模型治理' }))
     await user.click(dialog.getByRole('button', { name: '保存治理配置' }))
-    await waitFor(() => expect(api.saveModel).toHaveBeenCalledWith(model))
+    await waitFor(() => expect(api.saveModel).toHaveBeenCalledWith({ ...model, expected: model }))
   })
 
   it('keeps authorization and pricing in the governance view', async () => {
@@ -443,6 +536,7 @@ describe('ModelsPage', () => {
     await user.click(dialog.getByRole('button', { name: '保存治理配置' }))
     await waitFor(() => expect(api.saveModel).toHaveBeenCalledWith({
       ...models[0],
+      expected: models[0],
       inputMicrosPerMillion: 1_500_000,
     }))
   })

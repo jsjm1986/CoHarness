@@ -17,6 +17,20 @@ describe('BackendRegistry', () => {
     expect(() => registry.get('json')).toThrowMatchingObject({ code: 'backend-not-found' })
   })
 
+  it('keeps a new registration of the same backend when the old disposer runs again', () => {
+    const registry = new BackendRegistry()
+    const backend = fakeBackend()
+    const disposeFirst = registry.register('json', backend)
+    disposeFirst()
+
+    const disposeSecond = registry.register('json', backend)
+    disposeFirst()
+    expect(registry.get('json')).toBe(backend)
+
+    disposeSecond()
+    expect(registry.names()).toEqual([])
+  })
+
   it('rejects duplicate names', () => {
     const registry = new BackendRegistry()
     registry.register('json', fakeBackend())
@@ -69,6 +83,12 @@ describe('Storage service', () => {
     dispose()
     expect(() => ctx.storage.form('domain' as never)).toThrowMatchingObject({ code: 'form-not-mounted' })
     expect(() => ctx.storage.domain).toThrowMatchingObject({ code: 'form-not-mounted' })
+
+    const unmount = ctx.storage.mount('domain' as never, facility as never)
+    dispose()
+    expect(ctx.storage.form('domain' as never)).toBe(facility)
+    unmount()
+    expect(() => ctx.storage.form('domain' as never)).toThrowMatchingObject({ code: 'form-not-mounted' })
   })
 
   it('ignores a stale disposer after dispose and re-mount / re-register', async () => {

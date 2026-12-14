@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-central-plugin-revisions.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-central-plugin-revisions.md
+document:
+  en: 43bb4728cda5d94ad2e0af7f89c59046dd4fa772
+  zh: 7c7b1c2fd06935210a3db402e3f32a8c56a989ad
+/agent-note-preserve-central-plugin-revisions-across-clears:
+  en: 9b9ad6b8e3ddabce
+  zh: a52b629b0b904333
+/agent-note-preserve-central-plugin-revisions-across-clears/problem:
+  en: 7be6481667c5e6a8
+  zh: 168e777ca25de481
+/agent-note-preserve-central-plugin-revisions-across-clears/decision:
+  en: 0df1252e1345982e
+  zh: bf9afddf12718292
+/agent-note-preserve-central-plugin-revisions-across-clears/alternatives-considered:
+  en: 9551af54c98ed1aa
+  zh: 31b2ccf4fb6c7d98
+/agent-note-preserve-central-plugin-revisions-across-clears/consequences:
+  en: fabf66c0b9ae23ee
+  zh: 60dfa7b4b5fdde2e

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/compaction/compaction-basic/README.md
 document:
-  en: cda74390a047763da3826fe17fdc899a1bf2ea7b
-  zh: 9925f4829b74ef899825316bbf0a102c522ca698
+  en: 40b541e3589af1e5b056892c96fc47db065f63f5
+  zh: 1be58521d7cbb4a1c7cc2f5d4015529c22ce41ff
 /:
   en: 4c3172f95eb524e1
   zh: dd92ec1300ad9cbe
@@ -12,8 +12,8 @@ document:
   en: 3ba5f9e37ab36328
   zh: 2390a55415d4c27b
 /deepseek-ai-dsh-compaction-basic/summary:
-  en: 31202d573182cc31
-  zh: e0a0c96f67a9c1ba
+  en: 68e1c8beffec3a79
+  zh: 0feda48cfedfe1ae
 /deepseek-ai-dsh-compaction-basic/table-of-contents:
   en: d152484eb41ac6b4
   zh: bda879a892f240f0
@@ -42,17 +42,17 @@ document:
   en: deb655b3b1860576
   zh: 79f56e41a9dfe01f
 /deepseek-ai-dsh-compaction-basic/understand-the-implementation/design-philosophy:
-  en: 54945a18965f12a8
-  zh: fecd5d4fc2f2e6d6
+  en: 9e606a52f5860482
+  zh: 427b5c0ce0308b46
 /deepseek-ai-dsh-compaction-basic/understand-the-implementation/automatic-triggers-and-overflow-recovery:
   en: d62d65547dd0b2dc
   zh: 5c21671f16d94f5a
 /deepseek-ai-dsh-compaction-basic/understand-the-implementation/summarization-mechanics:
-  en: 967531b71453eb88
-  zh: c7919b46e36763e6
+  en: c863489b2788b047
+  zh: 19231043492b10b4
 /deepseek-ai-dsh-compaction-basic/understand-the-implementation/the-region-transaction:
-  en: 764bf3d1abdb7046
-  zh: 945415f7a5e9fb0a
+  en: ad14ef26f1c4fcbd
+  zh: 363e50b0c04b720a
 /deepseek-ai-dsh-compaction-basic/understand-the-implementation/config-resolution:
   en: 246736aa86d3013d
   zh: 35e261927ba0699c

@@ -304,6 +304,7 @@ function renderNode(node: Md.RootContent, key: Key, context: MarkdownRenderConte
     case 'inlineCode': {
       // Parity with mdast-util-to-hast: inline code renders line endings as spaces.
       const value = node.value.replace(/\r?\n|\r/g, ' ')
+      if (context.inLink === true) return <code key={key}>{value}</code>
       // An inline-code token that is entirely an absolute HTTP(S) URL keeps
       // its code chrome and gains the same safe external anchor as a link;
       // commands, partial URLs, and other schemes stay inert. The value is
@@ -313,8 +314,7 @@ function renderNode(node: Md.RootContent, key: Key, context: MarkdownRenderConte
       if (href !== undefined) return <code key={key}>{renderSafeLink(href, [value], 'link')}</code>
       // A token the owner's file-mention vocabulary recognizes opens that
       // file; the resolver, not this renderer, decides what names a file.
-      // Inside an anchor the token stays inert — a button cannot nest there.
-      const mention = context.inLink === true ? undefined : context.fileMentions?.resolve(value)
+      const mention = context.fileMentions?.resolve(value)
       if (mention !== undefined) {
         return (
           <code key={key}>

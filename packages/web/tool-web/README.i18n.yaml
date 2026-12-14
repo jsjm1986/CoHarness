@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/web/tool-web/README.md
 document:
-  en: 0c6ddec62ea9ccc950fd9472333a96a53e297cb3
-  zh: 77076806fd0424b5330e910fe4c7b4852c02df7f
+  en: c6bc49ed0f308d09124e0b325aec620064ff14d5
+  zh: 5ee334d84d3a7d773312581253d8fc40dc30d6b8
 /:
   en: 9e857edd3d1cf6ba
   zh: 61495d48365178df
@@ -90,8 +90,8 @@ document:
   en: 3b38b49152238d9a
   zh: 97dc2f6cef13803b
 /deepseek-ai-dsh-tool-web/model-experience/fetch-result/what-the-model-sees:
-  en: 9498444a7d33c10b
-  zh: 12600b7a1e4b945c
+  en: 9a6fc7f35def3dc5
+  zh: ee6821fd76d2c30e
 /deepseek-ai-dsh-tool-web/model-experience/fetch-result/token-effect:
   en: 55b062b0eed6ad7b
   zh: 460f35f5881d11ca
@@ -111,8 +111,8 @@ document:
   en: f5d5f97a153f7c70
   zh: 003f251b4beef2b9
 /deepseek-ai-dsh-tool-web/known-limitations-and-deferred-work:
-  en: 42ef2b375469de66
-  zh: 8e4e1a47d3c40831
+  en: 2bb5728407d3a0df
+  zh: 58615adc7b62a13f
 /deepseek-ai-dsh-tool-web/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

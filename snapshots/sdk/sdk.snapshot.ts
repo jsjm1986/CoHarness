@@ -35,7 +35,6 @@ import {
   restorePinnedToolSchemas,
   scrubModelRequestBulk,
   scrubSessionSnapshot,
-  scrubSystemPrompts,
   sessionFixtureName,
   systemPromptPrecedesRequests,
   sessionFixtureNames,
@@ -45,6 +44,7 @@ import {
   stabilizeRefreshLog,
   tokenizeSessionFixtureCwd,
   writesCurrentSessionFixtures,
+  hydrateSessionFixtureCwd,
   materializeProfilePatch,
   formatSystemPromptSnapshot,
   formatToolSchemasSnapshot,
@@ -104,10 +104,6 @@ const dshSdkChildConfig = fileURLToPath(new URL(
   import.meta.url,
 ))
 const sdkFixtureResolver = fileURLToPath(new URL('../../examples/package.json', import.meta.url))
-
-function dirOf(url: string): string {
-  return fileURLToPath(new URL('.', url))
-}
 
 interface SdkAssertions {
   /** Additional profile patches applied after the shared composition. */
@@ -361,7 +357,7 @@ async function hydrateReplayFixtures(scenario: CorpusScenario, cwd: string): Pro
   await mkdir(root, { recursive: true })
   return Promise.all((await fixtureFiles(scenario)).map(async (source) => {
     const destination = join(root, basename(source))
-    await writeFile(destination, (await readFile(source, 'utf8')).replaceAll('{{cwd}}', cwd))
+    await writeFile(destination, hydrateSessionFixtureCwd(await readFile(source, 'utf8'), cwd))
     return destination
   }))
 }
@@ -477,13 +473,12 @@ function materializeInput(
   const attachments = new Map(scenario.manifest.input?.attachments?.map(attachment => [attachment.id, attachment]))
   const replace = (value: unknown): unknown => {
     if (typeof value === 'string') {
-      let output = value.replaceAll('{{cwd}}', cwd)
-      output = output.replace(/\{\{session:([1-9]\d*)\}\}/g, (_token, ordinal: string) => {
+      return value.replace(/\{\{(?:cwd|session:([1-9]\d*))\}\}/g, (_token, ordinal: string | undefined) => {
+        if (ordinal === undefined) return cwd
         const live = liveSessions[Number(ordinal) - 1]
         if (live === undefined) throw new Error(`${scenario.name}: session token ${ordinal} has not bound`)
         return live
       })
-      return output
     }
     if (Array.isArray(value)) return value.map(replace)
     if (value !== null && typeof value === 'object') {
@@ -608,7 +603,7 @@ async function runScenario(scenario: CorpusScenario): Promise<{
   const prepareTurnReplay = async (turn: number): Promise<void> => {
     if (resumeReplayFile === undefined || parentFixture === undefined) return
     const events = parseSessionLog(await readFile(parentFixture, 'utf8'))
-      .filter(event => 'turn' in event.data && event.data.turn === turn)
+      .filter(event => event.data !== null && 'turn' in event.data && event.data.turn === turn)
     await writeFile(resumeReplayFile, JSON.stringify(deriveReplayScript(events)))
   }
   if (actions[0] !== undefined) await prepareTurnReplay(actions[0].turn)

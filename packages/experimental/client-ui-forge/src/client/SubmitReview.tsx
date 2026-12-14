@@ -13,6 +13,8 @@ import reviewCss from './ReviewComposer.module.css'
 /**
  * Submit a review independently of the diff scroll position; comments remain at their code locations. With a pending
  * review on the code host, the review holds its comments, and comment drafts kept in the browser must leave first.
+ * Discard confirmation expires when the pending review changes or disappears.
+ * A draft load failure disables both fields. A save failure leaves them editable for another attempt.
  * @param props - durable queue, current head, the pending review, submission outcome, and modal actions.
  * @returns a portalled modal with keyboard focus ownership.
  */
@@ -36,11 +38,15 @@ export function SubmitReview({
   readonly reconcile: () => void
 }): ReactNode {
   const state = useSyncExternalStore(queue.subscribe, queue.getSnapshot)
-  const [confirming, setConfirming] = useState(false)
+  const pendingId = pending?.id ?? null
+  const [confirmingId, setConfirmingId] = useState<ForgePendingReview['id'] | null>(null)
+  const confirming = confirmingId !== null && confirmingId === pendingId
+  if (confirmingId !== null && !confirming) setConfirmingId(null)
   const name = useId()
   const summaryHint = `${name}-summary-hint`
   const requiresSummary = state.event === 'request-changes'
   const locked = busy || state.uncertain !== null
+  const fieldsLocked = locked || state.error === 'load'
   // A decision kept from another change request stays chosen until the reader picks Comment.
   const refused = own && state.event !== 'comment'
   const count = pending?.comments ?? state.comments.length
@@ -57,7 +63,7 @@ export function SubmitReview({
     className={clsx(css.modal)} contentClassName={clsx(css.content)}
     footer={<>
       {discard !== undefined && <Button variant="outline" className={clsx(css.discard)} disabled={locked || confirming}
-        onClick={() => { setConfirming(true) }}>{t('review.discard')}</Button>}
+        onClick={() => { setConfirmingId(pendingId) }}>{t('review.discard')}</Button>}
       <Button variant="outline" onClick={close}>{t('review.cancel')}</Button>
       <Button variant="primary" disabled={locked || confirming || blocked || stale || empty || refused || state.error !== null} onClick={submit}>
         {t(busy && !confirming ? 'review.submitting' : 'review.submit')}
@@ -67,11 +73,11 @@ export function SubmitReview({
       <div className={css.count}>{t('review.drafts', { count })}</div>
       {discard !== undefined && confirming && <div className={css.confirm} role="group" aria-label={t('review.discard')}>
         <span className={css.confirmText}>{t('review.discardConfirm', { count })}</span>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => { setConfirming(false) }}>{t('review.cancel')}</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => { setConfirmingId(null) }}>{t('review.cancel')}</Button>
         <Button size="sm" variant="primary" disabled={busy} onClick={discard}>{t(busy ? 'review.discarding' : 'review.discard')}</Button>
       </div>}
       <div className={css.summary}>
-        <textarea data-modal-autofocus className={clsx(reviewCss.input, css.input)} rows={4} disabled={locked} value={state.body}
+        <textarea data-modal-autofocus className={clsx(reviewCss.input, css.input)} rows={4} disabled={fieldsLocked} value={state.body}
           aria-label={t('review.summary')} placeholder={t('review.summary')} required={requiresSummary}
           aria-describedby={requiresSummary ? summaryHint : undefined}
           onChange={(event) => { queue.summarize(event.target.value, state.event) }} />
@@ -79,7 +85,7 @@ export function SubmitReview({
       </div>
       <div className={css.decisions}>
         {(['comment', 'approve', 'request-changes'] as const).map(value => <label key={value}>
-          <input type="radio" name={name} value={value} checked={state.event === value} disabled={locked || (own && value !== 'comment')}
+          <input type="radio" name={name} value={value} checked={state.event === value} disabled={fieldsLocked || (own && value !== 'comment')}
             onChange={() => { queue.summarize(state.body, value) }} />
           {t(value === 'comment' ? 'review.commentOnly' : value === 'approve' ? 'review.approve' : 'review.requestChanges')}
         </label>)}

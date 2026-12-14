@@ -311,7 +311,7 @@ describe('web e2e: Workspace file browsing and Host change convergence', () => {
       let imageZoom = await revealDocumentZoom(page, pixelRegion)
       await expect.poll(() => imageZoom.innerText()).toBe('100%')
       await imageZoom.click()
-      await page.getByRole('menuitem', { name: '200%', exact: true }).click()
+      await page.getByRole('menuitemradio', { name: '200%', exact: true }).click()
       await expect.poll(async () => (await pixelImage.boundingBox())!.width).toBeCloseTo(2, 0)
 
       await revealConversation()
@@ -327,12 +327,12 @@ describe('web e2e: Workspace file browsing and Host change convergence', () => {
       expect(await imageScrollport.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(false)
       imageZoom = await revealDocumentZoom(page, svgRegion)
       await imageZoom.click()
-      await page.getByRole('menuitem', { name: '100%', exact: true }).click()
+      await page.getByRole('menuitemradio', { name: '100%', exact: true }).click()
       await expect.poll(async () => (await svgImage.boundingBox())!.width).toBeCloseTo(1200, 0)
       expect(await imageScrollport.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
       imageZoom = await revealDocumentZoom(page, svgRegion)
       await imageZoom.click()
-      await page.getByRole('menuitem', { name: 'Fit width', exact: true }).click()
+      await page.getByRole('menuitemradio', { name: 'Fit width', exact: true }).click()
       await expect.poll(async () => (await svgImage.boundingBox())!.width).toBeCloseTo(fittedWidth, 0)
       expect(await imageScrollport.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(false)
 
@@ -349,7 +349,7 @@ describe('web e2e: Workspace file browsing and Host change convergence', () => {
         await checkPreview(region, image.name)
         const zoom = await revealDocumentZoom(page, region)
         await zoom.click()
-        await page.getByRole('menuitem', { name: '200%', exact: true }).click()
+        await page.getByRole('menuitemradio', { name: '200%', exact: true }).click()
         await expect.poll(async () => (await decoded.boundingBox())?.width).toBeCloseTo(16, 0)
       }
 

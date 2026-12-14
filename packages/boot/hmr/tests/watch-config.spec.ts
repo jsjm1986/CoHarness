@@ -240,7 +240,36 @@ describe('HMR exact config paths', () => {
     expect(await observed.promise).toBe('created-after-transaction')
   })
 
-  it('serializes refreshes and waits for them during disposal', async () => {
+  it('accepts another notification as the previous refresh becomes idle', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    const watcher = new FSWatcher()
+    const previousFactory = configWatch.create
+    onTestFinished(() => { configWatch.create = previousFactory })
+    configWatch.create = () => { queueMicrotask(() => { watcher.emit('ready') }); return watcher }
+    const filename = join(tmpdir(), 'watch-config.yml')
+    const started = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    onTestFinished(() => { release.resolve(undefined) })
+    let calls = 0
+    const dispose = await watchConfig(ctx, filename, {}, () => {
+      if (++calls === 1) {
+        started.resolve(undefined)
+        return release.promise
+      }
+      return undefined
+    })
+    watcher.emit('change', filename)
+    await started.promise
+    release.resolve(undefined)
+    await Promise.resolve()
+    watcher.emit('change', filename)
+    await Promise.resolve()
+    await dispose()
+    expect(calls).toBe(2)
+  })
+
+  it('waits for the active refresh and drops queued notifications on disposal', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-hmr-config-'))
     hmrRoots.push(dir)
     const filename = join(dir, 'plugins.yml')
@@ -278,7 +307,7 @@ describe('HMR exact config paths', () => {
     release.resolve(undefined)
     await disposal
     expect(maxActive).toBe(1)
-    expect(calls).toBe(2)
+    expect(calls).toBe(1)
   })
 
   it('observes consecutive writes after the previous configuration was applied', async () => {

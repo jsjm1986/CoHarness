@@ -56,7 +56,7 @@ it('forwards an explicit download source to the registered preparation owner', a
 it('rejects oversized, noncanonical, malformed and overlong audio without inference', async () => {
   const { api, recognize } = fixture()
   for (const audioBase64 of ['x'.repeat(50000), 'AAAA?', '', 'QQ==', recording() + '\n']) {
-    await expect(api.transcribe({ audioBase64 }, new AbortController().signal)).rejects.toThrow()
+    await expect(api.transcribe({ audioBase64 }, new AbortController().signal)).rejects.toMatchObject({ code: 'speech/invalid-audio' })
   }
   await expect(fixture(32043).api.transcribe({ audioBase64: recording() }, new AbortController().signal)).rejects.toThrow('byte limit')
   const oversized = Buffer.concat([Buffer.from(recording(), 'base64'), Buffer.alloc(2)]).toString('base64')

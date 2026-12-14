@@ -89,7 +89,7 @@ export function ReviewComposer({ selection, actions, close, visible = true, t }:
       if (failure === undefined) close()
       else setError(failure)
     } catch (_error) {
-      setError(t('review.unknown'))
+      setError(t(destination === actions.queue ? 'thread.writeUnknown' : 'review.unknown'))
     } finally {
       running.current = false
       setBusy(false)

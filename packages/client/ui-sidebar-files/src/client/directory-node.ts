@@ -1,5 +1,5 @@
 /** Watch and read ownership for the Files panel's expanded directory tree. */
-import type { DirLevel } from './store.ts'
+import { directoryMembership, type DirLevel } from './store.ts'
 
 /** One open directory and its active child nodes; cached view preferences live in the store. */
 export class DirectoryNode {
@@ -133,21 +133,28 @@ export class DirectoryNode {
 
   private async read(): Promise<void> {
     const readAgain = (): boolean => this.dirty && this.automatic && !this.signal.aborted
+    let retrying = false
     try {
       do {
         this.dirty = false
         const level = await this.load(this.path, this.signal)
-        if (this.signal.aborted || level === undefined) return
+        if (this.signal.aborted) return
+        if (level === undefined) {
+          // One coalesced invalidation can retry a failed read. Further failures wait for a new refresh.
+          if (retrying) return
+          retrying = true
+          continue
+        }
+        retrying = false
         this.initialized = true
-        const directories = new Set(level.entries.filter(entry => entry.type === 'directory')
-          .map(entry => `${this.path.replace(/[/\\]+$/, '')}/${entry.name}`))
+        const { directories, keep } = directoryMembership(this.path, level)
         for (const path of this.children.keys()) {
-          if (!directories.has(path)) await this.collapse(path)
+          if (!keep(path)) await this.collapse(path)
         }
         for (const path of directories) {
           if (this.restore.includes(path)) this.expand(path, this.restore)
         }
-        this.restore = []
+        this.restore = level.truncated ? this.restore.filter(keep) : []
       } while (readAgain())
     } finally {
       this.reading = undefined

@@ -176,7 +176,7 @@ export async function syncTools(
             { signal: invocation.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
           )) as Awaited<ReturnType<Client['callTool']>>
           if (result.isError !== true || opts.redact === undefined) return result
-          return { isError: true, content: [{ type: 'text', text: opts.redact(extractText(result.content as JsonValue[], tool.name)) }] }
+          return { isError: true, content: [{ type: 'text', text: opts.redact(extractText(result.content as JsonValue[], tool.name, 'error')) }] }
         } catch (error) {
           if (opts.redact === undefined) throw error
           throw new Error(opts.redact(describeError(error)))
@@ -337,11 +337,10 @@ function createExecutor(
     const result = parsed.value
 
     const content = result.content as unknown as JsonValue[]
-    const text = extractText(content, rawName)
 
     // MCP isError → throw so ToolRuntime produces an isError result for the model.
     if (result.isError === true) {
-      throw new Error(text)
+      throw new Error(extractText(content, rawName, 'error'))
     }
 
     const value: McpResult = {
@@ -510,8 +509,8 @@ async function prepareImageProjection(
  *
  * Policy-owned canonical-value replacements may omit fields required on the MCP wire.
  */
-function extractText(mcpContent: JsonValue[], toolName: string): string {
-  const content = projectContent(mcpContent, toolName)
+function extractText(mcpContent: JsonValue[], toolName: string, resultKind: 'success' | 'error' = 'success'): string {
+  const content = projectContent(mcpContent, toolName, undefined, resultKind)
   // The default image projector below also returns text, so this local call
   // cannot produce a core image block.
   return content.map(block => (block as Extract<ContentBlock, { type: 'text' }>).text).join('\n')
@@ -529,6 +528,7 @@ function projectContent(
     type: 'text',
     text: imageDiagnostic(block, 'this result was not admitted to durable model context'),
   }),
+  resultKind: 'success' | 'error' = 'success',
 ): ContentBlock[] {
   const projected: ContentBlock[] = []
   const text: string[] = []
@@ -543,6 +543,10 @@ function projectContent(
       continue
     }
     const block = value as unknown as McpContentBlock
+    if (resultKind === 'error' && (block.type === 'image' || block.type === 'audio' || block.type === 'resource')) {
+      text.push(`[${block.type} omitted from MCP error]`)
+      continue
+    }
     switch (block.type) {
       case 'text':
         if (block.text !== undefined) text.push(block.text)

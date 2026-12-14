@@ -1,6 +1,6 @@
 /** Controlled source and engine completions exercise admission and shared content ownership. */
-import { expect, it, onTestFinished, vi } from 'vitest'
-import { ConversionQueue, type QueueRequest } from '../src/queue.ts'
+import { expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
+import { ConversionQueue, type OfficeOperation, type QueueRequest, type QueueResult } from '../src/queue.ts'
 import { Config, OfficeSourceKey, OfficeKitGeneration, type OfficeKitRequest } from '../src/index.ts'
 
 const output = { kind: 'pdf' as const, pdf: new Uint8Array([37, 80, 68, 70]), missingFonts: ['Font'] }
@@ -17,7 +17,27 @@ function harness(config: Partial<Config> = {}) {
   return { queue, convert }
 }
 
+it('includes file outputs for mixed operations and keeps individual results narrow', () => {
+  type Mixed = Extract<OfficeOperation, { kind: 'pdf' | 'convert' }>
+  expectTypeOf<QueueResult<Mixed>['kind']>().toEqualTypeOf<'pdf' | 'file'>()
+  expectTypeOf<QueueResult['kind']>().toEqualTypeOf<'pdf' | 'images' | 'file'>()
+  expectTypeOf<QueueResult<{ kind: 'pdf' }>['kind']>().toEqualTypeOf<'pdf'>()
+})
+
+it('rejects the current reader as well as pending readers when copying the output fails', async () => {
+  const h = harness()
+  const failure = new Error('copy failed')
+  const missingFonts = ['Font']
+  missingFonts[Symbol.iterator] = () => { throw failure }
+  h.convert.mockResolvedValueOnce({ ...output, missingFonts })
+  const { request } = source('shared')
+  const results = await Promise.allSettled([h.queue.read(request), h.queue.read(request)])
+  expect(results).toEqual([{ status: 'rejected', reason: failure }, { status: 'rejected', reason: failure }])
+  expect(h.convert).toHaveBeenCalledOnce()
+})
+
 it('shares authorized source metadata before reading and content across distinct source paths', async () => {
+  const expectedPdf = output.pdf.slice()
   const h = harness()
   const entered = Promise.withResolvers<undefined>()
   const complete = Promise.withResolvers<typeof output>()
@@ -36,7 +56,7 @@ it('shares authorized source metadata before reading and content across distinct
   expect(new Set(results.map(result => result.cacheKey)).size).toBe(1)
   results[0].pdf[0] = 0
   results[0].missingFonts.length = 0
-  expect(results[1].pdf).toEqual(output.pdf)
+  expect(results[1].pdf).toEqual(expectedPdf)
   expect((await h.queue.read(b.request)).missingFonts).toEqual(['Font'])
   expect(b.read).toHaveBeenCalledOnce()
 })

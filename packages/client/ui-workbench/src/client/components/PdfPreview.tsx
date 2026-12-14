@@ -26,7 +26,7 @@ function PdfRead({ sourceUrl, maxBytes, t }: Omit<PdfPreviewProps, 'documentKey'
   const [state, setState] = useState<ReadState>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [view] = useState<PdfViewState>(() => ({ page: 1 }))
-  const PdfBody = usePreviewViewer(loadPdfBody, maxBytes > 0)
+  const PdfBody = usePreviewViewer(loadPdfBody, maxBytes > 0, t('viewerUnavailable'), t('retry'))
   useEffect(() => {
     if (maxBytes === 0) return
     const lifetime = new AbortController()

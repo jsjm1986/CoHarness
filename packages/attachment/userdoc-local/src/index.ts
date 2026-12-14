@@ -17,6 +17,7 @@ import type {
   UserDocId,
   UserDocLimits,
   UserDocListQuery,
+  UserDocReadRange,
   UserDocRef,
   UserDocTarget,
   UserDocUploadChunk,
@@ -296,7 +297,7 @@ export class LocalUserDocStore extends UserDocStore {
   ): Promise<UserDocDirectoryPage> {
     const key = `${String(directoryId)} ${JSON.stringify(query)}`
     const existing = this.pageReads.get(key)
-    if (existing !== undefined) return existing.wait(signal)
+    if (existing?.joinable) return existing.wait(signal)
     const operation = new SharedRead<UserDocDirectoryPage>(scanSignal => super.listDirectoryPage(directoryId, query, scanSignal))
     this.activeReads.add(operation)
     this.pageReads.set(key, operation)
@@ -323,7 +324,7 @@ export class LocalUserDocStore extends UserDocStore {
   override async listTrashPage(query: UserDocListQuery = {}, signal?: AbortSignal): Promise<UserDocTrashPage> {
     const key = JSON.stringify(query)
     const existing = this.trashPageReads.get(key)
-    if (existing !== undefined) return existing.wait(signal)
+    if (existing?.joinable) return existing.wait(signal)
     const operation = new SharedRead<UserDocTrashPage>(scanSignal => super.listTrashPage(query, scanSignal))
     this.activeReads.add(operation)
     this.trashPageReads.set(key, operation)
@@ -386,8 +387,8 @@ export class LocalUserDocStore extends UserDocStore {
     return this.engine.read(docId, signal)
   }
 
-  async openRead(docId: UserDocId): Promise<{ ref: UserDocRef; body: ReadableStream<Uint8Array> }> {
-    return this.engine.openRead(docId)
+  async openRead(docId: UserDocId, range?: UserDocReadRange): Promise<{ ref: UserDocRef; body: ReadableStream<Uint8Array> }> {
+    return this.engine.openRead(docId, range)
   }
 
   async remove(docId: UserDocId, signal?: AbortSignal, expected?: UserDocSelection): Promise<void> {

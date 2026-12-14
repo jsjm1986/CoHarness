@@ -79,7 +79,7 @@ Client 按已挂载的方法签名检查位置参数，并构造具名 `args` �
 - Connection 适配器将普通分发故障和业务异常映射为 RPC 的 `internal` 代码，且不附带详细信息；`TypertLookupFailure` 携带的 lookup 策略错误会原样返回。结构化的 `TypertGatewayError` 类别仅供同进程调用方使用。
 - SRC 模式仅支持名称唯一的标识符参数，不支持解构、默认值或剩余参数。它只校验值能否安全表示为 JSON，不校验生成的业务类型，也绝不会推断可选字段。
 - Client 侧只能挂载严格模式生成的贡献项。SRC 标记不具备 Client 编解码器或类型投影。
-- 该包只分发一元方法。增量会话数据通过同一个 Connection 上独立的具名流协议传输。
+- 网关分发一元方法和强类型流。Web 终端控制器的 `retain` 与 `follow` 都是流式方法。会话增量数据使用同一连接上独立的具名流协议。
 - lookup resolver 按 key 配置；当前无法让单个 Remote 参数或 endpoint 在同一 `agent`/`session` key 下选择 live-only 策略。
 - 被转发的事件原样到达 `$on`：没有载荷投影或脱敏，不支持 Scope 化订阅，重连后也不重放。
 

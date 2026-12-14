@@ -54,6 +54,10 @@ function missingEntryParent(filename: string, error: unknown): string {
   return parent
 }
 
+function isPackageManifest(filename: string): boolean {
+  return basename(filename) === 'package.json' && !filename.includes(`${sep}node_modules${sep}`)
+}
+
 function canonicalPath(filename: string): string {
   // Node's ESM resolver uses the JS realpath implementation; native realpath
   // expands Windows short names differently and would miss its cache keys.
@@ -473,7 +477,7 @@ class Hmr extends Service {
           const filename = canonicalPath(resolve(watchBaseDir, path))
           const configuredFilename = resolve(this.baseDir, path)
           if (this.configPaths.has(filename) || this.configPaths.has(configuredFilename)) continue
-          const isManifest = basename(filename) === 'package.json' && !filename.includes(`${sep}node_modules${sep}`)
+          const isManifest = isPackageManifest(filename)
           if (isManifest) {
             this.manifests.invalidate(filename)
           }
@@ -508,7 +512,13 @@ class Hmr extends Service {
         await loader.await()
       }).catch((error: unknown) => { this.ctx.logger.warn(error) })
     }, this.config.debounce)
-    this.watcher.on('change', (path) => { changed.add(path); dispatch() })
+    const enqueue = (path: string) => { changed.add(path); dispatch() }
+    const enqueueManifest = (path: string) => {
+      if (isPackageManifest(resolve(watchBaseDir, path))) enqueue(path)
+    }
+    this.watcher.on('change', enqueue)
+    this.watcher.on('add', enqueueManifest)
+    this.watcher.on('unlink', enqueueManifest)
 
     const ready = Promise.withResolvers<void>()
     let readyState: 'pending' | 'resolved' | 'rejected' = root.length === 0 ? 'resolved' : 'pending'

@@ -11,7 +11,7 @@ Shared browser-only uploader used by the conversation composer and document mana
 
 The package has no Cordis service or UI surface. Host-specific clients provide their relative route, JSON request helper, and network-error adapter; the uploader keeps file bytes in the browser and persists only opaque session metadata in IndexedDB (with a localStorage fallback), never document bytes. Metadata is discarded after the server-reported session expiry (or a seven-day fallback for older records) and is capped at 256 records and 1 MiB per browser storage backend.
 
-Accepted verification uses a separate five-minute browser wait budget. A receiving-session expiry timestamp cannot end that wait; provider status determines completion or failure.
+Accepted verification uses a separate five-minute browser wait budget. A receiving-session expiry timestamp cannot end that wait; provider status determines completion or failure. The deadline covers pending status reads and the gaps between them. Timeout leaves the outcome unconfirmed and keeps any resumable record subject to its retention policy. For accepted verification the local retention period applies. Selecting the same file again while the record is available checks the original upload before starting another.
 
 Adapters may append a stable query string to every protocol request and provide a resume namespace. The namespace is part of the browser recovery key, so the same file can resume independently in separate personal or project document scopes.
 

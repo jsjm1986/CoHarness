@@ -1001,10 +1001,17 @@ export function apply(ctx: Context): void {
         ackReveal: () => { viewport.ackReveal(sessionId) },
         forkAt: (seq) => {
           const navigation = AbortSignal.any([sessions.beginNavigation(), lifetime.signal])
-          sessions.fork({ sessionId, atSeq: seq, increaseTitle: true })
-            .then((childId) => { if (!navigation.aborted) sessions.open(childId) })
+          let renameFailed = false
+          sessions.fork({
+            sessionId, atSeq: seq, increaseTitle: true,
+            onRenameFailure: () => { renameFailed = true },
+          })
+            .then((childId) => {
+              if (navigation.aborted) return
+              sessions.open(childId)
+              if (renameFailed) inputHub.shell(childId).notify('error', t('message.branchRenameFailed'))
+            })
             .catch(() => {
-              // Renaming can fail after creation. Check the list before attempting another fork.
               if (!navigation.aborted) inputHub.peek(sessionId)?.notify('error', t('message.branchUnconfirmed'))
             })
         },

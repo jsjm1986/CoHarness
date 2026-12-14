@@ -310,7 +310,9 @@ export class HarnessClient {
    * the process is live; rejects reuse after {@link close}.
    */
   start(): void {
-    if (this.notificationFailure !== undefined) throw this.notificationFailure
+    if (this.notificationFailure !== undefined && this.exitCode === undefined && this.spawnError === undefined) {
+      throw this.notificationFailure
+    }
     if (this.closed) throw new TransportClosedError('DeepSeek Harness runtime client is closed')
     if (this.child !== undefined) return
     this.userQuestionHandler = this.options.onUserQuestion
@@ -395,6 +397,12 @@ export class HarnessClient {
         this.userQuestions.get(params.requestId)?.abort(new Error('SDK runtime cancelled the user question'))
       }
       this.dispatchNotification({ method, params })
+    })
+    // A peer can close its output while keeping stdin open. No further notification can reach a subscriber.
+    void transport.ended.then((error) => {
+      this.notificationFailure ??= this.closedError(error.message)
+      this.sessionParents.clear()
+      this.failSubscriptions(this.notificationFailure)
     })
     transport.start()
     this.transport = transport
@@ -562,7 +570,8 @@ export class HarnessClient {
   /**
    * Subscribe to one session and the descendants discovered from
    * `subagent.started` lineage edges (the runtime notifies for every session
-   * in its context; scoping is client-side, mirroring the Python SDK).
+   * in its context, with the same client-side filtering as the Python SDK).
+   * Finishing a child under a previous parent leaves its current parent intact.
    * @param sessionId - the root session id.
    * @returns the filtered subscription handle.
    */
@@ -655,7 +664,10 @@ export class HarnessClient {
   private forgetSessionRelationship(notification: HarnessNotification): void {
     if (notification.method !== 'subagent.finished') return
     const childId = notification.params.childSessionId
-    if (typeof childId === 'string' && childId !== '') this.sessionParents.delete(childId)
+    const parentId = notification.params.parentSessionId
+    if (typeof childId === 'string' && typeof parentId === 'string' && this.sessionParents.get(childId) === parentId) {
+      this.sessionParents.delete(childId)
+    }
   }
 
   private isDescendantOf(sessionId: string, rootSessionId: string): boolean {

@@ -55,7 +55,7 @@ export function registrationSnapshot(namespace, value) {
 function event(occurredAt, provider, action, model, identity) {
     return {
         kind: 'model-registration',
-        eventId: identity === undefined ? randomUUID() : `registration-${createHash('sha256').update(identity).digest('hex')}`,
+        eventId: identity === undefined ? randomUUID() : `registration-baseline-${createHash('sha256').update(identity).digest('hex')}`,
         occurredAt, provider, action, scope: 'personal',
         ...model === undefined ? {} : { model },
     };
@@ -67,9 +67,9 @@ export function baselineRegistrations(namespace, userLayer, occurredAt = Date.no
         return [];
     const result = [];
     for (const [provider, profile] of Object.entries(snapshot)) {
-        result.push(event(occurredAt, provider, 'provider-created', undefined, `${namespace}\0provider\0${provider}\0${profile.fingerprint}`));
-        for (const [model, details] of Object.entries(profile.models)) {
-            result.push(event(occurredAt, provider, 'model-created', model, `${namespace}\0model\0${provider}\0${model}\0${details.fingerprint}`));
+        result.push(event(occurredAt, provider, 'provider-created', undefined, `${namespace}\0provider\0${provider}`));
+        for (const model of Object.keys(profile.models)) {
+            result.push(event(occurredAt, provider, 'model-created', model, `${namespace}\0model\0${provider}\0${model}`));
         }
     }
     return result;
@@ -86,10 +86,9 @@ export function diffRegistrations(namespace, previous, next, occurredAt = Date.n
         const oldProvider = before[provider];
         const newProvider = after[provider];
         if (oldProvider === undefined && newProvider !== undefined) {
-            result.push(event(occurredAt, provider, 'provider-created', undefined, `${namespace}\0provider\0${provider}\0${newProvider.fingerprint}`));
-            for (const [model, details] of Object.entries(newProvider.models)) {
-                result.push(event(occurredAt, provider, 'model-created', model, `${namespace}\0model\0${provider}\0${model}\0${details.fingerprint}`));
-            }
+            result.push(event(occurredAt, provider, 'provider-created'));
+            for (const model of Object.keys(newProvider.models))
+                result.push(event(occurredAt, provider, 'model-created', model));
             continue;
         }
         if (oldProvider !== undefined && newProvider === undefined) {

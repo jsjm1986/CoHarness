@@ -19,6 +19,18 @@ function setup(env: Record<string, string> = {}) {
 }
 
 describe('UserService', () => {
+  it('checks the prefixed account length before saving a systemd user', async () => {
+    const { cfg, users } = setup()
+    cfg.launcher = 'systemd'
+    const username = 'a'.repeat(24)
+    await expect(users.create({ username, password: 'pw-123456' })).rejects.toThrow('at most 23')
+    expect(users.count()).toBe(0)
+    expect(existsSync(join(cfg.usersRoot, username))).toBe(false)
+    await expect(users.create({ username: 'a'.repeat(23), password: 'pw-123456' })).resolves.toBeDefined()
+    cfg.launcher = 'local'
+    await expect(users.create({ username: 'a'.repeat(31), password: 'pw-123456' })).resolves.toBeDefined()
+  })
+
   const operations = ['create', 'patch', 'status', 'role', 'name', 'remove', 'password'] as const
   const revoked = ['role', 'disabled', 'deleted'] as const
   it.for(operations.flatMap(operation => revoked.map(revocation => ({ operation, revocation }))))(

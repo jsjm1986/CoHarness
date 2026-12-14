@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/cordis-tutorial/07-into-the-harness.md
 document:
-  en: 5275d4b3ce142bfe0fe57a512ac4fe371ab375da
-  zh: e6c15d6e315d2fac2799614fa4d78a9144b6bd12
+  en: 6b2aea129728c212e051b9192949509076749152
+  zh: 5a6f339848e60e98a98d0150575a6d33d380ea46
 /7-into-the-harness:
   en: 470ff1f9eadc2663
   zh: d92a95cc0058ed3b
@@ -15,8 +15,8 @@ document:
   en: 144e0445e183588a
   zh: f02cfb7e91fdbd24
 /7-into-the-harness/compose-and-run:
-  en: 64a9d7a1430b3d0e
-  zh: 034e95c7f08bd70c
+  en: fe2ee82b4d153bb7
+  zh: d5dcd9f8d8f02ed9
 /7-into-the-harness/from-here-to-a-full-agent:
   en: d228e8cee7358ddf
   zh: 3291eb2a370e48e3

@@ -72,6 +72,16 @@ describe('TrajectoryMobileFeed', () => {
     expect(document.querySelector('table')).toBeNull()
   })
 
+  it.each([null, 100] as const)('reports the assistant completion time %s in the row and accessible name', (completedTime) => {
+    const record = item().record
+    const message = cell({ kind: 'message', text: 'Reply', assistantMetrics: {
+      timingRecorded: true, stepStartTime: 1, firstTokenTime: 2, completedTime, usageProvided: false, outputTokens: null,
+    } })
+    mount([item({ record: { ...record, cell: message } })])
+    expect(document.querySelector('[data-kind="message"]')?.hasAttribute('data-running')).toBe(completedTime === null)
+    expect(screen.getByRole('button', { name: completedTime === null ? /Pending/ : /Completed/ })).toBeTruthy()
+  })
+
   it('separates request selection from record selection', () => {
     const b = mount()
     fireEvent.click(screen.getByRole('button', { name: 'Request #1' }))
@@ -79,6 +89,16 @@ describe('TrajectoryMobileFeed', () => {
     expect(b.onRecordSelect).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: /TOOL, bash/ }))
     expect(b.onRecordSelect).toHaveBeenCalledWith(1)
+  })
+
+  it('opens a failed request without an assistant message from a single full row', () => {
+    const row = item({ requestInfo: { number: 1, seq: 10, status: 'error' } })
+    const b = mount([{ ...row, record: { ...row.record, cell: cell({ kind: 'message', text: '', requestOnly: true }) } }])
+    const action = screen.getByRole('button', { name: /Request #1.*Failed/ })
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+    fireEvent.click(action)
+    expect(b.onRequestSelect).toHaveBeenCalledWith({ turn: 1, group: 'Step 1', seq: 10 })
+    expect(b.onRecordSelect).not.toHaveBeenCalled()
   })
 
   it('exposes virtual positions on list items and selection on their action buttons', () => {

@@ -1389,6 +1389,21 @@ describe('ModelsSection', () => {
     expect(set).toHaveBeenLastCalledWith({ ref: 'ANTHROPIC_API_KEY', value: 'sk-ant' })
   })
 
+  it('keeps the new catalog draft when a previous provider finishes saving', async () => {
+    const pending = Promise.withResolvers<RpcResponse<SettingsNamespaceView>>()
+    const mutate = vi.fn(() => pending.promise)
+    await mountSection({ mutate })
+    fireEvent.click(screen.getByText(en.add))
+    const pick = await screen.findByLabelText<HTMLSelectElement>(en.provider)
+    expect(pick.value).toBe('anthropic')
+    fireEvent.click(screen.getByText(en.apply))
+    await waitFor(() => { expect(mutate).toHaveBeenCalledOnce() })
+    fireEvent.change(pick, { target: { value: 'plain' } })
+    await act(async () => { pending.resolve(ok(wireNamespaces()[2]!)) })
+    expect(screen.getByLabelText<HTMLSelectElement>(en.provider).value).toBe('plain')
+    expect(mutate).toHaveBeenCalledOnce()
+  })
+
   it('switches the add card target and degrades unknown or broken targets loudly', async () => {
     await mountSection()
     fireEvent.click(screen.getByText(en.add))
@@ -1603,6 +1618,21 @@ describe('ModelsSection', () => {
     expect(screen.getByText(en.readOnly)).toBeTruthy()
     expect(screen.getAllByText<HTMLButtonElement>(en.remove).every(button => button.disabled)).toBe(true)
     expect(screen.getByText<HTMLButtonElement>(en.add).disabled).toBe(true)
+  })
+
+  it('preserves a draft across a failed background read and retry', async () => {
+    const { face, controller } = await mountSection()
+    fireEvent.click(screen.getByRole('button', { name: openaiCopy(en.editProvider) }))
+    fireEvent.click(await screen.findByText(en.customized))
+    const input = screen.getByLabelText<HTMLInputElement>(en.baseUrl)
+    fireEvent.change(input, { target: { value: 'https://draft.example' } })
+    face.llm.providers.mockResolvedValueOnce(fail('unavailable'))
+    await act(async () => { await controller.load() })
+    expect(screen.getByLabelText(en.baseUrl)).toBe(input)
+    expect(input.value).toBe('https://draft.example')
+    fireEvent.click(screen.getByText(en.retry))
+    await waitFor(() => { expect(screen.queryByText(en.retry)).toBeNull() })
+    expect(screen.getByLabelText<HTMLInputElement>(en.baseUrl).value).toBe('https://draft.example')
   })
 
   it('toggles the row editor closed on a second edit click and on cancel', async () => {

@@ -125,6 +125,7 @@ export function WorkspaceFileTab(props:
   if (!tab.visible) return null
   const key = `${request.address}:${String(tab.navigation.revision)}`
   const actions = { close: t('previewClose'), reload: t('previewReload'), reconnecting: t('previewReloadReconnecting'),
+    reconnectingNotice: t('previewReconnectingNotice'),
     reloadFailed: t('previewReloadFailed'), requestFailed: t('previewRequestFailed'), requestFailedRetained: t('previewRequestFailedRetained'),
     changed: t('previewChanged') }
   if (isWorkspaceSpreadsheet(request.path)) return <WorkspaceExcelPreview
@@ -137,7 +138,8 @@ export function WorkspaceFileTab(props:
   if (isWorkspaceHtml(request.path)) return <WorkspaceHtmlPreview
     key={key} request={request} resource={resource} read={readFileBytes} renderHtml={renderHtml} htmlT={htmlT}
     close={() => { tab.actions.close() }} labels={actions} />
-  if (isWorkspaceMarkdown(request.path)) return <WorkspaceMarkdownPreview
+  // Rendered blocks need not occupy the same lines as the Markdown source.
+  if (line === undefined && isWorkspaceMarkdown(request.path)) return <WorkspaceMarkdownPreview
     key={key} request={request} resource={resource} read={readPreview} markdownT={markdownT}
     close={() => { tab.actions.close() }} labels={{ ...actions, loading: t('previewLoading') }} />
   return <WorkspaceFilePreview key={key} request={request} initialLine={line} read={readPreview} readBytes={readBytesPreview}

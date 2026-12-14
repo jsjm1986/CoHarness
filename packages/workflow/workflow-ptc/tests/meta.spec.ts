@@ -59,6 +59,11 @@ describe('validateMeta', () => {
     expectInvalid({ name: 'x', description: 'd', color: 'red' }, 'meta.color is not a recognized field')
   })
 
+  it('rejects a blank display name and preserves spaces in a nonblank name', () => {
+    expectInvalid({ name: '   ', description: 'd' }, 'meta.name must contain at least one non-whitespace character')
+    expect(validateMeta({ name: 'Build plan', description: 'd' }).name).toBe('Build plan')
+  })
+
   it('rejects missing or mistyped name/description/whenToUse', () => {
     expectInvalid({ description: 'd' }, 'meta.name must be a non-empty string')
     expectInvalid({ name: '', description: 'd' }, 'meta.name must be a non-empty string')

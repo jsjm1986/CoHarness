@@ -45,15 +45,15 @@ export function apply(ctx: Context) {
 
 ## 注册到 cordis.yml
 
-在仓库根目录运行 `pwd`，然后创建 `scratch-plugin/cordis.yml`，作为插入本地插件的 Web 覆盖层。请将下文的 `/absolute/path/to/deepseek-harness` 替换为命令打印的路径：
+创建 `scratch-plugin/cordis.yml`，用这个 Web 覆盖层插入本地插件。
 
 ```yaml
 - insert:
     - id: hello
-      name: '/absolute/path/to/deepseek-harness/scratch-plugin/src/my-plugin.ts'
+      name: './src/my-plugin.ts'
 ```
 
-插件路径必须是绝对路径。patch 文件只贡献配置，不会改变 loader 解析模块路径时使用的 profile 目录。
+插入插件的路径以 `./` 或 `../` 开头时，相对于覆盖文件所在目录解析。这里的 `./src/my-plugin.ts` 指向 `scratch-plugin/src/my-plugin.ts`。也可以使用绝对路径。
 
 使用该覆盖层启动 Web UI：
 

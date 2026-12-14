@@ -160,6 +160,48 @@ it('reports failed private-directory preparation as an unavailable store without
   await expect(readFile(f.binding)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
+async function interruptedRegistration(count: number) {
+  const f = await fixture()
+  await expect(resolveDocumentScopeStorage({ ...f.options, prepareFilesRoot: async () => {
+    throw new Error('Interrupted before directory creation')
+  } })).rejects.toMatchObject({ code: 'DOCUMENT_STORE_UNAVAILABLE' })
+  const { current: { key } } = JSON.parse(await readFile(f.binding, 'utf8')) as { current: { key: string } }
+  const lines = (await readFile(f.inventory, 'utf8')).trimEnd().split('\n')
+  const registered = lines.filter(line => !line.includes(`gateway-documents/${key}/`))
+  registered.push(...lines.filter(line => line.includes(`gateway-documents/${key}/`)).slice(0, count))
+  await writeFile(f.inventory, registered.join('\n') + '\n')
+  return { ...f, key }
+}
+
+it.each([1, 2])('resumes the exact first registration after %i directory entries', async (count) => {
+  const f = await interruptedRegistration(count)
+  const expected = { key: f.key, filesBase: f.filesBase }
+  expect(await resolveDocumentScopeStorage(f.options)).toEqual(expected)
+  expect(await resolveDocumentScopeStorage(f.options)).toEqual(expected)
+  const lines = (await readFile(f.inventory, 'utf8')).trimEnd().split('\n')
+  expect(lines.filter(line => line.includes(`gateway-documents/${f.key}/`))).toHaveLength(3)
+  expect(JSON.parse(await readFile(f.binding, 'utf8'))).not.toHaveProperty('preparing')
+})
+
+it.each(['conflict', 'metadata', 'files', 'ready'] as const)('keeps an incomplete registration closed with %s', async (kind) => {
+  const f = await interruptedRegistration(1)
+  if (kind === 'metadata') {
+    await mkdir(join(f.stateBase, f.key))
+    await writeFile(join(f.stateBase, f.key, 'metadata.sqlite'), 'registered')
+  } else if (kind === 'files') {
+    await mkdir(join(f.filesBase, f.key))
+  } else if (kind === 'ready') {
+    const binding = JSON.parse(await readFile(f.binding, 'utf8')) as { preparing?: true }
+    delete binding.preparing
+    await writeFile(f.binding, JSON.stringify(binding))
+  } else {
+    registerManagedDataPath({ owner: `gateway-documents/${f.key}/metadata`, kind: 'directory', path: f.filesBase }, f.inventory)
+  }
+  const before = await readFile(f.inventory, 'utf8')
+  await expect(resolveDocumentScopeStorage(f.options)).rejects.toMatchObject({ code: 'DOCUMENT_STORE_UNAVAILABLE' })
+  expect(await readFile(f.inventory, 'utf8')).toBe(before)
+})
+
 it('retries an interrupted first directory creation only at its registered location', async () => {
   const f = await fixture()
   await expect(resolveDocumentScopeStorage({ ...f.options,

@@ -13,6 +13,7 @@
  * override equal to the composition default is still an override.
  */
 
+import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SettingsScope, SettingsScopeSnapshot, SettingsWritableReason } from '@deepseek-ai/dsh-client-runtime/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 
@@ -98,10 +99,9 @@ interface StagedEdit {
   clear: boolean
 }
 
-/** One staged edit resolved into the write a save performs. */
+/** Fields acknowledged together by one write. */
 interface PlannedWrite {
-  /** Field this entry writes. */
-  field: string
+  fields: string[]
   /**
    * Perform the write and report whether the Host holds the staged value
    * afterwards; undefined when the draft is not a value the field accepts.
@@ -167,11 +167,13 @@ export class CardForm<T> {
    * @param scope - the bound settings scope for this card's namespace.
    * @param specs - the section fields this card edits.
    * @param secrets - the card's write-only controls, written outside the section.
+   * @param mutate - optional atomic writer for related fields in the same section.
    */
   constructor(
     private readonly scope: SettingsScope<T>,
     specs: CardFieldSpec[],
     secrets: CardSecretSpec[] = [],
+    private readonly mutate?: (ops: SettingsPathOpView[]) => Promise<void>,
   ) {
     this.specs = new Map(specs.map(spec => [spec.field, spec]))
     this.secretSpecs = new Map(secrets.map(spec => [spec.field, spec]))
@@ -265,7 +267,7 @@ export class CardForm<T> {
    */
   async save(): Promise<void> {
     const plan = this.plan()
-    const writes = plan.flatMap(item => item.run === undefined ? [] : [{ field: item.field, run: item.run }])
+    const writes = plan.flatMap(item => item.run === undefined ? [] : [{ fields: item.fields, run: item.run }])
     const snapshot = this.scope.getSnapshot()
     if (plan.length === 0 || this.saving || writes.length !== plan.length || !snapshot.writable || snapshot.status !== 'ready') return
     const drafts = new Map(this.staged)
@@ -274,13 +276,15 @@ export class CardForm<T> {
     this.publish()
     let landed = true
     try {
-      for (const { field, run } of writes) {
+      for (const { fields, run } of writes) {
         const current = this.scope.getSnapshot()
         if (!current.writable || current.status !== 'ready' || !await run()) {
           landed = false
           break
         }
-        if (this.staged.get(field) === drafts.get(field)) this.staged.delete(field)
+        for (const field of fields) {
+          if (this.staged.get(field) === drafts.get(field)) this.staged.delete(field)
+        }
       }
     } catch {
       // A settings or credential transport failure leaves unacknowledged drafts retryable.
@@ -296,27 +300,46 @@ export class CardForm<T> {
    * Every staged edit a save would write. An entry whose draft is not a value
    * its field accepts carries no write: the form is still dirty, and the save
    * refuses rather than dropping the edit.
-   * @returns the planned writes, in the order the fields were staged.
+   * @returns the planned writes. Grouped fields share the first such field's position.
    */
   private plan(): PlannedWrite[] {
     const plan: PlannedWrite[] = []
+    const mutate = this.mutate
+    const fields: string[] = []
+    const ops: SettingsPathOpView[] = []
     for (const [field, staged] of this.staged) {
       const secret = this.secretSpecs.get(field)
       if (secret !== undefined) {
         const value = staged.text.trim()
-        if (value !== '') plan.push({ field, run: () => secret.write(value) })
+        if (value !== '') plan.push({ fields: [field], run: () => secret.write(value) })
         continue
       }
       const spec = this.spec(field)
-      if (staged.clear) {
-        if (this.stored(field)) plan.push({ field, run: () => this.clear(field) })
-        continue
+      if (staged.clear ? !this.stored(field) : staged.text === spec.format(this.sectionValue(field))) continue
+      const write = staged.clear ? { kind: 'clear' as const } : spec.parse(staged.text)
+      if (write === undefined) {
+        plan.push({ fields: [field], run: undefined })
+      } else if (mutate === undefined) {
+        const run = write.kind === 'clear' ? () => this.clear(field) : () => this.store(field, write.value)
+        plan.push({ fields: [field], run })
+      } else {
+        if (fields.length === 0) {
+          plan.push({
+            fields,
+            run: async () => {
+              await mutate(ops)
+              return ops.every((op, index) => {
+                const field = fields[index]
+                return field !== undefined && (op.op === 'unset' ? !this.stored(field) : this.userLayer()?.[field] === op.value)
+              })
+            },
+          })
+        }
+        fields.push(field)
+        ops.push(write.kind === 'clear'
+          ? { op: 'unset', path: [field] }
+          : { op: 'set', path: [field], value: write.value })
       }
-      if (staged.text === spec.format(this.sectionValue(field))) continue
-      const write = spec.parse(staged.text)
-      if (write === undefined) plan.push({ field, run: undefined })
-      else if (write.kind === 'clear') plan.push({ field, run: () => this.clear(field) })
-      else plan.push({ field, run: () => this.store(field, write.value) })
     }
     return plan
   }
@@ -332,7 +355,12 @@ export class CardForm<T> {
   }
 
   private stage(field: string, edit: StagedEdit): void {
-    this.staged.set(field, edit)
+    // A pending write can still replace the displayed value. Keep an explicit
+    // return to that value until the write settles.
+    const reverted = !this.secretSpecs.has(field) && !(this.saving && this.staged.has(field))
+      && (edit.clear ? !this.stored(field) : edit.text === this.spec(field).format(this.sectionValue(field)))
+    if (reverted) this.staged.delete(field)
+    else this.staged.set(field, edit)
     this.failed = false
     this.publish()
   }

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-utf8-editor-preamble.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-utf8-editor-preamble.md
+document:
+  en: 6037d2c90904f7be3a1f092aa52a639e0e798231
+  zh: 617c808db7a4f9fffdf58b94e858e05a1f845afb
+/agent-note-preserving-the-utf-8-byte-order-mark:
+  en: 59afce795f36db7f
+  zh: d2c87fe089ac880d
+/agent-note-preserving-the-utf-8-byte-order-mark/problem:
+  en: 497d2bb0e3b33283
+  zh: b4a6acd3b0271d74
+/agent-note-preserving-the-utf-8-byte-order-mark/decision:
+  en: ccb3e53d5eecc4e2
+  zh: 6c5b4f5962937f64
+/agent-note-preserving-the-utf-8-byte-order-mark/alternatives-considered:
+  en: e7fc5b8760258d5c
+  zh: 8545ff4ea470dd70
+/agent-note-preserving-the-utf-8-byte-order-mark/consequences:
+  en: 5a39eae87846fab6
+  zh: 6fae4fc5a539920d

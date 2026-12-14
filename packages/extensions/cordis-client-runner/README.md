@@ -29,7 +29,7 @@ Mount this plugin in a web client whose composition also mounts the host runner 
 
 ### What the page does
 
-A browser half is written in plain JavaScript — no JSX, no TypeScript, no module imports — and runs as an async function. It receives a fixed set of names — `React`, `console`, `styles`, and `host` — while browser globals like `fetch` and `setTimeout` are unavailable. The plugin it returns can use the lifecycle verbs and only the services it declared in its own `inject`. Calling `host.call(method, args)` from the loaded half reaches its own host half. A crash that happens while React renders the loaded half is reported to the host with the slot, whether the crash removed the entry, and a message written for the author.
+A browser half is written in plain JavaScript — no JSX, no TypeScript, no module imports — and runs as an async function. It receives a fixed set of names — `React`, `console`, `styles`, and `host` — while browser globals like `fetch` and `setTimeout` are unavailable. The plugin it returns can use the lifecycle verbs and only the services it declared in its own `inject`. Calling `host.call(method, args)` from the loaded half reaches its own host half. A crash that happens while React renders the loaded half is reported to the host with the slot, whether the crash removed the entry, and a message written for the author. Evaluation failure, timeout and unload close the page's style handle for that evaluation. Later inserts have no effect.
 
 ### What the run surface offers
 
@@ -37,7 +37,7 @@ A run surface can answer a pending host request — approving it, optionally cov
 
 ### Lifecycle boundaries
 
-Loading is idempotent: asking to load a revision this page already runs changes nothing, a newer revision replaces the loaded one, and the same revision after a retract loads afresh. Operations on a definition serialize. A refresh starts clean by design — the host still holds the definition, this page does not run it until asked again.
+Loading is idempotent: asking to load a revision this page already runs changes nothing, a newer revision replaces the loaded one, and the same revision after a retract loads afresh. Operations on a definition serialize. A refresh starts clean by design — the host still holds the definition, this page does not run it until asked again. Disposing a throttle or debounce wrapper cancels its pending callback and makes later calls inert.
 
 Runners, approvals and Host calls are isolated by Runtime. Browser module, view and theme contribution keys add a Runtime prefix while Host Plugin and Run IDs remain unchanged. Dynamic plugins read Remote and Connection services from their captured Runtime through their own fiber. Inspect query IDs are scoped by Host; manifest publication and reconnects do not wait for another Runtime.
 

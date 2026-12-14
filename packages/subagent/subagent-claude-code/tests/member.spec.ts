@@ -423,6 +423,22 @@ describe('ClaudeMemberSession', () => {
     await session.dispose()
   })
 
+  it('keeps the last consumed message when a success result carries an error flag', async () => {
+    const dir = root(), child = SessionId('child-flagged')
+    const file = join(dir, 'bindings.jsonl')
+    const store = new ExternalBindingStore(file)
+    const transport = new ClaudeMemberTransport(memberConfig(dir), spawnDouble())
+    const messages = userMessages(['first', 'second'])
+    scriptQuery([success('accepted')])
+    await collect(externalMemberTurn({ sessionId: child, messages: messages.slice(0, 1), signal }, store, transport))
+    const cursor = store.binding(child)?.consumedMessageId
+    expect(cursor).toBeDefined()
+    scriptQuery([{ ...success('incomplete'), is_error: true }])
+    await expect(collect(externalMemberTurn({ sessionId: child, messages, signal }, store, transport)))
+      .rejects.toThrow('claude member turn failed')
+    expect(new ExternalBindingStore(file).binding(child)).toMatchObject({ consumedMessageId: cursor, pending: { prompt: 'second' } })
+  })
+
   it('fails the turn on a non-success result with a stable diagnostic', async () => {
     const dir = root()
     const transport = new ClaudeMemberTransport(memberConfig(dir), spawnDouble())

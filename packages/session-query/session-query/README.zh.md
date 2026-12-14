@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-当你需要读取或搜索会话历史、而不直接触碰会话服务或存储后端时，从应用代码使用 `ctx.sessionQuery`。该服务由具体后端插件提供——已发布组合挂载 `@deepseek-ai/dsh-session-query-sqlite`（[README](../session-query-sqlite/README.zh.md)）——因此本包从不单独挂载。一旦组合了后端，以下全部能力都可在 `ctx.sessionQuery` 上使用。
+当你需要读取或搜索会话历史、而不直接触碰会话服务或存储后端时，从应用代码使用 `ctx.sessionQuery`。该服务由具体后端插件提供——已发布组合挂载 `@deepseek-ai/dsh-session-query-sqlite`（[README](../session-query-sqlite/README.zh.md)）——因此本包从不单独挂载。基础和 Web 配置都将 `session-query-sqlite` 设为 `openAt: never`。精确读取和关系追踪仍可用。全文搜索会返回 `SESSION_QUERY_SEARCH_DISABLED`，直至后续配置层将 `openAt` 设为 `first-search` 或 `startup`。
 
 ### 你可以做什么
 
@@ -40,7 +40,7 @@ kind: "package-reference"
 | `readEvent(request)` | 一个完整事件加其周围有界的原始日志窗口 |
 | `traceSession(id)` | 已知祖先链与递归后代树 |
 | `traceEvent(request)` | 一个事件的位置替换与被引用源事件关系 |
-| `searchSessions(request)` / `searchEvents(request)` | 全文搜索分页结果，由挂载的后端实现 |
+| `searchSessions(request)` / `searchEvents(request)` | 启用索引后的全文搜索分页结果 |
 
 不带正文的记录只公开 `SessionHeader.isSeeded`。返回事件正文的读取（`readSession`、`readSurface`、`readEvent`）与保留的 `SessionObservation` 值还携带精确 `inheritedEventCount`，因此调用方无需从日志推断切点即可区分继承事件与自有事件。
 
@@ -107,7 +107,7 @@ kind: "package-reference"
 
 ### 观察缓存
 
-`observeSession` 不经过列表预检直接构建定点观察。实时观察以当前日志长度固定 cut，并在首次读取时才物化 `events`，因此只需要 header、cursor 或 projection 的消费者永远不会复制日志；日志只会追加，所以延后的首次读取得到的仍然正好是该前缀。冷路径先对存储会话执行 `stat`，再查询自有的有界缓存，缓存键为持久化实例加 `stat` 修订：修订未变则复用已恢复的未发布 Session，不再重读日志；修订变化或持久化实例被替换则经句柄 seam 重新加载并替换条目。缓存保留 `preparedSessionCacheSize` 个条目并按最久未用淘汰，被活跃观察租约钉住的条目从不被淘汰；读取中途转为实时的会话会重试实时路径。
+`observeSession` 优先观察实时会话，以当前日志长度固定事件范围，在调用方读取事件时才复制。冷读取仅在持久化实例和存储修订号都匹配时复用已准备的会话。未命中缓存时，优先采用读取句柄随事件返回的修订号。若句柄未提供修订号，读取前后的 `stat` 必须报告同一修订号。两次结果不一致时抛出 `SESSION_QUERY_SOURCE_CONFLICT`，本次读取不进入缓存。缓存超过 `preparedSessionCacheSize` 时，优先淘汰最久未用且未被持有的条目。活跃租约继续保留原有事件。
 
 ### 读取与追踪
 

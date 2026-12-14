@@ -8,7 +8,7 @@ Sources: [`packages/session/session-title/src/index.ts`](../../packages/session/
 
 ## Durable title state
 
-`SessionTitleProviderId` is recorded for provider-produced revisions. `SessionTitleEventData` lists the exact human-message seqs used for the title, while `SessionTitleSnapshot` adds the durable event envelope facts returned by `ctx.sessionTitle.get()` and `foldSessionTitle()`. The `title` projection keeps its version-1 state and client view as only the title string or `null`, so existing persisted cache rows remain readable.
+`SessionTitleProviderId` is recorded for provider-produced revisions. `SessionTitleEventData` lists the exact human-message seqs used for the title, while `SessionTitleSnapshot` adds the durable event envelope facts returned by `ctx.sessionTitle.get()` and `foldSessionTitle()`. The `title` projection persists version 2 state with `title` and `injectedMessageSeqs`. Its client view remains a title string or `null`.
 
 ```ts type-equiv
 /** Identifies one session-title provider registration. */
@@ -183,11 +183,12 @@ get(session: Session): SessionTitleSnapshot | undefined
  * {@link SessionTitleService.refresh} remains the deliberate unpin).
  * @param session - exact live session to rename.
  * @param title - raw user input; normalized before acceptance.
+ * @param preserveForkNumber - reserve space for the full number of a generated fork title.
  * @returns the accepted title snapshot.
- * @throws {SessionTitleInvalidError} when the title normalizes to empty.
+ * @throws {SessionTitleInvalidError} when no title or required fork number fits.
  * @throws {Error} when the session is not live or the service is disposed.
  */
-rename(session: Session, title: string): SessionTitleSnapshot
+rename(session: Session, title: string, preserveForkNumber: boolean = false): SessionTitleSnapshot
 
 /**
  * Explicitly retry the registered provider, or materialize the built-in

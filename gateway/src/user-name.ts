@@ -19,3 +19,16 @@ export function personalRuntimeSystemUser(config: GatewayConfig, username: strin
   }
   return account
 }
+
+/**
+ * Check a new owner or assignment before reserving storage or a Runtime slot.
+ * @param config - launcher on the destination node.
+ * @param username - personal account name without the Linux prefix.
+ */
+export function assertProvisionableUsername(config: GatewayConfig, username: string): void {
+  if (!USERNAME_RE.test(username)) throw new GatewayInputError(`invalid username: ${username}`)
+  const account = personalRuntimeSystemUser(config, username)
+  if (config.launcher === 'systemd' && !USERNAME_RE.test(account)) {
+    throw new GatewayInputError('systemd personal usernames must contain at most 23 characters after reserving the harness- prefix')
+  }
+}

@@ -203,17 +203,15 @@ function fullyRendered(content: readonly unknown[]): boolean {
  * @param sessionCwd - the session workspace root; a workspace-rooted absolute
  *   path label displays relative to it. Absent leaves the path as authored.
  * @param home - host account home; a leftover POSIX home path displays as `~`.
- * @param nested - whether the block is a run_code sub-dispatch: historical
- *   nested records persist no presentationMeta, so their label falls back to
- *   the `file_path` argument. The tree supplies this because the node carries
- *   no parent link.
+ * @param nested - nesting supplied by the call tree or inferred from the
+ *   recorded parent call when the result is displayed on its own.
  * @returns the image-card props, or null for the generic path.
  */
 export function imageCardModel(
   block: ToolCallBlock,
   sessionCwd?: string,
   home?: string,
-  nested = false,
+  nested = 'kind' in block && block.parentCallId !== undefined,
 ): ImageCardModel | null {
   // Result-side only: a running call is not a ToolResultNode and carries no
   // content, so it has no card here.

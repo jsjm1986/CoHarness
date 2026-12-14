@@ -11,7 +11,6 @@
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
 
 export const name = 'greet-tool'
 export const inject = ['tools']
@@ -31,22 +30,6 @@ export function apply(ctx: Context) {
       return `Hello, ${args.name}!`
     },
   }))
-
-  // Drive one call through the real execution pipeline, standing in for
-  // the model. ToolCallId brands the correlation id a provider would issue;
-  // arguments travel as the raw JSON string a model emits.
-  void (async () => {
-    const result = await ctx.tools.execute({
-      calls: [{
-        type: 'tool-call',
-        id: ToolCallId('demo-1'),
-        name: 'greet',
-        arguments: JSON.stringify({ name: 'Cordis' }),
-      }],
-      signal: new AbortController().signal,
-    })
-    console.log('tool replied:', JSON.stringify(result.results[0]?.result.content))
-  })()
 }
 ```
 
@@ -77,11 +60,41 @@ export function apply(ctx: Context) {
 
 ## 组合并运行
 
+新建 `demo.ts`。独立示例需要在当前作用域注册一个执行器。依次等待原生执行器、结果监听器和工具注册完成，再用 `ToolCallId` 标识一次模拟调用。已有执行器的基础组合只需加载工具和监听器。
+
+```ts
+import type { Context } from '@deepseek-ai/cordis'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import * as native from '@deepseek-ai/dsh-tool-executor-native'
+import * as greet from './greet-tool.ts'
+import * as logger from './tool-logger.ts'
+
+export const inject = ['tools']
+
+export async function apply(ctx: Context) {
+  await ctx.plugin(native).await()
+  await ctx.plugin(logger).await()
+  await ctx.plugin(greet).await()
+
+  const result = await ctx.tools.execute({
+    calls: [{
+      type: 'tool-call',
+      id: ToolCallId('demo-1'),
+      name: 'greet',
+      arguments: JSON.stringify({ name: 'Cordis' }),
+    }],
+    signal: new AbortController().signal,
+  })
+  console.log('tool replied:', JSON.stringify(result.results[0]?.result.content))
+}
+```
+
+在 `cordis.yml` 中加载服务和示例插件。
+
 ```yaml
 - name: '@deepseek-ai/dsh-system-prompt'
 - name: '@deepseek-ai/dsh-tools'
-- name: './tool-logger.ts'
-- name: './greet-tool.ts'
+- name: './demo.ts'
 ```
 
 `@deepseek-ai/dsh-tools` 会注入 `systemPrompt` 服务，因为工具需要向系统提示词贡献 schema，所以组合中也要列出该服务的提供方。缺少提供方时，工具插件会像[第 6 章](06-composition-and-hmr.zh.md)所述那样保持 PENDING。

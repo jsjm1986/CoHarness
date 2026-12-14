@@ -71,6 +71,31 @@ async function liveAgent(ctx: Context, id: string, turns: number): Promise<Sessi
 const api = (ctx: Context) => createApiProxy(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
 
 describe('sessions.rename', () => {
+  it.each([
+    ['x'.repeat(40) + ' (1)', 'x'.repeat(36) + ' (1)'],
+    ['章'.repeat(13) + '（10）', '章'.repeat(10) + '（10）'],
+    ['🌱'.repeat(10) + '(12)', '🌱'.repeat(9) + '(12)'],
+    ['Short (2)', 'Short (2)'],
+    ['🌱 (' + '2'.repeat(38) + ')', '(' + '2'.repeat(38) + ')'],
+    ['🌱(' + '2'.repeat(36) + ')', '(' + '2'.repeat(36) + ')'],
+  ])('keeps the whole fork number within the configured byte limit for %s', async (title, expected) => {
+    const ctx = await composed()
+    const source = await liveAgent(ctx, 'fork-number', 1)
+    const result = await api(ctx).sessions.rename(request({ sessionId: source.id, title, preserveForkNumber: true }))
+    expect(result.result).toMatchObject({ ok: true, value: { title: expected } })
+  })
+
+  it('keeps manual title truncation and declines a fork number longer than the title budget', async () => {
+    const ctx = await composed()
+    const source = await liveAgent(ctx, 'fork-oversize', 1)
+    const title = 'x'.repeat(40) + '(' + '1'.repeat(39) + ')'
+    const manual = await api(ctx).sessions.rename(request({ sessionId: source.id, title }))
+    expect(manual.result).toMatchObject({ ok: true, value: { title: 'x'.repeat(40) } })
+    const fork = await api(ctx).sessions.rename(request({ sessionId: source.id, title, preserveForkNumber: true }))
+    expect(fork.result).toMatchObject({ ok: false, error: { code: 'title-invalid' } })
+  })
+
+
   it('accepts through the composed title service: normalized user-source event, echoed seq', async () => {
     const ctx = await composed()
     const source = await liveAgent(ctx, 'session-rename', 1)
@@ -82,6 +107,18 @@ describe('sessions.rename', () => {
     const event = source.snapshotEvents().findLast(item => item.type === 'session/title')
     expect(event?.seq).toBe(renamed.result.value.seq)
     expect(event?.data).toMatchObject({ title: 'new name', source: { kind: 'user' } })
+  })
+
+  it('reports an accepted title whose save could not be confirmed', async () => {
+    const ctx = await composed()
+    const source = await liveAgent(ctx, 'rename-checkpoint', 1)
+    ctx.on('session/flush', () => { throw new Error('temporary failure') })
+    const response = await api(ctx).sessions.rename(request({ sessionId: source.id, title: 'Updated' }))
+    const message: unknown = expect.stringContaining('saving it could not be confirmed')
+    expect(response.result).toMatchObject({
+      ok: false, error: { code: 'internal', message },
+    })
+    expect(source.snapshotEvents().at(-1)?.data).toMatchObject({ title: 'Updated' })
   })
 
   it('maps only an empty-normalizing title to title-invalid, with a presentable message', async () => {

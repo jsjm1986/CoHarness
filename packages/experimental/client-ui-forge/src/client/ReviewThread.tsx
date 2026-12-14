@@ -45,15 +45,24 @@ export function ReviewThread({ thread, actions, locked, outdated, t }: PropsLoca
   const status = thread.kind === 'pending' ? 'review.browserDraft' : thread.kind === 'published' ? 'review.published' : 'review.quoted'
   const save = (): boolean => actions.records?.editThread(thread.key, body) === true
   const queue = actions.queue
+  const [recovery, setRecovery] = useState<'unknown' | 'cleanup' | null>(null)
+  const remove = (): void => {
+    if (actions.records?.editThread(thread.key, null) !== true) setError(t('review.saveFailed'))
+  }
   /** Add the draft to the pending review on the code host, then delete it from the browser. */
   const move = async (add: NonNullable<ReviewActions['queue']>): Promise<void> => {
+    if (moving || locked || recovery !== null || actions.publishingBlocked === true) return
     setMoving(true)
     setError(null)
     try {
       const failure = await add(thread.selection)
       if (failure !== undefined) setError(failure)
-      else if (actions.records?.editThread(thread.key, null) !== true) setError(t('review.saveFailed'))
+      else {
+        setRecovery('cleanup')
+        remove()
+      }
     } catch (_error) {
+      setRecovery('unknown')
       setError(t('review.unknown'))
     } finally {
       setMoving(false)
@@ -83,12 +92,21 @@ export function ReviewThread({ thread, actions, locked, outdated, t }: PropsLoca
           ? <Button size="sm" disabled={locked || moving || body.trim() === ''} onClick={() => {
             if (save()) { setEditing(false); setError(null) } else setError(t('review.saveFailed'))
           }}>{t('review.done')}</Button>
-          : <Button size="sm" disabled={locked || moving} onClick={() => { setBody(comment.body); setEditing(true) }}>{t('review.edit')}</Button>}
-        <Button size="sm" disabled={locked || moving} onClick={() => {
-          if (actions.records?.editThread(thread.key, null) !== true) setError(t('review.saveFailed'))
-        }}>{t('review.remove')}</Button>
-        {queue !== undefined && !editing && !outdated && <Button size="sm" disabled={locked || moving}
-          onClick={() => { void move(queue) }}>{t(moving ? 'review.publishing' : 'review.queue')}</Button>}
+          : recovery === null && <Button size="sm" disabled={locked || moving} onClick={() => { setBody(comment.body); setEditing(true) }}>{t('review.edit')}</Button>}
+        <Button size="sm" disabled={locked || moving} onClick={remove}>
+          {t(recovery === 'cleanup' ? 'review.cleanup' : 'review.remove')}
+        </Button>
+        {recovery === 'unknown' && <>
+          {thread.selection.source.kind === 'change' && actions.openLink !== undefined &&
+            <Button size="sm" onClick={() => {
+              if (thread.selection.source.kind === 'change') actions.openLink?.(thread.selection.source.url)
+            }}>{t('review.recheck')}</Button>}
+          <Button size="sm" disabled={locked || actions.publishingBlocked === true}
+            onClick={() => { setRecovery(null); setError(null) }}>{t('review.confirmRetry')}</Button>
+        </>}
+        {queue !== undefined && recovery === null && !editing && !outdated &&
+          <Button size="sm" disabled={locked || moving || actions.publishingBlocked === true}
+            onClick={() => { void move(queue) }}>{t(moving ? 'review.publishing' : 'review.queue')}</Button>}
       </>}
       {thread.kind === 'published' && actions.openLink !== undefined && <Button size="sm" onClick={() => { actions.openLink?.(thread.url) }}>{t('review.recheck')}</Button>}
     </div>

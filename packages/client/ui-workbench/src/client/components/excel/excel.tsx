@@ -52,7 +52,7 @@ export function ExcelBody({ data, format, limits, t, loading }: LoadedExcelBodyP
   if (state?.data !== data || state.format !== format) return loading
   if ('error' in state) return <div className={css.status} role="alert">
     <span>{t(state.error === 'tooLarge' || state.error === 'timeout' || state.error === 'encoding' ? state.error : 'invalid')}</span>
-    <Button size="sm" onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</Button>
+    {state.error !== 'tooLarge' && <Button size="sm" onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</Button>}
   </div>
   const hasFormulas = state.value.sheets.some(sheet => sheet.celldata?.some(cell => cell.v?.f !== undefined))
   return <section className={css.body} data-excel-preview aria-label={t('title')}>
@@ -62,7 +62,7 @@ export function ExcelBody({ data, format, limits, t, loading }: LoadedExcelBodyP
       <span>{t('unsupportedNotice', { features: state.value.unsupportedFeatures.map(feature => t(feature)).join(t('featureSeparator')) })}</span>
     </div>}
     <div ref={workbookRef} className={`${css.workbook} ${hasFormulas ? css.withFormulaWarning : ''}`}>
-      {hasFormulas && <Tooltip portal label={t('formulaWarning')} side="bottom" delayMs={500}>
+      {hasFormulas && <Tooltip portal openOnClick label={t('formulaWarning')} side="bottom" delayMs={500}>
         <button type="button" className={css.formulaWarning} aria-label={t('formulaWarning')} data-excel-formula-warning>
           <IconWarningOutline16 size={14} />
         </button>

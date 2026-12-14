@@ -125,9 +125,9 @@ describe('the roster a client reads', () => {
     expect(roster.authorable).toBe(true)
     expect(roster.modeSelectionEnabled).toBe(true)
     expect(roster.presets).toEqual([
+      { id: 'documented', trust: 'user', isDefault: false, name: '我的模式', description: '只做检索。' },
       { id: 'minimal', trust: 'system', isDefault: true },
       { id: 'standard', trust: 'system', isDefault: false },
-      { id: 'documented', trust: 'user', isDefault: false, name: '我的模式', description: '只做检索。' },
     ])
     // No row carries the composition's location: a preset is addressed by id
     // everywhere off the Host.
@@ -414,6 +414,26 @@ describe('switching one session\'s composition', () => {
     // One winner, and the log agrees with it: the last committed switch.
     expect(recordedPreset(agent)).toEqual({ agentPreset: 'standard' })
     expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe('standard')
+  })
+
+  it('locks the composition while the first input is still in the inbox', async () => {
+    const ctx = await harness()
+    const agent = await agentOn(ctx, 'sel-queued', 'standard')
+    agent.send({
+      id: MessageId('m-queued'),
+      role: 'user',
+      content: [{ type: 'text', text: 'hi' }],
+      source: { kind: 'user' },
+    }, 'next-turn', false)
+
+    const pending = ctx.agentPresets.select(agent, 'minimal')
+    const barrier = ctx.agentPresets.selectionBarrier(agent.id)
+    expect(barrier).toBeDefined()
+    expect(await remoteFailure(pending)).toMatchObject({ code: 'agent-preset/locked' })
+    await expect(barrier).resolves.toBeUndefined()
+    expect(ctx.agentPresets.selectionBarrier(agent.id)).toBeUndefined()
+    expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe('standard')
+    expect(recordedPreset(agent)).toBeUndefined()
   })
 
   it('refuses once the conversation has started', async () => {

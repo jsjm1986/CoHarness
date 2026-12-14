@@ -8,7 +8,7 @@ Source: [`packages/todo/tool-todo/src/types.ts`](../../packages/todo/tool-todo/s
 
 ## `TodoItem` — one list entry
 
-The package re-exports the Session library's [`TodoItem`](session.md#todoitem--one-todo-list-entry) through its `./types` and `./client/types` entries.
+The package re-exports the Session library’s [`TodoItem`](session.md#todoitem--one-todo-list-entry). Import the type from `@deepseek-ai/dsh-tool-todo` on the Host or `@deepseek-ai/dsh-tool-todo/client` on the Client. The repository’s `@deepseek-ai/dsh-tool-todo/types` alias is local to the source tree.
 
 ## Durable event
 

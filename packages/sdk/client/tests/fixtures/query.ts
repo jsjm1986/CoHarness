@@ -100,6 +100,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       event(sessionId, 'command/done', { commandId, kind: 'success', text: 'plan enabled' })
       respond({ kind: 'command', execution: { commandId, result: { kind: 'success', text: 'plan enabled' } } })
       if (text === '/plan disconnect') process.exit(13)
+      if (process.env.QUERY_END_OUTPUT === '1') process.stdout.end()
       promptFinishes.set(sessionId, () => {
         promptFinishes.delete(sessionId)
         event(sessionId, 'assistant/message', { message: { content: [{ type: 'text', text: 'the generated plan' }] } })
@@ -131,6 +132,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (text === 'hold') {
       promptFinishes.set(sessionId, finish)
       respond({ kind: 'prompt', messageId })
+      if (process.env.QUERY_END_OUTPUT === '1') process.stdout.end()
     } else {
       finish()
       respond({ kind: 'prompt', messageId })

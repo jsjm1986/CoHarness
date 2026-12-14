@@ -88,6 +88,8 @@ export interface ThemeSnapshot {
   preference: ThemePreference
   /** Integer px font sizes by role, each within its `FONT_SIZE_SPECS` range (`text` is the conversation content size). */
   fontSizes: FontSizes
+  /** Shortcut changes still missing from the settled preferences. */
+  unconfirmedSizes?: readonly FontRole[]
   /** Normalized user font lists by role; `''` selects the role's built-in stack. */
   fontFamilies: FontFamilies
   /**
@@ -195,6 +197,8 @@ export class ThemeRuntime {
   private revision = 0
   /** Own settings writes not yet settled; adoption waits for zero so a Host echo of an earlier write cannot revert a later local change. */
   private pendingWrites = 0
+  private readonly requestedSizes = new Map<FontRole, number>()
+  private unconfirmedSizes: readonly FontRole[] = []
   private snapshot: ThemeSnapshot
   private readonly media: MediaQueryList | undefined
   /** Override layers by source; seq (monotonic) is the stacking order. */
@@ -210,7 +214,8 @@ export class ThemeRuntime {
     this.ctx = ctx
     this.host = host
     this.projectUiPolicy = projectUiPolicy
-    this.preference = DEFAULT_PREFERENCE
+    const initial = typeof document === 'undefined' ? undefined : document.documentElement.dataset.dsThemeSource
+    this.preference = isThemePreference(initial) ? initial : DEFAULT_PREFERENCE
     // Non-browser runs (node e2e booting the client tree) have no matchMedia.
     this.media = typeof matchMedia === 'undefined' ? undefined : matchMedia('(prefers-color-scheme: dark)')
     this.snapshot = this.buildSnapshot()
@@ -287,30 +292,31 @@ export class ThemeRuntime {
     if (!isFontSize(role, px)) throw new Error(`${role} font size ${px} is outside ${spec.min}..${spec.max}`)
     if (this.fontSizes[role] === px) return
     if (this.readOnly(spec.field)) return
+    if (this.requestedSizes.has(role)) this.requestedSizes.set(role, px)
     this.fontSizes = Object.freeze({ ...this.fontSizes, [role]: px })
     this.write(() => this.host.set(spec.field, px))
     this.publish()
   }
 
   /**
-   * Step all font sizes within their own ranges and save changed fields
-   * together. Emits one `theme/change`; no write or event occurs when every
-   * role is at its limit.
+   * Step each font size within its range. Check every changed role against
+   * the accepted values once all writes settle. Roles at their limit stay put.
    * @param delta - one pixel to add or remove from each role's current size.
    */
   private adjustFontSizes(delta: 1 | -1): void {
     const fontSizes = { ...this.fontSizes }
-    const fields: [string, number][] = []
+    const fields: [FontRole, number][] = []
     for (const role of FONT_ROLES) {
-      const { field, min, max } = FONT_SIZE_SPECS[role]
+      const { min, max } = FONT_SIZE_SPECS[role]
       const px = Math.max(min, Math.min(max, fontSizes[role] + delta))
       if (px === fontSizes[role]) continue
       fontSizes[role] = px
-      fields.push([field, px])
+      fields.push([role, px])
     }
-    if (fields.length === 0 || this.readOnly(FONT_SIZE_SPECS.text.field)) return
+    if (fields.length === 0 || fields.some(([role]) => this.readOnly(FONT_SIZE_SPECS[role].field))) return
+    for (const [role, px] of fields) this.requestedSizes.set(role, px)
     this.fontSizes = Object.freeze(fontSizes)
-    this.write(() => Promise.all(fields.map(([field, value]) => this.host.set(field, value))))
+    this.write(() => Promise.all(fields.map(([role, value]) => this.host.set(FONT_SIZE_SPECS[role].field, value))))
     this.publish()
   }
 
@@ -358,8 +364,14 @@ export class ThemeRuntime {
     if (section === undefined) return
     const fontFamilies = durableFontFamilies(section)
     const fontSizes = sectionFontSizes(section)
-    if (this.preference === section.preference
+    for (const [role, px] of this.requestedSizes) {
+      if (fontSizes[role] === px) this.requestedSizes.delete(role)
+    }
+    const missing = [...this.requestedSizes.keys()]
+    if (missing.length === this.unconfirmedSizes.length && missing.every((role, i) => role === this.unconfirmedSizes[i])
+      && this.preference === section.preference
       && FONT_ROLES.every(role => this.fontSizes[role] === fontSizes[role] && this.fontFamilies[role] === fontFamilies[role])) return
+    this.unconfirmedSizes = Object.freeze(missing)
     this.preference = section.preference
     this.fontSizes = fontSizes
     this.fontFamilies = fontFamilies
@@ -381,9 +393,11 @@ export class ThemeRuntime {
     }
     this.themes = [...this.themes, definition]
     this.publish()
+    let disposed = false
     return () => {
-      if (!this.themes.some(t => t.id === definition.id)) return
-      this.themes = this.themes.filter(t => t.id !== definition.id)
+      if (disposed) return
+      disposed = true
+      this.themes = this.themes.filter(t => t !== definition)
       if (this.preference === definition.id) {
         this.preference = DEFAULT_PREFERENCE
       }
@@ -432,6 +446,7 @@ export class ThemeRuntime {
     return Object.freeze({
       preference: this.preference,
       fontSizes: this.fontSizes,
+      ...(this.unconfirmedSizes.length === 0 ? {} : { unconfirmedSizes: this.unconfirmedSizes }),
       fontFamilies: this.fontFamilies,
       active: this.composeActive(active),
       themes: Object.freeze([...this.themes]),
@@ -635,6 +650,7 @@ export function apply(ctx: ClientContext): void {
     )
     fontBound?.sync(
       snapshot.fontSizes, snapshot.fontFamilies, snapshot.revision, settingsFieldControlState(host, FONT_SIZE_SPECS.text.field),
+      snapshot.unconfirmedSizes,
     )
   }
   ctx.on('theme/change', sync)

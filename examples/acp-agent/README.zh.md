@@ -13,7 +13,7 @@ pnpm run demo:ptc             # same protocol with the PTC tool transport
 
 ## 协议通道
 
-Stdout 只携带以换行分隔的 ACP JSON-RPC。`@deepseek-ai/dsh-acp-demo` 不安装 stdout logger；该叶节点新增的组件必须使用 stderr 输出诊断信息。
+Stdout 只携带以换行分隔的 ACP JSON-RPC。`@deepseek-ai/dsh-acp-demo` 不安装 stdout logger；该叶节点新增的组件必须使用 stderr 输出诊断信息。ACP 回放夹具 `cordis-inspect-jsdoc` 覆盖宿主未注册 Service 和 Event 提供方的情形。末尾助手文字由脚本指定。同名 Session 夹具注册了这两个提供方。
 
 自动化约定（支持的方法、基线提示词内容、已提交文本输出，以及有意缺少的 UI 界面）位于 [`@deepseek-ai/dsh-acp`](../../packages/acp/acp/README.zh.md)。
 

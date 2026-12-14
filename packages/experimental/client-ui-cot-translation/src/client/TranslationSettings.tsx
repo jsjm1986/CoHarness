@@ -43,7 +43,7 @@ export function TranslationSettings(props: TranslationSettingsProps) {
   const missingProvider = state.provider.text !== '' && !availableProviders.some(provider => provider === state.provider.text)
   const paid = state.provider.text === 'deepseek-account' || state.provider.text === 'deepseek-official'
   const disabled = !state.writable || state.saving
-  return <SettingsForm labels={formLabels(t)} state={state} onSave={props.save} onDiscard={props.discard}>
+  return <SettingsForm labels={formLabels(t)} state={state} onSave={props.save} onKeepDraft={props.keepDraft} onDiscard={props.discard}>
     <p className={css.notice}>{t('privacy')}</p>
     <p className={css.notice}>{t(paid ? 'paidNotice' : 'anonymousNotice')}</p>
     <div className={css.field}>

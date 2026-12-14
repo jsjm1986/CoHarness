@@ -2,11 +2,11 @@
 
 [English](agent-team.md) | 中文
 
-实验性隐式 Root Team 领域、模型工具与宿主适配器共享的类型。[Agent Teams Agent Note](../../.agents/notes/implemented/feature/2026-08-05-agent-teams.zh.md)负责身份、mailbox、task 与共享 checkout 决策；本页记录 [`packages/experimental/agent-team/src/types.ts`](../../packages/experimental/agent-team/src/types.ts) 中的字面持久形式。
+`agentTeam` 投影记录团队模式和共享任务板。[类型声明](../../packages/experimental/agent-team/src/types.ts)也保留了读取已有日志所需的历史记录。事件版本见[迁移说明](../../.agents/notes/implemented/architecture/2026-11-15-agent-teams-v2-migration.zh.md)。
 
 ## 身份与 roster
 
-`TeamId` 是具有独立[品牌](core.zh.md#branded-ids)的 Root `SessionId`。`TeamTaskId` 在 Team 内按 `task-<n>` 单调分配；`TeamMessageId` 是全局随机值。teammate 的 Session id 始终是持久身份，而 `name` 是不可变的模型／UI 标签。
+`TeamId` 是带有独立[品牌](core.zh.md#branded-ids)的根 `SessionId`。团队按 `task-<n>` 递增分配 `TeamTaskId`。Lead 的子智能体目录通过会话 ID 和名称标识队员。下方的 `TeamMemberSnapshot` 描述历史 `team/member` 事件。
 
 ```ts type-equiv
 /** Historical roster value written by earlier Team builds on every teammate lifecycle change. */
@@ -21,11 +21,11 @@ interface TeamMemberSnapshot {
 }
 ```
 
-每个 member 都从 `provisioning` 开始，并且只到达一个终态 roster phase：`active` 或 `failed`。Roster `running`／`inactive` 状态单独派生，绝不会重写该记录。
+具名且可继续的子智能体是 `active` 队员。只有历史名单记录包含 `provisioning` 和 `failed` 阶段。队员当前是否运行与此阶段分开表示。
 
 ## 持久 mailbox
 
-Lead Session 首先存储完整 queued message。只有 target 的 pending inbox 条目或已记录用户消息完成持久化，才会写入独立 acknowledgement event，queued-minus-delivered 因而构成恢复 mailbox。
+`send_message` 解析收件人后调用 `ctx.subagents.sendMessage`，将消息投递到目标 Agent 的收件箱。历史事件 `team/message/queued` 和 `team/message/delivered` 描述早期邮箱。当前发送消息时不再写入这两类事件。
 
 ```ts type-equiv
 /** One peer message recorded by the historical Team mailbox. */
@@ -38,7 +38,7 @@ interface TeamMessageSnapshot {
 }
 ```
 
-target Session 会在 pending inbox 条目和最终用户消息上保留消息身份与发送者归因。跨 inbox 与历史折叠该 source 构成 target 侧去重键；模型可见的 framing 会重复 id 和发送者。
+`TeamMessageSource` 保留历史邮箱投递的发送者和 `TeamMessageId`。
 
 ```ts type-equiv
 /** Source recorded by a target Session for one historical Team mailbox delivery. */
@@ -77,7 +77,7 @@ interface TeamTaskSnapshot {
 
 ## 回放
 
-`foldTeam()` 把一个 Root Session 回放成每个 Team 操作所读取的 roster、任务板与 queued-minus-delivered mailbox。它按 `TeamId` 选取记录，因此普通 fork 继承的 event 保留 ancestor id，绝不会进入新 Root 的状态。Session event 的 `seq` 与 `time` 继续负责顺序和时间记录，Team snapshot 不再重复保存它们。roster 与 task 读取以 view 形式到达调用方，附带 owner name、readiness 与 write-scope 警告，而 pending 邮件仅供投递与恢复内部使用。包 [README](../../packages/experimental/agent-team/README.zh.md)负责 operation、authorization、recovery 和限制行为。
+`agentTeam` 投影从 Lead 会话读取 `team/mode` 和 `team/task`，跳过继承的模式选择和其他 `TeamId` 的任务。任务记录可读取第 1、2 版，当前只写第 2 版。任务操作与限制见[包参考](../../packages/experimental/agent-team/README.zh.md)。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 

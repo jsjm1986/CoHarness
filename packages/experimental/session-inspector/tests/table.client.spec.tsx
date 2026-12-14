@@ -249,13 +249,14 @@ it('keeps reference details navigable after their table row has disappeared', ()
   vi.stubGlobal('matchMedia', () => ({ matches: true }))
   onTestFinished(() => { cleanup(); vi.unstubAllGlobals() })
   const child = { text: 'reference value' }
+  let current: typeof child | undefined = child
   const reference: InspectorObjectReference = { id: 'retired', kind: 'node', identity: 'retired',
-    rowKey: 'removed-row', target: {}, read: () => child }
+    rowKey: 'removed-row', target: {}, read: () => current }
   const rows = createSnapshotStore<readonly InspectorRow[]>([{ key: 'original', depth: 0 }])
   const record: InspectorRecord = { type: 'node', identity: 'original', location: '', value: { linked: child } }
   const props: InspectorTableProps = {
     title: 'Chat Node', flash: false, showTime: false, useRows: bindSnapshotSelector(rows),
-    useRecord: (key: string) => key === 'original' ? record : undefined, typeOf: () => 'node',
+    useRecord: (key: string) => rows.getSnapshot().some(row => row.key === key) ? record : undefined, typeOf: () => 'node',
     useSession: bindSnapshotSelector(createSnapshotStore(conversationSnapshot('retired-row-session' as SessionId))),
     objects: { sessionId: 'retired-row-session' as SessionId, updates: createSnapshotStore<object>({}),
       reference: value => value === child ? reference : undefined, row: () => undefined },
@@ -265,6 +266,13 @@ it('keeps reference details navigable after their table row has disappeared', ()
   fireEvent.click(ui.getByRole('button', { name: 'node' }))
   fireEvent.click(ui.getByRole('button', { name: '↗ Node · retired' }))
   expect(ui.getByText('"reference value"')).toBeTruthy()
+  expect(ui.queryByText(en['table.removed'])).toBeNull()
+  current = undefined
+  ui.rerender(<InspectorTable {...props} />)
+  expect(ui.getByText(en['table.removed'])).toBeTruthy()
   fireEvent.click(ui.getByRole('button', { name: 'node · original' }))
   expect(ui.getByRole('button', { name: '↗ Node · retired' })).toBeTruthy()
+  act(() => { rows.set([]) })
+  expect(ui.container.querySelector('pre')?.textContent).toBe(en['table.removed'])
+  expect(ui.queryByRole('navigation', { name: en['object.navigation'] })).toBeNull()
 })

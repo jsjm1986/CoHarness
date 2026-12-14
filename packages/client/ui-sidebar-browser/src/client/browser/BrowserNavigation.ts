@@ -122,13 +122,14 @@ export class BrowserNavigation {
   /**
    * Record a frame load for its captured revision.
    * @param revision - revision bound to the rendered frame.
+   * @param firstLoad - a new frame may repeat the tab's known revision on remount.
    */
-  frameLoaded(revision: number): void {
+  frameLoaded(revision: number, firstLoad = false): void {
     const navigation = this.value.navigation
     if (navigation.status === 'empty' || navigation.revision !== revision) return
     if (navigation.status === 'loading') {
       this.value = { ...this.value, navigation: { status: 'known', revision } }
-    } else if (navigation.status === 'known') {
+    } else if (navigation.status === 'known' && !firstLoad) {
       this.value = { ...this.value, navigation: { status: 'unknown', revision } }
     }
   }

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-fork-title-recovery.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-fork-title-recovery.md
+document:
+  en: 8d6f69f1f4eadfaed46b8035f5b622df49f21788
+  zh: 33806d416873070982f65a79fbbfcd6c7b5d0b35
+/agent-note-recovering-the-title-of-a-published-fork:
+  en: 3353245f8a695665
+  zh: 667bc1d85b42a8be
+/agent-note-recovering-the-title-of-a-published-fork/problem:
+  en: 136d54a9f2f07caf
+  zh: 09ea4f1900d983af
+/agent-note-recovering-the-title-of-a-published-fork/decision:
+  en: 996e7a32e2d6f511
+  zh: 9e0197048a325449
+/agent-note-recovering-the-title-of-a-published-fork/alternatives-considered:
+  en: e3fb23be7f45db6c
+  zh: 49e190a8eb6e27f4
+/agent-note-recovering-the-title-of-a-published-fork/consequences:
+  en: 3d85c5c3a5a45a19
+  zh: 1bc0b78e715cfbaf

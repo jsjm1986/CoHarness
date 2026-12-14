@@ -155,15 +155,17 @@ export class ClientTimerService extends Service {
   }
 
   /** Build a delayed wrapper whose pending callback belongs to the calling Fiber. */
-  private schedule(label: string, trigger: (args: any[], disposed: boolean) => number | undefined, disposed = false): any {
+  private schedule(label: string, trigger: (args: any[]) => number | undefined): any {
+    let disposed = false
     let timer: number | undefined
     const dispose = this.ctx.effect(() => () => {
       disposed = true
       globalThis.clearTimeout(timer)
     }, label)
     const wrapper: any = (...args: any[]): void => {
+      if (disposed) return
       globalThis.clearTimeout(timer)
-      timer = trigger(args, disposed)
+      timer = trigger(args)
     }
     wrapper.dispose = dispose
     return wrapper
@@ -182,14 +184,14 @@ export class ClientTimerService extends Service {
       lastCall = Date.now()
       callback(...args)
     }
-    return this.schedule('ctx.throttle()', (args, disposed) => {
+    return this.schedule('ctx.throttle()', (args) => {
       const remaining = delay - Date.now() + lastCall
       if (remaining <= 0) {
         execute(...args as Parameters<F>)
-      } else if (!disposed) {
+      } else if (!noTrailing) {
         return globalThis.setTimeout(execute, remaining, ...args)
       }
-    }, noTrailing)
+    })
   }
 
   /**
@@ -199,10 +201,7 @@ export class ClientTimerService extends Service {
    * @returns Debounced function with an early disposer.
    */
   debounce<F extends (...args: any[]) => void>(callback: F, delay: number): WithDispose<F> {
-    return this.schedule('ctx.debounce()', (args, disposed) => {
-      if (disposed) return
-      return globalThis.setTimeout(callback, delay, ...args)
-    })
+    return this.schedule('ctx.debounce()', args => globalThis.setTimeout(callback, delay, ...args))
   }
 }
 

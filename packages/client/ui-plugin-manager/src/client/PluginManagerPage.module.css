@@ -783,6 +783,9 @@
   gap: 4px;
   box-sizing: border-box;
   width: min(440px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px - var(--dsh-frame-top-clearance, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   margin: 0;
   padding: 8px;
   border: 0;

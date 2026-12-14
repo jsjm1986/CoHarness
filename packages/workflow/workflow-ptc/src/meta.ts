@@ -21,6 +21,7 @@ function validateMetaShape(meta: unknown): { meta?: WorkflowMeta; violations: st
     if (!known.has(key)) violations.push(`meta.${key} is not a recognized field (name/description/whenToUse/phases)`)
   }
   if (typeof record.name !== 'string' || record.name.length === 0) violations.push('meta.name must be a non-empty string')
+  else if (record.name.trim() === '') violations.push('meta.name must contain at least one non-whitespace character')
   if (typeof record.description !== 'string' || record.description.length === 0) violations.push('meta.description must be a non-empty string')
   if (record.whenToUse !== undefined && typeof record.whenToUse !== 'string') violations.push('meta.whenToUse must be a string')
   const phases: WorkflowPhase[] = []

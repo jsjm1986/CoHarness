@@ -345,7 +345,10 @@ function replayLine(line: string, entrySgr: SgrState): { text: string; sgr: SgrS
         if (erases.length === firstErase) { erases.length = 0; firstErase = 0 }
         erases.push({ end, blank: { sgr, char: ' ', revision: ++revision } })
         if (columns.length <= end) columns.length = end + 1
-      } else truncate(mode === '2' ? 0 : cursor)
+      } else {
+        if (mode !== '2' && read(cursor)?.spacer === true) clear(cursor, ' ')
+        truncate(mode === '2' ? 0 : cursor)
+      }
       continue
     }
     // Only SGR carries graphic state; every other final byte is a cursor or

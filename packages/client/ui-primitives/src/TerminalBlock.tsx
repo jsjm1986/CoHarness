@@ -88,6 +88,8 @@ export interface TerminalBlockProps {
    * state omits both and reclaims the gutter via `--dsl-terminal-gutter`.
    */
   runStateDot?: boolean | undefined
+  /** Show the exit or signal pill unless the surrounding row already reports the outcome. */
+  statusPill?: boolean | undefined
   /** Height cap in output lines before the middle collapses (default {@link DEFAULT_TERMINAL_MAX_LINES}); Infinity disables the cap. */
   maxLines?: number | undefined
   /** Extra class merged onto the wrapper (callers position; this component draws). */
@@ -188,6 +190,7 @@ export function TerminalBlock({
   running = false,
   copyText,
   runStateDot = true,
+  statusPill = true,
   maxLines = DEFAULT_TERMINAL_MAX_LINES,
   className,
   labels: copy,
@@ -217,7 +220,7 @@ export function TerminalBlock({
   // A running card carries no status fact, so an absent exitCode must not
   // raise the no-exit-code pill — but a caller that does supply a signal or
   // code (a settle that outran the running flag) still gets its pill.
-  const status = running && exitCode === undefined && signal === undefined
+  const status = !statusPill || (running && exitCode === undefined && signal === undefined)
     ? undefined
     : statusText(exitCode, signal, copy)
   const state = runState(running, exitCode, signal, copy)

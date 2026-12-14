@@ -42,14 +42,16 @@ it('accepts a Host snapshot and keeps preparation ownership outside observation 
   expect(b.follow).toHaveBeenCalledWith(signal)
   expect(b.options.ended(true)).toBeInstanceOf(RemoteStreamCarrierError)
   b.options.carrierFailed?.(new RemoteStreamCarrierError('connection lost'))
-  expect(b.mirror.state.getSnapshot()).toMatchObject({ connected: false, error: 'connection lost' })
+  expect(b.mirror.state.getSnapshot()).toMatchObject({ catalog, connected: false, terminal: false, error: 'connection lost' })
   await b.mirror.dispose()
 })
 
 it.each([new Error('invalid snapshot'), 'invalid snapshot'])('reports a terminal stream failure after its transport aborts', async (failure) => {
   const b = fixture(failure)
   b.release.resolve(undefined)
-  await vi.waitFor(() => { expect(b.mirror.state.getSnapshot()).toMatchObject({ connected: false, error: 'invalid snapshot' }) })
+  await vi.waitFor(() => {
+    expect(b.mirror.state.getSnapshot()).toMatchObject({ catalog, connected: false, terminal: true, error: 'invalid snapshot' })
+  })
   await b.mirror.dispose()
 })
 

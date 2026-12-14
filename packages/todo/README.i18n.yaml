@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/todo/README.md
 document:
-  en: 1798a064acffafa14569a432e9c6ca4ce0f8f2e2
-  zh: 83bafb1f7ad1f38a5e6f22e15540ff75e751b474
+  en: f859a2c38a7aeccf5d68a5a9742a8d480cceeb47
+  zh: 139484123f161b574eaa6f3c182de72a2a9ad496
 /:
   en: ffcdc2de0a9f59bd
   zh: 5bd6fa8ddf4daed3
@@ -12,5 +12,5 @@ document:
   en: 40ee4a10a7c02019
   zh: c48dbff5669cb8a6
 /todo-todo-planning-capability-family/summary:
-  en: 8e99ed58cb881726
-  zh: a0342c8c1abdb676
+  en: df10e4b1051953fe
+  zh: 00054512b3c61475

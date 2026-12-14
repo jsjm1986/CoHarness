@@ -531,6 +531,7 @@ function CatalogDropdown({
   }, [catalog, refresh, rootSessionId, variant])
 
   const observeCatalog = (parentSessionId: SessionId, next: boolean): void => {
+    if (observedCatalogs.current.has(parentSessionId) === next) return
     if (next) observedCatalogs.current.add(parentSessionId)
     else observedCatalogs.current.delete(parentSessionId)
     setCatalogOpen(parentSessionId, next)

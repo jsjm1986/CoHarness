@@ -231,10 +231,9 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-:global([data-viewport='compact']) .label,
-:global([data-viewport='compact']) .row,
-:global([data-viewport='compact']) .showFolder {
+:global([data-viewport='compact']) .root > .lane {
   grid-column: 1;
+  grid-row: 2;
 }
 
 :global([data-viewport='compact']) .row {

@@ -25,6 +25,7 @@ export interface WorkspacePreviewActionLabels {
   close: string
   reload: string
   reconnecting: string
+  reconnectingNotice: string
   reloadFailed: string
   requestFailed: string
   requestFailedRetained: string

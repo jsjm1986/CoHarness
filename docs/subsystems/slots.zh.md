@@ -70,7 +70,7 @@ Slot 声明固定两个相互独立的维度。
 | 本地化 `t` 函数 | 注册项的 `locale` namespace | `PropsLocale<N>` |
 | chain 选中的值 | 注册项的 `select` 结果 | 通过 `ComposedProps` 提供的 `matched` |
 
-当 entry 声明 `session` 或 `session-maybe` child 时，`PropsRenderSlots` 还会提供 `SessionProvider`。不传 `session` prop 时，它继承外围 binding；显式传入 `SessionReference` 或 `undefined` 时，只覆盖该子树。Provider 不为整个 body 设置 key。严格 `session` entry 在 binding generation 改变时重新挂载。空白 `session-maybe` entry 接受首个 binding 时不重新挂载，后续 generation 变化或回到缺失状态时才重新挂载。
+声明的子插槽包含 `session` 时，`PropsRenderSlots` 类型提供 `SessionProvider`。渲染器也会为 `session-maybe` 子插槽注入它，但只声明这类子插槽时，类型中没有该成员。传入 `sessionId` 可指定会话，省略或传入 `undefined` 时跟随当前选择。无法解析会话时，渲染 `empty?.()` 的结果，未提供则不显示内容。解析成功后，绑定组件以 `key={id}` 包裹 `children(id)`，解析出的 ID 改变会使整棵子树重新挂载。
 
 组件绝不会收到 `ctx`。父组件在某次渲染时已经知道的值通过 `renderSlot` 的 owner 参数进入；共享视图状态使用声明的 store；service 与 model object 留在 `apply` closure 中，只向组件投影 callback 或 observable source。
 
@@ -106,7 +106,7 @@ Renderer 还会根据声明的 store 创建 `useStore`，并根据声明的 loca
 
 ## 当前层级
 
-下图是当前发布组合的声明树。只有具名 parent entry 已挂载时，其 child 才存在；因此可选功能 entry 可以作为一个生命周期单元让整棵子树出现或消失。
+下图列出当前发布的 Web Client 中的部分插槽。`main` 下的 `[key=conversation]` 表示渲染会话的注册项。`conversation.session` 和 `conversation.session.header` 在 `conversation.content` 工厂注册期间生效。由注册项声明的子插槽只在该注册项挂载期间存在。
 
 ```text
 root
@@ -131,7 +131,7 @@ root
 │  ├─ plugins.item
 │  ├─ plugins.bundle.config
 │  ├─ plugins.row.config
-│  └─ main.conversation
+│  └─ [key=conversation]
 │     ├─ conversation.session
 │     │  └─ conversation.view
 │     │     ├─ conversation.chat.node
@@ -139,13 +139,11 @@ root
 │     │     │  ├─ conversation.chat.commandview
 │     │     │  ├─ conversation.chat.turnTail
 │     │     │  └─ tool.call.toolview
-│     │     │     ├─ tool.call.images
 │     │     │     └─ tool.view.cordis
 │     │     ├─ conversation.message.images
 │     │     └─ conversation.trajectory.images
 │     ├─ conversation.session.header
 │     │  ├─ conversation.session.header.lineage
-│     │  ├─ conversation.session.header.leading
 │     │  ├─ conversation.session.header.actions
 │     │  ├─ conversation.session.header.utilities
 │     │  └─ conversation.session.header.corner

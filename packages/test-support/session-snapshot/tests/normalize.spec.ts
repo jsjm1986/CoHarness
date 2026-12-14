@@ -11,6 +11,7 @@ import {
   scrubSessionSnapshot,
   scrubSystemPrompts,
   scrubToolSchemas,
+  hydrateSessionFixtureCwd,
   tokenizeSessionFixtureCwd,
 } from '../src/normalize.ts'
 
@@ -547,11 +548,13 @@ describe('normalizeSessionLog', () => {
       time: 5,
       data: { operation: 'create', createdAt: 123, updatedAt: 124 },
     })
-    const tool = JSON.stringify({ type: 'tool/result', seq: 3, time: 6, data: { createdAt: 125 } })
+    const tool = JSON.stringify({ type: 'tool/result', seq: 3, time: 6, data: { createdAt: 125, clearedAt: 127 } })
     const goalWithoutClocks = JSON.stringify({ type: 'goal/change', seq: 4, time: 7, data: { operation: 'resume' } })
-    const out = normalizeSessionLog(`${header({})}\n${goal}\n${tool}\n${goalWithoutClocks}\n`, ctx)
+    const clear = JSON.stringify({ type: 'goal/change', seq: 5, time: 8, data: { operation: 'clear', clearedAt: 126 } })
+    const out = normalizeSessionLog(`${header({})}\n${goal}\n${tool}\n${goalWithoutClocks}\n${clear}\n`, ctx)
     expect(out).toContain('"operation":"create","createdAt":0,"updatedAt":0')
-    expect(out).toContain('"createdAt":125')
+    expect(out).toContain('"operation":"clear","clearedAt":0')
+    expect(out).toContain('"createdAt":125,"clearedAt":127')
     expect(out).toContain('"operation":"resume"')
   })
 
@@ -667,6 +670,8 @@ describe('normalizeSessionSnapshot', () => {
       JSON.stringify({ type: 'tool/result', data: { callId: 'parallel' } }),
     ].join('\n') + '\n'
     const normalized = normalizeSessionSnapshot(raw, ctx)
+    expect(normalized).toContain('{{session:3}}')
+    expect(normalized).toContain('{{session:2}}')
     expect(normalized.indexOf('{{session:3}}')).toBeLessThan(normalized.indexOf('{{session:2}}'))
     expect(normalized).toContain('"childCreatedAt":0')
   })
@@ -916,6 +921,14 @@ describe('normalizeSessionSnapshot', () => {
     expect(() => normalizeSessionSnapshot('{"type":"turn/start"}\n', ctx))
       .toThrow('session snapshot must start with a session header')
   })
+})
+
+it('expands a literal cwd inside fixture values without rewriting keys or line boundaries', () => {
+  const cwd = 'X:\\one"two$&\\例'
+  const record = { '{{cwd}}': ['{{cwd}}/a', '{{cwd}} {{cwd}}', 1, false, null] }
+  const raw = JSON.stringify(record) + '\n\n{"same":true}\n'
+  const result = hydrateSessionFixtureCwd(raw, cwd)
+  expect(result).toBe(JSON.stringify({ '{{cwd}}': [cwd + '/a', cwd + ' ' + cwd, 1, false, null] }) + '\n\n{"same":true}\n')
 })
 
 describe('tokenizeSessionFixtureCwd', () => {

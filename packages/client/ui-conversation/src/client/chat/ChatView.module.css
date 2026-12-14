@@ -177,10 +177,6 @@
     animation: none;
     opacity: 1;
   }
-
-  .toBottom {
-    animation: none;
-  }
 }
 
 .hint {
@@ -274,6 +270,12 @@
 @media (hover: hover) {
   .toBottom:hover {
     background: var(--dsw-alias-button-floating-hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toBottom {
+    animation: none;
   }
 }
 

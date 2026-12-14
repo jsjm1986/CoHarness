@@ -152,7 +152,7 @@ function sourceMatchIndex(text: string, index: number, segmenter: Intl.Segmenter
  * with `…` at a cut edge; falls back to the entry summary under the same
  * collapse and cap when content holds no term.
  * @param entry - The candidate entry.
- * @param terms - Extracted terms in first-seen order.
+ * @param terms - Extracted terms in first-seen order, or the query when it produces no terms.
  * @param segmenter - Grapheme segmentation owned by the current search.
  * @returns the excerpt text.
  */
@@ -180,6 +180,7 @@ function searchExcerpt(entry: MemoryEntry, terms: readonly string[], segmenter: 
 export function rankEntries(entries: readonly MemoryEntry[], query: string, limit: number): MemorySearchHit[] {
   const normalizedQuery = normalizeText(query)
   const terms = searchTerms(normalizedQuery)
+  const excerptTerms = terms.length === 0 && normalizedQuery !== '' ? [normalizedQuery] : terms
   const segmenter = new Intl.Segmenter('und', { granularity: 'grapheme' })
   const scored: { entry: MemoryEntry; excerpt: string; score: number }[] = []
   for (const entry of entries) {
@@ -190,7 +191,7 @@ export function rankEntries(entries: readonly MemoryEntry[], query: string, limi
     }
     const score = scoreEntry(normalizedQuery, terms, normalized)
     if (score <= 0) continue
-    scored.push({ entry, excerpt: searchExcerpt(entry, terms, segmenter), score })
+    scored.push({ entry, excerpt: searchExcerpt(entry, excerptTerms, segmenter), score })
   }
   scored.sort((a, b) =>
     b.score - a.score

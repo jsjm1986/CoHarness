@@ -10,6 +10,7 @@ import type {
   SessionFormatMigrationStage,
   SessionFormatMigrationStageInput,
 } from '@deepseek-ai/dsh-session-format'
+import { isOpaqueV3Event } from '@deepseek-ai/dsh-session-format-v2-to-v3'
 import { AssistantStreamAccumulator } from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 
@@ -269,6 +270,9 @@ class V3ToV4Stage implements SessionFormatMigrationStage {
 
   /** Rebuild one event at the current target sequence with every sequence reference remapped. */
   private remapEvent(event: SessionFormatEvent): SessionFormatEvent {
+    if (event['ignorable'] === true && isOpaqueV3Event(event.type)) {
+      return { ...event, seq: this.targetSeq }
+    }
     const { sourceEventSeqs, surfaceOp, ...rest } = event as SessionFormatEvent & {
       sourceEventSeqs?: unknown
       surfaceOp?: unknown

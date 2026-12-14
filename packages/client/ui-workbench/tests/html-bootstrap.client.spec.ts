@@ -14,7 +14,7 @@ function run(html: string) {
   const createObjectURL = vi.fn<(blob: Blob) => string>().mockImplementation(() => `blob:null/resource-${createObjectURL.mock.calls.length}`)
   const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'))
   runInNewContext(script, {
-    document: { open, write, close }, URL: { createObjectURL }, Blob, DOMParser, atob, TextDecoder,
+    document: { open, write, close }, URL: { createObjectURL }, Blob, DOMParser, XMLSerializer, atob, TextDecoder,
   })
   return { open, write, close, createObjectURL, document: new DOMParser().parseFromString(write.mock.calls[0]![0], 'text/html') }
 }
@@ -32,6 +32,14 @@ describe('HTML bootstrap', () => {
     expect(result.open).toHaveBeenCalledOnce()
     expect(result.close).toHaveBeenCalledOnce()
     expect(result.createObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('retains a declared document type and leaves an absent one absent when bundling images', () => {
+    const assets = [{ kind: 'image' as const, reference: 'a.png', type: 'image/png', data: utf8('fixture') }]
+    const image = '<img src="a.png">'
+    const legacy = run(createHtmlDocument({ data: utf8('<!DOCTYPE html SYSTEM "legacy.dtd">' + image), assets }))
+    expect(legacy.document.doctype?.systemId).toBe('legacy.dtd')
+    expect(run(createHtmlDocument({ data: utf8(image), assets })).document.doctype).toBeNull()
   })
 
   it('creates local resources in the frame and preserves base, inline code and script order attributes', () => {

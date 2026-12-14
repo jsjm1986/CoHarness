@@ -60,6 +60,22 @@ function announcedSeq(session: Session): number {
 }
 
 describe('workspace-changes in a repository', () => {
+  it('keeps the review rooted at the original workspace when a relative write uses the current directory', async () => {
+    const cwd = await repository()
+    const current = join(cwd, 'nested')
+    await mkdir(current)
+    const { ctx } = await boot()
+    ctx.provide('workingDirectory', { get: () => current } as never)
+    const session = ctx.sessions.create(SessionId('nested-review'), { meta: { cwd } })
+    startTurn(session, 1)
+    await mutate(ctx, session, 1, 'write', { file_path: '.env', content: 'example' },
+      () => writeFile(join(current, '.env'), 'example'))
+    endTurn(session, 1)
+    await settle(ctx, session)
+    const [recorded] = await changes(ctx, session)
+    expect(recorded).toMatchObject({ cwd, files: [{ path: 'nested/.env' }] })
+  })
+
   it('blocks a failed turn and later requests until the recorded capacity requirement is satisfied', async () => {
     const cwd = await repository()
     const storageRoot = await scratchDir('dsh-review-limit-', cleanups)

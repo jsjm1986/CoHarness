@@ -137,6 +137,7 @@ export class ClientSourceCatalog {
 
   private source(entry: LoadedAsset, maxContentBytes: number): Promise<string> {
     entry.source ??= entry.asset.loadSource().catch((error: unknown) => {
+      delete entry.source
       throw new ClientSourceCatalogError('load-failed', `Cannot load Client script: ${renderError(error)}`)
     })
     return entry.source.then((source) => {
@@ -148,7 +149,10 @@ export class ClientSourceCatalog {
   }
 
   private sourceBytes(entry: LoadedAsset, maxContentBytes: number): Promise<Uint8Array> {
-    entry.sourceBytes ??= this.source(entry, maxContentBytes).then(source => new TextEncoder().encode(source))
+    entry.sourceBytes ??= this.source(entry, maxContentBytes).then(source => new TextEncoder().encode(source)).catch((error: unknown) => {
+      delete entry.sourceBytes
+      throw error
+    })
     return entry.sourceBytes
   }
 
@@ -158,6 +162,7 @@ export class ClientSourceCatalog {
     entry.sourceMapBytes ??= entry.asset.loadSourceMap().then(value =>
       value === undefined ? undefined : new TextEncoder().encode(value),
     ).catch((error: unknown) => {
+      delete entry.sourceMapBytes
       throw new ClientSourceCatalogError('load-failed', `Cannot load Client source map: ${renderError(error)}`)
     })
     return entry.sourceMapBytes.then((bytes) => {

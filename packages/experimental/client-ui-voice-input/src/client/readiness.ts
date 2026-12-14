@@ -10,6 +10,8 @@ export interface SpeechReadiness {
   readonly catalog: SpeechCatalog | null
   readonly connected: boolean
   readonly error: string | null
+  /** True when observation failed and no further catalog updates will arrive. */
+  readonly terminal?: boolean
 }
 
 /**
@@ -21,12 +23,13 @@ export function observeReadiness(ctx: Context): { state: SnapshotStore<SpeechRea
   const state = createSnapshotStore<SpeechReadiness>({ catalog: null, connected: false, error: null })
   let disposed = false
   const isDisposed = (): boolean => disposed
-  const fail = (error: unknown): void => {
-    state.set({ ...state.getSnapshot(), connected: false, error: error instanceof Error ? error.message : String(error) })
+  const fail = (error: unknown, terminal: boolean): void => {
+    state.set({ ...state.getSnapshot(), connected: false, terminal, error: error instanceof Error ? error.message : String(error) })
   }
   const stream = ctx.remote.$stream<SpeechCatalog>({
     name: 'Speech readiness', open: signal => ctx.remote.speech.follow(signal),
-    ended: () => new RemoteStreamCarrierError('Speech readiness stream ended'), carrierFailed: fail,
+    ended: () => new RemoteStreamCarrierError('Speech readiness stream ended'),
+    carrierFailed: (error) => { fail(error, false) },
   })
   const observing = (async () => {
     try {
@@ -34,7 +37,7 @@ export function observeReadiness(ctx: Context): { state: SnapshotStore<SpeechRea
         state.set({ catalog: item.value, connected: true, error: null })
         item.accept()
       }
-    } catch (error) { if (!isDisposed()) fail(error) }
+    } catch (error) { if (!isDisposed()) fail(error, true) }
   })()
   return { state, dispose: async () => { disposed = true; await stream.dispose(); await observing } }
 }

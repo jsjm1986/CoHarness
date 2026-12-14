@@ -7,7 +7,7 @@ kind: "package-group"
 
 [English](README.md) | 中文
 
-在不定义工具的情况下添加模型可见的请求上下文的产品插件。`agent-instructions` 包含在默认 `dsh-agent-spine-demo` 组合包中，可通过组合包配置禁用；`time-context`、`tmux-context`、`session-reference`、`file-reference` 和 `file-reference-local` 需主动启用。
+这些插件为模型请求添加上下文，不定义工具。`dsh-agent-spine-demo` 组合包默认包含 `agent-instructions`，可通过组合包配置禁用。
 
 | 包 | 职责 | ctx key |
 |---|---|---|
@@ -24,4 +24,4 @@ kind: "package-group"
 
 ## 概述
 
-context 组提供不定义任何工具、为每次请求添加模型可见上下文的插件：工作区指令文件成为指引，`@file` 提及提供路径补全，其他会话可以作为有界快照被引用，模型还能看到当前时间与 agent（智能体）的 tmux 位置。除 `agent-instructions`（`dsh-base` 默认包含它，profile patch 可以禁用）外，其余全部需主动启用。上下文是持久的：注入的指令与引用以用户角色消息的形式进入会话历史，因此与其他对话内容一样持久保留、可回放、可压缩。本页概述本组；包级约定由各包 README 负责。
+上下文插件提供工作区指令、`@file` 补全、有界会话引用、当前时间及智能体的 tmux 位置，不定义工具。`dsh-base` 默认启用 `agent-instructions`，可通过配置补丁禁用。Web 还包含 `session-reference` 和 `file-reference-local`。注入的指令和引用作为用户消息持久化，参与回放和压缩。各包行为见对应的 README。

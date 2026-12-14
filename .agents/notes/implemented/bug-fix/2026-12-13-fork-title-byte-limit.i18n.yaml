@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-fork-title-byte-limit.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-fork-title-byte-limit.md
+document:
+  en: c9ca1384a1d4a73af403af8da263bb39475826b4
+  zh: 5d6a0582d8e24f194ee137d73c32f09c2e5ac42f
+/agent-note-fork-title-byte-limits:
+  en: ce6a16a681625c1e
+  zh: 115e0ac31da31fcd
+/agent-note-fork-title-byte-limits/problem:
+  en: d3cdb5c396050184
+  zh: d211c90c9f5053c5
+/agent-note-fork-title-byte-limits/decision:
+  en: 32ed028a8dc390ad
+  zh: e458eb3f19671fbf
+/agent-note-fork-title-byte-limits/alternatives-considered:
+  en: fb42486faef5be27
+  zh: 6ca19696d70799c9
+/agent-note-fork-title-byte-limits/consequences:
+  en: fdbe3b56c8efa8f0
+  zh: 4b4c09e4d7a656dd

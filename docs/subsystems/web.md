@@ -86,7 +86,7 @@ interface WebFetchRequest {
 }
 ```
 
-HTTP status is part of the fetched resource state, not automatically a failure: a successful network fetch of a `404`/`500` returns a `WebFetchResult` with the status code and a bounded decoded body. `url` is the final URL after allowed redirects. `WebError` is reserved for failures to safely retrieve or represent the resource.
+A successful fetch can return a bounded, decoded body even for a `404` or `500` response. The final `url` and target `statusCode` are each `null` when the provider omits that information. `WebError` covers failures to retrieve or represent the resource safely.
 
 ```ts type-equiv
 /**
@@ -96,10 +96,10 @@ HTTP status is part of the fetched resource state, not automatically a failure: 
  * represent the resource.
  */
 interface WebFetchResult {
-  /** The final URL after allowed redirects (the request URL is in the request). */
-  readonly url: string
-  /** HTTP status code of the fetched response. */
-  readonly statusCode: number
+  /** Final URL after redirects, or null when the provider reports only the requested URL. */
+  readonly url: string | null
+  /** Target HTTP status, or null when only the provider's response is known. */
+  readonly statusCode: number | null
   /** Decoded body, classified by content kind. */
   readonly body: WebFetchBody
   /** True when the provider capped the decoded body. */

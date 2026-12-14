@@ -3,16 +3,19 @@
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { OPEN_IN_APP_APPS_ROUTE, OPEN_IN_APP_OPEN_ROUTE, type OpenInAppAppsPayload, type OpenInAppOpenPayload } from './shared.ts'
 
+/** A pending read, a retryable error, or a confirmed list in Host order. */
+export type AppCatalog = readonly string[] | null | 'failed'
+
 type Fetch = (input: string | URL, init?: RequestInit) => Promise<Response>
 
 /**
- * Owns the once-per-page availability read, the persisted last choice, and
+ * Owns the page’s shared availability read, the persisted last choice, and
  * the launch POST. Availability and choice publish through uSES-safe sources
  * so every Session header shares one truth.
  */
 export class OpenInAppController {
-  /** Installed app ids in host menu order; null until the host answered. */
-  readonly apps: SnapshotStore<readonly string[] | null> = createSnapshotStore<readonly string[] | null>(null)
+  /** Current availability and read status. */
+  readonly apps: SnapshotStore<AppCatalog> = createSnapshotStore<AppCatalog>(null)
   /** Last chosen app id, or empty before the first choice, shared across sessions and browser restarts. */
   readonly choice: SnapshotStore<string> = createSnapshotStore<string>('', {
     persist: { name: 'dsh.open-in-app.choice' },
@@ -26,12 +29,14 @@ export class OpenInAppController {
   constructor(private readonly fetcher: Fetch = (input, init) => fetch(input, init)) {}
 
   /**
-   * Read availability once per controller life; concurrent calls share the read.
-   * A failed read publishes an empty list, which renders no button at all.
+   * Share concurrent reads. Cache a confirmed list, including an empty one.
+   * A failed read can be retried on the same page.
    * @returns after availability is published.
    */
   load(): Promise<void> {
-    this.loading ??= this.run()
+    this.loading ??= this.run().finally(() => {
+      if (this.apps.getSnapshot() === 'failed') this.loading = undefined
+    })
     return this.loading
   }
 
@@ -60,7 +65,8 @@ export class OpenInAppController {
   }
 
   private async run(): Promise<void> {
-    let apps: readonly string[] = []
+    this.apps.set(null)
+    let apps: AppCatalog = 'failed'
     try {
       const response = await this.fetcher(OPEN_IN_APP_APPS_ROUTE, {
         headers: { accept: 'application/json' },
@@ -70,8 +76,7 @@ export class OpenInAppController {
         if (Array.isArray(payload.apps)) apps = payload.apps.filter(id => typeof id === 'string')
       }
     } catch {
-      // Swallows network failures: an unreachable host reads as no apps, and
-      // the header simply shows no button rather than a broken one.
+      // Network and JSON decoding failures leave the catalog available for retry.
     }
     this.apps.set(apps)
   }

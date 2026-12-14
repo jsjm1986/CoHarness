@@ -377,25 +377,13 @@
   margin-left: auto;
 }
 
+.diffContent { display: contents; }
+
 .body {
   position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
-}
-
-@media (max-height: 480px) {
-  .root {
-    overflow-y: auto;
-  }
-
-  .body {
-    flex: 0 0 100%;
-  }
-
-  .fileHeader {
-    position: static;
-  }
 }
 
 .treeToggle { display: none; }
@@ -415,8 +403,9 @@
   overflow: auto;
 }
 
-.files:focus {
-  outline: none;
+.files:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: calc(-1 * var(--dsw-focus-ring-width));
 }
 
 /* The actions of a failed read, side by side. */
@@ -478,6 +467,20 @@
   border-bottom: 0.5px solid var(--dsw-alias-border-l3);
   /* The hover tint over the view background stays opaque while code scrolls beneath the sticky header. */
   background: linear-gradient(var(--dsw-alias-interactive-bg-hover), var(--dsw-alias-interactive-bg-hover)), var(--forge-changes-bg);
+}
+
+@media (max-height: 480px) {
+  .root {
+    overflow-y: auto;
+  }
+
+  .body {
+    flex: 0 0 100%;
+  }
+
+  .fileHeader {
+    position: static;
+  }
 }
 
 /* A bare chevron: its rotation shows whether the file is expanded, so it takes no fill in any state. */

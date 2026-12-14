@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-session-log-export` 让 Web 界面可以下载会话的完整历史：Session Header 的导出操作与 `/export` 斜杠命令都会把会话树——会话本身、其子会话与附件——作为 ZIP 交给浏览器下载。本包拥有 Host 归档流、经过认证的 Fetch 路由以及浏览器控件和反馈。下载目标位置由浏览器选择。设置与用法在前，随后说明实现细节。
+`dsh-session-log-export` 提供会话页头操作、`/export` 命令和浏览器下载反馈。两个入口都向 Host API 请求包含会话树和附件的 ZIP，下载位置由浏览器选择。
 
 ## 目录
 
@@ -33,7 +33,7 @@ Host 下载端点会在 `readRaw` 前 flush 活动的根 Session，因此斜杠�
 
 ### 何时选择
 
-为需要带可见下载弹窗的面向用户的会话导出的 Web 部署选择它。需要程序化或 Host 侧导出时避免使用：本包产生的是浏览器下载，而非 Host 路径写入。日志从持久化读句柄序列化而来，因此任何已挂载后端都受支持。
+浏览器 ZIP 导出要求持久化提供方支持按会话读取原始产物（`supportsRawArtifacts`）。JSONL 后端提供此能力。SQLite 后端不提供此能力，下载路由返回 HTTP 501。
 
 ### 组合
 
@@ -48,7 +48,7 @@ Host 下载端点会在 `readRaw` 前 flush 活动的根 Session，因此斜杠�
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
-| `compressionLevel` | `6` | 每个 ZIP 条目的 DEFLATE 级别，范围为 0 到 9。 |
+| `sessionExportCompressionLevel` | `6` | 在 Host API 代理上配置 ZIP 条目的 DEFLATE 级别（0–9）。本插件负责注册命令和下载界面。 |
 
 ### 命令约定
 
@@ -87,7 +87,7 @@ Host 下载端点会在 `readRaw` 前 flush 活动的根 Session，因此斜杠�
 
 两条入口都会先向文档相对的 `api/session.export?...` 发出 `HEAD` 预检请求，然后把 GET 路由交给浏览器下载管理器，JavaScript 不缓冲 ZIP。一个控制器按会话持有一项进行中的下载，把并发操作折叠进该任务，并在插件释放时取消预检。弹窗状态存放在按会话键控的快照存储中，因此按钮与命令按会话共享一个弹窗。
 
-Host 路由是由该功能拥有的精确 Fetch 路由贡献。Connection 应用 Host/Origin 与浏览器会话检查并桥接流式 `Response`；本包拥有查询校验、活动会话 flush、基于句柄的日志读取与附件读取、ZIP 生成和 HTTP 状态语义。
+Connection 负责 Host、Origin 和浏览器会话检查。`dsh-host-apiproxy` 处理 `/api/session.export` 的 `GET` 与 `HEAD`，校验查询、刷新活跃会话日志、读取原始产物和附件，并流式返回 ZIP。
 
 </details>
 

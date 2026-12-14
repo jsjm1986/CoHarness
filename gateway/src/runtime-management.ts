@@ -10,7 +10,8 @@ import { publicNumber, type PostgresRuntimeContext } from './postgres/runtime-co
 import { transaction } from './postgres/database.ts'
 import { lockAdministrator } from './postgres/administrator-authority.ts'
 import { allocateInstancePorts } from './postgres/port-allocation.ts'
-import { USERNAME_RE } from './user-name.ts'
+import { GatewayInputError } from './input-error.ts'
+import { assertProvisionableUsername, USERNAME_RE } from './user-name.ts'
 import { prepareUserData } from './user-data.ts'
 import type { RuntimeStopLease } from './instances.ts'
 
@@ -165,6 +166,11 @@ export class PostgresRuntimeManagement {
       const owner = await this.owner(client, userId, true)
       if (!owner.active || !USERNAME_RE.test(owner.username)) throw new RuntimeManagementError(403, 'runtime-management/forbidden')
       await this.computerPermission(client, owner.id)
+      try { assertProvisionableUsername(this.cfg, owner.username) }
+      catch (cause) {
+        if (!(cause instanceof GatewayInputError)) throw cause
+        throw new RuntimeManagementError(400, 'runtime-management/invalid-request', { cause })
+      }
       const homes = await this.resolveLocalHomes?.([userId])
       const localHome = homes?.get(userId)
       if (localHome === null) throw new RuntimeManagementError(409, 'runtime-management/local-home-binding-required')

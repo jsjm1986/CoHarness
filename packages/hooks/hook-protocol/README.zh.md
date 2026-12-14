@@ -1,5 +1,5 @@
 ---
-description: "English | 中文"
+description: "提供 Claude Code 与 Codex 共用的 Hook 匹配规则、输入输出编解码、结果合并和会话事件。"
 kind: "package-library"
 ---
 

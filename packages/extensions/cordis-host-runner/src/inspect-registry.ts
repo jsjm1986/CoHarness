@@ -166,7 +166,7 @@ export class CordisInspectRegistryService extends Service {
    * @param platform - Host or Client runtime.
    * @param providerId - provider selected from {@link list}.
    * @param methodName - declared method name.
-   * @param input - optional lossless JSON input.
+   * @param input - omitted input defaults to an empty object. Explicit null is validated unchanged.
    * @param agent - requesting Agent and scope.
    * @param signal - tool-call cancellation.
    * @returns provider JSON data; Client queries fail fast when no live Client
@@ -184,9 +184,9 @@ export class CordisInspectRegistryService extends Service {
       const registration = this.providers.get(providerId)
       if (registration === undefined) throw new Error(`Host Cordis inspect provider "${providerId}" is not registered`)
       const method = findMethod(registration.manifest, methodName)
-      validateInput('Host', providerId, method, input)
+      const checked = validateInput('Host', providerId, method, input)
       signal.throwIfAborted()
-      const data = await registration.query(methodName, input, { agent, signal })
+      const data = await registration.query(methodName, checked, { agent, signal })
       signal.throwIfAborted()
       return validateOutput('Host', providerId, method, data)
     }
@@ -246,7 +246,7 @@ export class CordisInspectRegistryService extends Service {
       : typeof owner === 'number' ? this.clientProviders(owner).get(providerId) : undefined
     if (provider === undefined) throw new Error(`Client Cordis inspect provider "${providerId}" is not registered`)
     const method = findMethod(provider, methodName)
-    validateInput('Client', providerId, method, input)
+    const checked = validateInput('Client', providerId, method, input)
     signal.throwIfAborted()
     // `apiProxy` sits on the Host-only context face; naming it through the
     // untyped lookup keeps this package off the apiproxy project reference
@@ -261,7 +261,7 @@ export class CordisInspectRegistryService extends Service {
       agentId: agent.id,
       provider: providerId,
       method: methodName,
-      ...input === undefined ? {} : { input },
+      input: checked,
     }
     const manifest = JSON.stringify(provider)
     const targets = typeof owner !== 'number' ? undefined : new Set([...this.streams].flatMap(([id, stream]) => {
@@ -373,9 +373,11 @@ function validateInput(
   provider: string,
   method: CordisInspectMethodManifest,
   input: JsonValue | undefined,
-): void {
-  const violations = validateJsonSchemaValue(method.inputSchema as JsonSchemaNode, input ?? {}, 'input')
+): JsonValue {
+  const value = input === undefined ? {} : input
+  const violations = validateJsonSchemaValue(method.inputSchema as JsonSchemaNode, value, 'input')
   if (violations.length > 0) throw new Error(`${platform} Cordis inspect ${provider}.${method.name} rejected input: ${violations.join('; ')}`)
+  return value
 }
 
 function validateOutput(

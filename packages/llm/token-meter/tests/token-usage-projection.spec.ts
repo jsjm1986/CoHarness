@@ -338,6 +338,10 @@ describe('tokenUsage session projection', () => {
     expect(ctx.sessionProjections.snapshot(session).values).not.toHaveProperty('tokenUsage')
 
     await ctx.plugin(TokenMeter)
+    expect(ctx.sessionProjections.viewCheckpoint({
+      ...checkpoint,
+      tokenUsage: { ...checkpoint.tokenUsage!, ver: 3 },
+    }).tokenUsage).toBeUndefined()
     expect(ctx.sessionProjections.viewCheckpoint(checkpoint).tokenUsage).toEqual({
       uncachedInputTokens: 8,
       outputTokens: 2,

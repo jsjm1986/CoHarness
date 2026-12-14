@@ -403,15 +403,28 @@ it.each(['macos', 'windows'] as const)('records %s overlapping keys in either or
   expect(f.registry.catalog.getSnapshot()[0]?.binding).toEqual({ code: 'KeyA', secondCode: 'KeyJ', modifiers: ['control', 'alt', 'shift', 'meta'] })
 })
 
+it.each(['macos', 'windows'] as const)('exits %s recording with bare Escape without saving', async (platform) => {
+  const f = await mount({ platform })
+  const recorder = screen.getByRole('button', { name: en.record })
+  expect(document.activeElement).toBe(recorder)
+  const key = { code: 'Escape', key: 'Escape' }
+  expect(fireEvent.keyDown(recorder, key)).toBe(false)
+  fireEvent.keyUp(recorder, key)
+  expect(f.onClose).toHaveBeenCalledOnce()
+  expect(f.storage.write).not.toHaveBeenCalled()
+  expect(f.onError).not.toHaveBeenCalled()
+  expect(f.onSaved).not.toHaveBeenCalled()
+})
+
 it.each(['macos', 'windows'] as const)('rejects %s fixed-action keys and their overlapping chords without replacing the current binding', async (platform) => {
   const f = await mount({ platform })
   const recorder = screen.getByRole('button', { name: en.record })
   await waitFor(() => { expect(document.activeElement).toBe(recorder) })
   expect(screen.queryByRole('button', { name: 'Cancel recording' })).toBeNull()
   expect(recorder.getAttribute('aria-describedby')).toBeTruthy()
-  expect(document.getElementById(recorder.getAttribute('aria-describedby')!)?.textContent).toBe('')
+  expect(document.getElementById(recorder.getAttribute('aria-describedby')!)?.textContent).toBe(en['desktop-record-help'])
   for (const input of [
-    { code: 'Escape', key: 'Escape' }, { code: 'Enter', key: 'Enter' },
+    { code: 'Enter', key: 'Enter' },
     { code: 'Enter', key: 'Enter', shiftKey: true }, { code: 'Enter', key: 'Enter', ctrlKey: true },
     { code: 'Enter', key: 'Enter', metaKey: true }, { code: 'ArrowUp', key: 'ArrowUp' },
     { code: 'ArrowDown', key: 'ArrowDown' }, { code: 'Slash', key: '/' }, { code: 'Digit2', key: '@', shiftKey: true },

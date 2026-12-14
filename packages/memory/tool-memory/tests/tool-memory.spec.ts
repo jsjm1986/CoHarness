@@ -421,6 +421,7 @@ describe('dsh-tool-memory', () => {
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(NativeToolExecutor)
     const base = {
+      switches: () => ({ enabled: false, recall: false, extraction: false, consolidation: false }),
       space: 'personal' as const,
       limits: { entryMaxBytes: 100, summaryMaxChars: 20, maxEntriesPerScope: 10, searchMaxResults: 5 },
       scopesFor: () => [{ kind: 'personal' as const }],
@@ -434,7 +435,7 @@ describe('dsh-tool-memory', () => {
     const agent = agentFor(ctx, 'tool-agent', { cwd: '/repo' })
 
     const unavailable = await call(ctx, 'memory_save', saveArgs, agent)
-    expect(textOf(unavailable)).toBe('Error: This conversation has no working directory, so the workspace scope is unavailable.')
+    expect(textOf(unavailable)).toBe('Error: Saved memories are disabled.')
 
     refusal = { ok: false, code: 'memory_invalid', reason: 'workspace-mismatch' }
     const mismatch = await call(ctx, 'memory_delete', { scope: 'personal', key: 'k' }, agent)

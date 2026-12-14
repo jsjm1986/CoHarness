@@ -31,7 +31,7 @@ describe('parseSources', () => {
   })
 
   it.each([
-    ['Not A Name', 'line 1: not an npm package name or an https Git repository URL (must be a valid npm package name): Not A Name'],
+    ['Not A Name', 'line 1: not an npm package name or an https Git repository URL (must be a valid npm package name)'],
     ['x'.repeat(215), 'must be a valid npm package name'],
     ['http://github.com/o/r', 'must use https:'],
     ['ssh://git@github.com/o/r', 'must use https:'],
@@ -64,7 +64,13 @@ describe('isBundle and dshRange', () => {
     ]) expect(dshRange(manifest)).toBeInstanceOf(Error)
     expect(dshRange({ engines: { dsh: '>1 <1' } })).toEqual(new Error('no DSH version satisfies the DSH range: >1 <1'))
     expect(dshRange({ engines: { dsh: ' * ' } })).toBeUndefined()
-    expect(dshRange({ engines: { node: '22' }, peerDependencies: [] })).toBeUndefined()
+    expect(dshRange({ engines: { node: '22' } })).toBeUndefined()
+    expect(dshRange({ engines: { dsh: '*' }, peerDependencies: [] })).toBeUndefined()
+    for (const manifest of [
+      { engines: null }, { engines: { dsh: 1 }, peerDependencies: { '@deepseek-ai/dsh': '*' } },
+      { engines: { node: '22' }, peerDependencies: [] },
+      { peerDependencies: { '@deepseek-ai/dsh': false } }, { peerDependencies: { react: false } },
+    ]) expect(dshRange(manifest)).toBeInstanceOf(Error)
     expect(dshRange({
       peerDependencies: { '@deepseek-ai/dsh-a': '^0.2.0 || ^0.3.0', '@deepseek-ai/dsh-b': '>=0.2.1', '@deepseek-ai/dsh-c': '>=0.2.1', '@deepseek-ai/dsh-d': '<1 ||' },
     })).toBe('>=0.2.0 <0.3.0-0 >=0.2.1 || >=0.3.0 <0.4.0-0 >=0.2.1')
@@ -191,7 +197,7 @@ describe('readDisplayMetadata', () => {
   ])('warns and omits a repository %j without an http(s) page', async (repository) => {
     expect(await readDisplay(tree({}), { name: 'dsh-a', repository })).toEqual({
       display: { title: 'dsh-a' },
-      warnings: [`package.json repository ${JSON.stringify(repository)} names no http(s) repository page; it is omitted`],
+      warnings: ['package.json repository names no http(s) repository page; it is omitted'],
     })
   })
 
@@ -209,7 +215,7 @@ describe('readDisplayMetadata', () => {
     const manifest = { name: 'dsh-a', homepage: 'javascript:alert(1)', repository: 'https://github.com/jane/dsh-a' }
     const rejected = await readDisplay(tree({}), manifest)
     expect(rejected.display).toEqual({ title: 'dsh-a', repository: { url: 'https://github.com/jane/dsh-a' } })
-    expect(rejected.warnings).toEqual(['package.json homepage "javascript:alert(1)" is not an http(s) URL; it is omitted'])
+    expect(rejected.warnings).toEqual(['package.json homepage must be an http(s) URL without user information. It is omitted.'])
     expect((await readDisplay(tree({}), { name: 'dsh-a', homepage: 'docs/readme' })).display).toEqual({ title: 'dsh-a' })
   })
 

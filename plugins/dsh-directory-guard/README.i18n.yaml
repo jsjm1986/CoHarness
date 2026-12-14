@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write plugins/dsh-directory-guard/README.md
 document:
-  en: 64073d6f18a1a43e151fcaff8694b9333b5f08e4
-  zh: 1d0b88710e439cd64a0eacc8c87689aade363c97
+  en: b8c1d3256b7b3e619e0646d603a051c78966f3b0
+  zh: 8b1e1efb727c8969c78316b015baa2bee49de51c
 /deepseek-ai-dsh-directory-guard:
   en: 05bdeb3ef1d96693
   zh: eb3ddbef5aed7d53
@@ -24,8 +24,8 @@ document:
   en: e9037911269e8a0d
   zh: 7b01a2dd618aac5f
 /deepseek-ai-dsh-directory-guard/mounting:
-  en: 50582bee4f9f8571
-  zh: 6e49bf3f5707a4dd
+  en: ad956b96f4343a60
+  zh: db4f98349b9ac180
 /deepseek-ai-dsh-directory-guard/tests:
   en: f9dffe8c880f8dce
   zh: e1a85d4c0040c14e

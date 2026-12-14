@@ -13,7 +13,7 @@ import type { NativeCommandRunner } from '@deepseek-ai/dsh-native-command'
 import { OPEN_IN_APP_CATALOG, type OpenInAppApp } from '../src/catalog.ts'
 import {
   execCommand, launchDetachedApp, launchResolved, parseDesktopEntry, parseRegistryDump, resolveInternals,
-  resolveLaunch, resolveOpenInAppApps, xdgDataDirectories,
+  resolveLaunch, resolveOpenInAppApps, xdgDataDirectories, zedDesktopArgs,
   type OpenInAppInternals, type OpenInAppLauncher, type OpenInAppResolvedLaunch,
 } from '../src/resolver.ts'
 
@@ -344,6 +344,9 @@ describe('resolveLaunch locators', () => {
         `${key}\\Fork`,
         '    DisplayName    REG_SZ    Fork',
         `    DisplayIcon    REG_SZ    "${fork}",0`,
+        `${key}\\Insiders`,
+        '    DisplayName    REG_SZ    Microsoft Visual Studio Code Insiders (User)',
+        `    DisplayIcon    REG_SZ    "${fork}",0`,
         `${key}\\NoUseableLauncher`,
         '    DisplayName    REG_SZ    Fork Legacy Notes',
         `${key}\\Nameless`,
@@ -356,6 +359,9 @@ describe('resolveLaunch locators', () => {
     expect(gitBash?.launch).toEqual({ kind: 'argv', command: join(git, 'git-bash.exe'), args: ['--cd={path}'] })
     const forkFound = await resolveLaunch(byId('fork'), TIMEOUT_MS, internals)
     expect(forkFound?.launch).toMatchObject({ kind: 'argv', command: fork })
+    expect(await resolveLaunch(byId('vscode'), TIMEOUT_MS, internals)).toBeNull()
+    expect((await resolveLaunch(byId('vscodeinsiders'), TIMEOUT_MS, internals))?.launch)
+      .toMatchObject({ kind: 'argv', command: fork })
   })
 
   it('resolves GitHub Desktop through its packaged CLI, skipping incomplete newer installs', async () => {
@@ -501,6 +507,15 @@ describe('registry and desktop parsing', () => {
     expect(execCommand('"/opt/App Name/bin" --flag')).toBe('/opt/App Name/bin')
     expect(execCommand('kitty --directory %U')).toBe('kitty')
     expect(execCommand('   ')).toBeNull()
+  })
+
+  it('preserves the Zed Flatpak application and the local directory argument position', () => {
+    expect(zedDesktopArgs('/bin/zed', 'zed %F')).toEqual([])
+    expect(zedDesktopArgs('/bin/flatpak', 'flatpak run dev.zed.Zed %U')).toEqual(['run', 'dev.zed.Zed'])
+    expect(zedDesktopArgs('/bin/flatpak', '"/bin/flatpak" run --file-forwarding dev.zed.Zed @@u %U @@'))
+      .toEqual(['run', '--file-forwarding', 'dev.zed.Zed', '@@', '{path}', '@@'])
+    expect(zedDesktopArgs('/bin/flatpak', 'flatpak run other.app')).toBeNull()
+    expect(zedDesktopArgs('/bin/wrapper', 'wrapper run dev.zed.Zed')).toBeNull()
   })
 
   it('orders XDG data directories home-first with the freedesktop defaults', () => {

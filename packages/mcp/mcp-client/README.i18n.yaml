@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/mcp/mcp-client/README.md
 document:
-  en: f643c9fc55aa2e1d40c4a68ae2798006ec2cb0ee
-  zh: a5365c0a2357b568a109aa03eb0871134750f1c4
+  en: 66e4e52c5cff848b2d00b7e8b47c817efa5d5394
+  zh: 7372c2195c5d44f54c255c2642e96bca07047531
 /:
   en: 6440e0efb151c0fa
   zh: d767308eb95b9d3f
@@ -75,8 +75,8 @@ document:
   en: a8503137ad03720c
   zh: 611a2dadf7c0c706
 /deepseek-ai-dsh-mcp-client/model-experience/tool-call-history-and-results/what-the-model-sees:
-  en: 5b3a7fe5bf11e73b
-  zh: e015c2468962fcf3
+  en: b63b484f89ab58bb
+  zh: 43117dc2a7e7b932
 /deepseek-ai-dsh-mcp-client/model-experience/tool-call-history-and-results/token-effect:
   en: cc030374eca00e1c
   zh: d4b19b9db621b367

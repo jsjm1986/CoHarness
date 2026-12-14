@@ -229,10 +229,16 @@ describe('renderToolsSdk', () => {
     expect(text).not.toContain('TypeScript REPL statements')
   })
 
-  it('is deterministic: same tool set, byte-identical text regardless of input order', () => {
+  it('renders distinct tool names identically regardless of input order', () => {
     expect(renderToolsSdk([bash, exotic])).toBe(renderToolsSdk([exotic, bash]))
-    // Equal names sort stably (the comparator's equal arm).
-    expect(renderToolsSdk([bash, bash])).toBe(renderToolsSdk([bash, bash]))
+  })
+
+  it('preserves the input order of output types for equal tool names', () => {
+    const numeric: ToolSdkSchema = { ...exotic, output: { type: 'number' } }
+    const outputTypes = (tools: ToolSdkSchema[]) =>
+      [...renderToolsSdk(tools).matchAll(/"my-mcp\.tool": (string\[\]|number);/g)].map(match => match[1])
+    expect(outputTypes([exotic, numeric])).toEqual(['string[]', 'number'])
+    expect(outputTypes([numeric, exotic])).toEqual(['number', 'string[]'])
   })
 
   it('renders an empty declaration for an empty tool set', () => {

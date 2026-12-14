@@ -1,6 +1,4 @@
-/* Thumbnail geometry mirrors DeepSeek Chat's composer rail: 64px cards with a
-   16px radius, remove control fully inside the card, arrows overlaid at the
-   edges instead of a scrollbar. */
+/* Desktop overlays controls on a 64px thumbnail. Touch layouts reserve separate space. */
 
 .root {
   position: relative;
@@ -27,8 +25,7 @@
 
 .item {
   position: relative;
-  flex: 0 0 64px;
-  width: 64px;
+  flex: 0 0 calc(64px + var(--rail-action-width, 0px));
   height: 64px;
 }
 
@@ -52,21 +49,22 @@
 
 .remove {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: var(--rail-action-inset, 4px);
+  inset-inline-end: var(--rail-action-inset, 4px);
   z-index: 1;
   display: grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  box-sizing: border-box;
+  width: var(--rail-action-width, 18px);
+  height: var(--rail-action-width, 18px);
   padding: 0;
-  border: none;
+  border: var(--rail-action-border, 0px) solid transparent;
   border-radius: 50%;
   corner-shape: round;
-  background: var(--dsw-alias-button-contrast-fill);
+  background: var(--dsw-alias-button-contrast-fill) padding-box;
   color: var(--dsw-alias-label-primary-inverted);
   cursor: pointer;
-  opacity: 0;
+  opacity: var(--rail-action-opacity, 0);
   transition: opacity var(--dsw-motion-duration-quick) var(--ds-ease-in-out, ease-in-out);
 }
 
@@ -75,20 +73,27 @@
   opacity: 1;
 }
 
-/* Touch surfaces have no hover to reveal the control. */
+/* Keep removal beside the preview and the paging buttons clear of both. */
 @media (pointer: coarse) {
-  .remove {
-    opacity: 1;
+  .root {
+    --rail-action-width: var(--dsw-touch-target);
+    --rail-action-inset: 0px;
+    --rail-action-border: calc((var(--dsw-touch-target) - 20px) / 2);
+    --rail-action-opacity: 1;
+    --rail-pager-gutter: calc(var(--dsw-touch-target) + 4px);
   }
 }
 
-:global([data-viewport='compact']) .remove {
-  opacity: 1;
+:global([data-viewport='compact']) .root {
+  --rail-action-width: var(--dsw-touch-target);
+  --rail-action-inset: 0px;
+  --rail-action-border: calc((var(--dsw-touch-target) - 20px) / 2);
+  --rail-action-opacity: 1;
+  --rail-pager-gutter: calc(var(--dsw-touch-target) + 4px);
 }
 
-:global([data-viewport='compact']) .arrow {
-  width: var(--dsw-touch-target);
-  height: var(--dsw-touch-target);
+.root:has(.arrow) .rail {
+  margin-inline: var(--rail-pager-gutter, 0px);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -103,8 +108,8 @@
   z-index: 2;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: var(--rail-action-width, 24px);
+  height: var(--rail-action-width, 24px);
   padding: 0;
   border: 0;
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l2-darkmode-thin);

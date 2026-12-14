@@ -4,10 +4,10 @@
 #   pnpm run verify-translation-pairing --write packages/context/time-context/README.md
 document:
   en: 10e824fbb90210c2ea0a09082b9d2c3b61746505
-  zh: e7b03dc28afaa2cf051e713330e62f358e4164d8
+  zh: c4388e4523c6f03dc12c37c83fad177c7bd2d011
 /:
   en: 31845b1e35963b05
-  zh: 61495d48365178df
+  zh: 23171f945f1cc727
 /deepseek-ai-dsh-time-context:
   en: 88fa5b2fae00eab0
   zh: 759c162325f1072c

@@ -1,4 +1,5 @@
 version: 1
+# ACP covers missing Host Service and Event providers. The final model text is scripted.
 scenario: cordis-inspect-jsdoc
 profile: acp
 composition: advanced

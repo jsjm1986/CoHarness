@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/deepseek-llm-api-extensions/README.md
 document:
-  en: 4c81fd98467c333dce758b0bb81136e28da663dc
-  zh: c0558371c21d272de9fdba4c988606c118de9632
+  en: b97ff5d059d79ec4228a65c3c6a1736627e2a12e
+  zh: 12ad47e5a8e7ed192af6c52fe06409c7cfffdbbd
 /:
   en: 8805672f8507e16d
   zh: 07696ec60f8d86e8
@@ -18,8 +18,8 @@ document:
   en: 6b7f62c318c9aad6
   zh: 5e22d58884e60c87
 /deepseek-ai-dsh-deepseek-llm-api-extensions/service:
-  en: 770005ad0e4932bb
-  zh: fe182e4fb784fc2d
+  en: 3e66a880eef928a0
+  zh: 9f8745fa333ee734
 /deepseek-ai-dsh-deepseek-llm-api-extensions/model-experience:
   en: 88a785350ced5c14
   zh: 755349be023a3f5c
@@ -28,7 +28,7 @@ document:
   zh: 3e1cb9c83722fabb
 /deepseek-ai-dsh-deepseek-llm-api-extensions/known-limitations-and-deferred-work:
   en: 440169524f1a1323
-  zh: 935424afe40201b7
+  zh: 958c60dd9d64ea09
 /deepseek-ai-dsh-deepseek-llm-api-extensions/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: e88aeb617ffb74ea

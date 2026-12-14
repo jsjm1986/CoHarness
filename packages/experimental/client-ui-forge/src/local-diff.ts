@@ -281,7 +281,7 @@ export async function localText(
  * @param inspection - the checkout and its remotes.
  * @param created - worktree the Session created, or null.
  * @param signal - cancellation of every command and read.
- * @returns the base and the changed files, or null without a fork point.
+ * @returns the base, listed files and any count omitted by the untracked file limit, or null without a fork point.
  * @throws FilterConfigError when filter configuration cannot be read within `maxOutputBytes`;
  * DiffTooLarge when the untracked file list exceeds `maxDiffBytes`; an Error when Git fails.
  */
@@ -303,6 +303,7 @@ export async function localChanges(
   const untracked = await untrackedFiles(ctx, config, listing, root, signal)
   return {
     base: fork.label,
+    ...(untracked.omitted > 0 ? { omitted: untracked.omitted } : {}),
     files: [
       ...parseNumstat(numstat.stdout),
       ...untracked.files.map(file => ({ path: file.path, additions: file.additions, deletions: 0, binary: file.binary })),

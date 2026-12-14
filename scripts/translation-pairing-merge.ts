@@ -347,20 +347,20 @@ function assertUneditedSidecar(
   currentRecord: string,
   otherRecord: string,
 ): void {
-  const worktreeRecord = readFileSync(join(root, metaPath), 'utf8')
-  if (worktreeRecord === currentRecord || worktreeRecord === otherRecord) return
-  const textMerge = runTextMerge(root, metaPath, ancestorRecord, currentRecord, otherRecord)
-  if (textMerge.status === 0 && textMerge.output.toString('utf8') === worktreeRecord) return
-  const stageDataLines = [currentRecord, otherRecord]
-    .flatMap(record => record.split(/\r?\n/))
-    .filter(line => line !== '' && !line.startsWith('#'))
-  const hasUneditedConflict = worktreeRecord.includes('<<<<<<<')
-    && worktreeRecord.includes('=======')
-    && worktreeRecord.includes('>>>>>>>')
-    && stageDataLines.every(line => worktreeRecord.includes(line))
-  if (!hasUneditedConflict) {
-    throw new Error(`${metaPath} has edited conflict content; refusing to overwrite manual work`)
+  const worktreeRecord = readFileSync(join(root, metaPath))
+  if (worktreeRecord.equals(Buffer.from(currentRecord)) || worktreeRecord.equals(Buffer.from(otherRecord))) return
+  const { status, output } = runTextMerge(root, metaPath, ancestorRecord, currentRecord, otherRecord)
+  if (status !== null && status >= 0 && status <= 127) {
+    if (output.equals(worktreeRecord)) return
+    if (status > 0) {
+      // Git's ort strategy can use different marker labels. Only its original blob proves an exact match.
+      const original = spawnSync('git', ['-C', root, 'rev-parse', '--verify', '--quiet', `AUTO_MERGE:${metaPath}`], {
+        encoding: 'utf8',
+      })
+      if (original.status === 0 && original.stdout.trim() === gitBlobHash(worktreeRecord)) return
+    }
   }
+  throw new Error(`${metaPath} has edited conflict content; refusing to overwrite manual work`)
 }
 
 /**

@@ -74,6 +74,13 @@ describe('trajectory virtual rows', () => {
     ])
   })
 
+  it('keeps consecutive and trailing requests as full phone rows', () => {
+    const records = [1, 2, 3].map(index => record(index, { requestOnly: true, sourceSeq: index }))
+    const rows = groupTrajectoryVirtualRows(records, MOBILE_TRAJECTORY_ROW_METRICS)
+    expect(rows.map(row => row.height)).toEqual([56, 56, 56])
+    expect(rows.map(row => row.key)).toEqual(records.map(trajectoryVirtualRecordKey))
+  })
+
   it('keeps an existing row key stable when older history is prepended', () => {
     const existing = record(2, { sourceSeq: 100 })
     const prepended = record(1, { sourceSeq: 10 })

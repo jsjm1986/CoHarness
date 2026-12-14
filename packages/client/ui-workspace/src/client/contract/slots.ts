@@ -245,12 +245,13 @@ export type WorkspaceBrowserInjected = {
   retryLists: () => void
   /**
    * Search current visible conversation messages. The Host fixes the result
-   * bound; `hasMore` means the query needs narrowing.
+   * bound after the optional archive filter. `hasMore` means the query needs narrowing.
    */
   searchSessions: (
     query: string,
     signal: AbortSignal,
     progress?: (value: SessionSearchProgress) => void,
+    archived?: boolean,
   ) => Promise<{ items: readonly SessionSearchResultItem[]; hasMore: boolean }>
   /** Maximum number of merged rows rendered for one search. */
   searchResultLimit: number

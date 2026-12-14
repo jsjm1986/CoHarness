@@ -53,6 +53,65 @@ function setup() {
 }
 
 describe('node-owned drafts', () => {
+  it.each(['setItem', 'removeItem'] as const)('retries a failed local %s without replaying the node mutation', async (action) => {
+    const server = setup()
+    const saved = vi.fn()
+    const writer = new NodeDraft(owner, 'opaque', () => {}, saved)
+    await writer.settle()
+    if (action === 'removeItem') {
+      writer.write('earlier')
+      await writer.settle()
+      saved.mockClear()
+    }
+    const value = action === 'setItem' ? 'new text' : ''
+    const local = vi.spyOn(sessionStorage, action).mockImplementationOnce(() => { throw new Error('storage unavailable') })
+    writer.write(value)
+    await writer.settle()
+    expect(writer.unavailable).toBe(true)
+    expect(writer.sourceReady).toBe(true)
+    expect(writer.unsynchronized).toBe(true)
+    expect(saved).not.toHaveBeenCalled()
+    const sent = [...server.wires]
+    await writer.retry()
+    expect(writer.unavailable).toBe(false)
+    expect(writer.canRestore(value)).toBe(true)
+    expect(saved).toHaveBeenCalledExactlyOnceWith(value)
+    expect(server.wires).toEqual(sent)
+    expect(local).toHaveBeenCalledTimes(2)
+    writer.dispose()
+  })
+
+  it('retries only the latest acknowledged pointer when the unchanged input is saved again', async () => {
+    const server = setup()
+    const writer = new NodeDraft(owner, 'opaque', () => {}, () => {})
+    await writer.settle()
+    vi.spyOn(sessionStorage, 'setItem').mockImplementationOnce(() => { throw new Error('storage unavailable') })
+    writer.write('kept')
+    await writer.settle()
+    writer.write('kept')
+    expect(writer.canRestore('kept')).toBe(true)
+    expect(server.wires).toEqual(['PUT'])
+    writer.dispose()
+  })
+
+
+  it('publishes newer edits instead of re-advertising an obsolete receipt on retry', async () => {
+    const server = setup()
+    const saved = vi.fn()
+    const writer = new NodeDraft(owner, 'opaque', () => {}, saved)
+    await writer.settle()
+    vi.spyOn(sessionStorage, 'setItem').mockImplementationOnce(() => { throw new Error('local write failed') })
+    writer.write('first')
+    await writer.settle()
+    writer.write('second')
+    await writer.retry()
+    expect(saved).toHaveBeenCalledExactlyOnceWith('second')
+    expect(writer.canRestore('second')).toBe(true)
+    expect(server.wires).toEqual(['PUT', 'PUT'])
+    writer.dispose()
+  })
+
+
   it('retains memory after a lost receipt and reads back the exact version before writing subsequent edits', async () => {
     const server = setup()
     const writer = new NodeDraft(owner, 'opaque', () => {}, () => {})

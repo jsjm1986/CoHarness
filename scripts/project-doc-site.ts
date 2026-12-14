@@ -474,6 +474,14 @@ function indexAliasRoute(route: string): string | undefined {
   return match?.[1] === undefined ? undefined : `${match[1]}.md`
 }
 
+function rawMarkdownEntries(pages: DocsPage[]): DocsPage[] {
+  const aliases = pages.flatMap((page) => {
+    const alias = indexAliasRoute(page.route)
+    return alias === undefined ? [] : [{ ...page, route: alias }]
+  })
+  return [...pages, ...aliases]
+}
+
 /**
  * Site-relative Markdown files the raw-Markdown projection emits: every
  * route, plus one parent-level alias per index route.
@@ -482,8 +490,7 @@ function indexAliasRoute(route: string): string | undefined {
  * @returns The emitted paths, routes first.
  */
 export function rawMarkdownFiles(pages: DocsPage[] = docsPages): string[] {
-  const aliases = pages.map(page => indexAliasRoute(page.route)).filter(alias => alias !== undefined)
-  return [...pages.map(page => page.route), ...aliases]
+  return rawMarkdownEntries(pages).map(page => page.route)
 }
 
 /**
@@ -500,11 +507,7 @@ export function rawMarkdownFiles(pages: DocsPage[] = docsPages): string[] {
  * @param context Manifest and repository inputs, defaulting to this repository.
  */
 export function emitRawMarkdownPages(outDir: string, context: ProjectionContext = defaultProjectionContext()): void {
-  const aliases = context.pages.flatMap((page) => {
-    const alias = indexAliasRoute(page.route)
-    return alias === undefined ? [] : [{ ...page, route: alias }]
-  })
-  const entries = [...context.pages, ...aliases]
+  const entries = rawMarkdownEntries(context.pages)
   // VitePress emits route-named Markdown stubs in MPA mode before buildEnd.
   // Those paths belong to this raw twin, while other existing files (notably
   // public assets) must remain protected by projectPagesInto's collision check.
@@ -525,12 +528,12 @@ export function emitRawMarkdownPages(outDir: string, context: ProjectionContext 
  * Dev-server counterpart of {@link emitRawMarkdownPages}: images are not
  * copied because the generated tree already serves them beside the page.
  *
- * @param route Manifest route, including its `.md` suffix.
+ * @param route Published route or directory index alias, including its `.md` suffix.
  * @param context Manifest and repository inputs, defaulting to this repository.
  * @returns The projected page, or `undefined` when the manifest does not publish the route.
  */
 export function rawMarkdownRoute(route: string, context: ProjectionContext = defaultProjectionContext()): string | undefined {
-  const page = context.pages.find(candidate => candidate.route === route)
+  const page = rawMarkdownEntries(context.pages).find(candidate => candidate.route === route)
   if (page === undefined) return undefined
   const markdown = readFileSync(resolve(context.repoRoot, page.source), 'utf8')
   return rawMarkdownPageContent(rewriteMarkdown(markdown, {

@@ -14,7 +14,8 @@ function previewOf(content: readonly ContentBlock[]): string {
   return chars.length > QUEUE_PREVIEW_CHARS ? `${chars.slice(0, QUEUE_PREVIEW_CHARS).join('')}…` : flat
 }
 
-function textOf(content: readonly ContentBlock[]): string | null {
+function textOf({ source, content }: QueueItems[number]['message']): string | null {
+  if (source.kind === 'user' && 'documents' in source && Array.isArray(source.documents) && source.documents.length > 0) return null
   if (!content.every(block => block.type === 'text')) return null
   return content.map(block => block.text).join('')
 }
@@ -55,7 +56,7 @@ export class SessionQueueMirror {
       placement: item.placement,
       content: item.message.content,
       preview: previewOf(item.message.content),
-      text: textOf(item.message.content),
+      text: textOf(item.message),
     }))
   }
 

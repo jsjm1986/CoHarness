@@ -45,15 +45,15 @@ export function apply(ctx: Context) {
 
 ## Register it in cordis.yml
 
-Run `pwd` from the repository root, then create `scratch-plugin/cordis.yml` as a Web overlay that inserts the local plugin. Replace `/absolute/path/to/deepseek-harness` below with the printed path:
+Create `scratch-plugin/cordis.yml` with a Web overlay that inserts the local plugin.
 
 ```yaml
 - insert:
     - id: hello
-      name: '/absolute/path/to/deepseek-harness/scratch-plugin/src/my-plugin.ts'
+      name: './src/my-plugin.ts'
 ```
 
-The plugin path must be absolute. A patch file contributes configuration but does not change the profile directory from which the loader resolves module paths.
+An inserted plugin path starting with `./` or `../` resolves relative to the overlay file. Here `./src/my-plugin.ts` points to `scratch-plugin/src/my-plugin.ts`. Absolute paths also work.
 
 Start the Web UI with that overlay:
 

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Voice input",
-    "description": "Transcribe recordings locally with SenseVoice; first use requires installing dependencies"
+    "description": "Transcribe locally with SenseVoice. The native runtime is included. If models are missing, choose Download and prepare in Voice settings."
   }
 }

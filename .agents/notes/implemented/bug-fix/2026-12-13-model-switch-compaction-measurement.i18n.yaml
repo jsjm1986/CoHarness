@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-model-switch-compaction-measurement.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-model-switch-compaction-measurement.md
+document:
+  en: 69f623a69105984b432524e42dbe8b0a30501395
+  zh: 0c6d2a1904fb730086bc04c27c09008cf266f9e8
+/agent-note-compaction-while-switching-models:
+  en: b54830fdecb0a0ea
+  zh: 319c35d97d3154e1
+/agent-note-compaction-while-switching-models/problem:
+  en: d615a411716d6b29
+  zh: 6b79e9891bd25e0e
+/agent-note-compaction-while-switching-models/decision:
+  en: 46c7bfed8b4490e8
+  zh: b75a49486c3018e6
+/agent-note-compaction-while-switching-models/alternatives-considered:
+  en: 89aa7b109bc6ce62
+  zh: 7fc3f4496135ee29
+/agent-note-compaction-while-switching-models/consequences:
+  en: 6dfb6402c6fb99f8
+  zh: d41d5e7878e9403c

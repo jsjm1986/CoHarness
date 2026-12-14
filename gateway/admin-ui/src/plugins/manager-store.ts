@@ -738,14 +738,19 @@ export class PluginManagerController {
     return run
   }
 
+  /** A new refresh or a settled background read supersedes only the previous refresh warning. */
+  private patchCatalog(next: Partial<Pick<PluginManagerState, 'status' | 'packages' | 'refreshStatus'>>): void {
+    this.patch({
+      ...next,
+      ...this.getSnapshot().notice?.kind === 'refresh-failed' ? { notice: null } : {},
+    })
+  }
+
   /** Keep manual refresh feedback until its coalesced reads settle, without clearing cached cards. */
   private async refresh(): Promise<void> {
     if (this.disposed || this.getSnapshot().refreshStatus === 'refreshing') return
     const startedAt = Date.now()
-    this.patch({
-      refreshStatus: 'refreshing',
-      ...this.getSnapshot().notice?.kind === 'refresh-failed' ? { notice: null } : {},
-    })
+    this.patchCatalog({ refreshStatus: 'refreshing' })
     try {
       await this.load()
     } catch (_error) {
@@ -781,26 +786,26 @@ export class PluginManagerController {
           if (!catalog.ok) {
             if (catalog.error.code === 'plugin-management/forbidden') {
               this.hasCachedInventory = false
-              this.patch({ status: 'error', packages: [] })
-            } else this.patch({ status: 'error' })
+              this.patchCatalog({ status: 'error', packages: [] })
+            } else this.patchCatalog({ status: 'error' })
             continue
           }
           this.ctx.onCatalog?.(catalog.value)
           if (!catalog.value.managementAvailable) {
             this.hasCachedInventory = false
-            this.patch({ status: 'unavailable', packages: [] })
+            this.patchCatalog({ status: 'unavailable', packages: [] })
             continue
           }
           const { bundles, plugins } = catalog.value
           this.hasCachedInventory = true
-          this.patch({
+          this.patchCatalog({
             status: 'ready',
             refreshStatus: this.getSnapshot().refreshStatus === 'refreshing' ? 'refreshing' : 'idle',
             packages: sortPackages(bundles.map(bundle => packageView(bundle, plugins))),
           })
         } catch {
           if (generation !== this.generation) return
-          this.patch({ status: 'error' })
+          this.patchCatalog({ status: 'error' })
         }
       } while (this.shouldRerun())
     } finally {

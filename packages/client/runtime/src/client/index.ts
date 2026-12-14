@@ -99,6 +99,7 @@ export {
   workspaceResourceProvider,
   WorkspaceResourceError,
   isWorkspaceAccessFailure,
+  workspaceEntryPath,
   workspaceResourceAddress,
   workspacePathForResource,
 } from './workspace-resources.ts'

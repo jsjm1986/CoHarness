@@ -46,8 +46,13 @@ const WHEEL_DELTA_LINE = 1
 const WHEEL_DELTA_PAGE = 2
 const FALLBACK_WHEEL_LINE_PX = 16
 
-/** Convert a wheel event's vertical delta to scrollport pixels. */
-function wheelDeltaY(event: React.WheelEvent, scrollport: HTMLElement): number {
+/**
+ * Convert wheel motion over a width handle or draft into transcript pixels.
+ * @param event - the vertical delta and its unit.
+ * @param scrollport - the transcript viewport supplying the line and page sizes.
+ * @returns the signed distance in pixels.
+ */
+export function wheelDeltaY(event: Pick<WheelEvent, 'deltaMode' | 'deltaY'>, scrollport: HTMLElement): number {
   if (event.deltaMode === WHEEL_DELTA_LINE) {
     const lineHeight = Number.parseFloat(getComputedStyle(scrollport).lineHeight)
     return event.deltaY * (Number.isFinite(lineHeight) ? lineHeight : FALLBACK_WHEEL_LINE_PX)
@@ -142,17 +147,25 @@ function WidthHandle(props: {
     scrollport.scrollBy({ top: wheelDeltaY(e, scrollport) })
   }, [])
 
+  // Both edges drag the same column. The right edge also controls its width by keyboard.
+  const accessibility: React.HTMLAttributes<HTMLDivElement> = props.side === 'right'
+    ? {
+      role: 'separator',
+      'aria-orientation': 'vertical',
+      'aria-valuemin': props.valueMin,
+      'aria-valuemax': props.valueMax,
+      'aria-valuenow': props.valueNow,
+      'aria-valuetext': props.valueText,
+      'aria-label': props.label,
+      tabIndex: 0,
+      onKeyDown: props.onKeyStep,
+    }
+    : { 'aria-hidden': true }
+
   return (
     <div
       className={css.widthHandle}
-      role="separator"
-      aria-orientation="vertical"
-      aria-valuemin={props.valueMin}
-      aria-valuemax={props.valueMax}
-      aria-valuenow={props.valueNow}
-      aria-valuetext={props.valueText}
-      aria-label={props.label}
-      tabIndex={0}
+      {...accessibility}
       data-side={props.side}
       data-width-handle={props.side}
       data-dragging={dragging || undefined}
@@ -162,7 +175,6 @@ function WidthHandle(props: {
       onPointerCancel={onPointerCancel}
       onLostPointerCapture={onPointerCancel}
       onWheel={onWheel}
-      onKeyDown={props.onKeyStep}
     />
   )
 }
@@ -601,11 +613,14 @@ export function ConversationContent({
   // preference without persisting a narrower width from an earlier resize.
   const columnWidth = (): number => rootRef.current?.getBoundingClientRect().width ?? 0
   const observedWidth = useRef<number | undefined>(undefined)
+  const [widthLimit, setWidthLimit] = useState<number>(CHAT_CONTENT_WIDTH_RANGE.max)
   const publishCommittedWidth = useCallback((root: HTMLDivElement, width: number | undefined): void => {
     const settings = displaySettingsRef.current
+    const limit = width === undefined ? CHAT_CONTENT_WIDTH_RANGE.max : resolveContentWidth(width, CHAT_CONTENT_WIDTH_RANGE.max)
+    setWidthLimit(limit)
     const value = settings.chatFullWidth
       ? 'calc(100% - var(--dsh-composer-side-clearance) * 2)'
-      : `${width === undefined ? settings.chatContentWidth : resolveContentWidth(width, settings.chatContentWidth)}px`
+      : `${Math.min(limit, settings.chatContentWidth)}px`
     if (root.style.getPropertyValue('--dsh-chat-user-width') !== value) {
       root.style.setProperty('--dsh-chat-user-width', value)
     }
@@ -675,17 +690,17 @@ export function ConversationContent({
     const root = rootRef.current
     if (root !== null) publishCommittedWidth(root, columnWidth())
   }, [publishCommittedWidth])
+  const handleWidth = displaySettings.chatFullWidth ? widthLimit : Math.min(widthLimit, displaySettings.chatContentWidth)
   const onWidthKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const step = event.shiftKey ? 64 : 16
-    const current = dragOrigin()
-    const next = event.key === 'ArrowLeft' ? current - step
-      : event.key === 'ArrowRight' ? current + step
+    const next = event.key === 'ArrowLeft' ? Math.max(CHAT_CONTENT_WIDTH_RANGE.min, handleWidth - step)
+      : event.key === 'ArrowRight' ? Math.min(widthLimit, handleWidth + step)
         : event.key === 'Home' ? CHAT_CONTENT_WIDTH_RANGE.min
-          : event.key === 'End' ? CHAT_CONTENT_WIDTH_RANGE.max
+          : event.key === 'End' ? widthLimit
             : undefined
     if (next === undefined) return
     event.preventDefault()
-    setDisplayWidth(next)
+    if (next !== handleWidth) setDisplayWidth(next)
   }
 
   return (
@@ -715,8 +730,8 @@ export function ConversationContent({
             side={side}
             label={t('settings.display.widthHandle')}
             valueMin={CHAT_CONTENT_WIDTH_RANGE.min}
-            valueMax={CHAT_CONTENT_WIDTH_RANGE.max}
-            valueNow={displaySettings.chatContentWidth}
+            valueMax={widthLimit}
+            valueNow={handleWidth}
             valueText={displaySettings.chatFullWidth ? t('settings.display.fill') : undefined}
             onKeyStep={onWidthKeyDown}
             onStart={onHandleStart}

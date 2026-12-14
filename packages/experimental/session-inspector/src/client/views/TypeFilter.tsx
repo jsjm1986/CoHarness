@@ -96,7 +96,10 @@ export function TypeFilter({ value, suggest, apply, t }: InspectorTypeFilterProp
           placeholder={t('filter.placeholder')} onChange={(event) => { setDraft(event.currentTarget.value); setActive(-1) }}
           onKeyDown={(event) => {
             // oxlint-disable-next-line typescript/no-deprecated -- Safari reports IME confirmation with 229 after isComposing clears.
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+              if (event.key === 'Escape') event.stopPropagation()
+              return
+            }
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
               event.preventDefault()
               setActive(items.length === 0 ? -1 : selected < 0 ? event.key === 'ArrowDown' ? 0 : items.length - 1

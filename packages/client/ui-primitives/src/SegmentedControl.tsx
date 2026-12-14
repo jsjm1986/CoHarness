@@ -82,6 +82,7 @@ export function SegmentedControl<Value extends string>({
 }) {
   const list = useRef<HTMLDivElement>(null)
   const selected = options.findIndex(option => option.value === value)
+  const tabStop = selected >= 0 && !options[selected]?.disabled ? selected : options.findIndex(option => !option.disabled)
 
   // A walk key reports the next value and the owner re-renders with it; the
   // keyboard then follows the selection so the roving tabindex stays usable.
@@ -97,7 +98,7 @@ export function SegmentedControl<Value extends string>({
     if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     if (!isWalkKey(event.key)) return
     event.preventDefault()
-    const target = walk(options, selected, event.key)
+    const target = walk(options, tabStop, event.key)
     if (target !== undefined && target.value !== value) onChange(target.value)
   }
 
@@ -115,7 +116,7 @@ export function SegmentedControl<Value extends string>({
       style={indicator}
     >
       <span aria-hidden="true" className={css.indicator} />
-      {options.map((option) => {
+      {options.map((option, index) => {
         const active = option.value === value
         return (
           <button
@@ -125,7 +126,7 @@ export function SegmentedControl<Value extends string>({
             role="tab"
             aria-selected={active}
             aria-controls={`${id}-${option.value}-panel`}
-            tabIndex={active ? 0 : -1}
+            tabIndex={!disabled && index === tabStop ? 0 : -1}
             disabled={disabled || option.disabled === true}
             title={option.title}
             className={css.tab}

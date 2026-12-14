@@ -365,6 +365,10 @@ describe('dynamic runner dispatch', () => {
 
     expect(first).toMatchObject({ ok: true, pluginRunId: 'run-1', startedHere: true })
     expect(second).toEqual(first)
+    expect((await runner.inventory())[0]).toMatchObject({
+      activeRun: { pluginRunId: 'run-1', packageId },
+      latestRun: { pluginRunId: 'run-1', packageId, status: 'running' },
+    })
   })
 
   it('hands the browser half\'s source only to the owning session, and only while it runs', async () => {

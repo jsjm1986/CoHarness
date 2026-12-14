@@ -49,7 +49,9 @@ Import `sessionFormatCatalog` from the package root. JSONL and fixture readers c
 
 Production historical reads select `{ recovery: 'recoverable', validation: 'transformed' }`. Worker and fixture verification select `{ recovery: 'strict', validation: 'current' }`. Transformed validation runs the released-current rules after migration but deliberately skips installed semantic validation for input that is already current.
 
-Logical database migrations resolve the historical `code` agent preset to `ptc` in the successor header. The alias is shared by detached readers and migration publishers.
+The [V2 to V3 migration](../session-format-v2-to-v3/README.md#header-and-presets) changes the historical preset `code` to `ptc` in the header and selection events. Sessions created at V3 or later keep custom presets named `code`.
+
+In CoHarness V2, an attachment occupies a source position just like its message. If a turn ends before the first step, its closing event precedes the next turn. Buffered messages retain their order after the first system message. For nested forks, the last inherited marker identifies the cut and must agree with any declared count. Earlier inherited markers stay in the history.
 
 The catalog contains all supported historical readers directly. A profile cannot add, remove, or reorder an edge by mounting a feature plugin. Its peer dependency on `dsh-session` supplies the installed current event vocabulary and current restoration rules, while historical edge validators remain frozen. The browser-safe `./message-projections` export assembles current plugin-owned interpreters for detached constructors and surface folds; it does not mount recovery listeners.
 

@@ -41,6 +41,7 @@ import type {
   ModelProviderAuthMode,
   ModelProviderProtocol,
   ModelProviderStatus,
+  ModelRow,
   ModelSettingsPathOp,
   RuntimeModelPolicy,
 } from './model-governance.ts'
@@ -154,6 +155,37 @@ async function stopDisabledUserRuntimes(deps: GatewayDeps, userId: number): Prom
 function str(obj: Record<string, unknown>, key: string): string | undefined {
   const value = obj[key]
   return typeof value === 'string' ? value : undefined
+}
+
+function parseModelRow(raw: unknown, mode: 'upsert' | 'edit'): ModelRow {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new GatewayInputError('model row required')
+  const input = raw as Record<string, unknown>
+  const provider = str(input, 'provider')
+  const model = str(input, 'model')
+  const displayName = str(input, 'displayName')
+  if (provider === undefined || model === undefined || displayName === undefined) {
+    throw new GatewayInputError('provider, model and displayName required')
+  }
+  const bool = (key: string, fallback: boolean): boolean => {
+    const value = input[key]
+    if (mode === 'upsert' && value === undefined) return fallback
+    if (typeof value !== 'boolean') throw new GatewayInputError(`${key} must be boolean`)
+    return value
+  }
+  const integer = (key: string): number => {
+    const value = input[key]
+    if (mode === 'upsert' && value === undefined) return 0
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+      throw new GatewayInputError(`${key} must be a non-negative safe integer`)
+    }
+    return value
+  }
+  return {
+    provider, model, displayName, enabled: bool('enabled', true), adminAllowed: bool('adminAllowed', true),
+    userAllowed: bool('userAllowed', false), inputMicrosPerMillion: integer('inputMicrosPerMillion'),
+    outputMicrosPerMillion: integer('outputMicrosPerMillion'), cacheReadMicrosPerMillion: integer('cacheReadMicrosPerMillion'),
+    cacheWriteMicrosPerMillion: integer('cacheWriteMicrosPerMillion'),
+  }
 }
 
 function backupSelection(body: string): string {
@@ -1646,29 +1678,11 @@ async function dispatch(
     if (method === 'GET') { await reply.json(200, await deps.governance.listModels()); return true }
     if (method === 'PUT') {
       const input = parseObject(body)
-      const provider = str(input, 'provider'); const model = str(input, 'model'); const displayName = str(input, 'displayName')
-      if (provider === undefined || model === undefined || displayName === undefined) { await reply.error(400, 'provider, model and displayName required'); return true }
-      const bool = (key: string, fallback: boolean): boolean => {
-        const value = input[key]
-        if (value === undefined) return fallback
-        if (typeof value !== 'boolean') throw new GatewayInputError(`${key} must be boolean`)
-        return value
-      }
-      const integer = (key: string): number => {
-        const value = input[key]
-        if (value === undefined) return 0
-        if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-          throw new GatewayInputError(`${key} must be a non-negative safe integer`)
-        }
-        return value
-      }
-      await deps.governance.upsertModel({
-        provider, model, displayName, enabled: bool('enabled', true), adminAllowed: bool('adminAllowed', true),
-        userAllowed: bool('userAllowed', false), inputMicrosPerMillion: integer('inputMicrosPerMillion'),
-        outputMicrosPerMillion: integer('outputMicrosPerMillion'), cacheReadMicrosPerMillion: integer('cacheReadMicrosPerMillion'),
-        cacheWriteMicrosPerMillion: integer('cacheWriteMicrosPerMillion'),
-      }, admin.id)
-      await write('admin.models.upsert', { provider, model })
+      const row = input.expected === undefined
+        ? parseModelRow(input, 'upsert')
+        : { ...parseModelRow(input, 'edit'), expected: parseModelRow(input.expected, 'edit') }
+      await deps.governance.upsertModel(row, admin.id)
+      await write('admin.models.upsert', { provider: row.provider, model: row.model })
       await refreshModelPolicies()
       sendNoContent(res); return true
     }

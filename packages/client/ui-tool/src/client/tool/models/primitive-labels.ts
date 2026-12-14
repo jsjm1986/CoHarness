@@ -105,6 +105,7 @@ export function webBlockLabels(t: T): WebBlockLabels {
     sourcesTruncated: t('web.sourcesTruncated'),
     http: t('web.http'),
     contentTruncated: t('web.contentTruncated'),
+    bodyOmitted: t('web.bodyOmitted'),
     markdown: markdownLabels(t),
   }
 }

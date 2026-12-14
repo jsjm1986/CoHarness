@@ -116,6 +116,7 @@ export type SummaryResult = {
  * @param agent - supplies routed-model history, fallback model, and session id.
  * @param signal - optional cancellation forwarded to the adapter.
  * @returns safe text-only summary blocks and the exact call envelope and output.
+ * @throws if the stream ends waiting for tool calls, even when it already emitted text.
  */
 export async function summarizeWithLlm(
   ctx: Context,
@@ -200,6 +201,8 @@ function finishError(finish: FinishReason): Error | undefined {
     case 'aborted': {
       return new LlmError(finish.failure.message, finish.failure.code, finish.failure)
     }
+    case 'tool-calls':
+      return new Error('summarization stopped for tool calls (incomplete checkpoint)')
     case 'max-tokens': {
       const error = new Error('summarization truncated at the token cap (incomplete checkpoint)') as Error & { code?: string }
       error.code = 'MAX_TOKENS'

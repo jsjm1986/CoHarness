@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/session-turn-outline/README.md
 document:
-  en: fe168e921f4ac7ebcae840223ffd396e92270400
-  zh: c5b81728c519468603b97ec2b1fff0bf8cad44f8
+  en: da800db1cd3a79ab86416725636f96787c856bfc
+  zh: 8183d1b3a91cd55c007646ead549e9b70408f978
 /:
   en: fe16836afda4a161
   zh: f8357b355323eff7
@@ -33,14 +33,14 @@ document:
   en: 80781d65311976eb
   zh: 81979840fc59851f
 /deepseek-ai-dsh-session-turn-outline/understand-the-implementation/design-concept:
-  en: a20da800a1fbe258
-  zh: 7123399bb8d80806
+  en: ad1d1a988e3d499e
+  zh: fffaff155de7791d
 /deepseek-ai-dsh-session-turn-outline/understand-the-implementation/source-map:
   en: 819a644c4681b4f8
   zh: 0f02af23ab8f59ea
 /deepseek-ai-dsh-session-turn-outline/understand-the-implementation/fold-rules:
-  en: ac64b54bd3d619a1
-  zh: 4f33bdf2693179a6
+  en: b195b1ff26273805
+  zh: f170829676e87487
 /deepseek-ai-dsh-session-turn-outline/further-exploration:
   en: 39e2876d4cea3c71
   zh: 55916dda642538dc

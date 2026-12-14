@@ -22,7 +22,7 @@
   - img
   - img
   - text: Context injection runtime-context
-- status: This turn failedThe session could not be saved. Please try again; contact an administrator if the problem continues.
+- status: This turn failed The session could not be saved. Please try again; contact an administrator if the problem continues.
 - textbox "Message COHARNESS"
 - button "Add images or documents":
   - img
@@ -38,5 +38,4 @@
 - group "Session statistics":
   - img
   - text: 1 turn · 1 step
-- separator "Adjust transcript content width"
 - separator "Adjust transcript content width"

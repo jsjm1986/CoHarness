@@ -95,6 +95,23 @@ async function serviceBench() {
 }
 
 describe('registerSource', () => {
+  it('marks opening a menu separately from filtering an open menu', async () => {
+    const { inputTriggers, mint } = await serviceBench()
+    const openings: boolean[] = []
+    inputTriggers.registerSource(deferredSource('/', 'skill', {
+      async candidates(_session, request) {
+        openings.push(request.opening === true)
+        return []
+      },
+    }).source)
+    const controller = inputTriggers.sessionOf(mint('a').actx)
+    controller.track('/a', 2, { tier: 'plain' }, 1)
+    controller.track('/ab', 3, { tier: 'plain' }, 2)
+    controller.track('', 0, { tier: 'plain' }, 3)
+    controller.track('/b', 2, { tier: 'plain' }, 4)
+    expect(openings).toEqual([true, false, true])
+  })
+
   it('throws on a duplicate (trigger, name); same name across triggers is fine', async () => {
     const { inputTriggers } = await serviceBench()
     inputTriggers.registerSource(readySource('/', 'command', []).source)
@@ -377,7 +394,7 @@ describe('track', () => {
     expect(controller.menu.getSnapshot().open).toBe(false)
   })
 
-  it('a rejecting source logs and silently drops its group', async () => {
+  it('a rejecting source drops its group until the next query refinement', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       const cmd = deferredSource('/', 'command')
@@ -390,6 +407,17 @@ describe('track', () => {
       const state = controller.menu.getSnapshot()
       expect(state.groups.map(g => g.source)).toEqual(['command'])
       expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('skill'), expect.any(Error))
+
+      controller.track('/go', 3, { tier: 'plain' }, 2)
+      const refreshing = controller.menu.getSnapshot()
+      expect(refreshing.groups[0]).toMatchObject({ source: 'command', status: 'pending', items: [{ name: 'goal' }] })
+      expect(refreshing.highlight).toEqual(state.highlight)
+      cmd.pending[1]!.resolve([])
+      await tick()
+      expect(controller.menu.getSnapshot().open).toBe(true)
+      skill.pending[1]!.resolve([{ name: 'guide-order' }])
+      await tick()
+      expect(controller.menu.getSnapshot().groups[1]).toEqual({ source: 'skill', status: 'ready', items: [{ name: 'guide-order' }] })
     } finally {
       errorSpy.mockRestore()
     }

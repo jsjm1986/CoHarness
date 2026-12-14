@@ -5,9 +5,12 @@
 - text: 启用新版 Web 搜索 API
 - switch "启用新版 Web 搜索 API" [checked]
 - paragraph:
-  - text: 默认关闭，搜索通过 DeepSeek Messages 完成。新版 Web 搜索 API 功能与计费详见
+  - text: 开关显示搜索方式。标准配置用 Search API 搜索，通过 HTTP 读取网页。关闭后改用 Messages 搜索和 HTTP 读取，重新开启后改用 Search 和 Fetch API。详见
   - link "网页搜索与抓取指南":
     - /url: https://api-docs.deepseek.com/zh-cn/guides/search
+- text: 随搜索词附上用户问题片段
+- switch "随搜索词附上用户问题片段" [checked]
+- paragraph: 开启后，Search API 会在搜索词之外收到本轮用户问题的开头片段（合并空白后最多 128 个字符）。更改服务地址时请确认是否仍要附上原文。
 - text: API Key 已配置密钥。
 - textbox "API Key"
 - paragraph: 不写入设置文件。留空表示保持当前密钥。

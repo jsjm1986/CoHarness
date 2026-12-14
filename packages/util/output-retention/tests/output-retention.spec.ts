@@ -119,6 +119,26 @@ describe('TextRetainer — tail (exact omission, reads to end)', () => {
     expect(result.omittedBytes).toEqual<Omitted>({ kind: 'none' })
   })
 
+  it('owns the retained byte ranges even when the caller reuses a sliced buffer', () => {
+    const r = new TextRetainer({ kind: 'headTail', headBytes: 2, tailBytes: 3 })
+    const data = Buffer.from('..ab123xyz..')
+    r.push(data.subarray(2, 10))
+    data.fill(0)
+    expect(r.finish().text).toBe('abxyz')
+    expect(r['prefixChunks'][0]?.buffer.byteLength).toBe(2)
+    expect(r['suffixChunks'][0]?.buffer.byteLength).toBe(3)
+  })
+
+  it('releases retired backing buffers before compacting tail slots', () => {
+    const r = new TextRetainer({ kind: 'tail', maxBytes: 3 })
+    r.push('abc')
+    r.push('de')
+    r.push('f')
+    r.push('')
+    expect(r.finish().text).toBe('def')
+    expect(r['suffixChunks'].map((chunk: Uint8Array) => chunk.buffer.byteLength)).toEqual([0, 2, 1])
+  })
+
   it('drops old chunks as they slide out of the tail window', () => {
     const r = new TextRetainer({ kind: 'tail', maxBytes: 3 })
     for (const c of ['11', '22', '33', '44']) r.push(c)

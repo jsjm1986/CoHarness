@@ -7,7 +7,7 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
-The address field precedes the navigation controls in reading and focus order. Compact and coarse-pointer layouts put the address on its own row, use 44px action targets and 16px input text, and wrap the loopback notice. Go remains visible when the address field loses focus, so pointer submission also works in browsers that do not focus clicked buttons. Short panes scroll the toolbar, page, and notices together; the iframe retains a readable height bounded by the pane, so browser chrome cannot collapse the visited page. Address refusals and sandbox warnings use the theme’s semantic text colors.
+The address field precedes the navigation controls in reading and focus order. Compact and coarse-pointer layouts put the address on its own row, use 44px action targets and 16px input text, and wrap the loopback notice. Go remains visible when the address field loses focus, so pointer submission also works in browsers that do not focus clicked buttons. Short panes scroll the toolbar, page, and notices together; the iframe retains a readable height bounded by the pane, so browser chrome cannot collapse the visited page. Address refusals and sandbox warnings use the theme’s semantic text colors. The page refresh command uses the same action as Reload when the focused tab has a current entry.
 
 ## Summary
 
@@ -66,7 +66,7 @@ The Web application uses `sandbox="allow-scripts allow-forms allow-same-origin a
 
 After a navigation, the pane closes any readable document from the application origin and shows the same refusal as the address bar. The Host and Gateway send an enforcing `frame-ancestors 'none'` policy on application shell pages. External sites can still navigate within the frame. Project question forms and PDF previews keep their own embedding policies.
 
-Web records toolbar submissions and typed tab opens. A navigation state machine treats the first iframe load for each controlled revision as known and a later load as proof that the page changed to an unreadable URL. In that unknown state the address is marked, Back, Forward, and external-open are disabled, and Reload returns to the last controlled URL. A remounted body never navigates by itself: it presents the saved application-known URL with an explicit restore action and loads the iframe only on that action or fresh explicit navigation; a typed-open initial URL is consumed once per occurrence. History API and fragment changes that emit no iframe load remain invisible. An iframe `error` event displays a transient load-failure notice until the next controlled load without changing URL history.
+Web records toolbar submissions and typed tab opens. The first load of a new iframe preserves the tab's known position even if the body remounts at the same revision. A later load in that frame marks the address unknown, disabling Back, Forward, and external opening until Reload or a controlled navigation. A tab restored only from a saved checkpoint waits for an explicit restore or a new address. Each occurrence consumes its typed initial URL once. History API and fragment changes that emit no load remain invisible. An iframe error displays a notice until the next controlled load without changing history.
 
 ### Controller
 

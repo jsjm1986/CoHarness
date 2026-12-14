@@ -340,6 +340,7 @@ approvedMarketIndexes(): readonly string[] | undefined
  * @param requestId The id the installation was started with.
  * @returns `cancelled` once the Git check or pnpm exited and the files are restored, `too-late` once the bundle is being
  * applied, `not-running` for any other id.
+ * @throws If the installation failed or its cleanup could not be confirmed.
  */
 @Remote async cancelInstall(requestId: PluginInstallRequestId): Promise<PluginInstallCancellation>
 
@@ -425,6 +426,15 @@ Fetches, validates, and caches configured market indexes; annotates entries with
  *   or `plugin-market/invalid-index`.
  */
 async entry(url: string, name: string): Promise<MarketListingEntry | undefined>
+
+/**
+ * Read one listing and its index version from the same document.
+ * @param url - configured market index.
+ * @param name - bundle name to locate.
+ * @param fetchedAt - previous page's document timestamp, reused while cached.
+ * @returns Actual timestamp and listing, including the timestamp when the bundle is absent.
+ */
+async entryAt(url: string, name: string, fetchedAt?: number): Promise<{ fetchedAt: number entry: MarketListingEntry | undefined }>
 ```
 
 Source: [`packages/boot/plugin-market/src/index.ts`](../../packages/boot/plugin-market/src/index.ts)

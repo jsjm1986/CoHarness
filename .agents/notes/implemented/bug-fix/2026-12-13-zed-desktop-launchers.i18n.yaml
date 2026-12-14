@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-zed-desktop-launchers.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-zed-desktop-launchers.md
+document:
+  en: 8dbf442236854811eac63c0ecb63eb4b00c32021
+  zh: 6a4c20ef73b2d7b06be3074213548b698a9bc109
+/agent-note-zed-desktop-launchers-on-linux:
+  en: f5d6babbf33e6b68
+  zh: 16461992ae84b85a
+/agent-note-zed-desktop-launchers-on-linux/problem:
+  en: 45a5ed60191fefc4
+  zh: 637910308838c4ef
+/agent-note-zed-desktop-launchers-on-linux/decision:
+  en: e9a937fcc552f74e
+  zh: e48fca610f724f15
+/agent-note-zed-desktop-launchers-on-linux/alternatives-considered:
+  en: 1724737500e7ca95
+  zh: 0bd027becf8cae67
+/agent-note-zed-desktop-launchers-on-linux/consequences:
+  en: 65039de0f23bca73
+  zh: 10a0c619d0ac66cd

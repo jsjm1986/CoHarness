@@ -84,6 +84,10 @@ it('reads retained Package source without activating that definition', async () 
   const result = await execute('cordis_inspect_self', {
     pluginId: definition.pluginId, packageId: definition.packageId,
   })
+  const explicit = await execute('cordis_inspect_self', {
+    pluginId: `@${definition.pluginId}`, packageId: definition.packageId,
+  })
+  expect(explicit).toMatchObject({ isError: false, value: { mode: 'package', code: { host: code } } })
   expect(result).toMatchObject({ isError: false, value: { mode: 'package', code: { host: code } } })
   expect((await ctx.dynamicCordisRunner.inventory())[0]?.activeRun).toBeUndefined()
 })

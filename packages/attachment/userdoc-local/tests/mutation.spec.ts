@@ -222,6 +222,28 @@ it('preserves all copies when retained recovery evidence is missing', async () =
   await expect(stat(join(f.root, change.document.docId))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
+it('retains the publication intent when a post-link check fails and recovers exactly once', async () => {
+  const f = await fixture(), change = await f.partial()
+  // oxlint-disable-next-line typescript/unbound-method -- apply retains the instance that received publication.
+  const original = DocumentFileAnchor.prototype.publish
+  const failure = new Error('Post-publication check failed')
+  const spy = vi.spyOn(DocumentFileAnchor.prototype, 'publish').mockImplementationOnce(async function (
+    this: DocumentFileAnchor, ...args
+  ) {
+    await original.apply(this, args)
+    throw failure
+  })
+  try { await expect(f.executor.run(change)).rejects.toBe(failure) } finally { spy.mockRestore() }
+  expect(f.store.pending()?.phase).toBe('retained')
+  expect(await readFile(join(f.root, change.document.docId), 'utf8')).toBe('same bytes')
+  f.reopen()
+  await f.executor.recover()
+  await f.executor.recover()
+  expect(f.store.pending()).toBeUndefined()
+  expect(f.store.active(change.document.docId)?.incarnationId).toBe(change.document.incarnationId)
+  expect(f.store.list()).toHaveLength(1)
+})
+
 it('recovers a file publication after physical removal succeeds and SQLite commit fails', async () => {
   const f = await fixture(), change = await f.partial()
   const failure = new Error('Owned metadata commit interruption')

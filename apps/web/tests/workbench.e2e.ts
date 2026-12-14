@@ -487,7 +487,7 @@ describe('web: Cordis Workspace workbench', () => {
             await preview.getByRole('button', { name: 'Close preview', exact: true }).click()
             await preview.waitFor({ state: 'hidden' })
           } else if (scenario.mode === 'collapsed') {
-            await panes.last().getByRole('button', { name: 'Expand pane', exact: true }).click()
+            await panes.last().getByRole('button', { name: /^Expand pane .+/ }).click()
             await expect.poll(() => panes.last().getAttribute('data-collapsed')).toBeNull()
           } else {
             await page.setViewportSize({ width: scenario.width, height: 1000 })
@@ -1276,7 +1276,7 @@ describe('web: Cordis Workspace workbench', () => {
       await panes.last().getByRole('button', { name: 'Collapse pane', exact: true }).focus()
       await page.keyboard.press('Space')
       await menu.waitFor({ state: 'hidden' })
-      await panes.last().getByRole('button', { name: 'Expand pane', exact: true }).click()
+      await panes.last().getByRole('button', { name: /^Expand pane .+/ }).click()
       await panes.last().locator('[data-workbench-pane-header]').click()
       await trigger.click()
       await menu.waitFor()

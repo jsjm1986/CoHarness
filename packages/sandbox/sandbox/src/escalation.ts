@@ -171,6 +171,8 @@ export interface EscalationApprover<A = object, C = string> {
  * only judges them.
  */
 export interface EscalationApproval<A = object, C = string> {
+  /** Presentation only. A policy rejection did not come from a person. */
+  humanApprovalDisabled?: boolean
   /** The approval requester (`ctx.approval`), or `undefined` when none is composed. */
   approver: EscalationApprover<A, C> | undefined
   /** The calling agent, or `undefined` for an agent-less execution (fails closed). */
@@ -246,7 +248,9 @@ export async function approveEscalation<A, C>(request: EscalationRequest, approv
     case 'allowed-once': return mode as SandboxMode
     case 'rejected':
       throw new SandboxEscalationError(
-        `the user rejected escalating this ${subject} to "${mode}"; it stays denied, so stop and explain instead of working around it`,
+        approval.humanApprovalDisabled
+          ? `this session does not allow human approval for escalating this ${subject} to "${mode}". Stop and explain the denial.`
+          : `the user rejected escalating this ${subject} to "${mode}"; it stays denied, so stop and explain instead of working around it`,
         'SANDBOX_ESCALATION_REJECTED',
       )
     case 'cancelled':

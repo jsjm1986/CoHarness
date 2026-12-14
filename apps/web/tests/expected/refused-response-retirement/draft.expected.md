@@ -48,4 +48,3 @@
   - img
 - button "Send message"
 - separator "Adjust transcript content width"
-- separator "Adjust transcript content width"

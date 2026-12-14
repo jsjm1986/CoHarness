@@ -341,6 +341,39 @@ describe('DocumentsModal', () => {
     expect(locationReads).toBe(3)
   })
 
+  it('pages locations inside the mobile picker without losing the query after a retry', async () => {
+    stubPhoneMedia()
+    const local = '10000000-0000-4000-8000-000000000001'
+    let attempts = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (input.startsWith('/account/api/document-locations')) {
+        const next = input.includes('cursor=more-projects')
+        if (next && ++attempts === 1) throw new Error('temporary read failure')
+        return { ok: true, json: async () => ({ items: next ? [
+          { scope: { kind: 'project', projectId: 42, nodeId: local }, name: 'Second page', nodeName: 'Local', mode: 'rw' },
+        ] : [
+          { scope: { kind: 'personal', nodeId: local }, name: 'Personal', nodeName: 'Local', mode: 'rw' },
+        ], nextCursor: next ? null : 'more-projects' }) }
+      }
+      return { ok: true, json: async () => ({ user: { id: 7 }, scope: { kind: 'personal' }, environment: { nodeId: local } }) }
+    }))
+    createUserDocClient.mockReturnValue(makeClient())
+    renderModal(true)
+    await screen.findByRole('button', { name: t('computer.more') })
+    fireEvent.click(screen.getByTestId('documents-scope-trigger'))
+    const picker = within(await screen.findByRole('dialog', { name: t('scope.switch.title') }))
+    fireEvent.change(picker.getByLabelText(t('scope.switch.search')), { target: { value: 'Second' } })
+    const more = () => picker.getByRole('button', { name: t('computer.more') })
+    fireEvent.click(more())
+    await picker.findByText(t('computer.locationsFailed'))
+    fireEvent.click(more())
+    await picker.findByRole('button', { name: /Second page/ })
+    expect(picker.getByLabelText(t('scope.switch.search'))).toHaveProperty('value', 'Second')
+    expect(picker.queryByRole('button', { name: t('computer.more') })).toBeNull()
+    expect(picker.queryByText(t('computer.locationsFailed'))).toBeNull()
+    expect(attempts).toBe(2)
+  })
+
   it.each([false, true])('pages locations while a project name is pending and cancels labels on close=%s', async (close) => {
     const local = '10000000-0000-4000-8000-000000000001'
     const remote = '10000000-0000-4000-8000-000000000002'
@@ -435,6 +468,31 @@ describe('DocumentsModal', () => {
     fireEvent.click(screen.getByRole('button', { name: t('history.button') }))
     finish({ version: 1, items: [] })
     expect(await screen.findByRole('dialog', { name: t('history.title') })).toBeTruthy()
+  })
+
+  it('retries a failed copy directory read without treating it as a root-only destination', async () => {
+    const listScopeDirectories = vi.fn(async () => ({ directories: [directory('reports')] }))
+      .mockRejectedValueOnce(new Error('temporary read failure'))
+    const client = Object.assign(makeClient(), { listScopeDirectories })
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({
+      scope: { kind: 'personal' }, projects: [{ projectId: 41, name: 'Compiler', mode: 'rw' }],
+    }) })))
+    createUserDocClient.mockReturnValue(client)
+    renderModal()
+    await screen.findByText('report.pdf')
+    fireEvent.click(screen.getByRole('button', { name: t('action.moreNamed', { name: 'report.pdf' }) }))
+    fireEvent.click(screen.getByRole('menuitem', { name: t('scope.copy') }))
+    const copy = await screen.findByRole('dialog', { name: t('copy.title') })
+    const dialog = within(copy)
+    await dialog.findByRole('alert')
+    expect(dialog.queryByRole('radio', { name: t('breadcrumb.root') })).toBeNull()
+    expect(dialog.getByRole('button', { name: t('copy.confirm') })).toHaveProperty('disabled', true)
+    fireEvent.click(dialog.getByRole('button', { name: t('scope.retry') }))
+    await dialog.findByRole('radio', { name: 'reports' })
+    expect(dialog.queryByRole('alert')).toBeNull()
+    expect(dialog.getByRole('button', { name: t('copy.confirm') })).toHaveProperty('disabled', false)
+    expect(listScopeDirectories).toHaveBeenCalledTimes(2)
+    expect(client.transfer).not.toHaveBeenCalled()
   })
 
   it('waits for the selected copy scope directories before enabling confirmation', async () => {
@@ -1091,6 +1149,60 @@ describe('DocumentsModal', () => {
     expect(overviewProgress).toHaveBeenCalledOnce()
   })
 
+  it('refreshes all accessible documents from compact More without leaving the overview', async () => {
+    stubPhoneMedia()
+    const client = makeClient()
+    const overviewPage = vi.fn(async (): Promise<UserDocCatalogOverview> => ({
+      version: 1, totalDocuments: 0, documents: [],
+      metrics: { total: 0, active: 0, deleted: 0, personal: 0, project: 0, bytes: 0, operations24h: 0, failures24h: 0 },
+    }))
+    createUserDocClient.mockReturnValue(Object.assign(client, { overviewPage }))
+    renderModal(true)
+    await screen.findByText('report.pdf')
+    fireEvent.click(screen.getByTestId('documents-scope-trigger'))
+    const sheet = await screen.findByRole('dialog', { name: t('scope.switch.title') })
+    fireEvent.click(within(sheet).getByRole('button', { name: /全部可访问文档/ }))
+    await waitFor(() => { expect(document.querySelector('[data-documents-overview-more]')).toBeTruthy() })
+    const browseCalls = client.browse.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: t('action.more') }))
+    const more = await screen.findByRole('dialog', { name: t('action.more') })
+    fireEvent.click(within(more).getByRole('button', { name: t('modal.refresh') }))
+    await waitFor(() => { expect(overviewPage).toHaveBeenCalledTimes(2) })
+    expect(client.browse).toHaveBeenCalledTimes(browseCalls)
+    expect(document.querySelector('[data-documents-overview-more]')).toBeTruthy()
+  })
+
+
+  it.each([true, false])('distinguishes local overview filtering from an empty catalog, populated: %s', async (populated) => {
+    const total = populated ? 1 : 0
+    const overview = vi.fn(async (): Promise<UserDocCatalogOverview> => ({
+      version: 1,
+      documents: populated ? [{
+        catalogId: 'catalog-local', scope: { kind: 'personal', id: 7, label: '个人文档' },
+        docId: 'local.txt' as UserDocIdType, directoryId: '',
+        name: 'local.txt', bytes: 4, mediaType: 'text/plain', modifiedAt: 1,
+        owner: null, ownerSource: 'upload', state: 'active', legacy: false, lineageRootId: null,
+      }] : [],
+      metrics: { total, active: total, deleted: 0, personal: total, project: 0, bytes: total * 4, operations24h: 0, failures24h: 0 },
+    }))
+    createUserDocClient.mockReturnValue(Object.assign(makeClient(), { overview }))
+    renderModal(true)
+    await screen.findByText('report.pdf')
+    fireEvent.click(screen.getByRole('button', { name: /全部可访问文档/ }))
+    if (!populated) {
+      await screen.findByText(t('scope.all.empty'))
+      expect(screen.queryByText(t('modal.noResults'))).toBeNull()
+      return
+    }
+    await screen.findByText('local.txt')
+    const search = within(screen.getByRole('region', { name: t('scope.all') })).getByPlaceholderText(t('modal.search'))
+    fireEvent.change(search, { target: { value: 'other' } })
+    await screen.findByText(t('modal.noResults'))
+    expect(screen.queryByText(t('scope.all.empty'))).toBeNull()
+    fireEvent.change(search, { target: { value: '' } })
+    await screen.findByText('local.txt')
+  })
+
   it('keeps the last overview page usable until a requested continuation settles', async () => {
     const row = (name: string) => ({
       catalogId: `overview-${name}`, scope: { kind: 'personal' as const, id: 7, label: '个人文档' },
@@ -1426,9 +1538,12 @@ describe('DocumentsModal', () => {
     await waitFor(() => { expect(client.upload).toHaveBeenCalledWith(file, '', undefined, expect.any(Function)) })
   })
 
-  it('reports an upload failure', async () => {
+  it.each([
+    ['failure', new Error('up'), 'modal.upload.error'],
+    ['unconfirmed result', Object.assign(new Error(), { code: 'DOCUMENT_UPLOAD_VERIFY_TIMEOUT' }), 'modal.upload.error.unconfirmed'],
+  ] as const)('reports an upload %s', async (_name, error, key) => {
     const client = makeClient()
-    client.upload.mockRejectedValue(new Error('up'))
+    client.upload.mockRejectedValue(error)
     createUserDocClient.mockReturnValue(client)
     renderModal()
     await screen.findByText('report.pdf')
@@ -1436,7 +1551,7 @@ describe('DocumentsModal', () => {
     Object.defineProperty(input, 'files', { value: [new File(['x'], 'new.txt')], configurable: true })
     fireEvent.change(input)
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain(t('modal.upload.error'))
+    expect(alert.textContent).toContain(t(key))
   })
 
   it('reports published upload batch files without claiming an empty folder', async () => {
@@ -2670,7 +2785,7 @@ describe('DocumentsModal', () => {
     expect(screen.getByText(t('preview.not.supported'))).toBeTruthy()
   })
 
-  it('handles a fetch error during text preview gracefully', async () => {
+  it.each(['rejected', 'non-ok'])('retries a %s text preview read in place', async (failure) => {
     const client = makeClient()
     client.browse.mockImplementation(async () => ({
       directoryId: '' as UserDocDirectoryIdType,
@@ -2679,16 +2794,25 @@ describe('DocumentsModal', () => {
       limits,
     }))
     createUserDocClient.mockReturnValue(client)
+    const read = vi.fn(async () => new Response('ready'))
+    if (failure === 'rejected') read.mockRejectedValueOnce(new Error('read failed'))
+    else read.mockResolvedValueOnce(new Response(null, { status: 503 }))
     vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo) => {
       const href = typeof url === 'string' ? url : url.url
-      if (href.includes('/account/api/context')) return { ok: false }
-      throw new Error('network')
+      return href.includes('/account/api/context') ? new Response(null, { status: 404 }) : read()
     }))
     renderModal()
     await screen.findByText('broken.txt')
     fireEvent.click(namedButton('preview', 'broken.txt'))
-    await waitFor(() => { expect(screen.getByRole('complementary', { name: t('preview.title', { name: 'broken.txt' }) })).toBeTruthy() })
-    expect(screen.getByText(t('preview.not.supported'))).toBeTruthy()
+    const preview = within(await screen.findByRole('complementary', { name: t('preview.title', { name: 'broken.txt' }) }))
+    expect(preview.queryByText(t('preview.not.supported'))).toBeNull()
+    expect((await preview.findByRole('alert')).textContent).toContain(t('preview.readFailed'))
+    expect(preview.getByRole('link', { name: t('preview.download') })).toBeTruthy()
+    expect(read).toHaveBeenCalledOnce()
+    fireEvent.click(preview.getByRole('button', { name: t('preview.retry') }))
+    expect(await preview.findByText('ready')).toBeTruthy()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(preview.queryByRole('alert')).toBeNull()
   })
 
   it('groups multiple documents under the same date', async () => {
@@ -2786,6 +2910,8 @@ describe('DocumentsModal', () => {
 
   it('creates, renames, and deletes an empty folder', async () => {
     const client = makeClient()
+    const renamed = { ...directory('archive'), catalogSyncPending: true }
+    client.renameDirectory.mockResolvedValueOnce(renamed)
     client.browse.mockImplementation(async () => ({
       directoryId: '' as UserDocDirectoryIdType, directories: [directory('reports')], documents: [], limits,
     }))
@@ -2805,6 +2931,7 @@ describe('DocumentsModal', () => {
     fireEvent.change(within(renameDialog).getByLabelText(t('folder.name')), { target: { value: 'archive' } })
     fireEvent.click(within(renameDialog).getByRole('button', { name: t('folder.rename.confirm') }))
     await waitFor(() => { expect(client.renameDirectory).toHaveBeenCalledWith('reports', 'archive') })
+    expect(await screen.findByText(t('folder.rename.pending'))).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: t('action.moreFolderNamed', { name: 'reports' }) }))
     fireEvent.click(screen.getByRole('menuitem', { name: t('folder.delete') }))
@@ -2813,8 +2940,10 @@ describe('DocumentsModal', () => {
     await waitFor(() => { expect(client.removeDirectory).toHaveBeenCalledWith('reports') })
   })
 
-  it('moves one document to a selected folder', async () => {
+  it('confirms a move to a selected folder even if catalog sync is pending', async () => {
     const client = makeClient()
+    const moved = { ...doc(), catalogSyncPending: true }
+    client.move.mockResolvedValueOnce(moved)
     client.listDirectories.mockResolvedValue({ directories: [directory('reports'), directory('archive')] })
     createUserDocClient.mockReturnValue(client)
     renderModal()
@@ -2827,6 +2956,7 @@ describe('DocumentsModal', () => {
     fireEvent.click(within(moveDialog).getByRole('radio', { name: 'archive' }))
     fireEvent.click(within(moveDialog).getByRole('button', { name: t('move.confirm') }))
     await waitFor(() => { expect(client.move).toHaveBeenCalledWith('2026-08-17/report.pdf', 'archive') })
+    expect(await screen.findByText(t('move.pending'))).toBeTruthy()
   })
 
   it('keeps only unfinished documents in the move dialog after a partial failure', async () => {
@@ -2875,6 +3005,45 @@ describe('DocumentsModal', () => {
     expect(screen.queryByText('f-21.txt')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: t('pager.prev') }))
     expect(await screen.findByText('f-21.txt')).toBeTruthy()
+  })
+
+  it('shows paged folders after the first cursor and restores them when paging back', async () => {
+    const folders = Array.from({ length: 21 }, (_, i) => directory(`folder-${i + 1}`))
+    const client = makeClient()
+    client.browse.mockImplementation(async (directoryId, _signal, query) => ({
+      directoryId: directoryId ?? '' as UserDocDirectoryIdType,
+      directories: query?.cursor === 'next-folders' ? folders.slice(20) : folders.slice(0, 20),
+      documents: [], totalDirectories: 21, totalDocuments: 0, limits,
+      ...(query?.cursor === undefined ? { nextCursor: 'next-folders' } : {}),
+    }))
+    createUserDocClient.mockReturnValue(client)
+    renderModal()
+    expect(await screen.findByText('folder-1')).toBeTruthy()
+    expect(screen.getByText(t('pager.status', { page: '1', pages: '2' }))).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: t('pager.next') }))
+    expect(await screen.findByText('folder-21')).toBeTruthy()
+    expect(screen.queryByText('folder-1')).toBeNull()
+    expect(screen.getByText(t('pager.status', { page: '2', pages: '2' }))).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: t('pager.prev') }))
+    expect(await screen.findByText('folder-1')).toBeTruthy()
+    expect(screen.queryByText('folder-21')).toBeNull()
+  })
+
+  it('shows folders only once when an older server repeats them on each file page', async () => {
+    const client = makeClient()
+    client.browse.mockImplementation(async (_directoryId, _signal, query) => ({
+      directoryId: '' as UserDocDirectoryIdType,
+      directories: [directory('legacy-folder')], limits, totalDocuments: 21,
+      documents: query?.cursor === 'last-file' ? [doc({ name: 'last-file.txt' })]
+        : Array.from({ length: 20 }, (_, i) => doc({ docId: `${i}.txt`, name: `${i}.txt` })),
+      ...(query?.cursor === undefined ? { nextCursor: 'last-file' } : {}),
+    }))
+    createUserDocClient.mockReturnValue(client)
+    renderModal()
+    expect(await screen.findByText('legacy-folder')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: t('pager.next') }))
+    expect(await screen.findByText('last-file.txt')).toBeTruthy()
+    expect(screen.queryByText('legacy-folder')).toBeNull()
   })
 
   it('uses the server cursor when a paged listing is advertised', async () => {

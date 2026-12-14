@@ -48,8 +48,9 @@ function ManagerView({ controller, settings, composition, t }: { controller: Plu
     {configuration.loading ? <LoadingState label={t('configLoading')} /> : null}
     <PluginManagerPage {...actions} composition={composition}
     usePluginManager={selector => selector(state)} useConfigLedger={selector => selector(ledger)} renderSlot={(_name, props, selection) => {
-      const view = configuration.namespaces.find(item => item.ns === selection.only)
-      if (view === undefined) return <p>{t('configUnavailable')}</p>
+      const namespace = selection.only ?? selection.entryKey
+      const view = configuration.namespaces.find(item => item.ns === namespace)
+      if (view === undefined) return props.view === 'summary' ? t('configUnavailable') : <p>{t('configUnavailable')}</p>
       return props.view === 'summary'
         ? t('configOwnerLayer', { owner: t(SETTINGS_OWNER_KEYS[view.owner ?? 'deployment']) })
         : <PluginConfiguration key={view.ns} view={view} controller={settings} />

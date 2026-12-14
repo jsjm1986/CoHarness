@@ -56,7 +56,9 @@ export class UsageOutbox {
     kick() {
         if (this.closed)
             return;
-        this.pumping = this.pumping.then(() => this.drain(), () => this.drain());
+        this.pumping = this.pumping.then(() => this.drain()).catch(() => {
+            this.warn('Model outbox processing failed. Pending records will be retried.');
+        });
     }
     async drain() {
         for (const name of readdirSync(this.dir).filter(name => name.endsWith('.json')).sort()) {

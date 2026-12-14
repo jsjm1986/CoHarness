@@ -1,4 +1,4 @@
-/** Observe command-admitted activity through quiescence and preserve a goal's first terminal outcome. */
+/** Track command input through claim or withdrawal and preserve a goal's first terminal outcome. */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -9,12 +9,12 @@ import type { CommandExecution, JsonRpcTransportPeer } from '@deepseek-ai/dsh-sd
 /** One command's SDK completion observer; its listeners end at completion, rejection, or shutdown. */
 export class QueryActivity {
   private readonly disposers: (() => void)[] = []
-  private readonly inputs = new Set<UserMessage['id']>()
+  private readonly unclaimed = new Set<UserMessage['id']>()
   private readonly turns = new Set<number>()
   private commandId: CommandExecution['commandId'] | undefined
   private result: CommandExecution['result'] | undefined
   private closed = false
-  private inputIdle = false
+  private inputIdle = true
   private goal: GoalRef | undefined
   private goalOutcome: 'completed' | 'aborted' | 'error' | undefined
   private goalStopped = false
@@ -46,7 +46,9 @@ export class QueryActivity {
       }
       if (own && event.type === 'agent/inbox/spliced') {
         for (const message of event.data.inserted) {
-          if (message.source.kind === 'user') this.inputs.add(message.id)
+          if (message.source.kind !== 'user') continue
+          this.unclaimed.add(message.id)
+          this.inputIdle = false
         }
       }
       if (event.type === 'goal/change') {
@@ -78,7 +80,7 @@ export class QueryActivity {
       const { source } = message
       const goal = this.goal
       // A resumed goal keeps its ID. Only rounds from this invocation's revision onward can join it.
-      if (this.inputs.has(message.id) || (
+      if (this.unclaimed.delete(message.id) || (
         goal !== undefined && this.goalOutcome === undefined && !this.goalStopped
         && source.kind === 'goal' && source.goalId === goal.id && source.revision >= goal.revision && source.round > 0
       )) this.turns.add(turn)
@@ -109,13 +111,13 @@ export class QueryActivity {
   }
 
   /**
-   * Retain native settlement; admitted input waits through replacement work before completing.
+   * Wait for queued work to settle. Unclaimed input left in the Inbox is blocked, and removed input is aborted.
    * @param execution - the already-logged native result.
    */
   accept(execution: CommandExecution): void {
     this.commandId = execution.commandId
     this.result = execution.result
-    if (this.inputs.size > 0) {
+    if (!this.inputIdle) {
       // A cancelled driver can publish idle before starting the command's queued input.
       void this.agent.whenIdle().then(() => {
         if (this.closed) return
@@ -146,7 +148,7 @@ export class QueryActivity {
       this.finish('error', result.text)
       return
     }
-    if (this.inputs.size > 0 && !this.inputIdle) return
+    if (!this.inputIdle) return
     if (this.goal !== undefined) {
       const outcome = this.goalOutcome ?? (this.goalStopped ? 'error' : undefined)
       if (outcome === undefined || this.agent.status !== 'idle') return
@@ -155,7 +157,14 @@ export class QueryActivity {
       this.finish(reason, this.response || failure)
       return
     }
-    if (this.inputs.size > 0) {
+    if (this.unclaimed.size > 0 && this.turnReason === 'completed') {
+      // Quiescence includes parked input. Only a claim ties a turn to this command.
+      const queued = (message: UserMessage): boolean => this.unclaimed.has(message.id)
+      const { nextStep, nextTurn } = this.agent.inbox
+      this.finish(nextStep.some(queued) || nextTurn.some(queued) ? 'blocked' : 'aborted', this.response ?? '')
+      return
+    }
+    if (this.turns.size > 0) {
       this.finish(this.turnReason, this.response ?? '')
       return
     }

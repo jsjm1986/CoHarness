@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-plugin-market-inherited-indexes.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-plugin-market-inherited-indexes.md
+document:
+  en: 72afedf7e0f37cde4589f4be7322462a16361759
+  zh: 1d8c868e3b670f724b1a43b5f7fdb2a8779a25c0
+/agent-note-live-profile-defaults-for-plugin-markets:
+  en: 085d90679acd67e6
+  zh: 31346ce48ef8395b
+/agent-note-live-profile-defaults-for-plugin-markets/problem:
+  en: da71935547f67961
+  zh: 8dc06c8e5290af52
+/agent-note-live-profile-defaults-for-plugin-markets/decision:
+  en: 6a49f58089c678cc
+  zh: 188f22d605485e6e
+/agent-note-live-profile-defaults-for-plugin-markets/alternatives-considered:
+  en: 9baae9ac921a258e
+  zh: d243be7eea11ebab
+/agent-note-live-profile-defaults-for-plugin-markets/consequences:
+  en: 1cc84a817c89395d
+  zh: 1ef5bded102b54c3

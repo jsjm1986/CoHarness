@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fs/tool-fs/README.md
 document:
-  en: 761cadf22661127585bcb39c4bc9214051069368
-  zh: db9779eb8f1c2d1af788440a5c9803f3349bda85
+  en: d0232b212e670de315dabf98344e378acaaeaa8f
+  zh: bd52ab8df15759660bc9443a28c40ad6ff36110c
 /:
   en: 52b93805befe8077
   zh: 9786e662303f0e2f
@@ -30,11 +30,11 @@ document:
   en: 2f1b2ca3c722e2da
   zh: 44978fc7a281065c
 /deepseek-ai-dsh-tool-fs/use-this-package/policy-and-sandbox-behavior:
-  en: 9bddebaf4aff0a8d
-  zh: fea0196162e3fcd1
+  en: 9edf03263365685a
+  zh: 9461d5cf0575fe27
 /deepseek-ai-dsh-tool-fs/use-this-package/failures-and-recovery:
-  en: bae619caa0cd541d
-  zh: 3edb56f30c14a5b3
+  en: 0c836cad2978c61b
+  zh: 347c5156096869ca
 /deepseek-ai-dsh-tool-fs/understand-the-implementation:
   en: e30f7038c28e93f8
   zh: a3868dbd90367b13
@@ -93,8 +93,8 @@ document:
   en: ebd38733c0490428
   zh: b45101c325efe784
 /deepseek-ai-dsh-tool-fs/model-experience/read-result/what-the-model-sees:
-  en: 8f7a10746df88c03
-  zh: d4fab398b14db940
+  en: f252ddfb2a6d3133
+  zh: fdb093631d4b7537
 /deepseek-ai-dsh-tool-fs/model-experience/read-result/token-effect:
   en: 4269b4368622ec2f
   zh: f4df80c1fb6972f1

@@ -79,12 +79,16 @@ describe('ViewedFiles', () => {
     expect(listener).toHaveBeenCalledTimes(2)
   })
 
-  it('drops the marks of paths the diff no longer has and refuses a path it does not have', () => {
-    const viewed = new ViewedFiles('s1')
-    viewed.mark('pr', FILES, 'a.ts', true)
-    viewed.mark('pr', [{ path: 'b.ts', digest: 'b1' }], 'b.ts', true)
-    expect([...viewed.marksOf('pr').keys()]).toEqual(['b.ts'])
-    expect(viewed.mark('pr', FILES, 'gone.ts', true)).toBe(false)
+  it('preserves independent marks when an older tab has a shorter file list', () => {
+    const older = new ViewedFiles('s1')
+    const newer = new ViewedFiles('s1')
+    const previous = FILES.filter(file => file.path === 'b.ts')
+    newer.mark('pr', FILES, 'a.ts', true)
+    expect(older.mark('pr', previous, 'b.ts', true)).toBe(true)
+    expect([...older.marksOf('pr').keys()].sort()).toEqual(['a.ts', 'b.ts'])
+    expect(older.mark('pr', previous, 'b.ts', false)).toBe(true)
+    expect([...older.marksOf('pr').keys()]).toEqual(['a.ts'])
+    expect(older.mark('pr', previous, 'a.ts', true)).toBe(false)
   })
 
   it('keeps the most recently marked sources of a Session', () => {

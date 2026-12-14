@@ -443,72 +443,77 @@ function UserMemberships({ userId, role }: { userId: number; role: UserRole }) {
   const [addProjectId, setAddProjectId] = useState('')
   const [addMode, setAddMode] = useState<GrantMode>('rw')
   const [removeTarget, setRemoveTarget] = useState<UserMembership | null>(null)
+  const active = useRef(true)
 
-  const load = useCallback(async (showLoading = true) => {
+  const load = useCallback(async (showLoading = true, failure?: { projectId: number; mode: GrantMode | null; message: string }) => {
     if (showLoading) setLoading(true)
     try {
-      const [membershipResult, projectRows] = await Promise.all([listUserMemberships(userId), listProjects(undefined, 'directory')])
+      const [membershipResult, projectRows] = await Promise.all([
+        listUserMemberships(userId),
+        failure === undefined ? listProjects(undefined, 'directory') : undefined,
+      ])
       setMemberships(membershipResult.memberships)
-      setProjects(projectRows)
-      setError('')
+      if (projectRows !== undefined) setProjects(projectRows)
+      if (failure === undefined) {
+        setError('')
+        return true
+      }
+      const membership = membershipResult.memberships.find(row => row.projectId === failure.projectId)
+      const visible = (membership?.mode ?? null) === failure.mode
+      setError(visible ? t('memberChangeVisible', { error: failure.message }) : failure.message)
+      return visible
     } catch (cause) {
-      setError(messageFrom(cause))
+      setError(failure === undefined ? messageFrom(cause) : t('memberRefreshFailed', {
+        error: failure.message, reason: messageFrom(cause),
+      }))
+      return false
     } finally {
       if (showLoading) setLoading(false)
     }
-  }, [userId])
+  }, [userId, setProjects, t])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    active.current = true
+    void load()
+    return () => { active.current = false }
+  }, [load])
 
   const memberIds = useMemo(() => new Set((memberships ?? []).map(row => row.projectId)), [memberships])
   const joinable = useMemo(() => projects.filter(project => !memberIds.has(project.id)), [projects, memberIds])
 
-  async function changeMode(membership: UserMembership, mode: GrantMode) {
+  function changeMode(membership: UserMembership, mode: GrantMode) {
     if (mode === membership.mode) return
-    setPendingKey(`member:${membership.projectId}`)
-    try {
-      await setMember(membership.projectId, userId, mode)
-      await load(false)
-      setError('')
-    } catch (cause) {
-      setError(messageFrom(cause))
-    } finally {
-      setPendingKey('')
-    }
+    return updateMember(membership.projectId, mode)
   }
 
-  async function onRemove() {
-    if (removeTarget === null) return
+  async function updateMember(projectId: number, mode: GrantMode | null, adding = false) {
     setError('')
-    setPendingKey(`member:${removeTarget.projectId}`)
+    setPendingKey(adding ? 'member:add' : `member:${projectId}`)
+    let failure: string | undefined
     try {
-      await removeMember(removeTarget.projectId, userId)
-      setRemoveTarget(null)
-      await load(false)
-      setError('')
+      if (mode === null) await removeMember(projectId, userId)
+      else await setMember(projectId, userId, mode)
     } catch (cause) {
-      setError(messageFrom(cause))
-    } finally {
-      setPendingKey('')
+      failure = messageFrom(cause)
     }
+    if (!active.current) return
+    const confirmed = await load(false, failure === undefined ? undefined : { projectId, mode, message: failure })
+    if (!active.current) return
+    if (failure === undefined || confirmed) {
+      if (mode === null) setRemoveTarget(null)
+      if (adding) {
+        setAddProjectId('')
+        setAddMode('rw')
+      }
+    }
+    setPendingKey('')
   }
 
-  async function onAdd(event: FormEvent) {
+  function onAdd(event: FormEvent) {
     event.preventDefault()
     const projectId = Number(addProjectId)
     if (!Number.isSafeInteger(projectId) || projectId <= 0) return
-    setPendingKey('member:add')
-    try {
-      await setMember(projectId, userId, addMode)
-      setAddProjectId('')
-      setAddMode('rw')
-      await load(false)
-      setError('')
-    } catch (cause) {
-      setError(messageFrom(cause))
-    } finally {
-      setPendingKey('')
-    }
+    return updateMember(projectId, addMode, true)
   }
 
   return (
@@ -610,7 +615,7 @@ function UserMemberships({ userId, role }: { userId: number; role: UserRole }) {
         error={error}
         pending={pendingKey.startsWith('member:')}
         onClose={() => { if (!pendingKey.startsWith('member:')) setRemoveTarget(null) }}
-        onConfirm={() => void onRemove()}
+        onConfirm={() => { if (removeTarget !== null) void updateMember(removeTarget.projectId, null) }}
       />
     </Section>
   )
@@ -628,27 +633,37 @@ function UserQuota({ userId }: { userId: number }) {
   const [costLimit, setCostLimit] = useState('')
   usePendingEdits(saving || quota !== null && (tokenMode !== quota.tokenMode || costMode !== quota.companyCostMode || tokenLimit !== (quota.tokenLimit === null ? '' : String(quota.tokenLimit)) || costLimit !== (quota.companyCostMicrosLimit === null ? '' : formatCostInput(quota.companyCostMicrosLimit))))
 
+  const quotaRead = useRef(0)
   const load = useCallback(async (showLoading = true) => {
+    const read = ++quotaRead.current
     if (showLoading) setLoading(true)
+    setError('')
     try {
       const value = await getUserQuota(userId)
+      if (read !== quotaRead.current) return
       setQuotaView(value)
       setTokenMode(value.tokenMode)
       setCostMode(value.companyCostMode)
       setTokenLimit(value.tokenLimit === null ? '' : String(value.tokenLimit))
       setCostLimit(value.companyCostMicrosLimit === null ? '' : formatCostInput(value.companyCostMicrosLimit))
-      setError('')
     } catch (cause) {
+      if (read !== quotaRead.current) return
+      setQuotaView(null)
       setError(messageFrom(cause))
     } finally {
-      if (showLoading) setLoading(false)
+      if (read === quotaRead.current && showLoading) setLoading(false)
     }
   }, [userId])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void load()
+    return () => { quotaRead.current += 1 }
+  }, [load])
 
   async function save(event: FormEvent) {
     event.preventDefault()
+    if (quota === null || loading || saving) return
+    const read = quotaRead.current
     setSaving(true)
     setError('')
     try {
@@ -672,7 +687,7 @@ function UserQuota({ userId }: { userId: number }) {
         tokenLimit: nextTokenLimit,
         companyCostMicrosLimit: nextCostLimit,
       })
-      await load(false)
+      if (read === quotaRead.current) await load(false)
     } catch (cause) {
       setError(messageFrom(cause))
     } finally {
@@ -689,7 +704,9 @@ function UserQuota({ userId }: { userId: number }) {
     <Section title={t('sectionQuota')} meta={quota === null ? undefined : quotaSummary}>
         <p className="muted">{t('quotaHint')}</p>
         <ErrorBanner message={error} />
-        {loading ? <LoadingState label={t('loadingQuota')} /> : (
+        {loading ? <LoadingState label={t('loadingQuota')} /> : quota === null ? (
+          <Button type="button" onClick={() => void load()}>{t('retryQuota')}</Button>
+        ) : (
           <form className="userQuotaForm" onSubmit={event => void save(event)}>
             <QuotaMetricEditor
               label={t('quotaTokenLabel')}

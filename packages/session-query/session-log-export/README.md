@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-session-log-export` lets the Web interface download a session's full history: the Session Header export action and an `/export` slash command both hand the session tree — the session, its sub-sessions, and attachments — to the browser as a ZIP download. The package owns the Host archive stream, its authenticated Fetch route, and the browser controls and feedback. The browser chooses the download destination. Setup and usage come first; implementation details follow.
+`dsh-session-log-export` provides the Session header action, the `/export` command and browser download feedback. Both entry points ask the Host API for a ZIP of the session tree and its attachments. The browser chooses the download location.
 
 ## Table of Contents
 
@@ -33,7 +33,7 @@ Use this package when the Web bundle should let users export a session log. It r
 
 ### When to choose it
 
-Choose it for a Web deployment that needs user-facing session export with a visible download dialog. Avoid it when a programmatic or Host-side export is needed: this package produces a browser download, not a Host path write. The logs are serialized from persistence read handles, so any mounted backend is supported.
+Browser ZIP export requires a persistence provider that exposes per-session raw artifacts (`supportsRawArtifacts`). The JSONL provider supports this read. The SQLite provider does not, so the download route returns HTTP 501 with that backend.
 
 ### Composition
 
@@ -48,7 +48,7 @@ Mount this optional package alongside Connection, `dsh-commands`, `dsh-client-ui
 
 | Field | Default | Meaning |
 |---|---|---|
-| `compressionLevel` | `6` | DEFLATE level from 0 through 9 for each ZIP entry. |
+| `sessionExportCompressionLevel` | `6` | Set the DEFLATE level (0–9) on the Host API proxy. This plugin registers the command and download UI. |
 
 ### Command contract
 
@@ -87,7 +87,7 @@ The desktop capsule requires a second click within four seconds for the same Ses
 
 Both entry paths issue a `HEAD` preflight to the document-relative `api/session.export?...`, then hand the GET route to the browser download manager without buffering the ZIP in JavaScript. One controller owns one in-flight download per session, collapses concurrent gestures into that operation, and cancels the preflight on plugin disposal. Modal state lives in a snapshot store keyed by session, so the button and the command share one dialog per session.
 
-The Host route is a feature-owned exact Fetch contribution. Connection applies its Host/Origin and browser-session checks and bridges the streaming `Response`; this package owns query validation, live-session flushes, handle-based log reads and attachment reads, ZIP generation, and HTTP status semantics.
+Connection applies its Host, Origin and browser session checks. `dsh-host-apiproxy` handles `GET` and `HEAD` on `/api/session.export`, validates the query, flushes live logs, reads stored artifacts and attachments, and streams the ZIP response.
 
 </details>
 

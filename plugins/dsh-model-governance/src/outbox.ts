@@ -77,7 +77,9 @@ export class UsageOutbox {
 
   private kick(): void {
     if (this.closed) return
-    this.pumping = this.pumping.then(() => this.drain(), () => this.drain())
+    this.pumping = this.pumping.then(() => this.drain()).catch(() => {
+      this.warn('Model outbox processing failed. Pending records will be retried.')
+    })
   }
 
   private async drain(): Promise<void> {

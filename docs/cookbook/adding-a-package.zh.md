@@ -30,7 +30,7 @@ package.json 不变式（由 `pnpm run constraints` / `scripts/check-workspace-c
 
 | 文件 | 变更 |
 |---|---|
-| `tsconfig.base.json` | 已有分组无需编辑；新分组需为 `@deepseek-ai/dsh-*` 通配符添加 `./packages/<group>/*/src` 候选路径 |
+| `tsconfig.base.json` | 无论分组是否新建，都要运行 `pnpm run gen-tsconfig-paths` 更新生成标记之间的显式包别名。包名与 `@deepseek-ai/dsh-<directory>` 不同或需要自定义入口时，在生成区外维护别名。加上 `--check` 可只核对映射，不写入文件。 |
 | `tsconfig.host.json`（Host 包）或 `tsconfig.client.json`（Client 包） | 在 `references` 中添加 `{ "path": "./packages/<group>/<pkg>" }`——普通包恰好属于一个 aggregate，绝不两个都加。`api/remotes` 因 Host 生成约定与 Client 消费约定之间存在顺序依赖而使用仓库专属拆分，新增包不得仿照（[布局](../development.zh.md#typescript-project-layout)） |
 | `knip.json` | 仅当包有仓库发现机制尚未覆盖的入口时需要 |
 

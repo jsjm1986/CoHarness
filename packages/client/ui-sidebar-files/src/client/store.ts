@@ -28,6 +28,33 @@ export interface DirLevel {
   readonly truncated: boolean
 }
 
+/**
+ * Check expanded paths and cached descendants against the same directory listing.
+ * @param parent - absolute directory path.
+ * @param level - new listing, possibly limited by the Host.
+ * @returns visible directories and a predicate that preserves paths unless their branch is known to be gone.
+ */
+export function directoryMembership(parent: string, level: DirLevel): {
+  directories: ReadonlySet<string>
+  keep: (path: string) => boolean
+} {
+  const prefix = parent.replace(/[/\\]+$/, '') + '/'
+  const directories = new Set<string>()
+  const files = new Set<string>()
+  for (const entry of level.entries) {
+    const path = prefix + entry.name
+    if (entry.type === 'directory') directories.add(path)
+    else files.add(path)
+  }
+  const keep = (path: string): boolean => {
+    if (path === parent || !path.startsWith(prefix)) return true
+    const end = path.indexOf('/', prefix.length)
+    const child = end < 0 ? path : path.slice(0, end)
+    return level.truncated ? !files.has(child) : directories.has(child)
+  }
+  return { directories, keep }
+}
+
 /** Compare the complete directory metadata used by file navigation and freshness checks. */
 function sameLevel(left: DirLevel, right: DirLevel): boolean {
   return left.truncated === right.truncated && left.entries.length === right.entries.length
@@ -139,13 +166,11 @@ export function createFilesStore(): EngineStoreHandle<FilesState, FilesActions> 
           return
         }
         if (previous?.kind === 'ready') {
-          const directories = new Set(level.entries.filter(entry => entry.type === 'directory').map(entry => entry.name))
-          for (const entry of previous.level.entries) {
-            if (entry.type !== 'directory' || directories.has(entry.name)) continue
-            const removed = `${path.replace(/[/\\]+$/, '')}/${entry.name}`
-            state.expanded = state.expanded.filter(value => value !== removed && !value.startsWith(`${removed}/`))
-            state.levels = Object.fromEntries(Object.entries(state.levels)
-              .filter(([key]) => key !== removed && !key.startsWith(`${removed}/`)))
+          const { keep } = directoryMembership(path, level)
+          const expanded = state.expanded.filter(keep)
+          if (expanded.length !== state.expanded.length) state.expanded = expanded
+          if (Object.keys(state.levels).some(key => !keep(key))) {
+            state.levels = Object.fromEntries(Object.entries(state.levels).filter(([key]) => keep(key)))
           }
         }
         state.levels[path] = { kind: 'ready', level }

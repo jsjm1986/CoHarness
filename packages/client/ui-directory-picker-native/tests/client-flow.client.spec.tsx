@@ -209,14 +209,16 @@ describe('directory-picker-native client half', () => {
 
   it('discards a stale pick settlement that lands after close and reopen', async () => {
     const pending: Array<(path: string | null) => void> = []
-    const pick = vi.fn(() => new Promise<string | null>((settle) => { pending.push(settle) }))
+    const pick = vi.fn((_target?: unknown, _signal?: AbortSignal) => new Promise<string | null>((settle) => { pending.push(settle) }))
     const first = owner()
     const view = render(<NativeDirectoryFlow {...first} pick={pick} />)
     expect(pick).toHaveBeenCalledOnce()
 
     // The owner withdraws the request while the chooser is still on screen,
     // then opens a fresh one — a second pick launches for the new request.
+    const firstSignal = pick.mock.calls[0]?.[1]
     view.rerender(<NativeDirectoryFlow {...first} open={false} pick={pick} />)
+    expect(firstSignal?.aborted).toBe(true)
     const second = owner()
     view.rerender(<NativeDirectoryFlow {...second} pick={pick} />)
     expect(pick).toHaveBeenCalledTimes(2)

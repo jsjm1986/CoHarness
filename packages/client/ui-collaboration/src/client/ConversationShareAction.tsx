@@ -143,7 +143,7 @@ export function ConversationShareAction({
         id: `participant:${participant.userId}`,
         label: participantLabel(
           participant,
-          count => t('conversation.contributions', { count }),
+          count => t(count === 1 ? 'conversation.contribution' : 'conversation.contributions', { count }),
         ),
         icon: <IconUserOutline16 size={14} />,
         disabled: true,

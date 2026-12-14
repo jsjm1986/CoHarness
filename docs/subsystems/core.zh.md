@@ -383,7 +383,7 @@ type SessionStartSource = 'startup' | 'resume' | 'clear' | 'compact'
 
 `Session` 是一份类型化 `SessionEvent` 的**仅追加日志**——唯一的真源。LLM 消息历史从日志*派生*（`deriveMessages()`），而非单独存储。每个条目携带单调的 `seq`、`time` 与按 `type` 判别的 `data` payload；surface 变体还可以在 `sourceEventSeqs` 中列出被引用的较早事件，并携带 `surfaceOp`。
 
-`SessionEvent` 信封的确切条件字段、十二种事件变体（`turn/start`、`turn/end`、`step/start`、`step/end`、`user/message`、`assistant/chunk`、`assistant/message`、`tool/call`、`tool/result`、`steering/message`、`todo/write`、`request/header`）、`deriveMessages()` 投影规则、`TurnTrigger`/`TurnEndReason` 原因以及执行封闭和独立事件规则都在 **[session.md](session.zh.md)** 中。日志如何持久化——`SessionPersistence` 接口、JSONL/SQLite 后端、`session/flush` 检查点、崩溃恢复与 `SessionHeader`——则在 **[persistence.md](persistence.zh.md)** 中。
+[会话](session.zh.md)说明可扩展的 `SessionEventMap`、`SessionEvent` 的条件字段、`deriveMessages()` 投影规则、`TurnTrigger`、`TurnEndReason` 及执行范围内外的事件规则。[持久化](persistence.zh.md)介绍 `SessionPersistence`、JSONL 和 SQLite 存储、`session/flush` 检查点、崩溃恢复与 `SessionHeader`。
 
 ## `ToolDefinition`
 
@@ -437,7 +437,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 ### 品牌化 ID
 
-在包之间传递的 ID 都经过**品牌化**——结构上是字符串，但在类型层面不可互换（不能把 `SessionId` 传给需要 `CallId` 的位置）。每种类型通过各自的工厂构造；比较、日志记录和 JSON 行为与普通字符串相同。
+各包通过品牌区分 ID。例如，TypeScript 不允许将 `SessionId` 传给需要 `ToolCallId` 的位置。每种类型有各自的工厂。比较、日志记录和 JSON 序列化都按字符串处理。
 
 `Branded<B>` 原语位于独立的纯类型包 [dsh-brand](../../packages/util/brand) 中（没有运行时代码，也不依赖 harness 包），因此任何包都能品牌化其拥有的 id，而无需依赖无关的能力包。
 
@@ -448,7 +448,7 @@ declare module '@deepseek-ai/dsh-llm' {
 type Branded<B extends string> = string & { readonly [BRAND]: B }
 ```
 
-两个核心 ID 是 `CallId`（关联工具调用及其结果；dsh-llm）和 `SessionId`（活跃 agent 与持久会话共享的标识；dsh-session）。能力包也会品牌化各自的 id，例如 [jobs.md](jobs.zh.md) 中的 `JobId`。
+dsh-llm 的 `ToolCallId` 关联工具调用及其结果。dsh-session 的 `SessionId` 标识运行中的智能体及其持久会话。能力包也会定义自己的品牌化 ID，例如[后台任务](jobs.zh.md)中的 `JobId`。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -518,8 +518,8 @@ stopForShutdown(): Promise<void>
 
 /**
  * Create an agent and session under one caller-supplied identity, owned by
- * the accessing fiber. Constructor-driven config calls mint a fresh combined
- * id before entering this boundary. When a persistence backend is mounted,
+ * the accessing fiber from the initial write request. Unloading that fiber
+ * cancels acquisition and closes any late writer. With persistence mounted,
  * the session's durable identity and any seed are stored before publication.
  * @param id - shared agent/session identity.
  * @param options - concrete loop options.
@@ -563,7 +563,7 @@ File discovery is unmemoized: `list()` and `resolve()` re-read the roots on ever
  *
  * Declared presets are deliberate composition and read as the first root: a
  * file preset id one declares is shadowed, not duplicated.
- * @returns the presets, declared first then first-root-wins per id.
+ * @returns presets sorted by order and id after resolving duplicate ids.
  */
 async list(): Promise<AgentPreset[]>
 
@@ -693,6 +693,13 @@ composedPreset(agentCtx: Context): string | undefined
 @Remote('deletePreset') async remoteExportDelete(id: string): Promise<void>
 
 /**
+ * Input writers must recheck this reservation after every wait and append synchronously once clear.
+ * @param sessionId - session receiving input.
+ * @returns the latest queued switch's settlement, or undefined when no switch owns the session.
+ */
+selectionBarrier(sessionId: SessionId): Promise<void> | undefined
+
+/**
  * Switch one agent's preset through the Remote API.
  *
  * Recomposing is limited to a session with no visible conversation content
@@ -700,7 +707,8 @@ composedPreset(agentCtx: Context): string | undefined
  * the session survive, only the composition is swapped. A Session whose log
  * records the preset and whose Agent runs its current generation keeps its
  * composition; nothing is logged or announced. Switches on one session queue
- * so a stale blankness read cannot interleave two swaps.
+ * so a stale blankness read cannot interleave two swaps. Running turns and
+ * pending input also lock the composition before the first message is visible.
  * @param agent - exact live agent whose composition is swapped.
  * @param agentPreset - the preset to compose instead.
  * @returns the preset id that was recorded.

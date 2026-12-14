@@ -54,17 +54,18 @@ async function mount(config: Partial<{ indexes: string[]; fetchTimeoutMs: number
     const update = options.settings
     class Settings extends Service {
       constructor(inner: Context) { super(inner, 'settings') }
-      register(ns: string, _schema: unknown, opts?: { base?: { indexes?: string[] } }) {
-        let value: { indexes: string[] } = { indexes: [...(opts?.base?.indexes ?? [])] }
-        const watchers = new Set<(next: { indexes: string[] }, prev: { indexes: string[] }) => void>()
-        const commit = (next: { indexes: string[] }) => {
+      register(ns: string, schema: (input: object) => { indexes?: string[] }, opts?: { base?: { indexes?: string[] } }) {
+        type Layer = { indexes?: string[] }
+        let value: Layer = schema(opts?.base ?? {})
+        const watchers = new Set<(next: Layer, prev: Layer) => void>()
+        const commit = (next: Layer) => {
           const prev = value
-          value = next
+          value = schema(next)
           for (const callback of watchers) callback(next, prev)
         }
         return {
           get: () => value,
-          watch: (callback: (next: { indexes: string[] }, prev: { indexes: string[] }) => void) => {
+          watch: (callback: (next: Layer, prev: Layer) => void) => {
             watchers.add(callback)
             return () => watchers.delete(callback)
           },
@@ -74,7 +75,7 @@ async function mount(config: Partial<{ indexes: string[]; fetchTimeoutMs: number
           },
           replace: async (section: object) => {
             await update(ns, section)
-            commit({ indexes: [], ...section })
+            commit({ ...section })
           },
         }
       }
@@ -251,6 +252,25 @@ it('reports invalid encodings, JSON, and format violations with their JSON path'
   expect(await failure(read(market, URL_A))).toMatchObject({
     code: 'plugin-market/invalid-index', details: { url: URL_A, path: '$.plugins[0].versions[0].version', reason: 'must be an exact SemVer version' },
   })
+})
+
+it('inherits changing profile sources until Settings supplies an explicit list', async () => {
+  const update = vi.fn(() => Promise.resolve())
+  const { ctx, market, config } = await mount({}, { settings: update })
+  const changeProfile = (indexes: string[]) => {
+    updateVolatile(config.indexes, (PluginMarket.Config({ indexes }) as Config).indexes)
+    ctx.emit('loader/volatile-update', [['indexes']])
+  }
+  expect(market.listIndexes()).toEqual([{ url: URL_A }])
+  changeProfile([URL_B])
+  expect(market.listIndexes()).toEqual([{ url: URL_B }])
+  expect(update).not.toHaveBeenCalled()
+  await market.setIndexes([URL_B])
+  changeProfile([URL_A])
+  expect(market.listIndexes()).toEqual([{ url: URL_B }])
+  await market.setIndexes([])
+  changeProfile([URL_B])
+  expect(market.listIndexes()).toEqual([])
 })
 
 it('keeps state of remaining sources, drops removed ones, and announces changes', async () => {

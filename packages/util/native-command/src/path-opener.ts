@@ -74,7 +74,13 @@ async function openInBrowser(
     // xdg-settings needs a launcher this package has no business shipping.
     const browser = env.BROWSER
     if (browser === undefined || browser === '') return false
-    await run(browser, [path], signal, 'hidden')
+    try {
+      await run(browser, [path], signal, 'hidden')
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false
+      throw error
+    }
     return true
   }
   // Windows names no browser without reading the UserChoice registry, and its
@@ -225,6 +231,7 @@ export function canOpenNativePath(internals: PathOpenerInternals = {}): boolean 
 /**
  * Open a filesystem path with the operating system's default application, or
  * with the default browser when the path names a document a browser renders.
+ * On desktop Linux a missing browser executable falls back to the file association.
  * @param path - absolute or host-resolvable path. Leading hyphens in relative filenames are preserved.
  * @param signal - caller/connection lifetime; abort terminates the native command.
  * @param internals - Platform, environment, and runner hooks for deterministic tests.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sessionLogicalFormatCatalog } from '../src/index.ts'
+import { createCoharnessJsonlFormatCatalogWithChildren, sessionLogicalFormatCatalog } from '../src/index.ts'
 import { coharnessV0ToV1Dialect } from '../src/coharness-v0-dialect.ts'
 import { coharnessV1ToV2Dialect } from '../src/coharness-v1-dialect.ts'
 import { coharnessV2ToV3Dialect } from '../src/coharness-v2-dialect.ts'
@@ -1022,6 +1022,15 @@ describe('dialect stage direct entry points', () => {
 })
 
 /** Migrate a stored artifact from any declared source version through the logical chain. */
+function restorePhysical(version: number, rows: readonly SessionFormatEvent[]) {
+  const reader = createCoharnessJsonlFormatCatalogWithChildren([]).createRestore(
+    { type: 'session', version, id: 's', createdAt: 1, delegationDepth: 0 },
+    { recovery: 'strict', validation: 'current' },
+  )
+  for (const row of rows) reader.decodeRow(row)
+  return reader.finish()
+}
+
 function migrateVersion(
   version: number,
   events: readonly SessionFormatEvent[],
@@ -1191,6 +1200,51 @@ describe('dialect member admission', () => {
       }),
       event('user/message', 0, USER_MESSAGE),
     ]), {}, 0)).toThrow()
+  })
+
+  it.each([0, 1, 2])('keeps v%s attachment positions distinct from subsequent rows', (version) => {
+    const rows = turnWithStep([
+      event('user/message', 0, { ...USER_MESSAGE, source: DIALECT_USER_SOURCE }),
+      event('userdoc/attached', 0, USERDOC_ATTACHED),
+      event('session/title', 0, { title: 't', messageSeqs: [2], source: { kind: 'provider', provider: 'p', model: { provider: 'p', model: 'm' } } }),
+    ])
+    const physical = restorePhysical(version, rows)
+    const restored = migrateVersion(version, rows, {}, 0)
+    expect(restored.events.map(item => item.type)).toEqual([
+      'turn/start', 'step/start', 'system/message', 'user/message', 'userdoc/attached', 'session/title', 'step/end', 'turn/end',
+    ])
+    expect(restored.events[5]?.data).toMatchObject({ messageSeqs: [3] })
+    expect(physical.events).toEqual(restored.events)
+  })
+
+  it.each([2, 4])('refuses a duplicated or skipped V2 attachment position %s', (seq) => {
+    const rows = turnWithStep([
+      event('user/message', 0, { ...USER_MESSAGE, source: DIALECT_USER_SOURCE }),
+      event('userdoc/attached', 0, USERDOC_ATTACHED),
+    ])
+    rows[3] = event('userdoc/attached', seq, USERDOC_ATTACHED)
+    expect(() => migrate(rows)).toThrow('stored Session events must be dense')
+    expect(() => restorePhysical(2, rows)).toThrow()
+  })
+
+  it('keeps an early step-free turn closed when a later step supplies the system head', () => {
+    const rows = [
+      event('turn/start', 0, { turn: 1 }),
+      event('user/message', 1, USER_MESSAGE),
+      event('turn/end', 2, { turn: 1, reason: { kind: 'aborted' } }),
+      event('turn/start', 3, { turn: 2 }),
+      event('user/message', 4, { ...USER_MESSAGE, id: 'u-2' }),
+      event('step/start', 5, { turn: 2, step: 1 }),
+      event('step/end', 6, { turn: 2, step: 1 }),
+      event('turn/end', 7, { turn: 2, reason: { kind: 'completed' } }),
+    ]
+    const physical = restorePhysical(2, rows)
+    const { events } = migrate(rows)
+    expect(events.map(item => item.type)).toEqual([
+      'turn/start', 'turn/end', 'turn/start', 'step/start', 'system/message', 'user/message', 'user/message', 'step/end', 'turn/end',
+    ])
+    expect(events.slice(5, 7).map(item => item.data)).toMatchObject([{ id: 'u-1' }, { id: 'u-2' }])
+    expect(physical.events).toEqual(events)
   })
 
   it('carries userdoc/attached through the chain unchanged', () => {

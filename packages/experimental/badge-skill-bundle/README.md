@@ -37,7 +37,7 @@ The switch adds or removes a Host-wide skill provider for existing and new Agent
 <details>
 <summary>Implementation details — click to expand</summary>
 
-[`cordis.patch.yml`](cordis.patch.yml) enables the `skill-badge` provider row the shipped composition already declares parked disabled; deselecting restores the parked state. Later root patches can disable that row; an override alone does not select the bundle. The [profile composer](../../boot/app-boot/README.md) owns patch ordering and errors.
+[`cordis.patch.yml`](cordis.patch.yml) inserts the `skill-badge` provider only when this bundle is selected. Deselecting it removes that contribution. The [profile composer](../../boot/app-boot/README.md) owns patch ordering and errors.
 
 </details>
 
@@ -64,7 +64,7 @@ The layer adds no request content directly; the capability implementation owns c
 <a id="known-limitations-and-deferred-work"></a>
 
 - A preset must include skill discovery and loading to use the badge. The minimal preset does not gain skill tools from this bundle.
-- A profile patch or `--patch` overlay that targets `skill-badge` by id matches the shipped parked row whether or not this bundle is selected; the bundle's own flip is what carries the user-visible switch.
+- A later patch targeting `skill-badge` by id needs that row to exist. An override alone does not select the bundle.
 
 -----
 

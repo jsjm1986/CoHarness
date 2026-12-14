@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-provider-editor-draft-identity.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-provider-editor-draft-identity.md
+document:
+  en: 8a77a02e812cb47d6ffe3c9bf23872886fdef729
+  zh: 52d1068917c238995a236286c778d56c4472608b
+/agent-note-provider-draft-ownership:
+  en: cf7e401cb4fc0c83
+  zh: e34f6735abbc464f
+/agent-note-provider-draft-ownership/problem:
+  en: d5b91d7343d1c907
+  zh: 1c8bf906f24f3937
+/agent-note-provider-draft-ownership/decision:
+  en: a05ab681868e7a07
+  zh: 8fc2410b5016eaa6
+/agent-note-provider-draft-ownership/alternatives-considered:
+  en: 18be65ed77514d10
+  zh: b54e09313058ed41
+/agent-note-provider-draft-ownership/consequences:
+  en: 0d5d3b573dfefa37
+  zh: a019a53814c58c4f

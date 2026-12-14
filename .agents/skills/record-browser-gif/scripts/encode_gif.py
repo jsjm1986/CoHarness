@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import shutil
 import subprocess
 import tempfile
@@ -202,7 +203,8 @@ def main() -> None:
         fail(f"all frames must have identical dimensions, got {sorted(dimensions)}")
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="record-browser-gif-") as temporary:
+    with tempfile.TemporaryDirectory(prefix=".record-browser-gif-", dir=output.parent) as temporary:
+        staged = Path(temporary) / "validated.gif"
         manifest = Path(temporary) / "frames.ffconcat"
         write_concat_manifest(manifest, frames, durations)
         scale = f"scale='min({args.max_width},iw)':-2:flags=lanczos"
@@ -229,33 +231,42 @@ def main() -> None:
             "0",
             "-t",
             f"{expected_duration:.6f}",
-            "-y" if args.force else "-n",
-            str(output),
+            "-n",
+            str(staged),
         ]
         try:
             subprocess.run(command, check=True)
         except subprocess.CalledProcessError as error:
             fail(f"ffmpeg failed with exit code {error.returncode}")
 
-    stream = probe_stream(ffprobe, output)
-    width = stream_int(stream, "width", output)
-    height = stream_int(stream, "height", output)
-    encoded_frames = stream_int(stream, "nb_frames", output)
-    try:
-        actual_duration = float(stream["duration"])
-    except (KeyError, TypeError, ValueError):
-        fail(f"missing duration in media probe for {output}")
-    tolerance = max(0.2, 2 / args.fps)
-    if abs(actual_duration - expected_duration) > tolerance:
-        fail(f"expected about {expected_duration:.3f}s, encoded {actual_duration:.3f}s")
-    if width > args.max_width:
-        fail(f"expected width at most {args.max_width}, encoded {width}")
-    if encoded_frames < 2:
-        fail(f"expected an animated GIF, encoded {encoded_frames} frame")
+        stream = probe_stream(ffprobe, staged)
+        width = stream_int(stream, "width", staged)
+        height = stream_int(stream, "height", staged)
+        encoded_frames = stream_int(stream, "nb_frames", staged)
+        try:
+            actual_duration = float(stream["duration"])
+        except (KeyError, TypeError, ValueError):
+            fail(f"missing duration in media probe for {output}")
+        tolerance = max(0.2, 2 / args.fps)
+        if abs(actual_duration - expected_duration) > tolerance:
+            fail(f"expected about {expected_duration:.3f}s, encoded {actual_duration:.3f}s")
+        if width > args.max_width:
+            fail(f"expected width at most {args.max_width}, encoded {width}")
+        if encoded_frames < 2:
+            fail(f"expected an animated GIF, encoded {encoded_frames} frame")
 
-    byte_size = output.stat().st_size
-    if byte_size > args.max_bytes:
-        fail(f"output is {byte_size} bytes, above --max-bytes {args.max_bytes}")
+        byte_size = staged.stat().st_size
+        if byte_size > args.max_bytes:
+            fail(f"output is {byte_size} bytes, above --max-bytes {args.max_bytes}")
+
+        if args.force:
+            staged.replace(output)
+        else:
+            # Publishing without replacement must also handle a file created during encoding.
+            try:
+                os.link(staged, output)
+            except FileExistsError:
+                fail(f"output already exists (pass --force to replace it): {output}")
 
     print(
         json.dumps(

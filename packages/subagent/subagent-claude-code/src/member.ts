@@ -117,7 +117,7 @@ class ClaudeMemberSession implements ExternalMemberSession {
           yield { bound: this.externalId }
         }
         if (message.type !== 'result') continue
-        if (message.subtype === 'success') {
+        if (message.subtype === 'success' && !message.is_error) {
           result = {
             text: message.result,
             usage: {

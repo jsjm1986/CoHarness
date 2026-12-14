@@ -380,6 +380,17 @@ describe('PluginManagerPage', () => {
     expect(failed.actions.setEnabled).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['bootstrap module dsh-x requires a page reload', zh.clientSyncReloadRequired],
+    ['bootstrap module dsh-y requires a page reload', zh.clientSyncFailed],
+    ['import failed', zh.clientSyncFailed],
+  ])('shows the appropriate Chinese guidance for %s', (message, expected) => {
+    const tab = renderTab({}, {}, {}, {}, [], { syncing: false, failures: [{ id: 'dsh-x', message }] })
+    tab.setLanguage(zh)
+    expect(screen.getByRole('alert').textContent).toBe(expected)
+    expect(tab.actions.retryClient).not.toHaveBeenCalled()
+  })
+
   it('labels the runtime scope the page edits once the account is verified', () => {
     const unverified = renderTab()
     expect(document.querySelector('[data-plugin-scope-line]')).toBeNull()
@@ -1493,7 +1504,11 @@ describe('PluginManagerPage', () => {
     expect(within(detail).getAllByRole('listitem').filter(item => item.hasAttribute('data-plugin-row'))).toHaveLength(3)
     fireEvent.change(filter, { target: { value: 'nothing' } })
     expect(within(detail).getByText(en.partsFilterEmpty)).toBeTruthy()
+    set({ packages: [pkg({ rows: rows.slice(0, 10) })] })
+    expect(within(detail).getByRole('searchbox', { name: en.partsFilter })).toBe(filter)
     fireEvent.change(filter, { target: { value: '' } })
+    expect(within(detail).queryByRole('searchbox', { name: en.partsFilter })).toBeNull()
+    expect(detail.querySelectorAll('[data-plugin-row]')).toHaveLength(10)
     // A bundle that is off shows its rows without switches.
     set({ packages: [pkg({ enabled: false, rows: rows.slice(0, 2).map(item => ({ ...item, enabled: false, phase: null })) })] })
     expect(within(detail).queryByRole('switch', { name: en.partToggle.replace('{name}', 'dsh-better-sidebar') })).toBeNull()
@@ -1517,6 +1532,23 @@ describe('PluginManagerPage', () => {
       fireEvent(field, event)
       expect(event.defaultPrevented).toBe(false)
     }
+
+    it('leaves Escape to the input method before folding the registry menu', () => {
+      const { actions } = renderTab({ install: open })
+      const field = screen.getByRole('textbox', { name: inputName })
+      const escape = () => fireEvent.keyDown(field, { key: 'Escape' })
+      fireEvent.keyDown(field, { key: 'Escape', isComposing: true })
+      fireEvent.compositionStart(field)
+      expect(escape()).toBe(true)
+      fireEvent.compositionEnd(field)
+      expect(escape()).toBe(true)
+      expect(actions.toggleRegistryOptions).not.toHaveBeenCalled()
+      fireEvent.keyUp(field, { key: 'Escape' })
+      escape()
+      expect(actions.toggleRegistryOptions).toHaveBeenCalledOnce()
+      expect(actions.closeInstall).not.toHaveBeenCalled()
+    })
+
 
     it('guards active composition and the first 10ms after compositionend without native flags', () => {
       const { actions } = renderTab({ install: open })
@@ -2220,7 +2252,8 @@ describe('PluginManagerPage', () => {
       const { actions, set } = renderTab({ notice: { kind: 'restart', packageName: 'x', reason: 'no-hmr', seq: 1 } })
       expect(screen.getByRole('alert').textContent).toContain(en.restartNotice.replace('{reason}', en.restartReasonNoHmr))
       // A Host that names no reason still asks for the restart.
-      set({ notice: { kind: 'restart', packageName: 'x', reason: undefined, seq: 9 } })
+      set({ notice: { kind: 'restart', packageName: 'x', reason: undefined, seq: 9, warnings: ['other: restore failed'] } })
+      expect(screen.getByRole('alert').textContent).toContain('other: restore failed')
       expect(screen.getByRole('alert').textContent).toContain(en.restartNotice.replace(' {reason}', ''))
       set({ notice: { kind: 'overridden', packageName: 'pkg-1', seq: 2 } })
       expect(screen.getByRole('alert').textContent).toContain(en.overriddenNotice.replace('{name}', 'pkg-1'))

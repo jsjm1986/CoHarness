@@ -299,6 +299,34 @@ function parseManifest(value: unknown): Manifest {
   }
 }
 
+/**
+ * Validate the reserved destination and any published reference on a decoded upload record.
+ * @param root - document storage root.
+ * @param id - requested upload identifier.
+ * @param manifest - decoded session record.
+ * @throws UserDocError when the receipt cannot be reconciled with this request.
+ */
+export function validateUploadTarget(root: string, id: string, manifest: Manifest): void {
+  try {
+    const target = pathForDocId(root, manifest.docId)
+    if (manifest.uploadId !== id || target !== manifest.targetPath || basename(target) !== manifest.name
+      || pathForDirectoryId(root, manifest.directoryId) !== dirname(target)) throw new Error('upload target metadata is inconsistent')
+    if (manifest.ref !== undefined) {
+      const refPath = pathForDocId(root, String(manifest.ref.docId))
+      // Replaying a managed publication may return a later name for the same upload.
+      const identity = manifest.ref.identity
+      const sameUpload = manifest.formatVersion === 3 && manifest.state === 'complete'
+        && identity?.origin === 'upload' && identity.incarnationId === id && identity.createdBy === manifest.ownerId
+      if (refPath !== manifest.ref.path || (refPath !== target && !sameUpload)
+        || manifest.ref.name !== basename(refPath) || manifest.ref.bytes !== manifest.bytes) {
+        throw new Error('upload publication metadata is inconsistent')
+      }
+    }
+  } catch (error) {
+    throw new UserDocError('The resumable upload target is invalid.', DOCUMENT_UPLOAD_NOT_FOUND_CODE, { cause: error })
+  }
+}
+
 /** The callback borrows one opened regular file; the owner closes it after callback settlement. */
 async function withUploadReadFile<T>(
   path: string, code: UserDocError['code'], operation: (handle: FileHandle, size: number) => Promise<T>,
@@ -829,18 +857,7 @@ export class LocalUploadManager {
       throw error
     }
     const manifest = await readManifest(manifestPath(this.controlRoot, id), this.manifestMaxBytes)
-    try {
-      const target = pathForDocId(this.root, manifest.docId)
-      if (manifest.uploadId !== id || target !== manifest.targetPath || basename(target) !== manifest.name
-        || pathForDirectoryId(this.root, manifest.directoryId) !== dirname(target)) throw new Error('upload target metadata is inconsistent')
-      if (manifest.ref !== undefined) {
-        const refPath = pathForDocId(this.root, String(manifest.ref.docId))
-        if (refPath !== manifest.ref.path || refPath !== target || manifest.ref.name !== basename(refPath)
-          || manifest.ref.bytes !== manifest.bytes) throw new Error('upload publication metadata is inconsistent')
-      }
-    } catch (error) {
-      throw new UserDocError('The resumable upload target is invalid.', DOCUMENT_UPLOAD_NOT_FOUND_CODE, { cause: error })
-    }
+    validateUploadTarget(this.root, id, manifest)
     if (options.owner !== undefined && manifest.ownerId !== options.owner.id) {
       throw new UserDocError('The upload session was not found.', DOCUMENT_UPLOAD_NOT_FOUND_CODE)
     }

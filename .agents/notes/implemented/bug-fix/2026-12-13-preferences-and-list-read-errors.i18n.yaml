@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-preferences-and-list-read-errors.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-preferences-and-list-read-errors.md
+document:
+  en: abf6091e9f3036aa3766053c8a4933f1e894cfea
+  zh: f93ec0955e917efd021425ae00651eda07e4b04a
+/agent-note-account-preferences-and-plugin-refresh-errors:
+  en: b09b07c856bdcc43
+  zh: 3b8cff6c45dc5d28
+/agent-note-account-preferences-and-plugin-refresh-errors/problem:
+  en: d4dcf66c9c6bea64
+  zh: bf2573ea673555bb
+/agent-note-account-preferences-and-plugin-refresh-errors/decision:
+  en: 295b4c8a623b46c1
+  zh: 9dd18b9a22a56d23
+/agent-note-account-preferences-and-plugin-refresh-errors/alternatives-considered:
+  en: 636620974d7bacbf
+  zh: 8cd4d3a57436fd83
+/agent-note-account-preferences-and-plugin-refresh-errors/consequences:
+  en: ad7f6dd23bccaf49
+  zh: 5784453c9b629621

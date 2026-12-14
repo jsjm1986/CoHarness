@@ -6,8 +6,8 @@
 - button "Submit review"
 - button "Open in browser":
   - img
-- button "All 1 files":
-  - text: All 1 files
+- button "All files (1)":
+  - text: All files (1)
   - img
 - 'button "Review layer: All"':
   - text: All
@@ -23,7 +23,7 @@
 - button "Side by side" [pressed]:
   - img
 - button "Wrap lines" [pressed]
-- region "All 1 files":
+- region "All files (1)":
   - button "Collapse controls.ts" [expanded]:
     - img
   - text: controls.ts

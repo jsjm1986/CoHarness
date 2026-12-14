@@ -8,15 +8,13 @@ import {
   boundOutput,
   formatList,
   formatRead,
-  inDirectory,
-  matchesQuery,
   nonNegativeInteger,
   normalizeDirectory,
   normalizeDocumentId,
   normalizeQuery,
-  orderRows,
   positiveInteger,
   rowFor,
+  readPosition,
   type PersonalDocumentRow,
 } from '../src/format.ts'
 
@@ -83,26 +81,6 @@ describe('personal-document formatting helpers', () => {
     expect(rootRow.folder).toBe('')
     expect(nestedRow.folder).toBe('reports')
     expect(rootRow).not.toHaveProperty('path')
-    expect(inDirectory(rootRow, '')).toBe(true)
-    expect(inDirectory(nestedRow, 'reports')).toBe(true)
-    expect(inDirectory(nestedRow, 'report')).toBe(false)
-  })
-
-  it('matches names and ids and orders ties deterministically', () => {
-    const annual = row('reports/annual.txt', 'Annual.txt', 10)
-    const budget = row('reports/budget.txt', 'Budget.txt', 10)
-    const sameNameLaterId = row('reports/z.txt', 'Budget.txt', 10)
-    const old = row('old.txt', 'Old.txt', 1)
-    const unknownA = row('unknown-a.txt', 'Unknown A.txt', Number.NaN)
-    const unknownB = row('unknown-b.txt', 'Unknown B.txt', Number.NaN)
-    expect(matchesQuery(annual, '')).toBe(true)
-    expect(matchesQuery(annual, 'annual')).toBe(true)
-    expect(matchesQuery(annual, 'REPORTS/')).toBe(true)
-    expect(matchesQuery(annual, 'missing')).toBe(false)
-    expect(orderRows([old, sameNameLaterId, budget, annual])).toEqual([annual, budget, sameNameLaterId, old])
-    expect(orderRows([unknownB, unknownA])).toEqual([unknownA, unknownB])
-    // Exercise the greater-than side of the code-unit comparator as well.
-    expect(orderRows([annual, budget])).toEqual([annual, budget])
   })
 
   it('bounds output with a recovery marker and validates the cap', () => {
@@ -129,6 +107,42 @@ describe('personal-document formatting helpers', () => {
     expect(formatList(rows, 2, 0, '', '', 120)).toContain('Listing output was capped.')
   })
 
+  it('keeps a usable position when the output budget cuts a long line or a later row', () => {
+    const body = '🙂'.repeat(200) + '\nthe end'
+    const data = new TextEncoder().encode(body)
+    const doc = { ...ref('notes.txt'), bytes: data.byteLength }
+    let start = readPosition(doc)
+    let seen = ''
+    for (let index = 0; index < 20; index++) {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(data.slice(start.byte))
+      const page = formatRead(doc, { text, truncatedBytes: false }, start.line, 3, 300, start)
+      expect(Buffer.byteLength(page)).toBeLessThanOrEqual(300)
+      seen += /1(?: \(continued\))?: (🙂+)/u.exec(page)?.[1] ?? ''
+      const cursor = /cursor="([^"]+)"/u.exec(page)?.[1]
+      if (cursor === undefined) {
+        expect(page).toContain('2: the end')
+        break
+      }
+      const next = readPosition(doc, cursor)
+      expect(next.byte).toBeGreaterThan(start.byte)
+      start = next
+    }
+    expect(seen).toBe('🙂'.repeat(200))
+    expect(formatRead(doc, { text: '', truncatedBytes: true }, 1, 2, 4096)).toContain('Increase maxReadBytes')
+    expect(formatRead(doc, { text: 'a\nb\nc', truncatedBytes: false }, 1, 3, 130)).toContain('1: a\n2: b\n3: c')
+    const lines = { text: 'a\n'.repeat(100), truncatedBytes: false }
+    const first = formatRead(doc, lines, 1, 100, 280)
+    const next = readPosition(doc, /cursor="([^"]+)"/u.exec(first)?.[1])
+    expect(next.line).toBeGreaterThan(1)
+    expect(first).toContain(`\n${next.line - 1}: a\n\nMore`)
+    expect(next.byte).toBe((next.line - 1) * 2)
+    const many = formatRead(doc, { text: 'x\ny', truncatedBytes: false }, 1_000_000, 1, 1024, {
+      byte: 100, line: 1_000_000, mode: 'line',
+    })
+    expect(many).toContain('cursor="102:1000001:line:')
+    expect(many).not.toContain('offset=')
+  })
+
   it('renders normalized line windows and continuation states', () => {
     const document = ref('notes.txt', 'notes.txt', 1)
     const rendered = formatRead(document, { text: 'one\r\ntwo\rthree', truncatedBytes: false }, 1, 2, 4096)
@@ -140,7 +154,7 @@ describe('personal-document formatting helpers', () => {
     expect(trailingNewline).not.toContain('3: ')
     expect(formatRead(document, { text: '', truncatedBytes: false }, 1, 2, 4096)).toContain('(No lines available at offset 1.)')
     expect(formatRead(document, { text: 'one', truncatedBytes: true }, 1, 2, 4096)).toContain('More content is available.')
-    expect(formatRead(document, { text: 'one\ntwo-partial', truncatedBytes: true }, 1, 2, 4096)).toContain('increase maxReadBytes')
+    expect(formatRead(document, { text: 'one\ntwo-partial', truncatedBytes: true }, 1, 2, 4096)).toContain('offset=2, cursor="4:2:line:')
     expect(formatRead(document, { text: 'one', truncatedBytes: false }, 9, 2, 4096)).not.toContain('More content is available.')
     expect(formatRead(document, { text: 'x'.repeat(100), truncatedBytes: false }, 1, 1, 120)).toContain('Document output was capped.')
   })

@@ -78,7 +78,7 @@ No direct effect; invoked business Services own any model-visible result.
 - The Connection adapter maps ordinary dispatch failures and business exceptions to the RPC `internal` code with empty details; lookup-policy errors carried by `TypertLookupFailure` are returned unchanged. Structured `TypertGatewayError` categories remain available only to same-process callers.
 - SRC mode supports unique identifier parameters without destructuring, defaults, or rest parameters. It validates JSON safety rather than generated business types and never infers optional fields.
 - Only strict generated contributions can mount on the Client face. SRC markers have no Client codec or type projection.
-- The package dispatches unary methods only. Incremental Session data uses a separate named-stream protocol over the same Connection.
+- The gateway dispatches unary methods and typed streams. The Web terminal controller exposes `retain` and `follow` as streams. Incremental Session data uses a separate named-stream protocol on the same Connection.
 - Lookup resolvers are configured per key; an individual Remote parameter or endpoint cannot currently select a live-only policy under the same `agent`/`session` key.
 - Forwarded events reach `$on` exactly as the Host emitted them: no payload projection or redaction, no Scope-bound subscription, and no replay after a reconnect.
 

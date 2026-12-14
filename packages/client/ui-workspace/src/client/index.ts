@@ -37,7 +37,7 @@ import {
   type WorkspaceBrowserInjected, type WorkspacePickerInjected,
 } from './contract/slots.ts'
 import { pinOrderAccounts, pinOrderSource } from './pin-order.ts'
-import { createWorkspaceShortcutControls, installWorkspaceShortcuts } from './shortcuts.ts'
+import { createWorkspaceShortcutControls, installWorkspaceShortcuts, reportForkFailure } from './shortcuts.ts'
 import { createWorkspaceViewStore } from './stores.ts'
 import { workspaceLabel } from './tree.ts'
 import { derive, derivePair } from './session-actions/derived.ts'
@@ -175,8 +175,8 @@ export function apply(ctx: ClientContext): void {
   }, (ids) => { inputDraftSessions.set(ids) }), 'ui-workspace: composer-owned blank rows')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-workspace: dictionaries')
 
-  const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (query, signal, progress) => {
-    const result = await ctx.sessions.search(query, signal, progress)
+  const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (query, signal, progress, archived) => {
+    const result = await ctx.sessions.search(query, signal, progress, archived)
     if (!result.ok) throw new Error(result.error.message)
     return result.value
   }
@@ -295,12 +295,16 @@ export function apply(ctx: ClientContext): void {
   // host's fork refusal; the pointer menu swallows it, the command reports it.
   const forkSession = (sessionId: SessionId, onCreated?: (childId: SessionId) => void): Promise<SessionId> => {
     const navigation = AbortSignal.any([ctx.sessions.beginNavigation(), lifetime.signal])
-    return withSessionTarget(sessionId, () => ctx.sessions.fork({ sessionId, increaseTitle: true }))
-      .then(async (childId) => {
-        onCreated?.(childId)
-        await openSession(childId, navigation)
-        return childId
-      })
+    let retryTitle: string | undefined
+    return withSessionTarget(sessionId, () => ctx.sessions.fork({
+      sessionId, increaseTitle: true,
+      onRenameFailure: (title) => { retryTitle = title },
+    })).then(async (childId) => {
+      onCreated?.(childId)
+      await openSession(childId, navigation)
+      if (retryTitle !== undefined && !navigation.aborted) requestSessionRename(childId, retryTitle)
+      return childId
+    })
   }
   // One viewing-store instance, created here: the browser declares the
   // handle, the pin callback fronts the same instance's saved orders, and
@@ -525,9 +529,7 @@ export function apply(ctx: ClientContext): void {
   })
   const forkInjected = (): ForkSessionInjected => ({
     forkSession: (sessionId) => {
-      uiWorkspace.forkSession(sessionId).catch(() => {
-        // Fork or child-rename failure keeps the current selection.
-      })
+      void uiWorkspace.forkSession(sessionId).catch((error: unknown) => { reportForkFailure(shortcutControls, error) })
     },
   })
   const sessionIdInjected = (): SessionIdInjected => ({

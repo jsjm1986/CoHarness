@@ -43,7 +43,7 @@ import { createTrajectoryDurationStore } from '../src/client/duration-store.ts'
 import { createTrajectoryWrapStore } from '../src/client/wrap-store.ts'
 import { TrajectorySearchIndex } from '../src/client/trajectory-search-index.ts'
 import type { TrajectorySnapshot } from '../src/client/trajectory-contract.ts'
-import { deriveTrajectoryTimeline } from '../src/client/timeline.ts'
+import { captureTimelineSelection, deriveTrajectoryTimeline, projectTimelineSelection } from '../src/client/timeline.ts'
 import { t as tTrajectory, tZh } from './locale.client.ts'
 
 function TrajectoryTimeline(
@@ -1061,6 +1061,19 @@ describe('timeline projection', () => {
     expect((selectedRange?.end ?? 0) - (selectedRange?.start ?? 0)).toBeGreaterThan(4)
     expect(selectedRange?.start).toBeGreaterThanOrEqual(fullRange?.start ?? 0)
     expect(selectedRange?.end).toBeLessThanOrEqual(fullRange?.end ?? 0)
+  })
+
+  it('keeps the selected sequence records when older history shifts the timeline', () => {
+    const rows = (ids: string[]) => [{ turn: 1, groups: [{ title: '', cells: ids.map((recordId, i) => ({
+      recordId, index: i + 1, kind: 'message' as const, timeSeconds: 1, text: recordId,
+    })) }] }]
+    const original = rows(['c', 'd', 'e'])
+    const selected = captureTimelineSelection(original, { start: 0, end: 1.5 }, 'sequence')
+    if (selected === null) throw new Error('expected a sequence selection')
+    const moved = projectTimelineSelection(rows(['a', 'b', 'c', 'd', 'e']), selected)
+    expect(moved?.range).toEqual({ start: 2, end: 3.5 })
+    expect(moved?.indexes).toEqual(new Set([3, 4]))
+    expect(projectTimelineSelection(rows(['a', 'b', 'd', 'e']), selected)).toBeNull()
   })
 
   it('uses equal-width operation slots and stable semantic lanes', () => {

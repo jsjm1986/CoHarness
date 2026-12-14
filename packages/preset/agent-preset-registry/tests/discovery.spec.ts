@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { COMPOSITION_FILE, discoverPresets, scanRoot } from '@deepseek-ai/dsh-agent-preset-registry'
+import { comparePresets } from '../src/discovery.ts'
 
 const fsHarness = vi.hoisted(() => ({
   nextReadError: undefined as NodeJS.ErrnoException | undefined,
@@ -34,6 +35,11 @@ beforeEach(() => {
 })
 
 describe('display order', () => {
+  it('sorts presets without an order by id regardless of discovery order', () => {
+    const rows = [{ id: 'zulu' }, { id: 'alpha' }, { id: 'first', order: 2 }]
+    expect(rows.sort(comparePresets).map(row => row.id)).toEqual(['first', 'alpha', 'zulu'])
+  })
+
   it('puts declared order first, then everything else by id', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-order-'))
     for (const [id, order] of [['zulu', 1], ['alpha', 2]] as const) {

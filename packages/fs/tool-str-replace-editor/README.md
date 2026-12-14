@@ -7,7 +7,7 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
-Standalone model-facing `str_replace_editor` over `ctx.fs`. It can be composed with persistent Bash, one-shot Bash, sandboxed Bash, or another terminal surface.
+Standalone model-facing `str_replace_editor` over `ctx.fs`. It can be composed with persistent Bash, one-shot Bash, sandboxed Bash, or another terminal surface. Replacement and insertion preserve a leading UTF-8 byte order mark outside the matched text.
 
 ## Summary
 
@@ -63,7 +63,7 @@ Views return numbered text or a shallow directory listing. Calls expose file loc
 
 #### Token effect
 
-Data-dependent and bounded by `maxOutputChars` plus the fixed clipping notice.
+Data-dependent and bounded by `maxOutputChars` plus the fixed clipping notice. File views also respect the provider’s `editMaxBytes` input limit. A directory view inspects at most `maxOutputChars` entries across both levels, counting hidden names, with one extra entry to detect truncation.
 
 #### KV Cache effect
 
@@ -72,7 +72,7 @@ Append-only tool results follow the reusable request prefix.
 ## Known Limitations and Deferred Work
 
 - Operations target UTF-8 text; binary files are unsupported.
-- `str_replace` intentionally rejects zero or multiple matches and has no `replace_all` argument.
+- `str_replace` requires exactly one matching start position, including overlapping occurrences. It has no `replace_all` argument.
 - Every mutation goes through `fs/write-intent` or `fs/edit-intent`, resolves the current session sandbox policy, and delegates enforcement to the mounted filesystem and policy plugins.
 
 <a id="dev-note"></a>

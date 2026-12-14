@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/plugin-market-index/README.md
 document:
-  en: 82b0ab05d83696e12de61bb75664c35eb386e42c
-  zh: 4572597d3a152a34d66569682a7b4f663a5567e6
+  en: f2c6335aed9a9d563cbfab824c1459be5b942a25
+  zh: cb06eb2a3b11d3c8c0540eb7e8b252ae8b97971f
 /:
   en: be1a45173d5c1ce7
   zh: a9a5a976e40e4a8a
@@ -18,8 +18,8 @@ document:
   en: cd2a60a905c978d6
   zh: cc71d387d0cbd442
 /dsh-plugin-market-index/use-this-package:
-  en: 8eac2625e2e366a8
-  zh: 652131f240e929e0
+  en: fc4c08d2aab7e215
+  zh: 737a7082ecd8d8a2
 /dsh-plugin-market-index/api:
   en: e0e4444616427bf2
   zh: 3960a7602bb17705

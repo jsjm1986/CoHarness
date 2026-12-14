@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/boot/plugin-manager/README.md
 document:
-  en: e596807b0c7173d3a8a6ea3a95a3f46e82367a1e
-  zh: c95404993f42e6b86ff97e9dfa8d5c49dcd0bcc6
+  en: facc34ad8fb03f0838b50a982651eef5f1fb2857
+  zh: e70ccdfa80dd9b00901dacd9cd08e53f1f693b82
 /:
   en: 65283627208ef4c9
   zh: aa3f833ec24bb65a
@@ -18,8 +18,8 @@ document:
   en: 87679c51aa3693f5
   zh: 11684a48a5806afb
 /deepseek-ai-dsh-plugin-manager/use-this-package:
-  en: 7e8f70ebd8b2a6b1
-  zh: 972f610916026d08
+  en: c7b1fb96c2407128
+  zh: 50e5c176a50ce9c5
 /deepseek-ai-dsh-plugin-manager/use-this-package/version-compatibility-and-exemptions:
   en: 920c0acb3b9feaf3
   zh: ba6e832a256880a7
@@ -27,8 +27,8 @@ document:
   en: 5c1736650702cfcb
   zh: e0e3bda89c10f727
 /deepseek-ai-dsh-plugin-manager/understand-the-implementation:
-  en: e7bda76ea497b14d
-  zh: 76125a866ac6f39a
+  en: 5089ee14f175adc2
+  zh: 3e0e6a58279c4019
 /deepseek-ai-dsh-plugin-manager/further-exploration:
   en: 2889b65d85653d16
   zh: 7936f9b4a51b5342

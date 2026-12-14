@@ -14,7 +14,7 @@
  * rows the user can still fill in by hand.
  */
 
-import { useId, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button, IconChevronRightOutline14, IconTrashOutline16, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { formatCapacity, parseCapacity } from './DeepSeekModelsEditor.tsx'
@@ -385,7 +385,16 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     )
   }
 
+  const discovery = useRef(0)
+  useLayoutEffect(() => {
+    setBusy(false)
+    setFailure(undefined)
+    setCandidates(undefined)
+    return () => { discovery.current++ }
+  }, [probe.settingsNs, probe.provider, probe.baseURL, probe.api, probe.apiKey])
+
   const fetchModels = async (): Promise<void> => {
+    const request = ++discovery.current
     setBusy(true)
     setFailure(undefined)
     try {
@@ -395,6 +404,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         ...probe.api === undefined ? {} : { api: probe.api },
         ...probe.apiKey === undefined ? {} : { apiKey: probe.apiKey },
       })
+      if (request !== discovery.current) return
       if (!response.ok) {
         setFailure(response.error.message)
         return
@@ -411,11 +421,9 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
       setCandidates(found)
       setPicked(new Set(found.filter(model => !known.has(model.id)).map(model => model.id)))
     } catch (error) {
-      // The transport rejected rather than answering; without this the button
-      // would stay busy with nothing shown.
-      setFailure(messageOf(error))
+      if (request === discovery.current) setFailure(messageOf(error))
     } finally {
-      setBusy(false)
+      if (request === discovery.current) setBusy(false)
     }
   }
 
@@ -428,16 +436,14 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const adoptPicked = (): void => {
     /* v8 ignore next -- the dialog only renders with candidates loaded */
     if (candidates === undefined) return
-    const byId = new Map(models.map(model => [textOf(model, 'id'), model]))
+    const known = new Set(models.map(model => textOf(model, 'id')))
+    const next = [...models]
     for (const candidate of candidates) {
-      if (!picked.has(candidate.id)) continue
-      // A row the user already tuned wins over the provider's own numbers.
-      // Keyed by id, so a half-typed row whose id is still empty is not a
-      // match and the candidate joins as its own row — correct, since a row
-      // without an id is not yet a model and the create/apply gates refuse it.
-      byId.set(candidate.id, byId.get(candidate.id) ?? adopt(candidate))
+      if (!picked.has(candidate.id) || known.has(candidate.id) || !candidate.id.trim()) continue
+      known.add(candidate.id)
+      next.push(adopt(candidate))
     }
-    onChange([...byId.values()])
+    if (next.length !== models.length) onChange(next)
     closePicker()
   }
 
@@ -492,7 +498,11 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               type="button"
               className={styles['linkButton']}
               disabled={disabled}
-              onClick={props.onReset}
+              onClick={() => {
+                setEditing(new Map())
+                setExpanded(new Set())
+                props.onReset?.()
+              }}
             >
               {t('resetModels')}
             </button>

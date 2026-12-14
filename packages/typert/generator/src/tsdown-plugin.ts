@@ -32,7 +32,7 @@ interface TypertPlugin {
 
 /** A module id whose path (before any `?query`) names a TypeScript source. */
 const TYPESCRIPT_MODULE = /^[^?]*\.[cm]?tsx?(?:\?|$)/
-const DECORATOR_SYNTAX = /^\s*@[A-Za-z_$][\w$]*/m
+const DECORATOR_SYNTAX = /(?:^|[\s{};*/])@[A-Za-z_$]/u
 
 // Full builds and typecheck own TypeScript diagnostics. Benchmark-only emission
 // defers them to the required full-build CI jobs; Typert generates reflection

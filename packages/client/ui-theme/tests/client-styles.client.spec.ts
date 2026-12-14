@@ -13,6 +13,12 @@ afterEach(() => {
 })
 
 describe('ui-theme client styles', () => {
+  it('gives component outlines a theme color and suppresses non-editable pointer rings', () => {
+    const focus = readFileSync(fileURLToPath(new NodeURL('../src/styles/focus.css', import.meta.url)), 'utf8')
+    expect(focus).toMatch(/body\s*\{[^}]*--dsw-focus-ring-color: var\(--dsw-alias-state-business-primary\)/)
+    expect(focus).toMatch(/:focus-visible:not\(:read-write\)\s*\{[^}]*--dsw-focus-ring-color: transparent/)
+  })
+
   it('mounts every global sheet in dependency order and removes them on dispose', async () => {
     const ctx = new Context()
     const fiber = ctx.plugin({

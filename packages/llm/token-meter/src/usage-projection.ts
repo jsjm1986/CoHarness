@@ -5,7 +5,7 @@
 import { z } from 'zod'
 import { lastAssistantStreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm-retry/types'
-import { SessionSeq } from '@deepseek-ai/dsh-session'
+import { isReplacementSurfaceEvent, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { ContextPressureProjection, TokenUsageProjection } from './projection.ts'
@@ -113,13 +113,13 @@ type ContextPressureState = z.infer<typeof contextPressureStateSchema>
 /**
  * Token-meter's session projection unit.
  *
- * Each v2 Assistant settlement contributes the last usage sample embedded in
- * its stream. `llm/retry-started` closes the replacement slot so the retried
- * attempt adds to the total.
+ * A final sample replaces provisional usage for the same attempt. Explicit
+ * retries and committed summary or tool-result replacements separate attempts
+ * within one step. Compaction's own model usage stays outside this total.
  */
 export const tokenUsageProjectionDefinition = {
   key: 'tokenUsage',
-  stateVersion: 3,
+  stateVersion: 4,
   stateSchema: tokenUsageStateSchema,
   init: () => ({ totals: zeroBuckets(), last: null }),
   apply: (state, event) => {
@@ -127,6 +127,12 @@ export const tokenUsageProjectionDefinition = {
       return state.last?.turn === event.data.turn && state.last.step === event.data.step
         ? { ...state, last: null }
         : state
+    }
+    // Overflow recovery retries only after a surface replacement. A pruned
+    // tool result can belong to an earlier step than the failed request.
+    if (state.last !== null && (event.type === 'user/message' || event.type === 'tool/result')
+      && isReplacementSurfaceEvent(event)) {
+      return { ...state, last: null }
     }
     if (event.type !== 'assistant/message' && event.type !== 'assistant/attempt') {
       return state

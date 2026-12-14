@@ -49,7 +49,9 @@ const eventRecords = current.events.map(sessionFormatCatalog.encodeCurrentEvent)
 
 Production 历史读取使用 `{ recovery: 'recoverable', validation: 'transformed' }`。Worker 与 fixture 校验使用 `{ recovery: 'strict', validation: 'current' }`。Transformed validation 会在迁移后执行已发布 current 规则，但对已经是 current 的输入有意跳过已安装语义校验。
 
-逻辑数据库迁移在后继头部将历史 Agent 预设名 `code` 解析为 `ptc`。脱离活动 Session 的读取与迁移发布共用这一别名规则。
+[V2 到 V3 的迁移](../session-format-v2-to-v3/README.zh.md#header-and-presets)会将头部与选择事件中的历史预设名 `code` 改为 `ptc`。从 V3 开始创建的会话保留名为 `code` 的自定义预设。
+
+在 CoHarness V2 中，附件和消息各占一个源序号。若某轮在首个步骤前结束，其结束事件排在下一轮之前。缓冲的消息在首条系统消息后按原顺序输出。多层派生以最后一个继承标记确定切分位置。显式计数必须与它一致，祖先的继承标记保留在历史中。
 
 该目录直接包含所有受支持的历史读取器。Profile 无法通过挂载功能插件来添加、移除或重新排列迁移边。它通过对 `dsh-session` 的对等依赖（peer dependency）获得已安装的当前事件词表与当前还原规则，而历史迁移边校验器保持冻结。浏览器安全的 `./message-projections` 导出为独立构造函数和 surface 折叠装配当前插件拥有的处理器，不挂载恢复监听器。
 

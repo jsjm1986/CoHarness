@@ -58,8 +58,6 @@ import {
 import type { SiblingNameReservation } from './names.ts'
 import type { SubagentCatalogEntry, SubagentIdentityProjection } from './projection-types.ts'
 import type {
-  ContinuableCreateRequest,
-  ContinuableCreateSpec,
   ContinuableStart,
   ContinuableStartSpec,
   SubagentInterruptAuthority,
@@ -153,14 +151,8 @@ interface ContinuationInspection extends AncestorInspection {
 
 /** Package-private hooks supplied by the owning service. */
 interface ContinuationHost {
-  /** Resolve one provider's detached continuable-creation contribution. */
-  prepareContinuable(name: string, request: ContinuableCreateRequest): Promise<ContinuableCreateSpec>
-  /**
-   * Provider-owned static route defaults merged under the request's
-   * `agentOptions`, or `undefined` when the provider derives its route from
-   * the parent.
-   */
-  agentRouteDefaults(name: string): SubagentProvider['agentRouteDefaults']
+  /** Validate the request and bind it to the exact registration used for preparation. */
+  admitProvider(spec: ContinuableStartSpec): { provider: SubagentProvider; assertCurrent: () => void }
   /** Build the lifecycle observer for one Activation residency epoch. */
   observeActivation(provider: string, childId: SessionId, carrier: Agent, parentSessionId: SessionId): ActivationObserver
   /** Read the current descriptor identity through the service-owned projection. */
@@ -203,6 +195,7 @@ export class SubagentContinuationManager {
    * @returns the durable child id, accepted initial prompt message id, and model-facing name.
    */
   async startContinuable(spec: ContinuableStartSpec): Promise<ContinuableStart> {
+    const { provider, assertCurrent } = this.host.admitProvider(spec)
     const request = spec.request
     const parent = request.parent
     this.activations.assertAdmitting(parent)
@@ -213,7 +206,13 @@ export class SubagentContinuationManager {
     const childDepth = resolveChildDepth(parent, request.maxDepth)
     // Snapshot before any await: invalid descriptor JSON rejects the call
     // before a child exists, and the detached value is what reaches the log.
-    const routeDefaults = this.host.agentRouteDefaults(spec.provider)
+    if (provider.prepareContinuable === undefined) {
+      throw new SubagentError(
+        `subagent provider "${provider.name}" does not support continuable children (no prepareContinuable capability)`,
+        'UNSUPPORTED_CAPABILITY',
+      )
+    }
+    const routeDefaults = provider.agentRouteDefaults
     const requestedOptions: AgentOptions | undefined = routeDefaults === undefined
       ? request.agentOptions
       : { ...routeDefaults, ...request.agentOptions }
@@ -246,7 +245,9 @@ export class SubagentContinuationManager {
       const cwd = request.cwd === undefined
         ? await this.ctx.workingDirectory.ensure(parent, spec.signal)
         : await this.ctx.workingDirectory.resolve(parent, request.cwd, spec.signal)
-      const prepared = await this.host.prepareContinuable(spec.provider, {
+      spec.signal.throwIfAborted()
+      assertCurrent()
+      const prepared = await provider.prepareContinuable({
         sessionId: childId,
         cwd,
         parent,
@@ -255,6 +256,7 @@ export class SubagentContinuationManager {
       spec.signal.throwIfAborted()
       this.activations.assertAdmitting(parent)
 
+      assertCurrent()
       const inheritedEventCount = SessionLogOffset(prepared.seed?.length ?? 0)
       const seed = prepared.seed
       const messageId = await this.activations.locks.run(childId, async () => {
@@ -270,6 +272,7 @@ export class SubagentContinuationManager {
             throw new SubagentError(`subagent "${childId}" already exists`, 'DUPLICATE_CHILD')
           }
         }
+        assertCurrent()
         const activation = await this.activations.materialize({
           childId,
           provider: spec.provider,

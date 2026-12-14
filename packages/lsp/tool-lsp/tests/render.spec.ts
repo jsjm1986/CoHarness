@@ -145,6 +145,12 @@ describe('formatHover', () => {
     expect(formatHover(null, DEFAULT_MAX_RESULT_CHARS)).toBe('No hover information.')
   })
 
+  it('shows no information for blank hover fragments and preserves whitespace around text', () => {
+    expect(formatHover({ contents: '\n\n' }, DEFAULT_MAX_RESULT_CHARS)).toBe('No hover information.')
+    expect(formatHover({ contents: ' \n\n\t' }, DEFAULT_MAX_RESULT_CHARS)).toBe('No hover information.')
+    expect(formatHover({ contents: '  note\n\n' }, DEFAULT_MAX_RESULT_CHARS)).toBe('  note\n\n')
+  })
+
   it('returns short hover verbatim', () => {
     expect(formatHover({ contents: '```ts\nx: number\n```' }, DEFAULT_MAX_RESULT_CHARS)).toBe('```ts\nx: number\n```')
   })

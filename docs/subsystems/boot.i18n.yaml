@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/boot.md
 document:
-  en: ddd59535caf86341b441629b21b0969afa53cd22
-  zh: a5a80472f17d1e2aa58fd5671fe134bd24008214
+  en: da92832be40e99af4b8d1162240f475e953c81b0
+  zh: 1398966cdc880675485170c91de29b34cc5b4b8b
 /profile-management:
   en: 962b4398c9052959
   zh: 14471c340a9f6e60

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-client-retries-and-upload-progress.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-client-retries-and-upload-progress.md
+document:
+  en: d37e9c9ea7fe3ed3971d66bd611be6c5dd221402
+  zh: f70a7651b02a585a4ea0db6e85e185f1864abde1
+/agent-note-reload-and-upload-acknowledgements:
+  en: 7aad017d3fe9a791
+  zh: 864a41489233b782
+/agent-note-reload-and-upload-acknowledgements/problem:
+  en: d09774d9a035d27e
+  zh: 8e4064414e75320f
+/agent-note-reload-and-upload-acknowledgements/decision:
+  en: 661794365186b299
+  zh: 341b4491e5d20733
+/agent-note-reload-and-upload-acknowledgements/alternatives-considered:
+  en: e9aad446ba5ac933
+  zh: 0b24689b7e4fc4ac
+/agent-note-reload-and-upload-acknowledgements/consequences:
+  en: 8a2d5dde0dd2bb7a
+  zh: 7f17fc287567d7a6

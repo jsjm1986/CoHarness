@@ -37,6 +37,8 @@ export interface ChangesTarget {
 
 /** Navigation parameters of a changes tab. */
 export interface ChangesParams {
+  /** Open local changes without a branch comparison. */
+  readonly scope?: 'uncommitted'
   /** File to scroll to, by its path in the diff. */
   readonly path?: string
 }

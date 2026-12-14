@@ -5,7 +5,7 @@
 .title { overflow: hidden; color: var(--dsw-alias-label-primary); font-size: 15px; line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; }
 .description { overflow: hidden; color: var(--dsw-alias-label-caption); font-size: 13px; line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; }
 .trigger { align-self: stretch; flex: none; height: auto; width: 44px; padding: 0; border-radius: 0 24px 24px 0; }
-.menu { display: flex; align-self: stretch; flex: none; }
+.menu { display: flex; align-self: stretch; flex: 1; min-width: 0; }
 
 .feedback {
   max-inline-size: 30ch;

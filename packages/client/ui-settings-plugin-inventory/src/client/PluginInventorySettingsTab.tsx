@@ -305,7 +305,7 @@ export function PluginInventorySettingsTab(
   const filteredFailed = failedEntries.filter(entryMatch)
   const filteredRegular = regularEntries.filter(entryMatch)
   const globalCount = filteredFailed.length + filteredRegular.length
-  const selectedRows = selected === undefined ? [] : selected.rows.filter(rowMatch)
+  const selectedRows = selected === undefined ? [] : selected.rows.flatMap((row, index) => rowMatch(row) ? [{ row, index }] : [])
   const otherPresetMatches = searching
     ? presets.filter(preset => preset !== selected && preset.rows.some(rowMatch))
     : []
@@ -524,7 +524,7 @@ export function PluginInventorySettingsTab(
                   ) : null}
                   {selectedRows.length > 0 ? (
                     <ul className={css.cards}>
-                      {selectedRows.map((row, index) => presetRowCard(selected, row, index))}
+                      {selectedRows.map(({ row, index }) => presetRowCard(selected, row, index))}
                     </ul>
                   ) : null}
                   {otherMatchCount > 0 ? (

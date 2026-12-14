@@ -66,6 +66,20 @@ describePg('personal Runtime management across computers', () => {
     return { root, organizationId, a, b, cfgA, cfgB, usersA, usersB, admin, user, userId, serviceA, serviceB, repositoryA, repositoryB, catalog, grantB, targets }
   }
 
+  it('refuses long names on a systemd target before reserving the owner or assignment', async () => {
+    const f = await fixture()
+    f.cfgB.launcher = 'systemd'
+    const username = 'a'.repeat(24)
+    await expect(f.usersB.create({ username, password: 'test-password' }, f.admin.id)).rejects.toThrow('at most 23')
+    expect(await f.usersB.getByUsername(username)).toBeNull()
+    await f.grantB()
+    await pool.query('UPDATE harness.users SET username=$2 WHERE id=$1', [f.userId, username])
+    const targets = await f.targets()
+    await expect(f.serviceB.allocate(f.admin, f.user.id, { requestId: randomUUID() }))
+      .rejects.toMatchObject({ status: 400, code: 'runtime-management/invalid-request' })
+    expect(await f.targets()).toEqual(targets)
+  })
+
   it.each([true, false])('retains the resident steward under administrator lifecycle control with qualification=%s', async (qualified) => {
     const f = await fixture(), path = join(f.root, 'steward')
     await mkdir(path)

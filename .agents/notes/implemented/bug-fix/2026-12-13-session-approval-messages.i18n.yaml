@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-session-approval-messages.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-session-approval-messages.md
+document:
+  en: 13ed6f44088b273e3f7bcac1c3e34d6ddb266d66
+  zh: 661cfd89785d1dd03193d7d353c74db568d58673
+/agent-note-session-approval-messages:
+  en: 2cad0d680d5e1738
+  zh: 6410824b2fd94a5c
+/agent-note-session-approval-messages/problem:
+  en: 0e8c9f7a30839b6f
+  zh: 1e615e204e039f25
+/agent-note-session-approval-messages/decision:
+  en: 788697d62ddedb28
+  zh: 240665278cdf6a21
+/agent-note-session-approval-messages/alternatives-considered:
+  en: 7c1651f582d9f3df
+  zh: 8f7f75765a2912f3
+/agent-note-session-approval-messages/consequences:
+  en: c6370c128b1ec880
+  zh: c1cc06b11c379dde

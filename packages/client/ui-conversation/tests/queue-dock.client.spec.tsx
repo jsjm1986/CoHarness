@@ -312,7 +312,7 @@ describe('QueueDock', () => {
     expect((container.querySelectorAll('[aria-label="编辑排队消息"]')[0] as HTMLButtonElement).disabled).toBe(false)
     expect((container.querySelectorAll('[aria-label="编辑排队消息"]')[1] as HTMLButtonElement).disabled).toBe(true)
     expect(container.querySelectorAll('[aria-label="编辑排队消息"]')[1]?.getAttribute('title'))
-      .toBe('包含非文本内容，暂不支持编辑')
+      .toBe('含附件或非文本内容，暂不支持编辑')
   })
 
   it('renders queued image thumbnails from durable references beside the text preview', async () => {
@@ -383,6 +383,58 @@ describe('QueueDock', () => {
         content: [{ type: 'text', text: 'after' }],
       })
     })
+  })
+
+  it('keeps newer text when an earlier queue edit succeeds', async () => {
+    const snap = snapshotWith([row('i-edit', 'before')])
+    const source = liveSession(snap)
+    const pending = Promise.withResolvers<undefined>()
+    const updateQueue = vi.fn<QueueDockInjected['updateQueue']>().mockReturnValue(pending.promise)
+    const view = render(<QueueDock {...kitFor(snap, { updateQueue })} useSession={source.useSession} />)
+    fireEvent.click(view.getByLabelText('编辑排队消息'))
+    const editor = view.getByRole('textbox')
+    fireEvent.change(editor, { target: { value: 'A' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    fireEvent.change(editor, { target: { value: 'B' } })
+    await act(async () => { pending.resolve(undefined) })
+    expect(view.getByRole('textbox')).toHaveProperty('value', 'B')
+    expect(updateQueue).toHaveBeenCalledOnce()
+    await act(async () => { fireEvent.keyDown(editor, { key: 'Enter' }) })
+    expect(updateQueue).toHaveBeenLastCalledWith(iid('i-edit'), { kind: 'edit', content: [{ type: 'text', text: 'B' }] })
+    expect(view.queryByRole('textbox')).toBeNull()
+  })
+
+
+  it.each(['Enter', 'button'])('submits once from %s and repeated Enter, then allows retry after failure', async (first) => {
+    const snap = snapshotWith([row('i-edit', 'before')])
+    const source = liveSession(snap)
+    const pending = Promise.withResolvers<undefined>()
+    const updateQueue = vi.fn<QueueDockInjected['updateQueue']>().mockReturnValue(pending.promise)
+    const notify = vi.fn()
+    const view = render(<QueueDock {...kitFor(snap, { updateQueue, notify })} useSession={source.useSession} />)
+    fireEvent.click(view.getByLabelText('编辑排队消息'))
+    const editor = view.getByRole('textbox')
+    const save = view.getByLabelText('保存排队消息')
+    fireEvent.change(editor, { target: { value: 'after' } })
+    act(() => {
+      if (first === 'button') fireEvent.click(save)
+      else fireEvent.keyDown(editor, { key: 'Enter' })
+      fireEvent.keyDown(editor, { key: 'Enter' })
+    })
+    expect(save).toHaveProperty('disabled', true)
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    pending.reject(new Error('Save failed'))
+    await waitFor(() => { expect(save).toHaveProperty('disabled', false) })
+    expect(updateQueue).toHaveBeenCalledExactlyOnceWith(iid('i-edit'), {
+      kind: 'edit', content: [{ type: 'text', text: 'after' }],
+    })
+    expect(notify).toHaveBeenCalledOnce()
+    expect(editor).toHaveProperty('value', 'after')
+
+    updateQueue.mockResolvedValue(undefined)
+    fireEvent.click(save)
+    await waitFor(() => { expect(view.queryByRole('textbox')).toBeNull() })
+    expect(updateQueue).toHaveBeenCalledTimes(2)
   })
 
   it('cancels an edit by button or Escape without mutating the queue', () => {

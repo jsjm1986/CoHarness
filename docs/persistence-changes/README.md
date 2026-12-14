@@ -52,7 +52,7 @@ Every detected structural change requires an acknowledgement. Record creation an
 | Make an optional property required, add a required property, change an existing type, or remove/rename a property or event | `version-bump` |
 | Change the Session header or event envelope | `version-bump` |
 
-A same-version explanation states why old records can omit the addition and why older readers can ignore it without changing replay. For required-to-optional changes, it explains how readers handle an absent value. The checker validates the type classification; reviewers assess the explanation. A version-bump record includes the increasing header version in the same transition and follows the [Session-format release procedure](../session-format-status.md).
+For a same-version change, explain how newer readers replay older records without the new field or event. For a new optional field, explain why older readers can ignore it without affecting replay. For a new event type, state whether older readers can skip it. Older readers reject logs containing a required event they do not recognize. When a required field becomes optional, explain how readers handle a missing value. The checker validates the type classification; reviewers assess the explanation. A version-bump record includes the increasing header version in the same transition and follows the [Session-format release procedure](../session-format-status.md).
 
 <a id="history-and-limitations"></a>
 ## History and limitations

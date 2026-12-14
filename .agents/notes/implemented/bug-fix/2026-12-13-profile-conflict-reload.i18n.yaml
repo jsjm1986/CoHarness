@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-profile-conflict-reload.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-profile-conflict-reload.md
+document:
+  en: ae06f1f8812fdb4076a01fb4ec89b573eadf0842
+  zh: 84538476800ab8ded5c461a79ffaf2bdb583b6d1
+/agent-note-profile-changes-after-a-conflict:
+  en: d3b37a40ad37df78
+  zh: 89a1e5b758aebddb
+/agent-note-profile-changes-after-a-conflict/problem:
+  en: c96916705fcfcf02
+  zh: 4ab29a5a933cd094
+/agent-note-profile-changes-after-a-conflict/decision:
+  en: aeb2256831f4b5e5
+  zh: 73e7f0ef469271cb
+/agent-note-profile-changes-after-a-conflict/alternatives-considered:
+  en: cd9db52d8390d149
+  zh: aeef2493dccfa4f0
+/agent-note-profile-changes-after-a-conflict/consequences:
+  en: f203c4cdeb8e4cb2
+  zh: 86f008e58c3a9852

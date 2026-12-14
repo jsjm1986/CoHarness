@@ -608,9 +608,30 @@ function walkSchemaExpr(
   return { keys, composes }
 }
 
-/** Find a plugin's schemastery schema expression: an exported `const Config`
- * in the entry file, else a `static Config` on the plugin class. */
-function findSchemaExpr(ctx: FileCtx, pluginClass: ts.ClassDeclaration | null): ts.Expression | null {
+type PluginMetadata = ts.ClassDeclaration | ts.ObjectLiteralExpression | null
+
+/** Object plugins can forward the service class's static metadata without exporting the class as the plugin. */
+function objectField(ctx: FileCtx, plugin: ts.ObjectLiteralExpression, key: 'Config' | 'inject'): ts.Expression | null {
+  const field = plugin.properties.find(prop => prop.name?.getText(ctx.sf) === key)
+  if (!field) return null
+  if (ts.isShorthandPropertyAssignment(field)) return schemaConst(ctx, key, false) ?? field.name
+  if (!ts.isPropertyAssignment(field)) return null
+  const value = unwrapExpr(field.initializer)
+  if (!ts.isPropertyAccessExpression(value) || !ts.isIdentifier(value.expression)) return value
+  const owner = value.expression.text
+  for (const stmt of ctx.sf.statements) {
+    if (!ts.isClassDeclaration(stmt) || stmt.name?.text !== owner) continue
+    for (const member of stmt.members) {
+      if (ts.isPropertyDeclaration(member) && member.name.getText(ctx.sf) === value.name.text
+        && member.modifiers?.some(m => m.kind === ts.SyntaxKind.StaticKeyword) && member.initializer) return member.initializer
+    }
+  }
+  return value
+}
+
+/** The selected plugin object's Config takes precedence over unrelated module exports. */
+function findSchemaExpr(ctx: FileCtx, plugin: PluginMetadata): ts.Expression | null {
+  if (plugin && ts.isObjectLiteralExpression(plugin)) return objectField(ctx, plugin, 'Config')
   for (const stmt of ctx.sf.statements) {
     if (!ts.isVariableStatement(stmt)) continue
     if (!stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) continue
@@ -618,7 +639,7 @@ function findSchemaExpr(ctx: FileCtx, pluginClass: ts.ClassDeclaration | null): 
       if (ts.isIdentifier(decl.name) && decl.name.text === 'Config' && decl.initializer) return decl.initializer
     }
   }
-  for (const member of pluginClass?.members ?? []) {
+  for (const member of plugin?.members ?? []) {
     if (!ts.isPropertyDeclaration(member) || member.name.getText() !== 'Config') continue
     if (!member.modifiers?.some(m => m.kind === ts.SyntaxKind.StaticKeyword)) continue
     if (member.initializer) return member.initializer
@@ -626,15 +647,18 @@ function findSchemaExpr(ctx: FileCtx, pluginClass: ts.ClassDeclaration | null): 
   return null
 }
 
-/** Read an `inject` service-key list: `export const inject = […]` in the entry
- * file, else `static inject = […]` on the plugin class. */
-function findInject(ctx: FileCtx, pluginClass: ts.ClassDeclaration | null, violations: string[]): string[] {
+/** Read the service keys from the plugin object, module or service class. */
+function findInject(ctx: FileCtx, plugin: PluginMetadata, violations: string[]): string[] {
   const fromArray = (expr: ts.Expression, where: string): string[] => {
     if (!ts.isArrayLiteralExpression(expr)) {
       violations.push(`${where}: inject is not a plain string-array literal; teach the generator the new declaration form.`)
       return []
     }
     return expr.elements.map(el => ts.isStringLiteral(el) ? el.text : el.getText(ctx.sf))
+  }
+  if (plugin && ts.isObjectLiteralExpression(plugin)) {
+    const inject = objectField(ctx, plugin, 'inject')
+    return inject ? fromArray(inject, ctx.rel) : []
   }
   for (const stmt of ctx.sf.statements) {
     if (!ts.isVariableStatement(stmt)) continue
@@ -644,7 +668,7 @@ function findInject(ctx: FileCtx, pluginClass: ts.ClassDeclaration | null, viola
       }
     }
   }
-  for (const member of pluginClass?.members ?? []) {
+  for (const member of plugin?.members ?? []) {
     if (ts.isPropertyDeclaration(member) && member.name.getText() === 'inject' && member.initializer) {
       return fromArray(member.initializer, ctx.rel)
     }
@@ -652,21 +676,41 @@ function findInject(ctx: FileCtx, pluginClass: ts.ClassDeclaration | null, viola
   return []
 }
 
-/** Resolve the entry file's default export to its class/function declaration
- * (mirroring the Loader's `unwrapExports`), or null when there is none. */
-function defaultExport(ctx: FileCtx): ts.ClassDeclaration | ts.FunctionDeclaration | null {
+/** Follow a Loader default export to its local class, function or plugin object. */
+function defaultExport(ctx: FileCtx): PluginMetadata | ts.FunctionDeclaration {
   for (const stmt of ctx.sf.statements) {
-    if (ts.isExportAssignment(stmt) && !stmt.isExportEquals && ts.isIdentifier(stmt.expression)) {
-      const name = stmt.expression.text
+    if (ts.isExportAssignment(stmt) && !stmt.isExportEquals) {
+      const expr = unwrapExpr(stmt.expression)
+      if (ts.isObjectLiteralExpression(expr)) return expr
+      if (!ts.isIdentifier(expr)) return null
       for (const s of ctx.sf.statements) {
-        if ((ts.isClassDeclaration(s) || ts.isFunctionDeclaration(s)) && s.name?.text === name) return s
+        if ((ts.isClassDeclaration(s) || ts.isFunctionDeclaration(s)) && s.name?.text === expr.text) return s
       }
-      return null
+      const value = schemaConst(ctx, expr.text, false)
+      const object = value && unwrapExpr(value)
+      return object && ts.isObjectLiteralExpression(object) ? object : null
     }
     if ((ts.isClassDeclaration(stmt) || ts.isFunctionDeclaration(stmt))
       && stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword)) return stmt
   }
   return null
+}
+
+/** Resolve the default object's apply method or a reference to a local function. */
+function objectApply(ctx: FileCtx, plugin: ts.ObjectLiteralExpression): ts.SignatureDeclaration | null {
+  const field = plugin.properties.find(prop => prop.name?.getText(ctx.sf) === 'apply')
+  if (!field) return null
+  if (ts.isMethodDeclaration(field)) return field
+  const value = ts.isShorthandPropertyAssignment(field) ? field.name
+    : ts.isPropertyAssignment(field) ? unwrapExpr(field.initializer) : null
+  if (value && ts.isIdentifier(value)) {
+    for (const stmt of ctx.sf.statements) {
+      if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === value.text && stmt.body) return stmt
+    }
+    const local = schemaConst(ctx, value.text, false)
+    return local && (ts.isFunctionExpression(local) || ts.isArrowFunction(local)) ? local : null
+  }
+  return value && (ts.isFunctionExpression(value) || ts.isArrowFunction(value)) ? value : null
 }
 
 /** Find the exported `apply` function declaration in the entry file, or null. */
@@ -728,8 +772,7 @@ export function collectConfigCatalog(scanRoot: string = root): CatalogEntry[] {
     // the plugin when present; else an exported `apply` makes the module
     // namespace the plugin; else the package is a plain library.
     const dflt = defaultExport(ctx)
-    const apply = applyExport(ctx)
-    let pluginClass: ts.ClassDeclaration | null = null
+    let plugin: PluginMetadata = null
     let configParam: ts.ParameterDeclaration | undefined
     let kind: Kind
     let className: string | undefined
@@ -738,19 +781,21 @@ export function collectConfigCatalog(scanRoot: string = root): CatalogEntry[] {
       if (dflt.modifiers?.some(m => m.kind === ts.SyntaxKind.AbstractKeyword)) {
         kind = 'seam'
       } else {
-        pluginClass = dflt
+        plugin = dflt
         const ctor = dflt.members.find(ts.isConstructorDeclaration)
         configParam = ctor?.parameters[1]
         kind = configParam ? 'config' : 'no-config'
       }
-    } else if (dflt) {
-      configParam = dflt.parameters[1]
-      kind = configParam ? 'config' : 'no-config'
-    } else if (apply) {
-      configParam = apply.parameters[1]
-      kind = configParam ? 'config' : 'no-config'
     } else {
-      kind = 'library'
+      let apply: ts.SignatureDeclaration | null
+      if (dflt && ts.isObjectLiteralExpression(dflt)) {
+        plugin = dflt
+        apply = objectApply(ctx, dflt)
+      } else {
+        apply = dflt ?? applyExport(ctx)
+      }
+      configParam = apply?.parameters[1]
+      kind = !apply ? 'library' : configParam ? 'config' : 'no-config'
     }
 
     const entry: CatalogEntry = {
@@ -758,7 +803,7 @@ export function collectConfigCatalog(scanRoot: string = root): CatalogEntry[] {
       dir,
       entry: entryRel,
       kind,
-      inject: kind === 'library' || kind === 'seam' ? [] : findInject(ctx, pluginClass, violations),
+      inject: kind === 'library' || kind === 'seam' ? [] : findInject(ctx, plugin, violations),
       ...className !== undefined ? { className } : {},
     }
     entries.push(entry)
@@ -828,7 +873,7 @@ export function collectConfigCatalog(scanRoot: string = root): CatalogEntry[] {
     entry.refs = [...refs.values()].sort((a, b) => a.alias.localeCompare(b.alias))
 
     // Statically walk the runtime schema (when one exists) for the subset check.
-    const schemaExpr = findSchemaExpr(ctx, pluginClass)
+    const schemaExpr = findSchemaExpr(ctx, plugin)
     if (schemaExpr) {
       const { keys, composes } = walkSchemaExpr(world, ctx, unwrapExpr(schemaExpr), `${pkg} (${entryRel})`, violations)
       entry.schemaKeys = keys

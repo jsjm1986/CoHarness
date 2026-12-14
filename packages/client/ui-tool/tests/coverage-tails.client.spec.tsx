@@ -41,10 +41,10 @@ function listStore() {
 
 function bashProps(block: RunningToolCall | ToolResultNode): BashRowProps {
   return {
-    callId: 'c1', toolName: 'bash', block, openFile: vi.fn(),
+    callId: 'c1', toolName: 'bash', block, openFile: vi.fn(), useDisclosure,
     sessionId: SID, useSessions: bindSnapshotSelector(listStore()),
     t,
-  } as unknown as BashRowProps
+  } as BashRowProps
 }
 
 const useDisclosure: UseDisclosure = () => {

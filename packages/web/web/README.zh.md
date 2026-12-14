@@ -23,9 +23,9 @@ kind: "package-reference"
 
 ## 概述
 
-使用 `dsh-web` 搜索 web 或抓取 URL，而无需让调用方依赖特定厂商。它为每项操作选择可用后端，并为调用方提供一致的取消、错误和结果上限。在调用 `ctx.web.search()` 或 `ctx.web.fetch()` 的插件或工具中选择它；已交付的 `dsh-tool-web` 工具会为你加载它。搜索或抓取需要已配置且可用的提供方，因为本包自身不发起网络请求。
+`dsh-web` 为 `ctx.web.search()` 或 `ctx.web.fetch()` 选择已配置的可用提供方，统一取消、错误和结果上限。内置 `dsh-tool-web` 工具自动加载本包。网络请求由提供方发起。
 
-卸载提供方会立即从候选中移除它，取消并等待在途操作。提供方应将取消信号传给上游 I/O。
+卸载提供方会立即将其移出候选，取消在途操作并等待其结束。提供方须把取消信号传给上游 I/O。调用方取消后，排队的请求不再发出，迟到的成功结果也不再返回。独立模型搜索仍会等到许可释放并报告释放错误。
 
 ## 目录
 
@@ -72,7 +72,7 @@ kind: "package-reference"
 <a id="vocabulary"></a>
 ## 词汇
 
-`WebSearchRequest`（`query`、`maxResults?`）→ `WebSearchResult`（`content?`、`sources[]`、`truncated`）；每个 `WebSearchSource` 都有必填 `url` 与可选 `title`／`snippet`／`publishedAt`（Perplexity 引用可能只含 URL）。`WebFetchRequest`（`url`）→ `WebFetchResult`（最终 `url`、`statusCode`、`body`、`truncated`）；取消作为可选的直接 `AbortSignal` 参数传给 `search()`／`fetch()`。`WebFetchBody` 是这里拥有的封闭判别联合（`html` | `text`）；消费方使用 `switch` 实现穷尽检查，因此新增类型会导致编译失败，直到处理完毕。完整约定见 `src/types.ts`，其中也包含 `WebError` code 分类体系。
+`WebSearchRequest`（`query`、`maxResults?`）→ `WebSearchResult`（`content?`、`sources[]`、`truncated`）；每个 `WebSearchSource` 都有必填 `url` 与可选 `title`／`snippet`／`publishedAt`（Perplexity 引用可能只含 URL）。`WebFetchRequest`（`url`）→ `WebFetchResult`（目标响应的最终 `url` 和 `statusCode`，未知字段为 `null`，另含 `body`、`truncated`）；取消作为可选的直接 `AbortSignal` 参数传给 `search()`／`fetch()`。`WebFetchBody` 是这里拥有的封闭判别联合（`html` | `text`）；消费方使用 `switch` 实现穷尽检查，因此新增类型会导致编译失败，直到处理完毕。完整约定见 `src/types.ts`，其中也包含 `WebError` code 分类体系。
 
 <a id="model-experience"></a>
 ## 模型体验

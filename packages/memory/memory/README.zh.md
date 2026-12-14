@@ -89,7 +89,7 @@ kind: "package-reference"
 <a id="search"></a>
 ## 搜索
 
-`search(scopes, query)` 先做 NFKC + 小写归一化，再提取词项（长度 ≥ 2 的拉丁/数字 token；≥ 2 的 CJK 连续段及其二元 bigram），然后按字段为每个条目评分（key ×3、summary ×2、content ×1）：字段包含整个归一化查询时 `+10×weight`，每个被包含词项 `+weight×(1+min(occurrences,5))`。得分为 0 的条目被丢弃；结果按得分降序、`updated.at` 降序、key 升序排列，并以 `searchMaxResults` 封顶。每个命中携带目录行和一段围绕首个匹配词项的空白折叠摘要（至多 160 码点，无匹配时回退 summary），截断边缘以 `…` 标记。修剪后为空的查询返回 `{ ok: false, code: 'memory_invalid', reason: 'query' }`。
+`search(scopes, query)` 先做 NFKC + 小写归一化，再提取词项（长度 ≥ 2 的拉丁/数字 token；≥ 2 的 CJK 连续段及其二元 bigram），然后按字段为每个条目评分（key ×3、summary ×2、content ×1）：字段包含整个归一化查询时 `+10×weight`，每个被包含词项 `+weight×(1+min(occurrences,5))`。得分为 0 的条目被丢弃；结果按得分降序、`updated.at` 降序、key 升序排列，并以 `searchMaxResults` 封顶。每个命中携带目录行和一段围绕首个匹配词项的空白折叠摘要（至多 160 码点，无匹配时回退 summary），截断边缘以 `…` 标记。修剪后为空的查询返回 `{ ok: false, code: 'memory_invalid', reason: 'query' }`。查询没有派生词时，先按完整查询定位正文摘录。
 
 摘要通过兼容分解和字素簇边界，将规范化匹配位置对应回原文。兼容字符、组合序列及小写展开均保留原文与匹配上下文；参见[原文位置决策](../../../.agents/notes/implemented/bug-fix/2026-10-28-memory-search-source-offsets.zh.md)。
 

@@ -35,7 +35,7 @@ kind: "package-reference"
 发现过程不做缓存：`list()` 与 `resolve()` 每次调用都重新读取各个根目录，因此进程运行期间新写的 preset 立即可见，被删除的 preset 也会在下一次读取时消失。发现过程同时负责 preset 的**健康**：组装文件缺失或不可加载（YAML 无法解析——用加载器自己的方言检查，含 `!!js`——或不是由具名插件行组成的列表）的目录会作为携带 `broken` 原因的行列出而不是被跳过，因为被跳过的目录仍在磁盘上占着它的 id，而各个界面却没有任何可删的东西。目录名不是可用 preset id（`[a-z0-9][a-z0-9-]*`）的目录才被直接跳过：复制永远不可能占用那种名字。
 
 - `ctx.agentPresets.defaultId: string` 调用方未指定时挂载的 preset id——`modeSelectionEnabled` 为真时取 settings 文档的 `default`，否则取 `config.default`。
-- `ctx.agentPresets.list(): Promise<AgentPreset[]>` 当前各根目录提供的全部 preset；id 重复时靠前的根目录胜出；损坏的 preset 也在其中，各自携带原因。
+- `ctx.agentPresets.list(): Promise<AgentPreset[]>` 当前各根目录提供的全部 preset；id 重复时靠前的根目录胜出；损坏的 preset 也在其中，各自携带原因。明确指定顺序的预设在前。顺序相同的预设和未指定顺序的预设分别按 id 排序。
 - `ctx.agentPresets.resolve(id?): Promise<AgentPreset>` 按 id 取一个 preset，缺省取 `defaultId`。没有任何根目录提供该 id 时抛错，并列出可用 id。损坏的 preset 照样解析——删除、读取与上报都需要这一行。
 - `ctx.agentPresets.mount(agentCtx, id?): Promise<AgentPreset>` 用一个 preset 组装一个 agent——确保其常驻挂载（并发去重）并把 agent 的 scope key 认父到它——返回该 preset 供调用方记录。对损坏的 preset 直接以发现时记下的原因拒绝，所以每种不可加载的形态都在加载器介入之前以同一方式失败。
 - `ctx.agentPresets.composeFrom(agentCtx, parentCtx): string | undefined` 让一个 agent 加入另一个 agent 已在运行的常驻组装，返回所加入的 preset id——父方未加入任何 preset 时返回 `undefined`，那是无 roster 的部署，不是错误。这是认父而非挂载，因此同步、且自身没有组装失败模式；调用方用错（上下文无 scope、agent 已加入过）仍会拒绝。
@@ -75,7 +75,7 @@ subagent 的子 agent 通过 `composeFrom()` 加入其父方的常驻组装，�
 
 ### 切换空白 agent
 
-`recompose()` 先在 Agent 当前的 realm 准备好新的常驻组合，再把该 Agent 重新关联到它。其他 Agent 保留已有组合。Preset 不存在或不可用时，现有关联仍然有效。同一 realm 的并发加入共用一次声明式激活。realm 失效后，退役作用域拒绝新的直接加入与继承加入。已有 Agent 保留绑定以完成清理。子 Agent 独立选择的 preset 可以加入父级已获授权 realm 中的现有挂载。
+`recompose()` 先在 Agent 当前的 realm 准备好新的常驻组合，再把该 Agent 重新关联到它。其他 Agent 保留已有组合。Preset 不存在或不可用时，现有关联仍然有效。同一 realm 的并发加入共用一次声明式激活。realm 失效后，退役作用域拒绝新的直接加入与继承加入。已有 Agent 保留绑定以完成清理。子 Agent 独立选择的 preset 可以加入父级已获授权 realm 中的现有挂载。首条消息可见之前，进行中的轮次或排队输入就会锁定预设。切换期间到达的 Host 提示在切换结束后才进入收件箱。
 
 新加入发现组装文件的标记变化，或通过注册表移除文件 preset 时，注册表会让旧代际退役。已有 Agent 和带作用域的读取会持有该代际，直到清理或读取完成。继承活跃父 Agent 本地组合的子 Agent 共用父级代际。最后一个使用者离开后，退役会关闭目录监听器等插件资源。当前代际即使没有 Agent 加入，也可供后续使用。
 
@@ -109,7 +109,7 @@ name: 极简模式
 description: 仅提供平台持久 shell 的单工具编码 Agent。
 ```
 
-它**只**承载展示文本。`id` 是目录名，`trust` 取自 preset 被发现时所在的根目录，两者都不可写在这里——否则本地创作的 preset 就能把自己命名进随附集合。之所以是独立文件：组装是插件行的顶层列表，YAML 无法在其旁携带同级键，而伪造一个元信息行等于递给 Loader 一个要加载的东西。
+还可以用数值字段 `order` 指定排序。读写时都会忽略非有限值。`id` 是目录名，`trust` 取自 preset 被发现时所在的根目录，两者都不可写在这里——否则本地创作的 preset 就能把自己命名进随附集合。之所以是独立文件：组装是插件行的顶层列表，YAML 无法在其旁携带同级键，而伪造一个元信息行等于递给 Loader 一个要加载的东西。
 
 任何读取失败都退化为「没有元信息」——缺失、格式错误、类型不对、内容为空，含义相同，选择器回退到 id。展示不是能力：名字坏掉的 preset 依然能挂载。
 

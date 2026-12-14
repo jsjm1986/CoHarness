@@ -199,6 +199,19 @@ describe('project configuration navigation', () => {
 })
 
 describe('project invitation views', () => {
+  it.each(['expired', 'declined', 'revoked', 'accepted', 'pending'] as const)('uses project eligibility when an invitation is %s', async (status) => {
+    const listInvitations = vi.fn().mockResolvedValue([{ ...outgoing, status }])
+    const props = managerProps({ initialView: 'compose', listInvitations })
+    render(<ProjectManagerModal {...props} />)
+    const picker = screen.getByRole<HTMLButtonElement>('button', { name: /选择成员/ })
+    await waitFor(() => { expect(picker.disabled).toBe(false) })
+    fireEvent.click(picker)
+    await screen.findByRole('searchbox')
+    expect(screen.queryByRole('menuitem', { name: /周工/ }) !== null).toBe(status !== 'pending')
+    expect(props.listUsers).toHaveBeenCalledWith(9)
+    expect(props.inviteMember).not.toHaveBeenCalled()
+  })
+
   it('opens member search from the keyboard and returns focus to its labelled trigger', async () => {
     render(<ProjectManagerModal {...managerProps({ initialView: 'compose' })} />)
     const picker = screen.getByRole<HTMLButtonElement>('button', { name: /选择成员/ })
@@ -267,6 +280,22 @@ describe('project invitation views', () => {
     expect(acceptInvitation).toHaveBeenCalledExactlyOnceWith('incoming')
   })
 
+  it('filters sent invitations by project while keeping the cross-project inbox', async () => {
+    const elsewhere = { ...incoming, id: 'elsewhere', projectId: 10, projectName: '其他空间' }
+    const otherSent = { ...outgoing, id: 'other-sent', projectId: 10, projectName: '其他空间',
+      invitee: { id: 11, username: 'wu', displayName: '吴工' } }
+    const listInvitations = vi.fn(async (id?: number) => id === undefined ? [elsewhere, otherSent, outgoing] : [outgoing])
+    render(<ProjectManagerModal {...managerProps({ listInvitations })} />)
+    expect(await screen.findByText(/其他空间/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: t('manager.sent') }))
+    expect(screen.getByText('周工')).toBeTruthy()
+    expect(screen.queryByText('吴工')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('manager.allVisible') }))
+    expect(await screen.findByText('吴工')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: t('manager.currentProject') }))
+    await waitFor(() => { expect(screen.queryByText('吴工')).toBeNull() })
+  })
+
   it('separates recipient invitations from visible sent records and accepts without switching scope', async () => {
     const acceptInvitation = vi.fn().mockResolvedValue(undefined)
     const listInvitations = vi.fn().mockResolvedValue([incoming, outgoing])
@@ -298,6 +327,27 @@ describe('project invitation views', () => {
     await screen.findByRole('dialog', { name: '邀请中心' })
     expect(inviteMember.mock.calls).toEqual([[9, 'zhou', 'ro'], [9, 'zhou', 'ro']])
     expect(screen.getByRole('tab', { name: '发出的邀请' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('keeps the creation receipt and retries only the project list', async () => {
+    const createProject = vi.fn().mockResolvedValue(20)
+    const checkCreatedProject = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const props = managerProps({ mode: 'create', createProject, checkCreatedProject })
+    render(<ProjectManagerModal {...props} />)
+    const name = screen.getByRole('textbox', { name: '项目名称' })
+    fireEvent.change(name, { target: { value: '团队' } })
+    fireEvent.submit(name.closest('form')!)
+    expect((await screen.findByRole('status')).textContent).toContain('20')
+    expect(props.onCreated).not.toHaveBeenCalled()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    const retry = screen.getByRole('button', { name: t('manager.retry') })
+    fireEvent.click(retry)
+    await waitFor(() => { expect(retry).toHaveProperty('disabled', false) })
+    expect(props.onCreated).not.toHaveBeenCalled()
+    fireEvent.click(retry)
+    await waitFor(() => { expect(props.onCreated).toHaveBeenCalledExactlyOnceWith(20) })
+    expect(checkCreatedProject.mock.calls).toEqual([[20, false], [20, true], [20, true]])
+    expect(createProject).toHaveBeenCalledOnce()
   })
 
   it('keeps the form without forcing input focus, and trims only the existing create argument', async () => {
@@ -396,7 +446,7 @@ describe('pending invitations dialog', () => {
     expect(listInvitations).toHaveBeenCalledTimes(2)
   })
 
-  it('removes an accepted invitation and reports a refresh failure', async () => {
+  it('removes an invitation after confirmed acceptance', async () => {
     const acceptInvitation = vi.fn().mockResolvedValue(undefined)
     render(<PendingInvitationsDialog {...pendingProps({ acceptInvitation })} />)
     fireEvent.click(await screen.findByRole<HTMLButtonElement>('button', { name: '接受' }))
@@ -406,12 +456,17 @@ describe('pending invitations dialog', () => {
   })
 
   it('surfaces an accept failure and keeps the invitation listed', async () => {
-    const acceptInvitation = vi.fn().mockRejectedValue(new Error('gone'))
-    render(<PendingInvitationsDialog {...pendingProps({ acceptInvitation })} />)
+    const acceptInvitation = vi.fn().mockRejectedValue(new Error('offline'))
+    const listInvitations = vi.fn().mockResolvedValueOnce([incoming]).mockResolvedValue([])
+    render(<PendingInvitationsDialog {...pendingProps({ acceptInvitation, listInvitations })} />)
     fireEvent.click(await screen.findByRole<HTMLButtonElement>('button', { name: '接受' }))
     expect(await screen.findByRole('alert')).toBeTruthy()
-    expect(screen.getByText('邀请已接受，但列表更新失败，请重新读取')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('未能确认邀请是否已接受')
     expect(screen.getByText('业务空间', { selector: 'strong' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await screen.findByText('暂无待处理邀请')
+    expect(listInvitations).toHaveBeenCalledTimes(2)
+    expect(acceptInvitation).toHaveBeenCalledTimes(1)
   })
 
   it('blocks closing while an accept request is busy', async () => {

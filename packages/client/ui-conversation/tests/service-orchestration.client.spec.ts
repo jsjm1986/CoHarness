@@ -39,7 +39,7 @@ async function bench(
 ) {
   const runtime = await SlotTestRuntime.create()
   const prompt = vi.fn(() => Promise.resolve({ ok: true as const, value: { accepted: true as const } }))
-  const updateQueue = vi.fn(() => Promise.resolve({ ok: true as const, value: { accepted: true as const } }))
+  const updateQueue = vi.fn<SessionFace['updateQueue']>(() => Promise.resolve({ ok: true, value: { accepted: true } }))
   const cancel = vi.fn(() => Promise.resolve({ ok: true as const, value: { accepted: true as const } }))
   const loadOlder = vi.fn(() => Promise.resolve())
   await runtime.sessions.add({
@@ -778,6 +778,27 @@ describe('InputHub queue steering (empty-draft accelerated Enter)', () => {
     await vi.waitFor(() => { expect(b.updateQueue).toHaveBeenCalledTimes(2) })
     expect(b.shell.notices.getSnapshot()).toBeNull()
     await b.runtime.dispose()
+  })
+
+  it('skips a row claimed mid-batch and steers all remaining rows in FIFO order', async () => {
+    const b = await bench()
+    try {
+      const claimed = row('q-2')
+      await b.runtime.sessions.updateSnapshot('s1', (draft) => {
+        draft.queue = [row('q-1'), claimed, row('q-3'), row('q-4')]
+      })
+      b.updateQueue
+        .mockResolvedValueOnce({ ok: true, value: { accepted: true } })
+        .mockResolvedValueOnce({
+          ok: false, error: { code: 'queue-item-not-found', message: 'claimed', details: { itemId: claimed.id } },
+        })
+      b.shell.steerQueue()
+      await vi.waitFor(() => { expect(b.updateQueue).toHaveBeenCalledTimes(4) })
+      expect(b.updateQueue.mock.calls).toEqual(['q-1', 'q-2', 'q-3', 'q-4'].map(id => [id, { kind: 'steer' }]))
+      expect(b.shell.notices.getSnapshot()).toBeNull()
+    } finally {
+      await b.runtime.dispose()
+    }
   })
 
   it('surfaces one notice on a genuine steer failure and stops', async () => {

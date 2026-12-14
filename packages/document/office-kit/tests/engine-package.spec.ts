@@ -102,6 +102,17 @@ it.each(['missing manifest', 'dangling symlink', 'absent'] as const)(
   },
 )
 
+it('keeps the missing-package error for a regular file with the engine name', () => {
+  const fixture = engineTree()
+  vi.mocked(lstatSync).mockReturnValueOnce({
+    isDirectory: () => false,
+    isSymbolicLink: () => false,
+  } as ReturnType<typeof lstatSync>)
+  const error = thrownBy(() => fixture.resolveEnginePackage(fixture.name))
+  expect(error).toMatchObject({ code: 'MODULE_NOT_FOUND' })
+  expect(error).toBe(fixture.resolve.mock.results[0]?.value)
+})
+
 it('keeps a Node resolution error other than MODULE_NOT_FOUND unchanged', () => {
   const fixture = engineTree()
   mkdirSync(fixture.directory, { recursive: true })

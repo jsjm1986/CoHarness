@@ -145,7 +145,7 @@ sandbox mode "<mode>" is requested but no sandbox backend is usable on this host
 
 #### 模型看到什么
 
-被拒绝的调用会呈现标记 `[sandbox: file access denied under <mode> mode]`，组合声明升权能力时还会呈现提示 `[sandbox: escalation available — retry this exact <subject> once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]`。重试携带 `sandbox_permissions` 与 `justification`；用户的 `allowed-once`／`rejected`／`cancelled` 决定成为该调用的结果文本。
+被拒绝的调用显示 `[sandbox: file access denied under <mode> mode]`。文件工具根据会话的有效策略决定是否提示升权重试。`never` 策略下，结果会说明无法申请人工批准。显式请求仍会记录自动拒绝。
 
 #### Token 影响
 

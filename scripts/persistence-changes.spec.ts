@@ -1108,3 +1108,16 @@ describe('explicit same-version decisions', () => {
     expect(() => validatePersistenceHistory([...history.entries.filter(entry => entry !== recorded), invalid])).toThrow('after digest mismatch')
   })
 })
+
+it('reports completed outputs and the interrupted file after a later write fails', () => {
+  const root = fixture()
+  mkdirSync(join(root, 'docs', 'blocked'))
+  const result: unknown = JSON.parse(executePersistenceChanges(['--baseline', BASE_ID, '--json'], root, () => inventory(), () => [
+    { path: 'docs/completed.txt', content: 'written' },
+    { path: 'docs/blocked', content: 'unwritten' },
+    { path: 'docs/skipped.txt', content: 'pending' },
+  ]))
+  expect(result).toMatchObject({ ok: false, files: ['docs/completed.txt'], uncertainFile: 'docs/blocked' })
+  expect(readFileSync(join(root, 'docs/completed.txt'), 'utf8')).toBe('written')
+  expect(readdirSync(join(root, 'docs'))).not.toContain('skipped.txt')
+})

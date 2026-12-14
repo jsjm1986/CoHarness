@@ -146,7 +146,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
-A denied call surfaces the marker `[sandbox: file access denied under <mode> mode]` and, where the composition advertises escalation, the hint `[sandbox: escalation available — retry this exact <subject> once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]`. The retry carries `sandbox_permissions` and a `justification`; the user's `allowed-once` / `rejected` / `cancelled` decision becomes the call's result text.
+A denied call reports `[sandbox: file access denied under <mode> mode]`. File tools consult the effective session policy before offering an escalation retry. Under `never`, the result explains that human approval is unavailable. An explicit request still records the automatic rejection.
 
 #### Token effect
 

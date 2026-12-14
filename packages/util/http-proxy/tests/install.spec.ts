@@ -331,7 +331,7 @@ describe('proxyEnvironmentForChild', () => {
           // names before running anything under the flag, must not be told to.
           expect(child.HTTPS_PROXY).toBe(refused)
           expect(child.HTTP_PROXY).toBe(proxyUrl)
-          expect(child).not.toHaveProperty('NODE_USE_ENV_PROXY')
+          expect(child).toHaveProperty('NODE_USE_ENV_PROXY', undefined)
           // Proved on a real child rather than inferred: the same environment with the flag present
           // exits before the program runs, on every Node this repository supports.
           const childEnv: Record<string, string> = { PATH: process.env.PATH ?? '' }

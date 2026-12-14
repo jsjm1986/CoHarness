@@ -92,35 +92,9 @@ async function cancelReader(reader: ReadableStreamDefaultReader<Uint8Array>): Pr
   }
 }
 
-/** Return the encoded length for a valid UTF-8 lead byte, or zero otherwise. */
-function utf8SequenceLength(lead: number): number {
-  if (lead >= 0xc2 && lead <= 0xdf) return 2
-  if (lead >= 0xe0 && lead <= 0xef) return 3
-  if (lead >= 0xf0 && lead <= 0xf4) return 4
-  return 0
-}
-
-/** Return whether a byte suffix is a structurally valid but incomplete UTF-8 code point. */
-function isIncompleteUtf8Suffix(bytes: Uint8Array, start: number): boolean {
-  const length = bytes.length - start
-  const lead = bytes[start] as number
-  const expected = utf8SequenceLength(lead)
-  if (expected === 0 || length >= expected) return false
-  // Complete the candidate with continuation bytes and let the platform's
-  // strict decoder enforce continuation, overlong, surrogate, and range rules.
-  const completed = new Uint8Array(expected)
-  completed.set(bytes.subarray(start))
-  completed.fill(0x80, length)
-  try {
-    new TextDecoder('utf-8', { fatal: true }).decode(completed)
-    return true
-  } catch {
-    return false
-  }
-}
-
 /**
- * Decode a bounded prefix while trimming only an incomplete trailing code point.
+ * Decode strict UTF-8, withholding any partial final code point until the next window.
+ * The formatter counts and strips a BOM only at the start of the file.
  * @param value - retained bytes and truncation state.
  * @param ref - document metadata for an unreadable-file error.
  * @returns decoded text and its truncation state.
@@ -129,26 +103,10 @@ export function decodeDocumentText(
   value: BoundedDocumentBytes,
   ref: Pick<UserDocRef, 'name' | 'mediaType'>,
 ): { text: string; truncatedBytes: boolean } {
-  const decoder = new TextDecoder('utf-8', { fatal: true })
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   try {
-    return { text: decoder.decode(value.bytes), truncatedBytes: value.truncated }
+    return { text: decoder.decode(value.bytes, { stream: value.truncated }), truncatedBytes: value.truncated }
   } catch (error) {
-    if (!value.truncated) throw new PersonalDocumentTextError(ref)
-    // A bounded prefix may end in the middle of a UTF-8 code point. Remove at
-    // most three trailing bytes and retry, but only when the removed suffix is
-    // structurally an incomplete code point; an invalid byte is never hidden.
-    const minimum = Math.max(0, value.bytes.byteLength - 3)
-    for (let end = value.bytes.byteLength - 1; end >= minimum; end -= 1) {
-      if (!isIncompleteUtf8Suffix(value.bytes, end)) continue
-      try {
-        return {
-          text: decoder.decode(value.bytes.subarray(0, end)),
-          truncatedBytes: true,
-        }
-      } catch {
-        // Continue until the cut reaches a valid UTF-8 boundary.
-      }
-    }
     throw new PersonalDocumentTextError(ref, { cause: error })
   }
 }

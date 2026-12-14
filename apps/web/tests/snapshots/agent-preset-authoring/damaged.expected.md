@@ -80,7 +80,7 @@
     - listitem:
       - 'button "加载失败: broken-yaml" [disabled]':
         - text: broken-yaml 加载失败 自定义 暂无描述。
-        - alert: "the composition is not valid YAML: deficient indentation (3:1)"
+        - alert: 预设文件的 YAML 格式有误。 deficient indentation (3:1)
         - code: broken-yaml
       - 'button "查看路径: broken-yaml"':
         - img
@@ -94,7 +94,7 @@
     - listitem:
       - 'button "加载失败: 幽灵预设" [disabled]':
         - text: 幽灵预设 加载失败 自定义 composition 已被手动删除。
-        - alert: the composition file agent.cordis.yml is missing — the directory still occupies the id; delete it or restore the file
+        - alert: 缺少预设文件 agent.cordis.yml。目录仍占用此预设 ID，请恢复该文件。
         - code: ghost
       - 'button "查看路径: 幽灵预设"':
         - img

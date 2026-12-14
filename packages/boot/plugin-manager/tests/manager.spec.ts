@@ -1801,7 +1801,7 @@ it('converges the profile onto a newer stored composition when a publish conflic
   }, { authorization: 'required' })
   const result = await manager.setBundleEnabled('extra', false)
   expect(result.changed).toBe(true)
-  expect(result.warnings).toContain('the administrator saved a newer plugin state; the profile converged to it')
+  expect(result.warnings).toContain('the newer administrator plugin state was written to the profile files')
   expect(parse(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8'))).toEqual([{ id: 'managed', disabled: true }])
   expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core'])
 })
@@ -1826,11 +1826,11 @@ it('seeds the publish base from the applied marker, not the store head, so a new
   }, { authorization: 'required' })
   const result = await manager.setBundleEnabled('extra', false)
   expect(published).toEqual([{ baseRevision: '3' }])
-  expect(result.warnings).toContain('the administrator saved a newer plugin state; the profile converged to it')
+  expect(result.warnings).toContain('the newer administrator plugin state was written to the profile files')
   expect(parse(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8'))).toEqual([{ id: 'managed', disabled: true }])
 })
 
-it('still reports convergence when the reload after a conflict cannot activate every entry', async () => {
+it('reports the saved profile separately when a conflict reload fails', async () => {
   const stored = {
     revision: '2',
     state: { entries: [{ id: 'managed', disabled: true }], bundles: ['core'] } satisfies PluginDesiredState,
@@ -1846,8 +1846,12 @@ it('still reports convergence when the reload after a conflict cannot activate e
   reload.mockResolvedValueOnce({ warnings: [] }).mockRejectedValueOnce(new Error('7 entries did not activate'))
   const result = await manager.setBundleEnabled('extra', false)
   expect(reload).toHaveBeenCalledTimes(2)
-  expect(result.warnings).toContain('profile reload after convergence reported: 7 entries did not activate')
-  expect(result.warnings).toContain('the administrator saved a newer plugin state; the profile converged to it')
+  expect(result).toMatchObject({
+    changed: true, application: 'failed', error: { code: 'operation-error', diagnostic: '7 entries did not activate' },
+  })
+  expect(result.restartReason).toBeUndefined()
+  expect(result.warnings).toContain('profile files updated but reload failed: 7 entries did not activate')
+  expect(result.warnings).toContain('the newer administrator plugin state was written to the profile files')
   expect(parse(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8'))).toEqual([{ id: 'managed', disabled: true }])
 })
 

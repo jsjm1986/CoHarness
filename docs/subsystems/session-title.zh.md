@@ -8,7 +8,7 @@
 
 ## 持久标题状态
 
-提供方生成修订时会记录 `SessionTitleProviderId`。`SessionTitleEventData` 列出生成标题时使用的精确人类消息 seq，`SessionTitleSnapshot` 则加入 `ctx.sessionTitle.get()` 与 `foldSessionTitle()` 返回的持久事件封装信息。`title` 投影的版本 1 状态与客户端视图都只保留标题字符串或 `null`，因此既有持久化缓存行仍可读取。
+提供方生成修订时会记录 `SessionTitleProviderId`。`SessionTitleEventData` 列出生成标题时使用的精确人类消息 seq，`SessionTitleSnapshot` 则加入 `ctx.sessionTitle.get()` 与 `foldSessionTitle()` 返回的持久事件封装信息。`title` 投影的持久状态为版本 2，包含 `title` 和 `injectedMessageSeqs`。客户端视图仍是标题字符串或 `null`。
 
 ```ts type-equiv
 /** Identifies one session-title provider registration. */
@@ -183,11 +183,12 @@ get(session: Session): SessionTitleSnapshot | undefined
  * {@link SessionTitleService.refresh} remains the deliberate unpin).
  * @param session - exact live session to rename.
  * @param title - raw user input; normalized before acceptance.
+ * @param preserveForkNumber - reserve space for the full number of a generated fork title.
  * @returns the accepted title snapshot.
- * @throws {SessionTitleInvalidError} when the title normalizes to empty.
+ * @throws {SessionTitleInvalidError} when no title or required fork number fits.
  * @throws {Error} when the session is not live or the service is disposed.
  */
-rename(session: Session, title: string): SessionTitleSnapshot
+rename(session: Session, title: string, preserveForkNumber: boolean = false): SessionTitleSnapshot
 
 /**
  * Explicitly retry the registered provider, or materialize the built-in

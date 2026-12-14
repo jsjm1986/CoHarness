@@ -60,17 +60,23 @@ it('fits without upscaling, follows resize, and leaves fixed zoom unchanged', ()
   expect(screen.getByRole('button', { name: 'Choose zoom' }).textContent).toContain('30%')
   expect(onRenderZoom).toHaveBeenLastCalledWith(0.3)
   fireEvent.click(screen.getByRole('button', { name: 'Choose zoom' }))
-  fireEvent.click(screen.getByRole('menuitem', { name: '100%' }))
+  expect(screen.getByRole('menuitemradio', { name: 'Fit width', checked: true })).toBeTruthy()
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '100%' }))
   width = 220
   act(() => { for (const notify of [...resizeNotifications]) notify() })
   expect(screen.getByRole('button', { name: 'Choose zoom' }).textContent).toContain('100%')
   expect(onRenderZoom).toHaveBeenLastCalledWith(1)
   fireEvent.click(screen.getByRole('button', { name: 'Choose zoom' }))
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Fit width' }))
+  expect(screen.getByRole('menuitemradio', { name: '100%', checked: true })).toBeTruthy()
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Fit width' }))
   expect(screen.getByRole('button', { name: 'Choose zoom' }).textContent).toContain('20%')
   fireEvent.wheel(view.container.querySelector('[data-document-zoom-scrollport]') as HTMLDivElement,
     { ctrlKey: true, deltaY: 40 })
-  expect(screen.getByRole('button', { name: 'Choose zoom' }).textContent).toContain('25%')
+  expect(screen.getByRole('button', { name: 'Choose zoom' }).textContent).toContain('20%')
+  expect(view.container.querySelector('[data-document-zoom-mode]')?.getAttribute('data-document-zoom-mode')).toBe('fit-width')
+  width = 320
+  act(() => { for (const notify of [...resizeNotifications]) notify() })
+  expect(screen.getByRole('button', { name: 'Choose zoom' }).textContent).toContain('30%')
 })
 
 it('resolves missing and small content to 100 percent', () => {
@@ -91,7 +97,7 @@ it('fits the initial pane and allows fixed zoom without resize observation', () 
   const menu = screen.getByRole('button', { name: 'Choose zoom' })
   expect(menu.textContent).toContain('48%')
   fireEvent.click(menu)
-  fireEvent.click(screen.getByRole('menuitem', { name: '100%' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '100%' }))
   expect(onPreference).toHaveBeenCalledExactlyOnceWith({ kind: 'fixed', scale: 1 })
   expect(menu.textContent).toContain('100%')
 })
@@ -154,6 +160,47 @@ it('keeps the pointer over the same scroll position when a virtual spacer has no
   scrollport.scrollTop = 80
   fireEvent.wheel(scrollport, { ctrlKey: true, clientX: 50, clientY: 20, deltaY: -20 })
   expect(scrollport.scrollTop).toBeCloseTo(100 * Math.exp(0.2) - 20)
+})
+
+it.each(['button', 'wheel'])('enlarges the current page from its own fitted width using %s', (method) => {
+  const view = render(<ZoomViewport preference={FIT_WIDTH} intrinsicWidth={1000}
+    labels={{ controls: 'Zoom controls', menu: 'Choose zoom', out: 'Zoom out', into: 'Zoom in',
+      fitWidth: 'Fit width', value: percent => `${String(percent)}%` }} signal={new AbortController().signal}
+    onPreference={() => {}}>
+    <div data-document-zoom-surface style={{ '--document-zoom-width': '625px' } as CSSProperties} />
+  </ZoomViewport>)
+  const frame = view.container.querySelector('[data-document-zoom-frame]') as HTMLElement
+  const scrollport = view.container.querySelector('[data-document-zoom-scrollport]') as HTMLElement
+  const surface = view.container.querySelector('[data-document-zoom-surface]') as HTMLElement
+  surface.getBoundingClientRect = () => {
+    const measured = frame.dataset.documentZoomMode === 'fit-width' ? 500 : 625 * Number(frame.style.getPropertyValue('--document-zoom'))
+    return new DOMRect(0, 0, measured, 2 * measured)
+  }
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => surface })
+  if (method === 'button') fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+  else fireEvent.wheel(scrollport, { ctrlKey: true, clientX: 80, clientY: 90, deltaY: -10 })
+  expect(surface.getBoundingClientRect().width).toBeCloseTo(method === 'button' ? 625 : 500 * Math.exp(0.1))
+})
+
+it('anchors a fitted page using its own measured width when the first page is wider', () => {
+  const view = render(<ZoomViewport preference={FIT_WIDTH} intrinsicWidth={1000}
+    labels={{ controls: 'Zoom controls', menu: 'Choose zoom', out: 'Zoom out', into: 'Zoom in',
+      fitWidth: 'Fit width', value: percent => `${String(percent)}%` }} signal={new AbortController().signal}
+    onPreference={() => {}}>
+    <div data-document-zoom-surface />
+  </ZoomViewport>)
+  const frame = view.container.querySelector('[data-document-zoom-frame]') as HTMLElement
+  const scrollport = view.container.querySelector('[data-document-zoom-scrollport]') as HTMLElement
+  const surface = view.container.querySelector('[data-document-zoom-surface]') as HTMLElement
+  surface.getBoundingClientRect = () => {
+    const measured = frame.dataset.documentZoomMode === 'fit-width' ? 500 : 750 * Number(frame.style.getPropertyValue('--document-zoom'))
+    return new DOMRect(0, -100, measured, 2 * measured)
+  }
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => surface })
+  fireEvent.click(screen.getByRole('button', { name: 'Choose zoom' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '100%' }))
+  expect(scrollport.scrollLeft).toBeCloseTo(scrollport.clientWidth / 4)
+  expect(scrollport.scrollTop).toBeCloseTo((scrollport.clientHeight / 2 + 100) / 2)
 })
 
 it.each([20, 480])('anchors the current page across a fixed virtual spacer at margin x=%i', (clientX) => {

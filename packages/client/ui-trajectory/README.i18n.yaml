@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-trajectory/README.md
 document:
-  en: 63bd258652842a54f8e384d08d0ddf4ff1b6cc36
-  zh: cad2ecafddb78c82240cb44532d1ab920853194e
+  en: f36ac07c9c1076774cf924ac097a85bf52aa05f6
+  zh: 01afc629d5165445141b41884817c48abd763885
 /:
   en: 3b963333b0d17f48
   zh: 61495d48365178df
 /deepseek-ai-dsh-client-ui-trajectory:
-  en: bac7da2e2a0bfcce
-  zh: 24d7f2bc609b461f
+  en: adc130c044ebed1e
+  zh: 783d8c9350da1042
 /deepseek-ai-dsh-client-ui-trajectory/summary:
-  en: 15b397bac7afba17
-  zh: 06bf7ff6bca04b00
+  en: 4052327f9cc63e04
+  zh: 1f972756469e78fb
 /deepseek-ai-dsh-client-ui-trajectory/table-of-contents:
   en: b4683d2a53256fda
   zh: 4e65ff63dc8c48fe

@@ -28,6 +28,7 @@ class PagePersistence extends SessionPersistence {
   override readonly supportsRawArtifacts = false
   readonly entries = new Map<string, Entry>()
   afterReadFrom?: () => void
+  publishedMigration?: SessionEventSuffix['publishedMigration']
 
   override locate(_meta: SessionHeader): undefined {
     return undefined
@@ -70,6 +71,7 @@ class PagePersistence extends SessionPersistence {
       meta: structuredClone(entry.meta),
       inheritedEventCount: SessionLogOffset(0),
       fromSeq,
+      ...this.publishedMigration === undefined ? {} : { publishedMigration: this.publishedMigration },
       events: structuredClone(entry.events.filter(event => event.seq >= fromSeq)),
     }
     this.afterReadFrom?.()
@@ -285,6 +287,25 @@ describe('session persistence page protocol', () => {
       const reason = new Error('page cancelled')
       controller.abort(reason)
       await expect(persistence.readPage(id, {}, controller.signal)).rejects.toBe(reason)
+    } finally {
+      await dispose()
+    }
+  })
+
+  it.each(['foreign-source', 'stale-successor', 'cursor'])('rejects a migration with %s during paging', async (mode) => {
+    const { persistence, id, dispose } = await fixture()
+    try {
+      const first = await persistence.readPage(id, { maxEvents: 1 })
+      persistence.publishedMigration = {
+        source: mode === 'foreign-source' ? SessionPersistenceRevision('other') : first.revision,
+        successor: SessionPersistenceRevision(String(Number(first.revision) + 1)),
+      }
+      persistence.afterReadFrom = () => {
+        persistence.bump(id)
+        if (mode === 'stale-successor') persistence.bump(id)
+      }
+      await expect(persistence.readPage(id, mode === 'cursor' ? { cursor: first.nextCursor! } : {}))
+        .rejects.toMatchObject({ code: 'dependency' })
     } finally {
       await dispose()
     }

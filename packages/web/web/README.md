@@ -23,9 +23,9 @@ Search and fetch share no request schema and no business logic, but they are del
 
 ## Summary
 
-Use `dsh-web` to search the web or fetch a URL without tying callers to a specific vendor. It selects a usable backend for each operation and gives callers consistent cancellation, errors, and result limits. Choose it for plugins or tools that call `ctx.web.search()` or `ctx.web.fetch()`; the shipped `dsh-tool-web` tools load it for you. A search or fetch requires a configured, usable provider because this package does not make network requests on its own.
+`dsh-web` selects a configured provider for `ctx.web.search()` or `ctx.web.fetch()` and standardizes cancellation, errors and result limits. The shipped `dsh-tool-web` tools load it automatically. Providers perform the network requests.
 
-Provider disposal removes it from selection immediately, cancels its in-flight operations and waits for them to settle. Pass cancellation through to upstream I/O.
+Disposal removes a provider from selection immediately, cancels outstanding work and awaits settlement. Providers must propagate cancellation to upstream I/O. Caller cancellation prevents queued dispatch and suppresses late successes. Independent model searches still await permit release and report release failures.
 
 ## Table of Contents
 
@@ -72,7 +72,7 @@ The failure branches throw `WebError`, whose structured code (plus message detai
 <a id="vocabulary"></a>
 ## Vocabulary
 
-`WebSearchRequest` (`query`, `maxResults?`) → `WebSearchResult` (`content?`, `sources[]`, `truncated`); each `WebSearchSource` has a required `url` and optional `title`/`snippet`/`publishedAt` (Perplexity citations may be URL-only). `WebFetchRequest` (`url`) → `WebFetchResult` (final `url`, `statusCode`, `body`, `truncated`); cancellation is a direct optional `AbortSignal` argument to `search()`/`fetch()`. `WebFetchBody` is a CLOSED discriminated union (`html` | `text`) owned here — consumers `switch` to exhaustiveness so a new kind breaks their compilation until handled. See `src/types.ts` for the full contracts and the `WebError` code taxonomy.
+`WebSearchRequest` (`query`, `maxResults?`) → `WebSearchResult` (`content?`, `sources[]`, `truncated`); each `WebSearchSource` has a required `url` and optional `title`/`snippet`/`publishedAt` (Perplexity citations may be URL-only). `WebFetchRequest` (`url`) → `WebFetchResult` (`url` and `statusCode` for the target response, each `null` if unknown, plus `body` and `truncated`); cancellation is a direct optional `AbortSignal` argument to `search()`/`fetch()`. `WebFetchBody` is a CLOSED discriminated union (`html` | `text`) owned here — consumers `switch` to exhaustiveness so a new kind breaks their compilation until handled. See `src/types.ts` for the full contracts and the `WebError` code taxonomy.
 
 <a id="model-experience"></a>
 ## Model Experience

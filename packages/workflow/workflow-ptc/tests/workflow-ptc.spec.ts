@@ -1038,14 +1038,15 @@ await new Promise(() => {})`))
   })
 
   describe('service API', () => {
-    it('run ids are unique and lifecycle meta is the run\'s borrowed immutable value', async () => {
+    it('run ids are unique and lifecycle metadata is a separate snapshot', async () => {
       const { ctx, parent } = await setup()
       let eventMeta: WorkflowRunInfo | undefined
       ctx.on('workflow/start', (info) => { eventMeta = info })
       const first = ctx.workflowEngine.start({ ...scripted('return 1'), parent })
       const second = ctx.workflowEngine.start({ ...scripted('return 2'), parent })
       expect(first.id).not.toBe(second.id)
-      expect(eventMeta!.meta).toBe(second.meta)
+      expect(eventMeta!.meta).toEqual(second.meta)
+      expect(eventMeta!.meta).not.toBe(second.meta)
       expect(second.meta.name).toBe('test-flow')
       await Promise.all([first.result, second.result])
       await first.dispose()

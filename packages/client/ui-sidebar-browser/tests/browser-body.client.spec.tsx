@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { useSyncExternalStore } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
+import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import { createBrowserControllers } from '../src/client/browser/BrowserController.ts'
 import type { BrowserFrameState } from '../src/client/browser/BrowserFrame.ts'
 import { createBrowserStore } from '../src/client/browser/store.ts'
@@ -48,20 +48,30 @@ function mountBrowser(navigation?: { readonly url?: string }, seed?: BrowserTabS
   const openTabs = new Set<TabId>([TAB])
   const injected = createBrowserControllers(store.actions, tabId => openTabs.has(tabId))
   const { keyedHooks, ...commands } = injected
+  let refresh: (() => void) | undefined
+  const bindCommands = (bound: { readonly refresh?: () => void }) => {
+    refresh = bound.refresh
+    return () => { refresh = undefined }
+  }
   const props = {
     sessionId: SESSION,
+    useSession: vi.fn(),
+    useProjection: vi.fn(),
+    useInput: vi.fn(),
+    inputActions: {} as BrowserBodyProps['inputActions'],
     useSessions: vi.fn(),
     useResource: vi.fn(),
+    useRemoteAccess: vi.fn(),
     useWorkspaces: vi.fn(),
     usePanelInfo: vi.fn(),
     useSessionPendingInteraction: vi.fn(),
     useTabInfo: () => ({
-      sidebar: { expanded: true, fullscreen: false }, panel: { id: 'pane' },
+      sidebar: { expanded: true, fullscreen: false }, panel: { id: 'pane' as PaneId },
       tab: {
         id: TAB, kind: 'browser', title: 'Browser', contentId: 'sidebar://browser/1', visible: true,
         navigation: { address: 'sidebar://browser/1', params: navigation, revision: 0 },
         signal: lifetime.signal,
-        actions: { openResource: vi.fn(), openTab: vi.fn(), close: vi.fn() },
+        actions: { bindCommands, setPanelMode: vi.fn(), openResource: vi.fn(), openTab: vi.fn(), close: vi.fn() },
       },
     }),
     useStore: hookOf(store),
@@ -73,11 +83,12 @@ function mountBrowser(navigation?: { readonly url?: string }, seed?: BrowserTabS
       const frame = keyedHooks.browserFrame(key) ?? absentFrame
       return useSyncExternalStore(frame.subscribe, frame.getSnapshot)
     },
-  } as unknown as BrowserBodyProps
+  } as BrowserBodyProps
   const renderBody = () => render(<BrowserBody {...props} />)
   const view = renderBody()
   return {
     view, remount: renderBody, store, lifetime, injected,
+    get refresh() { return refresh },
     replaceOccurrence() {
       act(() => {
         // The record vanished and a new record took the id: removal aborts, then reopens.
@@ -167,6 +178,10 @@ describe('BrowserBody', () => {
     expect(mounted.store.getSnapshot().byTab[TAB]!.request?.revision).toBe(beforeReload + 1)
     fireEvent.submit(input.closest('form')!)
     expect(mounted.store.getSnapshot().byTab[TAB]!.request?.revision).toBe(beforeReload + 2)
+    act(() => { mounted.refresh?.() })
+    expect(mounted.store.getSnapshot().byTab[TAB]!.request?.revision).toBe(beforeReload + 3)
+    mounted.view.unmount()
+    expect(mounted.refresh).toBeUndefined()
   })
 
   it('marks later frame loads unknown and limits unsafe toolbar actions', async () => {
@@ -257,9 +272,15 @@ describe('BrowserBody', () => {
     fireEvent.submit(input.closest('form')!)
     await waitFor(() => { expect(mounted.view.container.querySelector('iframe')?.getAttribute('src')).toBe('https://latest.example/path') })
 
+    fireEvent.load(mounted.view.container.querySelector('iframe')!)
     mounted.view.unmount()
     const remounted = mounted.remount()
     await waitFor(() => { expect(remounted.container.querySelector('iframe')?.getAttribute('src')).toBe('https://latest.example/path') })
+    const frame = remounted.container.querySelector('iframe')!
+    fireEvent.load(frame)
+    expect(remounted.getByRole('button', { name: zh.back })).toHaveProperty('disabled', false)
+    fireEvent.load(frame)
+    expect(remounted.getByRole('button', { name: zh.back })).toHaveProperty('disabled', true)
     expect(remounted.getByRole('textbox')).toHaveProperty('value', 'https://latest.example/path')
     expect(mounted.store.getSnapshot().byTab[TAB]?.entries.at(-1)?.url).toBe('https://latest.example/path')
   })

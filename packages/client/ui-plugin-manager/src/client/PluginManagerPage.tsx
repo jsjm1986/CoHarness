@@ -15,7 +15,7 @@ import {
   Button, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14,
   IconChevronRightOutline14, IconCloseOutline16,
   IconDownloadOutline16, IconQuestionOutline14, IconPlusOutline16, IconRefreshOutline16, IconTrashOutline16,
-  IconWarningOutline16, Input, Menu, MenuItemButton, Modal, pointerModality,
+  IconWarningOutline16, Input, Menu, MenuItemButton, Modal, observeComposition, pointerModality,
   PluginArtworkDefault, PluginArtworkLoop, PluginArtworkSearch, PluginArtworkSubagent, PluginArtworkTerminal,
   SegmentedTabs, StateDot, Switch, Tag, TerminalBlock, Toast, Tooltip, useAnchoredPosition, useDismissOnOutsidePointer,
   type IconProps, type StateDotState, type TerminalBlockLabels,
@@ -381,7 +381,7 @@ function RowsSection({ rows, t, resolveText, toggle, configure }: {
         {rows.length === 0 ? null : <span className={css.sectionCount}>{partsSummary(rows, t)}</span>}
       </div>
       {rows.length === 0 ? <p className={css.status}>{t('partsEmpty')}</p> : null}
-      {rows.length > ROW_FILTER_THRESHOLD
+      {rows.length > ROW_FILTER_THRESHOLD || filter !== ''
         ? (
           <Input
             type="search"
@@ -594,7 +594,6 @@ function DetailTop({ crumbLabel, crumbText, onBack, icon, actions }: {
 
 function updateAvailable(pkg: PackageView): boolean {
   const target = pkg.installTarget
-  // An update removes the installed package first, so a package that cannot be removed offers none.
   if (!pkg.installed || !pkg.removable || pkg.availability === 'installation' || target === undefined) return false
   return pkg.version !== target.version
     || ((target.spec.startsWith('link:') || pkg.source?.startsWith('link:') === true) && pkg.source !== target.spec)
@@ -1155,13 +1154,17 @@ function InstallDialog({
   useEffect(() => {
     if (!registryShown) return
     // Escape folds the options and goes no further: the dialog under them listens for the same key.
+    const composition = observeComposition(document)
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
+      if (composition.guards(event) || event.key !== 'Escape') return
       event.stopPropagation()
       onToggleRegistry()
     }
     document.addEventListener('keydown', onKeyDown, true)
-    return () => { document.removeEventListener('keydown', onKeyDown, true) }
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true)
+      composition.dispose()
+    }
   }, [registryShown, onToggleRegistry])
   if (githubRecoveryRegistry(install) !== undefined) {
     const anotherWay = asksMirror(install)
@@ -1515,7 +1518,7 @@ function InstallDialog({
             ? <p className={css.result} role="status">{t('installDoneNothing')}</p>
             : null}
           {phase === 'done' && install.restartRequired
-            ? <p className={css.resultWarn} role="status">{restartText('installDoneRestart', install.restartReason, t)}</p>
+            ? <p className={css.resultWarn} role="status">{restartText('installDoneRestart', install.restartReason, t, install.restartWarnings)}</p>
             : null}
           {phase === 'done' && subject?.kind === 'registry' && subject.name !== undefined && subject.version !== undefined
             && install.installedVersion !== null && install.installedVersion !== subject.version
@@ -1861,7 +1864,9 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
       {clientSync.failures.length === 0 ? null : (
         <div className={css.failure} data-client-sync-failure>
           <p className={css.statusWithDot} role="alert">
-            <StateDot state="error" />{t('clientSyncFailed')}
+            <StateDot state="error" />
+            {t(clientSync.failures.some(({ id, message }) => message.endsWith(`bootstrap module ${id} requires a page reload`))
+              ? 'clientSyncReloadRequired' : 'clientSyncFailed')}
           </p>
           <ul>
             {clientSync.failures.map(failure => <li key={failure.id}>{failure.id}: {failure.message}</li>)}

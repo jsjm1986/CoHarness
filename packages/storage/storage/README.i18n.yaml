@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/storage/storage/README.md
 document:
-  en: 2707c62618fa155df80243388193d1ac388dcb61
-  zh: d851a116276a29cafd4c7f8f88a62548da5875ab
+  en: 970d33aa668c5c72b5232b1322dfaba63c2b6918
+  zh: ba201c1725abd0785149210d3fb6ffcb4c5de774
 /:
   en: d2cc77c152fab345
   zh: 61495d48365178df
@@ -12,14 +12,14 @@ document:
   en: 2da6dbf7233826f2
   zh: 63e2080b0b7ba7ad
 /deepseek-ai-dsh-storage/summary:
-  en: cc38123f23c34be3
-  zh: 7cb2fbac54ee2945
+  en: 0f43f3f208f03e75
+  zh: 70bbf018c70c51a0
 /deepseek-ai-dsh-storage/table-of-contents:
   en: c0d7ded3d1e41e7d
   zh: 171e655b3baf794f
 /deepseek-ai-dsh-storage/shape:
-  en: 0a9a690090e7efd7
-  zh: d3329a6def2ffd1a
+  en: 28161692a6cea1f6
+  zh: 66e264eba33a980d
 /deepseek-ai-dsh-storage/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

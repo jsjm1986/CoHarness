@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-workspace-unresolved-members.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-workspace-unresolved-members.md
+document:
+  en: c21367fd21a38ede7831545055b1756f5e9bafb8
+  zh: 6e74463f1bf2e0f391c481949b354c7a61e7cd63
+/agent-note-workspace-membership-during-directory-lookup-failures:
+  en: ddd16b2fca70e72e
+  zh: 430497f76c8bf733
+/agent-note-workspace-membership-during-directory-lookup-failures/problem:
+  en: 7b7fd6299e1b6ec6
+  zh: f61797c102457380
+/agent-note-workspace-membership-during-directory-lookup-failures/decision:
+  en: 7f07b4d8bd4bf8d2
+  zh: 8defbd5b855f0055
+/agent-note-workspace-membership-during-directory-lookup-failures/alternatives-considered:
+  en: 8eb5543897dfe740
+  zh: 244213f0a5f3a185
+/agent-note-workspace-membership-during-directory-lookup-failures/consequences:
+  en: 6ed108e560de8c55
+  zh: 3a79302090feb65f

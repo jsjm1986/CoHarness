@@ -54,19 +54,27 @@ export interface HookResultRecord {
  */
 export const DEFAULT_STDERR_SUMMARY_MAX_CHARS = 500
 
+/** Preserve complete code points within the prefix budget shared by both summaries. */
+function capText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  const last = text.codePointAt(maxChars - 1)
+  const end = last !== undefined && last > 0xffff ? maxChars - 1 : maxChars
+  return text.slice(0, end) + '…'
+}
+
 /**
  * Truncate a hook's stderr for {@link HookResultRecord.stderrSummary}: trimmed,
  * `undefined` when empty, cut at `maxChars` with an ellipsis when over. The
  * bound is a parameter — like `runHook`'s `defaultTimeoutMs`, each bridge owns
  * the config default and passes it in.
  * @param stderr - the hook's raw captured stderr.
- * @param maxChars - the character cap for the summary (the bridge's config value).
+ * @param maxChars - UTF-16 code units available before the ellipsis.
  * @returns the trimmed, capped summary, or `undefined` when stderr is blank.
  */
 export function summarizeStderr(stderr: string, maxChars: number): string | undefined {
   const t = stderr.trim()
   if (t.length === 0) return undefined
-  return t.length > maxChars ? t.slice(0, maxChars) + '…' : t
+  return capText(t, maxChars)
 }
 
 /**
@@ -81,11 +89,11 @@ export const DEFAULT_MODEL_FEEDBACK_MAX_CHARS = 2_000
  * an ellipsis, like {@link summarizeStderr} but without trimming — reasons and
  * contexts are already decoded text, not raw streams.
  * @param text - the hook-authored text.
- * @param maxChars - the character cap (the bridge's config value).
+ * @param maxChars - UTF-16 code units available before the ellipsis.
  * @returns the text, capped.
  */
 export function capModelFeedback(text: string, maxChars: number): string {
-  return text.length > maxChars ? text.slice(0, maxChars) + '…' : text
+  return capText(text, maxChars)
 }
 
 /**

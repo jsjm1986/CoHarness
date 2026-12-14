@@ -12,7 +12,7 @@
  * re-renders from pushed invalidations or the post-apply reload.
  */
 
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import type { ConfigurableProviderView, CredentialView, IApiClient } from '@deepseek-ai/dsh-api-remotes/client'
 import { Button, IconPlusOutline16, Modal, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -140,13 +140,13 @@ function renderProviderEditor({ target, ...props }: ProviderEditorRenderProps): 
  * The settings removal names the profile rather than rebuilding its whole
  * namespace from a partial view.
  * @param api - settings and credential wire faces.
- * @param controller - the page store to refresh.
+ * @param controller - the page store to refresh, omitted when the project page owns the post-write read.
  * @param target - the provider's settings address and optional managed credential.
- * @returns the failure message, or undefined once the write and reload landed.
+ * @returns a failure message, or undefined after the writes and any requested reload.
  */
 export async function removeProviderProfile(
   api: Pick<IApiClient, 'settings' | 'credentials'>,
-  controller: ModelsSettingsStore,
+  controller: ModelsSettingsStore | undefined,
   target: { settingsNs: string; settingsPath: readonly string[]; credentialRef?: string },
 ): Promise<string | undefined> {
   try {
@@ -164,6 +164,7 @@ export async function removeProviderProfile(
     // to retry the idempotent operation instead of the row silently staying.
     return messageOf(error)
   }
+  if (controller === undefined) return undefined
   try {
     await controller.load()
   } catch (error) {
@@ -305,10 +306,13 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
     () => controller.store.getSnapshot(),
     () => controller.store.getSnapshot(),
   )
-  /** A new or failed surface waits for a current snapshot; background refreshes preserve its drafts. */
-  const [hasReadySnapshot, setHasReadySnapshot] = useState(state.status === 'ready')
-  if (state.status === 'ready' && !hasReadySnapshot) setHasReadySnapshot(true)
-  if (state.status === 'error' && hasReadySnapshot) setHasReadySnapshot(false)
+  // Only the regular directory retains its last successful rows on a failed refresh.
+  const [readyController, setReadyController] = useState<typeof controller | undefined>(undefined)
+  const hasReadySnapshot = controller === readyController
+  const retainRefresh = rescue === undefined && !projectRequested && hasReadySnapshot
+  if (state.status === 'ready' && !hasReadySnapshot) setReadyController(controller)
+  if (readyController !== undefined && (!hasReadySnapshot && state.status !== 'ready'
+    || state.status === 'idle' || (state.status === 'error' && !retainRefresh))) setReadyController(undefined)
   const projectUnavailable = projectRequested && (binding === undefined
     || state.error === 'project-model-settings-unsupported'
     || state.error === 'project-model-settings-unavailable')
@@ -319,6 +323,9 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
   const [visitedModes, setVisitedModes] = useState<ReadonlySet<'adopt' | 'custom'>>(() => new Set())
   /** The adopt-mode draft: which dormant route the user is configuring. */
   const [adoptDraft, setAdoptDraft] = useState<EditorTarget | undefined>(undefined)
+  // Each selection owns a distinct draft, even when a provider is reselected.
+  const activeAdopt = useRef(adoptDraft)
+  useLayoutEffect(() => { activeAdopt.current = adoptDraft }, [adoptDraft])
   /** In-flight writes reported by each mounted add panel; either one locks the mode switch. */
   const [cardBusy, setCardBusy] = useState({ adopt: false, custom: false })
   const [deleteTarget, setDeleteTarget] = useState<EditorTarget | undefined>(undefined)
@@ -340,13 +347,13 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
     setDismissedSetup(new Set())
   }, [managementScope, projectId])
 
+  const reloadSaved = (): Promise<void> => binding === undefined ? controller.load() : binding.controller.load('saved')
+
   const announceSaved = (target: ProviderIdentity): void => {
     // Announced only once the refreshed directory is in the snapshot the
     // notice reads its name from: an apply can rename the route, and the
     // target captured when the card opened still carries the old name.
-    // A refresh failure already published its error surface; there is no
-    // saved notice to announce without the refreshed directory it names.
-    void controller.load().then(() => { setSavedTarget(target) }).catch(() => {})
+    void reloadSaved().then(() => { setSavedTarget(target) }).catch(() => {})
   }
 
   /** Fire-and-forget refresh: the snapshot publishes whatever the caller cannot act on. */
@@ -361,7 +368,7 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
   }
 
   const closeEditor = (changed: boolean, target: ProviderIdentity): void => {
-    setEditing(undefined)
+    setEditing(current => current === editing ? undefined : current)
     if (changed) announceSaved(target)
   }
 
@@ -370,11 +377,12 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
    * panel refreshes the directory before the card's identity is announced.
    */
   const closeAddCard = (changed: boolean, target: ProviderIdentity | undefined): void => {
+    if (changed && target !== undefined) announceSaved(target)
+    if (target !== undefined && activeAdopt.current !== target) return
     setAddMode(undefined)
     setVisitedModes(new Set())
     setAdoptDraft(undefined)
     setCardBusy({ adopt: false, custom: false })
-    if (changed && target !== undefined) announceSaved(target)
   }
 
   /**
@@ -397,11 +405,11 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
 
   const confirmDelete = (): void => {
     /* v8 ignore next -- the action only renders with a target and is disabled while a deletion is pending */
-    if (deleteTarget === undefined || deleting) return
+    if (deleteTarget === undefined || deleting || state.status === 'error') return
     setDeleting(true)
     setDeleteFailure(undefined)
     const remove = rescue ? rescue.remove(deleteTarget.provider)
-      : removeProviderProfile(api, binding?.controller ?? injected.controller, deleteTarget)
+      : removeProviderProfile(api, binding === undefined ? injected.controller : undefined, deleteTarget)
     void remove
       .then((failure) => {
         if (failure !== undefined) {
@@ -409,6 +417,7 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
           return
         }
         setDeleteTarget(undefined)
+        if (binding !== undefined) void binding.controller.load('deleted').catch(() => {})
       })
       .finally(() => { setDeleting(false) })
   }
@@ -420,7 +429,8 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
     }
   }, [controller, projectUnavailable, state.status])
 
-  if (projectUnavailable) {
+  const confirmed = binding === undefined ? undefined : state.projectChange
+  if (projectUnavailable && confirmed === undefined) {
     return (
       <div className={styles['section']}>
         <h2 className={styles['title']}>{t('projectTitle')}</h2>
@@ -430,18 +440,20 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
   }
   const title = t(rescue ? 'rescueTitle' : managementScope === 'project' ? 'projectTitle' : 'title')
   const intro = t(rescue ? 'rescueHelp' : managementScope === 'project' ? 'projectIntro' : 'intro')
-  if (state.status === 'error') {
-    /* v8 ignore next -- an error status always carries text; the fallback satisfies the nullable type */
-    const errorText = state.error ?? ''
-    return (
-      <div className={styles['section']}>
-        <p className={styles['error']}>{`${t('loadFailed')}: ${errorText}`}</p>
-        <button type="button" className={styles['secondaryButton']} onClick={refresh}>
-          {t('retry')}
-        </button>
-      </div>
-    )
-  }
+  const loadError = state.status === 'error' ? (
+    <div className={styles['section']}>
+      <p className={styles['error']} role="alert">
+        {confirmed === undefined
+          ? `${t('loadFailed')}: ${state.error ?? ''}`
+          : t(confirmed === 'saved' ? 'projectSavedRefreshFailed' : 'projectDeletedRefreshFailed')}
+      </p>
+      <button type="button" className={styles['secondaryButton']} onClick={refresh}>
+        {t(confirmed === undefined ? 'retry' : 'refreshList')}
+      </button>
+    </div>
+  ) : null
+  if (loadError !== null && !retainRefresh) return loadError
+  const editorReadOnly = !state.writable || state.status === 'error'
   if (!hasReadySnapshot && state.status !== 'ready') {
     return (
       <div className={styles['section']}>
@@ -524,6 +536,7 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
     <div className={styles['section']}>
       <h2 className={styles['title']}>{title}</h2>
       <p className={styles['intro']}>{intro}</p>
+      {loadError}
       {!state.writable && state.status === 'ready' ? (
         <p className={styles['notice']}>
           {state.writableReason === 'project' ? t('readOnlyProject')
@@ -591,7 +604,7 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
                   api,
                   discoverModels,
                   t,
-                  readOnly: !state.writable || (rescue !== undefined && row.derivedCredential?.writable !== true),
+                  readOnly: editorReadOnly || (rescue !== undefined && row.derivedCredential?.writable !== true),
                   ...rescue ? { scoped: rescue } : {},
                   credentialScope: managementScope,
                   ...projectId === undefined ? {} : { projectId },
@@ -692,7 +705,7 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
                   api,
                   discoverModels,
                   t,
-                  readOnly: !state.writable || (rescue !== undefined && row.derivedCredential?.writable !== true),
+                  readOnly: editorReadOnly || (rescue !== undefined && row.derivedCredential?.writable !== true),
                   ...rescue ? { scoped: rescue } : {},
                   credentialScope: managementScope,
                   ...projectId === undefined ? {} : { projectId },
@@ -801,7 +814,7 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
                                 api={api}
                                 discoverModels={discoverModels}
                                 t={t}
-                                readOnly={!state.writable}
+                                readOnly={editorReadOnly}
                                 credentialScope={managementScope}
                                 {...projectId === undefined ? {} : { projectId }}
                                 onClose={(changed) => { closeAddCard(changed, addTarget) }}
@@ -843,12 +856,15 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
                       api={api}
                       discoverModels={discoverModels}
                       t={t}
-                      readOnly={!state.writable}
+                      readOnly={editorReadOnly}
                       credentialScope={managementScope}
                       {...projectId === undefined ? {} : { projectId }}
                       onClose={(changed) => {
                         closeAddCard(false, undefined)
-                        if (changed) refresh()
+                        if (changed) {
+                          if (binding !== undefined) void reloadSaved().catch(() => {})
+                          else refresh()
+                        }
                       }}
                       onBusyChange={busyReporter('custom')}
                     />
@@ -881,7 +897,7 @@ function Loaded({ injected, renderSlot, onEditingChange }: {
             <Button
               variant="outline"
               className={styles['deleteConfirm']}
-              disabled={deleting}
+              disabled={deleting || state.status === 'error'}
               onClick={confirmDelete}
             >
               {deleteTarget === undefined

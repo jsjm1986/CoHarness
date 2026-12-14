@@ -69,7 +69,7 @@ const titleSurfaces = [
     wrap: (title: ReactNode) => <header data-dockkit-float-grip="pane"><div data-dockkit-float-title><span>{title}</span></div></header>,
   },
 ]
-function mount(initial: TerminalViewState | undefined = idle, dictionary = en) {
+function mount(initial: TerminalViewState | undefined = idle, dictionary = en, active = true) {
   let state: TerminalViewState | undefined = initial
   let visible = true
   let theme: ThemeSnapshot = {
@@ -79,12 +79,12 @@ function mount(initial: TerminalViewState | undefined = idle, dictionary = en) {
   const detach = vi.fn()
   const model = {
     mount: vi.fn(() => detach), refresh: vi.fn(async () => {}),
-    rename: vi.fn(async () => {}), connect: vi.fn(), write: vi.fn(), resize: vi.fn(), acknowledge: vi.fn(),
+    rename: vi.fn(async () => {}), connect: vi.fn(), dismissInputNotice: vi.fn(), write: vi.fn(), resize: vi.fn(), acknowledge: vi.fn(),
   }
   const openTab = vi.fn()
   const unbindRename = vi.fn()
   const bindRename = vi.fn((_key: string, _edit: () => void) => unbindRename)
-  const tab = () => ({ tab: { id: 'tab', title: 'Terminal', visible, actions: { openTab } } })
+  const tab = () => ({ panel: { active }, tab: { id: 'tab', title: 'Terminal', visible, actions: { openTab } } })
   function useTerminal(key: string): TerminalViewState | undefined
   function useTerminal(key: string, select: (value: TerminalViewState | undefined) => string | undefined): string | undefined
   function useTerminal(_key: string, select?: (value: TerminalViewState | undefined) => string | undefined) {
@@ -143,6 +143,28 @@ it('shows only the terminal screen while connected and detaches on unmount', () 
   expect(h.view.container.querySelector('header')).toBeNull()
   h.view.unmount()
   expect(h.detach).toHaveBeenCalledOnce()
+})
+
+it('does not focus a second visible pane when it becomes writable', () => {
+  const h = mount({ phase: 'connecting', writable: false, info }, en, false)
+  h.update({ phase: 'connected', writable: true, info })
+  expect(fake.terminals[0]!.focus).not.toHaveBeenCalled()
+})
+
+it('shows a dismissible delivery notice without echoing input or offering a resend', () => {
+  const h = mount({ phase: 'connected', writable: true, info, inputUnconfirmed: true })
+  expect(h.view.getByRole('status').textContent).toBe(en.inputUnconfirmed)
+  fireEvent.click(h.view.getByRole('button', { name: en.dismissNotice }))
+  expect(h.model.dismissInputNotice).toHaveBeenCalledOnce()
+  expect(h.model.write).not.toHaveBeenCalled()
+})
+
+it('shows a title warning while the terminal stays writable', () => {
+  const state: TerminalViewState = { phase: 'connected', writable: true, info }
+  const h = mount({ ...state, renameFailed: true })
+  expect(h.view.getByRole('alert').textContent).toBe(en.renameFailed)
+  h.update(state)
+  expect(h.view.queryByRole('alert')).toBeNull()
 })
 
 it('keeps one emulator across rename and locale updates, applies snapshots and output once, and releases listeners', () => {
@@ -403,6 +425,18 @@ it.each(titleSurfaces)('handles Escape, unchanged names and IME composition whil
   expect(h.model.rename).toHaveBeenCalledWith('开发')
 })
 
+it.each(titleSurfaces)('keeps a new $name when an unchanged editor loses focus', (surface) => {
+  const h = mount({ ...idle, info })
+  const title = render(surface.wrap(<TerminalTitle {...h.props} />))
+  fireEvent.doubleClick(title.container.querySelector(surface.selector)!)
+  const input = title.getByRole('textbox', { name: en.rename })
+  h.update({ ...idle, info: { ...info, title: 'Updated' } })
+  title.rerender(surface.wrap(<TerminalTitle {...h.props} />))
+  fireEvent.blur(input)
+  expect(h.model.rename).not.toHaveBeenCalled()
+  expect(title.getByText('Updated')).toBeTruthy()
+})
+
 it.each(titleSurfaces)('removes the native $name listener when its title unmounts', (surface) => {
   const h = mount({ ...idle, info })
   const outer = vi.fn()
@@ -481,6 +515,15 @@ it.each([en, zh])('shows a localized permission denial without an unchanged-retr
   expect(h.view.queryByRole('button')).toBeNull()
   h.update({ ...idle, phase: 'failed', error: 'offline' })
   expect(h.view.getByRole('button', { name: dictionary.retry })).toBeDefined()
+})
+
+it.each([en, zh])('offers explicit continuation for unconfirmed creation', (dictionary) => {
+  const h = mount({ ...idle, phase: 'failed', issue: 'pendingCreation' }, dictionary)
+  expect(h.view.getByRole('alert').textContent).toContain(dictionary.pendingCreation)
+  expect(h.model.refresh).not.toHaveBeenCalled()
+  fireEvent.click(h.view.getByRole('button', { name: dictionary.continueCreation }))
+  expect(h.model.refresh).toHaveBeenCalledExactlyOnceWith(true)
+  expect(h.openTab).not.toHaveBeenCalled()
 })
 
 it.each([en, zh])('offers an explicit new terminal for missing instances without retrying the lost process', (dictionary) => {

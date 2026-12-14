@@ -115,9 +115,10 @@ Semantics every implementation must honor:
 /**
  * Persist `input.content` to a session-scoped spill artifact.
  * @param input - the owner, caller-supplied source fields, suggested name, and full text to save.
+ * @param checkRef - validate the exact proposed reference before publication. If it throws, reject without storing the text.
  * @returns the saved artifact's {@link SpillRef}; rejects on a storage failure.
  */
-abstract saveText(input: SaveTextSpill): Promise<SpillRef>
+abstract saveText(input: SaveTextSpill, checkRef?: (ref: SpillRef) => void): Promise<SpillRef>
 ```
 
 Source: [`packages/spill/spill/src/index.ts`](../../packages/spill/spill/src/index.ts)

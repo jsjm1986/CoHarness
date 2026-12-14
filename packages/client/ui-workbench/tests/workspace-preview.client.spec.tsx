@@ -136,6 +136,23 @@ describe('WorkspaceFilePreview', () => {
     expect(read).toHaveBeenCalledOnce()
   })
 
+  it('retries the same page when Next fails and keeps Previous tied to the displayed page', async () => {
+    const offsets: number[] = []
+    const view = renderPreview(async ({ offset, version }) => {
+      offsets.push(offset)
+      if (offsets.length === 2) throw new Error('Page unavailable')
+      return { path: request.path, offset, limit: 2, text: String(offset), eof: false, version }
+    })
+    await waitFor(() => { expect(view.getByText('1')).toBeTruthy() })
+    const next = view.getByRole('button', { name: 'Next' })
+    fireEvent.click(next)
+    await waitFor(() => { expect(view.getByRole('alert').textContent).toBe('Page unavailable') })
+    expect(view.getByRole('button', { name: 'Previous' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(next)
+    await waitFor(() => { expect(view.getByText('3')).toBeTruthy() })
+    expect(offsets).toEqual([1, 3, 3])
+  })
+
   it('keeps a page-read failure visible when a later metadata connection failure also retains the page', async () => {
     const read = vi.fn(async ({ offset }: { offset: number }) => {
       if (offset > 1) throw new Error('Next page read failed')
@@ -342,7 +359,7 @@ it('zooms an image inside the viewport scrollport and retains the tab preference
   expect(surface.hasAttribute('hidden')).toBe(false)
   expect(surface.style.getPropertyValue('--document-zoom-width')).toBe('800px')
   fireEvent.click(screen.getByRole('button', { name: 'Choose zoom' }))
-  fireEvent.click(screen.getByRole('menuitem', { name: '150%' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '150%' }))
   expect(view.zoom).toEqual({ kind: 'fixed', scale: 1.5 })
   const frame = document.querySelector('[data-document-zoom-frame]') as HTMLElement
   expect(frame.getAttribute('data-document-zoom-mode')).toBe('fixed')

@@ -7,6 +7,7 @@ import { clientSessionKey, createSnapshotStore, type ConversationViewportSnapsho
 import { SessionId as brandSessionId } from '@deepseek-ai/dsh-session/types'
 import { WorkbenchEmpty } from '../src/client/components/WorkbenchEmpty.tsx'
 import { WorkbenchPaneHeader } from '../src/client/components/WorkbenchPaneHeader.tsx'
+import type { ShortcutCatalogEntry, ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { WorkbenchSidebar } from '../src/client/components/WorkbenchSidebar.tsx'
 import { paneIdentity, ScopeTile } from '../src/client/components/ScopeTile.tsx'
 import { WorkbenchToolbar } from '../src/client/components/WorkbenchToolbar.tsx'
@@ -355,13 +356,27 @@ describe('workbench components', () => {
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
   })
 
+  it('numbers matching tab names in pane order and keeps the status in each accessible name', () => {
+    const p = props()
+    const list = p.sessionsStore.getSnapshot()
+    const ids = [SID_A, SID_B, brandSessionId('third')]
+    const byId = Object.fromEntries(ids.map(id => [id, { id, displayTitle: '周报', running: false, blank: false, updatedAt: 0 }]))
+    p.sessionsStore.set({ ...list, ids, byId })
+    render(<WorkbenchToolbar {...p} viewport={{ mode: 'workbench', paneIds: ids, paneRatios: [1, 1, 1], collapsedIds: [], activePaneId: SID_B }}
+      tabbed chooseSession={vi.fn()} focusSession={vi.fn()} createSession={vi.fn()} setMode={vi.fn()} t={t} />)
+    for (const position of [1, 2, 3]) {
+      const tab = screen.getByRole('tab', { name: `${position} · 周报 就绪` })
+      expect(tab.title).toBe(`${position} · 周报 · 就绪`)
+    }
+  })
+
   it('exposes tab status and arrow-key navigation, and an entry from single mode', () => {
     const focus = vi.fn()
     const changeMode = vi.fn()
     const p = props()
     const view = render(<WorkbenchToolbar {...p} viewport={{ mode: 'workbench', paneIds: [SID_A, SID_B], paneRatios: [1, 1], collapsedIds: [], activePaneId: SID_A }} tabbed chooseSession={vi.fn()} focusSession={focus} createSession={vi.fn()} setMode={changeMode} t={t} />)
     const tabs = screen.getAllByRole('tab')
-    expect(tabs[1]!.textContent).toContain('运行中')
+    expect(screen.getByRole('tab', { name: 'Beta 运行中' })).toBe(tabs[1])
     fireEvent.keyDown(tabs[0]!, { key: 'ArrowRight' })
     expect(focus).toHaveBeenCalledWith(SID_B)
     view.rerender(<WorkbenchToolbar {...p} viewport={{ mode: 'single', paneIds: [], paneRatios: [], collapsedIds: [] }} tabbed={false} chooseSession={vi.fn()} focusSession={focus} createSession={vi.fn()} setMode={changeMode} t={t} />)
@@ -396,6 +411,34 @@ describe('workbench account targets and asynchronous chooser', () => {
     const view = render(<WorkbenchToolbar {...p} viewport={{ mode: 'workbench', paneIds: [], paneRatios: [], collapsedIds: [] }} tabbed={false} {...actions} t={t} {...overrides} />)
     return { ...p, ...actions, view }
   }
+
+  it('hides rows from a previous query before the next result arrives', async () => {
+    const page = parseWorkbenchCatalog({ ...directory, paged: true, nextCursor: 'B' })
+    const next = Promise.withResolvers<typeof page>()
+    const readCatalog = vi.fn().mockResolvedValueOnce(page).mockReturnValueOnce(next.promise)
+    toolbar({ readCatalog })
+    fireEvent.click(screen.getByRole('button', { name: '添加对话' }))
+    await screen.findByRole('button', { name: /Project conversation/ })
+    fireEvent.change(screen.getByLabelText('搜索会话或路径'), { target: { value: 'Private' } })
+    expect(screen.queryByRole('button', { name: /Project conversation/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: '更多对话' })).toBeNull()
+    await act(async () => { next.resolve({ ...page, items: page.items.slice(1) }) })
+    expect(screen.getByRole('button', { name: /Private/ })).toBeTruthy()
+  })
+
+  it('keeps earlier rows while retrying the failed conversation page', async () => {
+    const first = parseWorkbenchCatalog({ ...directory, paged: true, nextCursor: 'B', items: directory.items.slice(0, 1) })
+    const second = parseWorkbenchCatalog({ ...directory, paged: true, items: directory.items.slice(1) })
+    const readCatalog = vi.fn<NonNullable<ComponentProps<typeof WorkbenchToolbar>['readCatalog']>>()
+      .mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('busy')).mockResolvedValueOnce(second)
+    toolbar({ readCatalog })
+    fireEvent.click(screen.getByRole('button', { name: '添加对话' }))
+    fireEvent.click(await screen.findByRole('button', { name: '更多对话' }))
+    fireEvent.click(await screen.findByRole('button', { name: '重新读取目录' }))
+    await screen.findByRole('button', { name: /Private/ })
+    expect(screen.getByRole('button', { name: /Project conversation/ })).toBeTruthy()
+    expect(readCatalog).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({ cursor: 'B' }))
+  })
 
   it('shows the fixed computer for an empty project and retains that target when creating its first conversation', async () => {
     const nodeId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
@@ -1071,6 +1114,12 @@ describe('workbench sidebar panel', () => {
     render(<WorkbenchSidebar
       {...p}
       useViewport={bindSnapshotSelector(viewportStore)}
+      useShortcuts={bindSnapshotSelector(createSnapshotStore<readonly ShortcutCatalogEntry[]>([
+        { id: 'workbench.pane1' as ShortcutCommandId, keys: ['Ctrl', '+', 'Alt', '+', '1'], aria: 'Control+Alt+1',
+          label: 'First', aliases: [], conflicts: [], issue: null, modified: false, binding: { code: 'Digit1', modifiers: ['control', 'alt'] } },
+        { id: 'workbench.pane2' as ShortcutCommandId, keys: ['Ctrl', '+', '2'], aria: undefined,
+          label: 'Second', aliases: [], conflicts: ['other' as ShortcutCommandId], issue: null, modified: true, binding: { code: 'Digit2', modifiers: ['control'] } },
+      ]))}
       {...face}
       renderSlot={renderSlot} t={t}
     />)
@@ -1098,6 +1147,10 @@ describe('workbench sidebar panel', () => {
     expect(screen.getByText('等待处理')).toBeTruthy()
     const alpha = screen.getByRole('button', { name: /Alpha/ })
     expect(alpha.getAttribute('aria-current')).toBe('true')
+    expect(alpha.getAttribute('aria-keyshortcuts')).toBe('Control+Alt+1')
+    expect(alpha.textContent).toContain('Ctrl+Alt+1')
+    expect(screen.getByRole('button', { name: /Beta/ }).hasAttribute('aria-keyshortcuts')).toBe(false)
+    expect(screen.queryByText('Ctrl+2')).toBeNull()
     expect(screen.getByRole('button', { name: /Beta/ })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Beta/ }))
     expect(face.focusPane).toHaveBeenCalledWith(SID_B)
@@ -1244,7 +1297,7 @@ describe('pane identity and chrome branches', () => {
     render(<WorkbenchPaneHeader {...p} {...stubs()} sessionId={SID_A} active={false} collapsed={true}
       onFocus={onFocus} onClose={vi.fn()} maximized={false} onMaximize={vi.fn()}
       replacePane={vi.fn()} movePane={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button', { name: '展开面板' }))
+    fireEvent.click(screen.getByRole('button', { name: '展开面板 Alpha' }))
     expect(onFocus).toHaveBeenCalledOnce()
     cleanup()
     const q = props()
@@ -1260,7 +1313,7 @@ describe('pane identity and chrome branches', () => {
       onToggleCollapse={onToggleCollapse}
       replacePane={vi.fn()} movePane={vi.fn()} />)
     expect(document.querySelector('[data-collapsed]')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '展开面板' }))
+    fireEvent.click(screen.getByRole('button', { name: '展开面板 Beta' }))
     expect(onToggleCollapse).toHaveBeenCalledOnce()
     cleanup()
     render(<WorkbenchPaneHeader {...props()} {...stubs()} sessionId={SID_A} active={false}

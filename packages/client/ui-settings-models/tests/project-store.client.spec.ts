@@ -64,6 +64,47 @@ function operations(bridge: ProjectModelsBridge) {
 }
 
 describe('ProjectModelsBridge', () => {
+  it.each(['setCredential', 'unsetCredential'] as const)('retires pending reads after %s without waiting for GET', async (kind) => {
+    const stale = deferred<ProjectModelSettingsView>()
+    const started = deferred<undefined>()
+    const get = vi.fn<ProjectModelSettingsTransport['get']>()
+      .mockResolvedValueOnce(view())
+      .mockImplementationOnce(() => { started.resolve(undefined); return stale.promise })
+      .mockResolvedValueOnce(view(3))
+    const written = vi.fn(async () => {})
+    const transport = stub({ get, [kind]: written })
+    const bridge = new ProjectModelsBridge(7, transport)
+    const work: Promise<unknown>[] = []
+    try {
+      await bridge.mirror.ensure()
+      const pending = tracked(work, bridge.api.llm.providers({}))
+      await started.promise
+      expect((await operations(bridge)[kind]()).result.ok).toBe(true)
+      expect(get).toHaveBeenCalledTimes(2)
+      expect(get.mock.calls[1]?.[1]?.aborted).toBe(true)
+      await bridge.api.llm.providers({})
+      stale.resolve(view())
+      await pending
+      expect(bridge.mirror.getSnapshot().view?.namespaces[0]?.revision).toBe(3)
+      expect(written).toHaveBeenCalledOnce()
+    } finally {
+      stale.resolve(view())
+      await Promise.allSettled([...work, bridge.dispose()])
+    }
+  })
+
+  it.each(['setCredential', 'unsetCredential'] as const)('propagates an unconfirmed %s failure without refreshing', async (kind) => {
+    const failed = vi.fn(async () => { throw new Error('temporary write failure') })
+    const get = vi.fn(async () => view())
+    const transport = stub({ get, [kind]: failed })
+    const bridge = new ProjectModelsBridge(7, transport)
+    try {
+      await expect(operations(bridge)[kind]()).rejects.toThrow('temporary write failure')
+      expect(failed).toHaveBeenCalledOnce()
+      expect(get).not.toHaveBeenCalled()
+    } finally { await bridge.dispose() }
+  })
+
   it('returns normally from ensure when its loading subscriber disposes the bridge', async () => {
     const get = vi.fn(async () => view())
     const bridge = new ProjectModelsBridge(7, stub({ get }))

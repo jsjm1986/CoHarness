@@ -230,6 +230,14 @@ describe('fetch formatting', () => {
     expect(out).toContain('Body text')
   })
 
+  it('leaves out a supplementary character split by the final text budget', () => {
+    const footer = '\n\n(Content truncated. Fetch a more specific URL or section for the full text.)'
+    const text = formatFetchOutput({
+      url: 'https://a.test', statusCode: 200, truncated: true, body: { kind: 'text', content: 'A🍎' },
+    }, HEADER.length + 2 + footer.length)
+    expect(text).toBe(HEADER + 'A' + footer)
+  })
+
   it('passes a text body through and notes truncation', () => {
     const out = formatFetchOutput({
       url: 'https://a.test', statusCode: 200, truncated: true,
@@ -277,6 +285,8 @@ describe('fetch formatting', () => {
       .toBe('Tom & Jerry © Résumé\n\n[link](https://a.test)')
     expect(renderHtml('<h2>Heading</h2><ul><li>one</li><li>two</li></ul>'))
       .toBe('## Heading\n\n-   one\n-   two')
+    expect(renderHtml('<table><tr><th>op</th></tr><tr><td>x || y</td></tr></table>'))
+      .toBe('| op  |\n| --- |\n| x \\|\\| y |')
     expect(renderHtml('<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>'))
       .toBe('| A   | B   |\n| --- | --- |\n| 1   | 2   |')
     expect(renderHtml('<table><thead><tr><th align="left">L</th><th align="right">R</th><th style="text-align:center">C</th></tr></thead><tbody><tr><td>1</td><td>2</td><td>3</td></tr></tbody></table>'))
@@ -383,6 +393,16 @@ describe('fetch formatting', () => {
 describe('web_fetch presentation meta and result view', () => {
   const NO_CAP = 1_000_000
 
+  it('keeps missing target facts unknown and displays the recorded text', () => {
+    const value = { url: null, statusCode: null, body: { kind: 'text' as const, content: 'sample' }, truncated: false }
+    const text = formatFetchOutput(value, NO_CAP)
+    expect(text).toContain('final URL unknown')
+    expect(text).toContain('HTTP status unknown')
+    const meta = fetchMetaFromValue(value, NO_CAP)
+    expect(fetchMetaFromResult(meta)).toEqual({ url: null, statusCode: null, truncated: false })
+    expect(presentFetchResult({ url: 'https://a.test' }, toolResult(meta, text))).toBeUndefined()
+  })
+
   it('projects url, status, and the provider truncation into meta', () => {
     expect(fetchMetaFromValue({ url: 'https://a.test', statusCode: 404, truncated: true, body: { kind: 'text', content: 'x' } }, NO_CAP))
       .toEqual({ url: 'https://a.test', statusCode: 404, truncated: true })
@@ -433,6 +453,8 @@ describe('web_fetch presentation meta and result view', () => {
   })
 
   it('presents a completed fetch as a web/fetch card carrying the summary, titled by the url, without content', () => {
+    const omitted = { url: 'https://a.test', statusCode: 200, truncated: false, bodyOmitted: true }
+    expect(presentFetchResult({ url: omitted.url }, toolResult(omitted, ''))).toMatchObject(omitted)
     const meta = fetchMetaFromValue({ url: 'https://a.test', statusCode: 200, truncated: false, body: { kind: 'text', content: '# Title' } }, NO_CAP)
     expect(presentFetchResult({ url: 'https://a.test' }, toolResult(meta, '# Title'))).toEqual({
       card: 'web',

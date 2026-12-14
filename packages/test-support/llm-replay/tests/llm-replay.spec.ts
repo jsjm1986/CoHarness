@@ -629,10 +629,10 @@ describe('loadReplayScript', () => {
     expect(loadReplayScript({ file, overrideFile })).toEqual(override)
   })
 
-  it('falls back to the JSONL when the override path is set but absent', () => {
+  it('identifies a missing explicit primary override', () => {
     writeFileSync(file, replaySessionJsonl([TEXT_CHUNKS]), 'utf8')
-    expect(loadReplayScript({ file, overrideFile: join(dir, 'nope.json') }))
-      .toEqual([{ kind: 'chunks', chunks: TEXT_CHUNKS }])
+    expect(() => loadReplayScript({ file, overrideFile: join(dir, 'nope.json') }))
+      .toThrow(/override file not found: .*nope\.json/u)
   })
 
   it('fails loud when the fixture is missing', () => {
@@ -1412,6 +1412,14 @@ describe('loadSessionScripts', () => {
     // parent (100, primary) → tie (100, non-primary) → late (200).
     expect(scripts.map(s => s.recordedId)).toEqual(['parent', 'tie', 'late'])
     expect(scripts[0]?.primary).toBe(true)
+  })
+
+  it('identifies a missing explicit child override', () => {
+    const primary = writeSession('session.jsonl', { id: 'p', createdAt: 1 }, [TEXT_CHUNKS])
+    const child = writeSession('child.jsonl', { id: 'c', createdAt: 2 }, [TEXT_CHUNKS])
+    expect(() => loadSessionScripts({
+      file: primary, childFiles: [child], childOverrideFiles: [join(dir, 'missing-child.json')],
+    })).toThrow(/override file not found: .*missing-child\.json/u)
   })
 
   it('throws when a declared child fixture is missing', () => {

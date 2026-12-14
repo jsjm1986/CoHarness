@@ -70,6 +70,7 @@ describe('root declaration and rendering', () => {
     dispose()
     await runtime.flush()
     expect(view.container.textContent).toContain('no panel')
+    expect(view.container.textContent).not.toContain('panel:from-owner')
     await runtime.dispose()
   })
 
@@ -230,6 +231,9 @@ describe('sessions', () => {
     await runtime.flush()
     expect(runtime.sessions.list.getSnapshot().byId['s1' as SessionId])
       .toMatchObject({ agentPreset: 'minimal' })
+    await runtime.sessions.updateSummary('s1', { running: false })
+    expect(runtime.sessions.list.getSnapshot().byId['s1' as SessionId])
+      .toMatchObject({ running: false, agentPreset: 'minimal' })
     runtime.sessions.open('s1' as SessionId)
     await runtime.flush()
     expect(runtime.sessions.list.getSnapshot().current).toBe('s1')

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-search-records-and-cards.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-search-records-and-cards.md
+document:
+  en: 8730d25df089a8244ffb757d7e8b843342d0323c
+  zh: f90ba3c7b539f803e84a8dd4ed5b06f8c1623a8b
+/agent-note-preserving-search-records-within-a-card-budget:
+  en: 3d9f97680611ef97
+  zh: 6faa0fb57e825b18
+/agent-note-preserving-search-records-within-a-card-budget/problem:
+  en: b48f20869ced1153
+  zh: 8a6298e129c7948d
+/agent-note-preserving-search-records-within-a-card-budget/decision:
+  en: 821294551cce5940
+  zh: 4eabd5454ce75b80
+/agent-note-preserving-search-records-within-a-card-budget/alternatives-considered:
+  en: f9ee7208868591d3
+  zh: 5d50baf7aaa42634
+/agent-note-preserving-search-records-within-a-card-budget/consequences:
+  en: c0cdb9ab378813e8
+  zh: 7a2d5e9ed411d153

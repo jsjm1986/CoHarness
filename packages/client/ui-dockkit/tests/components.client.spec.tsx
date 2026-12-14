@@ -515,6 +515,11 @@ describe('DockSurface', () => {
       scrollLeft = 200
       fireEvent.scroll(box)
       expect(box.getAttribute('data-dockkit-strip-scroll')).toBe('start')
+      fireEvent.click(screen.getByRole('button', { name: TEST_LABELS.tabActions }))
+      const current = screen.getByRole('menuitem', { current: 'page' })
+      expect(current.textContent).toBe(screen.getByRole('tab', { selected: true }).textContent)
+      fireEvent.click(current)
+      expect(screen.queryByRole('menu')).toBeNull()
     } finally {
       for (const [name, descriptor] of descriptors) {
         if (descriptor === undefined) Reflect.deleteProperty(Element.prototype, name)

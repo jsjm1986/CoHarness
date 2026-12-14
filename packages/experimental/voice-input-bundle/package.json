@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-experimental-voice-input-bundle",
-  "description": "Experimental voice input with local SenseVoice; downloads its runtime on first use",
+  "description": "Local SenseVoice transcription with a bundled native runtime and user-initiated model preparation",
   "version": "0.2.1-rc.1.coharness.1",
   "icon": "./icon.svg",
   "publishConfig": {

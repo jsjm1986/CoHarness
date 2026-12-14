@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminRequestError, type PluginManagementState, type PluginManagementTarget } from '../api.ts'
-import type { PluginInfo } from '../../../../packages/boot/plugin-manager/src/types.ts'
+import type { ChangeResult, PluginInfo } from '../../../../packages/boot/plugin-manager/src/types.ts'
 import { pluginManagementRemote } from './transport.ts'
 import { PluginMatrix } from './PluginMatrix.tsx'
 import { usePluginComposition } from './composition.ts'
@@ -53,7 +53,9 @@ function liveRemote(plugins: PluginInfo[] = []) {
     catalog: vi.fn(async () => ({ ok: true as const, value: { managementAvailable: true, manage: true, plugins, bundles: [] } })),
     listPlugins: vi.fn(async () => ({ ok: true as const, value: plugins })),
     listBundles: vi.fn(async () => ({ ok: true as const, value: [] })),
-    setPluginEnabled: vi.fn(async () => ({ ok: true as const, value: { changed: true, application: 'applied' } })),
+    setPluginEnabled: vi.fn(async (): Promise<{ ok: true; value: ChangeResult }> => ({
+      ok: true, value: { changed: true, application: 'applied', stage: 'enable', target: 'llm' },
+    })),
     setBundleEnabled: vi.fn(async () => ({ ok: true as const, value: { changed: true, application: 'applied' } })),
   }
   remote.mockReturnValue({ pluginManager: calls } as never)
@@ -82,6 +84,7 @@ function Harness({ kind, id, target }: { kind: 'user' | 'project'; id: number; t
     return () => { unbind(); controller.dispose(); abort.abort() }
   }, [target, composition.acceptCatalog, composition.bindLiveRefresh])
   return <>
+    <button onClick={composition.refresh}>刷新配置</button>
     {composition.error === '' ? null : <p role="alert">{composition.error}</p>}
     {composition.notice === '' ? null : <p role="status">{composition.notice}</p>}
     {composition.dirty
@@ -131,6 +134,22 @@ describe('PluginMatrix', () => {
         state: { entries: [], bundles: ['core', 'extra'] } }))
   })
 
+  it('keeps the first edit revision when the background read advances', async () => {
+    api.pluginManagementState.mockResolvedValueOnce(view()).mockResolvedValue(view({ revision: '4' }))
+    api.pluginManagementSaveState.mockRejectedValue(new AdminRequestError(409, 'plugin state changed'))
+    render(<Harness kind="user" id={7} target={stopped} />)
+    fireEvent.click(await screen.findByLabelText('启动时启用 extra'))
+    fireEvent.click(screen.getByRole('button', { name: '刷新配置' }))
+    await screen.findByText(/已存启动配置 · 版本 4/)
+    fireEvent.change(screen.getByLabelText('启动时 managed'), { target: { value: 'on' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存插件组成' }))
+    await screen.findByText(/并发修改/)
+    expect(api.pluginManagementSaveState).toHaveBeenCalledWith(expect.objectContaining({ revision: '3' }))
+    fireEvent.click(screen.getByLabelText('启动时启用 extra'))
+    fireEvent.click(screen.getByRole('button', { name: '保存插件组成' }))
+    expect(api.pluginManagementSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ revision: '4' }))
+  })
+
   it('reloads and resets the draft when the save conflicts', async () => {
     api.pluginManagementState.mockResolvedValue(view())
     api.pluginManagementSaveState.mockRejectedValue(new AdminRequestError(409, 'plugin state changed'))
@@ -154,6 +173,28 @@ describe('PluginMatrix', () => {
     fireEvent.click(screen.getByRole('button', { name: '清除启动配置' }))
     await waitFor(() => expect(api.pluginManagementSaveState).toHaveBeenCalledWith(
       { target: { kind: 'user', id: 7 }, revision: '3', state: null }))
+  })
+
+  it.each([
+    ['failed', '拒绝本次改动'],
+    ['cancelled', '已取消'],
+    ['restart-required', '更改将在下次启动生效'],
+    ['overridden', '当前未生效'],
+  ] as const)('retains the startup edit when the Host reports %s', async (application, message) => {
+    const calls = liveRemote([plugin('llm', true)])
+    calls.setPluginEnabled.mockResolvedValueOnce({ ok: true, value: {
+      changed: false, application, target: 'llm', stage: 'enable',
+      error: { code: 'operation-error', diagnostic: '拒绝本次改动' },
+    } })
+    api.pluginManagementState.mockResolvedValue(view())
+    render(<Harness kind="user" id={7} target={running} />)
+    fireEvent.click(await screen.findByLabelText('启动时启用 extra'))
+    fireEvent.click(await screen.findByLabelText('当前启用 llm'))
+    const notice = await screen.findByRole(application === 'failed' ? 'alert' : 'status')
+    expect(notice.textContent).toContain(message)
+    expect(screen.queryByText(/实例已应用改动/)).toBeNull()
+    expect(screen.getByRole('button', { name: '保存插件组成' })).toBeTruthy()
+    expect(screen.getByLabelText('启动时启用 extra')).toHaveProperty('checked', false)
   })
 
   it('applies a live switch through the instance and resyncs the saved column', async () => {

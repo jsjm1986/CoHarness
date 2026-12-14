@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-queued-document-editing.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-queued-document-editing.md
+document:
+  en: 93718111f8d0a0d93778c1540d51ee90ed1fd985
+  zh: 718b5f5febec3d57f0456dfc0724d98a697ec098
+/agent-note-queued-messages-with-documents:
+  en: 10cdbbb72ba54ee4
+  zh: 53bc2f0f6397acd8
+/agent-note-queued-messages-with-documents/problem:
+  en: 4d4f60910a7878a3
+  zh: d075670a2c8a2871
+/agent-note-queued-messages-with-documents/decision:
+  en: 5cb25ed18c71e8c9
+  zh: e4527015594850ca
+/agent-note-queued-messages-with-documents/alternatives-considered:
+  en: fb94a14af75c555f
+  zh: 686ebe429147de5b
+/agent-note-queued-messages-with-documents/consequences:
+  en: ebb6880d88f8ad85
+  zh: f9670994e4085333

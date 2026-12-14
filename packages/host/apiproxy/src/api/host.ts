@@ -36,6 +36,8 @@ export interface DirectoryEntry {
 
 /** host.listDirectory response value: one directory level plus its ancestry. */
 export interface DirectoryListing {
+  /** True when the listed location is known to be read-only. Absence does not promise write access. */
+  readOnly?: boolean
   /** Absolute path of the listed directory. */
   path: string
   /** Browser home anchor. With directory grants this is the first authorized root. */
@@ -122,12 +124,13 @@ export interface HostApi {
    * file in its manager instead, and `application` picks one registered
    * handler from `fileApplications` — an id the file no longer offers fails
    * with `internal`. The browser carrier's prefix-wide trust fence covers
-   * this privileged method like every other `/api` request.
+   * this privileged method like every other `/api` request. A successful
+   * handoff may report `copyRecordWarning` if its retention update failed.
    */
   openPath(
     request: RpcRequest<{ path: string; action?: 'open' | 'reveal'; application?: string }>,
     signal: AbortSignal,
-  ): Promise<RpcResponse<{ opened: true }>>
+  ): Promise<RpcResponse<{ opened: true; copyRecordWarning?: true }>>
 
   /**
    * List the OS-registered applications able to open one file path.

@@ -46,7 +46,12 @@ function outputText(blocks: ContentBlock[]): string {
 function defaultLabel(prompt: string): string {
   const newline = prompt.indexOf('\n')
   const line = newline === -1 ? prompt : prompt.slice(0, newline)
-  return line.length <= 48 ? line : `${line.slice(0, 47)}…`
+  const limit = 48
+  if (line.length <= limit) return line
+  let end = limit - 1
+  const last = line.codePointAt(end - 1)
+  if (last !== undefined && last > 0xffff) end -= 1
+  return `${line.slice(0, end)}…`
 }
 
 /**

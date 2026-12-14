@@ -685,6 +685,42 @@ describe('SubagentRuntime.startContinuable', () => {
     await waitNoActivation(ctx, replacement.childId)
   })
 
+  it.each(['cwd', 'same-object', 'prepare'])('keeps a single provider registration through %s admission', async (phase) => {
+    const { ctx, parent } = await setup([textResponse('child')])
+    const cwd = await ctx.workingDirectory.ensure(parent, testSignal)
+    const entered = Promise.withResolvers<undefined>(), resume = Promise.withResolvers<undefined>()
+    const pause = async () => { entered.resolve(undefined); await resume.promise }
+    if (phase !== 'prepare') {
+      vi.spyOn(ctx.workingDirectory, 'ensure').mockImplementationOnce(async () => { await pause(); return cwd })
+    }
+    const original = {
+      name: 'temporary', inheritsParentContext: false,
+      agentRouteDefaults: { provider: 'mock', model: 'mock' },
+      capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false },
+      start: async () => { throw new Error('one-shot start is not used') },
+      prepareContinuable: vi.fn(async () => { if (phase === 'prepare') await pause(); return {} }),
+    }
+    const replacement = { ...original, prepareContinuable: vi.fn(async () => ({})) }
+    const remove = ctx.subagents.registerProvider(original)
+    const base = startSpec(parent, original.name)
+    const spec = { ...base, childId: SessionId('during-replacement'), name: 'reserved',
+      request: phase === 'prepare' ? { ...base.request, cwd: '.' } : base.request }
+    const starting = ctx.subagents.startContinuable(spec)
+    await entered.promise
+    remove()
+    const release = ctx.subagents.registerProvider(phase === 'same-object' ? original : replacement)
+    resume.resolve(undefined)
+    try {
+      await expect(starting).rejects.toMatchObject({ code: 'PROVIDER_CHANGED' })
+      expect(replacement.prepareContinuable).not.toHaveBeenCalled()
+      expect(original.prepareContinuable).toHaveBeenCalledTimes(phase === 'prepare' ? 1 : 0)
+      expect(ctx.agents.list().map(agent => agent.id)).toEqual([parent.id])
+      const retry = await ctx.subagents.startContinuable(spec)
+      expect(retry.childId).toBe(spec.childId)
+      await waitNoActivation(ctx, retry.childId)
+    } finally { release() }
+  })
+
   it('rejects without ids when the provider has no prepareContinuable capability', async () => {
     const { ctx, parent } = await setup([])
     const start = vi.fn(async () => { throw new Error('must not dispatch') })

@@ -49,7 +49,7 @@ const REF: UserDocRef = {
   modifiedAt: 1,
 }
 
-type StoreOverrides = Partial<Pick<UserDocStore, 'list' | 'resolveTarget' | 'save' | 'openRead' | 'remove' | 'inspectUpload' | 'writeUploadChunk'>>
+type StoreOverrides = Partial<Pick<UserDocStore, 'list' | 'listDirectory' | 'resolveTarget' | 'save' | 'openRead' | 'remove' | 'inspectUpload' | 'writeUploadChunk'>>
 
 function stream(text = 'body'): ReadableStream<Uint8Array> {
   return new ReadableStream({
@@ -140,6 +140,45 @@ function response(options: ResponseOptions = {}): { res: ServerResponse; state: 
 }
 
 describe('user-document HTTP handler edges', () => {
+  it('resumes mixed directory pages through the compatibility HTTP cursor', async () => {
+    const directoryId = UserDocDirectoryId('')
+    const directories = ['cat', 'dog', 'report'].map(name => ({
+      directoryId: UserDocDirectoryId(name), name, modifiedAt: 1, path: `/uploads/${name}`,
+    }))
+    const host = context(store({ listDirectory: async () => ({ directoryId, directories, documents: [REF] }) }))
+    const read = async (suffix = '') => {
+      const { res, state } = response()
+      await handleUserDocHttp(host, request('GET', `${USERDOC_HTTP_PATH}?directory=&limit=1&q=report${suffix}`), res)
+      expect(state.status).toBe(200)
+      return JSON.parse(state.body) as { nextCursor?: string; directories: unknown[]; documents: unknown[] }
+    }
+    const first = await read()
+    expect(first).toMatchObject({ directories: [{ name: 'report' }], documents: [], totalDocuments: 1, totalDirectories: 1 })
+    const last = await read(`&cursor=${encodeURIComponent(first.nextCursor!)}`)
+    expect(last).toMatchObject({ directories: [], documents: [{ name: REF.name }] })
+    expect(last.nextCursor).toBeUndefined()
+    expect(await read('&documentsOnly=true')).toMatchObject({ directories: [], documents: [{ name: REF.name }] })
+  })
+
+  it('preserves directory counts and cursors through the alternate-scope HTTP broker', async () => {
+    const scope = { kind: 'project', projectId: 41 }
+    const metadata = {
+      version: 1, scope: { kind: 'project', label: 'Example' }, documents: [], totalDocuments: 1,
+      directories: [{ directoryId: 'docs', name: 'docs' }], totalDirectories: 2, nextCursor: 'folders',
+    }
+    const host: UserDocHttpHost = {
+      userDocs: store(),
+      get: name => name === 'gatewayRuntime' ? { request: async () => Response.json(metadata) } : undefined,
+    }
+    const req = Object.assign(Readable.from([JSON.stringify({ version: 1, scope, directory: '', limit: 1 })]), {
+      method: 'POST', url: `${USERDOC_HTTP_PATH}/transfer/list`, headers: {},
+    }) as IncomingMessage
+    const { res, state } = response()
+    await handleUserDocHttp(host, req, res)
+    expect(state.status).toBe(200)
+    expect(JSON.parse(state.body)).toMatchObject(metadata)
+  })
+
   it('refuses requests after an HTTP scope closes', async () => {
     let reads = 0
     const scope = new UserDocHttpScope(context(store({ list: async () => { reads += 1; return [] } })))

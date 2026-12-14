@@ -34,6 +34,31 @@ it('ignores reset completion after the reference unmounts', async () => {
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
+it.each(['saved', 'write-failed'] as const)('keeps the %s receipt on the edited row during filtering', async (status) => {
+  const f = referenceFixture()
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof f.edit>>>()
+  f.edit.mockReturnValueOnce(pending.promise)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit shortcut for Open settings' }))
+  const recorder = screen.getByRole('button', { name: en.record })
+  fireEvent.keyDown(recorder, { key: '.', code: 'Period', metaKey: true, shiftKey: true })
+  fireEvent.keyUp(recorder, { key: '.', code: 'Period' })
+  expect(f.edit).toHaveBeenCalledOnce()
+  const search = screen.getByRole('searchbox')
+  search.focus()
+  fireEvent.change(search, { target: { value: 'absent' } })
+  expect(document.activeElement).toBe(search)
+  await act(async () => { pending.resolve({ status, snapshot: f.config.getSnapshot() }); await pending.promise })
+  expect(screen.getByRole('alert').textContent).toBe(en[status])
+  expect(document.activeElement).toBe(search)
+  if (status === 'write-failed') {
+    expect(screen.getByRole('button', { name: en.record })).toBe(recorder)
+    await act(async () => { screen.getByRole('button', { name: en['retry-save'] }).click() })
+    expect(f.edit.mock.calls[1]).toEqual(f.edit.mock.calls[0])
+  }
+  expect(screen.queryByRole('group', { name: 'Open settings' })).toBeNull()
+  expect(f.store.getSnapshot().query).toBe('absent')
+})
+
 it('keeps a reference open while a clear operation is pending', async () => {
   const f = referenceFixture()
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof f.edit>>>()
@@ -328,6 +353,16 @@ it('removes from the inline editor and replaces failure feedback with a fresh sy
     act(() => { vi.advanceTimersByTime(2000) })
     expect(screen.queryByRole('alert')).toBeNull()
   } finally { vi.useRealTimers() }
+})
+
+it('closes an already saved draft and reports a failed catalog update', async () => {
+  const f = referenceFixture()
+  f.edit.mockResolvedValueOnce({ status: 'saved', catalogError: true, snapshot: f.config.getSnapshot() })
+  fireEvent.click(screen.getByRole('button', { name: 'Edit shortcut for Open settings' }))
+  await act(async () => { screen.getByRole('button', { name: en.reset }).click() })
+  expect(screen.getByRole('alert').textContent).toMatch(/saved.*reload/i)
+  expect(screen.getByRole('button', { name: 'Edit shortcut for Open settings' }).hasAttribute('disabled')).toBe(false)
+  expect(f.edit).toHaveBeenCalledOnce()
 })
 
 it('opens the recorder from the application row and retains the editor when restoring defaults fails', async () => {

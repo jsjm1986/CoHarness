@@ -86,12 +86,14 @@ export interface WorkflowResult {
   agentsStarted: number
 }
 
-/** Identifying detail for a run, carried by every `workflow/*` event as borrowed immutable data, never the live run. */
+/** Frozen identity snapshot shared by the listeners of a workflow event. */
 export interface WorkflowRunInfo {
   /** The run's id. */
-  id: WorkflowRunId
-  /** The run's validated meta block. */
-  meta: WorkflowMeta
+  readonly id: WorkflowRunId
+  /** Read-only copy of the validated metadata, including each declared phase. */
+  readonly meta: Readonly<Omit<WorkflowMeta, 'phases'>> & {
+    readonly phases?: readonly Readonly<WorkflowPhase>[]
+  }
 }
 
 /** One `agent()` call's identity within a run (the `workflow/agent-start` payload). */

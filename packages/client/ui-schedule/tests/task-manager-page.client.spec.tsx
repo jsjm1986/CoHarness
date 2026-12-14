@@ -632,6 +632,26 @@ it('updates original Session navigation as metadata arrives and archive state ch
 })
 
 describe('Task manager catalog', () => {
+  it('offers the sole remaining environment without switching to it automatically', () => {
+    const base = { key: 'base', available: true, name: 'Local' } as const
+    const remote = { key: 'other' as import('../src/client/task-environments.ts').TaskEnvironment['key'], available: true, name: 'Other' }
+    let choices = [base, remote]
+    const h = mount({ records: [] }, en, {
+      useTaskEnvironments: select => select({ showComputer: true, choices, status: 'ready' }),
+    })
+    const choose = () => screen.getByRole('button', { name: en['environment.choose'] })
+    fireEvent.click(choose())
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Other' }))
+    choices = [base]
+    h.update({})
+    expect(choose().textContent).toContain('Other')
+    expect(screen.getByText(en['environment.unavailable'])).toBeDefined()
+    fireEvent.click(choose())
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Local' }))
+    expect(screen.queryByText(en['environment.unavailable'])).toBeNull()
+    expect(screen.queryByRole('button', { name: en['environment.choose'] })).toBeNull()
+  })
+
   it('starts a new Session instead of offering a page creation form', () => {
     const h = mount({ records: [at] })
     // The heading's compact action and the empty state's named action are the
@@ -1933,6 +1953,23 @@ describe('Task detail rule header and run-time card', () => {
     })
   })
 
+  it('checks the one-hour minimum before submitting a fractional hour', () => {
+    const h = mount({ records: [daily] })
+    fireEvent.click(screen.getByRole('button', { name: 'Daily weather' }))
+    chooseRepeat(en['rule.everyHours'])
+    const interval = screen.getByLabelText<HTMLInputElement>(en['timing.interval'])
+    fireEvent.change(interval, { target: { value: '0.5' } })
+    clickSave()
+    expect(h.updateTiming).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toBe(en['timing.invalidInterval.hour'])
+    fireEvent.change(interval, { target: { value: '1' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    clickSave()
+    expect(h.updateTiming).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      change: { kind: 'every', every_seconds: 3_600 },
+    }))
+  })
+
   it('accepts a fractional hour as whole seconds without a step mismatch', () => {
     const h = mount({ records: [daily] })
     fireEvent.click(screen.getByRole('button', { name: 'Daily weather' }))
@@ -2077,8 +2114,8 @@ describe('Task detail rule header and run-time card', () => {
       expect(names.some(name => name?.includes(displayedZone(zone, dictionary)))).toBe(true)
     }
     // The runtime's own inventory extends the menu far past the minimal fallback.
-    expect(names).toContain(displayedZone('Africa/Lagos', dictionary))
-    expect(names).toContain(displayedZone('Pacific/Auckland', dictionary))
+    expect(names.some(name => name?.startsWith(displayedZone('Africa/Lagos', dictionary)))).toBe(true)
+    expect(names.some(name => name?.startsWith(displayedZone('Pacific/Auckland', dictionary)))).toBe(true)
     expect(names.length).toBeGreaterThan(9)
     expect(within(menu).getAllByRole('menuitem')[0]?.querySelector('svg')).not.toBeNull()
     expect(within(menu).getAllByRole('menuitem')
@@ -2105,7 +2142,7 @@ describe('Task detail rule header and run-time card', () => {
     fireEvent.click(zoneButton())
     menu = screen.getByRole('menu')
     entries = [...menu.querySelectorAll('[role="menuitem"], [role="separator"]')]
-    expect(entries[0]?.textContent).toBe(displayedZone('Europe/Berlin'))
+    expect(entries[0]?.textContent).toBe(`${displayedZone('Europe/Berlin')} · Europe/Berlin`)
     expect(entries[1]?.textContent).toBe(`${displayedZone('Asia/Shanghai')}${en['rule.zone.system']}`)
     expect(entries[2]?.textContent).toBe(displayedZone('UTC'))
     expect(entries[3]?.getAttribute('role')).toBe('separator')
@@ -2142,7 +2179,7 @@ describe('Task detail rule header and run-time card', () => {
     expect(screen.getAllByRole('menuitem').length).toBeGreaterThan(1)
   })
 
-  it.each([en, zh])('filters zones by hidden IANA id, localized ICU name, and UTC offset', (dictionary) => {
+  it.each([en, zh])('filters zones by IANA id, localized ICU name, and UTC offset', (dictionary) => {
     mount({ records: [daily] }, dictionary)
     fireEvent.click(screen.getByRole('button', { name: 'Daily weather' }))
     fireEvent.click(zoneButton(dictionary))
@@ -2160,7 +2197,7 @@ describe('Task detail rule header and run-time card', () => {
     expect(screen.getAllByRole('menuitem').every(item => item.textContent?.startsWith('UTC+05:30'))).toBe(true)
   })
 
-  it('collapses identical ICU labels while retaining every hidden IANA search alias', () => {
+  it('distinguishes identical ICU labels by IANA id', () => {
     vi.spyOn(Intl, 'supportedValuesOf').mockReturnValue([
       'America/Anchorage', 'America/Juneau', 'Asia/Shanghai',
     ])
@@ -2170,15 +2207,13 @@ describe('Task detail rule header and run-time card', () => {
     fireEvent.click(zoneButton(zh))
     const alaska = displayedZone('America/Anchorage', zh)
     expect(displayedZone('America/Juneau', zh)).toBe(alaska)
-    expect(screen.getAllByRole('menuitem').filter(item => item.textContent === alaska)).toHaveLength(1)
+    expect(screen.getAllByRole('menuitem').filter(item => item.textContent?.startsWith(alaska))).toHaveLength(2)
 
     fireEvent.change(screen.getByRole('searchbox', { name: zh['timing.zoneSearch'] }), {
       target: { value: 'America/Juneau' },
     })
     const result = screen.getByRole('menuitem')
-    expect(result.textContent).toBe(alaska)
-    // The grouped row retains the exact stored id, so merely opening or
-    // selecting it does not canonicalize an existing schedule behind the user.
+    expect(result.textContent).toBe(`${alaska} · America/Juneau`)
     expect(result.querySelector('svg')).not.toBeNull()
   })
 
@@ -2226,7 +2261,7 @@ describe('Task detail rule header and run-time card', () => {
     fireEvent.click(selector)
     const menu = screen.getByRole('menu')
     const items = within(menu).getAllByRole('menuitem')
-    const paris = items.filter(item => item.textContent === displayedZone('Europe/Paris', dictionary))
+    const paris = items.filter(item => item.textContent?.startsWith(displayedZone('Europe/Paris', dictionary)))
     expect(paris.length).toBeGreaterThan(0)
     expect(items[0]?.textContent)
       .toBe(`${displayedZone('Asia/Shanghai', dictionary)}${dictionary['rule.zone.system']}`)
@@ -2337,7 +2372,7 @@ describe('Task detail rule header and run-time card', () => {
     const search = screen.getByRole('searchbox', { name: en['timing.zoneSearch'] })
     fireEvent.change(search, { target: { value: 'Europe/Berlin' } })
     expect(screen.getAllByRole('menuitem')).toHaveLength(1)
-    expect(screen.getByRole('menuitem').textContent).toBe(displayedZone('Europe/Berlin'))
+    expect(screen.getByRole('menuitem').textContent).toBe(`${displayedZone('Europe/Berlin')} · Europe/Berlin`)
   })
 
   it('states the one-shot target that saved no zone, and stays quiet when the rule stores one', () => {
@@ -3661,11 +3696,28 @@ describe('Task detail name and instruction edits', () => {
     expect(saveFooter()).not.toBeNull()
   })
 
-  it('keeps an unsaved name draft across an authoritative refresh and expects the refreshed record', () => {
+  it('requires a choice when a refresh changes the edited name', () => {
     const h = mount({ records: [at] })
     fireEvent.click(screen.getByRole('button', { name: 'Review release' }))
     fireEvent.change(nameField(), { target: { value: 'Release audit' } })
     const refreshed = { ...at, title: 'Server rename' }
+    h.update({ records: [refreshed] })
+    expect(nameField().value).toBe('Release audit')
+    expect(screen.getByRole('alert').textContent).toContain(en['rule.textConflict'])
+    clickSave()
+    expect(h.updateTiming).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: en['rule.keepDraft'] }))
+    clickSave()
+    expect(h.updateTiming).toHaveBeenCalledExactlyOnceWith({
+      sessionId: at.sessionId, id: at.id, expected: timingSnapshot(refreshed), title: 'Release audit',
+    })
+  })
+
+  it('saves the name against an unrelated instruction refresh', () => {
+    const h = mount({ records: [at] })
+    fireEvent.click(screen.getByRole('button', { name: 'Review release' }))
+    fireEvent.change(nameField(), { target: { value: 'Release audit' } })
+    const refreshed = { ...at, prompt: 'New instruction' }
     h.update({ records: [refreshed] })
     expect(nameField().value).toBe('Release audit')
     clickSave()

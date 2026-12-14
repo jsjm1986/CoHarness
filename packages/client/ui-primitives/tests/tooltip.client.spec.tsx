@@ -59,16 +59,16 @@ describe('Tooltip', () => {
     const anchor = screen.getByText('anchor')
     fireEvent.mouseEnter(anchor)
     const bubble = view.container.querySelector<HTMLElement>('[role="tooltip"]')!
-    expect(measured.mock.contexts).toEqual([anchor])
+    expect(measured).not.toHaveBeenCalled()
     expect(bubble.style.visibility).toBe('hidden')
     fireEvent(window, new Event('resize'))
     expect(bubble.style.visibility).toBe('hidden')
-    expect(measured.mock.contexts).toEqual([anchor])
+    expect(measured).not.toHaveBeenCalled()
     bubbleSize = { inlineSize: 100, blockSize: 20 }
     act(() => { observers[0]!.deliver() })
     expect(screen.getByRole('tooltip').style.left).toBe('62px')
     fireEvent(window, new Event('resize'))
-    expect(measured.mock.contexts).toEqual([anchor])
+    expect(measured.mock.contexts).toEqual([anchor, anchor])
     const disconnect = vi.spyOn(observers[0]!, 'disconnect')
     view.unmount()
     expect(disconnect).toHaveBeenCalledOnce()
@@ -280,8 +280,27 @@ describe('Tooltip', () => {
     expect(screen.getByRole('tooltip').style.visibility).toBe('visible')
   })
 
-  const rect = (left: number, right: number): DOMRect =>
-    ({ left, right, top: 0, bottom: 20, width: right - left, height: 20, x: left, y: 0, toJSON: () => ({}) })
+  const rect = (left: number, right: number, top = 0): DOMRect =>
+    ({ left, right, top, bottom: top + 20, width: right - left, height: 20, x: left, y: top, toJSON: () => ({}) })
+
+  it('remeasures a moved anchor and restores the requested side on refit', () => {
+    bubbleSize = { inlineSize: 100, blockSize: 20 }
+    render(<Tooltip label="Moves" side="right"><button>moving</button></Tooltip>)
+    const anchor = screen.getByText('moving')
+    const geometry = vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(rect(window.innerWidth - 40, window.innerWidth))
+    fireEvent.mouseEnter(anchor)
+    const bubble = screen.getByRole('tooltip')
+    expect(bubble.dataset.side).toBe('bottom')
+    geometry.mockReturnValue(rect(200, 250, 70))
+    fireEvent(window, new Event('resize'))
+    expect(bubble.style.left).toBe('260px')
+    expect(bubble.style.top).toBe('80px')
+    expect(bubble.dataset.side).toBe('right')
+    geometry.mockReturnValue(rect(350, 400))
+    act(() => { observers[0]!.deliver() })
+    expect(bubble.style.left).toBe('410px')
+  })
+
 
   it('aligns the end of a bottom tooltip with the anchor right edge', () => {
     bubbleSize = { inlineSize: 100, blockSize: 20 }
@@ -358,7 +377,7 @@ describe('Tooltip', () => {
       fireEvent(window, new Event('resize'))
       expect(screen.getByRole('tooltip').style.left).toBe('838px')
       expect(observers).toHaveLength(1)
-      expect(spy).toHaveBeenCalledOnce()
+      expect(spy).toHaveBeenCalledTimes(3)
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
       spy.mockRestore()

@@ -1107,6 +1107,30 @@ describe('running and lock semantics', () => {
     }
   })
 
+  it.each([
+    { deltaY: 30, deltaMode: 0, ctrlKey: true, lineHeight: '20px', pixels: 0 },
+    { deltaY: 3, deltaMode: 1, ctrlKey: false, lineHeight: '20px', pixels: 60 },
+    { deltaY: 3, deltaMode: 1, ctrlKey: false, lineHeight: 'normal', pixels: 48 },
+    { deltaY: -1, deltaMode: 2, ctrlKey: false, lineHeight: '20px', pixels: -480 },
+  ])('forwards $pixels pixels at the draft edge for wheel mode $deltaMode and Ctrl $ctrlKey', ({
+    deltaY, deltaMode, ctrlKey, lineHeight, pixels,
+  }) => {
+    const host = document.createElement('div')
+    host.setAttribute('data-conversation-scroll', '')
+    host.style.lineHeight = lineHeight
+    Object.defineProperty(host, 'clientHeight', { value: 480 })
+    host.scrollTop = 500
+    const { view, textarea } = bench()
+    host.appendChild(view.container)
+    document.body.appendChild(host)
+    try {
+      expect(fireEvent.wheel(textarea, { deltaY, deltaMode, ctrlKey })).toBe(ctrlKey)
+      expect(host.scrollTop).toBe(500 + pixels)
+    } finally {
+      host.remove()
+    }
+  })
+
   it('wheel chains: long drafts scroll inside the draft scrollport until each edge, then the host', () => {
     const host = document.createElement('div')
     host.setAttribute('data-conversation-scroll', '')

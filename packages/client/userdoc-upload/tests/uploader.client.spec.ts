@@ -45,7 +45,7 @@ function installXhr(): MockXhr[] {
 }
 
 function beginVerification(
-  states: Array<'verifying' | 'complete'>,
+  states: Array<'verifying' | 'complete' | 'pending'>,
   { expiresInMs = 60_000, abortOnVerification }: { expiresInMs?: number; abortOnVerification?: Error } = {},
 ) {
   const xhrs = installXhr()
@@ -68,6 +68,7 @@ function beginVerification(
       if (init?.method === 'POST') return session as T
       statusReadAt.push(Date.now())
       const state = states[Math.min(statusReadAt.length - 1, states.length - 1)] ?? 'verifying'
+      if (state === 'pending') return new Promise<T>(() => {})
       return { ...session, receivedBytes: file.size, state, ...(state === 'complete' ? { ref } : {}) } as T
     },
     networkError: () => new Error('offline'),
@@ -175,13 +176,27 @@ describe('resumableUpload', () => {
       expect(upload.statusReadAt).toEqual([upload.startedAt])
       await vi.advanceTimersByTimeAsync(deadlineMs)
       await expect(upload.pending).rejects.toMatchObject({ status: 504, code: 'DOCUMENT_UPLOAD_VERIFY_TIMEOUT' })
-      expect(upload.statusReadAt.at(-1)).toBe(upload.startedAt + deadlineMs)
+      expect(upload.statusReadAt.at(-1)).toBe(upload.startedAt + deadlineMs - 500)
       expect(vi.getTimerCount()).toBe(0)
-      expect(JSON.parse(globalThis.localStorage.getItem('dsh-userdoc-upload-sessions-v1') ?? '{}')).toEqual({})
+      expect(globalThis.localStorage.getItem('dsh-userdoc-upload-sessions-v1')).toContain(uploadId)
+      upload.states.push('complete')
+      const priorCalls = upload.requests.length
+      await expect(resumableUpload(upload.file, '' as never, undefined, undefined, upload.options)).resolves.toEqual(ref)
+      expect(upload.requests.slice(priorCalls)).toEqual([{ method: 'GET', url: `/api/documents/uploads/${uploadId}` }])
     } finally {
       upload.controller.abort()
       await upload.settled
     }
+  })
+
+  it('ends the wait when a status read is pending at the verification deadline', async () => {
+    vi.useFakeTimers()
+    const upload = beginVerification(['verifying', 'pending'])
+    await upload.verifying
+    await vi.advanceTimersByTimeAsync(300_000)
+    await expect(upload.pending).rejects.toMatchObject({ status: 504, code: 'DOCUMENT_UPLOAD_VERIFY_TIMEOUT' })
+    expect(upload.statusReadAt).toEqual([upload.startedAt, upload.startedAt + 500])
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('polls an accepted verification after its session retention timestamp passes', async () => {

@@ -116,24 +116,25 @@ export async function readRoster(remote: Pick<ClientRemote, 'agentPresets'>): Pr
 }
 
 /**
- * The opening move every roster-backed surface makes: refuse a read that is
- * already in flight, mark the store loading, then read.
+ * Load the roster and publish failures only while this read owns the store.
  *
  * A surface that gets `undefined` returns without touching its snapshot
  * further — either another read owns it, or this one already wrote the
  * failure. What differs between surfaces starts after this.
  * @param remote - the agent-preset Remote namespace.
  * @param store - the surface's own snapshot store.
+ * @param current - whether this read still owns the snapshot.
  * @returns the roster, or undefined when the caller should return.
  */
 export async function beginRosterRead<S extends { status: string; error: string | null }>(
   remote: Pick<ClientRemote, 'agentPresets'>,
   store: SnapshotStore<S>,
+  current: () => boolean,
 ): Promise<RosterValue | undefined> {
   const before = store.getSnapshot()
-  if (before.status === 'loading') return undefined
   store.set({ ...before, status: 'loading', error: null })
   const roster = await readRoster(remote)
+  if (!current()) return undefined
   if (roster.ok) return roster.value
   store.set({ ...store.getSnapshot(), status: 'error', error: roster.error })
   return undefined
@@ -211,15 +212,21 @@ export class AgentPresetSettingsController {
     this.store.set({ ...this.store.getSnapshot(), ...patch })
   }
 
+  private loadGeneration = 0
+
   /**
    * Load the roster. An empty roster means the deployment composes no
    * presets, which is a valid deployment rather than a failure — the row
    * reports `unavailable` and renders nothing.
+   * @param afterChange - supersede a read that could predate a confirmed roster change.
    * @returns once the snapshot reflects the host.
    */
-  async load(): Promise<void> {
-    const roster = await beginRosterRead(this.remote, this.store)
-    if (roster === undefined) return
+  async load(afterChange = false): Promise<void> {
+    if (!afterChange && this.store.getSnapshot().status === 'loading') return
+    const generation = ++this.loadGeneration
+    const current = () => this.loadGeneration === generation
+    const roster = await beginRosterRead(this.remote, this.store, current)
+    if (roster === undefined || !current()) return
     const { presets, modeSelectionEnabled } = roster
     const [first] = presets
     // While selection is hidden the saved default no longer governs: a row
@@ -233,6 +240,7 @@ export class AgentPresetSettingsController {
     // that Host view to a public page; a refused or read-only response keeps
     // the row non-interactive.
     await this.describeFace.ensure()
+    if (!current()) return
     this.set({
       status: 'ready',
       error: null,

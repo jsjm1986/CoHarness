@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-review-summary-read-state.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-review-summary-read-state.md
+document:
+  en: ba9ad38d216da8e1d184885d7bfcc9da7b568317
+  zh: 9df82f335ab60dde8a59b7db27f0cf6992413440
+/agent-note-review-summary-availability:
+  en: 785c6d34cc46a4fd
+  zh: f2ce0e0514c3f394
+/agent-note-review-summary-availability/problem:
+  en: 1a0578cd3f4c279d
+  zh: 818ba6ac3a354fe3
+/agent-note-review-summary-availability/decision:
+  en: c0df2f5322654ace
+  zh: e28efeecdbc8d908
+/agent-note-review-summary-availability/alternatives-considered:
+  en: e5b1aa77b239d698
+  zh: 41e1646f42ed11a8
+/agent-note-review-summary-availability/consequences:
+  en: d075824caee95ef5
+  zh: 40e81c9d6be3c345

@@ -15,7 +15,7 @@ kind: "package-reference"
 
 同一个 seam 也负责可续传上传会话。Provider 创建不透明会话，接收按顺序且经过范围校验的分片，验证每个分片和最终文件的 SHA-256，并且只在完整文件验证后发布 `UserDocRef`。会话状态由 Provider 持有，浏览器永远不会看到临时路径。已认证的服务端通过独立于浏览器元数据的参数提供 `UserDocUploadOwnerId`。每次续传操作都必须携带发起者身份；身份缺失或不匹配时返回 `DOCUMENT_UPLOAD_NOT_FOUND`。无身份的独立组合只能访问无身份会话。
 
-`listDirectory` 返回一个文件夹的直接子项，`list` 则保留提示附件和旧消费方使用的递归文档视图。`listDirectoryPage` 与 `listTrashPage` 为大型工作区提供有界、可筛选的游标分页。`createDirectory`、`renameDirectory` 与 `removeDirectory` 管理普通文件夹；根目录不能重命名或删除，非空文件夹也不能删除。`move` 接受文档 id 与目标文件夹 id，绝不替换同名项。`listTrash`、`trash`、`restore` 与 `purge` 暴露由提供方持有的可恢复生命周期；保留期限和物理清理由提供方策略决定。文件夹和文档 id 都是根相对的不透明值；提供方每次进入文件系统前都会重新验证。
+`listDirectory` 返回一个文件夹的直接子项，`list` 则保留提示附件和旧消费方使用的递归文档视图。`listDirectoryPage` 与 `listTrashPage` 为大型工作区提供有界、可筛选的游标分页。`createDirectory`、`renameDirectory` 与 `removeDirectory` 管理普通文件夹；根目录不能重命名或删除，非空文件夹也不能删除。`move` 接受文档 id 与目标文件夹 id，绝不替换同名项。`listTrash`、`trash`、`restore` 与 `purge` 暴露由提供方持有的可恢复生命周期；保留期限和物理清理由提供方策略决定。文件夹和文档 id 都是根相对的不透明值；提供方每次进入文件系统前都会重新验证。`listPage` 递归匹配文件，在分页前统计总数。`openRead` 可按从零开始、包含两端的字节区间读取，仍返回整份文件的元数据。匹配的子目录排在文件前，二者共用每页上限和游标。`totalDirectories` 单独统计匹配的目录。设置 `documentsOnly` 可仅对文件分页。
 
 `UserDocRef.identity` 和回收站身份字段对先前序列化的引用保持可选。`UserDocIdentity` 记录实例、修订号和原始创建者来源；`UserDocSelection` 与 `UserDocTrashSelection` 指定预期版本和操作。路径仍是普通文件地址，创建者来源不能代替当前所有权检查。浏览器安全的 `/identity` 入口导出 `decodeUserDocIdentity`，不携带 Cordis 服务。它校验持久化或传输的元数据，只返回已知字段；提供了无效身份时必须拒绝，不能当作无身份引用处理。
 

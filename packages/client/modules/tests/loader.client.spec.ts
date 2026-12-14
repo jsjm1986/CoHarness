@@ -994,6 +994,42 @@ describe('style claiming', () => {
     expect(foreign.getAttribute('data-plugin')).toBe('other')
   })
 
+  it('rolls back only styles created by a failed chunk and retains cached siblings', async () => {
+    const sheet = (name: string, owner?: string) => {
+      const style = document.createElement('style')
+      style.setAttribute('data-plugin-css', name)
+      if (owner !== undefined) style.setAttribute('data-plugin', owner)
+      document.head.appendChild(style)
+      return style
+    }
+    const foreign = sheet('other', 'b')
+    const untouched = sheet('page')
+    const b = bench([row('a')], {
+      a: (req) => {
+        sheet('entry', 'a')
+        return { load: (name: string) => req.async(`./client.${name}.js`) }
+      },
+    }, { chunks: {
+      'a/client.healthy.js': () => { sheet('healthy'); return {} },
+      'a/client.optional.js': () => {
+        sheet('tagged', 'a')
+        sheet('dependency', 'b')
+        sheet('unclaimed')
+        throw new Error('unavailable')
+      },
+    } })
+    const entry = await b.loader.import('a', '', {}) as { load: (name: string) => Promise<unknown> }
+    const sibling = await entry.load('healthy')
+    await expect(entry.load('optional')).rejects.toThrow('unavailable')
+    expect(await entry.load('healthy')).toBe(sibling)
+    expect(Array.from(document.querySelectorAll('style'), el => el.getAttribute('data-plugin-css')))
+      .toEqual(['other', 'page', 'entry', 'healthy', 'dependency'])
+    removeOwnedStyles('a')
+    expect(Array.from(document.querySelectorAll('style'))).toEqual([
+      foreign, untouched, document.querySelector('style[data-plugin-css="dependency"]'),
+    ])
+  })
+
   it('materialization without a document skips the style inventory', async () => {
     const b = bench([row('a')], { a: () => ({}) })
     vi.stubGlobal('document', undefined)

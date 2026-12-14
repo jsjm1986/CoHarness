@@ -208,7 +208,11 @@ function splitBlockedTitle(labels: PaneCallbacks['labels'], block: SplitBlock): 
 export function TabStrip({ state, pane, callbacks }: TabPanelProps): ReactNode {
   // The open context menu and the chip that opened it; the menu positions
   // itself against that chip from its portal.
-  const [menu, setMenu] = useState<{ readonly tabId: TabId; readonly anchor: HTMLElement } | undefined>(undefined)
+  const [menu, setMenu] = useState<{
+    readonly tabId: TabId
+    readonly anchor: HTMLElement
+    readonly overflow?: boolean
+  } | undefined>(undefined)
   // The mounted chips by tab, for the keys that move focus between them.
   const [chips] = useState(() => new Map<TabId, HTMLElement>())
   const stripTabs = useRef<HTMLDivElement | null>(null)
@@ -250,6 +254,14 @@ export function TabStrip({ state, pane, callbacks }: TabPanelProps): ReactNode {
       <button type="button" role="menuitem" className={css.menuItem}
         onClick={() => { act(() => { callbacks.onFloatTab(tabId) }) }}>{callbacks.labels.floatTab}</button>
       {callbacks.renderTabMenuItems?.(tab, () => { setMenu(undefined) })}
+      {menu?.overflow && pane.tabs.map((id) => {
+        const item = getTab(state, id)
+        return <button key={`select:${id}`} type="button" role="menuitem" className={css.menuItem}
+          aria-current={pane.activeTabId === id ? 'page' : undefined}
+          onClick={() => { act(() => { activate(id); focusChip(id) }) }}>
+          {item.title || item.kind}
+        </button>
+      })}
     </>
   }
 
@@ -394,7 +406,8 @@ export function TabStrip({ state, pane, callbacks }: TabPanelProps): ReactNode {
             event.stopPropagation()
             const tabId = pane.activeTabId
             const anchor = event.currentTarget
-            if (tabId !== undefined) setMenu(current => current === undefined ? { tabId, anchor } : undefined)
+            const overflow = stripTabs.current !== null && hiddenSides(stripTabs.current) !== undefined
+            if (tabId !== undefined) setMenu(current => current === undefined ? { tabId, anchor, overflow } : undefined)
           }}><IconEllipsisOutline16 /></button>
       </Tooltip>}
       {!(callbacks.hideSplitWhenBlocked && block !== undefined) && (

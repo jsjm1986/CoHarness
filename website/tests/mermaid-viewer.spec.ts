@@ -238,6 +238,7 @@ describe('documentation Mermaid viewer', () => {
       expect(queryByRole(document.body, 'dialog')).toBeNull()
     })
     expect(panzoom.destroy).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(getByRole(document.body, 'button', { name: 'View diagram fullscreen' }))
     open()
     locale = 'zh-CN'
     viewer.refresh()

@@ -51,7 +51,7 @@ turndown.addRule('removeNonVisibleContent', {
 /** Render one GFM table cell without interpreting HTML span counts. */
 function renderTableCell(content: string, index: number): string {
   const prefix = index === 0 ? '| ' : ' '
-  const escaped = content.trim().replace(/\n\r/g, '<br>').replace(/\n/g, '<br>').replace(/\|+/g, '\\|').padEnd(3, ' ')
+  const escaped = content.trim().replace(/\n\r/g, '<br>').replace(/\n/g, '<br>').replace(/\|/g, '\\|').padEnd(3, ' ')
   return `${prefix}${escaped} |`
 }
 
@@ -222,7 +222,13 @@ function exceedsConversionDepth(html: string): boolean {
   return false
 }
 
+/** Keep the UTF-16 budget without splitting a supplementary character. */
+function textPrefix(text: string, limit: number): string {
+  return text.length <= limit ? text : text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, '')
+}
+
 interface RenderedBody {
+  bodyOmitted?: boolean
   /** Converted text, or a fixed omission marker when conversion is unsafe. */
   text: string
   /** Whether the source was cut before conversion to bound synchronous work. */
@@ -240,18 +246,18 @@ interface RenderedBody {
  *   raw active markup never reaches the model-facing result.
  */
 function renderBody(body: WebFetchBody, maxInputChars: number): RenderedBody {
-  const content = body.content.slice(0, maxInputChars)
+  const content = textPrefix(body.content, maxInputChars)
   const sourceTruncated = content.length !== body.content.length
   switch (body.kind) {
     case 'html':
-      if (exceedsConversionDepth(content)) return { text: '[HTML content omitted: unable to convert safely.]', sourceTruncated }
+      if (exceedsConversionDepth(content)) return { text: '[HTML content omitted: unable to convert safely.]', sourceTruncated, bodyOmitted: true }
       try {
         return { text: turndown.turndown(content), sourceTruncated }
       } catch {
         // turndown's DOM walk recurses per element; malformed markup the lexical
         // guard cannot model can still throw RangeError. Provider errors remain
         // structured upstream; conversion failure returns no source markup.
-        return { text: '[HTML content omitted: unable to convert safely.]', sourceTruncated }
+        return { text: '[HTML content omitted: unable to convert safely.]', sourceTruncated, bodyOmitted: true }
       }
     case 'text':
       return { text: content, sourceTruncated }
@@ -266,6 +272,7 @@ const TRUNCATION_FOOTER = '\n\n(Content truncated. Fetch a more specific URL or 
 
 /** A rendered fetch output: the model-facing text and its effective truncation. */
 interface RenderedFetch {
+  bodyOmitted: boolean
   /** The complete bounded output — header, rendered body, and truncation footer. */
   text: string
   /**
@@ -279,14 +286,17 @@ interface RenderedFetch {
 
 /** Convert the body and apply the complete rendered-text cap. */
 function computeFetchOutput(result: WebFetchResult, maxOutputChars: number): RenderedFetch {
-  const header = `Fetched ${result.url} (HTTP ${result.statusCode})\n\n${EXTERNAL_WEB_CONTENT_NOTICE}\n\n`
+  const location = result.url ?? 'content (final URL unknown)'
+  const status = result.statusCode === null ? 'HTTP status unknown' : `HTTP ${result.statusCode}`
+  const header = `Fetched ${location} (${status})\n\n${EXTERNAL_WEB_CONTENT_NOTICE}\n\n`
   const rendered = renderBody(result.body, maxOutputChars)
   const prefix = `${header}${rendered.text}`
   const truncated = result.truncated || rendered.sourceTruncated || prefix.length > maxOutputChars
   const full = `${prefix}${truncated ? TRUNCATION_FOOTER : ''}`
-  if (full.length <= maxOutputChars) return { text: full, truncated }
-  if (maxOutputChars < TRUNCATION_FOOTER.length) return { text: full.slice(0, maxOutputChars), truncated }
-  return { text: `${prefix.slice(0, maxOutputChars - TRUNCATION_FOOTER.length)}${TRUNCATION_FOOTER}`, truncated }
+  const flags = { truncated, bodyOmitted: rendered.bodyOmitted === true }
+  if (full.length <= maxOutputChars) return { text: full, ...flags }
+  if (maxOutputChars < TRUNCATION_FOOTER.length) return { text: textPrefix(full, maxOutputChars), ...flags }
+  return { text: `${textPrefix(prefix, maxOutputChars - TRUNCATION_FOOTER.length)}${TRUNCATION_FOOTER}`, ...flags }
 }
 
 /**
@@ -322,12 +332,14 @@ export function presentFetchCall(args: { url: string }): GenericCallView {
  * header line (see the web-result-card Agent Note).
  */
 export interface WebFetchMeta {
-  /** The final URL after allowed redirects. */
-  url: string
-  /** HTTP status code of the fetched response. */
-  statusCode: number
+  /** Final URL after redirects if reported by the provider. */
+  url: string | null
+  /** Target HTTP status if reported by the provider. */
+  statusCode: number | null
   /** True when the provider, a source cut, or the output cap trimmed the content. */
   truncated: boolean
+  /** True when the body was omitted because text conversion was unavailable. */
+  bodyOmitted?: boolean
 }
 
 /**
@@ -340,14 +352,15 @@ export interface WebFetchMeta {
  * @param value - the canonical `web_fetch` output value (the seam's result shape).
  * @param maxOutputChars - the deployment's output cap, the same one
  *   {@link formatFetchOutput} applies to the render text.
- * @returns the URL, status code, and effective truncation flag.
+ * @returns the reported URL and status, effective truncation, and any body omission.
  */
 export function fetchMetaFromValue(value: WebFetchResult, maxOutputChars: number): JsonValue {
-  return fetchMeta(value, computeFetchOutput(value, maxOutputChars).truncated)
+  return fetchMeta(value, computeFetchOutput(value, maxOutputChars))
 }
 
-function fetchMeta(value: WebFetchResult, truncated: boolean): JsonValue {
-  return { url: value.url, statusCode: value.statusCode, truncated }
+function fetchMeta(value: WebFetchResult, rendered: RenderedFetch): JsonValue {
+  const meta = { url: value.url, statusCode: value.statusCode, truncated: rendered.truncated }
+  return rendered.bodyOmitted ? { ...meta, bodyOmitted: true } : meta
 }
 
 /**
@@ -360,9 +373,11 @@ function fetchMeta(value: WebFetchResult, truncated: boolean): JsonValue {
  */
 export function fetchMetaFromResult(meta: unknown): WebFetchMeta | undefined {
   if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) return undefined
-  const { url, statusCode, truncated } = meta as Record<string, unknown>
-  if (typeof url !== 'string' || typeof statusCode !== 'number' || typeof truncated !== 'boolean') return undefined
-  return { url, statusCode, truncated }
+  const { url, statusCode, truncated, bodyOmitted } = meta as Record<string, unknown>
+  if (url !== null && typeof url !== 'string') return undefined
+  if (statusCode !== null && typeof statusCode !== 'number') return undefined
+  if (typeof truncated !== 'boolean') return undefined
+  return { url, statusCode, truncated, ...(bodyOmitted === true ? { bodyOmitted: true } : {}) }
 }
 
 /**
@@ -375,12 +390,13 @@ export function fetchMetaFromResult(meta: unknown): WebFetchMeta | undefined {
  *   window-truncated replay that dropped the call head still has one.
  * @param result - the final model-facing tool result; `meta` carries the summary.
  * @returns the fetch result view, or `undefined` (generic card) on failure or
- *   malformed meta.
+ *   missing target response details or malformed meta.
  */
 export function presentFetchResult(args: { url: string }, result: ToolResult): WebFetchResultView | undefined {
   if (result.isError) return undefined
   const meta = fetchMetaFromResult(result.meta)
-  if (meta === undefined) return undefined
+  // Keep the requested URL in the generic call title when the HTTP summary is incomplete.
+  if (meta === undefined || meta.url === null || meta.statusCode === null) return undefined
   return {
     card: 'web',
     kind: 'fetch',
@@ -388,6 +404,7 @@ export function presentFetchResult(args: { url: string }, result: ToolResult): W
     url: meta.url,
     statusCode: meta.statusCode,
     truncated: meta.truncated,
+    ...(meta.bodyOmitted === true ? { bodyOmitted: true } : {}),
   }
 }
 
@@ -429,8 +446,8 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
         type: 'object',
         additionalProperties: false,
         properties: {
-          url: { type: 'string', required: true },
-          statusCode: { type: 'integer', required: true },
+          url: { oneOf: [{ type: 'string' }, { type: 'null' }], required: true },
+          statusCode: { oneOf: [{ type: 'integer' }, { type: 'null' }], required: true },
           body: {
             required: true,
             oneOf: [
@@ -456,7 +473,7 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
         },
       },
       render: (_args, value) => [{ type: 'text', text: render(value).text }],
-      presentationMeta: (_args, value) => fetchMeta(value, render(value).truncated),
+      presentationMeta: (_args, value) => fetchMeta(value, render(value)),
     },
     timeoutMs,
     // Provider reads do not mutate parent-agent state.

@@ -45,6 +45,11 @@ function versionRejection(overrides: Record<string, unknown>): string {
 }
 
 describe('parseMarketIndex', () => {
+  it.each(['categories', 'labels', 'sortKeys'])('rejects whitespace-only %s identifiers', (group) => {
+    const metadata = { [group]: { '   ': { title: 'Example', order: 'asc' } } }
+    expect(rejection(document({ metadata })).message).toContain('must not declare an empty id')
+  })
+
   it('accepts a complete index, fills absent groups, resolves relative icons, orders versions, and drops unknown members', () => {
     const index = parseMarketIndex(document({
       description: 'Community bundles',

@@ -4,10 +4,10 @@
 #   pnpm run verify-translation-pairing --write docs/agent-lifecycle.md
 document:
   en: 8a48d61dd6d646a3e9f35b6ca36dbbf029da5745
-  zh: 30d2dbd65a970250ff9c48ee4150979d7b6ee9f0
+  zh: f2c9573f36aa430fed2d9ac56000c352af6b6c83
 /:
   en: 41d772192075e133
   zh: 305a6826a598b96d
 /agent-turn-and-step-lifecycle:
   en: 792ba0e7b1d22979
-  zh: 8f3d554de61e8d8e
+  zh: 035f88e64ced392f

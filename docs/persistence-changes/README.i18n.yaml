@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/persistence-changes/README.md
 document:
-  en: ce6c5ec1819b9c70fa15ea421e76ad06955eb1a7
-  zh: 6ae75d69a162b32f260a1e0af882deeba291acf3
+  en: eab0945e7330d3f55b8df3d76c5d5060b270ed2b
+  zh: 7921a91aae47bf8ff4236db933a08c73fba7e110
 /:
   en: 10d173d8956e12a0
   zh: 3c32dcdb66727fed
@@ -21,8 +21,8 @@ document:
   en: 84893262d3afca38
   zh: 7baaf4625de7fc0f
 /persistence-type-change-records/compatibility-rules:
-  en: 3d08c41bbe7af588
-  zh: dadc90fbce5eb5b1
+  en: 1b65773675e09cd5
+  zh: 9ee598a55a1b5fde
 /persistence-type-change-records/history-and-limitations:
   en: 565a2a04441f8ceb
   zh: 61a80b83c7f2901e

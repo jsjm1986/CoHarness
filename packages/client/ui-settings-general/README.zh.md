@@ -43,7 +43,7 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与暂缓事项
 
-- 「通用」分区没有内置行；每一行仅在其所属功能插件挂载时出现。
+- 客户端构建提供非空白版本号时，本插件会在「通用」分区显示已安装的版本。各项功能的设置行仅在对应的插件挂载时显示。
 
 <a id="dev-note"></a>
 ### 开发备注

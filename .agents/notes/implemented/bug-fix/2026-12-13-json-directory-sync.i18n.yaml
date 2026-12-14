@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-json-directory-sync.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-json-directory-sync.md
+document:
+  en: 48ad36ac908456f799938b0dd1d2fe103aa82969
+  zh: b75980aad579819b8db1b95ae54ac1cb0e1a1235
+/agent-note-json-storage-directory-creation:
+  en: d0e5e19c70576227
+  zh: 41d17e1da24f69f9
+/agent-note-json-storage-directory-creation/problem:
+  en: 35f5e5d185bcdc22
+  zh: 46cb7520ca47a1c2
+/agent-note-json-storage-directory-creation/decision:
+  en: 8c257d1e3ea5fdbf
+  zh: db29596453ea6250
+/agent-note-json-storage-directory-creation/alternatives-considered:
+  en: 00b98d4a3460ad51
+  zh: 5027c71dea73cb5d
+/agent-note-json-storage-directory-creation/consequences:
+  en: 9c628743f9136aa6
+  zh: 943a9a2675794153

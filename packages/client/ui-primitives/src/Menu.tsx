@@ -25,9 +25,13 @@ import { usePointerGrace } from './pointer-grace.ts'
 import { useDismissOnHiddenOwner } from './useDismissOnHiddenOwner.ts'
 import css from './Menu.module.css'
 
+const MENU_ROW = 'button[role="menuitem"], button[role="menuitemradio"]'
+
 /** Selectable row (optionally with a nested submenu). */
 export interface MenuItem {
   id: string
+  /** Expose a single-choice option whose checked state follows the menu selection. */
+  radio?: boolean
   label: ReactNode
   disabled?: boolean
   /** Leading icon (figma .Menu_cell gap 8). */
@@ -409,7 +413,7 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
         // button inside an error strip) and a list with no enabled row keep the
         // browser's traversal instead of being swallowed.
         if (insideList) {
-          if (focused instanceof Element && focused.getAttribute('role') === 'menuitem') {
+          if (focused instanceof Element && focused.matches(MENU_ROW)) {
             e.preventDefault()
             selectingWithTab.current = true
             try { (focused as HTMLElement).click() }
@@ -417,11 +421,11 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
           }
           return
         }
-        const row = list.querySelector<HTMLButtonElement>('button:not(:disabled)')
-        if (row === null) return
+        const first = list.querySelector<HTMLElement>('input[type="search"]:enabled:not([tabindex="-1"]), button:enabled')
+        if (first === null) return
         e.preventDefault()
-        row.focus()
-        walkIndex.current = 0
+        first.focus()
+        walkIndex.current = first instanceof HTMLInputElement ? null : 0
         return
       }
       // Arrows walk the list whether or not the menu focused its first item on
@@ -433,6 +437,8 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
       // otherwise re-enter at the near end on every press and the walk would
       // alternate between two rows.
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+      if (insideList && (e.key === 'Home' || e.key === 'End')
+        && (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) return
       const list = listRef.current
       if (list === null || !anchored) return
       const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
@@ -502,7 +508,8 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
       >
         <button
           type="button"
-          role="menuitem"
+          role={entry.radio ? 'menuitemradio' : 'menuitem'}
+          aria-checked={entry.radio ? selected : undefined}
           className={clsx(css.item, selected && (selection === 'fill' ? css.selectedFill : css.selected), entry.danger === true && css.danger)}
           disabled={entry.disabled}
           aria-keyshortcuts={entry.shortcut?.aria}
@@ -551,7 +558,7 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
   // focus, data row or component row — closes the open card. A parent opens
   // its card in its own handlers; rows inside the card are not top-level rows.
   const collapseSubmenuFrom = (e: SyntheticEvent<HTMLDivElement>): void => {
-    const row = e.target instanceof Element ? e.target.closest('button[role="menuitem"]') : null
+    const row = e.target instanceof Element ? e.target.closest(MENU_ROW) : null
     if (row === null || row.getAttribute('aria-haspopup') === 'menu') return
     if (row.closest('[role="menu"]') !== e.currentTarget) return
     setOpenSubmenuId(null)
@@ -575,7 +582,7 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
       // own handler ran; a submenu parent only opened its card.
       onClick={(e) => {
         e.stopPropagation()
-        const row = e.target instanceof Element ? e.target.closest('button[role="menuitem"]') : null
+        const row = e.target instanceof Element ? e.target.closest(MENU_ROW) : null
         if (row !== null && row.getAttribute('aria-haspopup') !== 'menu') refocusAfterSelection()
       }}
       onMouseOver={collapseSubmenuFrom}

@@ -404,7 +404,7 @@ describe('weekly timing edits', () => {
     expect(update(change as ScheduleTimingChange)).toMatchObject({ code: 'invalid_rule' })
   })
 
-  it('rejects daily exhaustion using the actual acceptance clock', () => {
+  it('rejects weekly exhaustion using the actual acceptance clock', () => {
     expect(update({ kind: 'weekly', weekly: { time: '00:00:00', time_zone: 'UTC', weekdays: [5] } },
       Date.parse('9999-12-31T23:59:59.999Z'))).toMatchObject({ code: 'time_out_of_range' })
   })

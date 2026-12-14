@@ -11,10 +11,12 @@ import {
   pluginManagementSaveState, pluginManagementState,
   type PluginDesiredEntry, type PluginDesiredState, type PluginManagementState, type PluginManagementTarget,
 } from '../api.ts'
-import type { BundleInfo, PluginEntryId, PluginInfo, PluginManagementCatalog } from '../../../../packages/boot/plugin-manager/src/types.ts'
-import { pluginManagementRemote, type PluginManagementRemote } from './transport.ts'
+import type { BundleInfo, ChangeResult, PluginEntryId, PluginInfo, PluginManagementCatalog } from '../../../../packages/boot/plugin-manager/src/types.ts'
+import { pluginManagementRemote, type Answer, type PluginManagementRemote } from './transport.ts'
 import { resolveLocalized, translatePlugin } from './presentation.ts'
 import { adminLanguage } from '../language.ts'
+
+type LiveWrite = (remote: PluginManagementRemote) => Promise<Answer<ChangeResult>>
 
 /** The three persistent positions an entry can take; 'default' writes no managed row. */
 export type EntryChoice = 'on' | 'off' | 'default'
@@ -68,7 +70,7 @@ export interface PluginComposition {
   setEntryDesired(id: string, choice: EntryChoice, moduleName?: string): void
   setBundleDesired(name: string, enabled: boolean): void
   /** Run one live write through the bound remote and resynchronize afterwards. */
-  applyLive(key: string, call: (remote: PluginManagementRemote) => Promise<{ ok: boolean; error?: { message: string } }>): Promise<void>
+  applyLive(key: string, call: LiveWrite): Promise<void>
   save(state: PluginDesiredState | null): Promise<void>
   discard(): void
   /** Accept the live manager's generation-checked catalog for this target. */
@@ -98,7 +100,8 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
   const live = target.generation !== null
   const [view, setView] = useState<PluginManagementState | null>(null)
   const [storageDown, setStorageDown] = useState(false)
-  const [draft, setDraft] = useState<PluginDesiredState | null>(null)
+  const [edit, setDraft] = useState<{ revision: string; state: PluginDesiredState } | null>(null)
+  const draft = edit?.state ?? null
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null)
   const [bundles, setBundles] = useState<BundleInfo[] | null>(null)
   const [error, setError] = useState('')
@@ -206,7 +209,10 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
 
   const dirty = draft !== null && !stateEqual(draft, view?.state ?? null)
   const liveSelection = bundles?.filter(bundle => bundle.enabled).map(bundle => bundle.name)
-  /** Materialize the editable draft: seed from the saved state it displays, else from the current composition — never empty. */
+  /** Background reads may advance the saved view while edits still refer to its earlier revision. */
+  const stage = (state: PluginDesiredState) => {
+    if (view !== null) setDraft({ revision: edit?.revision ?? view.revision, state })
+  }
   const ensureDraft = (): PluginDesiredState => draft ?? (view?.state != null
     ? { entries: [...view.state.entries], bundles: [...view.state.bundles] }
     : { entries: [], bundles: [...liveSelection ?? view?.observed?.bundles ?? []] })
@@ -215,14 +221,14 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
     const next = ensureDraft()
     const nextEntries = next.entries.filter(entry => entry.id !== entryId)
     if (choice !== 'default') nextEntries.push({ id: entryId, ...moduleName === undefined ? {} : { name: moduleName }, disabled: choice === 'off' })
-    setDraft({ ...next, entries: nextEntries })
+    stage({ ...next, entries: nextEntries })
   }
   const setBundleDesired = (name: string, enabled: boolean) => {
     const next = ensureDraft()
-    setDraft({ ...next, bundles: enabled ? [...new Set([...next.bundles, name])] : next.bundles.filter(item => item !== name) })
+    stage({ ...next, bundles: enabled ? [...new Set([...next.bundles, name])] : next.bundles.filter(item => item !== name) })
   }
 
-  const applyLive = async (key: string, call: (remote: PluginManagementRemote) => Promise<{ ok: boolean; error?: { message: string } }>) => {
+  const applyLive = async (key: string, call: LiveWrite) => {
     const remote = remoteRef.current
     const lifetime = lifetimeRef.current
     if (remote === null || lifetime === null || lifetime.signal.aborted) return
@@ -230,9 +236,12 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
     try {
       const answer = await call(remote)
       if (lifetime !== lifetimeRef.current || lifetime.signal.aborted) return
-      if (!answer.ok) { setError(answer.error?.message ?? t('wireUnconfirmed')); return }
+      if (!answer.ok) { setError(answer.error.message || t('wireUnconfirmed')); return }
+      const result = answer.value
+      if (result.application === 'failed') { setError(result.error?.diagnostic || t('wireUnconfirmed')); return }
+      if (result.application === 'cancelled') { setNotice(t('installCancelledShort')); return }
       const hadDraft = dirty
-      // The live change already applied; a refresh failure must not mask that fact.
+      // A saved change may still be pending restart or overridden by other configuration.
       const read = ++stateRead.current
       const nextView = await readState(lifetime.signal).catch((cause: unknown) => {
         if (lifetime !== lifetimeRef.current || lifetime.signal.aborted || read !== stateRead.current) return null
@@ -241,10 +250,12 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
       })
       if (lifetime !== lifetimeRef.current || lifetime.signal.aborted) return
       if (nextView !== null && read === stateRead.current) setView(nextView)
-      setDraft(null)
+      if (result.application === 'applied') setDraft(null)
       await liveRefreshRef.current?.()
       if (lifetime !== lifetimeRef.current || lifetime.signal.aborted) return
-      setNotice(hadDraft ? t('compositionAppliedReset') : t('compositionApplied'))
+      if (result.application === 'restart-required') setNotice(t('restartNotice'))
+      else if (result.application === 'overridden') setNotice(t('overriddenNotice', { name: result.target }))
+      else if (result.application === 'applied') setNotice(hadDraft ? t('compositionAppliedReset') : t('compositionApplied'))
     } finally { if (lifetime === lifetimeRef.current && !lifetime.signal.aborted) setBusyRow('') }
   }
 
@@ -253,7 +264,7 @@ export function usePluginComposition(kind: 'user' | 'project', id: number, targe
     if (view === null || lifetime === null || lifetime.signal.aborted) return
     setBusy(true)
     try {
-      const next = await pluginManagementSaveState({ target: { kind, id, runtimeId }, revision: view.revision, state })
+      const next = await pluginManagementSaveState({ target: { kind, id, runtimeId }, revision: edit?.revision ?? view.revision, state })
       if (lifetime !== lifetimeRef.current || lifetime.signal.aborted) return
       stateRead.current++
       setView(next); setDraft(null); setError('')

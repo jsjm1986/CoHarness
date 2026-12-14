@@ -82,6 +82,9 @@ export class DocumentTransport {
    */
   constructor(private readonly ctx: Context, private readonly config: DocumentTransportConfig) {}
 
+  /** Maximum metadata the server may send in one page. */
+  get maxMetadataBytes(): number { return this.config.maxMetadataBytes }
+
   /**
    * Bind the descriptor to the runtime's independently configured public document root.
    * @param root - server-resolved absolute root.

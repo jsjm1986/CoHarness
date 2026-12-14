@@ -21,6 +21,7 @@ interface Project {
   names_active: boolean
   source_retirement: NodeMigrationPreflight['sourceRetirement']
   binding: NodeContentBinding | null
+  published: boolean | null
   job_id: string | null
   source_revision: string | null
   volume_id: string | null
@@ -28,7 +29,7 @@ interface Project {
   root_path: string | null
 }
 type Snapshot = NodeMigrationPublish['snapshot']
-type LocalSnapshot = Snapshot & { unprovedFiles: boolean }
+type LocalSnapshot = Snapshot & { unprovedFiles: boolean; sealed: boolean }
 
 /** A reviewed preflight can become stale while the source continues serving. */
 export class NodeMigrationConflict extends Error {
@@ -55,7 +56,7 @@ export class NodeContentMigrationAdmin {
         WHERE jr.organization_id=p.organization_id AND jr.project_id=p.id AND NOT jr.completed) progress_busy,
       EXISTS(SELECT FROM harness.project_name_policies n WHERE n.organization_id=p.organization_id AND n.state='active'
         AND n.normalization=harness.project_name_normalization()) names_active,
-      b.source_retirement,harness.project_content_key(p.organization_id,p.id) binding,j.id job_id,j.source_revision::text,j.volume_id,
+      b.source_retirement,harness.project_content_key(p.organization_id,p.id) binding,j.published,j.id job_id,j.source_revision::text,j.volume_id,
       CASE WHEN b.project_id IS NULL THEN p.name::text END name,CASE WHEN b.project_id IS NULL THEN m.canonical_path END root_path
       FROM harness.projects p JOIN harness.project_mounts m ON (m.organization_id,m.project_id)=(p.organization_id,p.id) AND m.status='active'
       JOIN harness.instances i ON (i.organization_id,i.project_id,i.assigned_node_id)=(m.organization_id,m.project_id,m.node_id)
@@ -87,9 +88,12 @@ export class NodeContentMigrationAdmin {
       return null
     }
     return store.read(binding, async db => (await db.query<LocalSnapshot>(`SELECT m.id,m.job_id "jobId",m.source_revision::text "sourceRevision",
+      s.publication_state='sealed' sealed,
       (COALESCE((m.manifest->'content_files'->>'rows')::bigint,0)>0 OR COALESCE((m.manifest->'conversation_archive_file_cleanup'->>'rows')::bigint,0)>0)
         AND NOT EXISTS(SELECT FROM node_content.migration_domain_receipts e WHERE e.snapshot_id=m.id AND e.domain='archive' AND e.source_revision=m.source_revision) "unprovedFiles"
-      FROM node_content.migration_snapshots m WHERE m.job_id=$1 AND m.organization_id=$2 AND m.project_id=$3 AND m.runtime_id=$4
+      FROM node_content.migration_snapshots m JOIN node_content.spaces s
+        ON (s.organization_id,s.project_id,s.runtime_id,s.writer_epoch)=(m.organization_id,m.project_id,m.runtime_id,m.writer_epoch)
+      WHERE m.job_id=$1 AND m.organization_id=$2 AND m.project_id=$3 AND m.runtime_id=$4
         AND m.writer_epoch=$5 AND m.materialized AND m.verified`, [project.job_id, binding.organizationId, binding.projectId, binding.runtimeId, binding.writerEpoch])).rows[0] ?? null)
   }
 
@@ -141,7 +145,9 @@ export class NodeContentMigrationAdmin {
       storage: project.source_retirement ? 'node' : 'shared', sourceRetirement: project.source_retirement,
       sourceRevision: project.source_revision, snapshot: snapshot && { id: snapshot.id, jobId: snapshot.jobId, sourceRevision: snapshot.sourceRevision },
       blockers, missingAdapters, canPrepare: !project.source_retirement && !blockers.includes('volume-unavailable') && project.available,
-      canPublish: !project.source_retirement && blockers.length === 0 }
+      canPublish: project.source_retirement === null ? blockers.length === 0
+        : project.published === true && project.binding?.volumeId === project.volume_id
+          && snapshot?.sealed === true && snapshot.sourceRevision === project.source_revision }
   }
 
   /** Prepare and verify an inert destination while the original project can keep serving.

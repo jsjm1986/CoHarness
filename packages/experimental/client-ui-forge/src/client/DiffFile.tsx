@@ -6,7 +6,7 @@
  * it redraws only when its own props change.
  */
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import clsx from 'clsx'
 import { flushSync } from 'react-dom'
 import {
@@ -184,9 +184,14 @@ function pairKind(pair: SplitRow): 'context' | 'change' {
   return pair.left !== null && pair.left.kind === 'context' ? 'context' : 'change'
 }
 
+interface BodyProps extends DiffFileProps {
+  readonly editors: readonly ReviewSelection[]
+  readonly setEditors: Dispatch<SetStateAction<readonly ReviewSelection[]>>
+}
+
 /** The hunks of one file with their collapsed and expanded unchanged lines. */
-function Lines({ file, text, open, handlers, split, wrap, review, visible, comments, threads, t }: Pick<DiffFileProps,
-  'file' | 'text' | 'open' | 'handlers' | 'split' | 'wrap' | 'review' | 'visible' | 'threads' | 't'> & { readonly comments: FileReviewState }): ReactNode {
+function Lines({ file, text, open, handlers, split, wrap, review, visible, comments, threads, editors, setEditors, t }: Pick<BodyProps,
+  'file' | 'text' | 'open' | 'handlers' | 'split' | 'wrap' | 'review' | 'visible' | 'threads' | 'editors' | 'setEditors' | 't'> & { readonly comments: FileReviewState }): ReactNode {
   const lines = typeof text === 'object' ? text : undefined
   const columns = split && file.additions > 0 && file.deletions > 0
   const singleSide = file.status === 'added' ? 'R' : file.status === 'deleted' ? 'L' : null
@@ -203,8 +208,6 @@ function Lines({ file, text, open, handlers, split, wrap, review, visible, comme
     chosen.current = next
     setSelection(next)
   }
-  // Comments being written, in the order they opened; each keeps the range it opened with while new ranges are chosen.
-  const [editors, setEditors] = useState<readonly ReviewSelection[]>([])
   const root = useRef<HTMLDivElement>(null)
   const origin = useRef<{ side: 'L' | 'R'; line: number } | null>(null)
   // `add` is a gutter drag that began on a row's hover plus and opens the editor when the pointer is released.
@@ -479,7 +482,7 @@ function drawsLines(file: ForgeDiffFile, large: boolean, revealed: boolean): boo
 }
 
 /** The file's lines or the note that replaces them, with its saved comments; host threads on lines follow when no lines show. */
-function Content(props: DiffFileProps): ReactNode {
+function Content(props: BodyProps): ReactNode {
   const { file, large, revealed, handlers, review, threads, t } = props
   const comments = useFileReview(review, file.path)
   const records = review === undefined ? null : comments.threads.map(thread => <ReviewThread key={thread.key} thread={thread}
@@ -502,7 +505,7 @@ function Content(props: DiffFileProps): ReactNode {
 }
 
 /** Host threads on the whole file, the lines, then the host threads that later commits made outdated. */
-function Body(props: DiffFileProps): ReactNode {
+function Body(props: BodyProps): ReactNode {
   const { threads, t } = props
   return <>
     {threads?.file.map(thread => <ThreadCard key={thread.id} thread={thread} place={{ kind: 'file' }} actions={threads.actions} t={t} />)}
@@ -567,6 +570,8 @@ function DiffFileSection(props: DiffFileProps): ReactNode {
   const name = file.path.slice(file.path.lastIndexOf('/') + 1)
   const element = useRef<HTMLElement | null>(null)
   const [reached, setReached] = useState(false)
+  // A folded file keeps its native text fields mounted only while it has unfinished comments.
+  const [editors, setEditors] = useState<readonly ReviewSelection[]>([])
   // A thread jump draws the section for good, so it does not fall back to the box once the jump ends.
   if (props.drawNow === true && !reached) setReached(true)
   const waiting = expanded && !reached && props.drawNow !== true && drawsLines(file, large, revealed)
@@ -621,7 +626,11 @@ function DiffFileSection(props: DiffFileProps): ReactNode {
         </label>
         {props.visible && <FileMenu name={name} file={file} handlers={handlers} t={t} />}
       </div>
-      {expanded && (waiting ? <div className={css.unreached} style={placeholder} data-forge-diff-unreached="" /> : <Body {...props} />)}
+      {waiting ? <div className={css.unreached} style={placeholder} data-forge-diff-unreached="" /> : (
+        (expanded || editors.length > 0) && <div hidden={!expanded}>
+          <Body {...props} visible={props.visible && expanded} editors={editors} setEditors={setEditors} />
+        </div>
+      )}
     </section>
   )
 }

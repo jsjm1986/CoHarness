@@ -19,6 +19,12 @@ kind: "package-group"
 | [`agent-default-model/`](agent-default-model/README.zh.md) | 各 Agent 入口共享的默认模型选择 | `ctx.agentDefaultModel` |
 | [`agent-loop/`](agent-loop/README.zh.md) | 默认具体 agent 驱动器 | `ctx.agentLoop` |
 
+| 工具执行包 | 职责 |
+|---|---|
+| [`agent-tool-presentation/`](agent-tool-presentation/README.zh.md) | 为 Agent 预设提供选择执行器的兼容配置 |
+| [`tool-executor-native/`](tool-executor-native/README.zh.md) | 原生函数调用与批量执行 |
+| [`tool-executor-ptc/`](tool-executor-ptc/README.zh.md) | 基于程序的工具调用（PTC）与 SDK 生成 |
+
 `scope` 提供共享作用域原语。`agent` 负责公开约定，`agent-loop` 是其默认实现；扩展插件依赖该 seam，从而保持驱动器可替换。`agent-default-model` 负责部署选择，Agent 入口仅在会话自身没有选择时使用它。
 
 可运行组合属于 [`examples/agent-spine-demo`](../examples/agent-spine-demo/README.zh.md)；该分组只负责可替换的主干组件。

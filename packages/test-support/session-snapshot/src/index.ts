@@ -48,6 +48,7 @@ export {
   scrubSessionSnapshot,
   scrubSystemPrompts,
   scrubToolSchemas,
+  hydrateSessionFixtureCwd,
   tokenizeSessionFixtureCwd,
   type CwdPathMode,
   type NormalizeContext,

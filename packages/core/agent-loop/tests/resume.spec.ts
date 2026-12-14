@@ -1431,7 +1431,7 @@ describe('creation and resume cancellation edges', () => {
     expect(await run('string', 'late abort string')).toMatchObject({ message: expect.stringMatching(/creation aborted/) as unknown })
   })
 
-  it('owner unload cancels pending Session creation and closes a late writer without publishing it', async () => {
+  it.each(['agents', 'agentLoop'] as const)('owner unload cancels pending %s.create and closes a late writer without publishing it', async (service) => {
     const sessionId = SessionId('create-owner-unload')
     const { ctx } = await persistentHarness(new MockAdapter([]))
     const pending = Promise.withResolvers<SessionHandle>()
@@ -1442,10 +1442,10 @@ describe('creation and resume cancellation edges', () => {
       return pending.promise
     }
     const abandoned = abandonedHandleStub()
-    let creating!: ReturnType<typeof ctx.agents.create>
+    let creating!: Promise<unknown>
     const owner = await ctx.plugin(Object.assign((inner: Context) => {
-      creating = inner.agents.create({ sessionId })
-    }, { inject: ['agents'] }))
+      creating = service === 'agents' ? inner.agents.create({ sessionId }) : inner.agentLoop.create(sessionId)
+    }, { inject: [service] }))
     const signal = await entered.promise
     const outcome = creating.catch((error: unknown) => error)
     try {

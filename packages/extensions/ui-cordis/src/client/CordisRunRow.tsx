@@ -88,7 +88,7 @@ function StartedCordisRunRow({
   const status = t(READING_LABELS[reading])
   const summary = card.errorSummary
     ?? (card.pluginId === null ? callId : `${card.pluginId}${card.packageId === null ? '' : ` · ${card.packageId}`}`)
-  const showBusiness = reading === 'running' && key !== null
+  const showBusiness = reading === 'running' && key !== null && row?.activeRun?.pluginRunId === card.pluginRunId
 
   return (
     <div
@@ -119,7 +119,7 @@ function StartedCordisRunRow({
       {reading === 'failed' && attempt?.error !== undefined && (
         <div className={css.message}>{attempt.error.message}</div>
       )}
-      {showBusiness && card.pluginId !== null && card.packageId !== null && card.pluginRunId !== null && (
+      {showBusiness && card.pluginId !== null && card.packageId !== null && (
         <div className={css.business} data-cordis-business-view={key}>
           {renderSlot('tool.view.cordis', {
             pluginId: card.pluginId,

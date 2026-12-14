@@ -251,6 +251,23 @@ describe('deriveTrajectoryLayout', () => {
     expect(turns[0]?.groups[0]?.description).toBe('3,000 ms bash×2')
   })
 
+  it('keeps a failed request with its input and prompt change when another turn replies', () => {
+    const turn = { turn: 2, start: undefined, end: undefined, status: 'open' as const, steps: [], data: EMPTY_LOCATION_DATA }
+    const eventLocations = new Map<number, ConversationLocation>([[2, { kind: 'turn', turn }]])
+    const nodes = [
+      { kind: 'user', seq: 2, content: [{ type: 'text', text: 'second' }], source: null },
+      { kind: 'assistant', seq: 5, turn: 3, step: 1, blocks: [{ kind: 'text', text: 'third' }] },
+    ] as never as ConversationSnapshot['nodes']
+    const request = {
+      purpose: 'assistant', startSeq: 4, turn: 2, step: 1, status: 'error',
+      startedAt: 100, completedAt: 110, prompt: {}, promptChange: { kind: 'system', seq: 3 },
+    } as never as RequestView
+    for (const visible of [nodes.slice(0, 1), nodes]) {
+      const turns = deriveTrajectoryLayout({ nodes: visible, requests: [request], eventLocations, partial: null, runningCalls: [] })
+      expect(turns.find(row => row.turn === 2)?.groups.flatMap(g => g.cells.map(c => c.sourceSeq))).toEqual([2, 3, 4])
+    }
+  })
+
   it('assigns each user message to its enclosing turn instead of pooling into Turn 1', () => {
     const nodes = [
       { kind: 'user', seq: 1, time: 1_000, content: [{ type: 'text', text: 'first' }], source: null },

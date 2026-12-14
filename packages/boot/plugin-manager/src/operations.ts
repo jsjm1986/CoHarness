@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, open, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import { execa } from 'execa'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -444,15 +445,19 @@ export async function runProfilePnpm(
     }, options.idleTimeoutMs)
   }
   const collect = async (stream: AsyncIterable<Buffer | string>, kind: 'stdout' | 'stderr') => {
+    const decoder = new StringDecoder('utf8')
     try {
       for await (const chunk of stream) {
         armIdle()
         const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
         writes = writes.then(async () => { await log.write(bytes) })
         await writes
-        options.onOutput?.(bytes.toString('utf8'), kind)
+        const text = decoder.write(bytes)
+        if (text.length > 0) options.onOutput?.(text, kind)
         append(bytes)
       }
+      const tail = decoder.end()
+      if (tail.length > 0) options.onOutput?.(tail, kind)
     } catch (error) {
       // A reading this call cut short is not a failure the run hit, and the run has
       // already exited, so there is nothing left for the cancellation to stop.

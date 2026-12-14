@@ -108,6 +108,8 @@ describe('WorktreeProgress running creation', () => {
 
     b.publish(requested('release', { creation: creation({ from: 'release', phase: 'checkout' }) }))
     expect(b.root()?.getAttribute('data-forge-creation')).toBe('checkout')
+    expect(b.root()?.querySelector('[aria-current="step"]')?.textContent).toBe(en['creation.checkout'])
+    expect(b.root()?.querySelector('[role="status"]')?.textContent).toContain(en['creation.checkout'])
     expect(steps(b.view)).toEqual([
       [en['creation.prepare'], 'done', 'check'],
       [en['creation.checkout'], 'running', 'spinner'],

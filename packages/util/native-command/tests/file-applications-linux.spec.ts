@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { desktopApplicationIcon } from '../src/desktop-entry.ts'
+import { desktopApplicationIcon, desktopDataDirectories } from '../src/desktop-entry.ts'
 import { nativeFileApplications, openNativeFileApplication } from '../src/file-applications.ts'
 import type { NativeCommandRunner } from '../src/runner.ts'
 
@@ -61,4 +61,22 @@ it('tolerates absent desktop roots and directory-shaped icon paths without a loc
     ...facts, env: { XDG_DATA_HOME: root, XDG_DATA_DIRS: join(root, 'absent') },
   })
   expect(apps[0]?.name).toBe('Player')
+})
+
+it('uses the home fallback for an empty data home, preserving custom roots', () => {
+  const home = join(tmpdir(), 'account')
+  expect(desktopDataDirectories(home, { XDG_DATA_HOME: '' })).toEqual(desktopDataDirectories(home, {}))
+  expect(desktopDataDirectories(home, { XDG_DATA_HOME: home })[0]).toBe(home)
+})
+
+it('falls back past blank localized names and omits a handler with no visible name', async () => {
+  const { root, facts } = await fixture()
+  const entry = join(root, 'applications', 'player.desktop')
+  const query = () => nativeFileApplications('/file.mp3', new AbortController().signal, facts)
+  await writeFile(entry, '[Desktop Entry]\nName=Player\nName[zh]=通用\nName[zh_CN]=  \n')
+  expect((await query()).map(app => app.name)).toEqual(['通用', 'Other'])
+  await writeFile(entry, '[Desktop Entry]\nName=Player\nName[zh]= \nName[zh_CN]=\n')
+  expect((await query()).map(app => app.name)).toEqual(['Player', 'Other'])
+  await writeFile(entry, '[Desktop Entry]\nName=  \nName[zh]=\n')
+  expect((await query()).map(app => app.name)).toEqual(['Other'])
 })

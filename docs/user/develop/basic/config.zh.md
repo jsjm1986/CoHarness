@@ -97,7 +97,7 @@ export interface Config {
 
 ## 配合 HMR
 
-配置变更会触发插件热替换：修改 `cordis.yml` 中某个插件的 `config` 后，框架会卸载旧实例并加载新实例。由于注册都属于 effect 并会自动清理，替换后不会保留旧实例的注册。
+如果用 `--patch ./scratch-plugin/cordis.yml` 启动 Web，修改这个文件后需要重启 Web。启动器只在启动时读取命令行覆盖层，热更新时沿用这些值。启用 HMR 后，启动器监听 profile 清单、profile 目录和主目录中的 `cordis.patch.yml`。这些文件变化时可以触发重新装配。
 
 ## 下一步
 

@@ -267,6 +267,12 @@ describe('MenuView', () => {
     expect(onDismiss).not.toHaveBeenCalled()
   })
 
+  it.each([1, 2])('leaves mouse button %i to the browser without picking a suggestion', (button) => {
+    const { onPick } = mount(openState())
+    expect(fireEvent.mouseDown(screen.getAllByRole('option')[1]!, { button })).toBe(true)
+    expect(onPick).not.toHaveBeenCalled()
+  })
+
   it('mousedown on a row picks (source, index) and prevents the focus steal', () => {
     const { onPick } = mount(openState())
     const options = screen.getAllByRole('option')
@@ -295,6 +301,10 @@ describe('MenuView', () => {
     expect(screen.getByLabelText('进入目录')).toBeTruthy()
     fireEvent.mouseMove(screen.getByRole('option'))
     expect(onHover).toHaveBeenCalledWith('reference', 0)
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Workspace' }), { button: 2 })
+    fireEvent.mouseDown(screen.getByLabelText('进入目录'), { button: 2 })
+    expect(onPick).not.toHaveBeenCalled()
+    expect(onCrumb).not.toHaveBeenCalled()
     fireEvent.mouseDown(screen.getByRole('button', { name: 'Workspace' }))
     expect(onCrumb).toHaveBeenCalledWith('reference', 0)
     fireEvent.mouseDown(screen.getByLabelText('进入目录'))

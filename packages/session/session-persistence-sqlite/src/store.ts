@@ -53,6 +53,15 @@ export interface SqliteStoreOptions {
   readonly busyTimeoutMs: number
 }
 
+/** Extended SQLite result codes carry SQLITE_BUSY or SQLITE_LOCKED in the low byte. */
+function isOpenContention(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  const code: unknown = Reflect.get(error, 'errcode')
+  if (typeof code !== 'number' || !Number.isSafeInteger(code) || code < 0) return false
+  const primary = code & 0xff
+  return primary === 5 || primary === 6
+}
+
 /** SQLite implementation of the coordinator's physical backend hooks. */
 export class SqliteStore implements PersistenceBackend<number> {
   readonly name = 'session-persistence-sqlite'
@@ -82,11 +91,15 @@ export class SqliteStore implements PersistenceBackend<number> {
 
   /**
    * Lazily open and validate the database on first persistence use.
-   * @returns settlement of the store's one database-open operation.
+   * Concurrent callers share an attempt. Only lock contention permits a new attempt on the next call.
+   * @returns settlement of the current database-open operation.
    */
   open(): Promise<void> {
     if (this.closing !== undefined) return Promise.reject(new Error('SQLite Session store is closed'))
-    this.ready ??= this.openDb()
+    this.ready ??= this.openDb().catch((error: unknown) => {
+      if (isOpenContention(error)) this.ready = undefined
+      throw error
+    })
     return this.ready
   }
 

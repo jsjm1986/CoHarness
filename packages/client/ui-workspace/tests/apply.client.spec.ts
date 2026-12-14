@@ -883,6 +883,43 @@ describe('ui-workspace apply', () => {
     }
   })
 
+  it('opens a published fork and retries only its title in the rename dialog', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    try {
+      const create = vi.spyOn(b.ctx.sessions, 'fork').mockImplementationOnce(async (opts) => {
+        if (!opts.onRenameFailure) throw new Error('title unavailable')
+        opts.onRenameFailure('Roadmap (1)')
+        return sid('child')
+      })
+      await expect(b.ctx.uiWorkspace.forkSession(sid('source'))).resolves.toBe('child')
+      expect(b.open).toHaveBeenCalledWith('child')
+      const dialog = faceOf(entry(b.slots, 'shell.overlay', 'workspace.session-rename')) as SessionRenameDialogInjected
+      const target = dialog.hooks.renameRequest.getSnapshot()!
+      expect(target).toMatchObject({ sessionId: 'child', currentTitle: 'Roadmap (1)' })
+      await dialog.renameSession(target.sessionId, target.currentTitle)
+      expect(b.renameSession).toHaveBeenCalledWith('Roadmap (1)')
+      expect(create).toHaveBeenCalledOnce()
+    } finally { await b.ctx.fiber.dispose() }
+  })
+
+
+  it('reports an unavailable fork from the row menu in the workspace browser', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const error = Object.assign(new Error('No completed turn'), {
+      name: 'SessionForkError', rpcError: { code: 'fork-unavailable' },
+    })
+    vi.spyOn(b.ctx.uiWorkspace, 'forkSession').mockRejectedValueOnce(error)
+    const fork = faceOf(entry(b.slots, MENU_ITEM, 'fork')) as ForkSessionInjected
+    const browser = faceOf(b.slots.entries('sidebar.workspaces')[0]!) as WorkspaceBrowserInjected
+    fork.forkSession(sid('source'))
+    await Promise.resolve()
+    expect(browser.hooks.workspaceShortcuts.getSnapshot().forkError?.reason).toBe('unavailable')
+  })
+
   it('routes fork and rename through their shares, the rename dialog, and the browser face', async () => {
     const b = await bench()
     declare(b.slots, 'sidebar.workspaces', 'shell.overlay')
@@ -895,7 +932,8 @@ describe('ui-workspace apply', () => {
     b.retain.mockClear()
     fork.forkSession('session' as never)
     await forkSession.mock.results[0]!.value
-    expect(b.fork).toHaveBeenCalledWith({ sessionId: 'session', increaseTitle: true })
+    const onRenameFailure: unknown = expect.any(Function)
+    expect(b.fork).toHaveBeenCalledWith({ sessionId: 'session', increaseTitle: true, onRenameFailure })
     expect(b.open).toHaveBeenCalledWith('forked')
 
     // The rename row raises the request the dialog entry reads; settling clears it.
@@ -966,10 +1004,10 @@ describe('ui-workspace apply', () => {
       items: [{ sessionId: 'session', snippet: 'match' }],
       hasMore: false,
     })
-    expect(b.search).toHaveBeenCalledWith('match', signal, undefined)
+    expect(b.search).toHaveBeenCalledWith('match', signal, undefined, undefined)
     const progress = vi.fn()
-    await browser.searchSessions('progress', signal, progress)
-    expect(b.search).toHaveBeenLastCalledWith('progress', signal, progress)
+    await browser.searchSessions('progress', signal, progress, true)
+    expect(b.search).toHaveBeenLastCalledWith('progress', signal, progress, true)
     expect(browser.searchResultLimit).toBe(20)
     await browser.renameWorkspace('ws' as never, 'renamed')
     expect(b.rename).toHaveBeenCalledWith('ws', 'renamed')

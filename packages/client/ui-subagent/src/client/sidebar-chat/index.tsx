@@ -99,7 +99,7 @@ export function parseSubagentChatAddress(value: string): SubagentChatTarget | un
 export interface SidebarChatTabInjected {
   /**
    * Load the addressed child's catalog and retain its Session until the tab
-   * occurrence's signal aborts; resolves once the child scope exists.
+   * occurrence's signal aborts. Remounts share the same pending or completed pin.
    * @param contentId - the tab's `dsh-resource://subagentchat/` address.
    * @param signal - the tab occurrence lifetime.
    */
@@ -175,6 +175,20 @@ export function SidebarChatTab({ useTabInfo, pinSubagentChat, SessionProvider, r
  */
 export function registerSidebarChat(ctx: Context, t: TranslateNS<typeof NS>): void {
   const sessions = ctx.sessions
+  const pins = new WeakMap<AbortSignal, Map<string, Promise<void>>>()
+  const pin: SidebarChatTabInjected['pinSubagentChat'] = (contentId, signal) => {
+    if (signal.aborted) return Promise.resolve()
+    const held = pins.get(signal) ?? new Map<string, Promise<void>>()
+    const existing = held.get(contentId)
+    if (existing !== undefined) return existing
+    const pending = pinSubagentChat(sessions, contentId, signal).catch((error: unknown) => {
+      held.delete(contentId)
+      throw error
+    })
+    held.set(contentId, pending)
+    pins.set(signal, held)
+    return pending
+  }
   ctx.effect(() => ctx.sidebarRightTabs.register({
     id: SUBAGENT_CHAT_ID,
     kind: 'subagentchat',
@@ -193,9 +207,7 @@ export function registerSidebarChat(ctx: Context, t: TranslateNS<typeof NS>): vo
     name: 'sidebar.right.pane.tab',
     key: SUBAGENT_CHAT_ID,
     children: { 'sidebar.chat.conversation': { kind: 'single', scope: 'session' } },
-    inject: (): SidebarChatTabInjected => ({
-      pinSubagentChat: (contentId: string, signal: AbortSignal) => pinSubagentChat(sessions, contentId, signal),
-    }),
+    inject: (): SidebarChatTabInjected => ({ pinSubagentChat: pin }),
   }, SidebarChatTab)), 'ui-subagent: Sidebar chat body')
   ctx.effect(() => ctx.slots.inject('sidebar.chat.conversation', () => ctx.slots.register({
     name: 'sidebar.chat.conversation',

@@ -14,9 +14,9 @@ assert.ok(artifactRoot === undefined || mode === 'lib')
 assert.ok(process.platform === 'darwin' || process.platform === 'linux')
 const base = artifactRoot === undefined ? new URL(`../../${mode}/`, import.meta.url) : pathToFileURL(`${resolve(artifactRoot)}/`)
 const [{ createGatewayServer }, { AuthService }, { AuditService }, { openDb }, { InstanceManager }, { ProjectService },
-  { UserService }, { createNodeConfigurationHost }, { NodeConfigurationStore, readNodeConfiguration },
+  { UserService }, { createNodeConfigurationHost }, { NodeConfigurationStore, readNodeConfiguration, writeNodeConfiguration }, { applyNodeConfiguration },
   { loadConfig }, { NODE_SERVICE_TARGET_HEADER }] = await Promise.all([
-  'server', 'auth', 'audit', 'db', 'instances', 'projects', 'users', 'node-config-host', 'node-config-store', 'config', 'node-service-stream',
+  'server', 'auth', 'audit', 'db', 'instances', 'projects', 'users', 'node-config-host', 'node-config-store', 'node-config-applier', 'config', 'node-service-stream',
 ].map(name => import(new URL(`${name}.${mode === 'src' ? 'ts' : 'js'}`, base))))
 const originalPath = process.env.PATH, originalDatabase = process.env.HGW_DATABASE_URL
 const transcript = []
@@ -79,7 +79,7 @@ async function scenario(hold, verify) {
       }
       assert.equal(await endpoint(marker), marker.token)
     }
-    await verify({ root, lifetime, cfg, context, host, record, gateway, listen, launch, witness,
+    await verify({ root, lifetime, cfg, environment, context, host, record, gateway, listen, launch, witness,
       closed: async () => assert.equal(await endpoint(marker), undefined) })
   } catch (error) { primaryError = error; throw error }
   finally {
@@ -96,7 +96,7 @@ async function scenario(hold, verify) {
   }
 }
 
-await scenario(false, async ({ root, cfg, context, host, record, gateway, listen, launch }) => {
+await scenario(false, async ({ root, cfg, environment, context, host, record, gateway, listen, launch }) => {
   const foreign = gateway(randomUUID()), own = gateway(context.nodeId)
   let requestedNode
   foreign.prependListener('request', request => { requestedNode = request.headers[NODE_SERVICE_TARGET_HEADER] })
@@ -118,6 +118,24 @@ await scenario(false, async ({ root, cfg, context, host, record, gateway, listen
   assert.ok(calls.length > 0 && calls.every(call => !call.databasePresent && call.locale === 'C'))
   if (process.platform === 'linux') assert.ok(calls.every(call => call.args.includes('--no-ask-password') && call.args.includes('--no-pager')))
   transcript.push('The installed restart client excludes Gateway credentials and joins the matching Gateway revision.')
+
+  record.previous = { revision: record.appliedRevision, values: structuredClone(record.applied) }
+  record.revision++
+  record.operation = { id: randomUUID(), revision: record.revision, status: 'applying', writeEpoch: '1',
+    actor: null, requestedAt: new Date().toISOString(), error: 'interrupted-apply' }
+  await writeNodeConfiguration(cfg.nodeConfigFile, record)
+  const settled = await applyNodeConfiguration(cfg.nodeConfigFile, environment, {
+    ...host,
+    assertAuthority: async current => {
+      assert.equal(current.nodeId, context.nodeId)
+      assert.equal(current.operation.writeEpoch, '1')
+    },
+    preflight: async () => { throw new Error('candidate-file-unavailable') },
+    restartAndVerify: async () => assert.fail('The previous revision is already healthy'),
+  })
+  assert.equal(settled.operation.status, 'failed')
+  assert.equal(settled.operation.error, 'interrupted-apply; previous-configuration-restored')
+  transcript.push('An interrupted rollback confirms the healthy previous revision without a second restart.')
 })
 await scenario(true, async ({ lifetime, launch, witness, closed }) => {
   const request = launch()

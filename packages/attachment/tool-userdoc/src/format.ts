@@ -1,5 +1,6 @@
 /** Model-facing formatting and validation for personal-document tools. */
 
+import { createHash } from 'node:crypto'
 import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
 import type { UserDocRef } from '@deepseek-ai/dsh-userdoc'
 
@@ -13,9 +14,6 @@ export const MAX_QUERY_LENGTH = 255
 export const MAX_PAGE_OFFSET = 1_000_000
 
 const LIST_CAP_MARKER = 'Listing output was capped. Narrow the query or use a later offset.'
-// Below the valid ECMAScript Date range, so malformed timestamps sort oldest
-// without producing NaN when two invalid values are compared.
-const INVALID_MODIFIED_AT = -Number.MAX_SAFE_INTEGER
 
 /** A list row rendered for the model without exposing the host path. */
 export interface PersonalDocumentRow {
@@ -126,54 +124,8 @@ export function rowFor(ref: UserDocRef): PersonalDocumentRow {
   }
 }
 
-/**
- * Test whether a row is below a root-relative directory.
- * @param row - document metadata row.
- * @param directory - normalized directory, with an empty string for root.
- * @returns whether the row belongs to the directory subtree.
- */
-export function inDirectory(row: PersonalDocumentRow, directory: string): boolean {
-  return directory === '' || row.docId.startsWith(`${directory}/`)
-}
-
-/**
- * Test whether a row matches a case-insensitive name or id query.
- * @param row - document metadata row.
- * @param query - normalized query, or an empty string.
- * @returns whether the name or id contains the query.
- */
-export function matchesQuery(row: PersonalDocumentRow, query: string): boolean {
-  if (query === '') return true
-  const needle = query.toLowerCase()
-  return row.name.toLowerCase().includes(needle) || row.docId.toLowerCase().includes(needle)
-}
-
-/** Compare two strings by code unit so ordering is independent of host locale. */
-function compareStrings(left: string, right: string): number {
-  if (left < right) return -1
-  if (left > right) return 1
-  return 0
-}
-
-/**
- * Sort rows newest first with deterministic name and id tie-breakers.
- * @param rows - rows to order.
- * @returns a new ordered array.
- */
-export function orderRows(rows: readonly PersonalDocumentRow[]): PersonalDocumentRow[] {
-  return [...rows].sort((left, right) => {
-    const leftModified = Number.isFinite(left.modifiedAt) ? left.modifiedAt : INVALID_MODIFIED_AT
-    const rightModified = Number.isFinite(right.modifiedAt) ? right.modifiedAt : INVALID_MODIFIED_AT
-    const modified = rightModified - leftModified
-    if (modified !== 0) return modified
-    const name = compareStrings(left.name, right.name)
-    if (name !== 0) return name
-    return compareStrings(left.docId, right.docId)
-  })
-}
-
 function byteLength(value: string): number {
-  return new TextEncoder().encode(value).byteLength
+  return Buffer.byteLength(value)
 }
 
 /**
@@ -265,6 +217,43 @@ export interface TextWindow {
   readonly truncatedBytes: boolean
 }
 
+/** Byte and line of the next unread text, including split lines and split CRLF delimiters. */
+export interface ReadPosition {
+  readonly byte: number
+  readonly line: number
+  readonly mode: 'line' | 'partial' | 'cr'
+}
+
+function readCursor(ref: UserDocRef, position: ReadPosition): string {
+  const prefix = `${position.byte}:${position.line}:${position.mode}`
+  const fingerprint = createHash('sha256').update(JSON.stringify([
+    ref.docId, ref.bytes, ref.modifiedAt, ref.identity?.incarnationId, ref.identity?.revision, prefix,
+  ])).digest('hex').slice(0, 16)
+  return `${prefix}:${fingerprint}`
+}
+
+/**
+ * Resolve a continuation against the selected document and its current metadata.
+ * @param ref - complete document reference.
+ * @param cursor - continuation copied from a previous read.
+ * @returns the exact next byte and one-based line.
+ */
+export function readPosition(ref: UserDocRef, cursor?: string): ReadPosition {
+  if (cursor === undefined) return { byte: 0, line: 1, mode: 'line' }
+  const parts = /^([1-9]\d{0,15}):([1-9]\d{0,15}):(line|partial|cr):[0-9a-f]{16}$/u.exec(cursor)
+  if (parts !== null) {
+    const position = { byte: Number(parts[1]), line: Number(parts[2]), mode: parts[3] as ReadPosition['mode'] }
+    if (position.byte < ref.bytes && Number.isSafeInteger(position.line) && cursor === readCursor(ref, position)) return position
+  }
+  throw new Error('cursor does not match this document version. Start a new read without cursor.')
+}
+
+function continuation(ref: UserDocRef, position: ReadPosition, offset: number): string {
+  const line = Math.max(position.line, offset)
+  const first = line <= MAX_PAGE_OFFSET ? `offset=${line}, ` : ''
+  return `\n\nMore content is available. Call userdoc_read with ${first}cursor="${readCursor(ref, position)}".`
+}
+
 /**
  * Render one bounded, line-numbered personal-document read.
  * @param ref - document metadata.
@@ -272,7 +261,8 @@ export interface TextWindow {
  * @param offset - one-based first line requested.
  * @param limit - maximum lines requested.
  * @param maxBytes - complete output byte cap.
- * @returns model-facing read text.
+ * @param start - starting byte and line, including any incomplete preceding delimiter.
+ * @returns model-facing read text and the position after the last displayed character.
  */
 export function formatRead(
   ref: UserDocRef,
@@ -280,32 +270,80 @@ export function formatRead(
   offset: number,
   limit: number,
   maxBytes: number,
+  start: ReadPosition = readPosition(ref),
 ): string {
-  const normalized = window.text.replace(/\r\n?/gu, '\n')
-  const allLines = normalized.length === 0
-    ? []
-    : normalized.endsWith('\n')
-      ? normalized.slice(0, -1).split('\n')
-      : normalized.split('\n')
-  const selected = allLines.slice(offset - 1, offset - 1 + limit)
-  const byteLimitEndedInsideLine = window.truncatedBytes && normalized.length > 0 && !normalized.endsWith('\n')
-  const lines = [
+  const header = [
     `Personal document: ${ref.name}`,
     `Document id: ${String(ref.docId)}`,
     `Media type: ${ref.mediaType}`,
     `Bytes: ${String(ref.bytes)}`,
     'Content:',
-  ]
-  if (selected.length === 0) {
-    lines.push(`(No lines available at offset ${String(offset)}.)`)
-  } else {
-    for (const [index, line] of selected.entries()) lines.push(`${offset + index}: ${line}`)
+  ].join('\n')
+  const capped = 'Document output was capped. Increase maxOutputBytes to continue.'
+  let { byte, line, mode } = start
+  let text = window.text
+  if (byte === 0 && text.startsWith('\uFEFF')) {
+    byte += 3
+    text = text.slice(1)
   }
-  const nextOffset = offset + selected.length
-  if (byteLimitEndedInsideLine) {
-    lines.push('', 'More content is available. The byte limit ended inside the last line; increase maxReadBytes to continue.')
-  } else if (window.truncatedBytes || offset - 1 + selected.length < allLines.length) {
-    lines.push('', `More content is available. Call userdoc_read with offset=${String(Math.max(nextOffset, offset + 1))}.`)
+  if (mode === 'cr' && text.startsWith('\n')) {
+    byte++
+    text = text.slice(1)
   }
-  return boundOutput(lines.join('\n'), maxBytes, 'Document output was capped. Use a smaller window or a later offset.')
+  const rows: { start: ReadPosition; label: string; content: string; size: number }[] = []
+  let remaining = maxBytes - byteLength(header)
+  let more = window.truncatedBytes
+  for (const match of text.matchAll(/([^\r\n]*)(\r\n?|\n|$)/gu)) {
+    const segment = match[0]
+    const [, content = '', end = ''] = match
+    if (segment === '') break
+    const last = match.index + segment.length === text.length
+    const partial = end === '' && window.truncatedBytes
+    if (line >= offset && !(mode === 'partial' && content === '')) {
+      if (rows.length === limit || (partial && rows.length > 0)) {
+        more = true
+        break
+      }
+      const label = `\n${line}${mode === 'partial' ? ' (continued)' : ''}: `
+      const size = byteLength(label) + byteLength(content)
+      rows.push({ start: { byte, line, mode }, label, content, size })
+      remaining -= size
+      if (remaining < 0) {
+        more = true
+        break
+      }
+    }
+    byte += byteLength(segment)
+    if (!partial) line++
+    mode = partial ? 'partial' : last && window.truncatedBytes && end === '\r' ? 'cr' : 'line'
+  }
+  const render = () => header + rows.map(row => row.label + row.content).join('')
+  if (!more) {
+    return rows.length === 0 ? boundOutput(`${header}\n(No lines available at offset ${offset}.)`, maxBytes, capped) : render()
+  }
+  if (rows.length === 0 && byte === start.byte) {
+    return boundOutput('The next UTF-8 character exceeds the byte limit. Increase maxReadBytes to continue.', maxBytes, capped)
+  }
+  // Rewind complete rows until the output can include the continuation for the first omitted byte.
+  let hint = continuation(ref, { byte, line, mode }, offset)
+  while (remaining < byteLength(hint)) {
+    const row = rows.pop()
+    if (row === undefined) break
+    remaining += row.size
+    if (rows.length > 0) {
+      hint = continuation(ref, row.start, offset)
+      continue
+    }
+    // A single long line can exceed the entire rendered page.
+    const after = { ...row.start, mode: 'partial' as const, byte: row.start.byte + byteLength(row.content) }
+    const room = remaining - byteLength(row.label) - byteLength(continuation(ref, after, offset))
+    if (room < 1) return boundOutput(capped, maxBytes, capped)
+    const head = new TextRetainer({ kind: 'head', maxBytes: room })
+    head.push(row.content)
+    const prefix = head.finish().text
+    if (prefix === '') return boundOutput(capped, maxBytes, capped)
+    const next = { ...after, byte: row.start.byte + byteLength(prefix) }
+    return header + row.label + prefix + continuation(ref, next, offset)
+  }
+  return boundOutput(render() + hint, maxBytes, capped)
 }

@@ -24,7 +24,7 @@ export type TranslationBodyProps = PropsRuntime<'conversation.chat.reasoning.bod
   & PropsRenderFactories & PropsLocale<typeof NS> & InjectFace<TranslationBodyInjected>
 
 /**
- * Render translated reasoning, retaining the complete original until a failed request is retried.
+ * Show the current original until a matching translation state is available.
  * @param props - original reasoning, translation preferences, and cancellation-aware callback.
  * @returns compact Markdown and translation status with a retry action on failure.
  */
@@ -36,17 +36,24 @@ export function TranslationBody(props: TranslationBodyProps) {
   const maxReasoningChars = props.useTranslationLimit(value => value.maxReasoningChars)
   const maxFragments = props.useTranslationLimit(value => value.maxFragments)
   const targetLanguage = preferences.targetLanguage === 'auto' ? locale : preferences.targetLanguage
-  const [state, setState] = useState<TranslationState>({ text, pending: false, failed: false })
+  const input = useMemo(() => ({
+    text, running, provider: preferences.provider, targetLanguage, maxTextChars, maxReasoningChars, maxFragments, translate,
+  }), [text, running, preferences.provider, targetLanguage, maxTextChars, maxReasoningChars, maxFragments, translate])
+  const active = useRef(input)
+  const [snapshot, setSnapshot] = useState<{ input: typeof input; state: TranslationState }>()
+  const state: TranslationState = snapshot?.input === input ? snapshot.state : { text, pending: true, failed: false }
   const [original, setOriginal] = useState(false)
   const translation = useRef<ReasoningTranslation | undefined>(undefined)
   useEffect(() => {
     const controller = new ReasoningTranslation({ provider: preferences.provider, targetLanguage },
-      { maxTextChars, maxReasoningChars, maxFragments }, translate, setState)
+      { maxTextChars, maxReasoningChars, maxFragments }, translate, (value) => { setSnapshot({ input: active.current, state: value }) })
     translation.current = controller
     return () => { controller.dispose(); translation.current = undefined }
   }, [preferences.provider, targetLanguage, maxTextChars, maxReasoningChars, maxFragments, translate])
-  useEffect(() => { translation.current?.update(text, running) },
-    [text, running, preferences.provider, targetLanguage, maxTextChars, maxReasoningChars, maxFragments, translate])
+  useEffect(() => {
+    active.current = input
+    translation.current?.update(input.text, input.running)
+  }, [input])
   const labels = useMemo(() => ({ code: { copyLabel: t('copy'), copiedLabel: t('copied'),
     toolbarLabels: { codeLabel: t('codeTitle'), wrapLabel: t('wrap'), unwrapLabel: t('unwrap') } }, footnotes: t('footnotes') }), [t])
   const showOriginal = original || state.failed || state.limited === true

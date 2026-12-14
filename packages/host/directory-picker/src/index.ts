@@ -36,6 +36,8 @@ export interface DirectoryEntry {
 
 /** One directory level plus its ancestry, as a browse backend reports it. */
 export interface DirectoryListing {
+  /** True when the listed location is known to be read-only. Absence does not promise write access. */
+  readOnly?: boolean
   /** Absolute path of the listed directory. */
   path: string
   /** The host account's home directory (breadcrumb "Home" rooting). */

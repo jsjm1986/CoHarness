@@ -129,7 +129,7 @@ export function apply(ctx: Context): void {
           plugins: ctx.dynamicCordisRunner.listPlugins(agent).map(reference => selfSummary(reference)),
         } as unknown as JsonValue)
       }
-      const pluginId = CordisDynamicPluginId(args.pluginId)
+      const pluginId = CordisDynamicPluginId(args.pluginId.replace(/^@([a-z]{3,6}-\d+)$/, '$1'))
       if (args.packageId === undefined) {
         const plugin = ctx.dynamicCordisRunner.inspectPlugin(agent, pluginId)
         return Promise.resolve({
@@ -201,14 +201,16 @@ function selfSummary(reference: DynamicCordisReference & { packages?: readonly u
   }
 }
 
-function selfState(reference: DynamicCordisReference): SelfState {
-  const status = reference.latestRun?.status
+function selfState(reference: DynamicCordisReference, packageId?: DynamicCordisReference['packageId']): SelfState {
+  const status = packageId === undefined || reference.latestRun?.packageId === packageId
+    ? reference.latestRun?.status
+    : undefined
   if (status === 'awaiting-approval') return 'awaiting-approval'
   if (status === 'client-pending' || status === 'starting-host') return 'client-pending'
   if (status === 'failed' || status === 'rejected' || status === 'cancelled') return 'failed'
   if (status === 'waiting') return 'waiting'
   if (status === 'running') return 'running'
-  if (reference.activeRun !== undefined) return 'running'
+  if (reference.activeRun !== undefined && (packageId === undefined || reference.activeRun.packageId === packageId)) return 'running'
   return reference.currentPackageId === undefined ? 'defined' : 'stopped'
 }
 
@@ -238,7 +240,7 @@ function inspectSelfPackage(
     purpose: inspected.purpose,
     code: inspected.code,
     runtime: {
-      state: selfState(inspected),
+      state: selfState(inspected, packageId),
       host: {
         status: hostStatus,
         provides: active?.fiber === undefined ? [] : providedServices(ctx, active.fiber),
@@ -250,10 +252,10 @@ function inspectSelfPackage(
         status: clientStatus,
         waitingFor: [...(latest?.client.waitingFor ?? [])],
         ...latest?.client.error === undefined ? {} : { error: latest.client.error },
-        ...active?.renderFailure === undefined ? {} : { renderFailure: active.renderFailure },
+        ...active?.renderFailure === undefined ? {} : { renderFailure: { ...active.renderFailure } },
       },
     },
-  } as unknown as Record<string, JsonValue>
+  }
 }
 
 function referencedPluginIds(messages: readonly UserMessage[]): string[] {

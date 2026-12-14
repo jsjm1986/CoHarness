@@ -143,7 +143,12 @@ export default class ShortcutsService extends Service implements Shortcuts {
       if (this.active) console.error('Shortcut preference save failed', error)
       return { status: 'write-failed', snapshot: this.config.getSnapshot() }
     }
-    if (this.active && result.snapshot.sequence >= this.config.getSnapshot().sequence) this.registry.configure(result.snapshot)
+    if (this.active && result.snapshot.sequence >= this.config.getSnapshot().sequence) {
+      try { this.registry.configure(result.snapshot) } catch (error) {
+        console.error('Shortcut catalog refresh failed', error)
+        return { ...result, catalogError: true }
+      }
+    }
     return result
   }
 

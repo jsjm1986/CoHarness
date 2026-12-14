@@ -1,5 +1,5 @@
 ---
-description: "English | 中文"
+description: "定义 ctx.workflowEngine 工作流服务、运行结果和工作流生命周期事件。"
 kind: "package-reference"
 ---
 
@@ -50,7 +50,7 @@ kind: "package-reference"
 - `workflow/phase` 和 `workflow/log` 公开脚本叙述；
 - `workflow/agent-start` / `workflow/agent-end` 按 `seq` 为每次子 agent 调用配对；提供方的异步启动调用被拒绝时，该子 agent 不会发出其中任何一个事件。
 
-同进程事件 payload 是以不可变方式借用的值。每个监听器都独立隔离：同步抛出异常或返回的 promise 被拒绝时，只会记录日志，不会阻塞同级监听器或改变执行。
+监听器应将事件数据视为只读。同一事件的所有监听器共用一份冻结的 `WorkflowRunInfo` 快照。快照复制运行元数据，包括阶段列表和每个阶段。若要调整展示顺序，请复制列表后再排序。引擎会记录单个监听器同步抛出的异常和返回的 Promise 拒绝原因，其余监听器和工作流继续执行。
 
 <a id="failure-discipline"></a>
 ## 失败纪律

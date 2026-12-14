@@ -12,6 +12,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTranslate, workspaceListState } from '@deepseek-ai/dsh-client-test-runtime'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionListState, WorkspaceListState } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ScheduleCatalogEntry, ScheduleId, ScheduleUpdateResult } from '@deepseek-ai/dsh-schedule/client'
@@ -148,6 +149,10 @@ function mount(
     /** Publish an authoritative catalog snapshot, as a Host refresh does. */
     update(next: readonly ScheduleCatalogEntry[]) {
       snapshot = { ...snapshot, records: next }
+      view.rerender(<TaskManagerPage {...props} />)
+    },
+    setDeleting(deleting: readonly ScheduleCatalogEntry['id'][]) {
+      snapshot = { ...snapshot, deleting: [...deleting] }
       view.rerender(<TaskManagerPage {...props} />)
     },
     /** Publish one catalog query state, as a refresh or a failure does. */
@@ -344,6 +349,24 @@ describe('TaskDetail authoritative refresh', () => {
       .toEqual(['true', 'false', 'true', 'false', 'true', 'false', 'false'])
     expect(repeatButton().textContent).toContain(en['rule.weekly'])
     expect(repeatButton().textContent).not.toContain(en['rule.weekdays'])
+  })
+
+  it.each(['loading', 'deleting'])('keeps a draft but blocks save while %s', (state) => {
+    const h = mount([daily])
+    selectTask('Daily weather')
+    const name = screen.getByLabelText<HTMLInputElement>(en['detail.name'])
+    fireEvent.change(name, { target: { value: 'Updated weather' } })
+    if (state === 'loading') h.setStatus('loading')
+    else h.setDeleting([daily.id])
+    const save = screen.getByRole('button', { name: en['rule.save'] })
+    expect(name.disabled).toBe(true)
+    fireEvent.click(save)
+    expect(h.updateTiming).not.toHaveBeenCalled()
+    expect(save).toHaveProperty('disabled', true)
+    h.setDeleting([])
+    h.setStatus('ready')
+    expect(name.value).toBe('Updated weather')
+    expect(save).toHaveProperty('disabled', false)
   })
 
   it('keeps an edited name and takes a refreshed time for the untouched field', () => {
@@ -630,9 +653,7 @@ describe('TaskDetail rule menus', () => {
       .hasAttribute('data-menu-field')).toBe(true)
   })
 
-  it('keeps a shared zone row’s own id when a query names several of its ids', () => {
-    // Three zones hold one label at any instant, so they render as one row, and
-    // the rule already states one of them, whose id that row preserves.
+  it('marks the stored zone among several matching region ids', () => {
     const restoreSystemZone = pinSystemZone('Asia/Shanghai')
     const inventory = vi.spyOn(Intl, 'supportedValuesOf')
       .mockReturnValue(['America/Detroit', 'America/New_York', 'America/Toronto'])
@@ -644,10 +665,8 @@ describe('TaskDetail rule menus', () => {
         target: { value: 'america/' },
       })
 
-      // The query matches several ids of that row, including the one the rule
-      // states, so the row keeps that preferred id, which is what marks the stored
-      // choice as the selected row.
-      const row = screen.getByRole('menuitem')
+      expect(screen.getAllByRole('menuitem')).toHaveLength(3)
+      const row = screen.getByRole('menuitem', { name: /America\/Toronto/ })
       expect(row.querySelector('svg')).not.toBeNull()
       fireEvent.click(row)
       expect(screen.queryByRole('menu')).toBeNull()
@@ -658,9 +677,7 @@ describe('TaskDetail rule menus', () => {
     }
   })
 
-  it('selects the one zone a partial query names inside a shared row', () => {
-    // Athens and Cairo hold one offset and one ICU name at the pinned instant, so
-    // they render as a single row whose own id is the group's first alias, Cairo.
+  it('distinguishes zones with the same current offset and name before a city search', () => {
     const restoreSystemZone = pinSystemZone('UTC')
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-09-20T12:00:00.000Z'))
     const inventory = vi.spyOn(Intl, 'supportedValuesOf').mockReturnValue(['Africa/Cairo', 'Europe/Athens'])
@@ -668,12 +685,12 @@ describe('TaskDetail rule menus', () => {
       const h = mount([{ ...daily, timeZone: 'UTC' }])
       selectTask('Daily weather')
       fireEvent.click(zoneButton())
-      fireEvent.change(screen.getByRole('searchbox', { name: en['timing.zoneSearch'] }), {
-        target: { value: 'Athens' },
-      })
-
-      // The query names exactly one id of that row, so the row adopts that id
-      // instead of the alias a bare row would submit.
+      const search = screen.getByRole('searchbox', { name: en['timing.zoneSearch'] })
+      expect(screen.getByRole('menuitem', { name: /Africa\/Cairo/ })).toBeTruthy()
+      expect(screen.getByRole('menuitem', { name: /Europe\/Athens/ })).toBeTruthy()
+      fireEvent.change(search, { target: { value: 'UTC+03:00' } })
+      expect(screen.getAllByRole('menuitem')).toHaveLength(2)
+      fireEvent.change(search, { target: { value: 'Athens' } })
       fireEvent.click(screen.getByRole('menuitem'))
       clickSave()
       expect(h.updateTiming).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -685,18 +702,14 @@ describe('TaskDetail rule menus', () => {
       restoreSystemZone()
     }
 
-    // The two aliases are not interchangeable: their 09:00 on 2026-10-27 falls at
-    // 07:00Z in Athens and 06:00Z in Cairo, so the id the row adopted is the one
-    // that day's clock reads through.
+    // Local 09:00 falls an hour apart when only Cairo still observes daylight saving.
     expect([
       zoneOffsetMinutes('Europe/Athens', '2026-10-27T07:00:00.000Z'),
       zoneOffsetMinutes('Africa/Cairo', '2026-10-27T07:00:00.000Z'),
     ]).toEqual([120, 180])
   })
 
-  it('selects the first zone a partial query matches when the row’s own id is not one', () => {
-    // Cairo, Athens, and Bucharest hold one offset and one ICU name at the pinned
-    // instant, so they render as one row whose own id is its first alias, Cairo.
+  it('selects a specific zone from multiple regional matches', () => {
     const restoreSystemZone = pinSystemZone('UTC')
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-09-20T12:00:00.000Z'))
     const inventory = vi.spyOn(Intl, 'supportedValuesOf')
@@ -706,12 +719,11 @@ describe('TaskDetail rule menus', () => {
       selectTask('Daily weather')
       fireEvent.click(zoneButton())
       fireEvent.change(screen.getByRole('searchbox', { name: en['timing.zoneSearch'] }), {
-        target: { value: 'europe' },
+        target: { value: 'europe/' },
       })
 
-      // The query names two ids of that row and not the row's own: the row adopts
-      // the first of them rather than a zone the query never matched.
-      fireEvent.click(screen.getByRole('menuitem'))
+      expect(screen.getAllByRole('menuitem')).toHaveLength(2)
+      fireEvent.click(screen.getByRole('menuitem', { name: /Europe\/Athens/ }))
       clickSave()
       expect(h.updateTiming).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         change: { kind: 'daily', daily: { time: '23:00:00.000', time_zone: 'Europe/Athens' } },
@@ -722,12 +734,6 @@ describe('TaskDetail rule menus', () => {
       restoreSystemZone()
     }
 
-    // The adopted id is not interchangeable with the row's own: their 09:00 on
-    // 2026-10-27 falls at 07:00Z in Athens and 06:00Z in Cairo.
-    expect([
-      zoneOffsetMinutes('Europe/Athens', '2026-10-27T07:00:00.000Z'),
-      zoneOffsetMinutes('Africa/Cairo', '2026-10-27T07:00:00.000Z'),
-    ]).toEqual([120, 180])
   })
 })
 
@@ -942,6 +948,19 @@ describe('TaskDetail records-tab save failure', () => {
     const bar = saveFailure()
     expect(bar?.textContent).toBe(en['timing.invalidInterval.second'])
     expect(bar?.getAttribute('role')).toBe('alert')
+  })
+
+  it('offers refresh when an unavailable response leaves the save outcome unknown', async () => {
+    const h = mount([every])
+    selectTask('Check metrics')
+    fireEvent.change(intervalField(), { target: { value: '600' } })
+    fireEvent.click(recordsTab())
+    h.updateTiming.mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/internal', 'Unavailable', {}) })
+    await act(async () => { clickSave() })
+
+    expect(saveFailure()?.textContent).toBe(en['rule.error.unknown'])
+    expect(screen.getByRole('button', { name: en['rule.refresh'] }).hasAttribute('disabled')).toBe(false)
+    expect(h.updateTiming).toHaveBeenCalledOnce()
   })
 
   it('states a save the Host did not answer while the records tab shows', async () => {

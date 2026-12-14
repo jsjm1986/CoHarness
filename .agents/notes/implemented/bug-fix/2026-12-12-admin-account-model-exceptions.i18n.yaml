@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-admin-account-model-exceptions.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-admin-account-model-exceptions.md
+document:
+  en: e9be3af89586984a392caba4dd28ad3d30734e03
+  zh: 999ca08d854334d6c5d39bb7e7f1d2ffa8378dba
+/agent-note-model-exceptions-for-the-selected-account:
+  en: 2c26dd4e84ab4303
+  zh: e667d3a13224868b
+/agent-note-model-exceptions-for-the-selected-account/problem:
+  en: b8d3128ea1abef35
+  zh: 153ff289d14595e3
+/agent-note-model-exceptions-for-the-selected-account/decision:
+  en: da650f1a54403e3f
+  zh: 21eb7038afd64a9c
+/agent-note-model-exceptions-for-the-selected-account/alternatives-considered:
+  en: a669eead6ab24321
+  zh: 9c5ecae3463e37ed
+/agent-note-model-exceptions-for-the-selected-account/consequences:
+  en: 4d101163707a6e59
+  zh: 7206308193993fe6

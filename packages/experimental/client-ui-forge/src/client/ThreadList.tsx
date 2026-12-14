@@ -5,7 +5,9 @@
  */
 
 import { useLayoutEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react'
-import { IconChevronLeftOutline14, IconCloseOutline16, IconRightUpOutline16, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import {
+  extractMarkdownPlainText, IconChevronLeftOutline14, IconCloseOutline16, IconRightUpOutline16, Tag, Tooltip,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ForgeReviewThread } from '@deepseek-ai/dsh-experimental-forge/types'
 import type { ForgeDiffFile } from '../types.ts'
@@ -21,6 +23,10 @@ type Translate = PropsLocale<typeof NS>['t']
 
 /** Props of the thread list. */
 export interface ThreadListProps extends PropsLocale<typeof NS> {
+  /** File controls obscured only while the list floats over them. */
+  readonly background?: { readonly current: HTMLElement | null }
+  /** Align mixed hunks in the same columns as the file view. */
+  readonly split?: boolean
   /** Every thread read, in host order, with where the current changes show it. */
   readonly entries: readonly PlacedThread[]
   /** Changed files in file tree order; threads on other paths follow them. */
@@ -62,15 +68,6 @@ function covers(pane: HTMLElement | null): pane is HTMLElement {
   return pane !== null && getComputedStyle(pane).position === 'absolute'
 }
 
-/**
- * The first comment as one line of plain text: without raw HTML, strong, strikethrough, and code marks, quote or
- * heading marks, and link targets.
- */
-function plainExcerpt(body: string): string {
-  return body.replace(/<[^>]*>/g, ' ').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*(?:#{1,6}|>)\s*/gm, '')
-    .replace(/\*\*|__|~~|`/g, '').replace(/\s+/g, ' ').trim()
-}
-
 function Item({ entry, open, t }: {
   readonly entry: PlacedThread
   readonly open: (entry: PlacedThread) => void
@@ -78,11 +75,13 @@ function Item({ entry, open, t }: {
 }): ReactNode {
   const { thread, place } = entry
   const first = thread.comments[0]
+  const body = first?.body ?? ''
+  const excerpt = useMemo(() => extractMarkdownPlainText(body, { omitHtml: true }).replace(/\s+/g, ' ').trim(), [body])
   return <button type="button" className={css.item} data-forge-thread-item={thread.id} onClick={() => { open(entry) }}>
     <Avatar author={first?.author ?? null} size={22} />
     <span className={css.itemMain}>
       <span className={css.meta}>{meta(thread, place, t)}</span>
-      <span className={css.excerpt}>{plainExcerpt(first?.body ?? '')}</span>
+      <span className={css.excerpt}>{excerpt}</span>
       <span className={css.tags}>
         {place.kind === 'outdated' && <Tag tone="warning">{t('thread.outdatedTag')}</Tag>}
         {place.kind === 'elsewhere' && <Tag tone="neutral">{t('thread.elsewhereTag')}</Tag>}
@@ -99,7 +98,7 @@ function Item({ entry, open, t }: {
  * @returns the list pane and the scrim behind it where it floats over the files.
  */
 export function ThreadList(props: ThreadListProps): ReactNode {
-  const { entries, files, filter, t } = props
+  const { entries, files, filter, split, t } = props
   const threads = useMemo(() => entries.map(entry => entry.thread), [entries])
   const counts = useMemo(() => Object.fromEntries(THREAD_FILTERS.map(item => [item,
     threads.filter(thread => passesFilter(thread, item)).length])) as Record<ThreadFilter, number>, [threads])
@@ -114,9 +113,27 @@ export function ThreadList(props: ThreadListProps): ReactNode {
     }
     const position = (path: string): number => known.get(path)?.index ?? files.length
     return [...byPath].sort(([a], [b]) => position(a) - position(b) || a.localeCompare(b))
-      .map(([path, list]) => [path, inFileOrder(list, known.get(path)?.file)] as const)
-  }, [entries, files, filter])
+      .map(([path, list]) => [path, inFileOrder(list, known.get(path)?.file, split)] as const)
+  }, [entries, files, filter, split])
   const pane = useRef<HTMLElement>(null)
+  const { background } = props
+  useLayoutEffect(() => {
+    const content = background?.current
+    const list = pane.current
+    if (!content || !list) return
+    const sync = (): void => {
+      const covering = covers(list)
+      if (covering && content.contains(document.activeElement)) list.focus({ preventScroll: true })
+      content.toggleAttribute('inert', covering)
+    }
+    sync()
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(sync)
+    observer?.observe(list.parentElement ?? list)
+    return () => {
+      observer?.disconnect()
+      content.removeAttribute('inert')
+    }
+  }, [background])
   useLayoutEffect(() => {
     if (!props.claim) return
     props.claimed()

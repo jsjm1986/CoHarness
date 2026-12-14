@@ -52,7 +52,7 @@ export class NodeDraft {
   private debounceTimer: ReturnType<typeof setTimeout> | undefined
   private ambiguous: string | undefined
   private failed = false
-  private pointerSaved = false
+  private pointerState: 'initial' | 'saved' | 'failed' = 'initial'
   private savedPointer: string | null = null
 
   /** @param owner - verified account, node target, Session and transport limit.
@@ -135,7 +135,7 @@ export class NodeDraft {
     if (this.source === null) {
       this.received = true
       this.acknowledged = ''
-      this.pointerSaved = true
+      this.pointerState = 'saved'
       this.drain()
       return
     }
@@ -173,7 +173,11 @@ export class NodeDraft {
    * @param text - complete versioned input, or empty text to delete.
    */
   write(text: string): void {
-    if (this.controller.signal.aborted || text === this.desired) return
+    if (this.controller.signal.aborted) return
+    if (text === this.desired) {
+      if (this.pointerState === 'failed' && !this.failed && text === this.acknowledged && !this.inflight) this.publish(text)
+      return
+    }
     this.desired = text
     if (this.failed) return
     if (text === '') {
@@ -200,14 +204,16 @@ export class NodeDraft {
 
   private publish(text: string): void {
     this.acknowledged = text
-    this.pointerSaved = false
     try {
       if (text === '') globalThis.sessionStorage.removeItem(this.pointer)
       else globalThis.sessionStorage.setItem(this.pointer, `${this.destination}@${this.revision}`)
-      this.pointerSaved = true
+      this.pointerState = 'saved'
       this.savedPointer = text === '' ? null : `${this.destination}@${this.revision}`
-    } catch { /* The node accepted the write; unloading still requires a recoverable pointer. */ }
-    if (this.pointerSaved) this.saved(text)
+    } catch {
+      // The node already accepted this revision. Only the tab-local pointer needs retrying.
+      this.pointerState = 'failed'
+    }
+    if (this.pointerState === 'saved') this.saved(text)
     this.changed()
   }
 
@@ -244,9 +250,14 @@ export class NodeDraft {
     } while (!this.controller.signal.aborted && !this.failed && this.desired !== this.acknowledged)
   }
 
-  /** Reconcile an ambiguous write against the node before issuing a new mutation. @returns after reconciliation. */
+  /** Retry a local pointer or reconcile a lost receipt before another mutation. @returns after reconciliation. */
   async retry(): Promise<void> {
-    if (!this.failed || this.controller.signal.aborted || this.inflight !== undefined) return
+    if (!this.unavailable || this.controller.signal.aborted || this.inflight !== undefined) return
+    if (!this.failed && this.acknowledged !== undefined) {
+      if (this.desired === undefined || this.desired === this.acknowledged) this.publish(this.acknowledged)
+      else await this.settle()
+      return
+    }
     this.failed = false
     this.changed()
     try {
@@ -269,7 +280,7 @@ export class NodeDraft {
    * @returns whether this tab can recover the exact acknowledged input.
    */
   canRestore(text: string): boolean {
-    if (!this.pointerSaved || this.controller.signal.aborted || !this.received || this.failed
+    if (this.pointerState !== 'saved' || this.controller.signal.aborted || !this.received || this.failed
       || this.ambiguous !== undefined || text !== this.acknowledged) return false
     try { return globalThis.sessionStorage.getItem(this.pointer) === this.savedPointer }
     catch { return false /* Browser storage may be disabled after a successful receipt. */ }
@@ -282,8 +293,8 @@ export class NodeDraft {
   get restoredFromNode(): boolean { return this.source !== null }
   /** The pinned revision is unavailable and current text cannot replace it. */
   get versionUnavailable(): boolean { return this.missingVersion }
-  /** The owner needs an explicit retry after a read or mutation failure. */
-  get unavailable(): boolean { return this.failed }
+  /** Reading, writing or publishing the recovery pointer needs a retry. */
+  get unavailable(): boolean { return this.failed || this.pointerState === 'failed' }
   /** This document has input that the node and recovery pointer have not confirmed. */
   get unsynchronized(): boolean { return this.desired !== undefined && !this.canRestore(this.desired) }
 

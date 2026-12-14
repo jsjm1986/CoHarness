@@ -18,8 +18,8 @@
  * A second, independent cap bounds the JSON `meta` itself: the retained matches
  * of a broad search (hundreds of long lines) can still serialize to hundreds of
  * kilobytes, and `meta` is persisted with the session log and re-sent on every
- * request. {@link capMetaBytes} drops trailing groups/paths until the serialized
- * `meta` fits `maxMetaBytes` and marks the result `truncated`; a deployment's
+ * request. {@link capMetaBytes} drops trailing groups, paths, or individual
+ * matches in the last group until the serialized metadata fits. A deployment's
  * final output budget (`dsh-spill-policy`) only shrinks `content`, never `meta`,
  * so this projection owns keeping `meta` bounded.
  *
@@ -88,32 +88,62 @@ export function groupMatchesByFile(matches: GrepMatch[]): MetaFileMatches[] {
   return Array.from(byFile, ([path, fileMatches]) => ({ path, matches: fileMatches }))
 }
 
-/** The serialized UTF-8 byte size of one meta payload (the size persisted and re-sent). */
-function metaBytes(meta: SearchMeta): number {
-  return Buffer.byteLength(JSON.stringify(meta), 'utf8')
+/** UTF-8 bytes of a serialized card or one complete array entry. */
+function metaBytes(value: SearchMeta | MetaFileMatches | MetaLineMatch | string): number {
+  return Buffer.byteLength(JSON.stringify(value), 'utf8')
+}
+
+/** The tools can declare a JSON projection only when every possible array length fits. */
+export const MIN_SEARCH_META_BYTES = {
+  matches: metaBytes({ shape: 'matches', files: [], truncated: true, total: 0xffff_ffff }),
+  paths: metaBytes({ shape: 'paths', paths: [], truncated: true, total: 0xffff_ffff }),
 }
 
 /**
- * Drop trailing top-level items (file groups or paths) until the serialized meta
- * fits `maxMetaBytes`, marking the result `truncated` when anything was dropped.
- * `total` is preserved (it counts what the search found, not what meta retains).
- * A single item too large to fit on its own is kept: the invariant is a bounded
- * payload wherever droppable, never an empty card that hides a real result.
- *
- * @param meta - the projected meta, already capped to the inline item count.
- * @param maxMetaBytes - the serialized-meta byte budget.
- * @returns the same meta when it fits, else a byte-bounded copy marked `truncated`.
+ * Keep complete entries and charge the comma between them. An over-budget
+ * projection must drop at least one result even when the shorter JSON spelling
+ * of `true` alone saves enough space. Earlier groups can still fit in full.
  */
-function capMetaBytes(meta: SearchMeta, maxMetaBytes: number): SearchMeta {
-  if (metaBytes(meta) <= maxMetaBytes) return meta
-  if (meta.shape === 'matches') {
-    const files = [...meta.files]
-    while (files.length > 1 && metaBytes({ ...meta, files, truncated: true }) > maxMetaBytes) files.pop()
-    return { ...meta, files, truncated: true }
+function cappedPrefix<T extends MetaLineMatch | string>(items: T[], available: number, final: boolean): T[] {
+  const kept: T[] = []
+  for (const item of items) {
+    if (final && kept.length + 1 === items.length) break
+    const cost = metaBytes(item) + (kept.length === 0 ? 0 : 1)
+    if (cost > available) break
+    kept.push(item)
+    available -= cost
   }
-  const paths = [...meta.paths]
-  while (paths.length > 1 && metaBytes({ ...meta, paths, truncated: true }) > maxMetaBytes) paths.pop()
-  return { ...meta, paths, truncated: true }
+  return kept
+}
+
+/** Keep the original total even when only a prefix of a single file fits. */
+function capMetaBytes(meta: SearchMeta, maxMetaBytes: number): SearchMeta | undefined {
+  if (metaBytes(meta) <= maxMetaBytes) return meta
+  if (meta.shape === 'paths') {
+    const result = { ...meta, paths: [] as string[], truncated: true }
+    const available = maxMetaBytes - metaBytes(result)
+    if (available < 0) return undefined
+    result.paths = cappedPrefix(meta.paths, available, true)
+    return result
+  }
+  const result = { ...meta, files: [] as MetaFileMatches[], truncated: true }
+  let available = maxMetaBytes - metaBytes(result)
+  if (available < 0) return undefined
+  for (const [index, file] of meta.files.entries()) {
+    const comma = index === 0 ? 0 : 1
+    const size = metaBytes(file) + comma
+    const last = index + 1 === meta.files.length
+    if (!last && size <= available) {
+      result.files.push(file)
+      available -= size
+      continue
+    }
+    const overhead = metaBytes({ path: file.path, matches: [] }) + comma
+    const matches = cappedPrefix(file.matches, available - overhead, last)
+    if (matches.length > 0) result.files.push({ path: file.path, matches })
+    break
+  }
+  return result
 }
 
 /**
@@ -125,9 +155,9 @@ function capMetaBytes(meta: SearchMeta, maxMetaBytes: number): SearchMeta {
  *
  * @param retained - the retention outcome over every parsed match (previewed, capped).
  * @param maxMetaBytes - the serialized-meta byte budget.
- * @returns the `matches`-shaped search metadata.
+ * @returns grouped search metadata, or undefined if even the count exceeds the budget.
  */
-export function grepSearchMeta(retained: RetainedPage<GrepMatch>, maxMetaBytes: number): SearchMeta {
+export function grepSearchMeta(retained: RetainedPage<GrepMatch>, maxMetaBytes: number): SearchMeta | undefined {
   const meta: SearchMeta = {
     shape: 'matches',
     files: groupMatchesByFile(retained.items),
@@ -145,9 +175,9 @@ export function grepSearchMeta(retained: RetainedPage<GrepMatch>, maxMetaBytes: 
  *
  * @param retained - the retention outcome over every discovered path (capped).
  * @param maxMetaBytes - the serialized-meta byte budget.
- * @returns the `paths`-shaped search metadata.
+ * @returns path metadata, or undefined if even the count exceeds the budget.
  */
-export function globSearchMeta(retained: RetainedPage<string>, maxMetaBytes: number): SearchMeta {
+export function globSearchMeta(retained: RetainedPage<string>, maxMetaBytes: number): SearchMeta | undefined {
   const meta: SearchMeta = {
     shape: 'paths',
     paths: retained.items,
@@ -181,7 +211,8 @@ function isSearchFileMatches(value: unknown): value is SearchFileMatches {
  * A zero-result meta (`files: []` / `paths: []`) narrows to a valid empty card —
  * unlike the mirrored `diffsFromMeta`, which rejects empty diffs, because a
  * zero-match grep is a legitimate result a UI shows as "no matches", not an
- * absent projection.
+ * absent projection. A positive total without any retained entries uses the
+ * original text so an empty card cannot describe it as a search with no hits.
  *
  * @param meta - result metadata (the {@link SearchMeta} the tool projected).
  * @returns the search view, or `undefined` for absent or malformed metadata.
@@ -194,11 +225,13 @@ export function searchViewFromMeta(meta: unknown): SearchResultView | undefined 
   if (record.shape === 'matches') {
     const { files } = record
     if (!Array.isArray(files) || !files.every(isSearchFileMatches)) return undefined
+    if (files.length === 0 && total > 0) return undefined
     return { card: 'search', shape: 'matches', files: files, truncated, total }
   }
   if (record.shape === 'paths') {
     const { paths } = record
     if (!Array.isArray(paths) || !paths.every((path): path is string => typeof path === 'string')) return undefined
+    if (paths.length === 0 && total > 0) return undefined
     return { card: 'search', shape: 'paths', paths, truncated, total }
   }
   return undefined

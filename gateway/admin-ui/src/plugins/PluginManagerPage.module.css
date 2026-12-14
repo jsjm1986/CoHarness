@@ -1090,7 +1090,6 @@
 }
 
 .entryConfigInput:focus {
-  outline: none;
   border-color: var(--dsw-alias-focus, var(--dsw-alias-label-primary));
 }
 

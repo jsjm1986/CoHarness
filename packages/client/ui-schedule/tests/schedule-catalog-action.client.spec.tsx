@@ -143,6 +143,9 @@ describe('ScheduleCatalogAction visibility', () => {
     expect(screen.getByRole('list', { name: en['list.aria'] })).toBeDefined()
     view.rerender(<ScheduleCatalogAction {...props([])} />)
     expect(view.container.innerHTML).toBe('')
+    view.rerender(<ScheduleCatalogAction {...props(active)} />)
+    expect(screen.getByRole('button', { name: '2 reminders' }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('list', { name: en['list.aria'] })).toBeNull()
   })
 
   it('renders nothing until a read answers, then distinguishes loading and failure', () => {

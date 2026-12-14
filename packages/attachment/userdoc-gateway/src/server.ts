@@ -5,14 +5,15 @@ import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import {
   DOCUMENT_PERMISSION_DENIED_CODE, DOCUMENT_STORE_UNAVAILABLE_CODE, DOCUMENT_TRANSPORT_PROTOCOL_CODE,
-  DOCUMENT_UPLOAD_NOT_FOUND_CODE, UserDocError, userDocErrorStatus, defaultUserDocDirectoryPage, defaultUserDocTrashPage,
+  DOCUMENT_UPLOAD_NOT_FOUND_CODE, UserDocError, userDocErrorStatus,
+  defaultUserDocDirectoryPage, defaultUserDocPage, defaultUserDocTrashPage,
   type UserDocStore, type UserDocUploadOwnerId,
 } from '@deepseek-ai/dsh-userdoc'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { assertDocumentBodyEmpty, DocumentFrameError, documentFrame, readDocumentFrame } from './frame.ts'
 import { documentRequestSchema, type DocumentStoreOperation, type DocumentStoreRequest, type DocumentStoreResult } from './protocol.ts'
 
-type BackendMethod = Exclude<DocumentStoreOperation['kind'], 'describe' | 'listDirectoryPage' | 'listTrashPage'>
+type BackendMethod = Exclude<DocumentStoreOperation['kind'], 'describe' | 'listPage' | 'listDirectoryPage' | 'listTrashPage'>
 
 /** Context-free document implementation selected from the authenticated runtime, never from caller paths. */
 export type GatewayDocumentBackend = Pick<UserDocStore, BackendMethod | 'limits'> & { readonly root: string }
@@ -61,7 +62,7 @@ export interface GatewayDocumentServerOptions {
  */
 export function documentOperationAccess(operation: DocumentStoreOperation): 'read' | 'write' {
   switch (operation.kind) {
-    case 'describe': case 'list': case 'listDirectory': case 'listDirectoryPage': case 'listTrash': case 'listTrashPage':
+    case 'describe': case 'list': case 'listPage': case 'listDirectory': case 'listDirectoryPage': case 'listTrash': case 'listTrashPage':
     case 'listDirectories': case 'stat': case 'openRead': return 'read'
     case 'resolveTarget': case 'save': case 'beginUpload': case 'inspectUpload': case 'writeUploadChunk': case 'completeUpload':
     case 'cancelUpload': case 'trash': case 'restore': case 'purge': case 'createDirectory': case 'renameDirectory':
@@ -139,6 +140,7 @@ async function dispatch(
     case 'completeUpload': return { ...operation, result: await store.completeUpload(operation.uploadId, operation.sha256, signal, uploadOwner(operation, access)) }
     case 'cancelUpload': await store.cancelUpload(operation.uploadId, signal, uploadOwner(operation, access)); return { ...operation, result: null }
     case 'list': return { ...operation, result: await store.list(signal) }
+    case 'listPage': return { ...operation, result: await defaultUserDocPage(store, operation.query, signal) }
     case 'listDirectory': return { ...operation, result: await store.listDirectory(operation.directoryId, signal) }
     case 'listDirectoryPage': return { ...operation, result: await defaultUserDocDirectoryPage(store, operation.directoryId, operation.query, signal) }
     case 'listTrash': return { ...operation, result: await store.listTrash(signal) }
@@ -155,10 +157,54 @@ async function dispatch(
     case 'removeDirectory': await store.removeDirectory(operation.directoryId); return { ...operation, result: null }
     case 'move': return { ...operation, result: await store.move(operation.docId, operation.directoryId, operation.expected) }
     case 'stat': return { ...operation, result: await store.stat(operation.docId, signal) }
-    case 'openRead': { const opened = await store.openRead(operation.docId); return { ...operation, result: opened.ref, body: opened.body } }
+    case 'openRead': {
+      const opened = await store.openRead(operation.docId, operation.range)
+      return { ...operation, result: opened.ref, body: opened.body }
+    }
     case 'remove': await store.remove(operation.docId, signal, operation.expected); return { ...operation, result: null }
     default: return assertNever(operation)
   }
+}
+
+/** Return a shorter page if necessary, preserving the total and therefore the next offset. */
+function successMetadata(completion: DocumentStoreCompletion, maxBytes: number): unknown {
+  const envelope = { version: 1, kind: 'success', operation: completion.kind, result: completion.result }
+  if (completion.kind === 'listDirectoryPage') {
+    const budget = Math.min(maxBytes, completion.maxMetadataBytes ?? maxBytes)
+    const { directories, documents } = completion.result
+    const rows = directories.length + documents.length
+    if (Buffer.byteLength(JSON.stringify(envelope)) <= budget) return envelope
+    // The default reader uses a single offset over folders followed by files.
+    const offset = Number(completion.query.cursor ?? 0)
+    const prefix = (count: number) => ({
+      ...envelope,
+      result: {
+        ...completion.result,
+        directories: directories.slice(0, count),
+        documents: documents.slice(0, Math.max(0, count - directories.length)),
+        nextCursor: String(offset + count),
+      },
+    })
+    let low = 0, high = rows
+    while (low + 1 < high) {
+      const mid = Math.floor((low + high) / 2)
+      if (Buffer.byteLength(JSON.stringify(prefix(mid))) <= budget) low = mid
+      else high = mid
+    }
+    if (low === 0) throw new UserDocError('A directory entry exceeds the metadata limit.', DOCUMENT_STORE_UNAVAILABLE_CODE)
+    return prefix(low)
+  }
+  if (completion.kind !== 'listPage') return envelope
+  const { documents, totalDocuments } = completion.result
+  const budget = Math.min(maxBytes, completion.maxMetadataBytes)
+  let size = Buffer.byteLength(JSON.stringify({ ...envelope, result: { documents: [], totalDocuments } }))
+  for (const [index, row] of documents.entries()) {
+    size += Buffer.byteLength(JSON.stringify(row)) + (index === 0 ? 0 : 1)
+    if (size <= budget) continue
+    if (index === 0) throw new UserDocError('A document entry exceeds the metadata limit.', DOCUMENT_STORE_UNAVAILABLE_CODE)
+    return { ...envelope, result: { documents: documents.slice(0, index), totalDocuments } }
+  }
+  return envelope
 }
 
 /**
@@ -213,7 +259,7 @@ export async function serveGatewayDocumentStore(
       try {
         await access.finish(completed)
         current.throwIfAborted()
-        await send({ version: 1, kind: 'success', operation: completed.kind, result: completed.result }, 200, completed.body, current)
+        await send(successMetadata(completed, options.maxMetadataBytes), 200, completed.body, current)
       } catch (error) {
         try { await cancelResponse() } catch (cleanup) {
           throw new AggregateError([error, cleanup], 'Document response and source cleanup failed.')

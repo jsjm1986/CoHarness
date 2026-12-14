@@ -73,22 +73,49 @@ describe('grepSearchMeta', () => {
       10,
       2000,
     )
-    // One 60-byte group serializes to ~110 bytes; a 260-byte cap holds two, not three.
     const meta = grepSearchMeta(retained, 260)
-    expect(meta.shape).toBe('matches')
-    if (meta.shape !== 'matches') throw new Error('unreachable')
+    expect(meta?.shape).toBe('matches')
+    if (meta?.shape !== 'matches') throw new Error('unreachable')
     expect(meta.truncated).toBe(true)
     expect(meta.total).toBe(3)
     expect(meta.files.length).toBeLessThan(3)
     expect(Buffer.byteLength(JSON.stringify(meta), 'utf8')).toBeLessThanOrEqual(260)
   })
 
-  it('keeps a single oversized group rather than emit an empty card', () => {
-    const meta = grepSearchMeta(retainGrepMatches([match('a.ts', 1, 'x'.repeat(500))], 10, 2000), 50)
-    expect(meta.shape).toBe('matches')
-    if (meta.shape !== 'matches') throw new Error('unreachable')
-    expect(meta.files).toHaveLength(1)
-    expect(meta.truncated).toBe(true)
+  it('retains a complete prefix of the last group within its serialized UTF-8 budget', () => {
+    const retained = retainGrepMatches([
+      match('目录/a.ts', 1, 'one'), match('目录/a.ts', 2, '"二"'), match('目录/a.ts', 3, 'three'), match('b.ts', 4, 'four'),
+    ], 10, 2000)
+    const expected = {
+      shape: 'matches', total: 4, truncated: true,
+      files: [{ path: '目录/a.ts', matches: [{ lineNumber: 1, line: 'one' }, { lineNumber: 2, line: '"二"' }] }],
+    }
+    const limit = Buffer.byteLength(JSON.stringify(expected))
+    expect(grepSearchMeta(retained, limit)).toEqual(expected)
+    expect(grepSearchMeta(retained, limit - 1)).toMatchObject({ total: 4, files: [{ matches: [{ lineNumber: 1, line: 'one' }] }] })
+    expect(retained.items).toHaveLength(4)
+  })
+
+  it('retains only the total when one full match cannot fit and falls back to the original text', () => {
+    const retained = retainGrepMatches([match('a.ts', 1, 'one')], 10, 2000)
+    const meta = grepSearchMeta(retained, 80)
+    expect(meta).toEqual({ shape: 'matches', files: [], total: 1, truncated: true })
+    expect(searchViewFromMeta(meta)).toBeUndefined()
+    expect(grepSearchMeta(retained, 50)).toBeUndefined()
+  })
+
+  it('keeps a complete first file and as many whole lines of the next file as fit', () => {
+    const retained = retainGrepMatches([
+      match('a', 1, 'one'), match('b', 2, 'two'), match('b', 3, 'three'),
+    ], 10, 2000)
+    const full = grepSearchMeta(retained, WIDE)
+    const fullBytes = Buffer.byteLength(JSON.stringify(full))
+    const prefix = { shape: 'matches', files: groupMatchesByFile(retained.items.slice(0, 2)), truncated: true, total: 3 }
+    const prefixBytes = Buffer.byteLength(JSON.stringify(prefix))
+    expect(grepSearchMeta(retained, fullBytes)).toEqual(full)
+    expect(grepSearchMeta(retained, fullBytes - 1)).toEqual(prefix)
+    expect(grepSearchMeta(retained, prefixBytes)).toEqual(prefix)
+    expect(grepSearchMeta(retained, prefixBytes - 1)).toEqual({ ...prefix, files: prefix.files.slice(0, 1) })
   })
 })
 
@@ -104,12 +131,30 @@ describe('globSearchMeta', () => {
   it('drops trailing paths until the serialized meta fits the byte cap, marking it truncated', () => {
     const retained = retainGlobPaths([`${'a'.repeat(100)}.ts`, `${'b'.repeat(100)}.ts`, `${'c'.repeat(100)}.ts`], 10)
     const meta = globSearchMeta(retained, 180)
-    expect(meta.shape).toBe('paths')
-    if (meta.shape !== 'paths') throw new Error('unreachable')
+    expect(meta?.shape).toBe('paths')
+    if (meta?.shape !== 'paths') throw new Error('unreachable')
     expect(meta.truncated).toBe(true)
     expect(meta.total).toBe(3)
     expect(meta.paths.length).toBeLessThan(3)
     expect(Buffer.byteLength(JSON.stringify(meta), 'utf8')).toBeLessThanOrEqual(180)
+  })
+
+  it('retains the path total without inventing a shortened path when a single path exceeds the budget', () => {
+    const retained = retainGlobPaths(['folder/long-filename-with-spaces.ts'], 10)
+    const meta = globSearchMeta(retained, 80)
+    expect(meta).toEqual({ shape: 'paths', paths: [], total: 1, truncated: true })
+    expect(searchViewFromMeta(meta)).toBeUndefined()
+    expect(globSearchMeta(retained, 1)).toBeUndefined()
+  })
+
+  it('accounts for escaped paths, commas and the truncation flag at exact byte boundaries', () => {
+    const retained = retainGlobPaths(['a', '二\n.ts', 'c'], 10)
+    const full = globSearchMeta(retained, WIDE)
+    const prefix = { shape: 'paths', paths: ['a', '二\n.ts'], total: 3, truncated: true }
+    const limit = Buffer.byteLength(JSON.stringify(prefix))
+    expect(globSearchMeta(retained, Buffer.byteLength(JSON.stringify(full)) - 1)).toEqual(prefix)
+    expect(globSearchMeta(retained, limit)).toEqual(prefix)
+    expect(globSearchMeta(retained, limit - 1)).toEqual({ ...prefix, paths: ['a'] })
   })
 })
 

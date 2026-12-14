@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-project-usage-replay.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-project-usage-replay.md
+document:
+  en: 2c8a640acde6e7651dc8e6522360a5a539bf1ac7
+  zh: 5aedb0ee0add7ce0cbe30b8e2c39ff27658b339a
+/agent-note-isolate-individual-digest-usage-delivery-failures:
+  en: d61dc20652f184f7
+  zh: 0be86b1e2b0d2724
+/agent-note-isolate-individual-digest-usage-delivery-failures/problem:
+  en: 21c3f1c06f3234ac
+  zh: 26e9b7039c17c6b2
+/agent-note-isolate-individual-digest-usage-delivery-failures/decision:
+  en: 87061b494c89263e
+  zh: dfba81eafe92fce5
+/agent-note-isolate-individual-digest-usage-delivery-failures/alternatives-considered:
+  en: 5020fe2c018c0a28
+  zh: d8d56945a3ebf5a4
+/agent-note-isolate-individual-digest-usage-delivery-failures/consequences:
+  en: 955fe169b84c80cc
+  zh: 931f5ad95c07be79

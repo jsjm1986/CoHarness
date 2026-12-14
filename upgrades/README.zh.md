@@ -18,3 +18,5 @@
 - 活动矩阵中已携带包的分类必须与[主权清单](../scripts/upstream-sync.json)一致。源码存在不表示业务或部署验收完成；各类证据状态必须明确保留。
 - 活动提交清单必须与矩阵区间及完整 Git 历史一致。生成前先获取端点的祖先历史；主权清单已指向目标时，通过 `--from` 显式传入矩阵的 baseline 提交。`verify-upgrade-records` 拒绝缺失、截断或过期的当前清单。
 - 历史提交清单保持不变。`alignment/` 下的更正记录保留原文件的 SHA-256 摘要及遗漏、范围外提交 id，以便在不改写既有证据的前提下重建正确的成员集合。
+
+[v0.1.5-alpha.1 对齐矩阵](alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.1.5-alpha.1.json) 中的 `native` 行标为 `retain/adapt`。[升级计划](plans/UPGRADE-PLAN-dsh-v0.1.5-alpha.1.md)规定保留现有的 Landlock 包，另行评估上游的 `flock` 支持。该标记不表示已完成适配。

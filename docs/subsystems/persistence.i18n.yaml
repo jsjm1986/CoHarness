@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/persistence.md
 document:
-  en: 6315e204a12552da70ba91213959448bf6ec5579
-  zh: 2975fec1d6687af03184c3a28ddcfaa36beac616
+  en: 8647ec6e2c0a448c0ecd45af117c784566ba74cc
+  zh: 02754762a18901a402a98ef385b036b179d4e40b
 /session-persistence:
   en: 41bb07bee6956883
   zh: 57918168715e6d12
 /session-persistence/the-flush-checkpoint:
-  en: b584900f26439474
-  zh: be5d77b6191e81c8
+  en: 7fb9be874ef668b5
+  zh: f91e3243e408b94f
 /session-persistence/crash-recovery-preserves-an-interrupted-turn:
   en: fda89f12c17d9f3d
   zh: 4998c5da0cd7a6c2
@@ -45,5 +45,5 @@ document:
   en: 7a3809f51dc827be
   zh: 40e67e4a44cf2f61
 /session-persistence/the-backends:
-  en: bf1657c77ca217c3
-  zh: 51efe42603f19c30
+  en: a715109e7a8733f2
+  zh: d3455e5618d14124

@@ -174,6 +174,29 @@ describe('PopupSelectView', () => {
     expect(fireEvent.keyDown(search, { key: 'ArrowRight' })).toBe(true)
   })
 
+  it('leaves composing and composition-ending Enter to the search input', async () => {
+    const { search, consume } = await mountOpen()
+    fireEvent.compositionStart(search)
+    expect(fireEvent.keyDown(search, { key: 'Enter', isComposing: true })).toBe(true)
+    fireEvent.compositionEnd(search)
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(true)
+    fireEvent.keyUp(search, { key: 'Enter' })
+    expect(consume).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.keyDown(search, { key: 'Enter' }) })
+    expect(consume).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves Enter on the retry button to native activation', async () => {
+    const options = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(OPTIONS)
+    const { consume } = await mountOpen({ options })
+    const retry = screen.getByRole('button', { name: '重试' })
+    retry.focus()
+    expect(fireEvent.keyDown(retry, { key: 'Enter' })).toBe(true)
+    await act(async () => { fireEvent.click(retry) })
+    expect(options).toHaveBeenCalledTimes(2)
+    expect(consume).not.toHaveBeenCalled()
+  })
+
   it('Tab accepts the highlighted row like Enter; Shift+Tab dismisses like Escape', async () => {
     const onSelect = vi.fn()
     const leaving = await mountOpen({ onSelect })

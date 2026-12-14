@@ -4,13 +4,13 @@
 #   pnpm run verify-translation-pairing --write packages/client/ui-slots/README.md
 document:
   en: 90da951039c099b23a5acf67f3db04cb23f1f68a
-  zh: cd7cd01fa54981aa80c5fb038435d085178817db
+  zh: e0fb021a4e1d3102028aecbf67dad4886479b5d4
 /:
   en: d06d6e7a10f9a420
   zh: 0a51af1cad6486b4
 /deepseek-ai-dsh-client-ui-slots:
   en: cad465122aa52ffe
-  zh: aef8d862909af6f7
+  zh: 00179f7ba19638c7
 /deepseek-ai-dsh-client-ui-slots/summary:
   en: a3c5fe9f9b37b36c
   zh: a546b7f62892e725

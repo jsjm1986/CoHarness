@@ -329,6 +329,21 @@ describe('ThreadCard', () => {
 })
 
 describe('OutdatedThreads', () => {
+  it('keeps an unsent reply across a group fold until the reader cancels it', () => {
+    const thread = outdated({ viewerCanReply: true })
+    const view = render(<OutdatedThreads threads={[thread]} actions={actions({ writes: writes() })} t={t} />)
+    const reply = () => fireEvent.click(view.getByRole('button', { name: en['thread.replyPlaceholder'] }))
+    reply()
+    fireEvent.change(view.getByRole('textbox'), { target: { value: 'Unsent reply' } })
+    fireEvent.click(view.getByRole('button', { name: en['thread.collapse'] }))
+    expect(view.queryByRole('textbox')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: en['thread.expand'] }))
+    expect(view.getByRole('textbox')).toHaveProperty('value', 'Unsent reply')
+    fireEvent.click(view.getByRole('button', { name: en['review.cancel'] }))
+    reply()
+    expect(view.getByRole('textbox')).toHaveProperty('value', '')
+  })
+
   it('renders nothing without threads, folds on request, and opens again for a later jump to one of its threads', () => {
     const empty = render(<OutdatedThreads threads={[]} actions={actions()} t={t} />)
     expect(empty.container.textContent).toBe('')
@@ -357,6 +372,16 @@ describe('ThreadList', () => {
     return { props, view: render(<ThreadList {...props} />) }
   }
 
+  it.each([
+    ['Use `Map<K, V>` with `Promise<T>`', 'Use Map<K, V> with Promise<T>'],
+    ['Check left < middle and right > middle', 'Check left < middle and right > middle'],
+    ['```ts\nconst row: Item<T> = next()\n```', 'const row: Item<T> = next()'],
+  ])('preserves angle brackets in a plain excerpt of %s', (body, expected) => {
+    const thread = reviewThread({ comments: [reviewComment({ body })] })
+    const { view } = list({ entries: [{ thread, place: { kind: 'file' } }] })
+    expect(view.container.querySelector('[class*="excerpt"]')?.textContent).toBe(expected)
+  })
+
   it('says when there are no threads and when none pass the filter, with only the host link below them', () => {
     expect(list().view.getByText(en['thread.empty'])).toBeDefined()
     cleanup()
@@ -372,7 +397,7 @@ describe('ThreadList', () => {
       { thread: reviewThread({ id: 'away' as ForgeThreadId, current: null, original: null }), place: { kind: 'elsewhere' } as const },
       { thread: reviewThread({ id: 'whole' as ForgeThreadId, subject: 'file', current: null, original: null }), place: { kind: 'file' } as const },
       { thread: reviewThread({ id: 'early' as ForgeThreadId, comments: [reviewComment({
-        body: '# Title\n> **Note** `code` [link](https://example.test) <sub>x</sub>', author: { login: 'ci', avatarUrl: null, bot: true } })] }),
+        body: '# Title\n> **Note** `code` [link](https://example.test) [note](docs/(v2)/details) ![chart](img(a(b)).png) <sub>x</sub>', author: { login: 'ci', avatarUrl: null, bot: true } })] }),
       place: { kind: 'line', side: 'L', startLine: 2, endLine: 4 } as const },
     ]
     const { view, props } = list({ entries })
@@ -381,7 +406,7 @@ describe('ThreadList', () => {
     expect(items.map(item => item.querySelector('[class*="meta"]')?.textContent)).toEqual([
       en['thread.fileLevel'], 'L2–4', 'R9', `Originally R2–3 · on ${OLD.slice(0, 7)} · 1 replies`, '',
     ])
-    expect(items[1]?.querySelector('[class*="excerpt"]')?.textContent).toBe('Title Note code link x')
+    expect(items[1]?.querySelector('[class*="excerpt"]')?.textContent).toBe('Title Note code link note chart x')
     expect(items[1]?.textContent).toContain(en['thread.bot'])
     expect(items[3]?.textContent).toContain(en['thread.outdatedTag'])
     expect(items[4]?.textContent).toContain(en['thread.elsewhereTag'])

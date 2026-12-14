@@ -339,13 +339,15 @@ function describe(value: unknown): string {
 }
 
 function previewText(value: unknown): string {
-  if (typeof value === 'string') return value.slice(0, 100)
   if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint' || typeof value === 'symbol') {
     return String(value)
   }
   if (value === null) return 'null'
   if (value === undefined) return 'undefined'
-  return describe(value).slice(0, 100)
+  const text = typeof value === 'string' ? value : describe(value)
+  const limit = 100
+  const codePoint = text.codePointAt(limit - 1)
+  return text.slice(0, codePoint !== undefined && codePoint > 0xffff ? limit - 1 : limit)
 }
 
 function functionName(value: object): string {

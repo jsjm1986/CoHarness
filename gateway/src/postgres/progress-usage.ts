@@ -61,8 +61,18 @@ interface PendingUsage {
   cache_write_tokens: string | null
 }
 
+/** Individual receipts remain queued after a bounded replay. Global read and epoch failures propagate separately. */
+export class ProgressReplayError extends AggregateError {}
+
+interface ReplayPosition {
+  request_id: ProgressRequestId
+  replay_time: string
+}
+
 /** Each inference attempt has a durable record even when its process dies before returning usage. */
 export class PostgresProgressUsage {
+  private readonly resumeAfter = new Map<'node' | 'central', ReplayPosition>()
+
   /** @param context - organization and node owning the request journal. @param governance - idempotent project billing sink. @param batchSize - maximum records replayed per sweep. @param assertDataEpoch - restored-data fence for this process's cached dependencies. */
   constructor(private readonly context: PostgresRuntimeContext,
     private readonly governance: Pick<GatewayModelGovernanceService, 'ingest'>, private readonly batchSize: number,
@@ -158,44 +168,76 @@ export class PostgresProgressUsage {
     } else await write(this.context.pool,'harness')
   }
 
+  /** Advance a failed full batch past its last row so a one-row budget can still reach other projects. */
+  private async replay<T extends ReplayPosition>(
+    queue: 'node' | 'central', rows: T[], single: boolean, errors: unknown[], send: (row: T) => Promise<void>,
+  ): Promise<void> {
+    const prior = errors.length
+    for (const row of rows) {
+      try {
+        await send(row)
+      } catch (error) {
+        if (single) throw error
+        await this.assertDataEpoch?.()
+        errors.push(error)
+      }
+    }
+    if (single) return
+    if (errors.length > prior && rows.length === this.batchSize) {
+      const { request_id, replay_time } = rows[rows.length - 1]!
+      this.resumeAfter.set(queue, { request_id, replay_time })
+    } else {
+      this.resumeAfter.delete(queue)
+    }
+  }
+
   /**
    * Replay settled results, including interrupted attempts whose physical resource ownership ended.
    * @param id - one completed attempt, or omission for a bounded sweep.
+   * @param placement - exact placement for an individual node request.
    * @returns completion after idempotent billing and durable delivery acknowledgement.
+   * @throws ProgressReplayError after a batch with individual failures. Explicit deliveries fail directly.
    */
   async flush(id?: ProgressRequestId,placement?:NodeContentBinding): Promise<void> {
     await this.assertDataEpoch?.()
-    const queued=await this.context.pool.query<{id:ProgressRequestId;project_id:string}>(`SELECT q.request_id id,q.project_id FROM harness.node_journal_deliveries q
+    const errors: unknown[] = []
+    const single = id !== undefined || placement !== undefined
+    const node = this.resumeAfter.get('node')
+    const queued=await this.context.pool.query<ReplayPosition & {project_id:string}>(`SELECT q.request_id,q.project_id,q.queued_at::text replay_time FROM harness.node_journal_deliveries q
       WHERE q.organization_id=$1 AND q.node_id=$2 AND ($3::uuid IS NULL OR q.request_id=$3)
         AND (q.completed OR NOT EXISTS(SELECT FROM harness.node_resource_requests a WHERE a.organization_id=q.organization_id AND a.node_id=q.node_id AND a.operation_id=q.operation_id))
-      ORDER BY q.queued_at,q.request_id LIMIT $4`,[this.context.organizationId,this.context.nodeId,id??null,this.batchSize])
-    for (const item of queued.rows) {
+      ORDER BY (q.queued_at,q.request_id)<=($5::timestamptz,$6::uuid),q.queued_at,q.request_id LIMIT $4`,
+    [this.context.organizationId,this.context.nodeId,id??null,this.batchSize,node?.replay_time??null,node?.request_id??null])
+    await this.replay('node', queued.rows, single, errors, async item => {
       const b=placement??await this.bindingFor(item.project_id)
       if (!b || b.projectId!==item.project_id) throw new NodeContentUnavailable()
       const store=this.store(b)
       const result=await store.read(b,local=>local.query<PendingUsage>(`SELECT request_id,project_public_id::text,occurred_at,provider,model,
         credential_source,status,input_tokens::text,output_tokens::text,cache_read_tokens::text,cache_write_tokens::text
         FROM node_content.project_journal_requests WHERE organization_id=$1 AND project_id=$2 AND node_id=$3 AND request_id=$4`,
-      [b.organizationId,b.projectId,b.nodeId,item.id]))
+      [b.organizationId,b.projectId,b.nodeId,item.request_id]))
       if (!result.rows[0]) throw new NodeContentUnavailable('The progress billing request is missing on its recorded volume.')
       await this.deliver(result.rows[0])
-      await store.write(b,async local=>{await local.query(`UPDATE node_content.project_journal_requests SET delivered_at=COALESCE(delivered_at,now()) WHERE organization_id=$1 AND project_id=$2 AND request_id=$3`,[b.organizationId,b.projectId,item.id])})
-      await this.context.pool.query('DELETE FROM harness.node_journal_deliveries WHERE organization_id=$1 AND project_id=$2 AND request_id=$3',[b.organizationId,b.projectId,item.id])
-    }
+      await store.write(b,async local=>{await local.query(`UPDATE node_content.project_journal_requests SET delivered_at=COALESCE(delivered_at,now()) WHERE organization_id=$1 AND project_id=$2 AND request_id=$3`,[b.organizationId,b.projectId,item.request_id])})
+      await this.context.pool.query('DELETE FROM harness.node_journal_deliveries WHERE organization_id=$1 AND project_id=$2 AND request_id=$3',[b.organizationId,b.projectId,item.request_id])
+    })
     if (placement) return
-    const result = await this.context.pool.query<PendingUsage>(`SELECT request_id,project_public_id::text,occurred_at,provider,model,
+    const central = this.resumeAfter.get('central')
+    const result = await this.context.pool.query<PendingUsage & ReplayPosition>(`SELECT request_id,project_public_id::text,occurred_at,occurred_at::text replay_time,provider,model,
       credential_source,status,input_tokens::text,output_tokens::text,cache_read_tokens::text,cache_write_tokens::text
       FROM harness.project_journal_requests r WHERE organization_id=$1 AND node_id=$2 AND delivered_at IS NULL
         AND NOT EXISTS(SELECT FROM harness.project_content_placement b WHERE b.organization_id=r.organization_id AND b.project_id=r.project_id)
         AND ($3::uuid IS NULL OR request_id=$3)
         AND (completed OR NOT EXISTS(SELECT 1 FROM harness.node_resource_requests a
           WHERE a.organization_id=r.organization_id AND a.node_id=r.node_id AND a.operation_id=r.operation_id))
-      ORDER BY occurred_at,request_id LIMIT $4`, [this.context.organizationId, this.context.nodeId, id ?? null, this.batchSize])
-    for (const row of result.rows) {
+      ORDER BY (occurred_at,request_id)<=($5::timestamptz,$6::uuid),occurred_at,request_id LIMIT $4`,
+    [this.context.organizationId, this.context.nodeId, id ?? null, this.batchSize, central?.replay_time ?? null, central?.request_id ?? null])
+    await this.replay('central', result.rows, single, errors, async row => {
       await this.deliver(row)
       await this.context.pool.query(`UPDATE harness.project_journal_requests SET delivered_at=now()
         WHERE organization_id=$1 AND node_id=$2 AND request_id=$3`, [this.context.organizationId, this.context.nodeId, row.request_id])
-    }
+    })
+    if (errors.length > 0) throw new ProgressReplayError(errors, 'Progress usage receipts remain queued')
   }
 
   private async deliver(row:PendingUsage):Promise<void>{

@@ -5,7 +5,7 @@
  * expandable detail. The entry-level composition stays in the matrix view
  * the page folds below this list.
  */
-import { usePendingEdits } from '../pending-edits.tsx'
+import { usePendingEdits, useProtectedNavigation } from '../pending-edits.tsx'
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -19,6 +19,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 
 import { rowConfigKey, type OfficialItem } from './config-ledger.ts'
+import { PluginConfigurationPending } from './PluginConfiguration.tsx'
 import { INSTALL_GIT_EXAMPLE, INSTALL_PATH_EXAMPLE, type PluginManagerLocaleKey } from './locales.ts'
 import {
   asksMirror, githubRecoveryRegistry, isInstallPending, offeredRegistries, rowKey,
@@ -485,7 +486,7 @@ function RowDetail({ pkg, row, t, resolveText, onBack, renderSlot, busy, describ
       <div className={css.detailSections} data-plugin-config>
         {renderSlot('plugins.row.config', { view: 'page' }, { entryKey: key })}
       </div>
-      <EntryConfigSection row={row} t={t} busy={busy} describeRowConfig={describeRowConfig} setRowConfig={setRowConfig} />
+      <EntryConfigSection key={row.entryId} row={row} t={t} busy={busy} describeRowConfig={describeRowConfig} setRowConfig={setRowConfig} />
     </div>
   )
 }
@@ -493,7 +494,7 @@ function RowDetail({ pkg, row, t, resolveText, onBack, renderSlot, busy, describ
 /**
  * A row's entry-level `config:` override: the JSON the profile patch writes
  * under the entry. Rows whose live entry cannot be addressed keep their
- * registered page only. An empty save clears the override.
+ * registered page only. An empty save clears the override after a successful read.
  */
 function EntryConfigSection({ row, t, busy, describeRowConfig, setRowConfig }: {
   readonly row: PackageRow
@@ -503,27 +504,28 @@ function EntryConfigSection({ row, t, busy, describeRowConfig, setRowConfig }: {
   readonly setRowConfig: PluginManagerPageProps['setRowConfig']
 }): ReactNode {
   const entryId = row.entryId
-  const [loaded, setLoaded] = useState(false)
-  const [hasSchema, setHasSchema] = useState(false)
+  const [read, setRead] = useState<
+    { kind: 'loading' } | { kind: 'failed' } | { kind: 'ready'; baseline: string; hasSchema: boolean }
+  >({ kind: 'loading' })
   const [draft, setDraft] = useState('')
-  const [baseline, setBaseline] = useState('')
-  usePendingEdits(loaded && (draft !== baseline || busy))
+  usePendingEdits(read.kind === 'ready' && (draft !== read.baseline || busy))
   const [draftError, setDraftError] = useState<string | null>(null)
   useEffect(() => {
-    if (entryId === undefined) return
+    if (entryId === undefined || read.kind !== 'loading') return
     let alive = true
+    const failed = () => { if (alive) setRead({ kind: 'failed' }) }
     void describeRowConfig(entryId).then(desc => {
       if (!alive) return
-      setLoaded(true)
-      if (desc === undefined) return
-      setHasSchema(desc.schema !== undefined)
+      if (desc === undefined) return failed()
       const text = desc.config === null ? '' : JSON.stringify(desc.config, null, 2)
-      setDraft(text); setBaseline(text)
-    })
+      setDraft(text)
+      setRead({ kind: 'ready', baseline: text, hasSchema: desc.schema !== undefined })
+    }, failed)
     return () => { alive = false }
-  }, [entryId, describeRowConfig])
+  }, [entryId, describeRowConfig, read.kind])
   if (entryId === undefined) return null
   const save = (): void => {
+    if (read.kind !== 'ready' || busy) return
     const text = draft.trim()
     if (text === '') { setDraftError(null); setRowConfig(entryId, null); return }
     try {
@@ -536,10 +538,10 @@ function EntryConfigSection({ row, t, busy, describeRowConfig, setRowConfig }: {
   return (
     <section className={css.detailSection} data-entry-config={entryId}>
       <div className={css.sectionHead}><h4 className={css.sectionTitle}>{t('entryConfigTitle')}</h4></div>
-      <p className={css.detailDesc}>{t('entryConfigHint')}{hasSchema ? ` ${t('entryConfigSchema')}` : ''}</p>
-      {loaded
+      {read.kind === 'ready'
         ? (
           <>
+            <p className={css.detailDesc}>{t('entryConfigHint')}{read.hasSchema ? ` ${t('entryConfigSchema')}` : ''}</p>
             <textarea
               className={css.entryConfigInput}
               value={draft}
@@ -555,7 +557,12 @@ function EntryConfigSection({ row, t, busy, describeRowConfig, setRowConfig }: {
             </div>
           </>
         )
-        : <p className={css.detailDesc}>{t('configLoading')}</p>}
+        : read.kind === 'failed' ? (
+          <div className={css.detailActions}>
+            <p className={css.reason} role="alert">{t('error')}</p>
+            <Button onClick={() => { setRead({ kind: 'loading' }) }}>{t('configReload')}</Button>
+          </div>
+        ) : <p className={css.detailDesc}>{t('configLoading')}</p>}
     </section>
   )
 }
@@ -738,7 +745,7 @@ function registryList(registries: readonly Registry[], t: Translate, resolved: s
 /** An option's name with its host in tertiary text, unless the host is the name. */
 function registryOption(registry: Registry, t: Translate, resolved: string | null): ReactNode {
   const { name, host } = registryText(registry, t, resolved)
-  return name === host ? name : <>{name}{' '}<span className={css.registryHint}>{host}</span></>
+  return host === '' || name === host ? name : <>{name}{' '}<span className={css.registryHint}>{host}</span></>
 }
 
 /**
@@ -1276,7 +1283,12 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const state = props.usePluginManager(snapshot => snapshot)
   const ledger = props.useConfigLedger(snapshot => snapshot)
   // What is expanded; a package that leaves the list (uninstalled) collapses back to the rows.
-  const [view, setView] = useState<View>({ kind: 'list' })
+  const [view, showView] = useState<View>({ kind: 'list' })
+  const [settingsPending, setSettingsPending] = useState(false)
+  const navigation = useProtectedNavigation()
+  // Startup edits live outside the detail and survive list changes.
+  const canLeaveDetail = () => !settingsPending || navigation.canReplace()
+  const setView = (next: View) => { if (canLeaveDetail()) showView(next) }
   const [filter, setFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'enabled' | 'disabled' | 'pending'>('all')
   const panel = useRef<HTMLElement>(null)
@@ -1289,7 +1301,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     const timer = setTimeout(clearHighlight, HIGHLIGHT_MS)
     return () => { clearTimeout(timer) }
   }, [highlight, clearHighlight])
-  const noticeLine = state.notice === null || state.notice.kind === 'refresh-failed' ? null : noticeText(state.notice, t)
+  const noticeLine = state.notice === null ? null : noticeText(state.notice, t)
 
   // The page manages what the person installed, what the installation ships for them to switch on, and a
   // selected name the Host cannot read; the installation's other bundles are inspected in the Settings
@@ -1330,18 +1342,29 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     ...listed.map((pkg): Entity => ({ kind: 'package', pkg })),
     ...ledger.items.map((item): Entity => ({ kind: 'item', item })),
   ].sort((a, b) => entityTitle(a).localeCompare(entityTitle(b)))
-  const needle = filter.trim().toLowerCase()
-  const matches = (entity: Entity): boolean => {
-    if (statusFilter === 'pending' && !entityPending(entity)) return false
-    if (statusFilter === 'enabled' && !entityEnabled(entity)) return false
-    if (statusFilter === 'disabled' && entityEnabled(entity)) return false
+  const matches = (entity: Entity, needle: string, status: typeof statusFilter): boolean => {
+    if (status === 'pending' && !entityPending(entity)) return false
+    if (status === 'enabled' && !entityEnabled(entity)) return false
+    if (status === 'disabled' && entityEnabled(entity)) return false
     if (needle === '') return true
     const haystack = entity.kind === 'package'
       ? [entityTitle(entity), entity.pkg.name, packageText(entity.pkg, resolveText).description ?? '']
       : [entityTitle(entity), entity.item.id]
     return haystack.some(value => value.toLowerCase().includes(needle))
   }
-  const shown = entities.filter(matches)
+  const expandedEntity = entities.find(entity => entity.kind === 'package'
+    ? entity.pkg === openPkg
+    : entity.item === openItem)
+  const changeFilters = (text: string, status: typeof statusFilter) => {
+    if (expandedEntity !== undefined && !matches(expandedEntity, text.trim().toLowerCase(), status)
+      && !canLeaveDetail()) return
+    setFilter(text)
+    setStatusFilter(status)
+  }
+  const needle = filter.trim().toLowerCase()
+  // A live status refresh can also change filter membership while the form is open.
+  const shown = entities.filter(entity => matches(entity, needle, statusFilter)
+    || (settingsPending && entity === expandedEntity))
 
   const toggleLabel = (expanded: boolean, title: string) => expanded ? t('listCollapse', { name: title }) : t('openDetail', { name: title })
   const pendingTag = <Tag className={css.statusTag} tone="warning">{t('listPending')}</Tag>
@@ -1501,9 +1524,9 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                   placeholder={t('listFilter')}
                   aria-label={t('listFilter')}
                   value={filter}
-                  onChange={event => { setFilter(event.target.value) }}
+                  onChange={event => { changeFilters(event.target.value, statusFilter) }}
                 />
-                <select className={css.statusFilter} aria-label={t('listStatusAll')} value={statusFilter} onChange={event => { setStatusFilter(event.target.value as typeof statusFilter) }}>
+                <select className={css.statusFilter} aria-label={t('listStatusAll')} value={statusFilter} onChange={event => { changeFilters(filter, event.target.value as typeof statusFilter) }}>
                   <option value="all">{t('listStatusAll')}</option>
                   <option value="enabled">{t('listStatusEnabled')}</option>
                   <option value="disabled">{t('listStatusDisabled')}</option>
@@ -1542,9 +1565,11 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
           ? <p className={css.empty}>{t('empty')}</p>
           : (
             <>
-              <ul className={css.entityList} data-plugin-list>
-                {shown.map(entity => entity.kind === 'package' ? packageRow(entity.pkg) : itemRow(entity.item))}
-              </ul>
+              <PluginConfigurationPending.Provider value={setSettingsPending}>
+                <ul className={css.entityList} data-plugin-list>
+                  {shown.map(entity => entity.kind === 'package' ? packageRow(entity.pkg) : itemRow(entity.item))}
+                </ul>
+              </PluginConfigurationPending.Provider>
               {shown.length === 0 && entities.length > 0 ? <p className={css.empty}>{t('listEmptyFiltered')}</p> : null}
               {/* A failed package read trails the list it left incomplete. */}
               {state.status === 'error' && !refreshing

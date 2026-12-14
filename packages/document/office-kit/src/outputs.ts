@@ -35,13 +35,17 @@ function ownerDirectory(owner: string): string {
   return `session-${createHash('sha256').update(owner).digest('hex').slice(0, 24)}`
 }
 
-/** Create an output's private directory and write its file, removing the directory when either step fails. */
+/** Try to remove partial output on failure. The original error determines whether the caller retries. */
 async function writeOutput(directory: string, path: string, data: Uint8Array): Promise<void> {
   try {
     await mkdir(directory, { recursive: true, mode: 0o700 })
     await writeFile(path, data, { flag: 'wx', mode: 0o600 })
   } catch (error) {
-    await rm(directory, { recursive: true, force: true })
+    try {
+      await rm(directory, { recursive: true, force: true })
+    } catch {
+      // Directory cleanup can fail independently. Preserve the creation or write error for retry classification.
+    }
     throw error
   }
 }

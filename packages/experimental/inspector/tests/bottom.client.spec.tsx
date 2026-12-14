@@ -163,6 +163,25 @@ it('resizes the horizontal divider with arrow keys and Home or End', async () =>
   expect(divider.getAttribute('aria-valuenow')).toBe('80')
 })
 
+it('keeps focus in a different editor when the shortcut collapses the panel', async () => {
+  const { body } = await setup()
+  const opener = document.createElement('input')
+  const editor = document.createElement('input')
+  document.body.append(opener, editor)
+  try {
+    opener.focus()
+    press(opener)
+    expect(body.container.querySelector('section')?.hidden).toBe(false)
+    editor.focus()
+    press(editor)
+    expect(body.container.querySelector('section')?.hidden).toBe(true)
+    expect(document.activeElement).toBe(editor)
+  } finally {
+    opener.remove()
+    editor.remove()
+  }
+})
+
 it('routes frame input through the effective binding and restores opener focus', async () => {
   const { runtime, body } = await setup()
   const opener = document.createElement('input')

@@ -15,6 +15,7 @@ import type {
   UserDocDirectoryRef,
   UserDocId,
   UserDocLimits,
+  UserDocReadRange,
   UserDocRef,
   UserDocSelection,
   UserDocTarget,
@@ -134,6 +135,9 @@ export class SharedRead<T> {
       this.settled = true
     })
   }
+
+  /** A cancelled scan stays tracked for disposal until it settles but cannot accept new waiters. */
+  get joinable(): boolean { return !this.controller.signal.aborted }
 
   /**
    * Join the shared scan. A waiter's own signal drops only that waiter; when
@@ -580,7 +584,7 @@ export class LocalUserDocFs {
       await this.ensureReady()
       if (this.identityStore !== undefined) return this.identityStore.list(admittedSignal)
       const existing = this.fullReads.get('root')
-      if (existing !== undefined) return existing.wait(admittedSignal)
+      if (existing?.joinable) return existing.wait(admittedSignal)
       const operation = new SharedRead<UserDocRef[]>(scanSignal => listDocFiles(this.root, scanSignal))
       this.activeReads.add(operation)
       this.fullReads.set('root', operation)
@@ -608,7 +612,7 @@ export class LocalUserDocFs {
       if (this.identityStore !== undefined) return this.identityStore.listDirectory(directoryId, admittedSignal)
       const key = String(directoryId)
       const existing = this.directoryReads.get(key)
-      if (existing !== undefined) return existing.wait(admittedSignal)
+      if (existing?.joinable) return existing.wait(admittedSignal)
       const operation = new SharedRead<UserDocDirectoryListing>(scanSignal => listDocDirectory(this.root, directoryId, scanSignal))
       this.activeReads.add(operation)
       this.directoryReads.set(key, operation)
@@ -664,7 +668,7 @@ export class LocalUserDocFs {
       await this.ensureReady()
       if (this.identityStore !== undefined) return this.identityStore.listTrash(admittedSignal)
       const existing = this.trashReads.get('root')
-      if (existing !== undefined) return existing.wait(admittedSignal)
+      if (existing?.joinable) return existing.wait(admittedSignal)
       const operation = new SharedRead<UserDocTrashRef[]>(scanSignal => listTrash(this.root, scanSignal, this.controlRoot))
       this.activeReads.add(operation)
       this.trashReads.set('root', operation)
@@ -887,13 +891,14 @@ export class LocalUserDocFs {
   /**
    * Open a streaming read over a document's stored body.
    * @param docId - document to stream.
+   * @param range - inclusive byte range, or the whole body if omitted.
    * @returns the ref and a stream owned by the caller, who must consume or cancel it.
    */
-  openRead(docId: UserDocId): Promise<{ ref: UserDocRef; body: ReadableStream<Uint8Array> }> {
+  openRead(docId: UserDocId, range?: UserDocReadRange): Promise<{ ref: UserDocRef; body: ReadableStream<Uint8Array> }> {
     return this.perform(async () => {
       await this.ensureReady()
-      if (this.identityStore !== undefined) return this.identityStore.openRead(docId)
-      return openDocFile(this.root, docId)
+      if (this.identityStore !== undefined) return this.identityStore.openRead(docId, range)
+      return openDocFile(this.root, docId, range)
     })
   }
 

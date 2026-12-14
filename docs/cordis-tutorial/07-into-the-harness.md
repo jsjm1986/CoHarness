@@ -11,7 +11,6 @@ Create `greet-tool.ts` in `tmp/cordis-tutorial`:
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
 
 export const name = 'greet-tool'
 export const inject = ['tools']
@@ -31,22 +30,6 @@ export function apply(ctx: Context) {
       return `Hello, ${args.name}!`
     },
   }))
-
-  // Drive one call through the real execution pipeline, standing in for
-  // the model. ToolCallId brands the correlation id a provider would issue;
-  // arguments travel as the raw JSON string a model emits.
-  void (async () => {
-    const result = await ctx.tools.execute({
-      calls: [{
-        type: 'tool-call',
-        id: ToolCallId('demo-1'),
-        name: 'greet',
-        arguments: JSON.stringify({ name: 'Cordis' }),
-      }],
-      signal: new AbortController().signal,
-    })
-    console.log('tool replied:', JSON.stringify(result.results[0]?.result.content))
-  })()
 }
 ```
 
@@ -77,11 +60,41 @@ The `import type {} from '@deepseek-ai/dsh-tools'` line pulls in the package's d
 
 ## Compose and run
 
+Create `demo.ts`. The standalone example needs an executor in the current scope. Wait for the native executor, result listener and tool to register before issuing a simulated call identified by `ToolCallId`. In a base composition that already has an executor, load only the tool and listener.
+
+```ts
+import type { Context } from '@deepseek-ai/cordis'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import * as native from '@deepseek-ai/dsh-tool-executor-native'
+import * as greet from './greet-tool.ts'
+import * as logger from './tool-logger.ts'
+
+export const inject = ['tools']
+
+export async function apply(ctx: Context) {
+  await ctx.plugin(native).await()
+  await ctx.plugin(logger).await()
+  await ctx.plugin(greet).await()
+
+  const result = await ctx.tools.execute({
+    calls: [{
+      type: 'tool-call',
+      id: ToolCallId('demo-1'),
+      name: 'greet',
+      arguments: JSON.stringify({ name: 'Cordis' }),
+    }],
+    signal: new AbortController().signal,
+  })
+  console.log('tool replied:', JSON.stringify(result.results[0]?.result.content))
+}
+```
+
+Load the services and demo plugin in `cordis.yml`.
+
 ```yaml
 - name: '@deepseek-ai/dsh-system-prompt'
 - name: '@deepseek-ai/dsh-tools'
-- name: './tool-logger.ts'
-- name: './greet-tool.ts'
+- name: './demo.ts'
 ```
 
 `@deepseek-ai/dsh-tools` injects the `systemPrompt` service because tools contribute schemas to the system prompt, so the composition lists its provider too. Without it, the tools plugin remains PENDING as described in [chapter 6](06-composition-and-hmr.md).

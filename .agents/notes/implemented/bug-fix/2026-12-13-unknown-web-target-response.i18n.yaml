@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-unknown-web-target-response.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-unknown-web-target-response.md
+document:
+  en: c50870b0a983e53bb64fd94bfa9de6b8037193ae
+  zh: ce105c8b6960b23e213ca36270183d0e21a5ba8c
+/agent-note-represent-missing-http-response-details-explicitly:
+  en: 7fd428d3c05b80c8
+  zh: 1bd5eccb94250df3
+/agent-note-represent-missing-http-response-details-explicitly/problem:
+  en: 2f0b1e30a7433fd2
+  zh: 97f74e09a3cc8283
+/agent-note-represent-missing-http-response-details-explicitly/decision:
+  en: 11a695875f5b8b01
+  zh: 6072a4d3f3f4457d
+/agent-note-represent-missing-http-response-details-explicitly/alternatives-considered:
+  en: 7897abccf6ad5694
+  zh: 0116f9eb626cf22b
+/agent-note-represent-missing-http-response-details-explicitly/consequences:
+  en: bc15ab9c86c46a9a
+  zh: 8741e95daca7e0cf

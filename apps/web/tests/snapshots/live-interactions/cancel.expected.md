@@ -50,4 +50,3 @@
     - img
     - text: 1 turn · 1 step
 - separator "Adjust transcript content width"
-- separator "Adjust transcript content width"

@@ -4,7 +4,7 @@
 #   pnpm run verify-translation-pairing --write docs/cordis-api/fiber.md
 document:
   en: 4a3e9a290c4b8c4e2d243830a61b89b04ac6c03f
-  zh: cdba13186e82af27f2aedbb3c6570a5ff85efd3f
+  zh: 0c9a61cb76bd81d168624253b0bc610e5eb31785
 /:
   en: d2c0c5bce430d1be
   zh: 2173e2f1a2a3a13a
@@ -13,7 +13,7 @@ document:
   zh: a0c70471b6d779b5
 /fiber/ctx-effect-execute-label-options:
   en: 92e7e9f05a6a154b
-  zh: 7fac2ff3608d6f28
+  zh: 4eab1f1776fd7882
 /fiber/ctx-fiber:
   en: a10e38bf26b4ecfe
   zh: 7c91817984c95c99
@@ -49,7 +49,7 @@ document:
   zh: 6ed9ca115791b0a4
 /fiber/the-fiber-class/fiber-effect-execute-label-options:
   en: d81e632ea59ea88a
-  zh: db05f9236d79ec16
+  zh: cd3b63bab772b1d9
 /fiber/the-fiber-class/fiber-geteffects:
   en: e20cfd8adde10aba
   zh: 61fbccc3769d9721

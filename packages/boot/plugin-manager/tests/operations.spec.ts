@@ -1105,3 +1105,26 @@ it('uses application-owned executable arguments and environment for package oper
     [...runtime.args, 'view', 'example', 'name', 'version', 'description', 'dsh', '--json', '--config.fetch-retries=0'],
     expect.objectContaining({ env: expect.objectContaining(runtime.env) as unknown }))
 })
+
+it('decodes split UTF-8 progress independently on each output stream', async () => {
+  const { context } = fixture()
+  const split = (text: string) => {
+    const stream = new PassThrough({ objectMode: true })
+    for (const byte of Buffer.from(text)) stream.write(Buffer.from([byte]))
+    stream.end()
+    return stream
+  }
+  const spawn: PackageProcessSpawn = async () => ({
+    pid: undefined, stdin: undefined, control: undefined, collected: {},
+    stdout: split('更新🌿'), stderr: split('提示🔔'),
+    done: Promise.resolve({ exitCode: 0, signal: null }),
+    terminate() {}, async waitForExit() { return true },
+  })
+  const progress = { stdout: '', stderr: '' }
+  const outcome = await runProfilePnpm(context, ['install'], {
+    execution: 'service', outputBytes: 8192, spawn,
+    onOutput: (text, stream) => { progress[stream] += text },
+  })
+  expect(outcome.exitCode).toBe(0)
+  expect(progress).toEqual({ stdout: '更新🌿', stderr: '提示🔔' })
+})

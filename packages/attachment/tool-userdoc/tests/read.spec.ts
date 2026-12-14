@@ -131,6 +131,12 @@ describe('personal-document byte reader', () => {
 })
 
 describe('personal-document UTF-8 decoder', () => {
+  it.each(['🙂', '一', 'ࠀ'])('holds back a single lead byte of %s only at a byte cap', (character) => {
+    const value = bytes('Hi ' + character).subarray(0, 4)
+    expect(decodeDocumentText({ bytes: value, truncated: true }, ref)).toEqual({ text: 'Hi ', truncatedBytes: true })
+    expect(() => decodeDocumentText({ bytes: value, truncated: false }, ref)).toThrow(PersonalDocumentTextError)
+  })
+
   it('decodes valid text and trims only incomplete trailing code points', () => {
     expect(decodeDocumentText({ bytes: bytes('hello'), truncated: false }, ref)).toEqual({ text: 'hello', truncatedBytes: false })
     const euro = bytes('€')

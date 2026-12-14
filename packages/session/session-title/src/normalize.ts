@@ -54,10 +54,18 @@ export function truncateTitleUtf8(input: string, maxBytes: number): string {
  * Normalize one accepted session title and enforce its UTF-8 byte budget.
  * @param input - untrusted title text.
  * @param maxBytes - positive maximum encoded size.
- * @returns a terminal-safe one-line title, possibly empty after sanitization.
+ * @param preserveForkNumber - keep the generated numeric suffix intact when shortening the title.
+ * @returns A single line, or an empty string if no title or required suffix fits.
  */
-export function normalizeSessionTitle(input: string, maxBytes: number): string {
-  return truncateTitleUtf8(cleanTitleText(input), maxBytes).trimEnd()
+export function normalizeSessionTitle(input: string, maxBytes: number, preserveForkNumber = false): string {
+  const text = cleanTitleText(input)
+  const suffix = preserveForkNumber ? / ?(?:\(\d+\)|（\d+）)$/u.exec(text)?.[0] : undefined
+  if (suffix === undefined) return truncateTitleUtf8(text, maxBytes).trimEnd()
+  assertPositiveInteger('maxBytes', maxBytes)
+  const remaining = maxBytes - Buffer.byteLength(suffix)
+  if (remaining <= 0) return Buffer.byteLength(suffix.trimStart()) <= maxBytes ? suffix.trimStart() : ''
+  const prefix = truncateTitleUtf8(text.slice(0, -suffix.length), remaining).trimEnd()
+  return prefix === '' ? suffix.trimStart() : prefix + suffix
 }
 
 /**

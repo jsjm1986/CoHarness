@@ -142,9 +142,9 @@ export function apply(ctx: ClientContext): void {
   // a locale change reaches the next publish.
   ctx.plugin(ModelDirectoryResolver, {
     blockReason: () => t('blocked.composer'),
-    formatSelectionError: (error, selection, modelName, capability) => (
-      formatSelectionError(error, selection, modelName, capability, t)
-    ),
+    formatSelectionError: (error, selection, modelName, capability) => t('error.action', {
+      message: formatSelectionError(error, selection, modelName, capability, t),
+    }),
     formatTransportError: operation => t(operation === 'load' ? 'error.loadTransport' : 'error.selectionUnconfirmed'),
   })
 

@@ -87,6 +87,8 @@ describe('control detail adapters', () => {
     expect(details('spawn_teammate', '{"member":{"id":"a1","status":"running"}}', { name: 'A' })?.items[0]).toMatchObject({ title: 'a1', badge: { label: 'Running' } })
     expect(details('team_task_create', '{"id":"task-1","subject":"Review","status":"pending"}')?.summary).toBe('Review')
     expect(details('team_task_list', '{"tasks":[{"id":"task-1","subject":"Review"}],"nextCursor":3}')?.caption).toBe('More tasks available; next cursor is 3')
+    expect(details('send_message', 'message delivered to agent a1', { agent: 'a1', message: 'hello' })?.items[0]).toMatchObject({ title: 'a1', description: 'hello' })
+    expect(details('interrupt_agent', 'interrupt requested for agent a1', { agent: 'a1' })?.summary).toContain('Interrupt')
     expect(details('send_message', '{"status":"queued"}', { agent_id: 'a1', message: 'hello' })?.items[0]?.badge?.label).toBe('Queued')
     expect(details('send_message', 'message delivered to agent a1', { agent_id: 'a1', message: 'hello' })?.summary).toBe('a1 · Message delivered')
     expect(details('interrupt_agent', '{"previousStatus":"running"}', { agent_id: 'a1' })?.items[0]?.fields).toContainEqual({ label: 'Status before interruption', value: 'Running' })
@@ -179,6 +181,16 @@ describe('inspection detail adapters', () => {
     expect(details('session_event_read', eventRead)?.items[0]?.title).toBe('tool/call')
     expect(details('session_search', 'No prior session matches found.')?.summary).toBe('0 matches')
     expect(details('session_event_search', 'Session s1 — Session one\n\nNo prior event matches found.')?.summary).toBe('0 matches')
+  })
+
+  it('distinguishes a final search cap notice from a match quoting it', () => {
+    const snippet = 'Note\n\nResult cap reached. More text'
+    const hit = `1. Session s1 — title\n   Snippet: ${snippet}`
+    expect(details('session_search', hit)?.caption).toBe('Recorded result')
+    expect(details('session_search', hit)?.items[0]?.description).toBe(snippet)
+    const capped = details('session_search', hit + '\n\nResult cap reached. Narrow the query or add filters to find additional matches.')
+    expect(capped?.caption).toBe(t('detail.matches.capped'))
+    expect(capped?.items[0]?.description).toBe(snippet)
   })
 
   it('retains generic output for malformed or spilled inspection results', () => {

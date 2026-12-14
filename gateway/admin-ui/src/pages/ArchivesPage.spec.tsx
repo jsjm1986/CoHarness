@@ -42,10 +42,8 @@ function archiveRows(count: number): api.ConversationArchiveRow[] {
 describe('ArchivesPage', () => {
   afterEach(() => { cleanup(); vi.useRealTimers() })
 
-  beforeEach(() => {
-    vi.clearAllMocks()
-    vi.mocked(api.listArchives).mockResolvedValue([row])
-    vi.mocked(api.getArchive).mockResolvedValue({
+  function archiveDetail(): api.ConversationArchiveDetail {
+    return {
       record: row,
       descendants: [{ sessionId: 'session-1', parentSessionId: null, title: '产品讨论' }],
       events: [
@@ -55,7 +53,13 @@ describe('ArchivesPage', () => {
         { sessionId: 'session-1', seq: 3, type: 'tool/result', time: row.archivedAt + 3, data: { message: { content: [{ type: 'tool-result', toolCallId: 'call-1', content: [{ type: 'text', text: '文件内容' }] }] } } },
       ],
       hasMore: false,
-    })
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(api.listArchives).mockResolvedValue([row])
+    vi.mocked(api.getArchive).mockResolvedValue(archiveDetail())
     vi.mocked(api.getArchiveStatus).mockResolvedValue(row)
     vi.mocked(api.applyArchiveAction).mockResolvedValue({ action: 'restore', results: [{ archiveId: row.archiveId, ok: true }] })
     vi.mocked(api.previewEmptyDrafts).mockResolvedValue({ cutoff: Date.now() - 3_600_000, candidates: [] })
@@ -147,6 +151,21 @@ describe('ArchivesPage', () => {
     const confirm = screen.getByRole('dialog', { name: '删除所选空白草稿？' })
     await userEvent.click(within(confirm).getByRole('button', { name: '删除' }))
     expect(await screen.findByText('清理失败')).toBeTruthy()
+  })
+
+  it('renders native project event envelopes without changing the technical record', async () => {
+    const detail = archiveDetail()
+    const events = detail.events.map(({ sessionId, ...event }) => ({ sessionId, ...event, data: { ...event, sourceEventSeqs: [event.seq] } }))
+    vi.mocked(api.getArchive).mockResolvedValue({ ...detail, events })
+    render(<ArchivesPage />)
+    await userEvent.click(within(await screen.findByRole('table')).getByRole('button', { name: '查看 产品讨论' }))
+    expect(await screen.findByRole('heading', { name: '对话记录' })).toBeTruthy()
+    expect(screen.getByText('你好')).toBeTruthy()
+    expect(screen.getByText('你好，我可以帮你整理产品讨论。')).toBeTruthy()
+    expect(screen.getByText('read_file')).toBeTruthy()
+    expect(screen.getByText('文件内容')).toBeTruthy()
+    await userEvent.click(screen.getByText('查看技术详情'))
+    expect(screen.getAllByText(/sourceEventSeqs/)).toHaveLength(events.length)
   })
 
   it('lists archived roots, opens the reader, and restores one record', async () => {
@@ -305,6 +324,17 @@ describe('ArchivesPage', () => {
     await act(async () => { first.resolve([row]) })
     expect(screen.queryByText('产品讨论')).toBeNull()
     expect(screen.getAllByText('回收站记录').length).toBeGreaterThan(0)
+  })
+
+  it('reports a rejected bulk action on the archive list without opening a detail', async () => {
+    vi.mocked(api.applyArchiveAction).mockRejectedValueOnce(new Error('batch unavailable'))
+    render(<ArchivesPage />)
+    const table = await screen.findByRole('table')
+    await userEvent.click(within(table).getByRole('checkbox', { name: '选择 产品讨论' }))
+    await userEvent.click(screen.getByRole('button', { name: '删除所选' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: '删除所选对话？' })).getByRole('button', { name: /^删除$/ }))
+    expect(await screen.findByText('batch unavailable')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('selects and deletes only one of two records sharing a Host Session ID', async () => {

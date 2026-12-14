@@ -45,7 +45,7 @@ kind: "package-reference"
 
 `allowParallelInProgress` 是必填项：每个组合都必须选择是否允许多个 todo 同时处于 `in_progress`。这是部署层的选择而非固定规则：并发的活跃任务是否合理，取决于工具无法观测的运行时并发情况。可能并行展开工作的 agent 使用 `true`，`false` 则强制执行单活跃项纪律。
 
-该开关会同时改变面向模型的指令与接受的输入——`true` 要求模型标记每个正在推进的任务并接受任意数量；`false` 要求恰好一个，并以 `Error: invalid todos: at most one task may be in_progress (got <n>)` 拒绝标记更多的调用。持久日志不变式**不**跟随它：在允许并行时写下的日志，在部署收紧策略之后仍必须可回放，因此不变式对活跃数量保持沉默。
+设为 `true` 时，模型应把所有正在处理的任务标为 `in_progress`，工具不限制这类任务的数量。设为 `false` 时，只要工作还在继续，模型就应保持恰好一项任务处于 `in_progress` 状态。工具校验允许零项或一项任务处于该状态，超过一项时返回 `Error: invalid todos: at most one task may be in_progress (got <n>)`。日志回放不限制进行中任务的数量。即使后来从 `true` 改为 `false`，此前保存的列表仍可回放。
 
 <a id="validation"></a>
 ## 验证

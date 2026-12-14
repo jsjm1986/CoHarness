@@ -83,6 +83,19 @@ function validSegment(value: string): boolean {
   return value !== '' && value !== '..' && !/[\\/\0]/u.test(value)
 }
 /**
+ * Disambiguate a colon in the first component of a Host-listed relative name.
+ * @param path - relative entry or change reported by the workspace provider.
+ * @returns Explicit local spelling for names that would otherwise look like a scheme.
+ */
+export function workspaceEntryPath(path: string): string {
+  return /^[A-Za-z][\w+.-]*:[^/\\]/u.test(path) ? `./${path}` : path
+}
+
+function isExplicitEntry(path: string): boolean {
+  return path.startsWith('./') && workspaceEntryPath(path.slice(2)) === path
+}
+
+/**
  * Decode a canonical relative address without accessing a filesystem.
  * @param address - browser address.
  * @returns Session and relative path, or undefined for invalid syntax.
@@ -94,8 +107,9 @@ export function parseWorkspaceResourceAddress(address: string): { sessionId: Ses
     const parts = address.slice(prefix.length).split('/').map(decodeURIComponent)
     const sessionId = parts.shift()
     if (sessionId === undefined || !validSegment(sessionId) || sessionId === '.' || parts.length === 0) return undefined
-    if (parts.some(part => !validSegment(part)) || (parts.length > 1 && parts.includes('.'))) return undefined
     const path = parts.join('/')
+    const entries = isExplicitEntry(path) ? parts.slice(1) : parts
+    if (parts.some(part => !validSegment(part)) || (parts.length > 1 && entries.includes('.'))) return undefined
     if (/^[A-Za-z][\w+.-]*:/u.test(path)) return undefined
     return { sessionId: sessionId as SessionId, path }
   } catch (_malformedEscape: unknown) {
@@ -112,7 +126,7 @@ export function parseWorkspaceResourceAddress(address: string): { sessionId: Ses
 export function workspaceResourceAddress(sessionId: SessionId, path: string): WorkspaceResourceAddress {
   if (/^(?:[\\/]|[A-Za-z][\w+.-]*:)/u.test(path)) throw new Error('Workspace resource addresses must be relative')
   const parts = path.replaceAll('\\', '/').split('/').filter(part => part !== '' && part !== '.')
-  const normalized = parts.length === 0 ? ['.'] : parts
+  const normalized = parts.length === 0 ? ['.'] : isExplicitEntry(path) ? ['.', ...parts] : parts
   const address = `dsh-resource://file/session/${encodeURIComponent(String(sessionId))}/${normalized.map(encodeURIComponent).join('/')}`
   if (parseWorkspaceResourceAddress(address) === undefined) throw new Error('Invalid Workspace resource path')
   return address as WorkspaceResourceAddress
@@ -289,7 +303,7 @@ export class WorkspaceResourceRegistry {
     const owner = this.targets.get(targetKey(target))
     if (owner?.connected !== true) return
     for (const listener of this.changeObservers.get(targetKey(target)) ?? []) listener(change)
-    const address = workspaceResourceAddress(change.sessionId, change.path)
+    const address = workspaceResourceAddress(change.sessionId, workspaceEntryPath(change.path))
     const record = owner.records.get(address)
     if (record === undefined) return
     record.observed = change.version === undefined ? {} : { version: change.version }

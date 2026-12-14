@@ -127,8 +127,8 @@ export class ConversationViewportController implements ConversationViewport {
         const state = instance.getSnapshot()
         const next = { ...state, paneIds: [...state.paneIds], paneRatios: [...state.paneRatios], collapsedIds: [...state.collapsedIds] }
         mutate(next)
-        // Strips follow the pane set: a removed pane can never stay collapsed.
-        next.collapsedIds = next.collapsedIds.filter(id => next.paneIds.includes(id))
+        // Removing a pane can promote a collapsed neighbor to the active pane.
+        next.collapsedIds = next.collapsedIds.filter(id => id !== next.activePaneId && next.paneIds.includes(id))
         if (next.mode !== state.mode || next.pendingIdentity !== state.pendingIdentity || next.activePaneId !== state.activePaneId
           || next.paneVerification !== state.paneVerification
           || next.paneIds.length !== state.paneIds.length
@@ -255,8 +255,11 @@ export class ConversationViewportController implements ConversationViewport {
     const index = state.paneIds.indexOf(sessionId)
     if (index < 0) return
     const nextIds = state.paneIds.filter(id => id !== sessionId)
+    const neighbor = nextIds[Math.min(index, nextIds.length - 1)]
     const nextActive = state.activePaneId === sessionId
-      ? nextIds[Math.min(index, nextIds.length - 1)]
+      ? neighbor !== undefined && state.collapsedIds.includes(neighbor)
+        ? nextIds.find(id => !state.collapsedIds.includes(id)) ?? neighbor
+        : neighbor
       : state.activePaneId
     this.store.update((draft) => {
       draft.paneIds = nextIds
@@ -274,7 +277,6 @@ export class ConversationViewportController implements ConversationViewport {
     if (!this.store.getSnapshot().paneIds.includes(sessionId)) return
     this.store.update((draft) => {
       draft.activePaneId = sessionId
-      draft.collapsedIds = draft.collapsedIds.filter(id => id !== sessionId)
     })
     if (validSession(this.sessions, sessionId, this.workspaces)) this.select(sessionId)
   }
@@ -495,7 +497,10 @@ export class ConversationViewportController implements ConversationViewport {
     const target = this.workbenches.get(id)
     if (target === undefined || id === this.activeWorkbenchId) return
     this.saveActiveWorkbench()
-    this.activeWorkbenchId = id
+    this.activateWorkbench(target)
+  }
+  private activateWorkbench(target: SavedWorkbench): void {
+    this.activeWorkbenchId = target.id
     this.prepareWorkbenchRestore(target.paneIds)
     this.store.update((draft) => {
       const pending = this.keyVersion === 2 && this.sessions.keyFor !== undefined
@@ -575,21 +580,9 @@ export class ConversationViewportController implements ConversationViewport {
     this.sessions.beginNavigation()
     if (this.workbenches.size <= 1 || !this.workbenches.has(id)) return
     this.workbenches.delete(id)
-    if (id === this.activeWorkbenchId) {
-      this.activeWorkbenchId = this.workbenches.keys().next().value as string
-      const target = this.workbenches.get(this.activeWorkbenchId)
-      if (target !== undefined) {
-        this.prepareWorkbenchRestore(target.paneIds)
-        this.store.update((draft) => {
-          const pending = this.keyVersion === 2 && this.sessions.keyFor !== undefined
-          draft.paneIds = pending ? [] : [...target.paneIds]
-          draft.paneRatios = pending ? [] : [...target.paneRatios]
-          if (pending || target.paneIds[0] === undefined) delete draft.activePaneId
-          else draft.activePaneId = target.paneIds[0]
-        })
-      }
-    }
-    this.persistWorkbenches()
+    const fallback = this.workbenches.values().next().value
+    if (id === this.activeWorkbenchId && fallback !== undefined) this.activateWorkbench(fallback)
+    else this.persistWorkbenches()
   }
 
   private saveActiveWorkbench(): void {

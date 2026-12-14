@@ -20,7 +20,7 @@ const mimeIcons: Readonly<Record<string, string>> = {
 
 /**
  * Resolve visual file identity from complete upstream associations, with MIME fallback.
- * @param name - safe display filename; complete names precede compound extensions.
+ * @param name - display filename. Exact names take precedence over leading-dot associations and suffixes.
  * @param mediaType - content type used when no filename association is known.
  * @returns an upstream icon identifier; no file content is read.
  */
@@ -31,6 +31,10 @@ export function documentIconId(name: string, mediaType: string): string {
   if (exact !== undefined) return exact
   const named = Object.hasOwn(fileIconNames, filename) ? fileIconNames[filename] : undefined
   if (named !== undefined) return named
+  const dotfile = filename.startsWith('.') && Object.hasOwn(fileIconExtensions, filename)
+    ? fileIconExtensions[filename]
+    : undefined
+  if (dotfile !== undefined) return dotfile
   let dot = filename.indexOf('.')
   while (dot >= 0) {
     const extension = filename.slice(dot + 1)

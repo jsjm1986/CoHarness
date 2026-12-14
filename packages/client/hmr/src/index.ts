@@ -52,7 +52,7 @@ type WatchedBundleStat = Omit<ClientArtifactBaseline, 'path'>
 
 type WatchedBundle = {
   -readonly [K in keyof ClientArtifactBaseline]: ClientArtifactBaseline[K]
-} & { dirty: boolean }
+} & { dirty: boolean; warned: boolean }
 
 /** Snapshot the executable bundle metadata that drives reloads. */
 function bundleStat(path: string): WatchedBundleStat {
@@ -80,32 +80,37 @@ export function apply(ctx: Context, config: Config): void {
   // --- bundle watch: one HMR-owned stat poll ------------------------------
   const watched = new Map<string, WatchedBundle>()
 
+  // The existing poll clock retries each pending bundle at most once per tick.
+  // A persistent read failure emits one warning until publication succeeds.
+  const retry = (watch: WatchedBundle, error: unknown): void => {
+    watch.dirty = true
+    if (watch.warned || (error as NodeJS.ErrnoException).code === 'ENOENT') return
+    watch.warned = true
+    ctx.logger.warn(error)
+  }
+
   const publish = (id: string, watch: WatchedBundle, current: WatchedBundleStat): void => {
     try {
-      ctx.clientModules.rebuilt(id)
+      if (ctx.clientModules.rebuilt(id) === undefined) return
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (code === 'ENOENT') {
-        watch.dirty = true
-        return
-      }
-      ctx.logger.warn(error)
+      retry(watch, error)
+      return
     }
     watch.mtimeMs = current.mtimeMs
     watch.ctimeMs = current.ctimeMs
     watch.size = current.size
     watch.dirty = false
+    watch.warned = false
   }
 
   const watchRow = (id: string, baseline: ClientArtifactBaseline): void => {
-    const watch: WatchedBundle = { ...baseline, dirty: false }
+    const watch: WatchedBundle = { ...baseline, dirty: false, warned: false }
     watched.set(id, watch)
     let current: WatchedBundleStat
     try {
       current = bundleStat(baseline.path)
     } catch (error) {
-      watch.dirty = true
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') ctx.logger.warn(error)
+      retry(watch, error)
       return
     }
     // The module host captured its baseline before reading the bytes in the
@@ -119,8 +124,7 @@ export function apply(ctx: Context, config: Config): void {
       try {
         current = bundleStat(watch.path)
       } catch (error) {
-        watch.dirty = true
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') ctx.logger.warn(error)
+        retry(watch, error)
         continue
       }
       if (!watch.dirty && sameBundleStat(current, watch)) continue

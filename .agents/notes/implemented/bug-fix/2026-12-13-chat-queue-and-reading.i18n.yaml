@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-chat-queue-and-reading.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-chat-queue-and-reading.md
+document:
+  en: 615c56dae4e402ab507886cc5d48e6eba2ac389f
+  zh: f60663b602dc6e3a4984883cd873c1451818a0aa
+/agent-note-queue-actions-and-reading-position:
+  en: 49962202e9241b46
+  zh: c874884908d13872
+/agent-note-queue-actions-and-reading-position/problem:
+  en: ee0b837cd1cd7dc6
+  zh: 72a31e6051f06cab
+/agent-note-queue-actions-and-reading-position/decision:
+  en: d4074e0e58b4462d
+  zh: d9a1b4f4930ff7f6
+/agent-note-queue-actions-and-reading-position/alternatives-considered:
+  en: 75c9ebe083d8d1c9
+  zh: a45b55538cb483b0
+/agent-note-queue-actions-and-reading-position/consequences:
+  en: 328c66555102bfd4
+  zh: 1ebd388332d9ca49

@@ -776,6 +776,36 @@ describe('SessionPersistenceSqlite edge behavior', () => {
     }
   })
 
+  it.each(['newer', 'older'] as const)('pins the first %s page to its own committed V6 migration', async (direction) => {
+    const path = await freshDbPath('dsh-sqlite-page-migration-')
+    const id = SessionId('legacy-page')
+    const events = attemptLog(2)
+    const writer = new Context()
+    await writer.plugin(SessionStore)
+    await writer.plugin(SessionPersistenceSqlite, { path })
+    await writer.sessionPersistence.createStored({ id, version: SESSION_FORMAT_VERSION, createdAt: 1, cwd: '/work', isSeeded: false })
+    await writer.sessionPersistence.append(id, events)
+    await writer.fiber.dispose()
+    const db = new DatabaseSync(path)
+    db.prepare(testSql('migrate-session-v6')).run(id)
+    db.close()
+
+    const reader = new Context()
+    try {
+      await reader.plugin(SessionStore)
+      await reader.plugin(SessionPersistenceSqlite, { path })
+      const store = reader.sessionPersistence
+      const source = await store.readRevision(id)
+      const first = await store.readPage(id, { direction, maxEvents: 2 })
+      expect(first.revision).not.toBe(source)
+      expect(first.revision).toBe(await store.readRevision(id))
+      expect(first.nextCursor).toBeDefined()
+      const rest = await store.readPage(id, { direction, cursor: first.nextCursor! })
+      expect(rest.revision).toBe(first.revision)
+      expect(direction === 'newer' ? [...first.events, ...rest.events] : [...rest.events, ...first.events]).toEqual(events)
+    } finally { await reader.fiber.dispose() }
+  })
+
   it('publishes a body-migrated generation transactionally when event content changes', async () => {
     const path = await freshDbPath('dsh-sqlite-format-migration-')
     const id = SessionId('sqlite-legacy-format')

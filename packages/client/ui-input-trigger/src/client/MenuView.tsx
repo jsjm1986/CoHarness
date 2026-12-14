@@ -113,6 +113,7 @@ export function MenuView({ menu, headers, onPick, onCrumb, onHover, onDismiss, t
                     aria-current={crumb.current === true ? 'location' : undefined}
                     disabled={crumb.current === true}
                     onMouseDown={(ev) => {
+                      if (ev.button !== 0) return
                       ev.preventDefault()
                       onCrumb(group.source, index)
                     }}
@@ -159,6 +160,7 @@ export function MenuView({ menu, headers, onPick, onCrumb, onHover, onDismiss, t
                             // pattern) — preventing default stops the focus steal, and the
                             // pick runs before any blur-driven teardown.
                             onMouseDown={(ev) => {
+                              if (ev.button !== 0) return
                               ev.preventDefault()
                               onPick(group.source, index)
                             }}
@@ -181,6 +183,7 @@ export function MenuView({ menu, headers, onPick, onCrumb, onHover, onDismiss, t
                                   aria-label={t('drill.aria')}
                                   className={css.drill}
                                   onMouseDown={(ev) => {
+                                    if (ev.button !== 0) return
                                     ev.preventDefault()
                                     ev.stopPropagation()
                                     onPick(group.source, index, 'drill')

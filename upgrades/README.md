@@ -18,3 +18,5 @@ Rules:
 - The active matrix must match [the sovereignty manifest](../scripts/upstream-sync.json) for carried packages. Source presence does not imply completed business or deployment acceptance; keep those evidence states explicit.
 - The active commit inventory must match the matrix's interval and complete Git history. Fetch the endpoint ancestry before generation; when the manifest already names the target, pass the matrix's baseline commit through `--from`. `verify-upgrade-records` rejects missing, truncated or stale current inventories.
 - Keep historical inventories unchanged. Corrections under `alignment/` record the original SHA-256 digest and the missing and extra commit ids so the corrected membership can be reconstructed without changing earlier evidence.
+
+The `native` row in the [v0.1.5-alpha.1 matrix](alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.1.5-alpha.1.json) uses `retain/adapt`. The [upgrade plan](plans/UPGRADE-PLAN-dsh-v0.1.5-alpha.1.md) keeps the existing Landlock package and calls for a separate assessment of upstream `flock` support. The label leaves adoption open.

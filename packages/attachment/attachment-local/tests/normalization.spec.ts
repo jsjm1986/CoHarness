@@ -289,7 +289,7 @@ describe('normalizeImage', () => {
     expect(normalized).toMatchObject({ mediaType: 'image/jpeg', width: 1, height: 16 })
   })
 
-  it('keeps an antialiased text screenshot readable on the JPEG ladder', async () => {
+  it('keeps both dark and bright pixels when resizing a text image to JPEG', async () => {
     const source = new Uint8Array(await sharp(Buffer.from(`
       <svg width="1024" height="512" xmlns="http://www.w3.org/2000/svg">
         <rect width="1024" height="512" fill="white"/>

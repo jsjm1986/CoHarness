@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import type { BigIntStats } from 'node:fs'
 import { createDesktopApi } from './desktop.ts'
 import { verifyDesktopPath } from './desktop-file.ts'
-import { DEFAULT_DESKTOP_COPY_MAX_BYTES, DEFAULT_DESKTOP_COPY_MAX_FILES, DesktopDocumentCopies, DesktopDocumentRefusal, sameDesktopDocument } from './desktop-document-copies.ts'
+import { DEFAULT_DESKTOP_COPY_MAX_BYTES, DEFAULT_DESKTOP_COPY_MAX_FILES, DesktopCopyRefreshError, DesktopDocumentCopies, DesktopDocumentRefusal, sameDesktopDocument } from './desktop-document-copies.ts'
 import { computerUseUnavailableReason } from '@deepseek-ai/dsh-computer-use'
 import { createWorkspaceChangesApi } from './workspace-changes.ts'
 import { createWorkspaceFilesApi, subscribeWorkspaceFileChanges, DEFAULT_WORKSPACE_FILE_MAX_BYTES, DEFAULT_WORKSPACE_FILE_MAX_LINES, DEFAULT_WORKSPACE_FILE_MAX_ENTRIES, DEFAULT_WORKSPACE_FILE_MAX_RESOURCES } from './workspace-files.ts'
@@ -4160,11 +4160,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   function openTarget(
     request: RpcRequest<unknown>, path: string, caller: AbortSignal,
     open: (path: string, signal: AbortSignal) => Promise<void>,
-  ): Promise<RpcResponse<{ opened: true }>> {
+  ): Promise<RpcResponse<{ opened: true; copyRecordWarning?: true }>> {
     const signal = AbortSignal.any([caller, catalogLifetime.signal])
     return trackBackground(Promise.resolve().then(run))
 
-    async function run(): Promise<RpcResponse<{ opened: true }>> {
+    async function run(): Promise<RpcResponse<{ opened: true; copyRecordWarning?: true }>> {
       try {
         signal.throwIfAborted()
         if (!canOpenPaths()) throw new Error('native path opening is disabled for this deployment')
@@ -4172,6 +4172,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         signal.throwIfAborted()
         return ok(request, { opened: true as const })
       } catch (error: unknown) {
+        if (error instanceof DesktopCopyRefreshError) {
+          ctx.logger.warn(error.message, error.cause)
+          return ok(request, { opened: true as const, copyRecordWarning: true as const })
+        }
         if (signal.aborted) {
           return err(request, {
             code: 'cancelled',
@@ -4198,7 +4202,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   function openPath(
     request: RpcRequest<unknown>, path: string, signal: AbortSignal,
     action: 'open' | 'reveal' | undefined, application: string | undefined, document?: BigIntStats,
-  ): Promise<RpcResponse<{ opened: true }>> {
+  ): Promise<RpcResponse<{ opened: true; copyRecordWarning?: true }>> {
     const injected = defaults.openFileApplication
     const open = action === 'reveal'
       ? defaults.revealPath ?? ((target: string, openSignal: AbortSignal) => revealNativePath(target, openSignal))
@@ -4595,7 +4599,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           const visible = await listVisibleSessionSummaries(signal, captured.authority)
           if (isAborted(signal)) return cancelled()
           if (visible.length === 0) return ok(request, { items: [], hasMore: false })
-          const visibleIds = new Set(visible.map(item => item.sessionId))
+          const { archived } = request.payload
+          const archivedIds = archived === undefined ? undefined : new Set(ctx.get('workspaceRegistry')?.archivedSessionIds)
+          const visibleIds = new Set(visible
+            .filter(item => archivedIds === undefined || archivedIds.has(item.sessionId) === archived)
+            .map(item => item.sessionId))
           let candidates: SessionSearchItem[] = []
           const acceptedIds = new Set<SessionId>()
           const seenCursors = new Set<SessionSearchCursor>()
@@ -5333,7 +5341,20 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           return err(request, { code: 'internal', message: 'renaming is unavailable: this deployment mounts no session-title service', details: {} })
         }
         try {
-          const accepted = titles.rename(found.agent.session, title)
+          const accepted = titles.rename(found.agent.session, title, request.payload.preserveForkNumber)
+          try {
+            const flushed = await ctx.sessions.flush(found.agent.session)
+            if (!flushed && ctx.get('sessionPersistence') !== undefined) {
+              throw new Error('No Session flush listener was available.')
+            }
+          } catch (error: unknown) {
+            ctx.logger.warn('Could not confirm Session title persistence.', error)
+            return err(request, {
+              code: 'internal',
+              message: 'The new title was accepted, but saving it could not be confirmed. Check the title before retrying.',
+              details: {},
+            })
+          }
           return ok(request, { title: accepted.title, seq: accepted.eventSeq })
         } catch (error: unknown) {
           // Only the input's fault maps to title-invalid (the message is
@@ -5579,7 +5600,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               const original = message
               message = await timeAdmission(observe, 'executionStamp', () => execution.stamp(agent.session, original))
             }
-            while (agent.session.writeBarrier !== undefined) await agent.session.writeBarrier
+            for (;;) {
+              const barrier = agent.session.writeBarrier ?? ctx.get('agentPresets')?.selectionBarrier(sessionId)
+              if (barrier === undefined) break
+              await barrier
+            }
             // Re-decide after the awaited conversion/stamp: a session archived
             // mid-request admits no input.
             const archived = archivedInputError(sessionId)
@@ -5822,6 +5847,14 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             code: 'queue-item-not-found',
             message: 'queued item is no longer pending',
             details: { itemId },
+          })
+        }
+        if (action.kind === 'edit' && message.source.kind === 'user' && 'documents' in message.source
+          && Array.isArray(message.source.documents) && message.source.documents.length > 0) {
+          return err(request, {
+            code: 'document-error',
+            message: 'Queue edits cannot replace a message with attached documents.',
+            details: { reason: 'QUEUE_EDIT_DOCUMENTS' },
           })
         }
         if (action.kind === 'steer' && (target !== 'next-turn' || agent.status !== 'running')) {
@@ -7174,6 +7207,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           const committedWorkspaces = ctx.workspaceRegistry.list()
           const committedWorkspaceIds = new Set<string>()
           let committedWorkspaceOrder: WorkspaceId[] = []
+          let requestedOrder = 0
+          let appliedOrder = 0
           let archivedSessionIds = ctx.workspaceRegistry.archivedSessionIds
           let archiveRevision = ctx.workspaceRegistry.archiveRevision
           let pinnedSessionIds = ctx.workspaceRegistry.pinnedSessionIds
@@ -7289,7 +7324,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                 if (change.table === '') {
                   if (change.operation !== 'put') return
                   const state = workspaceDomainState.parse(change.value)
+                  const revision = ++requestedOrder
                   void readableWorkspaceOrder(state.workspaceIds, authority).then((visibleOrder) => {
+                    // Per-stream visibility reads can settle out of commit order.
+                    if (revision < appliedOrder) return
+                    appliedOrder = revision
                     const orderChanged = visibleOrder.length === committedWorkspaceOrder.length
                       && visibleOrder.every(workspaceId => committedWorkspaceIds.has(String(workspaceId)))
                       && visibleOrder.some((workspaceId, index) => workspaceId !== committedWorkspaceOrder[index])

@@ -212,12 +212,19 @@ export abstract class WorkflowEngine extends Service {
   /**
    * Emit a lifecycle event while containing and logging each listener failure.
    * @param name - the `workflow/*` event to dispatch.
-   * @param args - the event's payload, matching its declared signature.
+   * @param info - run identity and metadata to snapshot for all listeners.
+   * @param args - the remaining arguments of the declared event.
    */
-  protected emitWorkflowEvent(name: WorkflowEventName, ...args: unknown[]): void {
-    for (const callback of this.ctx.events.dispatch('emit', [name, ...args])) {
+  protected emitWorkflowEvent(name: WorkflowEventName, info: WorkflowRunInfo, ...args: unknown[]): void {
+    const meta = { ...info.meta }
+    if (meta.phases !== undefined) {
+      meta.phases = Object.freeze(meta.phases.map(phase => Object.freeze({ ...phase })))
+    }
+    const snapshot: WorkflowRunInfo = Object.freeze({ id: info.id, meta: Object.freeze(meta) })
+    const payload = [snapshot, ...args]
+    for (const callback of this.ctx.events.dispatch('emit', [name, ...payload])) {
       try {
-        const returned: unknown = (callback as (...payload: unknown[]) => unknown)(...args)
+        const returned: unknown = (callback as (...values: unknown[]) => unknown)(...payload)
         void Promise.resolve(returned).catch((error: unknown) => {
           this.ctx.logger.warn(`workflow: ${name} listener rejected: ${renderListenerError(error)}`)
         })

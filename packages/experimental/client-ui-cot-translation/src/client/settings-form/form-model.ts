@@ -10,7 +10,9 @@
  * A field shows its effective value — the user layer over the composition
  * layer over the schema default — and whether the user layer carries it. That
  * presence, not a value comparison, is what marks a field overridden: an
- * override equal to the composition default is still an override.
+ * override equal to the composition default is still an override. Restoring
+ * an ordinary field to its accepted value drops that edit. Other pending
+ * edits keep the revision on which they started.
  */
 
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
@@ -107,6 +109,8 @@ export interface SettingsFormShell {
   writable: boolean
   /** Whether the form holds edits that a save would write. */
   dirty: boolean
+  /** Latest revision requiring an explicit choice before this draft can be saved. */
+  conflictRevision: number | undefined
   /** Whether any staged draft is invalid, which blocks the save. */
   invalid: boolean
   /** Whether a save is crossing the wire. */
@@ -123,6 +127,8 @@ export interface SettingsFormActions {
   resetField: (field: string) => void
   /** Write every staged edit, then re-seed from what the Host accepted. */
   save: () => void
+  /** Keep edits against the displayed revision without writing them. */
+  keepDraft: (revision: number) => void
   /** Drop every staged edit. */
   discard: () => void
 }
@@ -242,6 +248,7 @@ export class SettingsFormModel<T> {
       available: snapshot.status === 'ready',
       writable: snapshot.writable,
       dirty: plan.length > 0,
+      conflictRevision: this.saving ? undefined : this.conflictRevision(snapshot),
       invalid: plan.some(item => item.run === undefined && item.op === undefined),
       saving: this.saving,
       failed: this.failed,
@@ -281,6 +288,13 @@ export class SettingsFormModel<T> {
         this.stage(field, { text: this.spec(field).format(this.baseValue(field)), clear: true })
       },
       save: () => { void this.save() },
+      keepDraft: (revision) => {
+        const current = this.scope.getSnapshot()
+        if (this.saving || !current.writable || this.conflictRevision(current) !== revision) return
+        this.baseline = current
+        this.failed = false
+        this.publish()
+      },
       discard: () => {
         if (this.staged.size === 0 && !this.failed) return
         this.staged.clear()
@@ -302,7 +316,8 @@ export class SettingsFormModel<T> {
    */
   async save(): Promise<void> {
     const plan = this.plan()
-    if (!plan.length || this.saving || !this.scope.getSnapshot().writable
+    const current = this.scope.getSnapshot()
+    if (!plan.length || this.saving || !current.writable || this.conflictRevision(current) !== undefined
       || plan.some(item => item.run === undefined && item.op === undefined)) return
     this.saving = true
     this.failed = false
@@ -340,13 +355,8 @@ export class SettingsFormModel<T> {
         if (value !== '') plan.push({ field, run: () => secret.write(value) })
         continue
       }
-      const spec = this.spec(field)
-      if (staged.clear) {
-        if (this.stored(field)) plan.push({ field, op: { op: 'unset', path: [field] } })
-        continue
-      }
-      if (staged.text === spec.format(this.sectionValue(field))) continue
-      const write = spec.parse(staged.text)
+      if (this.unchanged(field, staged)) continue
+      const write = staged.clear ? { kind: 'clear' as const } : this.spec(field).parse(staged.text)
       if (write === undefined) plan.push({ field })
       else if (write.kind === 'clear') plan.push({ field, op: { op: 'unset', path: [field] } })
       else plan.push({ field, op: { op: 'set', path: [field], value: write.value } })
@@ -354,9 +364,22 @@ export class SettingsFormModel<T> {
     return plan
   }
 
+  private conflictRevision(current: SettingsFormScopeSnapshot<T>): number | undefined {
+    return this.baseline && this.baseline.revision !== current.revision ? current.revision : undefined
+  }
+
+  private unchanged(field: string, edit: StagedEdit): boolean {
+    return edit.clear ? !this.stored(field) : edit.text === this.spec(field).format(this.sectionValue(field))
+  }
+
   private stage(field: string, edit: StagedEdit): void {
-    this.baseline ??= this.scope.getSnapshot()
-    this.staged.set(field, edit)
+    if (!this.secretSpecs.has(field) && this.unchanged(field, edit)) {
+      this.staged.delete(field)
+      if (this.staged.size === 0) this.baseline = undefined
+    } else {
+      this.baseline ??= this.scope.getSnapshot()
+      this.staged.set(field, edit)
+    }
     this.failed = false
     this.publish()
   }

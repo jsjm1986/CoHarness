@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/persistence-catalog.md
 document:
-  en: fadd9815dcdaa911d1da67f386ebc544610aed19
-  zh: 889fd935722fad0295e85ebeb18d8d029033547e
+  en: 5f4c4571226e2a8c9ff4a30dcca887da79aad145
+  zh: 55ffb5fd63303ab4775378248c775a1d09f62c46
 /:
   en: a11f106978c9dce7
   zh: a11f106978c9dce7
 /session-persistence-event-catalog:
-  en: 1387c4505dde2faf
-  zh: 48570fa1c13d6910
+  en: b89c77fb5fdce519
+  zh: b28c90783cb9dd32
 /session-persistence-event-catalog/persistence-type-fingerprints:
   en: 16bb2a512362cf99
   zh: aeaf7b8b383d31f3
@@ -702,11 +702,11 @@ document:
   en: e1acef3485e6d6ed
   zh: 3560933a841f946f
 /session-persistence-event-catalog/resolved-persistence-types/event-agent-inbox-spliced-data-inserted-item-source-variant-12-documents-item-representation-variant-0:
-  en: 8d437ed63e48c6a2
-  zh: 85263b9d73e67a7f
+  en: 79873ea2a8e1b551
+  zh: 0d555c6a6a305a56
 /session-persistence-event-catalog/resolved-persistence-types/event-agent-inbox-spliced-data-inserted-item-source-variant-12-documents-item-representation-variant-1:
-  en: 6c20050b4a7b0692
-  zh: 0084157ff6a96623
+  en: e1bb10d74bc2ef86
+  zh: 11d06830a0315b45
 /session-persistence-event-catalog/resolved-persistence-types/event-agent-inbox-spliced-data-inserted-item-source-variant-12-participant-role:
   en: 5d0d57e3eba89ff3
   zh: 59077fb76fa248ec
@@ -1890,11 +1890,11 @@ document:
   en: 09c8be7c065e0c87
   zh: 899a53d3ad58510e
 /session-persistence-event-catalog/resolved-persistence-types/packages-attachment-userdoc-src-types-ts-userdocpromptattachment:
-  en: 6b4cecfe952e3f0e
-  zh: 3e05d26ffa3b453d
+  en: 0eb203a215ca7d1d
+  zh: 0f080df3cecf66f5
 /session-persistence-event-catalog/resolved-persistence-types/packages-attachment-userdoc-src-types-ts-userdocpromptrepresentation:
-  en: 24484d0142718281
-  zh: 44a19b97e44bb688
+  en: bfec10f361d7ecd2
+  zh: b63c226a71795ee2
 /session-persistence-event-catalog/resolved-persistence-types/packages-attachment-userdoc-src-types-ts-userdocref:
   en: 6e0a81ace74450ae
   zh: 11613e8e62e120f0
@@ -2295,8 +2295,8 @@ document:
   en: 92087b806e6f0c2d
   zh: 7437441295fc3171
 /session-persistence-event-catalog/resolved-persistence-types/packages-workflow-workflow-src-types-ts-workflowagentoutcome:
-  en: 0a691c0796a6cbaf
-  zh: 1a8a91ec9d1c4f7a
+  en: 07e948d5a8e7ffc3
+  zh: 5e71844d791ed866
 /session-persistence-event-catalog/resolved-persistence-types/packages-workflow-workflow-src-types-ts-workflowstopreason:
   en: 93118232e53aade1
   zh: dbbc20a18c768cf0

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-assistant-retry-timing.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-assistant-retry-timing.md
+document:
+  en: 00c39e08a13b65a8f344c6c5e4d46eb8b30897c6
+  zh: b3af1e15c9d784087188976e6f862c6d38c00b01
+/agent-note-assistant-timing-across-retries:
+  en: 4558e4ae3a64902a
+  zh: 0bc9747d58254694
+/agent-note-assistant-timing-across-retries/problem:
+  en: 9c7ef7c81b9d9cee
+  zh: e169165db1ee3cbe
+/agent-note-assistant-timing-across-retries/decision:
+  en: 1bfe15a650204ec7
+  zh: 537caf56aff5ab41
+/agent-note-assistant-timing-across-retries/alternatives-considered:
+  en: 1d659988c20195df
+  zh: ea11f07d387954ec
+/agent-note-assistant-timing-across-retries/consequences:
+  en: 4c029e44b264024c
+  zh: e41d74ce6b365adf

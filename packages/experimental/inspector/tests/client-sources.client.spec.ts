@@ -35,6 +35,22 @@ async function readMap(catalog: ClientSourceCatalog) {
 }
 
 describe('Client source catalog', () => {
+  it('retries failed reads while keeping successful values', async () => {
+    const loadSource = vi.fn<() => Promise<string>>().mockRejectedValueOnce(new Error('busy')).mockResolvedValue('a')
+    const loadSourceMap = vi.fn<() => Promise<string>>().mockRejectedValueOnce(new Error('busy')).mockResolvedValue('b')
+    const catalog = new ClientSourceCatalog([{ scriptKey: discoveredScriptKey, url: 'fixture.js', hash: 'abc', loadSource, loadSourceMap }])
+    const read = () => catalog.execute({ op: 'get-content-chunk', scriptKey: discoveredScriptKey,
+      content: 'source', offset: 0, maxBytes: 4 }, 4)
+    await expect(read()).rejects.toMatchObject({ code: 'load-failed' })
+    await expect(catalog.execute({ op: 'list-scripts' }, 4)).resolves.toMatchObject({ scripts: [{ length: 1 }] })
+    await expect(read()).resolves.toMatchObject({ available: true })
+    await expect(readMap(catalog)).rejects.toMatchObject({ code: 'load-failed' })
+    await expect(readMap(catalog)).resolves.toMatchObject({ available: true })
+    await readMap(catalog)
+    expect(loadSource).toHaveBeenCalledTimes(2)
+    expect(loadSourceMap).toHaveBeenCalledTimes(2)
+  })
+
   it.each([
     ['plugins/??@deepseek-ai/dsh-experimental-inspector/client.js&rev=abc',
       '??@deepseek-ai/dsh-experimental-inspector/client.js.map&rev=abc',

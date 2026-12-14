@@ -6,7 +6,7 @@ import { modelSelectionProjectionDefinition } from '../src/model-selection-proje
 import type { ModelSelectionProjectionState } from '../src/api/sessions.ts'
 
 const apply = modelSelectionProjectionDefinition.apply
-const empty: ModelSelectionProjectionState = { lastUsed: null, pending: null }
+const empty: ModelSelectionProjectionState = modelSelectionProjectionDefinition.init()
 
 function selection(provider: string, model: string, reasoningEffort?: string): SessionEvent {
   return {
@@ -15,10 +15,15 @@ function selection(provider: string, model: string, reasoningEffort?: string): S
   } as SessionEvent
 }
 
-function header(provider: string, model: string, reasoningEffort?: string): SessionEvent {
+function header(provider: string, model: string, reasoningEffort?: string, defaulted = false): SessionEvent {
   return {
     type: 'request/header', seq: 2, time: 2,
-    data: { header: { config: { provider, model, ...reasoningEffort === undefined ? {} : { reasoningEffort } } } },
+    data: {
+      header: {
+        config: { provider, model, ...reasoningEffort === undefined ? {} : { reasoningEffort } },
+        ...defaulted ? { adapterDefaults: { reasoningEffort: true } } : {},
+      },
+    },
   } as SessionEvent
 }
 
@@ -33,8 +38,22 @@ describe('modelSelectionProjectionDefinition', () => {
     // A request under the pending selection clears it into lastUsed.
     state = apply(state, header('deepseek', 'v4-flash'))
     expect(state).toEqual({
-      lastUsed: { provider: 'deepseek', model: 'v4-flash' }, pending: null,
+      lastUsed: { provider: 'deepseek', model: 'v4-flash' }, pending: null, lastEffortDefaulted: false,
     })
+  })
+
+  it('records the actual effort and carries only explicit choices into the next request', () => {
+    const { view } = modelSelectionProjectionDefinition.wire
+    const route = { provider: 'other', model: 'm1' }
+    const actual = { ...route, reasoningEffort: 'high' }
+    const automatic = apply(empty, header('other', 'm1', 'high', true))
+    expect(view(automatic)).toEqual({ lastUsed: actual, next: route })
+    expect(apply(automatic, header('other', 'm1', 'high', true))).toBe(automatic)
+    expect(view(apply(automatic, selection('other', 'm1', 'low'))).next)
+      .toEqual({ ...route, reasoningEffort: 'low' })
+    const explicit = apply(automatic, header('other', 'm1', 'high'))
+    expect(view(explicit)).toEqual({ lastUsed: actual, next: actual })
+    expect(view(apply(explicit, header('other', 'm1', 'high', true)))).toEqual(view(automatic))
   })
 
   it('keeps a divergent pending selection beside the last used one', () => {

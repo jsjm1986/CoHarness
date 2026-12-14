@@ -639,6 +639,19 @@ defineAcpSnapshotSuite({
   hasPwsh,
 })
 
+it('cordis-inspect-jsdoc reports missing Host Service and Event providers', () => {
+  const stdout = readFileSync(join(SNAPSHOTS_DIR, 'cordis-inspect-jsdoc', 'stdout.expected.jsonl'), 'utf8')
+  const messages = stdout.trimEnd().split('\n').map((line): unknown => JSON.parse(line))
+  for (const [toolCallId, provider] of [['inspect-tools-api', 'Service'], ['inspect-tools-event', 'Event']] as const) {
+    const update: unknown = expect.objectContaining({
+      sessionUpdate: 'tool_call_update', toolCallId, status: 'failed',
+      content: [{ type: 'content', content: { type: 'text', text: `Error: Host Cordis inspect provider "${provider}" is not registered` } }],
+    })
+    const params: unknown = expect.objectContaining({ update })
+    expect(messages).toContainEqual(expect.objectContaining({ params }))
+  }
+})
+
 it('pins Files offload and inline fallback in assembled requests', async () => {
   const requests: Record<string, unknown>[] = []
   const fileRequests: Array<{ method: string; path: string; bytes: number }> = []

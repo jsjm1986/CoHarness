@@ -299,10 +299,8 @@ async function request(
   if (!response.ok) throw new AccountPreferencesRequestError(response.status, await errorCode(response))
   const contentType = response.headers.get('content-type') ?? ''
   if (!contentType.toLowerCase().includes('json')) {
-    // Standalone dsh web servers do not mount Gateway account routes and may
-    // answer an SPA shell with 200. Treat that exact capability miss as a
-    // fallback signal; genuine JSON/HTTP failures remain visible to the UI.
-    throw new AccountPreferencesRequestError(501, 'account-preferences-unsupported')
+    // Only an explicit missing endpoint permits switching account fields to Host storage.
+    throw new AccountPreferencesRequestError(response.status, 'invalid-account-preferences-response')
   }
   return parse(await readApiResponseJson(response))
 }
@@ -317,11 +315,12 @@ export function createBrowserAccountPreferencesTransport(
   return {
     describe: signal => request(fetcher, {
       method: 'GET',
+      headers: { accept: 'application/json' },
       ...(signal === undefined ? {} : { signal }),
     }, parseAccountPreferences),
     mutate: (mutation, signal) => request(fetcher, {
       method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
       body: JSON.stringify(mutation),
       ...(signal === undefined ? {} : { signal }),
     }, parseAccountPreferences),

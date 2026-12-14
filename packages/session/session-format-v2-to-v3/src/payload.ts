@@ -257,6 +257,20 @@ function assertFeedback(type: string, data: SessionFormatJsonObject): void {
 }
 
 /**
+ * Identify event metadata owned by an extension or an obsolete producer in V3.
+ * @param type - stored event name.
+ * @param knownEventTypes - additional vocabulary understood by the reader.
+ * @returns whether the reader must leave the metadata uninterpreted.
+ */
+export function isOpaqueV3Event(type: string, knownEventTypes?: ReadonlySet<string>): boolean {
+  if (type === 'tool/code-dispatch-start' || type === 'tool/code-dispatch') return true
+  return !SURFACE_TYPES.has(type) && RELEASED_V2_EVENT_DISPOSITIONS[type] === undefined
+    && type !== 'tool/ptc-dispatch-start' && type !== 'tool/ptc-dispatch'
+    && type !== 'feedback/message-put' && type !== 'feedback/message-delete'
+    && knownEventTypes?.has(type) !== true
+}
+
+/**
  * Validate one canonical V3 event without interpreting plugin-owned payloads or log relationships.
  * Unclassified metadata is deferred to vocabulary-aware restoration; unknown required types must not become recoverable corruption.
  * @param event - decoded logical event.
@@ -265,13 +279,7 @@ function assertFeedback(type: string, data: SessionFormatJsonObject): void {
 export function assertV3Event(event: SessionFormatEvent, knownEventTypes?: ReadonlySet<string>): void {
   const value = record(event, 'format v3 event')
   const subject = `format v3 ${event.type} at seq ${event.seq}`
-  const obsolete = event.type === 'tool/code-dispatch-start' || event.type === 'tool/code-dispatch'
-  const known = !obsolete && (SURFACE_TYPES.has(event.type)
-    || RELEASED_V2_EVENT_DISPOSITIONS[event.type] !== undefined
-    || event.type === 'tool/ptc-dispatch-start' || event.type === 'tool/ptc-dispatch'
-    || event.type === 'feedback/message-put' || event.type === 'feedback/message-delete'
-    || knownEventTypes?.has(event.type) === true)
-  const opaque = !known
+  const opaque = isOpaqueV3Event(event.type, knownEventTypes)
   keys(value, ['type', 'seq', 'time', 'data'],
     SURFACE_TYPES.has(event.type) || opaque ? ['ignorable', 'surfaceOp', 'sourceEventSeqs'] : ['ignorable'], subject)
   if (typeof event.type !== 'string') throw new SessionFormatError(`${subject} type must be a string`)

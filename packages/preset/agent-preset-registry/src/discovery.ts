@@ -225,12 +225,21 @@ export async function scanRoot(
       ...broken === undefined ? {} : { broken },
     })
   }
-  // Declared order first so the shipped set reads by capability; everything
-  // else falls back to the id, which keeps authored presets stable.
-  return found.sort((left, right) => {
-    const byOrder = (left.order ?? Number.POSITIVE_INFINITY) - (right.order ?? Number.POSITIVE_INFINITY)
-    return byOrder === 0 ? left.id.localeCompare(right.id) : byOrder
-  })
+  return found.sort(comparePresets)
+}
+
+/**
+ * Order presets by explicit priority, then by id within ties and the unordered group.
+ * @param left - first preset.
+ * @param right - second preset.
+ * @returns Negative when the first preset precedes the second, positive for the reverse, or zero for a tie.
+ */
+export function comparePresets(
+  left: Pick<FileAgentPreset, 'order' | 'id'>,
+  right: Pick<FileAgentPreset, 'order' | 'id'>,
+): number {
+  if (left.order === right.order) return left.id.localeCompare(right.id)
+  return (left.order ?? Number.POSITIVE_INFINITY) - (right.order ?? Number.POSITIVE_INFINITY)
 }
 
 /**

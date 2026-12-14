@@ -98,6 +98,7 @@ export function WorkbenchToolbar({
   const revision = useSyncExternalStore(
     onChange => authority.subscribe(onChange), () => authority.getSnapshot(), () => authority.getSnapshot())
   const [receivedCatalog, setCatalog] = useState<WorkbenchCatalog | undefined>()
+  const [receivedPage, setReceivedPage] = useState<{ scope: string; query: string }>()
   const [receivedRevision, setReceivedRevision] = useState(revision)
   const catalog = revision === receivedRevision ? receivedCatalog : undefined
   const [catalogAttempt, setCatalogAttempt] = useState(0)
@@ -143,6 +144,7 @@ export function WorkbenchToolbar({
     void (readCatalog === undefined ? loadWorkbenchCatalog(abort.signal) : readCatalog(abort.signal, visible)).then((next) => {
       if (abort.signal.aborted || authority.getSnapshot() !== revision) return
       setReceivedRevision(revision)
+      setReceivedPage({ scope: remoteScope, query: remoteQuery })
       setCatalog((previous) => {
         if (!next.paged || token === undefined || previous === undefined) return next
         const rows = new Map([...previous.items, ...next.items].map(row => [clientSessionKey(row.runtime, row.sessionId), row]))
@@ -160,7 +162,7 @@ export function WorkbenchToolbar({
       }
     }, () => {
       if (abort.signal.aborted) return
-      if (readCatalog) setCatalog(undefined)
+      if (readCatalog && token === undefined) setCatalog(undefined)
       setCatalogPhase('error')
       catalogUnavailable?.()
     })
@@ -298,7 +300,8 @@ export function WorkbenchToolbar({
       .map(item => [browserKey(item), item] as const) : []),
   ]).values()].filter(item => deployment.aggregateComputers || item.runtime.kind !== 'personal'
     || personalRuntimes.some(runtime => runtime.runtimeId === item.runtime.runtimeId))
-  const candidates = catalogItems.filter((item) => {
+  const pageMatches = !catalog?.paged || (receivedPage?.scope === workspace && receivedPage.query === query)
+  const candidates = (pageMatches ? catalogItems : []).filter((item) => {
     const projectId = item.runtime.kind === 'project' ? String(item.runtime.projectId) : 'personal'
     return (!item.blank || browserKey(item) === sessions.current)
       && !isArchived(browserKey(item))
@@ -362,6 +365,15 @@ export function WorkbenchToolbar({
   const pickerClass = css.picker ?? ''
   const pendingIdentity = viewport.pendingIdentity === true
   const cannotEditCurrent = pendingIdentity || currentWorkbench?.() === undefined
+  const paneTab = (id: SessionId) => {
+    const summary = sessions.byId[id]
+    const workspaceName = summary?.projectId === undefined
+      ? catalog?.personal.name
+      : catalog?.projects.find(project => project.projectId === summary.projectId)?.name
+    const title = summary?.displayTitle ?? t('untitled')
+    const label = workspaceName === undefined ? title : `${workspaceName} · ${title}`
+    return { id, summary, label }
+  }
   return (
     <div className={css.toolbar} data-workbench-toolbar="" data-inline={inline || undefined} data-tabbed={tabbed || undefined}>
       <div className={css.toolbarTitle}>
@@ -473,16 +485,14 @@ export function WorkbenchToolbar({
       )}
       {tabbed && viewport.mode === 'workbench' && (
         <div className={css.tabs} role="tablist" aria-label={t('mode')}>
-          {viewport.paneIds.map((id, index) => {
-            const summary = sessions.byId[id]
-            const workspaceName = sessions.byId[id]?.projectId === undefined
-              ? catalog?.personal.name
-              : catalog?.projects.find(project => project.projectId === sessions.byId[id]?.projectId)?.name
+          {viewport.paneIds.map(paneTab).map(({ id, summary, label }, index, panes) => {
+            const duplicate = panes.some((pane, position) => position !== index && pane.label === label)
+            const tabLabel = duplicate ? `${index + 1} · ${label}` : label
             const status = summary === undefined ? 'notLoaded' : summary.pendingInteraction !== undefined ? 'waiting' : summary.running ? 'running' : 'ready'
             return (
               <button key={id} type="button" role="tab" aria-selected={viewport.activePaneId === id}
                 tabIndex={viewport.activePaneId === id ? 0 : -1}
-                title={`${workspaceName ?? ''} · ${summary?.displayTitle ?? t('untitled')} · ${t(status)}`}
+                title={`${tabLabel} · ${t(status)}`}
                 onClick={() => { focusSession(id) }}
                 onKeyDown={(event) => {
                   const next = event.key === 'ArrowRight' ? (index + 1) % viewport.paneIds.length
@@ -497,7 +507,7 @@ export function WorkbenchToolbar({
                   tabs?.[next]?.focus()
                 }}>
                 <StateDot state={status === 'waiting' || status === 'notLoaded' ? 'warning' : status === 'running' ? 'ongoing' : 'done'} size={8} />
-                <span>{workspaceName === undefined ? '' : `${workspaceName} · `}{summary?.displayTitle ?? t('untitled')}</span>
+                <span>{tabLabel}</span>{' '}
                 <span className={css.srOnly}>{t(status)}</span>
               </button>
             )
@@ -567,7 +577,7 @@ export function WorkbenchToolbar({
         {error !== undefined && <p role="alert" className={css.notice}>{error}</p>}
         <div className={css.catalogSummary}><span>{t('history')}</span><span>{candidates.length}</span></div>
         <div className={css.candidates}>
-          {candidates.length === 0 && catalogPhase === 'ready' && (catalog?.scopePartial === false || catalog?.personalComplete !== false)
+          {pageMatches && candidates.length === 0 && catalogPhase === 'ready' && (catalog?.scopePartial === false || catalog?.personalComplete !== false)
             && <p className={css.notice}>{t('noSessions')}</p>}
           {candidates.slice(0, visibleCount).map((item) => {
             const pinned = viewport.paneIds.includes(browserKey(item))
@@ -590,7 +600,7 @@ export function WorkbenchToolbar({
               </button>
             )
           })}
-          {catalog?.paged && catalog.nextCursor && candidates.length <= visibleCount && <Button variant="ghost" size="sm"
+          {pageMatches && catalog?.paged && catalog.nextCursor && candidates.length <= visibleCount && <Button variant="ghost" size="sm"
             disabled={pending || catalogPhase === 'loading'} onClick={() => {
               if (catalog.nextCursor) {
                 setContinuation({ scope: workspace, query, cursor: catalog.nextCursor,

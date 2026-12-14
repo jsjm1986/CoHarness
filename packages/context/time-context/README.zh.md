@@ -1,5 +1,5 @@
 ---
-description: "English | 中文"
+description: "可选的持久上下文，为每个步骤提供带时区的当前时间和已过时长。"
 kind: "package-reference"
 ---
 

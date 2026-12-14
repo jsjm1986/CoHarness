@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/filesystem.md
 document:
-  en: e03e39536a920270054be12b3774760c6075b743
-  zh: 35c90f41980e6fc557223870acd933a820f7fb97
+  en: ff2d6b35f3456395d831e8f00d8f4b31231af0a0
+  zh: 1e9644f6aec33170488236e82f69c62613f6f8c8
 /filesystem:
   en: 9085200a1975c5cd
   zh: 48af21e513f7dc25

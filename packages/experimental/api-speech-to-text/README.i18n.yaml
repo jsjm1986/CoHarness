@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/api-speech-to-text/README.md
 document:
-  en: 226df827adfbd1e8b9b36bd6247b65e4968c5052
-  zh: 27927b922f9b7688cf98b489391fd39b1e2bc64b
+  en: 4ab420a1bf3d670dfe0688f9f94f3aa4019dbc9f
+  zh: 56333fb7d8ccc60ad00e0a1429a2b1e0915b574a
 /:
   en: 492c18403fe67bc0
   zh: 547cb261324c7691
@@ -12,8 +12,8 @@ document:
   en: 9273fdafb9804346
   zh: 4fec3a81b4d29fc6
 /deepseek-ai-dsh-experimental-api-speech-to-text/summary:
-  en: 81978b4b6c035754
-  zh: f1a08200eb31c020
+  en: bd5b1392c07c99e6
+  zh: 7591aedaa4d7394e
 /deepseek-ai-dsh-experimental-api-speech-to-text/table-of-contents:
   en: d152484eb41ac6b4
   zh: 364c80ee00a374ff
@@ -28,10 +28,10 @@ document:
   zh: 4e06aa2ead8d2ccd
 /deepseek-ai-dsh-experimental-api-speech-to-text/model-experience:
   en: 3c5a85f8b7129ce8
-  zh: d5f491ca88d9a810
+  zh: 2b348f9f8838ca5e
 /deepseek-ai-dsh-experimental-api-speech-to-text/model-experience/kv-cache-effect:
   en: b5ec79db2e1d0dbc
-  zh: e5aff567ae5ee6fc
+  zh: 48c5ace84a5bbd3b
 /deepseek-ai-dsh-experimental-api-speech-to-text/known-limitations-and-deferred-work:
   en: 067a5c6a1772f2eb
   zh: 6973c5a4a950c5cf

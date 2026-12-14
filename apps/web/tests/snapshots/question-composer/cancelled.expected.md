@@ -48,4 +48,3 @@
     - img
     - text: 4.4K tokCache hit 97%
 - separator "Adjust transcript content width"
-- separator "Adjust transcript content width"

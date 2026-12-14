@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/sandbox/sandbox/README.md
 document:
-  en: 9a5f7dd46e39be42375e8576a155ee613c08659d
-  zh: e436e0ebe71256bb6b2994f519967e05e7acaf84
+  en: 0ca5e3b9745c4445bc3ab4f17d26c1bf8a75f82b
+  zh: 193eb60eb8fa808c33a190d02b457f16a6b12fe1
 /:
   en: 4308065a46738364
   zh: 2eb6ab7314e74976
@@ -75,8 +75,8 @@ document:
   en: 67c621ef55ec8320
   zh: ae4bb9162a49e9fb
 /deepseek-ai-dsh-sandbox/model-experience/escalation-request-and-outcome/what-the-model-sees:
-  en: c20128fa8f79c491
-  zh: 96173408d176b9e6
+  en: 0ba6278edeaf1667
+  zh: 6034d2540624e55f
 /deepseek-ai-dsh-sandbox/model-experience/escalation-request-and-outcome/token-effect:
   en: 1a7b54d68b045beb
   zh: 5dc6e824110c8fd8

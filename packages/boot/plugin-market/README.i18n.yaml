@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/boot/plugin-market/README.md
 document:
-  en: c7f3f327dfb6725f2f6e8428791f4704194e75a9
-  zh: 2121ae1fc80bdaa033225af14b9f17fa2d0651d2
+  en: 9dc88ca5ad567b3142246f988e8fbb048a344896
+  zh: cb3676264dc73da62fa424e73dc65688c1a3450f
 /:
   en: 847c61ab6dac5fd2
   zh: 4107ba58fbda723e
@@ -12,14 +12,14 @@ document:
   en: ee5478f5717295df
   zh: 75a03a6db791fc6b
 /deepseek-ai-dsh-plugin-market/summary:
-  en: 05b6a148b03fa0a4
-  zh: e5568747e1cf1d16
+  en: 39be1735e740f3af
+  zh: 41db0318575dbf8d
 /deepseek-ai-dsh-plugin-market/table-of-contents:
   en: 76368b6b1da79c80
   zh: 52384aee991ac542
 /deepseek-ai-dsh-plugin-market/use-this-package:
-  en: 949d46153cdc76e7
-  zh: 89885452799abef9
+  en: d6723dfa5c148ba1
+  zh: 5af0227551b9f24c
 /deepseek-ai-dsh-plugin-market/understand-the-implementation:
   en: 26dc21df047e6dfe
   zh: 8449b85f0707f6a2

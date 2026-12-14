@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/spill/spill-local/README.md
 document:
-  en: e3e06ff0cae2408ed5a1764f9f76a896275d1fb4
-  zh: 2c5c86c0ad586da027b86a2d0e8f626d9eb12518
+  en: f6f9924d5437de3632eb860df7473f7c1660f2a7
+  zh: f7ba4953ea340a1abb2a6f9007c5cfcbc2b34cf5
 /:
   en: 220445363ce07d52
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: 03fb82382012c1a3
   zh: dc9bd843a1da2f92
 /deepseek-ai-dsh-spill-local/config:
-  en: 066b88e2780fd369
-  zh: 44de9d3256b5424f
+  en: bf3cf3f7e6d52e05
+  zh: cff7f63f2faedc67
 /deepseek-ai-dsh-spill-local/startup-cleanup:
   en: f6fbf201c752894c
   zh: d1218e54967e6b4e

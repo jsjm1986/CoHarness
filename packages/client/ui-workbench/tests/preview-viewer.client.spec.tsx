@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 /** Viewer downloads and authorized file reads have independent lifetimes. */
-import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { previewRecoveryLabels } from './workspace-preview-resource.fixture.tsx'
-import { Component, Suspense } from 'react'
-import type { ComponentType, ReactNode } from 'react'
+import { Suspense } from 'react'
+import type { ComponentType } from 'react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SessionId, WorkspaceResourceOpenRequest } from '@deepseek-ai/dsh-client-runtime/client'
@@ -92,31 +92,28 @@ it('downloads only the selected viewer before metadata and discards late imports
 type Body = { default: ComponentType<{ label: string }> }
 
 function Viewer({ load, ready, show }: { load: () => Promise<Body>; ready: boolean; show: boolean }) {
-  const Body = usePreviewViewer(load, ready)
+  const Body = usePreviewViewer(load, ready, 'Unavailable', 'Retry')
   return <Suspense fallback={<p>Downloading viewer</p>}>{show && <Body label="Ready" />}</Suspense>
 }
 
-class ViewerFailure extends Component<{ children: ReactNode }, { failure: Error | undefined }> {
-  override state: { failure: Error | undefined } = { failure: undefined }
-  static getDerivedStateFromError(failure: Error) { return { failure } }
-  override render() {
-    return this.state.failure === undefined ? this.props.children : <p role="alert">{this.state.failure.message}</p>
-  }
-}
-
-it('observes preload rejection without mounting and preserves the same failure for the render boundary', async () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {})
+it('contains a failed preload locally and retries without disturbing another viewer', async () => {
   const pending = Promise.withResolvers<Body>()
-  const load = vi.fn(() => pending.promise)
-  const view = render(<ViewerFailure><Viewer load={load} ready={false} show={false} /></ViewerFailure>)
+  const load = vi.fn<() => Promise<Body>>().mockReturnValueOnce(pending.promise)
+    .mockResolvedValue({ default: ({ label }) => <p>{label}</p> })
+  const view = render(<Viewer load={load} ready={false} show={false} />)
   expect(load).not.toHaveBeenCalled()
-  view.rerender(<ViewerFailure><Viewer load={load} ready show={false} /></ViewerFailure>)
-  expect(load).toHaveBeenCalledOnce()
-  await act(async () => { pending.reject(new Error('viewer unavailable')) })
+  view.rerender(<Viewer load={load} ready show={false} />)
+  await act(async () => { pending.reject(new Error('unavailable')) })
   expect(view.queryByRole('alert')).toBeNull()
-  view.rerender(<ViewerFailure><Viewer load={load} ready show /></ViewerFailure>)
-  await waitFor(() => { expect(view.getByRole('alert').textContent).toBe('viewer unavailable') })
+  view.rerender(<Viewer load={load} ready show />)
+  await view.findByRole('alert')
   expect(load).toHaveBeenCalledOnce()
+  const other = render(<Viewer load={async () => ({ default: () => <p>Other</p> })} ready show />)
+  await other.findByText('Other')
+  fireEvent.click(view.getByRole('button', { name: 'Retry' }))
+  await view.findByText('Ready')
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(other.getByText('Other')).toBeTruthy()
 })
 
 it('reuses an import across readiness changes without mounting its viewer before successful content', async () => {

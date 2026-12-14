@@ -1,0 +1,5 @@
+{"storage":"shared","sourceRetirement":null,"canPrepare":true,"canPublish":false,"reviewed":false}
+{"storage":"shared","sourceRetirement":null,"canPrepare":true,"canPublish":true,"reviewed":true}
+{"storage":"node","sourceRetirement":"retiring","canPrepare":false,"canPublish":true,"reviewed":true}
+{"storage":"node","sourceRetirement":"retiring","canPrepare":false,"canPublish":false,"reviewed":true}
+{"storage":"node","sourceRetirement":"retiring","canPrepare":false,"canPublish":false,"reviewed":true}

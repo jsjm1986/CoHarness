@@ -63,6 +63,9 @@ describe('extractMarkdownPlainText', () => {
       .toBe('Status: <span data-state="ok">ready</span>')
     expect(extractMarkdownPlainText(block, { mode: 'first-paragraph' }))
       .toBe('<background-job-complete id="trajectory-ui-watch">')
+    expect(extractMarkdownPlainText(block, { omitHtml: true })).toBe('')
+    expect(extractMarkdownPlainText('Use <span>the</span> `Box<T>` when x < y and z > y', { omitHtml: true }))
+      .toBe('Use the Box<T> when x < y and z > y')
   })
 
   it('projects GFM tables, references, hard breaks, and block structure', () => {

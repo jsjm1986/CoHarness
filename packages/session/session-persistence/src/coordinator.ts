@@ -30,7 +30,7 @@ import type {
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { SessionFormatError, SessionFormatUnsupportedMigrationError } from '@deepseek-ai/dsh-session-format'
 import type { SessionFormatEvent, SessionFormatHeader } from '@deepseek-ai/dsh-session-format'
-import { logicalSessionAgentPreset, sessionLogicalFormatCatalog as sessionFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
+import { sessionLogicalFormatCatalog as sessionFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
 import type {
   SessionEventSuffix,
   SessionHandleInspection,
@@ -664,15 +664,6 @@ function migrateLegacyDispatchEvent(event: SessionEvent): SessionEvent {
   return event
 }
 
-/** Rename the pre-PTC preset id inside `agent-preset/selected` data. */
-function migrateLegacyPresetEvent(event: SessionEvent): SessionEvent {
-  const selectedType: string = 'agent-preset/selected'
-  if (event.type !== selectedType) return event
-  const data = asRecord(event.data)
-  if (data?.['agentPreset'] !== 'code') return event
-  return { ...event, data: { ...data, agentPreset: 'ptc' } } as unknown as SessionEvent
-}
-
 /** Rewrite a pre-PTC `tools-code-mode` plugin attribution on one message record. */
 function migrateLegacyPtcSource(message: Record<string, unknown>): Record<string, unknown> {
   const source = asRecord(message['source'])
@@ -732,13 +723,6 @@ function migrateLegacyPtcSources(event: SessionEvent): SessionEvent {
   }
 }
 
-/** Rename the pre-PTC preset id on one stored header. */
-function migrateLegacyPtcMeta(meta: SessionHeader): SessionHeader {
-  if (meta.agentPreset === undefined) return meta
-  const agentPreset = logicalSessionAgentPreset(meta.agentPreset)
-  return agentPreset === meta.agentPreset ? meta : { ...meta, agentPreset }
-}
-
 /** Read the identified message carried by one validated current event. */
 function eventMessageId(event: SessionEvent): PersistedMessageId | undefined {
   const data = asRecord(event.data)
@@ -755,8 +739,7 @@ function snapshotStoredEvents(events: readonly SessionEvent[], id: SessionId): S
     const migratedTurn = migrateLegacyTurnEndEvent(migratedStart, id)
     const migratedSteering = migrateLegacySteeringEvent(migratedTurn, id)
     const migratedDispatch = migrateLegacyDispatchEvent(migratedSteering)
-    const migratedPreset = migrateLegacyPresetEvent(migratedDispatch)
-    const migratedSource = migrateLegacyPtcSources(migratedPreset)
+    const migratedSource = migrateLegacyPtcSources(migratedDispatch)
     const snapshot = snapshotSessionEvent(migrateLegacyMessageEvent(migratedSource, id, messageIds))
     const messageId = eventMessageId(snapshot)
     if (messageId !== undefined) messageIds.set(snapshot.seq, messageId)
@@ -778,8 +761,7 @@ function normalizeStoredEvents(events: SessionEvent[], id: SessionId): SessionEv
     const migratedTurn = migrateLegacyTurnEndEvent(migratedStart, id)
     const migratedSteering = migrateLegacySteeringEvent(migratedTurn, id)
     const migratedDispatch = migrateLegacyDispatchEvent(migratedSteering)
-    const migratedPreset = migrateLegacyPresetEvent(migratedDispatch)
-    const migratedSource = migrateLegacyPtcSources(migratedPreset)
+    const migratedSource = migrateLegacyPtcSources(migratedDispatch)
     const normalized = migrateLegacyMessageEvent(migratedSource, id, messageIds)
     events[index] = normalized
     const messageId = eventMessageId(normalized)
@@ -1372,8 +1354,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
       if ((suffix.meta.version as number) !== currentMeta.version || suffix.events.some(needsLegacyPrefix)) {
         const whole = await this.readStoredPrefix(id, signal)
         return {
-          meta: whole.meta,
-          inheritedEventCount: whole.inheritedEventCount,
+          ...whole,
           fromSeq,
           events: whole.events.filter(event => event.seq >= fromSeq),
         }
@@ -1390,8 +1371,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     const whole = await this.readStoredPrefix(id, signal)
     // Sequential fallback: contiguous seqs from 0 make the suffix an index slice.
     return {
-      meta: whole.meta,
-      inheritedEventCount: whole.inheritedEventCount,
+      ...whole,
       fromSeq,
       events: whole.events.slice(fromSeq),
     }
@@ -1401,7 +1381,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
   private async readStoredPrefix(
     id: SessionId,
     signal?: AbortSignal,
-  ): Promise<SessionInspection> {
+  ): Promise<SessionInspection & Pick<SessionEventSuffix, 'publishedMigration'>> {
     signal?.throwIfAborted()
     const stored = await this.backend.loadStored(id, signal)
     signal?.throwIfAborted()
@@ -1410,17 +1390,19 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     const currentMeta = this.assertVersion(stored.meta)
     let events = normalizeStoredEvents(stored.events, id)
     let inheritedEventCount = SessionLogOffset(stored.inheritedEventCount)
+    let publishedMigration: SessionEventSuffix['publishedMigration']
     if ((stored.meta.version as number) !== currentMeta.version) {
       const migrated = migrateFormatEvents(stored.meta, stored.inheritedEventCount, events)
       if (this.backend.migrateStored !== undefined
         && (this.backend.supportsBodyMigration === true || canPublishMetadataOnlyMigration(events, migrated.events))) {
-        await this.backend.migrateStored(
+        const successor = await this.backend.migrateStored(
           stored,
           { meta: migrated.header, inheritedEventCount: migrated.inheritedEventCount },
           migrated.events,
           stored.revision,
           signal,
         )
+        if (successor !== undefined) publishedMigration = { source: stored.revision, successor }
       }
       events = migrated.events
       inheritedEventCount = migrated.inheritedEventCount
@@ -1431,6 +1413,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
       meta: structuredClone(currentMeta),
       inheritedEventCount,
       events,
+      ...publishedMigration === undefined ? {} : { publishedMigration },
     }
   }
 
@@ -1640,7 +1623,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
 
   private assertVersion(meta: SessionHeader): SessionHeader {
     const version: number = meta.version
-    if (version === sessionFormatCatalog.currentVersion) return migrateLegacyPtcMeta(meta)
+    if (version === sessionFormatCatalog.currentVersion) return meta
     if (version >= 0 && version < sessionFormatCatalog.currentVersion) {
       const migrated = sessionFormatCatalog.migrateHeader(meta as unknown as SessionFormatHeader) as unknown as SessionHeader
       return migrated

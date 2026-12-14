@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/attachment/userdoc-local/README.md
 document:
-  en: 88dc39ceed5fbd3353225e9de2cd93f2d568e984
-  zh: 570ac373ab2beb164174fb8b542fc3afd74d0617
+  en: 7c5cb9fece1c121bc359d1ccc3ba7424174d0fae
+  zh: 5d59aaffc0ddad23f68eb64e780d082c208531b7
 /:
   en: 4fe0e8dc7b86f757
   zh: 61495d48365178df
 /deepseek-ai-dsh-userdoc-local:
-  en: de9ea786cd62801d
-  zh: cf26ac243555daf9
+  en: 3d1b6f5f65038625
+  zh: 872d83b26d06a9c9
 /deepseek-ai-dsh-userdoc-local/summary:
   en: 0d64e4436c2fa3e0
   zh: 75757c6b0fe0c610
@@ -18,8 +18,8 @@ document:
   en: 6e16e3a9bf5fe84e
   zh: e3db917199cdd99e
 /deepseek-ai-dsh-userdoc-local/resumable-uploads:
-  en: a1982b4d6e972dee
-  zh: 4cb7b81e3d7df307
+  en: 059cbed2e2a8b6be
+  zh: beb652628b6d5bcd
 /deepseek-ai-dsh-userdoc-local/model-experience:
   en: 29ebe533d432708a
   zh: 9528fee6fc3b8ff5

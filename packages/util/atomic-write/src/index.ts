@@ -257,6 +257,7 @@ export interface FileLockOptions {
    * holding the lock, and leaving the default in place would fail every other
    * writer of the same file for the duration. Waiting is productive: a
    * contender that acquires the lock afterwards re-reads the committed state.
+   * A positive limit caps each delay and prevents another attempt at or after expiry.
    * Zero allows an immediate attempt and one retry after recovering an exited holder.
    */
   waitMs?: number
@@ -321,12 +322,14 @@ export async function withFileLock<T>(
       immediateRecoveryRetry = false
       continue
     }
+    const remaining = deadline - Date.now()
+    if (!recovered && remaining > 0) {
+      await pause(Math.min(delay, remaining), undefined, options?.signal === undefined ? {} : { signal: options.signal })
+      delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS)
+    }
     if (Date.now() >= deadline) {
       throw new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}`)
     }
-    if (recovered) continue
-    await pause(delay, undefined, { ...options?.signal === undefined ? {} : { signal: options.signal } })
-    delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS)
   }
   // `process.exit` abandons the `finally` release; the exit event still runs
   // synchronous listeners, so an owner leaving by an explicit exit does not

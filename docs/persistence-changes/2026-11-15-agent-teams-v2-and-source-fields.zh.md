@@ -87,7 +87,7 @@ changes:
 <a id="compatibility"></a>
 ## 兼容性
 
-全部变更在同一 Session 格式版本内读取兼容。`team/task` 负载从 version-1 对象扩为 v1|v2 联合体，已发布 v1 成员结构保持不变；已发布日志按 v1 变体解码，当前写入器只产出 v2。`team/member`、`team/message/queued`、`team/message/delivered`、`subagent/catalog` 的负载版本标记遵循相同的仅解码 v1 约定。`team/mode` 是仅由知情构建读取的新根事件。`ownerName`、`incomplete`、`stopReason` 均为历史记录中不存在的可选属性。不重写任何已提交代际。
+Session 格式版本保持不变。当前读取器仍能解码已发布的旧记录。这不保证旧读取器也能解码新记录。`team/task` 负载从 version-1 对象扩为 v1|v2 联合体，已发布 v1 成员结构保持不变；已发布日志按 v1 变体解码，当前写入器只产出 v2。`team/member`、`team/message/queued`、`team/message/delivered`、`subagent/catalog` 的负载版本标记遵循相同的仅解码 v1 约定。`team/mode` 是仅由知情构建读取的新根事件。`ownerName`、`incomplete`、`stopReason` 均为历史记录中不存在的可选属性。不重写任何已提交代际。
 
 <a id="verification"></a>
 ## 验证

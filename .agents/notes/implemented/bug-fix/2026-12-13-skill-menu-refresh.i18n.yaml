@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-skill-menu-refresh.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-skill-menu-refresh.md
+document:
+  en: e45ecd665984353e2bb2ad33460ca9785ab1eaf6
+  zh: cc794165e96748bfe354aac550bbe96a575e73b3
+/agent-note-skill-discovery-on-menu-opening:
+  en: 1474541e288eb236
+  zh: 5b5bb920f6700f26
+/agent-note-skill-discovery-on-menu-opening/problem:
+  en: e53c51a468fd2952
+  zh: a9d789eb00c4ee32
+/agent-note-skill-discovery-on-menu-opening/decision:
+  en: b606e2011f44d06e
+  zh: a34684b639152cac
+/agent-note-skill-discovery-on-menu-opening/alternatives-considered:
+  en: 2169f369d0eceed4
+  zh: 35aeaba185318db0
+/agent-note-skill-discovery-on-menu-opening/consequences:
+  en: 04900914d7be7feb
+  zh: ddd5ebf8aec45e30

@@ -26,7 +26,7 @@ Cordis provides several event modes for different interaction contracts.
 
 ### emit — broadcast
 
-Every listener runs synchronously and return values are ignored:
+`emit` calls listeners synchronously in order. If a listener throws synchronously, the exception propagates to the caller and the remaining listeners do not run. `emit` ignores return values and does not await promises.
 
 ```ts ignore-check
 // Emit
@@ -55,7 +55,7 @@ ctx.on('some-check', (input) => {
 
 ### serial — ordered execution
 
-Listeners run in registration order and asynchronous results are awaited. The first result other than `null`, `false`, or `undefined` stops further execution:
+`serial` awaits each listener in queue order. A listener registered later with `prepend: true` goes to the front of the queue. `serial` returns the first value other than `null`, `false`, or `undefined` and skips the remaining listeners.
 
 ```ts ignore-check
 await ctx.serial('setup-phase', context)

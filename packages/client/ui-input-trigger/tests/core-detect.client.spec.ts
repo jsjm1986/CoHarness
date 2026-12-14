@@ -33,6 +33,14 @@ describe('detectTrigger word boundaries', () => {
     expect(atEnd('foo_1@bar')).toBeNull()
   })
 
+  it('checks the complete character before a slash while retaining UTF-16 caret offsets', () => {
+    expect(atEnd('字/go')).toBeNull()
+    expect(atEnd('𠀀/go')).toBeNull()
+    expect(atEnd('𝟙/go')).toBeNull()
+    expect(atEnd('字。/go')).toMatchObject({ trigger: '/', span: { start: 2, end: 5 } })
+    expect(atEnd('🙂/go')).toMatchObject({ trigger: '/', span: { start: 2, end: 5 } })
+  })
+
   it('does not trigger on URL slashes', () => {
     // Both '//' slashes: first blocked by the ':' rule, second by the '/' rule.
     expect(atEnd('https://example')).toBeNull()

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-preset-roster-read-order.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-preset-roster-read-order.md
+document:
+  en: 83b0cc91a8cc2471bfff2d037ba0786e2e7fd6de
+  zh: fcfd92193067477c8bf73a3db43c9fa837f45f76
+/agent-note-preset-roster-read-order:
+  en: 46733cdf6f183341
+  zh: 7902809ffb99bceb
+/agent-note-preset-roster-read-order/problem:
+  en: d452ed4f39782d7e
+  zh: de14e364d3e45436
+/agent-note-preset-roster-read-order/decision:
+  en: cb72296e20507410
+  zh: f149b83c1813808c
+/agent-note-preset-roster-read-order/alternatives-considered:
+  en: bc0eec1858feac8c
+  zh: e230f2748f9437e2
+/agent-note-preset-roster-read-order/consequences:
+  en: 4c231e9f249f9f17
+  zh: a5bc111354c62cc5

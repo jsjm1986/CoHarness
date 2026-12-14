@@ -49,7 +49,7 @@ const { items, truncated, omitted } = retainer.finish()
 import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
 
 const out = new TextRetainer({ kind: 'headTail', headBytes: headCap, tailBytes: tailCap })
-child.stdout.on('data', (chunk: Buffer) => { out.push(chunk) })
+for await (const chunk of child.stdout) { out.push(chunk) }
 const { text, omittedBytes } = out.finish()
 ```
 
@@ -112,7 +112,7 @@ The library is built on one separation: it owns the mechanical question of what 
 
 ### Two retainers, two resource models
 
-`ItemRetainer` bounds ordered logical units and keeps only the first `maxItems`; the caller keeps pushing every observed unit so the omission count is exact. `TextRetainer` bounds bytes with one shared prefix/suffix accumulator: `head` is prefix-only, `tail` is suffix-only, `headTail` is both, and the accumulator holds at most `headBytes + tailBytes + one chunk` in memory, so a large stream does not accumulate unbounded.
+`ItemRetainer` bounds ordered logical units and keeps only the first `maxItems`; the caller keeps pushing every observed unit so the omission count is exact. `TextRetainer` bounds bytes with one shared prefix/suffix accumulator: `head` is prefix-only, `tail` is suffix-only, `headTail` is both, and the accumulator owns the bytes it keeps. Retired chunks release their buffers immediately. A partially retained chunk can hold at most one extra tail window of backing bytes.
 
 ### How the budget facts stay honest
 

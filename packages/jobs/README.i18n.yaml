@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/jobs/README.md
 document:
-  en: dcc16de1cae45418e4c3191bfc9678eb3d88020b
-  zh: b6a5676cd6ce9a54286284f1359140d86c288db4
+  en: d61252db3bbef7cc0f349125cd05027c4422261a
+  zh: 4b1282d43d625204a51c8dfd221dfbc4b7421ca9
 /:
   en: b25bee480c2d5ffb
   zh: 8c10268ce42d83b1
@@ -12,8 +12,8 @@ document:
   en: d8461ef8c073603a
   zh: f8aeb3e919c41256
 /jobs-background-job-capability-family/summary:
-  en: 6c7629a9fdaadbe6
-  zh: 60314e79eaec6446
+  en: beef6a24affd1539
+  zh: bf5bb3357c084c06
 /jobs-background-job-capability-family/table-of-contents:
   en: 1eb35b015a6c423f
   zh: a8a3dceee2c9e943

@@ -454,6 +454,20 @@ describe('tool-str-replace-editor', () => {
     expect(await readFile(newline, 'utf8')).toBe('one\n\nthree')
   })
 
+  it.each([
+    ['ababa', 'aba', [1, 1]],
+    ['aaaaa', 'aaa', [1, 1, 1]],
+    ['a\na\na', 'a\na', [1, 2]],
+  ] as const)('leaves overlapping matches in %j unchanged', async (content, oldStr, lines) => {
+    const { ctx, root, owner } = await setup()
+    const path = join(root, 'overlap.txt')
+    await writeFile(path, content)
+    const result = await call(ctx, owner, { command: 'str_replace', path, old_str: oldStr, new_str: 'x' })
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain(`Multiple occurrences of old_str \`${oldStr}\` in lines [${lines.join(', ')}]`)
+    expect(await readFile(path, 'utf8')).toBe(content)
+  })
+
   it('uses old_str-only replacement failures and rejects relative paths', async () => {
     const { ctx, root, owner } = await setup()
     const ambiguous = join(root, 'ambiguous.txt')

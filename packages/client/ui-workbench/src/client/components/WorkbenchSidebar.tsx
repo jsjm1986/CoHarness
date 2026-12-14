@@ -5,6 +5,7 @@ import type {
 // Type-only: the region hole's SlotMap merge and the display hole's merge.
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { ConversationViewportSnapshot, ProjectUiPolicySnapshot, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import { IconCloseOutline16, IconLogoutOutline16, IconPlusOutline16, relativeTime, StateDot, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { paneIdentity, ScopeTile } from './ScopeTile.tsx'
@@ -17,6 +18,8 @@ export interface WorkbenchSidebarInjected {
   hooks: {
     /** Current conversation viewport state (mode, pane order, active pane, ratios). */
     viewport: HostObservable<ConversationViewportSnapshot>
+    /** Effective bindings for pane navigation. */
+    shortcuts: HostObservable<readonly ShortcutCatalogEntry[]>
     /** Account scope policy: each row's tile resolves the pane's own steward tone. */
     projectPolicy: HostObservable<ProjectUiPolicySnapshot>
   }
@@ -47,10 +50,11 @@ export type WorkbenchSidebarProps =
  * @returns the workbench panel.
  */
 export function WorkbenchSidebar({
-  useViewport, useSessions, useWorkspaces, useProjectPolicy, actions,
+  useViewport, useShortcuts, useSessions, useWorkspaces, useProjectPolicy, actions,
   focusPane, removePane, setPaneRatios, exitWorkbench, renderSlot, t,
 }: WorkbenchSidebarProps) {
   const viewport = useViewport(state => state)
+  const shortcuts = useShortcuts(rows => rows)
   const sessions = useSessions(state => state)
   const workspaces = useWorkspaces(state => state)
   const policy = useProjectPolicy(state => state)
@@ -71,6 +75,9 @@ export function WorkbenchSidebar({
           <div className={css.sidebarPanes} role="list" aria-label={t('panes')}>
             {paneIds.length === 0 && <p className={css.sidebarEmpty}>{t('panesEmpty')}</p>}
             {paneIds.map((id, index) => {
+              const shortcut = shortcuts.find(row => row.id === `workbench.pane${index + 1}` && row.keys.length > 0
+                && row.issue === null && row.conflicts.length === 0
+                && (row.aria !== undefined || row.binding?.secondCode !== undefined))
               const summary = sessions.byId[id]
               const state = stateOf(summary)
               const status = summary === undefined ? 'notLoaded' : state === 'warning' ? 'waiting' : state === 'ongoing' ? 'running' : 'ready'
@@ -88,12 +95,13 @@ export function WorkbenchSidebar({
                     type="button"
                     className={css.sidebarPaneFocus}
                     aria-current={active || undefined}
+                    aria-keyshortcuts={shortcut?.aria}
                     title={t('focusPaneN', { n: index + 1 })}
                     onClick={() => { focusPane(id) }}
                   >
-                    <span className={css.sidebarPaneIndex} aria-hidden="true">
+                    <span className={css.sidebarPaneIndex} data-bound={shortcut ? true : undefined} aria-hidden="true">
                       <span className={css.sidebarPaneNum}>{index + 1}</span>
-                      <span className={css.sidebarPaneKey}>⌘{index + 1}</span>
+                      {shortcut && <span className={css.sidebarPaneKey}>{shortcut.keys.join('')}</span>}
                     </span>
                     <ScopeTile name={identity.scopeName} tone={identity.tone} />
                     <span className={css.sidebarPaneText}>

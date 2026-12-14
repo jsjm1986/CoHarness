@@ -933,7 +933,10 @@ describe('HarnessSdkJsonRpcServer', () => {
     }
   })
 
-  it('uses the recorded local flag when start was missed and ignores remote runs', async () => {
+  it.each([
+    { maxTokensAsSuccess: true, status: 'ok' },
+    { maxTokensAsSuccess: false, status: 'error' },
+  ])('maps local child max-tokens to $status after a missed start and ignores remote runs', async ({ maxTokensAsSuccess, status }) => {
     const storageDir = await mkdtemp(join(tmpdir(), 'dsh-jsonrpc-subagent-fallback-'))
     const ctx = await makeHarness(storageDir)
     let parentHandle: AgentHandle | undefined
@@ -981,7 +984,7 @@ describe('HarnessSdkJsonRpcServer', () => {
         signal: new AbortController().signal,
       })
       const transport = new FakeTransport()
-      const server = new HarnessSdkJsonRpcServer(ctx, transport, { maxTokensAsSuccess: true })
+      const server = new HarnessSdkJsonRpcServer(ctx, transport, { maxTokensAsSuccess })
 
       missedStartResult.resolve({ output: [], stopReason: 'max-tokens' })
       await missedStartRun.result
@@ -1019,7 +1022,7 @@ describe('HarnessSdkJsonRpcServer', () => {
           agentId: 'fallback-child-session',
           parentSessionId: 'fallback-parent',
           childSessionId: 'fallback-child-session',
-          status: 'ok',
+          status,
           stopReason: 'max-tokens',
         },
       })

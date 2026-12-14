@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react'
 import type { StartedToolCall, ToolResultNode } from '@deepseek-ai/dsh-client-runtime/client'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
-import { classifyTool, formatToolBody, resultText, toolRowModel } from '../src/client/tool/models/tool-call-model.ts'
+import { classifyTool, formatToolBody, relativizeToCwd, resultText, toolRowModel } from '../src/client/tool/models/tool-call-model.ts'
 import { localizeAutoReviewDenial, normalizeAutoReviewReason } from '../src/client/tool/models/auto-review-denial.ts'
 import { ToolRow } from '../src/client/tool/components/ToolRow.tsx'
 import { GenericToolCard, type GenericToolCardProps } from '../src/client/tool/toolviews/GenericToolCard.tsx'
@@ -158,6 +158,13 @@ describe('tool-call-model', () => {
     expect(toolRowModel('read', result({ call, parentCallId: 'outer' }), '/original').filePath).toBeUndefined()
     expect(toolRowModel('read', result({ call, isError: true }), '/original').filePath).toBeUndefined()
     expect(toolRowModel('read', running({ name: 'read', argsRaw: '{"file_path":"/absolute/note.txt"}' })).filePath).toBe('/absolute/note.txt')
+  })
+
+  it('matches mixed Windows root separators and preserves the displayed suffix', () => {
+    expect(relativizeToCwd('C:/work/app/src\\main.ts', 'C:\\work\\app')).toBe('src\\main.ts')
+    expect(relativizeToCwd('C:\\work\\app\\src/main.ts', 'C:/work/app/')).toBe('src/main.ts')
+    expect(relativizeToCwd('\\\\desk\\share\\app/a.txt', '//desk/share/app')).toBe('a.txt')
+    expect(relativizeToCwd('C:/work/app-old/note.md', 'C:\\work\\app')).toBe('C:/work/app-old/note.md')
   })
 
   it('displays workspace-rooted paths relative to the session cwd', () => {

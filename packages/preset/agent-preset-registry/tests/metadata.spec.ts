@@ -99,6 +99,12 @@ describe('rendering display metadata', () => {
     expect(renderPresetMetadata({ name: '标准模式', order: 1 })).toBe('name: 标准模式\norder: 1\n')
   })
 
+  it('omits non-finite orders and keeps the other display fields', () => {
+    expect(renderPresetMetadata({ name: '标准模式', order: Infinity })).toBe('name: 标准模式\n')
+    expect(renderPresetMetadata({ order: NaN })).toBeUndefined()
+    expect(renderPresetMetadata({ order: 0 })).toBe('order: 0\n')
+  })
+
   it('omits an absent field rather than writing it blank', () => {
     expect(renderPresetMetadata({ name: '极简模式' })).toBe('name: 极简模式\n')
     // Description without a name is legal too: the picker falls back to the id.

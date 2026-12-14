@@ -37,7 +37,7 @@ export interface CordisInventorySnapshot {
 
 /** Inventory source: an observable of the rows plus the read trigger. */
 export interface CordisInventory extends HostObservable<CordisInventorySnapshot> {
-  /** Read the registry unless a read is already in flight. */
+  /** Invalidate the registry. Changes during a read share one follow-up read. */
   refresh(): void
   /** Obtain the first successful registry read, retrying an overlapping failed read once. */
   ensure(): void
@@ -60,6 +60,7 @@ export function createCordisInventory(
   const listeners = new Set<() => void>()
   let snapshot: CordisInventorySnapshot = { rows: [], removed: new Set(), read: false }
   let inFlight: Promise<void> | undefined
+  let invalidated = false
   // Bumped by reset; a read whose generation is stale publishes nothing.
   let generation = 0
 
@@ -69,11 +70,15 @@ export function createCordisInventory(
   }
 
   const refresh = (): void => {
-    if (inFlight !== undefined) return
+    if (inFlight !== undefined) {
+      invalidated = true
+      return
+    }
+    invalidated = false
     const issued = generation
     inFlight = port.inventory().then(
       (rows) => {
-        if (issued !== generation) return
+        if (issued !== generation || invalidated) return
         const removed = new Set(snapshot.removed)
         const live = new Set(rows.map(row => row.pluginId))
         for (const previous of snapshot.rows) {
@@ -82,7 +87,7 @@ export function createCordisInventory(
         publish({ rows, removed, read: true })
       },
       (error: unknown) => {
-        if (issued !== generation) return
+        if (issued !== generation || invalidated) return
         onError(error)
         // A failed read keeps whatever was shown and says why: dropping the
         // rows would turn a transient wire failure into "nothing is defined".
@@ -93,7 +98,11 @@ export function createCordisInventory(
           error: error instanceof Error ? error.message : 'reading the cordis inventory failed',
         })
       },
-    ).then(() => { if (issued === generation) inFlight = undefined })
+    ).then(() => {
+      if (issued !== generation) return
+      inFlight = undefined
+      if (invalidated) refresh()
+    })
   }
 
   return {
@@ -107,7 +116,7 @@ export function createCordisInventory(
       if (snapshot.read) return
       if (inFlight === undefined) { refresh(); return }
       const issued = generation
-      void inFlight.then(() => { if (issued === generation && !snapshot.read) refresh() })
+      void inFlight.then(() => { if (issued === generation && !snapshot.read && inFlight === undefined) refresh() })
     },
     retire: (pluginId) => {
       const removed = new Set(snapshot.removed)
@@ -116,6 +125,7 @@ export function createCordisInventory(
     },
     reset: () => {
       generation += 1
+      invalidated = false
       inFlight = undefined
       publish({ rows: [], removed: snapshot.removed, read: false })
     },

@@ -36,6 +36,17 @@ describe('projectUserText', () => {
     expect(found.every(chip => chip.kind === 'session')).toBe(true)
   })
 
+  it('keeps file and folder tokens intact beside shorter session labels', () => {
+    const { container } = render(<>{projectUserText('@report, @report.md @report/sub/ @new task!', ['report', 'new task'])}</>)
+    expect(chips(container)).toEqual([
+      { label: 'report', kind: 'session', title: '@report' },
+      { label: 'report.md', kind: 'file', title: '@report.md' },
+      { label: 'sub', kind: 'folder', title: '@report/sub/' },
+      { label: 'new task', kind: 'session', title: '@new task' },
+    ])
+  })
+
+
   it('decorates a /name token only when the caller names it, under the chosen kind', () => {
     const { container } = render(<>{projectUserText('run /review and /unknown', [], ['review'], 'command')}</>)
     expect(chips(container)).toEqual([{ label: '/review', kind: 'command', title: '/review' }])

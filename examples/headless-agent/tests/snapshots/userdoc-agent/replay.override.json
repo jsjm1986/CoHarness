@@ -13,6 +13,16 @@
     "kind": "chunks",
     "chunks": [
       { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "tool-call-delta", "index": 0, "id": "call_userdoc_list_next", "name": "userdoc_list", "argumentsDelta": "{\"query\":\"annual\",\"offset\":1}" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_userdoc_list_next", "name": "userdoc_list", "arguments": "{\"query\":\"annual\",\"offset\":1}" } },
+      { "type": "usage", "usage": { "inputTokens": 25, "outputTokens": 5 } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
       { "type": "tool-call-delta", "index": 0, "id": "call_userdoc_read", "name": "userdoc_read", "argumentsDelta": "{\"doc_id\":\"annual.txt\"}" },
       { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_userdoc_read", "name": "userdoc_read", "arguments": "{\"doc_id\":\"annual.txt\"}" } },
       { "type": "usage", "usage": { "inputTokens": 30, "outputTokens": 5 } },
@@ -22,10 +32,20 @@
   {
     "kind": "chunks",
     "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "tool-call-delta", "index": 0, "id": "call_userdoc_continue", "name": "userdoc_read", "argumentsDelta": "{\"doc_id\":\"annual.txt\",\"offset\":2,\"cursor\":\"13:2:line:4c1dcc12b153e3ef\"}" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "call_userdoc_continue", "name": "userdoc_read", "arguments": "{\"doc_id\":\"annual.txt\",\"offset\":2,\"cursor\":\"13:2:line:4c1dcc12b153e3ef\"}" } },
+      { "type": "usage", "usage": { "inputTokens": 40, "outputTokens": 5 } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
       { "type": "block-start", "index": 0, "blockType": "text" },
       { "type": "text-delta", "index": 0, "text": "PERSONAL_DOCUMENT_OK" },
       { "type": "block-end", "index": 0, "block": { "type": "text", "text": "PERSONAL_DOCUMENT_OK" } },
-      { "type": "usage", "usage": { "inputTokens": 40, "outputTokens": 2 } },
+      { "type": "usage", "usage": { "inputTokens": 50, "outputTokens": 2 } },
       { "type": "finish", "reason": { "kind": "stop" } }
     ]
   }

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/core.md
 document:
-  en: d6eb830699e0922d1ca39e811c9732ba8db69501
-  zh: 5e7fec3bc723b4a2cb9a805d5de85c80701ea3c1
+  en: 5b78ece16f281db35fe60c2ac8b958e96bf026a5
+  zh: da4f3df3c396dc200aa1f8338ba6bff83d83f28b
 /core:
   en: f6ae07d8902e8edf
   zh: c92fef531c6da331
@@ -24,8 +24,8 @@ document:
   en: 3a584894fb6eed5f
   zh: 4855dab5d941b860
 /core/sessions:
-  en: 097dda3a151878db
-  zh: 9d01aca5694f2ddc
+  en: 462fadf4c903826d
+  zh: 0926661e4ab94382
 /core/tooldefinition:
   en: d926a9b80aada2e5
   zh: 7e191ba5dab904df
@@ -36,5 +36,5 @@ document:
   en: 6c07c74d7a2da49f
   zh: 82b1f93baa0ff2aa
 /core/repo-wide-type-patterns/branded-ids:
-  en: 4331470d40186f9c
-  zh: 8972e70b51497413
+  en: 5c2b0b075f87482f
+  zh: 4a7d95bebe6bfd4e

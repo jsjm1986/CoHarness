@@ -36,8 +36,10 @@ export type OfficeOperationOutput =
   }
   | { readonly kind: 'file'; readonly data: Uint8Array; readonly pageCount?: number; readonly missingFonts: string[] }
 
-/** Output kind produced by each operation. */
-export type OutputOf<O extends OfficeOperation> = Extract<OfficeOperationOutput, { kind: O['kind'] extends 'convert' | 'recalculate' ? 'file' : O['kind'] }>
+type OutputKind<K extends OfficeOperation['kind']> = K extends 'convert' | 'recalculate' ? 'file' : K
+
+/** Each operation in a union contributes its own output kind. */
+export type OutputOf<O extends OfficeOperation> = Extract<OfficeOperationOutput, { kind: OutputKind<O['kind']> }>
 
 /** One admitted operation on an authorized source. */
 export interface QueueRequest<O extends OfficeOperation = OfficeOperation> {
@@ -129,7 +131,8 @@ export class ConversionQueue {
    * Admit metadata before loading source bytes and share conversion across authorized readers.
    * @param request - already-authorized metadata and deferred bounded source read.
    * @param signal - this reader's cancellation; the final reader cancels shared work.
-   * @returns independent output bytes; busy or canceled readers reject without releasing active engine capacity early.
+   * @returns independent output bytes. A failed copy rejects the current and remaining readers.
+   * Busy or canceled readers reject without releasing active engine capacity early.
    */
   async read<O extends OfficeOperation>(request: QueueRequest<O>, signal?: AbortSignal): Promise<QueueResult<O>> {
     // The stored output was produced for this request's operation kind.
@@ -299,7 +302,11 @@ export class ConversionQueue {
         while (this.aliases.size > this.config.maxSourceEntries) this.aliases.delete(this.aliases.keys().next().value as string)
       }
     }
-    for (const reader of job.readers) { this.release(reader); reader.resolve(this.copy(result)) }
+    for (const reader of job.readers) {
+      const output = this.copy(result)
+      this.release(reader)
+      reader.resolve(output)
+    }
   }
   private retain(result: Stored): void {
     const bytes = outputBytes(result)

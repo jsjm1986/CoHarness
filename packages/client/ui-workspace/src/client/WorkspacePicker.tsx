@@ -9,7 +9,7 @@
  * occupant's own create-folder affordance already covers creating one.
  */
 import type { ReactNode, RefObject } from 'react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Button, IconFolderClose16, IconPlusOutline16, Menu, Modal, type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -162,13 +162,18 @@ export function WorkspacePickFlow({
       setErrorOpen(true)
     })
 
+  const closePicker = useCallback((): void => {
+    pickGeneration.current += 1
+    onClose()
+  }, [onClose])
+
   const openDirectoryFlow = useCallback((): void => {
     flowRuntime.current = workspaceSnapshot.directoryRuntime ?? null
-    onClose()
+    closePicker()
     setErrorOpen(false)
     setModalError(null)
     setFlowOpen(true)
-  }, [onClose, workspaceSnapshot.directoryRuntime])
+  }, [closePicker, workspaceSnapshot.directoryRuntime])
 
   // A menu exists to disambiguate between targets. With no workspaces listed
   // and the add action the only entry left, the anchor gesture IS that action:
@@ -180,6 +185,11 @@ export function WorkspacePickFlow({
   // made unnecessary; the add-only surface lists nothing and never waits.
   const listSettled = addOnly || workspaceSnapshot.phase === 'ready'
   const addIsTheOnlyEntry = !pinAdd && listSettled && addEntries.length === 1
+  const menuOpen = open && !addIsTheOnlyEntry && !menuIsEmpty
+  useLayoutEffect(() => {
+    if (menuOpen) return () => { pickGeneration.current += 1 }
+  }, [menuOpen])
+
   // `flowBusy` gates this exactly as it disables the equivalent menu entry: a
   // pick still being adopted owns the surface until it settles.
   useEffect(() => {
@@ -205,7 +215,6 @@ export function WorkspacePickFlow({
 
   const handleSelect = (id: string): void => {
     if (id === ADD_WORKSPACE) {
-      pickGeneration.current += 1
       openDirectoryFlow()
       return
     }
@@ -249,13 +258,13 @@ export function WorkspacePickFlow({
   return (
     <>
       <Menu
-        open={open && !addIsTheOnlyEntry && !menuIsEmpty}
+        open={menuOpen}
         anchor={null}
         items={items}
         {...pinAdd ? { footer: addEntries } : {}}
         selectedId={selectedId}
         onSelect={handleSelect}
-        onClose={onClose}
+        onClose={closePicker}
         side={side}
         portal
         getAnchorRect={getAnchorRect}

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/test-support/session-snapshot/README.md
 document:
-  en: 039d5e6358dd90bd92cf50f5af075eecbf1a3a13
-  zh: 0b6aaf2fa8df2c757c9d363fa4f68a443c7eaeeb
+  en: 51282639903d53547520bc6ca06ac3d83339b5d8
+  zh: c2b809458c1e24871737e6eea7250cfa4e02ee67
 /:
   en: 35f64a68381efbd0
   zh: dd2c508ba263d788
@@ -21,8 +21,8 @@ document:
   en: 594ad1f3e6f02054
   zh: 7ca4f565976704be
 /deepseek-ai-dsh-session-snapshot/use-this-package/writing-a-snapshot-suite:
-  en: f318ce4ef04767d4
-  zh: 715a6411cc8ad131
+  en: bd609e21bf6d68af
+  zh: 4430479759ea5fb1
 /deepseek-ai-dsh-session-snapshot/use-this-package/record-replay-and-refresh:
   en: 4c4b1d6a459d2dc6
   zh: 10c1bb216c50fea8
@@ -45,8 +45,8 @@ document:
   en: 1510b3b09c3bd553
   zh: 1931fba0891f7d65
 /deepseek-ai-dsh-session-snapshot/understand-the-implementation/data-flow:
-  en: a71c8ab2e78798c5
-  zh: 419cebed1c023fbf
+  en: 4df090c99a52a04f
+  zh: d03fcf5a37085676
 /deepseek-ai-dsh-session-snapshot/further-exploration:
   en: 84279d50373a156a
   zh: fcd600bf386f6efe
@@ -57,8 +57,8 @@ document:
   en: ca75c51c89c2c9b0
   zh: ae5eece628147ab8
 /deepseek-ai-dsh-session-snapshot/known-limitations-and-deferred-work:
-  en: 42e871839dddaf6d
-  zh: b7ab1d313527612b
+  en: b22fb78017fd4913
+  zh: 0f9e63fe1bf8aa53
 /deepseek-ai-dsh-session-snapshot/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

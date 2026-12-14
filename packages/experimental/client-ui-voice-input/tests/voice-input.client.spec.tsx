@@ -98,6 +98,11 @@ it('keeps provider and language fixed and preserves conflicting text for explici
   act(() => { b.readiness.set({ ...state, catalog: { ...state.catalog!, selection: { providerId: id, language: 'en' } } }) })
   stop()
   const insert = await screen.findByRole('button', { name: zh.insert })
+  for (const phase of ['adjudicating', 'submitting', 'claimed', 'plain'] as const) {
+    b.view.rerender(<VoiceInput {...b.props} input={{ ...b.props.input, phase }} />)
+    expect(screen.getByRole('button', { name: zh.insert })).toHaveProperty('disabled', phase === 'adjudicating' || phase === 'submitting')
+    expect(screen.getByRole('button', { name: zh.discard })).toHaveProperty('disabled', false)
+  }
   expect(b.transcribe).toHaveBeenCalledWith(expect.objectContaining({ language: 'auto' }), expect.any(AbortSignal))
   fireEvent.click(insert)
   expect(screen.getByRole('button', { name: zh.insert })).toBeTruthy()
@@ -137,6 +142,12 @@ it('keeps empty-speech and service errors inside the toolbar with retry and dism
   b.transcribe.mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/internal', 'offline', {}) })
   stop()
   await screen.findByText('语音识别失败：offline')
+  const feedback = screen.getByRole('status')
+  expect(feedback.tabIndex).toBe(0)
+  feedback.focus()
+  expect(document.activeElement).toBe(feedback)
+  expect(feedback.title).toBe('语音识别失败：offline')
+
   fireEvent.click(screen.getByRole('button', { name: zh.cancel }))
   expect(screen.getByRole('button', { name: zh.start })).toBeTruthy()
 })
