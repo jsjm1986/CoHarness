@@ -304,7 +304,7 @@
         "properties": {
           "files": {
             "type": "array",
-            "description": "Usually the 1-2 most important deliverables; at most 4 per call.",
+            "description": "Choose only the most important deliverables. Include at most 8 per call.",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -1099,7 +1099,7 @@
           "properties": {
             "files": {
               "type": "array",
-              "description": "Usually the 1-2 most important deliverables; at most 4 per call.",
+              "description": "Choose only the most important deliverables. Include at most 8 per call.",
               "items": {
                 "type": "object",
                 "additionalProperties": false,

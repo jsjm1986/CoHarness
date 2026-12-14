@@ -6,68 +6,57 @@
 
 ## 工具插件
 
-创建 `greet-tool.ts`，将它放在 `tmp/cordis-tutorial` 中：
+下面的 `greet-tool` 插件用 `defineTool` 声明参数和返回值。模型可以看到参数的 JSON Schema，工具执行前会校验传入的参数。`output.render` 把返回值转换为工具结果内容。
 
-```ts
-import type { Context } from '@deepseek-ai/cordis'
-import { defineTool } from '@deepseek-ai/dsh-tools'
-
-export const name = 'greet-tool'
-export const inject = ['tools']
-
-export function apply(ctx: Context) {
-  ctx.tools.register(defineTool({
-    name: 'greet',
-    description: 'Greet the named person.',
-    parameters: {
-      name: { type: 'string', required: true, description: 'Who to greet' },
-    },
-    output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: value }],
-    },
-    async execute(args) {
-      return `Hello, ${args.name}!`
-    },
-  }))
-}
-```
-
-这里的每个模式都来自前几章：`inject: ['tools']`（[第 3 章](03-services.zh.md)）会让插件等待工具注册表就绪；`ctx.tools.register(...)` 会把注册 disposer 附着到插件（[第 2 章](02-lifecycle-and-effects.zh.md)），因此卸载时会注销工具。`defineTool` 将 `parameters` 规约转换为向模型展示的 JSON Schema，推导 `args` 的类型，并在 `execute` 运行前校验模型提供的参数。工具返回由 `output.schema` 声明的规范值；`output.render` 则作为 Native renderer（原生渲染器），另行生成可持久化的结果内容。
+如[第 3 章](03-services.zh.md)所述，`inject: ['tools']` 让插件等待工具注册表就绪。`ctx.tools.register(...)` 绑定注册项的[生命周期](02-lifecycle-and-effects.zh.md)，卸载插件时会注销工具。
 
 ## 观察插件
 
-创建 `tool-logger.ts`。这是一个独立插件，通过 harness 的 `tools/result` 事件观察应用中的每次工具调用：
-
-```ts
-import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-tools'
-
-export const name = 'tool-logger'
-export const inject = ['tools']
-
-export function apply(ctx: Context) {
-  ctx.on('tools/result', (exec, result) => {
-    const text = result.content
-      .map(block => (block.type === 'text' ? block.text : ''))
-      .join('')
-    console.log(`[tool-logger] ${exec.name} -> ${text}`)
-  })
-}
-```
-
-`import type {} from '@deepseek-ai/dsh-tools'` 行会引入该包的声明合并，使 `'tools/result'` 及其 payload 具有类型。这与第 4 章导入 `stats.ts` 的做法相同，只是扩展到了包级别。
+独立的 `tool-logger` 插件监听 `tools/result`，输出每次调用的工具名和文本结果。导入 `defineTool` 时，TypeScript 也会加载该包的事件类型声明。
 
 ## 组合并运行
 
-新建 `demo.ts`。独立示例需要在当前作用域注册一个执行器。依次等待原生执行器、结果监听器和工具注册完成，再用 `ToolCallId` 标识一次模拟调用。已有执行器的基础组合只需加载工具和监听器。
+在 `tmp/cordis-tutorial` 中新建 `demo.ts`。独立示例需要在当前作用域注册一个执行器。依次等待原生执行器、结果监听器和工具注册完成，再用 `ToolCallId` 标识一次模拟调用。已有执行器的基础组合只需加载工具和监听器。
 
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import * as native from '@deepseek-ai/dsh-tool-executor-native'
-import * as greet from './greet-tool.ts'
-import * as logger from './tool-logger.ts'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+
+const greet = {
+  name: 'greet-tool',
+  inject: ['tools'],
+  apply(ctx: Context) {
+    ctx.tools.register(defineTool({
+      name: 'greet',
+      description: 'Greet the named person.',
+      parameters: {
+        name: { type: 'string', required: true, description: 'Who to greet' },
+      },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+      },
+      async execute(args) {
+        return `Hello, ${args.name}!`
+      },
+    }))
+  },
+}
+
+const logger = {
+  name: 'tool-logger',
+  inject: ['tools'],
+  apply(ctx: Context) {
+    ctx.on('tools/result', (exec, result) => {
+      const text = result.content
+        .map(block => (block.type === 'text' ? block.text : ''))
+        .join('')
+      console.log(`[tool-logger] ${exec.name} -> ${text}`)
+    })
+  },
+}
 
 export const inject = ['tools']
 

@@ -6,68 +6,57 @@ This chapter registers a model-callable tool with the harness's `tools` service,
 
 ## A tool plugin
 
-Create `greet-tool.ts` in `tmp/cordis-tutorial`:
+The `greet-tool` plugin uses `defineTool` to declare arguments and a return value. The model sees the JSON Schema for the arguments. The harness validates them before calling the tool, then uses `output.render` to turn the return value into tool result content.
 
-```ts
-import type { Context } from '@deepseek-ai/cordis'
-import { defineTool } from '@deepseek-ai/dsh-tools'
-
-export const name = 'greet-tool'
-export const inject = ['tools']
-
-export function apply(ctx: Context) {
-  ctx.tools.register(defineTool({
-    name: 'greet',
-    description: 'Greet the named person.',
-    parameters: {
-      name: { type: 'string', required: true, description: 'Who to greet' },
-    },
-    output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: value }],
-    },
-    async execute(args) {
-      return `Hello, ${args.name}!`
-    },
-  }))
-}
-```
-
-Every pattern here is from the earlier chapters: `inject: ['tools']` ([chapter 3](03-services.md)) holds the plugin until the tool registry exists; `ctx.tools.register(...)` attaches the registration disposer to the plugin ([chapter 2](02-lifecycle-and-effects.md)), so unloading unregisters the tool. `defineTool` converts the `parameters` spec to the JSON Schema shown to the model, infers the type of `args`, and validates model-supplied arguments before `execute` runs. The tool returns the canonical value declared by `output.schema`; `output.render` separately produces the Native and durable result content.
+As in [chapter 3](03-services.md), `inject: ['tools']` makes the plugin wait for the tool registry. The registration follows the [plugin lifecycle](02-lifecycle-and-effects.md), so unloading the plugin unregisters the tool.
 
 ## An observer plugin
 
-Create `tool-logger.ts` — a separate plugin that watches every tool call in the app through the harness's `tools/result` event:
-
-```ts
-import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-tools'
-
-export const name = 'tool-logger'
-export const inject = ['tools']
-
-export function apply(ctx: Context) {
-  ctx.on('tools/result', (exec, result) => {
-    const text = result.content
-      .map(block => (block.type === 'text' ? block.text : ''))
-      .join('')
-    console.log(`[tool-logger] ${exec.name} -> ${text}`)
-  })
-}
-```
-
-The `import type {} from '@deepseek-ai/dsh-tools'` line pulls in the package's declaration merges so `'tools/result'` and its payload are typed — the same move as chapter 4's `stats.ts` import, at package scale.
+The independent `tool-logger` plugin listens for `tools/result` and prints the tool name and text result for each call. Importing `defineTool` also brings the package’s event declarations into scope.
 
 ## Compose and run
 
-Create `demo.ts`. The standalone example needs an executor in the current scope. Wait for the native executor, result listener and tool to register before issuing a simulated call identified by `ToolCallId`. In a base composition that already has an executor, load only the tool and listener.
+Create `demo.ts` in `tmp/cordis-tutorial`. The standalone example needs an executor in the current scope. Wait for the native executor, result listener and tool to register before issuing a simulated call identified by `ToolCallId`. In a base composition that already has an executor, load only the tool and listener.
 
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import * as native from '@deepseek-ai/dsh-tool-executor-native'
-import * as greet from './greet-tool.ts'
-import * as logger from './tool-logger.ts'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+
+const greet = {
+  name: 'greet-tool',
+  inject: ['tools'],
+  apply(ctx: Context) {
+    ctx.tools.register(defineTool({
+      name: 'greet',
+      description: 'Greet the named person.',
+      parameters: {
+        name: { type: 'string', required: true, description: 'Who to greet' },
+      },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+      },
+      async execute(args) {
+        return `Hello, ${args.name}!`
+      },
+    }))
+  },
+}
+
+const logger = {
+  name: 'tool-logger',
+  inject: ['tools'],
+  apply(ctx: Context) {
+    ctx.on('tools/result', (exec, result) => {
+      const text = result.content
+        .map(block => (block.type === 'text' ? block.text : ''))
+        .join('')
+      console.log(`[tool-logger] ${exec.name} -> ${text}`)
+    })
+  },
+}
 
 export const inject = ['tools']
 
