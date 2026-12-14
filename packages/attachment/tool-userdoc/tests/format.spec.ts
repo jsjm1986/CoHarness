@@ -107,6 +107,17 @@ describe('personal-document formatting helpers', () => {
     expect(formatList(rows, 2, 0, '', '', 120)).toContain('Listing output was capped.')
   })
 
+  it('does not offer a cursor that skips the first complete character when only one byte fits', () => {
+    const doc = ref('notes.txt')
+    const one = formatRead(doc, { text: 'a', truncatedBytes: true }, 1, 1, 512)
+    expect(one).toContain('cursor="1:1:partial:')
+    const page = formatRead(doc, { text: '🙂', truncatedBytes: true }, 1, 1, Buffer.byteLength(one))
+    expect(page).toContain('Increase maxOutputBytes')
+    expect(page).not.toContain('cursor=')
+    const bom = formatRead(doc, { text: '\uFEFF', truncatedBytes: true }, 1, 1, 110)
+    expect(bom).toContain('Increase maxOutputBytes')
+  })
+
   it('keeps a usable position when the output budget cuts a long line or a later row', () => {
     const body = '🙂'.repeat(200) + '\nthe end'
     const data = new TextEncoder().encode(body)

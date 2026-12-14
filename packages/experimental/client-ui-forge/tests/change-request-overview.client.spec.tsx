@@ -88,6 +88,13 @@ describe('rerunning failed checks', () => {
     expect(screen.getByRole('menu')).toBeDefined()
   })
 
+  it('describes neutral checks separately from skipped checks', () => {
+    const b = card(snapshot(7, { checks: [check('docs', { state: 'neutral' })], checksRollup: 'success' }))
+    const row = b.item.querySelector('[data-forge-checks]')
+    expect(row?.textContent).toContain('1 neutral')
+    expect(row?.textContent).not.toContain('skipped')
+  })
+
   it('lists only skipped checks on request with the skipped glyph', () => {
     const b = card(snapshot(7, { checks: [check('docs', { state: 'skipped' })], checksRollup: 'success' }))
     fireEvent.click(b.item.querySelector('[data-forge-checks]') as HTMLElement)

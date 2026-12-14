@@ -111,6 +111,17 @@ function fixture(child: string, descendant: string) {
  * it everywhere.
  */
 describe.skipIf(process.platform === 'win32')('a run with descendants', () => {
+  it('reports a final incomplete UTF-8 character when the output stream ends', async () => {
+    const { context, options } = fixture('process.stdout.write(Buffer.from([0xe2, 0x82]))', '')
+    const messages: string[] = []
+    const outcome = await runProfilePnpm(context, ['add', './local'], {
+      ...options,
+      onOutput(text, stream) { if (stream === 'stdout') messages.push(text) },
+    })
+    expect(outcome.exitCode).toBe(0)
+    expect(messages).toEqual(['\uFFFD'])
+  })
+
   it('settles a run whose pipes a descendant keeps open', async () => {
     const { context, pidFile, options } = fixture(DRAIN_CHILD, HOLDER_SCRIPT)
     const outcome = await runProfilePnpm(context, ['add', './held'], options)

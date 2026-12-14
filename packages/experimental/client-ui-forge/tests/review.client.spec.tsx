@@ -343,7 +343,9 @@ describe('inline records', () => {
     const records = drafted(selection)
     const thread = records.fileComments('a.ts', selection.source).threads[0]!
     const queue = vi.fn<NonNullable<ReviewActions['queue']>>().mockResolvedValueOnce('GitHub refused')
-    const view = render(<ReviewThread thread={thread} actions={{ source: selection.source, addToInput: () => true, records, queue }}
+    const openLink = vi.fn()
+    const view = render(<ReviewThread thread={thread}
+      actions={{ source: selection.source, addToInput: () => true, records, queue, openLink }}
       locked={false} outdated={false} t={t} />)
     expect(view.getByText(en['review.browserDraft'])).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: 'Add to review' }))
@@ -354,6 +356,8 @@ describe('inline records', () => {
     fireEvent.click(view.getByRole('button', { name: 'Add to review' }))
     await vi.waitFor(() => { expect(view.getByRole('alert').textContent).toBe(en['review.unknown']) })
     expect(view.queryByRole('button', { name: 'Add to review' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: en['review.recheck'] }))
+    expect(openLink).toHaveBeenCalledWith('https://github.com/octo/demo/pull/7')
     fireEvent.click(view.getByRole('button', { name: en['review.confirmRetry'] }))
     queue.mockResolvedValueOnce(undefined)
     vi.spyOn(records, 'editThread').mockReturnValueOnce(false)

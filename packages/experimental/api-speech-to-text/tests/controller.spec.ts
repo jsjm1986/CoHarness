@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
 import SpeechToText from '@deepseek-ai/dsh-experimental-speech-to-text'
 import type { SpeechProviderId } from '@deepseek-ai/dsh-experimental-speech-to-text/types'
+import * as wave from '@deepseek-ai/dsh-experimental-speech-to-text/wave'
 import SpeechController from '../src/index.ts'
 
 const roots: Context[] = []
@@ -73,4 +74,19 @@ it('preserves cancellation and reports recognizer failures', async () => {
   await expect(api.transcribe({ audioBase64: recording() }, new AbortController().signal)).rejects.toMatchObject({ code: 'speech/transcription-failed', message: 'offline' })
   recognize.mockRejectedValueOnce('failed')
   await expect(api.transcribe({ audioBase64: recording() }, new AbortController().signal)).rejects.toMatchObject({ message: 'failed' })
+})
+
+it('reports a plain validation failure without starting recognition', async () => {
+  const { api, recognize } = fixture()
+  const validate = vi.spyOn(wave, 'validateWave').mockImplementationOnce(() => {
+    throw 'invalid wave header'
+  })
+  try {
+    await expect(api.transcribe({ audioBase64: recording() }, new AbortController().signal)).rejects.toMatchObject({
+      code: 'speech/invalid-audio', message: 'invalid wave header',
+    })
+    expect(recognize).not.toHaveBeenCalled()
+  } finally {
+    validate.mockRestore()
+  }
 })

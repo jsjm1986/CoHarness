@@ -41,7 +41,7 @@
         - text: 复制
     - listitem:
       - 'button "设为默认: PTC 模式"':
-        - text: PTC 模式 内置 功能完整的编码 Agent，但默认不提供 workflow 工具；其他工具通过 PTC 模式 SDK 呈现，让模型用一个 TypeScript 程序组合多步操作。
+        - text: PTC 模式 内置 通过 PTC SDK 将本预设提供的工具组合成多步 TypeScript 程序。默认不提供 workflow 和会话历史查询工具。
         - code: ptc
       - 'button "模式说明: PTC 模式"': 模式说明
       - 'button "如何使用: PTC 模式"': 如何使用
@@ -65,7 +65,7 @@
         - text: 复制
     - listitem:
       - 'button "设为默认: 创造模式"':
-        - text: 创造模式 内置 用于创建自定义 Agent preset：具备标准模式的全部能力，并提供运行时检查、插件实验和 preset 创作指导。
+        - text: 创造模式 内置 支持创建自定义 Agent 预设、只读运行时检查和持久插件安装。默认不提供会话历史查询工具。
         - code: cordis
       - 'button "模式说明: 创造模式"': 模式说明
       - 'button "如何使用: 创造模式"': 如何使用

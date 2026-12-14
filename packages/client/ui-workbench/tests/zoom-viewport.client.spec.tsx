@@ -182,7 +182,7 @@ it.each(['button', 'wheel'])('enlarges the current page from its own fitted widt
   expect(surface.getBoundingClientRect().width).toBeCloseTo(method === 'button' ? 625 : 500 * Math.exp(0.1))
 })
 
-it('anchors a fitted page using its own measured width when the first page is wider', () => {
+it.each([true, false])('anchors a fitted page across a zoom (new width measurable: %s)', (measurable) => {
   const view = render(<ZoomViewport preference={FIT_WIDTH} intrinsicWidth={1000}
     labels={{ controls: 'Zoom controls', menu: 'Choose zoom', out: 'Zoom out', into: 'Zoom in',
       fitWidth: 'Fit width', value: percent => `${String(percent)}%` }} signal={new AbortController().signal}
@@ -193,14 +193,19 @@ it('anchors a fitted page using its own measured width when the first page is wi
   const scrollport = view.container.querySelector('[data-document-zoom-scrollport]') as HTMLElement
   const surface = view.container.querySelector('[data-document-zoom-surface]') as HTMLElement
   surface.getBoundingClientRect = () => {
-    const measured = frame.dataset.documentZoomMode === 'fit-width' ? 500 : 750 * Number(frame.style.getPropertyValue('--document-zoom'))
+    const measured = frame.dataset.documentZoomMode === 'fit-width' ? 500 : (measurable ? 750 : 0) * Number(frame.style.getPropertyValue('--document-zoom'))
     return new DOMRect(0, -100, measured, 2 * measured)
   }
   Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => surface })
   fireEvent.click(screen.getByRole('button', { name: 'Choose zoom' }))
   fireEvent.click(screen.getByRole('menuitemradio', { name: '100%' }))
-  expect(scrollport.scrollLeft).toBeCloseTo(scrollport.clientWidth / 4)
-  expect(scrollport.scrollTop).toBeCloseTo((scrollport.clientHeight / 2 + 100) / 2)
+  const delta = measurable ? 0.5 : 1
+  expect(scrollport.scrollLeft).toBeCloseTo(scrollport.clientWidth / 2 * delta)
+  expect(scrollport.scrollTop).toBeCloseTo((scrollport.clientHeight / 2 + 100) * delta)
+  const top = scrollport.scrollTop
+  fireEvent.click(screen.getByRole('button', { name: 'Choose zoom' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '100%' }))
+  expect(scrollport.scrollTop).toBe(top)
 })
 
 it.each([20, 480])('anchors the current page across a fixed virtual spacer at margin x=%i', (clientX) => {

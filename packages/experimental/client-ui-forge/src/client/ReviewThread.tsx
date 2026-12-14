@@ -39,7 +39,7 @@ export function ReviewThread({ thread, actions, locked, outdated, t }: PropsLoca
   const [body, setBody] = useState(thread.selection.comment.body)
   const [error, setError] = useState<string | null>(null)
   const [moving, setMoving] = useState(false)
-  const comment = thread.selection.comment
+  const { comment, source } = thread.selection
   const quoted = editing && thread.kind === 'pending' ? { ...thread.selection, comment: { ...comment, body } } : thread.selection
   const range = reviewRange(comment)
   const status = thread.kind === 'pending' ? 'review.browserDraft' : thread.kind === 'published' ? 'review.published' : 'review.quoted'
@@ -97,10 +97,8 @@ export function ReviewThread({ thread, actions, locked, outdated, t }: PropsLoca
           {t(recovery === 'cleanup' ? 'review.cleanup' : 'review.remove')}
         </Button>
         {recovery === 'unknown' && <>
-          {thread.selection.source.kind === 'change' && actions.openLink !== undefined &&
-            <Button size="sm" onClick={() => {
-              if (thread.selection.source.kind === 'change') actions.openLink?.(thread.selection.source.url)
-            }}>{t('review.recheck')}</Button>}
+          {source.kind === 'change' && actions.openLink !== undefined &&
+            <Button size="sm" onClick={() => { actions.openLink?.(source.url) }}>{t('review.recheck')}</Button>}
           <Button size="sm" disabled={locked || actions.publishingBlocked === true}
             onClick={() => { setRecovery(null); setError(null) }}>{t('review.confirmRetry')}</Button>
         </>}

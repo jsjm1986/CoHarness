@@ -9,7 +9,7 @@
   - link "网页搜索与抓取指南":
     - /url: https://api-docs.deepseek.com/zh-cn/guides/search
 - text: 随搜索词附上用户问题片段
-- switch "随搜索词附上用户问题片段" [checked] [disabled]
+- switch "随搜索词附上用户问题片段" [checked]
 - paragraph: 开启后，Search API 会在搜索词之外收到本轮用户问题的开头片段（合并空白后最多 128 个字符）。更改服务地址时请确认是否仍要附上原文。
 - text: API Key 已配置密钥。
 - textbox "API Key" [disabled]: plugin-fixture-replacement

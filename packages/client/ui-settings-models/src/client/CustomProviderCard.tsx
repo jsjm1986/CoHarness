@@ -207,7 +207,6 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
   }
 
   const create = async (): Promise<void> => {
-    if (disabled || !ready) return
     setBusy(true)
     setFailure(undefined)
     try {

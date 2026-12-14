@@ -7,4 +7,4 @@
 {"operation":"managed-readonly-member","listing":200,"upload":403}
 {"operation":"managed-queued-authority","originalActor":7,"laterViewer":9,"disabledOriginal":"denied","backendOperation":false}
 {"operation":"managed-provider-unload","routeRemoved":404,"responseBytes":"held stream bytes","consumerDrained":true}
-{"operation":"managed-method-coverage","methods":24,"stoppedReference":"refused"}
+{"operation":"managed-method-coverage","methods":25,"stoppedReference":"refused"}

@@ -53,7 +53,7 @@ function Rows({ nodes, depth, props }: {
             event.preventDefault()
             if ((event.key === 'ArrowRight') !== expanded) toggle(node.path)
           }}
-          onClick={(event) => { if (directory) { event.stopPropagation(); if (!forcedOpen) toggle(node.path) } else jump(node.path) }}>
+          onClick={(event) => { if (directory) { event.stopPropagation(); toggle(node.path) } else jump(node.path) }}>
           <span className={css.chevron} aria-hidden="true">
             {directory && <IconChevronDownOutline14 size={12} className={clsx(!expanded && css.collapsed)} />}
           </span>

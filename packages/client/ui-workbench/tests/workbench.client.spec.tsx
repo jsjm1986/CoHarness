@@ -1105,7 +1105,9 @@ describe('workbench toolbar edge paths', () => {
 })
 
 describe('workbench sidebar panel', () => {
-  function sidebar(p: ReturnType<typeof props>, snapshot: Partial<ConversationViewportSnapshot> = {}) {
+  function sidebar(
+    p: ReturnType<typeof props>, snapshot: Partial<ConversationViewportSnapshot> = {}, second: Partial<ShortcutCatalogEntry> = {},
+  ) {
     const viewportStore = createSnapshotStore<ConversationViewportSnapshot>({
       mode: 'workbench', paneIds: [SID_A, SID_B], activePaneId: SID_A, paneRatios: [2, 1], collapsedIds: [], ...snapshot,
     })
@@ -1118,7 +1120,7 @@ describe('workbench sidebar panel', () => {
         { id: 'workbench.pane1' as ShortcutCommandId, keys: ['Ctrl', '+', 'Alt', '+', '1'], aria: 'Control+Alt+1',
           label: 'First', aliases: [], conflicts: [], issue: null, modified: false, binding: { code: 'Digit1', modifiers: ['control', 'alt'] } },
         { id: 'workbench.pane2' as ShortcutCommandId, keys: ['Ctrl', '+', '2'], aria: undefined,
-          label: 'Second', aliases: [], conflicts: ['other' as ShortcutCommandId], issue: null, modified: true, binding: { code: 'Digit2', modifiers: ['control'] } },
+          label: 'Second', aliases: [], conflicts: ['other' as ShortcutCommandId], issue: null, modified: true, binding: { code: 'Digit2', modifiers: ['control'] }, ...second },
       ]))}
       {...face}
       renderSlot={renderSlot} t={t}
@@ -1133,6 +1135,19 @@ describe('workbench sidebar panel', () => {
     expect(screen.getByRole('button', { name: '等宽' }).hasAttribute('disabled')).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: '退出工作台' }))
     expect(face.exitWorkbench).toHaveBeenCalledOnce()
+  })
+
+  it('displays a two-stroke shortcut without a single-stroke aria binding', () => {
+    sidebar(props(), {}, {
+      conflicts: [], keys: ['Ctrl', '+', 'K', ' ', '2'],
+      binding: { code: 'KeyK', modifiers: ['control'], secondCode: 'Digit2' },
+    })
+    expect(screen.getByRole('button', { name: /Beta/ }).textContent).toContain('Ctrl+K 2')
+  })
+
+  it('omits a single-stroke shortcut with no accessible binding', () => {
+    sidebar(props(), {}, { conflicts: [] })
+    expect(screen.queryByText('Ctrl+2')).toBeNull()
   })
 
   it('renders the pane roster with focus, close, add, and equalize controls', () => {

@@ -39,7 +39,7 @@ interface SecretDecoration {
 
 /** Sentence punctuation a bare `@name` token may carry without being part of the reference. */
 const TRAILING_PUNCTUATION_RE = /[.,;:!?，。；：！？]+$/u
-const SESSION_LABEL_END_RE = /[.,;:!?，。；：！？]*(?:\s|$)/uy
+const SESSION_LABEL_END_RE = /[.,;:!?，。；：！？]*(?:\s|\p{Script=Han}|$)/uy
 
 interface DecorationRange {
   readonly start: number

@@ -743,7 +743,9 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
           members: true, sshTargets: true, filesystem: false } } })
     })
     await page.route(/\/account\/api\/projects\/9\/ssh-targets$/, route => route.fulfill({ json: [] }))
-    await page.route(/\/account\/api\/users$/, route => route.fulfill({ json: [incoming.invitee, outgoing.invitee] }))
+    await page.route(/\/account\/api\/projects\/9\/invitable-users$/, route => route.fulfill({
+      json: { items: [outgoing.invitee], nextCursor: null },
+    }))
     await page.route(/\/account\/api\/invitations\/count$/, route => route.fulfill({ json: { pending: accepted ? 0 : 1 } }))
     await page.route(/\/account\/api\/(?:projects\/9\/)?invitations$/, async (route) => {
       if (route.request().method() === 'POST') {

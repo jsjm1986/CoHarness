@@ -106,6 +106,7 @@ it('presses a button with the generation it was drawn in and shows the failure o
   b.press.mockImplementationOnce(() => Promise.reject('text failure'))
   fireEvent.click(screen.getByRole('button', { name: /Cancel/ }))
   await act(async () => { await Promise.resolve() })
+  b.publish({ generation: 3, tree: null })
   expect(screen.getByRole('status').textContent).toBe('按钮操作失败：text failure')
 })
 

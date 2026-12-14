@@ -2,6 +2,6 @@
   - menuitem "Standard mode Full coding agent with file editing, shell, file and web search, skills, planning, goals, subagents, and workflows.":
     - text: Standard mode Full coding agent with file editing, shell, file and web search, skills, planning, goals, subagents, and workflows.
     - img
-  - menuitem "PTC mode Full coding agent without the workflow tool; other tools are exposed through the PTC mode SDK so the model can combine multi-step operations in one TypeScript program."
+  - menuitem "PTC mode Combine this preset’s tools in one TypeScript program with the PTC SDK. Workflow and session history tools are unavailable by default."
   - menuitem "Minimal mode Single-tool coding agent with the platform-selected persistent shell."
-  - menuitem "Creator mode Built for creating custom agent presets, with all Standard mode capabilities plus runtime inspection, plugin experiments, and preset-authoring guidance."
+  - menuitem "Creator mode Create custom agent presets, inspect the runtime and install persistent plugins. Session history tools are unavailable by default."

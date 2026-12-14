@@ -168,6 +168,11 @@ it('routes document reads to the explicit project and rejects missing or failed 
   expect(renderOffice).toHaveBeenLastCalledWith({ sessionId: id, path: request.path, priority: 'foreground' }, signal)
   const binary = { ...input, resource: { ...input.resource, path: 'report.pdf' }, bytes: 6 }
   await expect(readers.readDocument(binary, signal)).resolves.toEqual(pdf())
+  for (const text of ['a', 'ab']) {
+    const bytes = btoa(text)
+    readBytes.mockResolvedValueOnce({ result: { ok: true, value: { ...pdf(), bytes, eof: true } } })
+    await expect(readers.readDocument({ ...binary, bytes: text.length }, signal)).resolves.toMatchObject({ bytes })
+  }
   await expect(readers.readDocument({ ...binary, bytes: undefined }, signal)).rejects.toThrow('known size')
   await expect(readers.readDocument({ resource: binary.resource, bytes: 10 }, signal)).rejects.toThrow('source version')
   await expect(createWorkspacePreviewReaders(undefined).readDocument(input, signal)).rejects.toThrow('live runtime')

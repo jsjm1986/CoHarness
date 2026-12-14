@@ -198,3 +198,18 @@ it('keeps this window working when storage is absent or rejects writes', () => {
   bindings.clear()
   expect(bindings.read(session, page('tab2'))).toBeUndefined()
 })
+
+it('ignores stale targets and forgets local bindings when the stored document has disappeared', () => {
+  const bindings = new TaskTabBindings()
+  bindings.write(session, page('tab1'), target('task-1'))
+  bindings.forget(session, page('tab1'), target('other'))
+  expect(bindings.read(session, page('tab1'))).toEqual(target('task-1'))
+  localStorage.clear()
+  bindings.forget(session, page('tab1'), target('task-1'))
+  expect(bindings.read(session, page('tab1'))).toBeUndefined()
+  expect(localStorage.length).toBe(0)
+  vi.stubGlobal('localStorage', undefined)
+  bindings.write(session, page('tab2'), target('task-2'))
+  bindings.forget(session, page('tab2'), target('task-2'))
+  expect(bindings.read(session, page('tab2'))).toBeUndefined()
+})

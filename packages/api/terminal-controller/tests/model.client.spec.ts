@@ -718,3 +718,28 @@ it('exposes a localized permission denial and clears the retained view', async (
     render: undefined, info: undefined, title: undefined, environment: undefined,
   })
 })
+
+it('stops allocation when the pending marker disappears during shell discovery', async () => {
+  const { remote, gateway } = fixture()
+  let pending = true
+  const allocation = { automatic: false, pending: () => pending, confirm: vi.fn() }
+  const model = new TerminalView(sessionId, remote, gateway, info.id, allocation)
+  cleanups.push(() => model.dispose())
+  const shells = Promise.withResolvers<Awaited<ReturnType<TerminalRemote['shells']>>>()
+  vi.mocked(remote.shells).mockReturnValueOnce(shells.promise)
+  const started = model.refresh(true)
+  await expect.poll(() => vi.mocked(remote.shells).mock.calls.length).toBe(1)
+  pending = false
+  shells.resolve(success([info.shell]))
+  await started
+  expect(model.state.getSnapshot()).toMatchObject({ phase: 'failed', issue: 'missingTerminal' })
+  expect(remote.create).not.toHaveBeenCalled()
+  expect(allocation.confirm).not.toHaveBeenCalled()
+})
+
+it('exposes a plain rejection from discovery as failed terminal text', async () => {
+  const { remote, model } = fixture()
+  vi.mocked(remote.environment).mockRejectedValueOnce('discovery unavailable')
+  await model.refresh()
+  expect(model.state.getSnapshot()).toMatchObject({ phase: 'failed', error: 'discovery unavailable' })
+})

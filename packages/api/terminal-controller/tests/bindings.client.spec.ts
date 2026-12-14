@@ -41,6 +41,7 @@ it('keeps current-window values usable when storage is absent or inaccessible', 
   const a = new TerminalBindings(ownerKey)
   vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('Storage blocked') })
   expect(a.get(session, 'missing')).toBeUndefined()
+  expect(a.pending(session, 'missing', first)).toBe(false)
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage full') })
   vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('Storage blocked') })

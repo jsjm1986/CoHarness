@@ -1,6 +1,8 @@
 - img
 - text: Blocked Goal Review the deployment rollout and verify mobile controls Preserve the existing project data and the recovery path.
 - alert: Goal clear was refused for this acceptance scenario. (qa/goal-refused)
+- button "Resume goal":
+  - img
 - button "Edit goal":
   - img
 - button "Clear goal":

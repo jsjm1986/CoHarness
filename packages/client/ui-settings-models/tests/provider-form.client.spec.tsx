@@ -904,6 +904,15 @@ describe('hand-declared providers', () => {
     return { ...scripted, onClose, refresh: (taken: string[]) => { view.rerender(card(taken)) } }
   }
 
+  it('keeps creation disabled until the new provider is ready', () => {
+    const { mutate, onClose } = mountCard()
+    const create = screen.getByRole('button', { name: en.create })
+    expect(create.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(create)
+    expect(mutate).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
   it('writes the whole profile and the key under the derived reference', async () => {
     const { mutate, set, onClose } = mountCard()
 

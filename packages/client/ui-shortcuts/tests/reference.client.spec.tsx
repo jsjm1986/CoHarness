@@ -496,7 +496,7 @@ it('restores focus to Reset All when clicking it does not move focus out of the 
   expect(f.edit).not.toHaveBeenCalled()
 })
 
-it('restores defaults after confirmation and retains accepted configuration when the write fails', async () => {
+it.each([false, true])('retries a failed reset after confirmation (catalog error: %s)', async (catalogError) => {
   const f = referenceFixture()
   act(() => { f.config.set({ ...f.config.getSnapshot(), document: { schemaVersion: 1, profiles: {
     'web:macos': { 'settings.open': null },
@@ -521,11 +521,11 @@ it('restores defaults after confirmation and retains accepted configuration when
   f.edit.mockImplementationOnce(async () => {
     const snapshot = { ...original, document: { schemaVersion: 1 as const, profiles: {} } }
     f.config.set(snapshot)
-    return { status: 'saved', snapshot }
+    return { status: 'saved', snapshot, ...(catalogError ? { catalogError: true as const } : {}) }
   })
   await act(async () => { confirm.click() })
   expect(screen.queryByRole('dialog', { name: en['reset-title'] })).toBeNull()
-  expect(screen.getByRole('alert').textContent).toBe(en['reset-saved'])
+  expect(screen.getByRole('alert').textContent).toBe(en[catalogError ? 'saved-refresh' : 'reset-saved'])
   expect(screen.queryByText('0 customized')).toBeNull()
   expect(restore.hasAttribute('disabled')).toBe(true)
   expect(document.activeElement).toBe(screen.getByRole('searchbox'))
@@ -620,4 +620,21 @@ it('preserves a failed draft when its status text is clicked, then retries after
   await act(async () => { within(editor).getByRole('button', { name: en['retry-save'] }).click() })
   expect(f.edit).toHaveBeenLastCalledWith({ type: 'set', id: 'settings.open', binding: { code: 'Period', modifiers: ['shift', 'meta'] } }, f.config.getSnapshot().revision)
   expect(screen.queryByRole('group', { name: 'Open settings' })).toBeNull()
+})
+
+it.each([true, false])('reports an unconfirmed reset only while mounted (mounted=%s)', async (mounted) => {
+  const f = referenceFixture()
+  act(() => { f.config.set({ ...f.config.getSnapshot(), document: { schemaVersion: 1, profiles: {
+    'web:macos': { 'settings.open': null },
+  } } }) })
+  const change = Promise.withResolvers<Awaited<ReturnType<typeof f.edit>>>()
+  f.edit.mockReturnValueOnce(change.promise)
+  fireEvent.click(screen.getByRole('button', { name: en['reset-all'] }))
+  const confirmation = screen.getByRole('dialog', { name: en['reset-title'] })
+  fireEvent.click(within(confirmation).getByRole('button', { name: en.reset }))
+  expect(f.edit).toHaveBeenCalledOnce()
+  if (!mounted) f.view.unmount()
+  await act(async () => { change.reject(new Error('reply unavailable')) })
+  if (mounted) expect(screen.getByRole('alert').textContent).toBe(en['save-unknown'])
+  else expect(screen.queryByRole('alert')).toBeNull()
 })

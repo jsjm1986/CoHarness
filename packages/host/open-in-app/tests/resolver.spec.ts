@@ -509,8 +509,29 @@ describe('registry and desktop parsing', () => {
     expect(execCommand('   ')).toBeNull()
   })
 
+  it('resolves Zed from a supported desktop command without starting the launcher', async () => {
+    const home = await tempRoot()
+    const applications = join(home, '.local', 'share', 'applications')
+    await mkdir(applications, { recursive: true })
+    const file = join(applications, 'dev.zed.Zed.desktop')
+    const internals = bare({
+      platform: 'linux', home, env: linuxEnv(home),
+      resolveExecutable: pathTable({ flatpak: '/bin/flatpak' }),
+    })
+    await writeFile(file, '[Desktop Entry]\nExec=flatpak run dev.zed.Zed %F\n')
+    const app = await resolveLaunch(byId('zed'), TIMEOUT_MS, internals)
+    expect(app?.launch).toEqual({ kind: 'argv', command: '/bin/flatpak', args: ['run', 'dev.zed.Zed'] })
+    await writeFile(file, '[Desktop Entry]\nExec=flatpak run other.app %F\n')
+    await expect(resolveLaunch(byId('zed'), TIMEOUT_MS, internals)).resolves.toBeNull()
+  })
+
   it('preserves the Zed Flatpak application and the local directory argument position', () => {
     expect(zedDesktopArgs('/bin/zed', 'zed %F')).toEqual([])
+    expect(zedDesktopArgs('/bin/flatpak', 'zed %F')).toBeNull()
+    expect(zedDesktopArgs('/bin/flatpak', 'flatpak run --command=other dev.zed.Zed %U')).toBeNull()
+    expect(zedDesktopArgs('/bin/flatpak', 'flatpak run --file-forwarding dev.zed.Zed %F')).toBeNull()
+    expect(zedDesktopArgs('/bin/flatpak', 'flatpak run dev.zed.Zed project')).toBeNull()
+    expect(zedDesktopArgs('/bin/flatpak', 'flatpak run dev.zed.Zed')).toEqual(['run', 'dev.zed.Zed'])
     expect(zedDesktopArgs('/bin/flatpak', 'flatpak run dev.zed.Zed %U')).toEqual(['run', 'dev.zed.Zed'])
     expect(zedDesktopArgs('/bin/flatpak', '"/bin/flatpak" run --file-forwarding dev.zed.Zed @@u %U @@'))
       .toEqual(['run', '--file-forwarding', 'dev.zed.Zed', '@@', '{path}', '@@'])

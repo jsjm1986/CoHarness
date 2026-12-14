@@ -420,11 +420,12 @@ describe('dsh-tool-memory', () => {
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(NativeToolExecutor)
+    let enabled = false
     const base = {
-      switches: () => ({ enabled: false, recall: false, extraction: false, consolidation: false }),
+      switches: () => ({ enabled, recall: false, extraction: false, consolidation: false }),
       space: 'personal' as const,
       limits: { entryMaxBytes: 100, summaryMaxChars: 20, maxEntriesPerScope: 10, searchMaxResults: 5 },
-      scopesFor: () => [{ kind: 'personal' as const }],
+      scopesFor: () => [{ kind: 'personal' as const }, { kind: 'workspace' as const, directory: '/repo' }],
       save: async () => ({ ok: false as const, code: 'memory_invalid' as const, reason: 'scope-unavailable' as const }),
       delete: async () => ({ ok: false as const, code: 'memory_invalid' as const, reason: 'workspace-mismatch' as const }),
     }
@@ -436,6 +437,11 @@ describe('dsh-tool-memory', () => {
 
     const unavailable = await call(ctx, 'memory_save', saveArgs, agent)
     expect(textOf(unavailable)).toBe('Error: Saved memories are disabled.')
+    enabled = true
+    expect(textOf(await call(ctx, 'memory_save', saveArgs, agent)))
+      .toBe('Error: Saved memories are unavailable to this conversation.')
+    expect(textOf(await call(ctx, 'memory_save', { ...saveArgs, scope: 'workspace' }, agent)))
+      .toBe('Error: This conversation has no working directory, so the workspace scope is unavailable.')
 
     refusal = { ok: false, code: 'memory_invalid', reason: 'workspace-mismatch' }
     const mismatch = await call(ctx, 'memory_delete', { scope: 'personal', key: 'k' }, agent)

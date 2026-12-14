@@ -50,7 +50,7 @@
   - checkbox "Select this page"
   - text: "Shared with project members Folders: 0 · Documents: 1"
   - list "Document Manager":
-    - group "Upload date 2026-08-14":
+    - group "Modified date 2026-08-14":
       - text: 2026-08-14
       - listitem:
         - checkbox "default-target.txt"

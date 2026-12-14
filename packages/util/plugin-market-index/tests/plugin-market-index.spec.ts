@@ -208,6 +208,7 @@ describe('parseMarketIndex', () => {
     expect(entryRejection({ author: ' ' })).toBe('$.plugins[0].author must be a string with a non-whitespace character')
     expect(entryRejection({ author: { name: 'Jane' } })).toBe('$.plugins[0].author must be a string with a non-whitespace character')
     expect(entryRejection({ homepage: 'javascript:alert(1)' })).toBe('$.plugins[0].homepage must use https: or http:')
+    expect(entryRejection({ homepage: 'https://example@docs.example/' })).toBe('$.plugins[0].homepage must not contain credentials')
     expect(entryRejection({ homepage: 'docs/foo' })).toBe('$.plugins[0].homepage must be an absolute URL')
     expect(entryRejection({ homepage: 3 })).toBe('$.plugins[0].homepage must be a string with a non-whitespace character')
     expect(parseMarketIndex(document({ plugins: [entry({ homepage: 'http://intranet.example/foo' })] }), INDEX_URL).plugins[0]?.homepage).toBe('http://intranet.example/foo')

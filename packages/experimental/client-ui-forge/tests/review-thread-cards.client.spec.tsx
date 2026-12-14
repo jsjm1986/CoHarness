@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 /** Host review thread cards, the outdated section, and the thread list rendered on their own. */
+import { createPortal } from 'react-dom'
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
@@ -364,6 +365,64 @@ describe('OutdatedThreads', () => {
 })
 
 describe('ThreadList', () => {
+  it('sets the initial file state even without a resize observer', () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    try {
+      const content = document.createElement('div')
+      content.setAttribute('inert', '')
+      const { view } = list({ background: { current: content } })
+      expect(content.hasAttribute('inert')).toBe(false)
+      view.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('observes the list itself when it is mounted directly in a shadow root', () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = host.attachShadow({ mode: 'open' })
+    const observe = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      observe = observe
+      disconnect() {}
+    })
+    try {
+      const { props, view } = list()
+      view.rerender(createPortal(<ThreadList {...props} background={{ current: host }} />, root))
+      expect(observe).toHaveBeenCalledWith(root.querySelector('aside'))
+    } finally {
+      host.remove()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('moves focus out of the files when a resize changes the list into an overlay', () => {
+    const content = document.body.appendChild(document.createElement('div'))
+    const button = content.appendChild(document.createElement('button'))
+    const observed = new Map<Element, () => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: () => void) {}
+      observe(target: Element) { observed.set(target, this.callback) }
+      disconnect() { observed.clear() }
+    })
+    try {
+      const { view } = list({ background: { current: content } })
+      const pane = view.getByRole('complementary')
+      button.focus()
+      expect(content.hasAttribute('inert')).toBe(false)
+      pane.style.position = 'absolute'
+      observed.get(view.container)!()
+      expect(document.activeElement).toBe(pane)
+      expect(content.hasAttribute('inert')).toBe(true)
+      view.unmount()
+      expect(content.hasAttribute('inert')).toBe(false)
+      expect(observed.size).toBe(0)
+    } finally {
+      content.remove()
+      vi.unstubAllGlobals()
+    }
+  })
+
   function list(overrides: Partial<ThreadListProps> = {}) {
     const props: ThreadListProps = {
       entries: [], files: [], truncated: false, url: 'https://github.com/octo/demo/pull/7', filter: 'all', claim: false,

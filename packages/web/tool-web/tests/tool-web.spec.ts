@@ -360,6 +360,10 @@ describe('fetch formatting', () => {
         url: 'https://a.test', statusCode: 200, truncated: false,
         body: { kind: 'html', content: '<p>x</p>' },
       }, NO_CAP)).toBe(`${HEADER}[HTML content omitted: unable to convert safely.]`)
+      const meta = fetchMetaFromValue({
+        url: 'https://a.test', statusCode: 200, truncated: false, body: { kind: 'html', content: '<p>x</p>' },
+      }, NO_CAP)
+      expect(fetchMetaFromResult(meta)).toMatchObject({ bodyOmitted: true, truncated: false })
     } finally {
       spy.mockRestore()
     }

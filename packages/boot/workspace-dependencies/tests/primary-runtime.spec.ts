@@ -17,10 +17,16 @@ import * as workspaceDependencies from '../src/index.ts'
 
 /** Destinations a staged rename must refuse, exercising installPayload's swap rollback. */
 const renameRefusals = vi.hoisted(() => new Set<string>())
+const statRefusals = vi.hoisted(() => new Map<string, Error>())
 vi.mock('node:fs/promises', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...original,
+    stat: async (path: string, ...args: unknown[]) => {
+      const failure = statRefusals.get(path)
+      if (failure !== undefined) throw failure
+      return Reflect.apply(original.stat, original, [path, ...args])
+    },
     rename: vi.fn(async (source: string, destination: string) => {
       if (renameRefusals.delete(destination)) throw new Error(`primary-runtime.spec: refused rename into ${destination}`)
       return original.rename(source, destination)
@@ -31,6 +37,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const roots: string[] = []
 afterEach(async () => {
   renameRefusals.clear()
+  statRefusals.clear()
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
@@ -321,4 +328,12 @@ it('unwinds a pending installation on disposal and retries a failed one', async 
   } finally {
     await recovered.fiber.dispose()
   }
+})
+
+it('preserves a component stat error that does not indicate a missing installation', async () => {
+  const { source, root } = await fixture()
+  const installed = await installPrimaryRuntime(source, root)
+  const failure = Object.assign(new Error('temporary metadata failure'), { code: 'EIO' })
+  statRefusals.set(installed.node, failure)
+  await expect(installPrimaryRuntime(source, root)).rejects.toBe(failure)
 })

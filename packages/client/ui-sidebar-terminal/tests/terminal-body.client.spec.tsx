@@ -576,3 +576,27 @@ it('destroys the private emulator when permission or account invalidation clears
   expect(h.view.queryByRole('textbox')).toBeNull()
   expect(h.view.getByRole('alert').textContent).toContain('Terminal qualification revoked')
 })
+
+it('keeps focus on another control when the active terminal becomes writable', () => {
+  const button = document.body.appendChild(document.createElement('button'))
+  try {
+    const h = mount({ phase: 'connecting', writable: false, info })
+    button.focus()
+    h.update({ phase: 'connected', writable: true, info })
+    expect(document.activeElement).toBe(button)
+    expect(fake.terminals[0]!.focus).not.toHaveBeenCalled()
+  } finally {
+    button.remove()
+  }
+})
+
+it('focuses the active terminal when the document has no focused element', () => {
+  const h = mount({ phase: 'connecting', writable: false, info })
+  const focus = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(null)
+  try {
+    h.update({ phase: 'connected', writable: true, info })
+    expect(fake.terminals[0]!.focus).toHaveBeenCalledOnce()
+  } finally {
+    focus.mockRestore()
+  }
+})
