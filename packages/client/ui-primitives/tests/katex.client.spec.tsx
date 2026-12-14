@@ -39,9 +39,9 @@ it('caps author-specified dimensions in both inline and display formulas', async
 })
 
 it('carries the dimension limit into the non-strict rendering fallback', async () => {
-  const renderToString = vi.fn<typeof import('katex').default.renderToString>()
+  const { default: katex } = await import('katex')
+  const renderToString = vi.spyOn(katex, 'renderToString')
     .mockImplementationOnce(() => { throw new Error('strict syntax') }).mockReturnValue('<span>formula</span>')
-  vi.doMock('katex', () => ({ default: { renderToString } }))
   const view = render(<MathTex value="x" displayMode={false} />)
   await waitFor(() => { expect(view.getByText('formula')).toBeDefined() })
   expect(renderToString.mock.calls.map(([, options]) => options)).toEqual([

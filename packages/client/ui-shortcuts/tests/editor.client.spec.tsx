@@ -406,7 +406,7 @@ it.each(['macos', 'windows'] as const)('records %s overlapping keys in either or
 it.each(['macos', 'windows'] as const)('exits %s recording with bare Escape without saving', async (platform) => {
   const f = await mount({ platform })
   const recorder = screen.getByRole('button', { name: en.record })
-  expect(document.activeElement).toBe(recorder)
+  await waitFor(() => { expect(document.activeElement).toBe(recorder) })
   const key = { code: 'Escape', key: 'Escape' }
   expect(fireEvent.keyDown(recorder, key)).toBe(false)
   fireEvent.keyUp(recorder, key)
