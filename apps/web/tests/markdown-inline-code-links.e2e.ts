@@ -16,7 +16,7 @@ import {
   webSnapshotMode,
   type WebScaffold,
 } from './scaffold.ts'
-import { newEnglishPage, saveFailureShot } from './support.ts'
+import { newEnglishPage, saveFailureShot, waitForOptionalSettled } from './support.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/markdown-inline-code-links', import.meta.url))
 const UI_EXPECTED = fileURLToPath(new URL('./snapshots/markdown-inline-code-links/ui.expected.md', import.meta.url))
@@ -129,6 +129,10 @@ describe('web e2e: Markdown inline-code links', () => {
     expect(await inlineCodeLink.getAttribute('href')).toBe(linkUrl)
     expect(await inlineCodeLink.getAttribute('target')).toBe('_blank')
     expect(await inlineCodeLink.getAttribute('rel')).toBe('noopener noreferrer')
+    // Let optional panels and fonts settle before aiming a modified click at the inline link.
+    await waitForOptionalSettled(page)
+    await page.evaluate(async () => { await document.fonts.ready })
+    await inlineCodeLink.scrollIntoViewIfNeeded()
     await inlineCodeLink.focus()
     expect(await inlineCodeLink.evaluate(element => document.activeElement === element)).toBe(true)
 
