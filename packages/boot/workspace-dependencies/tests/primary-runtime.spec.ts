@@ -22,10 +22,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...original,
-    stat: async (path: string, ...args: unknown[]) => {
+    stat: async (path: string, options?: Parameters<typeof original.stat>[1]) => {
       const failure = statRefusals.get(path)
       if (failure !== undefined) throw failure
-      return Reflect.apply(original.stat, original, [path, ...args])
+      return original.stat(path, options)
     },
     rename: vi.fn(async (source: string, destination: string) => {
       if (renameRefusals.delete(destination)) throw new Error(`primary-runtime.spec: refused rename into ${destination}`)

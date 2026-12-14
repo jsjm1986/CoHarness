@@ -369,6 +369,18 @@ describe('inline records', () => {
     expect(queue).toHaveBeenCalledTimes(3)
     expect(queue).toHaveBeenCalledWith(selection)
   })
+  it.each(['locked', 'blocked'])('does not queue a %s draft', (reason) => {
+    const records = drafted(selection)
+    const thread = records.fileComments('a.ts', selection.source).threads[0]!
+    const queue = vi.fn<NonNullable<ReviewActions['queue']>>()
+    const view = render(<ReviewThread thread={thread} locked={reason === 'locked'} outdated={false} t={t}
+      actions={{ source: selection.source, addToInput: () => true, records, queue, publishingBlocked: reason === 'blocked' }} />)
+    const add = view.getByRole('button', { name: 'Add to review' })
+    expect(add).toHaveProperty('disabled', true)
+    fireEvent.click(add)
+    expect(queue).not.toHaveBeenCalled()
+  })
+
   it('offers no move for an outdated browser draft, one being edited, or without a pending review destination', () => {
     const records = drafted(selection)
     const thread = records.fileComments('a.ts', selection.source).threads[0]!

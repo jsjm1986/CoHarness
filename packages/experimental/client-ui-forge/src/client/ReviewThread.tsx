@@ -51,7 +51,6 @@ export function ReviewThread({ thread, actions, locked, outdated, t }: PropsLoca
   }
   /** Add the draft to the pending review on the code host, then delete it from the browser. */
   const move = async (add: NonNullable<ReviewActions['queue']>): Promise<void> => {
-    if (moving || locked || recovery !== null || actions.publishingBlocked === true) return
     setMoving(true)
     setError(null)
     try {
