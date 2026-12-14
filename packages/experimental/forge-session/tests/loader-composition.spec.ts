@@ -153,6 +153,7 @@ afterEach(async () => {
 })
 
 const suite = process.platform === 'win32' ? describe.skip : describe
+const discoveryTimeoutMs = 20_000
 
 async function load() {
   root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-forge-session-loader-')))
@@ -189,7 +190,7 @@ async function load() {
     '@deepseek-ai/dsh-bash-local': ['timeoutMs: 20000'],
     '@deepseek-ai/dsh-experimental-forge': ['activeIntervalMs: 600000', 'idleIntervalMs: 600000'],
     '@deepseek-ai/dsh-experimental-forge-github': [`ghCommand: ${JSON.stringify(join(bin, 'gh'))}`],
-    '@deepseek-ai/dsh-experimental-forge-session': ['discoveryTimeoutMs: 20000'],
+    '@deepseek-ai/dsh-experimental-forge-session': [`discoveryTimeoutMs: ${discoveryTimeoutMs}`],
   }
   const configPath = join(root, 'cordis.yml')
   await writeFile(configPath, [...modules.keys()].flatMap(name => [
@@ -357,10 +358,11 @@ suite('forge-session through a real cordis.yml Loader composition', () => {
       const record = pluginRecordOf(event)
       return record === undefined ? [] : [record.data]
     })
-    await vi.waitFor(() => { expect(records()).toEqual(expect.arrayContaining([
+    // Agent idle can precede the two independent lookups started by the tool results.
+    await expect.poll(records, { timeout: discoveryTimeoutMs }).toEqual(expect.arrayContaining([
       { action: 'discover', url: 'https://github.com/octo/demo/pull/7' },
       { action: 'reference', url: 'https://github.com/octo/demo/pull/9' },
-    ])) })
+    ]))
     const byUrl = (entries: readonly SessionChangeRequest[]) => [...entries].sort((left, right) => left.url.localeCompare(right.url))
     expect(byUrl(ctx.forgeSession.changeRequests(agent.session))).toEqual([
       { url: 'https://github.com/octo/demo/pull/7', origin: 'discovered', ref: github(7), update: null },
@@ -373,9 +375,12 @@ suite('forge-session through a real cordis.yml Loader composition', () => {
 
     const listener = vi.fn<SessionChangeRequestsListener>()
     ctx.forgeSession.watch(agent.session, listener)
-    await vi.waitFor(() => { expect(byUrl(listener.mock.lastCall?.[0] ?? []).map(entry => entry.update !== null && 'snapshot' in entry.update
+    const updates = () => byUrl(listener.mock.lastCall?.[0] ?? []).map(entry => entry.update !== null && 'snapshot' in entry.update
       ? [entry.update.snapshot.title, entry.update.snapshot.checksRollup]
-      : null)).toEqual([['Change 7', 'pending'], ['Change 8', 'success'], ['Change 9', 'success']]) })
+      : null)
+    await expect.poll(updates, { timeout: discoveryTimeoutMs }).toEqual([
+      ['Change 7', 'pending'], ['Change 8', 'success'], ['Change 9', 'success'],
+    ])
 
     const entry = [...ctx.loader.entries()].find(candidate => candidate.options.name === 'cordis:@deepseek-ai/dsh-experimental-forge-session')
     const row = ctx.sessionProjections.checkpoint(agent.session).forgeChangeRequests

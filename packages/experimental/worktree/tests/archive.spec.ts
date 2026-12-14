@@ -1,6 +1,6 @@
 import { access, writeFile, symlink } from 'node:fs/promises'
 import { join, relative } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -674,23 +674,31 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     await access(f.worktree.path)
   })
 
-  it('reclaims every owned worktree newest-first and retains dirty checkouts', async () => {
-    const f = await fixture()
-    // Create nested worktrees (second inside first, third inside second) to verify newest-first reclamation.
-    const second = await f.ctx.worktrees.create(f.agent, { name: 'archive-second' })
-    const third = await f.ctx.worktrees.create(f.agent, { name: 'archive-third' })
-    // Leave the first checkout dirty so it is retained while the second and third clean checkouts are still removed.
-    await writeFile(join(f.worktree.path, 'dirty.txt'), 'uncommitted')
-    const events: Array<{ path: string; status: WorktreeCleanup['status'] }> = []
-    f.ctx.on('worktree/cleanup', ({ path, cleanup }) => { events.push({ path, status: cleanup.status }) })
+  describe('nested checkouts', () => {
+    let f: Fixture
+    let second: Fixture['worktree']
+    let third: Fixture['worktree']
 
-    await f.ctx.workspaceRegistry.archiveSession(f.session.id)
-    expect(await settled(f)).toMatchObject({ status: 'retained' })
-    await access(f.worktree.path)
-    await expect(access(second.path)).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(access(third.path)).rejects.toMatchObject({ code: 'ENOENT' })
-    expect(events.filter(e => e.status === 'removed').map(e => e.path)).toEqual([third.path, second.path])
-    expect(events.filter(e => e.status === 'retained').map(e => e.path)).toEqual([f.worktree.path])
+    // Set up the three serial Git checkouts before timing archive reclamation.
+    beforeEach(async () => {
+      f = await fixture()
+      second = await f.ctx.worktrees.create(f.agent, { name: 'archive-second' })
+      third = await f.ctx.worktrees.create(f.agent, { name: 'archive-third' })
+      await writeFile(join(f.worktree.path, 'dirty.txt'), 'uncommitted')
+    })
+
+    it('reclaims every owned worktree newest-first and retains dirty checkouts', async () => {
+      const events: Array<{ path: string; status: WorktreeCleanup['status'] }> = []
+      f.ctx.on('worktree/cleanup', ({ path, cleanup }) => { events.push({ path, status: cleanup.status }) })
+
+      await f.ctx.workspaceRegistry.archiveSession(f.session.id)
+      expect(await settled(f)).toMatchObject({ status: 'retained' })
+      await access(f.worktree.path)
+      await expect(access(second.path)).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(access(third.path)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(events.filter(e => e.status === 'removed').map(e => e.path)).toEqual([third.path, second.path])
+      expect(events.filter(e => e.status === 'retained').map(e => e.path)).toEqual([f.worktree.path])
+    })
   })
 
   it('isolates per-worktree removal failure so clean siblings are still reclaimed', async () => {
