@@ -59,8 +59,7 @@
     "@deepseek-ai/dsh-util-values": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "minisearch": "^7.2.0",
-    "semver": "^7.8.5",
-    "zod": "^4.4.3"
+    "semver": "^7.8.5"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",

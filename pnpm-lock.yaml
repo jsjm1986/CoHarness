@@ -2258,9 +2258,6 @@ importers:
       semver:
         specifier: ^7.8.5
         version: 7.8.5
-      zod:
-        specifier: 4.4.3
-        version: 4.4.3
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

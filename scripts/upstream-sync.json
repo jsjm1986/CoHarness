@@ -538,7 +538,7 @@
       "note": ".agents/notes/implemented/architecture/2026-11-15-agent-teams-v2-migration.md"
     },
     "experimental/api-speech-to-text": {
-      "sovereignty": "tracked",
+      "sovereignty": "adapted",
       "note": ".agents/notes/implemented/architecture/2026-09-16-experimental-voice-input.md"
     },
     "experimental/auto-review": {
@@ -600,7 +600,7 @@
       "sovereignty": "tracked"
     },
     "experimental/forge-github": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "experimental/forge-session": {
       "sovereignty": "adapted",
@@ -702,7 +702,7 @@
       "sovereignty": "adapted"
     },
     "fs/fs-patch": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "fs/fs-sandbox": {
       "sovereignty": "adapted"
@@ -1089,13 +1089,13 @@
       "sovereignty": "tracked"
     },
     "spill/spill": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "spill/spill-local": {
       "sovereignty": "adapted"
     },
     "spill/spill-policy": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "ssh/fs-ssh": {
       "sovereignty": "adapted"
@@ -1263,7 +1263,7 @@
     },
     "util/plugin-market-index": {
       "note": ".agents/notes/implemented/feature/2026-10-02-plugin-market-index-format.md",
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "util/time": {
       "sovereignty": "adapted"
