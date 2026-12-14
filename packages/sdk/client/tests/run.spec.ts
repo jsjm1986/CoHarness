@@ -291,13 +291,20 @@ it('reports command timeout without cancelling the runtime operation', async () 
 })
 
 it.each(['hold', '/plan hold'])('settles %s after output EOF even while the peer is still running', async (input) => {
-  const harness = harnessWith({ QUERY_END_OUTPUT: '1' })
+  const harness = harnessWith()
   await harness.start()
   const child: unknown = Reflect.get(harness.client, 'child')
   if (!(child instanceof ChildProcess) || child.stdout === null) throw new Error('Missing runtime output')
   const ended = once(child.stdout, 'end')
   const notices = harness.client.subscribe()
-  const result = harness.session('eof').run(input).catch((error: unknown) => error)
+  const admitted = Promise.withResolvers<undefined>()
+  const result = harness.session('eof').run(input, { onNotification() { admitted.resolve(undefined) } })
+    .catch((error: unknown) => error)
+  await admitted.promise
+  expect(await harness.client.request('test/state')).toMatchObject({ waitingPrompts: 1 })
+  // Windows can keep the child's output pipe open until exit. Deliver EOF on the
+  // reader after the pending query and all its initial frames have arrived.
+  child.stdout.push(null)
   await ended
   await new Promise<void>(resolve => setImmediate(resolve))
   expect(child.exitCode).toBeNull()
