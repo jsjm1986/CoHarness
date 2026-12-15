@@ -338,7 +338,7 @@ it('reclaims the process range after an unexpected idle exit before replacing th
   expect(spawn).toHaveBeenCalledTimes(2)
 })
 
-it('retains a worker whose idle cleanup cannot observe exit until that range is joined', async () => {
+it('retries a failed idle join before starting a replacement worker for the next transcription', async () => {
   const { worker, spawn, ctx } = await fixture({ idleTimeoutMs: 250 })
   await prepare(worker)
   await worker.transcribe({ audio, language: 'en' }, signal())
@@ -352,10 +352,16 @@ it('retains a worker whose idle cleanup cannot observe exit until that range is 
     await vi.waitFor(() => {
       expect(warn).toHaveBeenCalledWith('Speech worker idle cleanup failed', failure)
     }, { timeout: 10000 })
-    await expect(worker.transcribe({ audio, language: 'zh' }, signal())).rejects.toBe(failure)
-    expect(spawn).toHaveBeenCalledOnce()
-    expect((await worker.transcribe({ audio, language: 'zh' }, signal())).text).toBe('zh')
-    expect(await joined.mock.results.at(-1)!.value).toBe(true)
+    const exit = Promise.withResolvers<boolean>()
+    joined.mockReturnValueOnce(exit.promise)
+    const retry = worker.transcribe({ audio, language: 'zh' }, signal())
+    try {
+      await vi.waitFor(() => { expect(joined).toHaveLastReturnedWith(exit.promise) })
+      expect(spawn).toHaveBeenCalledOnce()
+    } finally {
+      exit.resolve(true)
+    }
+    expect((await retry).text).toBe('zh')
     expect(spawn).toHaveBeenCalledTimes(2)
   } finally {
     joined.mockRestore()
