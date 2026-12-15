@@ -201,7 +201,7 @@ const ROW_OVERRIDES: Record<string, Record<string, unknown>> = {
   'packages/experimental/subagent-oar': {
     status: 'adapt',
     targetAssessment: 'increment-review-required',
-    localDisposition: 'Carried with src byte-identical to rc.3: the local out-of-process helpers share upstream lineage, so only tests adapt — ResolvedSubagentStartRequest gains the local descriptor via snapshotSubagentDescriptor, and the ported external-activation-helpers drive ctx.subagents.start instead of startActivation. pi-ai/pi-coding-agent pin 1.3.0 plus a scoped override so OAR\'s transitive pi deps keep the carried 1.3.0 patch; @botiverse/oar stays a devDependency bundled by tsdown. Both upstream patches registered; 31 spec + 5 e2e pass.',
+    localDisposition: 'OAR reports cancellation during startup explicitly. In tests, ResolvedSubagentStartRequest gains the local descriptor via snapshotSubagentDescriptor, and the ported external-activation-helpers drive ctx.subagents.start instead of startActivation. pi-ai/pi-coding-agent pin 1.3.0 plus a scoped override so OAR\'s transitive pi deps keep the carried 1.3.0 patch; @botiverse/oar stays a devDependency bundled by tsdown. Both upstream patches registered; 31 spec + 5 e2e pass.',
   },
   'packages/experimental/tool-subagent-oar': {
     status: 'adapt',
