@@ -1,4 +1,4 @@
-import { responsiveBrowser } from './responsive-browser.ts'
+import { responsiveBrowser, responsiveBrowserName } from './responsive-browser.ts'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Page } from 'playwright'
 
@@ -102,7 +102,9 @@ describe('web e2e: Markdown inline-code links', () => {
     // Serve a real same-origin document without starting a second workspace.
     linkUrl = new URL('/favicon.svg?demo=1', scaffold.baseUrl).toString()
     await seedSession(scaffold, markdownFixture(linkUrl), SEED_ID)
-    browser = await responsiveBrowser.launch()
+    // Shift+click opens a separate browser window. Exercise Chromium's window
+    // handling in the full headless browser, where the popup owns its navigation.
+    browser = await responsiveBrowser.launch(responsiveBrowserName === 'chromium' ? { channel: 'chromium' } : undefined)
     page = await newEnglishPage(browser)
     tripwire = watchConsole(page)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })

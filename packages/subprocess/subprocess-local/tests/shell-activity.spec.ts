@@ -73,7 +73,9 @@ describe.skipIf(process.platform === 'win32' || !existsSync('/bin/zsh'))('Zsh te
   it('protects a stopped job even after the shell returns to the prompt', async () => {
     const h = await shell('/bin/zsh')
     await poll(h.activity).toBe('idle')
-    await h.handle.write('sleep 600\r')
+    // Zsh reports busy before handing the terminal to the foreground process.
+    await h.handle.write('sh -c "printf JOB-%s READY; exec sleep 600"\r')
+    await poll(() => h.output()).toContain('JOB-READY')
     await poll(h.activity).toBe('busy')
     await h.handle.write('\x1a')
     await poll(() => h.output()).toContain('suspended')
