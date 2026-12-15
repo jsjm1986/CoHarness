@@ -87,6 +87,7 @@ it.each([[input, promptItem], [promptItem, input]])('accepts both representation
 
 it.each([
   [user('invalid')],
+  [input, user([{ type: 'input_text', text: 'a different input' }])],
   [user([{ type: 'input_text', text: pending.prompt }, { type: 'input_text' }])],
   [user([{ type: 'input_text', text: [pending.prompt] }])],
   [user([null, { type: 'input_text', text: pending.prompt }])],

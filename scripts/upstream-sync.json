@@ -650,7 +650,7 @@
       "note": ".agents/notes/implemented/architecture/2026-09-16-experimental-voice-input.md"
     },
     "experimental/subagent-oar": {
-      "sovereignty": "tracked",
+      "sovereignty": "adapted",
       "note": ".agents/notes/implemented/architecture/2026-11-15-subagent-oar-absorption.md"
     },
     "experimental/terminal-bundle": {
