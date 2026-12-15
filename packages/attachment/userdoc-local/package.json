@@ -40,7 +40,7 @@
     "@deepseek-ai/dsh-util-values": "workspace:*",
     "@deepseek-ai/node-addon-system": "workspace:~",
     "@deepseek-ai/schemastery": "workspace:~",
-    "koffi": "^3.3.4"
+    "koffi": "^3.3.8"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",

@@ -38,7 +38,7 @@
     "@deepseek-ai/dsh-native-command": "workspace:*"
   },
   "optionalDependencies": {
-    "koffi": "^3.1.6"
+    "koffi": "^3.3.8"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
