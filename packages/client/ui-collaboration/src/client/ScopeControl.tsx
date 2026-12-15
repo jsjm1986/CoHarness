@@ -51,6 +51,8 @@ export interface ScopeControlInjected {
   stageVisibility: (visibility: CollaborationVisibility) => void
   /** User-owned project and invitation operations. */
   createProject?: (name: string, nodeId?: CollaborationComputerId) => Promise<number>
+  /** Verify the created project in the current roster or retry its read. */
+  checkCreatedProject?: (projectId: number, refresh: boolean) => Promise<boolean>
   listComputers?: () => Promise<CollaborationComputer[]>
   listInvitations?: (projectId?: number) => Promise<import('./collaboration-client.ts').ProjectInvitation[]>
   inviteMember?: (projectId: number, username: string, mode: 'ro' | 'rw') => Promise<import('./collaboration-client.ts').ProjectInvitation>
@@ -118,7 +120,7 @@ function tileGlyph(name: string): string {
  */
 export function ScopeControl({
   wide, useCollaboration, useDeployment, useSessions, switchScope, stageVisibility, refreshDeployment,
-  createProject, listComputers, listInvitations, inviteMember, acceptInvitation, listUsers, getInvitationCount,
+  createProject, checkCreatedProject, listComputers, listInvitations, inviteMember, acceptInvitation, listUsers, getInvitationCount,
   loadProjectConfiguration, setProjectThemePolicy, listProjectSshTargets, shareProjectSshTarget, t,
   loadEnvironments, loadProjectNames, openEnvironmentTab, dismissScopeOffer, dismissScopeError, toggleFavorite,
 }: ScopeControlProps) {
@@ -945,6 +947,7 @@ export function ScopeControl({
         {...projectScope === undefined ? {} : { projectId: projectScope.projectId }}
         {...currentProject?.canManage === true ? { canManage: true } : {}}
         {...createProject === undefined ? {} : { createProject }}
+        {...checkCreatedProject === undefined ? {} : { checkCreatedProject }}
         {...listComputers === undefined || !deployment.aggregateComputers ? {} : { listComputers }}
         {...context.environment === undefined ? {} : { initialNodeId: context.environment.nodeId }}
         {...listInvitations === undefined ? {} : { listInvitations }}

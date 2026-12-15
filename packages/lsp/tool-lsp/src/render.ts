@@ -112,10 +112,10 @@ export function formatLocations(
  * Render a hover result, applying `maxResultChars` last and keeping its marker within the cap.
  * @param hover - the normalized hover, or `null` for no hover.
  * @param maxResultChars - the complete rendered-text cap, including truncation metadata.
- * @returns the rendered hover text; a distinct no-result line for `null`.
+ * @returns the capped hover text, or a no-result line for missing or whitespace-only content.
  */
 export function formatHover(hover: LspHover | null, maxResultChars: number): string {
-  const text = hover === null ? 'No hover information.' : hover.contents
+  const text = hover === null || hover.contents.trim() === '' ? 'No hover information.' : hover.contents
   return boundResult(text, maxResultChars, 'hover')
 }
 

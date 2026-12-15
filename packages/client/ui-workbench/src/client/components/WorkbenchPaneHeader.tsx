@@ -61,7 +61,7 @@ export function WorkbenchPaneHeader({
         className={css.paneStrip}
         data-workbench-pane-header=""
         data-collapsed=""
-        aria-label={t('expandPane')}
+        aria-label={`${t('expandPane')} ${identity.title}`}
         title={t('expandPane')}
         onClick={(event) => {
           event.stopPropagation()

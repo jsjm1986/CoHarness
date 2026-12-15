@@ -104,7 +104,7 @@ export function ScheduleTaskTab(props: ScheduleTaskTabProps): ReactNode {
     // refresh republishes `loading` over the retained records, so that read is the
     // one that answers, not the read state.
     if (recovered === undefined || navigated || !answered || catalogRecord !== undefined) return
-    taskBindings.forget(sessionId, { id: tab.id, kind: tab.kind, contentId: tab.contentId })
+    taskBindings.forget(sessionId, { id: tab.id, kind: tab.kind, contentId: tab.contentId }, recovered)
   }, [taskBindings, sessionId, tab.id, tab.kind, tab.contentId, recovered, navigated, answered, catalogRecord])
 
   if (task === undefined) {

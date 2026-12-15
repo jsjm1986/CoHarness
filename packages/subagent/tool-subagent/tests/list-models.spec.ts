@@ -165,6 +165,14 @@ describe('list_subagent_models', () => {
     expect(text(result)).toBe('alpha/fast — Fast: Focused work.\nalpha/plain — Plain')
   })
 
+  it('omits the description separator for a blank catalog description', async () => {
+    const ctx = await setupListTool()
+    const adapter = new CatalogAdapter()
+    vi.spyOn(adapter, 'listModels').mockResolvedValue([{ provider: 'alpha', id: 'plain', name: 'Plain', description: '   ' }])
+    ctx.llm.registerAdapter(['alpha'], adapter)
+    expect(text(await call(ctx, { provider: 'alpha' }))).toBe('alpha/plain — Plain')
+  })
+
   it('intersects provider and model discovery with the Session allowlist', async () => {
     const ctx = await setupAllowedListTool()
     ctx.llm.registerAdapter(['alpha', 'beta'], new CatalogAdapter())

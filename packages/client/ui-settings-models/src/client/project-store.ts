@@ -317,12 +317,12 @@ export class ProjectModelsBridge {
       },
       set: async (payload: { ref: string; value: string }) => {
         await this.ownOperation(() => this.transport.setCredential(this.projectId, payload.ref, payload.value))
-        if (!this.lifetime.signal.aborted) await this.refresh()
+        this.readSlot?.controller.abort()
         return ok({})
       },
       unset: async (payload: { ref: string }) => {
         await this.ownOperation(() => this.transport.unsetCredential(this.projectId, payload.ref))
-        if (!this.lifetime.signal.aborted) await this.refresh()
+        this.readSlot?.controller.abort()
         return ok({})
       },
     } as ProjectApi['credentials']
@@ -396,7 +396,8 @@ export class ProjectModelsBridge {
   private read(force = false): Promise<ProjectModelSettingsView> {
     this.requireLive()
     const current = this.readSlot
-    if (current !== undefined && !force) return current.promise
+    // A credential acknowledgement retires pre-write reads. The page owns the subsequent reload and its retry.
+    if (current !== undefined && !force && !current.controller.signal.aborted) return current.promise
     const controller = new AbortController()
     const promise = Promise.resolve().then(() => this.readOnce(controller)).finally(() => {
       if (this.readSlot?.controller === controller) this.readSlot = undefined

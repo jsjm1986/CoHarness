@@ -248,14 +248,18 @@ async function runProvider<P, R>(registration: ProviderRegistration<P>, caller: 
 ): Promise<R> {
   const lifetime = registration.lifetime.signal
   const signal = caller === undefined ? lifetime : AbortSignal.any([caller, lifetime])
-  const task = Promise.resolve().then(() => {
+  const checkCancellation = (): void => {
     lifetime.throwIfAborted()
+    if (caller?.aborted === true) throw new WebError('Web request aborted', 'WEB_ABORTED', { cause: caller.reason })
+  }
+  const task = Promise.resolve().then(() => {
+    checkCancellation()
     return run(registration.provider, signal)
   })
   registration.pending.add(task)
   try {
     const result = await task
-    if (lifetime.aborted) signal.throwIfAborted()
+    checkCancellation()
     return result
   } finally {
     registration.pending.delete(task)

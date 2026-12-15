@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-output-retainer-buffer-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-output-retainer-buffer-ownership.md
+document:
+  en: 34fc02d3e753480469c0604ca39dd258a80a2ffb
+  zh: 530664eaf8e608627f3bf49cd5f9f5fa360c8a3d
+/agent-note-retained-output-owns-its-bytes:
+  en: e2a28ee07b964409
+  zh: c454f06f398f43f5
+/agent-note-retained-output-owns-its-bytes/problem:
+  en: b3778b5c3fefd9d7
+  zh: 2e312cf9c8bc0ee5
+/agent-note-retained-output-owns-its-bytes/decision:
+  en: 652e92fc11e8fb2a
+  zh: 3e7b49580589f964
+/agent-note-retained-output-owns-its-bytes/alternatives-considered:
+  en: 4fe2eb7b58980ec4
+  zh: 84793ebe244aa00e
+/agent-note-retained-output-owns-its-bytes/consequences:
+  en: b4ea9de7721159ed
+  zh: 2b81bb9ba44abc30

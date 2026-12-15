@@ -160,6 +160,18 @@ describe('SegmentedControl', () => {
     expect(tab('Import').getAttribute('aria-controls')).toBe('add-import-panel')
   })
 
+  it('keeps an enabled Tab stop when a refresh disables the selected mode', () => {
+    const { view, onChange } = mount('catalog')
+    view.rerender(<SegmentedControl id="add" label="Add mode" value="catalog"
+      options={[{ value: 'catalog', label: 'Catalog', disabled: true }, { value: 'custom', label: 'Custom' }]}
+      onChange={onChange} />)
+    expect(tab('Catalog').tabIndex).toBe(-1)
+    expect(tab('Custom').tabIndex).toBe(0)
+    expect(onChange).not.toHaveBeenCalled()
+    fireEvent.click(tab('Custom'))
+    expect(onChange).toHaveBeenCalledWith('custom')
+  })
+
   it('locks every segment while the owner reports the control disabled', () => {
     // A disabled button is unfocusable, so the walk keys cannot originate on
     // one; the click path is what a pointer can still reach.

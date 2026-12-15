@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-terminal-input-acknowledgement.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-terminal-input-acknowledgement.md
+document:
+  en: 52f5daac1c4b00ce1e65b97141d3e9bf7f9daf51
+  zh: 669feabe58c5cea24b3e4fc65294712162de889f
+/agent-note-report-unconfirmed-terminal-input:
+  en: 5c922663c08d7c7f
+  zh: 0db52379017d40e0
+/agent-note-report-unconfirmed-terminal-input/problem:
+  en: 7858defbd733979e
+  zh: d0910b3b9a08e73a
+/agent-note-report-unconfirmed-terminal-input/decision:
+  en: e9175724cbc2236a
+  zh: c5b3527827968a55
+/agent-note-report-unconfirmed-terminal-input/alternatives-considered:
+  en: e3880496f7f70e36
+  zh: 8f2d39aacbe8f68c
+/agent-note-report-unconfirmed-terminal-input/consequences:
+  en: 4fa2539e13eaaf93
+  zh: d334550956e6fea1

@@ -343,7 +343,9 @@ describe('inline records', () => {
     const records = drafted(selection)
     const thread = records.fileComments('a.ts', selection.source).threads[0]!
     const queue = vi.fn<NonNullable<ReviewActions['queue']>>().mockResolvedValueOnce('GitHub refused')
-    const view = render(<ReviewThread thread={thread} actions={{ source: selection.source, addToInput: () => true, records, queue }}
+    const openLink = vi.fn()
+    const view = render(<ReviewThread thread={thread}
+      actions={{ source: selection.source, addToInput: () => true, records, queue, openLink }}
       locked={false} outdated={false} t={t} />)
     expect(view.getByText(en['review.browserDraft'])).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: 'Add to review' }))
@@ -353,15 +355,32 @@ describe('inline records', () => {
     queue.mockRejectedValueOnce(new Error('transport lost'))
     fireEvent.click(view.getByRole('button', { name: 'Add to review' }))
     await vi.waitFor(() => { expect(view.getByRole('alert').textContent).toBe(en['review.unknown']) })
+    expect(view.queryByRole('button', { name: 'Add to review' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: en['review.recheck'] }))
+    expect(openLink).toHaveBeenCalledWith('https://github.com/octo/demo/pull/7')
+    fireEvent.click(view.getByRole('button', { name: en['review.confirmRetry'] }))
     queue.mockResolvedValueOnce(undefined)
     vi.spyOn(records, 'editThread').mockReturnValueOnce(false)
     fireEvent.click(view.getByRole('button', { name: 'Add to review' }))
     await vi.waitFor(() => { expect(view.getByRole('alert').textContent).toBe(en['review.saveFailed']) })
-    queue.mockResolvedValueOnce(undefined)
-    fireEvent.click(view.getByRole('button', { name: 'Add to review' }))
-    await vi.waitFor(() => { expect(records.getSnapshot().comments).toEqual([]) })
+    expect(view.queryByRole('button', { name: 'Add to review' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: en['review.cleanup'] }))
+    expect(records.getSnapshot().comments).toEqual([])
+    expect(queue).toHaveBeenCalledTimes(3)
     expect(queue).toHaveBeenCalledWith(selection)
   })
+  it.each(['locked', 'blocked'])('does not queue a %s draft', (reason) => {
+    const records = drafted(selection)
+    const thread = records.fileComments('a.ts', selection.source).threads[0]!
+    const queue = vi.fn<NonNullable<ReviewActions['queue']>>()
+    const view = render(<ReviewThread thread={thread} locked={reason === 'locked'} outdated={false} t={t}
+      actions={{ source: selection.source, addToInput: () => true, records, queue, publishingBlocked: reason === 'blocked' }} />)
+    const add = view.getByRole('button', { name: 'Add to review' })
+    expect(add).toHaveProperty('disabled', true)
+    fireEvent.click(add)
+    expect(queue).not.toHaveBeenCalled()
+  })
+
   it('offers no move for an outdated browser draft, one being edited, or without a pending review destination', () => {
     const records = drafted(selection)
     const thread = records.fileComments('a.ts', selection.source).threads[0]!
@@ -429,6 +448,10 @@ describe('submission availability', () => {
     const view = render(<SubmitReview queue={opened} url="https://github.com/octo/demo/pull/7" headSha={'a'.repeat(40)} pending={null} own={false} busy={false} error={null}
       submit={vi.fn()} discard={undefined} close={vi.fn()} check={vi.fn()} reconcile={vi.fn()} t={t} />)
     expect(view.getByRole('button', { name: 'Submit review' })).toHaveProperty('disabled', true)
+    expect(view.getByRole('textbox')).toHaveProperty('disabled', kind === 'load')
+    for (const decision of view.getAllByRole('radio')) {
+      expect(decision).toHaveProperty('disabled', kind === 'load')
+    }
   })
 })
 
@@ -460,6 +483,22 @@ describe('pending review submission', () => {
     const view = dialog(drafted({ ...selection, source: { kind: 'change', url: 'https://github.com/octo/demo/pull/7', headSha: 'b'.repeat(40), commits: null } }))
     expect(view.getByRole('alert').textContent).toBe(t('review.browserDrafts', { count: '1' }))
     expect(view.getByRole('button', { name: 'Submit review' })).toHaveProperty('disabled', true)
+  })
+  it('closes the confirmation when a different pending review has the same comment count', () => {
+    const queue = new ReviewQueue('review-test')
+    const modal = (id: ForgeReviewId) => <SubmitReview queue={queue} url="https://github.com/octo/demo/pull/7"
+      headSha={'a'.repeat(40)} pending={{ ...PENDING, id }} own={false} busy={false} error={null}
+      submit={vi.fn()} discard={vi.fn()} close={vi.fn()} check={vi.fn()} reconcile={vi.fn()} t={t} />
+    const view = render(modal(PENDING.id))
+    const prompt = () => view.queryByRole('group', { name: 'Discard review' })
+    fireEvent.click(view.getByRole('button', { name: 'Discard review' }))
+    expect(prompt()).toBeTruthy()
+    view.rerender(modal(PENDING.id))
+    expect(prompt()).toBeTruthy()
+    view.rerender(modal('review-2' as ForgeReviewId))
+    expect(prompt()).toBeNull()
+    view.rerender(modal(PENDING.id))
+    expect(prompt()).toBeNull()
   })
   it('asks before discarding the pending review and lets the reader keep it', () => {
     const discard = vi.fn()

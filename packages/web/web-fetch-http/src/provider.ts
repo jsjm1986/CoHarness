@@ -160,7 +160,7 @@ export class HttpFetchProvider implements WebFetchProvider {
     let decoded: string
     try {
       // Only a real byte-cap truncation permits an incomplete UTF-8 suffix.
-      decoded = decoder.decode(bytes, { stream: decoder.fatal && truncatedByBytes })
+      decoded = decoder.decode(bytes, { stream: truncatedByBytes })
     } catch (error: unknown) {
       throw new WebError(
         'response body is not valid UTF-8 for the malformed charset declaration',
@@ -169,7 +169,9 @@ export class HttpFetchProvider implements WebFetchProvider {
       )
     }
     const truncatedByChars = decoded.length > this.limits.maxBodyChars
-    const content = truncatedByChars ? decoded.slice(0, this.limits.maxBodyChars) : decoded
+    const content = truncatedByChars
+      ? decoded.slice(0, this.limits.maxBodyChars).replace(/[\uD800-\uDBFF]$/u, '')
+      : decoded
     const body: WebFetchBody = kind === 'html' ? { kind: 'html', content } : { kind: 'text', content }
 
     return {

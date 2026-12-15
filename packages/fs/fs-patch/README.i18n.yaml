@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fs/fs-patch/README.md
 document:
-  en: d3edabfa8e444ca340efd8fb867c6094ffcce10d
-  zh: c2f52ebe59ddad8412b85df8e75a480b910693fb
+  en: 45b6d82696be57a698da99a4ef20694de782c4d9
+  zh: 9a348961225429e97c2bd263231f2d1fac3c39ca
 /:
   en: 80da396fec6cc3d9
   zh: 35d4d8c713d9450c
@@ -12,8 +12,8 @@ document:
   en: ad2970c594c3b669
   zh: fee247cad74b6191
 /dsh-fs-patch/summary:
-  en: 614121759671f168
-  zh: 7cea460bb8940793
+  en: 0679c9229665664a
+  zh: 75eeacb9567890e6
 /dsh-fs-patch/table-of-contents:
   en: 170f124543e5647a
   zh: c30de483a11a1c09
@@ -37,10 +37,10 @@ document:
   zh: 7c2ab180fdf25e83
 /dsh-fs-patch/model-experience:
   en: e31313300ebb9cbf
-  zh: e31313300ebb9cbf
+  zh: 436300ab2263978c
 /dsh-fs-patch/model-experience/kv-cache-effect:
   en: 60835eca1cee4e0e
-  zh: 60835eca1cee4e0e
+  zh: a7512edccc467f74
 /dsh-fs-patch/known-limitations-and-deferred-work:
   en: b18ead2791224bc2
   zh: a4a8ab319c072445

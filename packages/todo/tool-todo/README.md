@@ -45,7 +45,7 @@ The list belongs to the ONE agent session that called the tool. There is no suba
 
 `allowParallelInProgress` is required: every composition must choose whether several todos may be `in_progress` at once. It is a deployment choice, not a fixed rule: whether concurrent active tasks are legitimate depends on runtime concurrency the tool cannot observe. Use `true` for agents that may fan out work and `false` to enforce the single-active discipline.
 
-The flag moves the model-facing instruction and the accepted input together — `true` asks the model to mark every actively worked task and accepts any number, `false` asks for exactly one and rejects a call marking more with `Error: invalid todos: at most one task may be in_progress (got <n>)`. The durable-log invariant does NOT follow it: a log written while parallel work was allowed must still replay after a deployment tightens the policy, so the invariant stays silent on the active count.
+With `true`, the model should mark every active task as `in_progress`, and the tool accepts any number of active tasks. With `false`, the model should mark exactly one task as `in_progress` while work remains. The tool accepts zero or one task with that status and rejects more than one with `Error: invalid todos: at most one task may be in_progress (got <n>)`. Log replay does not limit the number of active tasks, even if the setting has since changed from `true` to `false`.
 
 <a id="validation"></a>
 ## Validation

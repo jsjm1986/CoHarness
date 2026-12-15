@@ -38,6 +38,25 @@ function Host({ autoFocus = false, keepOpen = false, onSelect = vi.fn(), onClose
 }
 
 describe('Menu focus capture and restore', () => {
+  it('enters a portaled search header with Tab and leaves Home and End to the editor', () => {
+    const select = vi.fn()
+    render(<Menu open portal anchor={<button type="button">choose</button>} items={ITEMS}
+      header={<input type="search" aria-label="Search" />} onSelect={select} onClose={vi.fn()} />)
+    const trigger = screen.getByRole('button', { name: 'choose' })
+    const search = screen.getByRole('searchbox')
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Tab' })
+    expect(document.activeElement).toBe(search)
+    for (const key of ['Home', 'End']) {
+      expect(fireEvent.keyDown(search, { key })).toBe(true)
+      expect(document.activeElement).toBe(search)
+    }
+    fireEvent.keyDown(search, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Alpha' }))
+    expect(select).not.toHaveBeenCalled()
+  })
+
+
   it('captures the trigger before autoFocus moves the keyboard, and restores it a microtask after selection closes', async () => {
     render(<Host autoFocus />)
     const trigger = screen.getByRole('button', { name: 'trigger' })

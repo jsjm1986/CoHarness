@@ -108,6 +108,11 @@ class PersistenceChangeFailure extends Error {
   }
 }
 
+interface WriteProgress {
+  readonly files: string[]
+  writing?: string
+}
+
 interface CommandResult {
   readonly schemaVersion: 1
   readonly ok: boolean
@@ -116,6 +121,8 @@ interface CommandResult {
   readonly changes: readonly ReportedChange[]
   readonly roots: readonly RootTransition[]
   readonly files: readonly string[]
+  /** Write attempted without a confirmed result. Completed writes are listed in files. */
+  readonly uncertainFile?: string
   readonly recordId?: string
   readonly code?: string
 }
@@ -800,6 +807,7 @@ function commandOperation(args: readonly string[]): CommandResult['operation'] {
 function executeCommand(
   args: readonly string[], root: string, extract: (root: string) => PersistenceSchemaInventory,
   artifacts: (root: string, current: PersistenceSchemaInventory) => readonly PersistenceArtifact[],
+  progress: WriteProgress,
 ): CommandResult {
   const { values } = parseArgs({ args: [...args], strict: true, allowPositionals: false, options: {
     check: { type: 'boolean' }, baseline: { type: 'string' }, record: { type: 'string' }, update: { type: 'string' },
@@ -872,7 +880,12 @@ function executeCommand(
   if (!update && recordFiles.some(file => existsSync(join(root, file.path)))) throw new Error(`${id}: acknowledgement file already exists`)
   const outputs = [...artifacts(root, current), ...recordFiles]
   for (const file of outputs) mkdirSync(resolve(root, file.path, '..'), { recursive: true })
-  for (const file of outputs) writeFileSync(resolve(root, file.path), file.content, { flag: recordFiles.includes(file) && !update ? 'wx' : 'w' })
+  for (const file of outputs) {
+    progress.writing = file.path
+    writeFileSync(resolve(root, file.path), file.content, { flag: recordFiles.includes(file) && !update ? 'wx' : 'w' })
+    progress.files.push(file.path)
+    delete progress.writing
+  }
   const completion = baseline
     ? 'Complete both record documents and refresh their translation pairing.'
     : `Complete the compatibility and verification prose with --update ${id} --decision ${decision} --prose FILE.`
@@ -881,7 +894,7 @@ function executeCommand(
     : `${update ? 'Updated' : 'Created'} ${HISTORY_DIRECTORY}/${id}.md; schema artifacts and bilingual pairing are current.`
   return { schemaVersion: 1, ok: true, operation, recordId: id, message,
     changes: differences,
-    roots: rootTransitions(history, current), files: outputs.map(file => file.path) }
+    roots: rootTransitions(history, current), files: progress.files }
 }
 
 /** Execute tree-only verification or author an explicit persistence acknowledgement.
@@ -889,7 +902,8 @@ function executeCommand(
  * @param root - checkout root; defaults to this script's repository.
  * @param extract - current-source extraction function; fixtures supply their own source reader.
  * @param artifacts - renderer for current generated artifacts; fixtures may isolate the inventory artifact.
- * @returns text or one JSON result; JSON failures retain ok:false for the process entry point.
+ * @returns Text or one JSON result. On failure, JSON reports completed writes in `files`
+ * and the interrupted write, if any, in `uncertainFile`.
  */
 export function runPersistenceChanges(
   args: readonly string[],
@@ -897,8 +911,9 @@ export function runPersistenceChanges(
   extract: (root: string) => PersistenceSchemaInventory = extractPersistenceSchema,
   artifacts: (root: string, current: PersistenceSchemaInventory) => readonly PersistenceArtifact[] = persistenceCatalogArtifacts,
 ): string {
+  const progress: WriteProgress = { files: [] }
   try {
-    const result = executeCommand(args, root, extract, artifacts)
+    const result = executeCommand(args, root, extract, artifacts, progress)
     return args.includes('--json') ? JSON.stringify(result) : result.message
   } catch (error: unknown) {
     if (!args.includes('--json')) throw error
@@ -906,7 +921,8 @@ export function runPersistenceChanges(
       message: error instanceof Error ? error.message : String(error),
       code: error instanceof PersistenceChangeFailure ? error.code : 'verification-failed',
       changes: error instanceof PersistenceChangeFailure ? error.changes : [],
-      roots: error instanceof PersistenceChangeFailure ? error.roots : [], files: [] }
+      roots: error instanceof PersistenceChangeFailure ? error.roots : [], files: progress.files,
+      ...(progress.writing === undefined ? {} : { uncertainFile: progress.writing }) }
     return JSON.stringify(result)
   }
 }

@@ -8,7 +8,7 @@ export const zh = {
   band: 'Claude Code 模组',
   pressing: '正在处理…',
   'press.failed': '按钮操作失败：{message}',
-  'press.stale': '该按钮属于更早的绘制，面板已刷新',
+  'press.stale': '操作未执行。面板已刷新，请查看当前按钮。',
 } satisfies Record<string, string>
 
 /** Mods band locale key union. */
@@ -19,5 +19,5 @@ export const en = {
   band: 'Claude Code mods',
   pressing: 'Working…',
   'press.failed': 'The button failed: {message}',
-  'press.stale': 'That button belonged to an earlier drawing; the band has refreshed',
+  'press.stale': 'The action did not run. Check the buttons on the refreshed panel.',
 } satisfies Record<ModsBandKey, string>

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-connection-loop-admission.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-connection-loop-admission.md
+document:
+  en: 90661c56f2c78ce78cc4ad6e0782f8cddb06e0ec
+  zh: 36b0ba2cb3e0e7414621d328a140a106ebd16fec
+/agent-note-acquire-the-connection-loop-only-after-validation:
+  en: 284381f4668f6a26
+  zh: d69c1af707bb524e
+/agent-note-acquire-the-connection-loop-only-after-validation/problem:
+  en: 4395336ebe22f7e9
+  zh: 1b48272d2cad12cf
+/agent-note-acquire-the-connection-loop-only-after-validation/decision:
+  en: dfa0115288d0a21d
+  zh: 829e4a2a5f8330dd
+/agent-note-acquire-the-connection-loop-only-after-validation/alternatives-considered:
+  en: c717a15920b827f3
+  zh: 6b7ead14fdaab2d2
+/agent-note-acquire-the-connection-loop-only-after-validation/consequences:
+  en: 521bc656932724a1
+  zh: dbb705fae0916eea

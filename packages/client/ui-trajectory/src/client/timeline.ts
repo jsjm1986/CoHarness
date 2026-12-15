@@ -2,7 +2,7 @@
 
 import type { TrajectoryTurnModel } from './layout.ts'
 import type { TrajectoryTranslate } from './locales.ts'
-import { formatDurationMillis } from './trajectory-record.ts'
+import { formatDurationMillis, trajectoryRecordId } from './trajectory-record.ts'
 import type { TrajectoryCellKind, TrajectoryCellProps } from './trajectory-record.ts'
 
 /** Horizontal projection used by the trajectory timeline. */
@@ -202,4 +202,64 @@ export function trajectoryTimelineFocusIndexes(
       .filter(span => span.start <= range.end && span.end >= range.start)
       .map(span => span.index),
   )
+}
+
+/** A time interval, or the two records touched by a sequence selection and their fractional offsets. */
+export type TrajectoryTimelineSelection =
+  | { mode: Exclude<TrajectoryTimelineMode, 'sequence'>; range: TrajectoryTimeRange }
+  | { mode: 'sequence'; first: string; last: string; startOffset: number; endOffset: number }
+
+function sequenceCells(turns: readonly TrajectoryTurnModel[]): TrajectoryCellProps[] {
+  return turns.flatMap(turn => turn.groups.flatMap(group => group.cells.filter(cell => cell.requestOnly !== true)))
+}
+
+/**
+ * Capture both sides of an inclusive sequence interval before history can renumber the cells.
+ * @param turns - Unfiltered layout that supplied the selection.
+ * @param range - Endpoints in the active timeline.
+ * @param mode - Active timeline projection.
+ * @returns A selection independent of ledger indexes, or null when the interval is empty.
+ */
+export function captureTimelineSelection(
+  turns: readonly TrajectoryTurnModel[],
+  range: TrajectoryTimeRange,
+  mode: TrajectoryTimelineMode,
+): TrajectoryTimelineSelection | null {
+  if (mode !== 'sequence') return { mode, range }
+  const cells = sequenceCells(turns)
+  const start = Math.max(0, Math.ceil(range.start) - 1)
+  const end = Math.min(cells.length - 1, Math.floor(range.end))
+  const first = cells[start]
+  const last = cells[end]
+  if (first === undefined || last === undefined) return null
+  return {
+    mode,
+    first: trajectoryRecordId(first),
+    last: trajectoryRecordId(last),
+    startOffset: range.start - start,
+    endOffset: range.end - end,
+  }
+}
+
+/**
+ * Resolve the selection against the current timeline and its renumbered ledger.
+ * @param turns - Current unfiltered layout.
+ * @param selection - Previously captured endpoints.
+ * @returns The displayed range and matching indexes, or null if either endpoint disappeared.
+ */
+export function projectTimelineSelection(
+  turns: readonly TrajectoryTurnModel[],
+  selection: TrajectoryTimelineSelection,
+): { range: TrajectoryTimeRange; indexes: ReadonlySet<number> } | null {
+  if (selection.mode !== 'sequence') {
+    return { range: selection.range, indexes: trajectoryTimelineFocusIndexes(turns, selection.range, selection.mode) }
+  }
+  const cells = sequenceCells(turns)
+  const start = cells.findIndex(cell => trajectoryRecordId(cell) === selection.first)
+  const end = cells.findIndex(cell => trajectoryRecordId(cell) === selection.last)
+  if (start < 0 || end < start) return null
+  return {
+    range: { start: start + selection.startOffset, end: end + selection.endOffset },
+    indexes: new Set(cells.slice(start, end + 1).map(cell => cell.index)),
+  }
 }

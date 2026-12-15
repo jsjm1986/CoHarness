@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-config-catalog-object-plugins.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-config-catalog-object-plugins.md
+document:
+  en: d3aefe56bc4efa750a80fcaa9de57b1a30473312
+  zh: 951794d55c8bd2950490d62c01843e7ef4bd82a3
+/agent-note-default-object-plugins-in-the-config-catalog:
+  en: 04f91ba4ca96c7f8
+  zh: 02fec335c40bc334
+/agent-note-default-object-plugins-in-the-config-catalog/problem:
+  en: e2f125d3693a05ff
+  zh: cfe0f0d17d7b5bee
+/agent-note-default-object-plugins-in-the-config-catalog/decision:
+  en: ba7b8c7a444d5e96
+  zh: b14927f87e04b70b
+/agent-note-default-object-plugins-in-the-config-catalog/alternatives-considered:
+  en: 2b072502296dd012
+  zh: fb265c90b2a8c6a4
+/agent-note-default-object-plugins-in-the-config-catalog/consequences:
+  en: fa9648256f0693f5
+  zh: 745f15eb21084e51

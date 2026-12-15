@@ -29,7 +29,7 @@ export interface InspectorRowAnchor {
 export class InspectorTableLayout {
   /** Visible data rows and their virtual sizes; excludes the table header and trailing space. */
   readonly items: readonly InspectorTableItem[]
-  /** Whether a live block closure shortened the previous visible hierarchy. */
+  /** Whether an automatic closure hid visible descendants, even if other rows arrived. */
   readonly preservedCollapse: boolean
   /** Trailing space in CSS pixels retained to keep the viewport anchor stable. */
   readonly bottomPadding: number
@@ -52,12 +52,15 @@ export class InspectorTableLayout {
       this.rowIndexes.set(row.key, rowIndex)
     }
     this.items = hierarchy.rows.map((row, rowIndex) => ({ key: row.key, rowIndex, row, size: rowHeight }))
-    this.preservedCollapse = previous !== undefined && hierarchy.rows.length < previous.hierarchy.rows.length
-      && hierarchy.rows.some(row => row.disclosure === 'closed'
-        && previous.hierarchy.rows[previous.rowIndexes.get(row.key) ?? -1]?.disclosure === 'open')
+    this.preservedCollapse = previous !== undefined && hierarchy.rows.some((row, index) => {
+      if (row.disclosure !== 'closed') return false
+      const prior = previous.rowIndexes.get(row.key)
+      return prior !== undefined && previous.items[prior]?.row.disclosure === 'open'
+        && previous.hasVisibleChildren(prior) && !this.hasVisibleChildren(index)
+    })
     const anchorIndex = anchor === undefined ? undefined : this.rowIndexes.get(anchor.key)
     this.scrollOffset = anchor !== undefined && anchorIndex !== undefined
-      ? Math.max(0, (anchorIndex + 1) * rowHeight - anchor.top)
+      ? Math.max(0, this.rowTop(anchorIndex) - anchor.top)
       : this.preservedCollapse && previous !== undefined ? this.anchorOffset(previous, viewport.offset) : undefined
     const natural = (this.items.length + 1) * rowHeight
     const minimum = this.scrollOffset === undefined ? previous?.minimumExtent ?? 0
@@ -93,13 +96,27 @@ export class InspectorTableLayout {
     return indexes
   }
 
+  private hasVisibleChildren(index: number): boolean {
+    const row = this.items[index]?.row
+    const next = this.items[index + 1]?.row
+    return row !== undefined && next !== undefined && next.depth > row.depth
+  }
+
+  /** Each layout includes one header row above its data. */
+  private rowTop(index: number): number {
+    return (index + 1) * this.rowHeight
+  }
+
   private anchorOffset(previous: InspectorTableLayout, offset: number): number {
     const first = Math.max(0, Math.min(previous.items.length - 1, Math.floor(offset / previous.rowHeight)))
     const index = Math.min(previous.items.length - 1, first + previous.stickyIndexesAtOffset(offset).length)
     // oxlint-disable-next-line typescript/no-non-null-assertion -- A preserved collapse has a nonempty predecessor; index is clamped above.
     const row = previous.items[index]!.row
     const retained = this.rowIndexes.get(row.key)
-    if (retained !== undefined) return Math.max(0, offset + (retained - index) * this.rowHeight)
+    if (retained !== undefined) {
+      const top = previous.rowTop(index) - offset
+      return Math.max(0, this.rowTop(retained) - top)
+    }
     const ancestors = previous.stickyIndexes(index)
     for (let level = ancestors.length - 1; level >= 0; level--) {
       // oxlint-disable-next-line typescript/no-non-null-assertion -- The hierarchy returns indexes into this predecessor's items.

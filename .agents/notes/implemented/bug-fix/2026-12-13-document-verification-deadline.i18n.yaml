@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-document-verification-deadline.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-document-verification-deadline.md
+document:
+  en: 36a725c22d4dd43e09cc087d943268a9c54f98d9
+  zh: 4ea8234dd462cdfaabeefcda98a6a777c98e47ef
+/agent-note-upload-verification-deadline:
+  en: cd2771f05045ef4c
+  zh: 454faa08315514b1
+/agent-note-upload-verification-deadline/problem:
+  en: 297a90992d8155cd
+  zh: ab7fa83bf46f08f4
+/agent-note-upload-verification-deadline/decision:
+  en: 539a9bbf57944694
+  zh: 31374b463da30df9
+/agent-note-upload-verification-deadline/alternatives-considered:
+  en: e8eaf5634e2620e5
+  zh: 18161d31df75c16b
+/agent-note-upload-verification-deadline/consequences:
+  en: a72e2a5e992f5e37
+  zh: 4451d99ef03a80f0

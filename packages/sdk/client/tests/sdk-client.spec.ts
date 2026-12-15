@@ -755,9 +755,8 @@ describe('HarnessClient', () => {
     const client = createProcessHarnessClient(fakeLaunch())
     await client.initialize({ cwd: process.cwd(), provider: 'p', model: 'm' })
     const subscription = client.subscribe()
-    const parked = subscription.next()
-    await client.close()
-    await expect(parked).rejects.toThrow(TransportClosedError)
+    const parked = expect(subscription.next()).rejects.toThrow(TransportClosedError)
+    await Promise.all([parked, client.close()])
   })
 
   it('scopes the session tree across multi-hop lineage and ignores foreign sessions', async () => {
@@ -799,6 +798,30 @@ describe('HarnessClient', () => {
     await client.close()
   })
 
+  it('keeps a reused child in the new parent tree when the previous parent finishes late', async () => {
+    const client = createProcessHarnessClient(fakeLaunch())
+    cleanups.push(() => client.close())
+    await client.initialize({ cwd: process.cwd(), provider: 'p', model: 'm' })
+    const tree = client.subscribeSessionTree('new-parent')
+    const inject = (method: string, params: Record<string, unknown>): void => {
+      (client as unknown as { dispatchNotification(n: HarnessNotification): void }).dispatchNotification({ method, params })
+    }
+    const oldRun = { parentSessionId: 'old-parent', childSessionId: 'reused-child' }
+    const current = { ...oldRun, parentSessionId: 'new-parent' }
+    inject('subagent.started', oldRun)
+    inject('subagent.started', current)
+    inject('subagent.finished', oldRun)
+    inject('session.event', { sessionId: 'reused-child' })
+    inject('subagent.finished', current)
+    inject('session.event', { sessionId: 'reused-child' })
+    inject('session.event', { sessionId: 'new-parent' })
+    expect((await tree.next()).method).toBe('subagent.started')
+    expect((await tree.next()).params.sessionId).toBe('reused-child')
+    expect((await tree.next()).method).toBe('subagent.finished')
+    expect((await tree.next()).params.sessionId).toBe('new-parent')
+    tree.close()
+  })
+
   it('releases completed ancestry edges so long-lived clients do not retain finished sessions', async () => {
     const client = createProcessHarnessClient(fakeLaunch())
     cleanups.push(() => client.close())
@@ -807,9 +830,9 @@ describe('HarnessClient', () => {
       (client as unknown as { dispatchNotification(n: HarnessNotification): void }).dispatchNotification({ method, params })
     }
     inject('subagent.started', { parentSessionId: 'root', childSessionId: 'child' })
-    expect((client as unknown as { sessionParents: Map<string, string> }).sessionParents.size).toBe(1)
+    expect(client['sessionParents'].size).toBe(1)
     inject('subagent.finished', { parentSessionId: 'root', childSessionId: 'child' })
-    expect((client as unknown as { sessionParents: Map<string, string> }).sessionParents.size).toBe(0)
+    expect(client['sessionParents'].size).toBe(0)
     await client.close()
   })
 })
@@ -982,6 +1005,7 @@ describe('pure helpers', () => {
     expect(normalizeInput('x')).toEqual([{ type: 'text', text: 'x' }])
     const blocks = [{ type: 'text' as const, text: 'y' }]
     expect(normalizeInput(blocks)).toBe(blocks)
+    expect(blocks).toEqual([{ type: 'text', text: 'y' }])
   })
 
   it('finalResponse reads the last assistant message and tolerates absence', () => {

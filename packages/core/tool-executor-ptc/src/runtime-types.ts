@@ -53,7 +53,8 @@ declare module '@deepseek-ai/cordis' {
      * spill policy's preview + locator for an oversized text result). Only the
      * logged copy is affected — the program already received the complete
      * value, and the model sees neither. A throwing listener is contained:
-     * the bridge falls back to logging the original settled content.
+     * the bridge falls back to logging the original settled content. Caller
+     * cancellation uses the same fallback for pending previews and ignores late replies.
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent's dispatches.
      * @param dispatch - the parent execution, sub-call identity, and the settled content to log.
      * @mode waterfall

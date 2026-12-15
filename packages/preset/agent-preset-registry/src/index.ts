@@ -43,7 +43,7 @@ import { settingsNamespace, type SettingsScope, type default as SettingsService 
 import { dshHomePath, expandHomePath } from '@deepseek-ai/dsh-home-paths'
 import { registerManagedDataPath } from '@deepseek-ai/dsh-managed-data'
 import { resolve } from 'node:path'
-import { discoverPresets, USER_PRESET_DIR } from './discovery.ts'
+import { comparePresets, discoverPresets, USER_PRESET_DIR } from './discovery.ts'
 import { copyComposition, deleteComposition, readComposition } from './authoring.ts'
 import { entryListProblem, type PresetDefinition } from './definition.ts'
 import {
@@ -287,7 +287,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
    *
    * Declared presets are deliberate composition and read as the first root: a
    * file preset id one declares is shadowed, not duplicated.
-   * @returns the presets, declared first then first-root-wins per id.
+   * @returns presets sorted by order and id after resolving duplicate ids.
    */
   async list(): Promise<AgentPreset[]> {
     const declared = await Promise.all([...this.declarations.values()].map(record => this.declaredRow(record)))
@@ -300,10 +300,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
         (specifier, base) => packages.packageOf(specifier, base) !== undefined,
       )
     const rows = [...declared, ...found.filter(preset => !this.declarations.has(preset.id))]
-    return rows.sort((left, right) => {
-      const byOrder = (left.order ?? Number.POSITIVE_INFINITY) - (right.order ?? Number.POSITIVE_INFINITY)
-      return byOrder === 0 ? left.id.localeCompare(right.id) : byOrder
-    })
+    return rows.sort(comparePresets)
   }
 
   /** One declared record as a roster row, audited live. */
@@ -450,7 +447,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
    * interleave the blankness re-check with the recompose: each turn re-reads
    * visibility inside the queue before it swaps.
    */
-  private readonly switches = new Map<SessionId, Promise<unknown>>()
+  private readonly switches = new Map<SessionId, Promise<void>>()
 
   /**
    * Compose one agent from a preset: ensure the preset's standing mount, then
@@ -686,6 +683,15 @@ export class AgentPresetRegistry extends TypertRemoteService {
   }
 
   /**
+   * Input writers must recheck this reservation after every wait and append synchronously once clear.
+   * @param sessionId - session receiving input.
+   * @returns the latest queued switch's settlement, or undefined when no switch owns the session.
+   */
+  selectionBarrier(sessionId: SessionId): Promise<void> | undefined {
+    return this.switches.get(sessionId)
+  }
+
+  /**
    * Switch one agent's preset through the Remote API.
    *
    * Recomposing is limited to a session with no visible conversation content
@@ -693,7 +699,8 @@ export class AgentPresetRegistry extends TypertRemoteService {
    * the session survive, only the composition is swapped. A Session whose log
    * records the preset and whose Agent runs its current generation keeps its
    * composition; nothing is logged or announced. Switches on one session queue
-   * so a stale blankness read cannot interleave two swaps.
+   * so a stale blankness read cannot interleave two swaps. Running turns and
+   * pending input also lock the composition before the first message is visible.
    * @param agent - exact live agent whose composition is swapped.
    * @param agentPreset - the preset to compose instead.
    * @returns the preset id that was recorded.
@@ -705,7 +712,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
     validatePresetId(agentPreset, 'agentPreset')
     const queued = this.switches.get(agent.id) ?? Promise.resolve()
     const turn = queued.then(() => this.swap(agent, agentPreset))
-    const guard = turn.catch(() => undefined)
+    const guard = turn.then(() => undefined, () => undefined)
     this.switches.set(agent.id, guard)
     try {
       return await turn
@@ -721,7 +728,8 @@ export class AgentPresetRegistry extends TypertRemoteService {
     // events and empty turns keep a fresh session blank.
     // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
     const events = agent.session.snapshotEvents()
-    if (events.some(hasConversationContent)) {
+    if (agent.status === 'running' || agent.inbox.nextTurn.length > 0
+      || agent.inbox.nextStep.length > 0 || events.some(hasConversationContent)) {
       throw new RemoteError(
         'agent-preset/locked',
         `session "${agent.id}" has already started; its agent preset is fixed`,

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-admin-usage-month-selection.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-admin-usage-month-selection.md
+document:
+  en: e2d64513b64b5b0a18785ce8e9525d4baa61760b
+  zh: 6d443e26d1f6e1c2092bea4cf6fe34645cbf755c
+/agent-note-monthly-usage-selection:
+  en: 16ff17051c20870c
+  zh: 8e199ef268be6d0d
+/agent-note-monthly-usage-selection/problem:
+  en: 71983b322fdfa9f5
+  zh: 01edcff2de907242
+/agent-note-monthly-usage-selection/decision:
+  en: e966b17d7ca0511c
+  zh: 098110291a362ce0
+/agent-note-monthly-usage-selection/alternatives-considered:
+  en: 15c80685de7db007
+  zh: 40760ec64f6f3b02
+/agent-note-monthly-usage-selection/consequences:
+  en: af3f8a64debf8b50
+  zh: 0bbc25eef3888377

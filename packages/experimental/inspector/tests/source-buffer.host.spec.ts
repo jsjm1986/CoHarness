@@ -50,6 +50,18 @@ describe('Inspector source buffer', () => {
     })
   })
 
+  it('retains the value of each observation when the producer reuses a nested object', () => {
+    const records = buffer()
+    const payload = { nested: { value: 'first' } }
+    records.setState('state', payload, 1)
+    payload.nested.value = 'later'
+    records.publish('test/event', payload, 2)
+    expect(records.replacement(sourceId, generation).records[0]?.payload).toEqual({ nested: { value: 'first' } })
+    expect(records.takeBatch(sourceId, generation)?.records.map(item => item.payload)).toEqual([
+      { nested: { value: 'first' } }, { nested: { value: 'later' } },
+    ])
+  })
+
   it('validates records before either carrier can enqueue them', () => {
     const records = buffer()
 

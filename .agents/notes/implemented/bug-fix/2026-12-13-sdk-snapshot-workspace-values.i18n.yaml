@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-sdk-snapshot-workspace-values.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-sdk-snapshot-workspace-values.md
+document:
+  en: 83b75c08cd172a5b836f5ff033c82ba44a6c62f1
+  zh: b28223f83306bc45c145ecb670272bd91f948ca0
+/agent-note-workspace-paths-in-sdk-fixtures:
+  en: 3189485ca6bfabd2
+  zh: bd90ca26cab2ecee
+/agent-note-workspace-paths-in-sdk-fixtures/problem:
+  en: d4073020004cccdd
+  zh: 67601e8ca4111c95
+/agent-note-workspace-paths-in-sdk-fixtures/decision:
+  en: 331f5290f6fc6d63
+  zh: 07d788ee85a17a9c
+/agent-note-workspace-paths-in-sdk-fixtures/alternatives-considered:
+  en: 1bec547789a8dced
+  zh: 1b16e2dd4e440334
+/agent-note-workspace-paths-in-sdk-fixtures/consequences:
+  en: fd002b2f95e164d2
+  zh: 5c7dcbb687da9b67

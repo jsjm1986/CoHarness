@@ -12,10 +12,13 @@ kind: "package-group"
 | 包 | 职责 |
 |---|---|
 | [`agent-loop-testkit/`](agent-loop-testkit/README.zh.md) | 为 AgentLoop 测试挂载共享先决条件 |
+| [`client-runtime/`](client-runtime/README.zh.md) | 在 jsdom 中使用生产环境的插槽注册表和渲染器测试客户端插槽 |
 | [`loader-smoke/`](loader-smoke/README.zh.md) | 启动由 Loader 组合的应用以执行冒烟测试 |
 | [`llm-mock-server/`](llm-mock-server/README.zh.md) | 提供确定性的 OpenAI 兼容故障服务器 |
 | [`llm-replay/`](llm-replay/README.zh.md) | 为无密钥测试和演示回放已记录的模型响应 |
+| [`remote-mock/`](remote-mock/README.zh.md) | 为 Remote 测试模拟 Host 应答和数据流 |
 | [`session-snapshot/`](session-snapshot/README.zh.md) | 提供录制 session 快照套件与协议适配器 |
+| [`tool-testkit/`](tool-testkit/README.zh.md) | 支持在不启动 Agent 轮次的情况下定义和运行测试工具 |
 
 当一个包获得产品约定和产品消费方时，它会移出 `test-support/`。
 

@@ -111,7 +111,7 @@ describe('web e2e: document interaction coverage', () => {
     }))
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.getByRole('button', { name: 'Documents', exact: true }).click()
-    const group = page.getByRole('group', { name: 'Upload date Date unknown', exact: true })
+    const group = page.getByRole('group', { name: 'Modified date Date unknown', exact: true })
     await group.getByText(documentName, { exact: true }).waitFor()
     expect(await group.getByText('Date unknown', { exact: true }).ariaSnapshot()).toMatchInlineSnapshot('"- text: Date unknown"')
   })

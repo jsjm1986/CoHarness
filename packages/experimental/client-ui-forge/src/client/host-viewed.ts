@@ -122,7 +122,8 @@ export function hostViewedOf(result: RemoteResult<ForgeViewedFiles | null> | nul
 /**
  * Keep the reader's marks of a change request at one head over the host's, saving each on the host. A read at the same
  * head keeps the marks whose writes are in flight and their locks; a mark whose write settled stays until the next read,
- * which then holds what the host saved. A read at another head or of another change request starts without choices.
+ * which then holds what the host saved. A refused write restores a previous choice only on its original read.
+ * A read at another head or of another change request starts without choices.
  * @param owner - the shown diff when the host keeps its marks, else null.
  * @param save - saves one mark on the host.
  * @param failed - reports a mark the host did not save after it returned to its previous state, or a mark the host may
@@ -151,13 +152,12 @@ export function useHostViewed(
   if (owner === null || key === null) return null
   const { viewed } = owner
   const saving = (path: string): boolean => applying.get(path)?.saving === true
-  /** Settle the write of `path` at this key: keep `next` for the read shown now, or drop the choice. */
-  const settle = (path: string, next: boolean | undefined): void => {
+  /** A rollback belongs to the original read. A saved or unconfirmed choice belongs to the read shown at settlement. */
+  const settle = (path: string, next: boolean | undefined, rollbackRead?: HostViewedOwner): void => {
     setChoices((current) => {
       if (current.key !== key) return current
       const files = new Map(current.files)
-      // A read at another key never takes these choices, so only a view without the host's marks keeps the original read.
-      const read = shown.current ?? owner
+      const read = rollbackRead ?? shown.current ?? owner
       if (next === undefined) files.delete(path)
       else files.set(path, { viewed: next, read, saving: false })
       return { key, files }
@@ -186,7 +186,7 @@ export function useHostViewed(
           failed({ kind: 'unknown', message })
           return
         }
-        settle(path, previous)
+        settle(path, previous, owner)
         failed(code === 'forgePanel/stale-head' ? { kind: 'stale' } : { kind: 'failed', message })
       })
       return true

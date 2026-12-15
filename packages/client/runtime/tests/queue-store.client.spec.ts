@@ -79,6 +79,16 @@ describe('queue snapshot intake', () => {
     ])
   })
 
+  it('keeps a document-backed queue row read-only even when all blocks are text', () => {
+    const session = makeSession()
+    const message = createUserMessage({
+      source: { kind: 'user', documents: [{ docId: 'fixture' }] } as never,
+      content: text('question'),
+    })
+    session.handleMuxEnvelope(rid('env-doc'), queueFrame([{ id: 'q-doc', body: '', message }]))
+    expect(session.getSnapshot().queue).toMatchObject([{ preview: 'question', text: null }])
+  })
+
   it('marks mixed-content messages non-editable while retaining their preview', () => {
     const session = makeSession()
     session.handleMuxEnvelope(rid('env-2'), queueFrame([{

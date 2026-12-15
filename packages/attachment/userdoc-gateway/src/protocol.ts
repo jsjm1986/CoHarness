@@ -4,7 +4,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type { ExecutionScopeId } from '@deepseek-ai/dsh-execution-authority/types'
 import {
   UserDocDirectoryId, UserDocId, UserDocIncarnationId, UserDocTrashId, UserDocUploadId, UserDocUploadOwnerId,
-  USERDOC_ERROR_CODES,
+  USERDOC_ERROR_CODES, USERDOC_PAGE_LIMIT,
 } from '@deepseek-ai/dsh-userdoc'
 
 /** Exact authenticated streaming endpoint; bodies begin with bounded protocol metadata. */
@@ -60,7 +60,7 @@ const session = z.strictObject({
   ref: ref.optional(), error: z.strictObject({ code: required, message: text }).optional(),
 })
 const query = z.strictObject({
-  limit: count.min(1).max(100).optional(), cursor: required.optional(), query: text.max(255).optional(),
+  limit: count.min(1).max(USERDOC_PAGE_LIMIT).optional(), cursor: required.optional(), query: text.max(255).optional(),
   type: z.enum(['all', 'image', 'pdf', 'text', 'other']).optional(),
   sort: z.enum(['date-desc', 'date-asc', 'name-asc', 'name-desc', 'size-desc', 'size-asc']).optional(),
   state: z.enum(['active', 'trash']).optional(),
@@ -91,8 +91,15 @@ export const documentOperationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('completeUpload'), uploadId, sha256: digest, ownerId: ownerId.optional() }),
   z.strictObject({ kind: z.literal('cancelUpload'), uploadId, ownerId: ownerId.optional() }),
   z.strictObject({ kind: z.literal('list') }),
+  z.strictObject({ kind: z.literal('listPage'), maxMetadataBytes: count.min(128).max(0xffff_ffff), query: z.strictObject({
+    directoryId, query: text.max(255), offset: count, limit: count.min(1).max(USERDOC_PAGE_LIMIT),
+  }) }),
   z.strictObject({ kind: z.literal('listDirectory'), directoryId }),
-  z.strictObject({ kind: z.literal('listDirectoryPage'), directoryId, query }),
+  z.strictObject({
+    kind: z.literal('listDirectoryPage'), directoryId,
+    query: query.extend({ documentsOnly: z.boolean().optional() }),
+    maxMetadataBytes: count.min(128).max(0xffff_ffff).optional(),
+  }),
   z.strictObject({ kind: z.literal('listTrash') }),
   z.strictObject({ kind: z.literal('listTrashPage'), query }),
   z.strictObject({ kind: z.literal('trash'), docId, expected: selection.optional() })
@@ -111,7 +118,8 @@ export const documentOperationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('move'), docId, directoryId, expected: selection.optional() })
     .refine(value => value.expected === undefined || value.expected.docId === value.docId),
   z.strictObject({ kind: z.literal('stat'), docId }),
-  z.strictObject({ kind: z.literal('openRead'), docId }),
+  z.strictObject({ kind: z.literal('openRead'), docId,
+    range: z.strictObject({ start: count, end: count }).refine(range => range.start <= range.end).optional() }),
   z.strictObject({ kind: z.literal('remove'), docId, expected: selection.optional() })
     .refine(value => value.expected === undefined || value.expected.docId === value.docId),
 ])
@@ -132,12 +140,14 @@ export type DocumentStoreAuthority = DocumentStoreRequest['authority']
 export const documentResultSchemas = exactSchemas({
   describe: z.strictObject({ root: required, limits: documentLimitsSchema }),
   resolveTarget: target, save: ref, beginUpload: session, inspectUpload: session, writeUploadChunk: session, completeUpload: session,
-  cancelUpload: z.null(), list: z.array(ref), listDirectory: z.strictObject({
+  cancelUpload: z.null(), list: z.array(ref),
+  listPage: z.strictObject({ documents: z.array(ref).max(USERDOC_PAGE_LIMIT), totalDocuments: count }),
+  listDirectory: z.strictObject({
     directoryId, parentDirectoryId: directoryId.optional(), directories: z.array(directory), documents: z.array(ref),
   }),
   listDirectoryPage: z.strictObject({
     directoryId, parentDirectoryId: directoryId.optional(), directories: z.array(directory), documents: z.array(ref),
-    totalDocuments: count, nextCursor: required.optional(),
+    totalDocuments: count, totalDirectories: count.optional(), nextCursor: required.optional(),
   }),
   listTrashPage: z.strictObject({ documents: z.array(trash), totalDocuments: count, nextCursor: required.optional() }),
   listTrash: z.array(trash), trash, restore: ref, purge: z.null(), listDirectories: z.array(directory), createDirectory: directory,

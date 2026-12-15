@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/shell/README.md
 document:
-  en: f68d5e2b6d03cae40dab9383d07786137a11f9f5
-  zh: cdc59fb7b56d3056b9d55c38f36809426e915e40
+  en: 0425e109a85ca446a29c2b2893a940a13a8509ab
+  zh: bf698f0a9acfe469195219268ce8c99739241629
 /:
   en: f9ac7cd20ab26744
   zh: 5bd6fa8ddf4daed3
 /shell-bash-capability-family:
-  en: e32b73e8c01db745
-  zh: 0b4a406569524e57
+  en: 61719cd2585eda2e
+  zh: a5652a2b61edd99d
 /shell-bash-capability-family/summary:
   en: d1a8ea04bb48ab49
   zh: 14e06126bf109289

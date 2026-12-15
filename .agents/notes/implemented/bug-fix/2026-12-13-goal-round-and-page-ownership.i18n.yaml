@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-goal-round-and-page-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-goal-round-and-page-ownership.md
+document:
+  en: b1286b308e600f029d00fd380296cf2e1a431830
+  zh: 9add645f8245baa8e93802a3dd3817f021686784
+/agent-note-cancellation-and-failure-ownership:
+  en: bb9dcfab9f50b376
+  zh: ccf32e981927b9c3
+/agent-note-cancellation-and-failure-ownership/problem:
+  en: 16c89f0f5d7a8b77
+  zh: 98d9e30da8c9483e
+/agent-note-cancellation-and-failure-ownership/decision:
+  en: 5aefbef45609fc8e
+  zh: b6381804deb7c048
+/agent-note-cancellation-and-failure-ownership/alternatives-considered:
+  en: aaefa32c78500cdd
+  zh: d1384916cdd7f6af
+/agent-note-cancellation-and-failure-ownership/consequences:
+  en: 3deed3ce528a98d6
+  zh: bc55e590309a87d9

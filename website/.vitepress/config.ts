@@ -267,7 +267,7 @@ const scrollbarScript = `
  * @returns Markup placed beside the navigation-bar home link.
  */
 function siteTitle(previewTag: string, homeLabel: string): string {
-  return `<span class="dsh-lockup" role="img" aria-label="${siteIdentity.title} ${homeLabel}">${wordmark}<span class="dsh-tag">${previewTag}</span></span>`
+  return `<span class="dsh-lockup" role="img" aria-label="${siteIdentity.title} ${previewTag} ${homeLabel}">${wordmark}<span class="dsh-tag">${previewTag}</span></span>`
 }
 
 export default withMermaid({

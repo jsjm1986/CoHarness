@@ -53,6 +53,8 @@ describe('parseInstallSpec', () => {
       }
       throw new Error(`${spec} was accepted`)
     }
+    expect(refusal('https://bad host/pkg.tgz')).toBe('the package source URL is invalid')
+    expect(refusal('git+https://bad host/team/pkg.git')).toBe('the package source URL is invalid')
     expect(refusal('   ')).toBe('the package spec must not be empty')
     expect(refusal('./dsh-x')).toBe('a local path must be absolute')
     expect(refusal('../dsh-x')).toBe('a local path must be absolute')

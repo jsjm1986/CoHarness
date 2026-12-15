@@ -160,6 +160,10 @@
       "type": "string",
       "description": "For list_plugins: words to match fuzzily against bundle names, titles, descriptions, authors, keywords, categories, and labels in every language; results are ordered by best match. Omit to list every bundle in index order."
     },
+    "fetchedAt": {
+      "type": "number",
+      "description": "For list_plugins and list_versions, copy fetchedAt from the first page of the same listing. Required for nonzero offsets."
+    },
     "offset": {
       "type": "number",
       "description": "For list_plugins and list_versions: zero-based offset; defaults to 0."
@@ -711,7 +715,7 @@ bash 工具是 bash 执行器 seam 面向模型的消费方。组合中有 job �
   "properties": {
     "files": {
       "type": "array",
-      "description": "Usually the 1-2 most important deliverables; at most 4 per call.",
+      "description": "Choose only the most important deliverables. Include at most 8 per call.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -1251,7 +1255,11 @@ glob 和 grep 是无条件可用的发现工具，通过 ctx.subprocess spawn �
     },
     "offset": {
       "type": "integer",
-      "description": "One-based first line to return. Defaults to 1."
+      "description": "One-based first line to return. Defaults to 1 or the line in the cursor."
+    },
+    "cursor": {
+      "type": "string",
+      "description": "Copy the cursor from the preceding read of the same document to continue beyond the byte limit."
     },
     "limit": {
       "type": "integer",

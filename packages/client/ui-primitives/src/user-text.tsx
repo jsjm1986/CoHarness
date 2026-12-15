@@ -39,6 +39,7 @@ interface SecretDecoration {
 
 /** Sentence punctuation a bare `@name` token may carry without being part of the reference. */
 const TRAILING_PUNCTUATION_RE = /[.,;:!?，。；：！？]+$/u
+const SESSION_LABEL_END_RE = /[.,;:!?，。；：！？]*(?:\s|\p{Script=Han}|$)/uy
 
 interface DecorationRange {
   readonly start: number
@@ -98,8 +99,10 @@ export function projectUserText(
     const label = `@${rawLabel}`
     let start = text.indexOf(label)
     while (start >= 0) {
-      ranges.push({ start, end: start + label.length, label, kind: 'session' })
-      start = text.indexOf(label, start + label.length)
+      const end = start + label.length
+      SESSION_LABEL_END_RE.lastIndex = end
+      if (SESSION_LABEL_END_RE.test(text)) ranges.push({ start, end, label, kind: 'session' })
+      start = text.indexOf(label, end)
     }
   }
   // A `/` token ends at whitespace or the text end like the host skill

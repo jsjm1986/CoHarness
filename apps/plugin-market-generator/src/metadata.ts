@@ -20,7 +20,7 @@ export interface Display {
   readonly description?: LocalizedText
   readonly icon?: string
   readonly author?: string
-  /** The manifest `homepage`, copied as written. */
+  /** Absolute HTTP(S) homepage without user information. */
   readonly homepage?: string
   /** The web URL of the manifest `repository`, with its `directory`. */
   readonly repository?: MarketRepository
@@ -158,7 +158,7 @@ function readRepository(value: unknown, warn: (message: string) => void): Market
   const declared = text(object === undefined ? value : object.url)?.trim()
   const url = declared === undefined ? undefined : repositoryUrl(declared)
   if (url === undefined) {
-    warn(`package.json repository ${JSON.stringify(value)} names no http(s) repository page; it is omitted`)
+    warn('package.json repository names no http(s) repository page; it is omitted')
     return undefined
   }
   const directory = text(object?.directory)?.replace(/^\.\/|\/$/gu, '')
@@ -192,7 +192,7 @@ async function readIcon(
 
 /**
  * Read display metadata, author, homepage, repository, and icon of a package. `homepage` is copied from the manifest as
- * written; a value that is not an absolute http(s) URL is reported and omitted, and nothing else stands in for it.
+ * written only for an absolute HTTP(S) URL without user information. Other values are omitted with a warning.
  * `repository` becomes the repository's web URL and its directory; one that names no http(s) page is reported and
  * omitted.
  * Manifest `keywords` arrays containing only strings are copied unchanged into `metadata.keywords`; any other
@@ -212,15 +212,16 @@ export async function readDisplayMetadata(
   const person = typeof manifest.author === 'object' && manifest.author !== null ? (manifest.author as { name?: unknown }).name : manifest.author
   const author = text(typeof person === 'string' ? person.replace(/<[^>]*>|\([^)]*\)/gu, '').trim() : person)
   const homepage = text(manifest.homepage)
-  const linkable = homepage !== undefined && URL.canParse(homepage) && ['https:', 'http:'].includes(new URL(homepage).protocol)
-  if (homepage !== undefined && !linkable) options.warn(`package.json homepage ${JSON.stringify(homepage)} is not an http(s) URL; it is omitted`)
+  const url = homepage !== undefined && URL.canParse(homepage) ? new URL(homepage) : undefined
+  const linkable = url !== undefined && ['https:', 'http:'].includes(url.protocol) && url.username === '' && url.password === ''
+  if (homepage !== undefined && !linkable) options.warn('package.json homepage must be an http(s) URL without user information. It is omitted.')
   const repository = readRepository(manifest.repository, options.warn)
   const keywords = Array.isArray(manifest.keywords) && manifest.keywords.every((keyword): keyword is string => typeof keyword === 'string')
     ? manifest.keywords : undefined
   if (manifest.keywords !== undefined && keywords === undefined) options.warn('package.json keywords must be an array of strings; it is omitted')
   const display = {
     ...title === undefined ? {} : { title }, ...description === undefined ? {} : { description }, ...author === undefined ? {} : { author },
-    ...linkable ? { homepage } : {},
+    ...linkable && homepage !== undefined ? { homepage } : {},
     ...repository === undefined ? {} : { repository },
     ...keywords === undefined ? {} : { metadata: { keywords } },
   }

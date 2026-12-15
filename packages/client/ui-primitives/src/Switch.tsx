@@ -6,6 +6,7 @@ import css from './Switch.module.css'
 
 /**
  * Render a toggle switch.
+ * @param props.id - optional button ID for an associated label.
  * @param props.checked - the current state; the control is fully controlled.
  * @param props.onChange - called with the state the click asks for.
  * @param props.label - localized accessible name, owned by the render site.
@@ -15,7 +16,8 @@ import css from './Switch.module.css'
  * @param props.className - extra class for layout placement.
  * @returns the switch element.
  */
-export function Switch({ checked, onChange, label, disabled = false, title, className }: {
+export function Switch({ id, checked, onChange, label, disabled = false, title, className }: {
+  id?: string | undefined
   checked: boolean
   onChange: (next: boolean) => void
   label: string
@@ -27,6 +29,7 @@ export function Switch({ checked, onChange, label, disabled = false, title, clas
 }) {
   return (
     <button
+      id={id}
       type="button"
       role="switch"
       aria-checked={checked}

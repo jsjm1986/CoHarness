@@ -286,8 +286,9 @@ function JobItem({ job, view, expanded, now, onToggle, kill, t }: {
               output={view.text}
               running={live}
               copyText={job.label}
-              // The row above the panel already carries the state dot.
+              // The job row owns the recorded outcome, including any nonzero exit code.
               runStateDot={false}
+              statusPill={false}
               // The panel scrolls its output (a stylesheet height cap) instead
               // of collapsing the middle.
               maxLines={Number.POSITIVE_INFINITY}
@@ -321,8 +322,7 @@ export function JobListAction({ sessionId, useSessions, observe, killJob, t }: J
   const phone = useMediaQuery('(max-width: 767px)')
   const [expandedKey, setExpandedKey] = useState<string | undefined>(undefined)
   const [now, setNow] = useState(() => Date.now())
-  // Settled-section fold: an explicit user toggle wins; before one, the tail
-  // folds only while live work exists (a settled-only list opens expanded).
+  // Keep the reader's fold preference separate from the row being watched.
   const [settledOpen, setSettledOpen] = useState<boolean | undefined>(undefined)
   // Rows the user cleared from the settled tail (client-side hide only; the
   // registry keeps its records and a later settlement reappears normally).
@@ -346,7 +346,8 @@ export function JobListAction({ sessionId, useSessions, observe, killJob, t }: J
     () => rows.filter(job => !isLive(job) && !clearedKeys.has(String(job.id))),
     [rows, clearedKeys],
   )
-  const settledExpanded = settledOpen ?? liveRows.length === 0
+  const watchingSettled = expandedKey !== undefined && settledRows.some(job => String(job.id) === expandedKey && isObservable(job))
+  const settledExpanded = watchingSettled || (settledOpen ?? liveRows.length === 0)
   const visibleCount = liveRows.length + settledRows.length
 
   useDismissOnOutsidePointer(rootRef, open, setOpen, menuRef)
@@ -409,14 +410,14 @@ export function JobListAction({ sessionId, useSessions, observe, killJob, t }: J
     return () => { clearTimeout(timer) }
   }, [killPhase])
 
-  // A phase whose row stopped being killable (settled, stopping, removed)
-  // has no button to describe any more.
+  // Confirmation belongs to one opening. An admitted stop still awaits the job update.
   useEffect(() => {
-    if (killPhase !== undefined
-      && !rows.some(job => String(job.id) === killPhase.key && job.status === 'running')) {
+    if (killPhase === undefined) return
+    if ((!open && killPhase.state === 'armed')
+      || !rows.some(job => String(job.id) === killPhase.key && job.status === 'running')) {
       setKillPhase(undefined)
     }
-  }, [rows, killPhase])
+  }, [open, rows, killPhase])
 
   const pressKill = (job: JobView): void => {
     const key = String(job.id)
@@ -524,7 +525,10 @@ export function JobListAction({ sessionId, useSessions, observe, killJob, t }: J
                       type="button"
                       className={css.sectionToggle}
                       aria-expanded={settledExpanded}
-                      onClick={() => { setSettledOpen(!settledExpanded) }}
+                      onClick={() => {
+                        if (watchingSettled) setExpandedKey(undefined)
+                        setSettledOpen(!settledExpanded)
+                      }}
                     >
                       <IconChevronDownOutline14 size={12} className={settledExpanded ? `${css.sectionChevron} ${css.sectionChevronOpen}` : css.sectionChevron} />
                       {t('section.settledCount', { count: settledRows.length })}

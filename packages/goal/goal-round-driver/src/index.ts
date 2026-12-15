@@ -26,11 +26,11 @@ interface RoundIdentity {
   readonly round: number
 }
 
-/** One queued, claimed, or admitted goal message retained until whole-agent quiescence. */
+/** One goal message retained through turn completion until whole-agent quiescence. */
 interface RoundAttempt extends RoundIdentity {
   readonly messageId: MessageId
   readonly content: ContentBlock[]
-  phase: 'queued' | 'claimed' | 'admitted'
+  phase: 'queued' | 'claimed' | 'admitted' | 'finished'
   cancelled: boolean
   stale: boolean
 }
@@ -301,10 +301,10 @@ export function apply(ctx: Context): void {
     yield ctx.on('goal/changed', ({ agent, change }) => {
       const state = stateFor(agent)
       state.needsCheckpoint = true
-      // A human pause must stop an in-flight goal turn immediately. A model
-      // pause is already inside this Agent's initiator boundary and should
-      // finish the current turn so its explanation reaches the user.
+      // A reservation can outlive the turn it owns. A model pause can finish its explanation.
+      const attempt = state.attempt
       if (change.operation === 'pause' && agent.status === 'running'
+        && attempt?.phase === 'admitted' && attempt.goalId === change.ref.id
         && ctx.agents.currentInitiator() !== agent) {
         agent.cancel({ kind: 'user' }, { keepInbox: true })
       }
@@ -344,7 +344,10 @@ export function apply(ctx: Context): void {
             state.attempt.phase = 'admitted'
           }
           return
-        case 'turn/end':
+        case 'turn/end': {
+          const attempt = state.attempt
+          const admitted = attempt?.phase === 'admitted'
+          if (admitted) attempt.phase = 'finished'
           if (event.data.reason.kind === 'max-tokens') {
             disarm(state)
             return
@@ -357,11 +360,10 @@ export function apply(ctx: Context): void {
             disarm(state)
             return
           }
-          if (state.attempt?.phase === 'claimed' || state.attempt?.phase === 'admitted') {
-            state.attempt.cancelled = true
-          }
+          if (attempt?.phase === 'claimed' || admitted) attempt.cancelled = true
           else disarm(state)
           return
+        }
         default:
           return
       }

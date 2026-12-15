@@ -403,6 +403,19 @@ describe('WorkspacePicker', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('discards a directory reply after closing the picker', async () => {
+    const pending = Promise.withResolvers<DirectoryListing>()
+    const b = mount([workspace('alpha', 'Alpha')], vi.fn(), occupancySource(), () => pending.promise)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Alpha' }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(b.onClose).toHaveBeenCalled()
+    await act(async () => {
+      pending.resolve({ path: '/', home: '/', entries: [], crumbs: [], truncated: false })
+    })
+    expect(b.onPick).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('drops a stale unauthorized listing after a later authorized pick', async () => {
     const revoked = { ...workspace('revoked', 'Revoked'), path: '/revoked' }
     const allowed = { ...workspace('ok', 'Ok'), path: '/allowed' }

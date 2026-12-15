@@ -253,6 +253,13 @@ describe('workflow child results', () => {
     ])
   })
 
+  it('keeps the automatic label within its UTF-16 budget without splitting a character', async () => {
+    const prefix = 'x'.repeat(46)
+    const test = fixture(`return await agent(${JSON.stringify(`${prefix}🙂ab`)})`)
+    await runWorkflowGuest(test.host)
+    expect(test.events.find(event => event.type === 'agent-start')).toMatchObject({ info: { label: `${prefix}…` } })
+  })
+
   it('propagates child-start infrastructure failure through a combinator', async () => {
     const test = fixture('return await parallel([() => agent("work")])', {
       startChild: async () => { throw new Error('provider unavailable') },

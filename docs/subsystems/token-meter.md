@@ -26,7 +26,7 @@ interface TokenMeasurement {
 }
 ```
 
-`baseline.kind === 'usage'` means the latest successful provider call has the same canonical request envelope and its total is no lower than that call's full heuristic anchor. `estimated` means no reusable conservative usage anchor exists, so the service priced the complete envelope and surface with its fixed heuristic. A later successful request replaces the earlier anchor; signed `surfaceDeltaTokens` preserves growth and shrinkage relative to a matching anchor. `totalTokens` remains request-and-response pressure, while `surfaceTokens` is the surface-only route-priced total and equals the sum of the node prices.
+`baseline.kind` is `usage` when the latest successful provider call matches the current request header and its reported total is at least the full heuristic estimate for that call. The baseline is `none` when both the matching anchor and the request header are absent and `surfaceTokens` is zero. In that case `baseline.tokens`, `surfaceDeltaTokens` and `totalTokens` are all zero. In all other cases, `estimated` uses the heuristic estimate for the matching call or, without a match, for the current request and surface. Each successful call replaces the previous anchor. The signed `surfaceDeltaTokens` tracks growth or shrinkage from a matching anchor. `totalTokens` measures request and response pressure, while `surfaceTokens` is the sum of the node prices for the current route.
 
 ## `TokenSurfaceNode`
 

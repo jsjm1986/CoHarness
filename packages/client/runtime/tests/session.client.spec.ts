@@ -835,6 +835,15 @@ describe('conversation-tier history', () => {
       (call as { detail?: string }).detail === 'full')).toHaveLength(2)
   })
 
+  it('finishes an empty history without fetching a detail page', async () => {
+    const { api, session } = makeSession()
+    api.onHistory = () => histResponse([])
+    await session.open()
+    await session.ensureHistoryDetail()
+    expect(session.getSnapshot().historyDetail).toBe('full')
+    expect(api.callsOf('session.history')).toHaveLength(1)
+  })
+
   it('marks a conversation page with no omitted spans as full without a fill fetch', async () => {
     const { api, session } = makeSession()
     api.onHistory = () => histResponse([ev.user(1, '问'), ev.assistant(2, 1, '答')], false)
@@ -2297,6 +2306,40 @@ describe('assistant stream', () => {
   const feed = (session: Session, event: SessionEvent) => {
     session.handleMuxEnvelope('r' as never, { type: 'session/event', sessionId: SID, event })
   }
+  it.each(['streaming', 'staged', 'retained'] as const)('fills history detail while an answer is %s', async (phase) => {
+    const { api, session } = makeSession()
+    const first = [ev.user(1, '问'), ev.assistant(3, 0, '答')]
+    const reply = ev.assistant(4, 1, '你好')
+    api.onHistory = payload => payload.detail === 'full'
+      ? histResponse([first[0]!, ev.attempt(2, 0), first[1]!, reply])
+      : histResponse(first, false, [{ startSeq: 2, endSeq: 2 }])
+    await session.open()
+    feedStream(session, streamStart('live', 3, 1, 0))
+    feedStream(session, streamChunk('live', 0, '你'))
+    const end = streamEnd('live', 2, { kind: 'committed', eventType: 'assistant/message', seq: 4 })
+    if (phase !== 'streaming') {
+      feedStream(session, streamChunk('live', 1, '好'))
+      feed(session, reply)
+      if (phase === 'retained') feedStream(session, end)
+    }
+    const visible = () => session.eventSource.getSnapshot().entries.map(entry => entry.event.seq)
+    const before = visible()
+    expect(before).toContain(3.5)
+    await session.ensureHistoryDetail()
+    const detailed = [1, 2, ...before.slice(1)]
+    expect(visible()).toEqual(detailed)
+    expect(chatSeqs(session.getSnapshot())).toEqual(detailed)
+    if (phase === 'streaming') {
+      feedStream(session, streamChunk('live', 1, '好'))
+      feed(session, reply)
+    }
+    if (phase !== 'retained') feedStream(session, end)
+    expect(visible().at(-1)).toBe(4)
+    feed(session, ev.stepEnd(5, 1, 0))
+    expect(visible()).toEqual([1, 2, 3, 4, 5])
+    expect(chatSeqs(session.getSnapshot())).toEqual(visible())
+  })
+
   it('shows transient live chunks while streaming and settles them into the durable message on end', async () => {
     const { api, session } = makeSession()
     api.onHistory = () => histResponse(plainTurn(0, 0, '底', '座'))

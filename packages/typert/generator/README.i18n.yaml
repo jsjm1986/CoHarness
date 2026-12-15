@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/typert/generator/README.md
 document:
-  en: 5fedcf2753025e29ef841f766d50772340a0598c
-  zh: fd72439624bac9382570fbebe2c4e3f0ebbcf01a
+  en: 36158b7515491a08a872eb33ed1cd7710c5e5bc5
+  zh: c6192c11465d4578c8cff70751ba2a351d106c96
 /:
   en: 3fe330c4d51197ec
   zh: 5874f3bcd419dbbc
@@ -30,8 +30,8 @@ document:
   en: b6e2810c6bd6b41a
   zh: 87410a846e9646a7
 /deepseek-ai-dsh-typert-generator/use-this-package/running-generation-inside-a-tsdown-build:
-  en: ebcb4850a5620d93
-  zh: 55f6f54265830f28
+  en: 3e81a9c619ce941c
+  zh: 4eb08a0be9884a25
 /deepseek-ai-dsh-typert-generator/use-this-package/generating-without-a-bundler:
   en: 6a3c3152fcb4a7be
   zh: a05b0a9723b8315d
@@ -63,8 +63,8 @@ document:
   en: 09310605f7d136d4
   zh: 3535ec7eba83b90f
 /deepseek-ai-dsh-typert-generator/known-limitations-and-deferred-work:
-  en: fdc6707a82ceb4c3
-  zh: 91fb8cab9fcf56bc
+  en: dbe2e06f0db822d2
+  zh: fe9ea8abe9116848
 /deepseek-ai-dsh-typert-generator/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

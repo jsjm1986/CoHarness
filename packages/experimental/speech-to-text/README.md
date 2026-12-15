@@ -25,7 +25,7 @@ This Service Definition selects named speech recognizers through `ctx.speechToTe
 <a id="use-this-package"></a>
 ## Use this package
 
-Load through the [voice input bundle](../voice-input-bundle/README.md), or compose the service with a provider and consumer. `defaultProvider` is required and selects an exact registered id; the bundle supplies `sensevoice-local`. `language` supplies the omitted language hint. A missing or duplicate provider fails explicitly.
+Load through the [voice input bundle](../voice-input-bundle/README.md), or compose the service with a provider and consumer. `defaultProvider` is required and selects an exact registered id; the bundle supplies `sensevoice-local`. `language` supplies the omitted language hint. A missing or duplicate provider fails explicitly. The selected provider's `location` tells you whether it processes audio on the host (`host-local`) or in the cloud (`cloud`).
 
 Providers advertise preparation origins through `downloadSources`. `prepare(id, options)` forwards an optional `downloadSource` for one task; the provider validates the choice and refuses source changes during active preparation. Omission retains provider policy. Source choices are not persisted recognition preferences.
 
@@ -36,6 +36,8 @@ Providers advertise preparation origins through `downloadSources`. `prepare(id, 
 
 <details>
 <summary>Maintainer details — click to expand</summary>
+
+`resolve()` pins the provider instance, recording, and language for the request. If that registration is withdrawn or replaced, `transcribe()` rejects the request. The service passes the recording only to the selected recognizer and never falls back to another one.
 
 `defaultProvider` and `language` are volatile Config fields acting as composition defaults: `configure()` merges the supplied fields into the `speech-to-text` section through the `settings` service, and the running instance reads the registered scope's resolved values without remounting. `configure()` fails without `settings`, and rejects a language unsupported by the selected provider before saving. Providers advertise accepted language hints through `languages`; `resolve()` validates the selected hint before transcription. Provider-owned preparation is observed through complete `SpeechSnapshot` values; closing an observer never cancels preparation.
 

@@ -289,12 +289,13 @@ function Resolution({ thread, writes, t }: PropsLocale<typeof NS> & {
  * Render one thread: its place, every comment, its reply field, and its actions. A resolved thread folds into one row
  * until the reader unfolds it or jumps to it.
  * @param props - the thread, where it shows, the shared actions, and copy.
- * @returns the thread card or its folded row.
+ * @returns the thread card, its folded row, or nothing when its group is folded without an active form.
  */
-export function ThreadCard({ thread, place, actions, t }: PropsLocale<typeof NS> & {
+export function ThreadCard({ thread, place, actions, groupFolded = false, t }: PropsLocale<typeof NS> & {
   readonly thread: ForgeReviewThread
   readonly place: ThreadPlace
   readonly actions: ThreadActions
+  readonly groupFolded?: boolean
 }): ReactNode {
   const [open, setOpen] = useState(false)
   // The jump the reader folded the thread after, which no longer unfolds it.
@@ -313,6 +314,7 @@ export function ThreadCard({ thread, place, actions, t }: PropsLocale<typeof NS>
       return next
     })
   }, [])
+  if (groupFolded && drafts.size === 0) return null
   const unfolded = open || !thread.resolved || focused || drafts.size > 0
   const side = place.kind === 'line' ? place.side : thread.side
   const original = place.kind === 'outdated' && thread.original !== null ? thread.original : null
@@ -330,7 +332,7 @@ export function ThreadCard({ thread, place, actions, t }: PropsLocale<typeof NS>
     </div>
   }
   const label = original !== null ? t('thread.originally', { range: anchorRange(thread.side, original) }) : range ?? t('thread.fileLevel')
-  return <section className={css.card} data-forge-thread={thread.id} data-side={side}
+  return <section className={css.card} hidden={groupFolded} data-forge-thread={thread.id} data-side={side}
     data-resolved={thread.resolved ? '' : undefined} aria-label={label} tabIndex={-1}>
     <div className={css.header}>
       <span className={css.place}>
@@ -416,7 +418,7 @@ function OriginalFile({ thread, commit, actions, t }: PropsLocale<typeof NS> & {
 }
 
 /**
- * Render the outdated threads of a file after its lines, as one section the reader can fold.
+ * Render the outdated threads after the file. Folding the group keeps active reply and edit forms mounted.
  * @param props - the threads, the shared actions, and copy.
  * @returns the section, or nothing without outdated threads.
  */
@@ -438,6 +440,7 @@ export function OutdatedThreads({ threads, actions, t }: PropsLocale<typeof NS> 
         <IconChevronDownOutline14 size={12} className={clsx(!open && css.turned)} />
       </button>
     </div>
-    {open && threads.map(thread => <ThreadCard key={thread.id} thread={thread} place={{ kind: 'outdated' }} actions={actions} t={t} />)}
+    {threads.map(thread => <ThreadCard key={thread.id} thread={thread} place={{ kind: 'outdated' }}
+      actions={actions} groupFolded={!open} t={t} />)}
   </section>
 }

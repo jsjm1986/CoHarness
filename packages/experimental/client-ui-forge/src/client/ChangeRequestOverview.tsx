@@ -122,7 +122,7 @@ function checkTime(check: ChangeRequestCheck, t: Translate): string {
   return elapsed === undefined ? '' : formatDuration(elapsed, t)
 }
 
-/** The checks outcome in a few words: what needs attention, else that all passed. */
+/** Prioritize checks needing attention, then distinguish each completed outcome. */
 function checksValue(snapshot: ChangeRequestSnapshot, t: Translate): string {
   if (snapshot.checksTruncated) return t('change.checks.truncated', { count: snapshot.checks.length })
   const counts = checkCounts(snapshot.checks)
@@ -131,7 +131,14 @@ function checksValue(snapshot: ChangeRequestSnapshot, t: Translate): string {
     ...counts.running > 0 ? [t('change.checks.running', { count: counts.running })] : [],
     ...counts.cancelled > 0 ? [t('change.checks.cancelled', { count: counts.cancelled })] : [],
   ]
-  return parts.length > 0 ? parts.join(' · ') : t('checks.allPassed', { count: counts.passed + counts.other })
+  if (parts.length) return parts.join(' · ')
+  if (!counts.other) return t('checks.allPassed', { count: counts.passed })
+  const skipped = snapshot.checks.filter(check => check.state === 'skipped').length
+  const neutral = counts.other - skipped
+  if (counts.passed) parts.push(t('change.checks.passed', { count: counts.passed }))
+  if (skipped) parts.push(t('change.checks.skipped', { count: skipped }))
+  if (neutral) parts.push(t('change.checks.neutral', { count: neutral }))
+  return parts.join(' · ')
 }
 
 type CheckRead = { readonly kind: 'idle' | 'loading' }

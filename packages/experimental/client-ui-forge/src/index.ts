@@ -764,8 +764,9 @@ export class ForgePanelController extends TypertRemoteService {
   }
 
   /**
-   * Make another attempt, with a new branch name, at the worktree a message
-   * of the Session waits for after a failed or stopped attempt.
+   * Request another worktree attempt with a fresh branch name after a failed or
+   * stopped attempt. An earlier decision or cancellation can take precedence,
+   * so a successful return does not guarantee that another attempt will start.
    * @param session - Session whose message waits.
    * @param signal - request cancellation.
    * @throws `forgePanel/not-waiting` when no message waits or an attempt is running.

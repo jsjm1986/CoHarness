@@ -63,8 +63,6 @@ import type {
   SubagentPromptRequestId,
 } from './control-types.ts'
 import type {
-  ContinuableCreateRequest,
-  ContinuableCreateSpec,
   ContinuableStart,
   ContinuableStartSpec,
   ResolvedSubagentStartRequest,
@@ -354,8 +352,15 @@ export class SubagentRuntime extends TypertRemoteService {
       installSubagentArchiveAdmission(childCtx)
       const resolved = (): Required<Config> => this.settingsSource() as Required<Config>
       const manager = new SubagentContinuationManager(childCtx, {
-        prepareContinuable: (name, request) => this.prepareContinuable(name, request),
-        agentRouteDefaults: name => this.expectProvider(name).agentRouteDefaults,
+        admitProvider: ({ provider: name, request }) => {
+          const registration = this.expectProviderRegistration(name)
+          this.assertCapabilities(registration.provider, request)
+          if (request.outputSchema !== undefined) assertObjectJsonSchema(request.outputSchema)
+          return {
+            provider: registration.provider,
+            assertCurrent: () => { this.assertProviderCurrent(name, registration) },
+          }
+        },
         observeActivation: (provider, childId, carrier, parentSessionId) =>
           this.observeActivation(provider, childId, carrier, parentSessionId),
         identityOf: session => this.ctx.get('sessionProjections')?.snapshot(session).values.subagent,
@@ -391,7 +396,8 @@ export class SubagentRuntime extends TypertRemoteService {
    * Establish one durable continuable child and deliver its initial prompt.
    * Resolves when the child's inbox accepts that prompt, without waiting for the
    * turn to start or for the message to reach the Session log; any earlier
-   * failure rejects with no ids and rolls back the child entirely.
+   * failure rejects with no ids and rolls back the child entirely. Replacing
+   * the provider registration during preparation rejects with `PROVIDER_CHANGED`.
    * @param spec - provider, delegation request, and caller cancellation.
    * @returns the durable child id, the committed model-facing member name,
    *   and the accepted prompt's message id.
@@ -399,8 +405,6 @@ export class SubagentRuntime extends TypertRemoteService {
    */
   async startContinuable(spec: ContinuableStartSpec): Promise<ContinuableStart> {
     const continuations = this.requireContinuations()
-    this.assertCapabilities(this.expectProvider(spec.provider), spec.request)
-    if (spec.request.outputSchema !== undefined) assertObjectJsonSchema(spec.request.outputSchema)
     return this.withPendingParent(spec.request.parent, () => continuations.startContinuable(spec))
   }
 
@@ -935,9 +939,7 @@ export class SubagentRuntime extends TypertRemoteService {
         cleanup = this.leasedRuns.get(request.parent)
       }
       signal.throwIfAborted()
-      if (this.providers.get(name) !== registration) {
-        throw new SubagentError(`subagent provider "${name}" changed while preparing the child; retry delegation`, 'PROVIDER_CHANGED')
-      }
+      this.assertProviderCurrent(name, registration)
       const resolved: ResolvedSubagentStartRequest = { ...request, signal, cwd, descriptor }
       const run = await provider.start(resolved)
       const owned = this.leasedRuns.get(request.parent) ?? new Set<SubagentRunLease>()
@@ -1036,29 +1038,11 @@ export class SubagentRuntime extends TypertRemoteService {
     }
   }
 
-  /**
-   * Resolve one provider's detached continuable-creation contribution. Method
-   * presence on the provider IS the capability, so a provider without it is
-   * rejected before the manager reserves any child resources.
-   */
-  private async prepareContinuable(
-    name: string,
-    request: ContinuableCreateRequest,
-  ): Promise<ContinuableCreateSpec> {
-    const provider = this.expectProvider(name)
-    if (provider.prepareContinuable === undefined) {
-      throw new SubagentError(
-        `subagent provider "${provider.name}" does not support continuable children `
-        + '(no prepareContinuable capability)',
-        'UNSUPPORTED_CAPABILITY',
-      )
+  /** An unregister and re-register of the same provider object is a new admission. */
+  private assertProviderCurrent(name: string, registration: { readonly provider: SubagentProvider }): void {
+    if (this.providers.get(name) !== registration) {
+      throw new SubagentError(`subagent provider "${name}" changed while preparing the child; retry delegation`, 'PROVIDER_CHANGED')
     }
-    return provider.prepareContinuable(request)
-  }
-
-  /** Look up a provider for dispatch or fail loud. */
-  private expectProvider(name: string): SubagentProvider {
-    return this.expectProviderRegistration(name).provider
   }
 
   /** Capture the exact effect-scoped registration used by an asynchronous admission. */

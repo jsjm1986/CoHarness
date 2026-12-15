@@ -82,8 +82,6 @@ The JSON validator uses an explicit work stack and tracks only the active ancest
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-<a id="known-limitations-and-deferred-work"></a>
-
 - **`deepEqualJson` assumes JSON-compatible inputs** — it is not a general object comparator and does not define semantics for prototypes, symbols, accessors, cycles, maps, or sets.
 - **`deepFreeze` follows enumerable string and symbol keys** — it does not turn arbitrary host objects into immutable data, and it intentionally skips live `AbortSignal` instances.
 

@@ -72,7 +72,7 @@ describe('turn outline projection unit', () => {
     const { ctx, session } = await harness(true)
     expect(outlineOf(ctx, session)).toEqual([])
     expect(ctx.sessionProjections.checkpoint(session).turnOutline)
-      .toEqual({ ver: 3, seq: -1, val: { turns: [], draft: '' } })
+      .toEqual({ ver: 4, seq: -1, val: { turns: [], promptSeen: false, draft: '' } })
   })
 
   it('folds each turn with its boundary seq, first prompt, and turn-end response', async () => {
@@ -190,11 +190,13 @@ describe('turn outline projection unit', () => {
     expect(changes.at(-1)?.last?.response).toBe('draft two')
   })
 
-  it('keeps quiet on a draftless turn end and an empty in-turn prompt', async () => {
+  it('keeps the first human preview empty when later steering adds text', async () => {
     const { ctx, session } = await harness(true)
     session.append('turn/start', { turn: 1 })
-    // Whitespace-only prompt text normalizes to nothing: the entry stays unlabeled.
+    const entries = ctx.sessionProjections.stateOf(session, 'turnOutline')?.turns
     appendPrompt(session, ' \t  ')
+    appendPrompt(session, 'later steering text')
+    expect(ctx.sessionProjections.stateOf(session, 'turnOutline')?.turns).toBe(entries)
     endTurn(session, 1)
     expect(outlineOf(ctx, session)).toEqual([{ turn: 1, seq: 0, prompt: '', response: '' }])
   })
@@ -207,7 +209,7 @@ describe('turn outline projection unit', () => {
       time: 0,
       data: { message: { content: blocks } },
     }) as unknown as SessionEvent
-    const base: TurnOutlineState = { turns: [{ turn: 1, seq: SessionSeq(0), prompt: 'p', response: '' }], draft: '' }
+    const base: TurnOutlineState = { turns: [{ turn: 1, seq: SessionSeq(0), prompt: 'p', response: '' }], promptSeen: true, draft: '' }
     // Only the normalized text counts against the response budget.
     const airy = Array.from({ length: 40 }, (_, index) => ({ type: 'text', text: `w${String(index)}${' '.repeat(20)}` }))
     const buffered = def.apply(base, assistant([{ type: 'tool-call' }, ...airy]))
@@ -224,16 +226,16 @@ describe('turn outline projection unit', () => {
       time: 0,
       data: { turn: 1, reason: { kind: 'completed' } },
     } as unknown as SessionEvent
-    expect(def.apply({ turns: [], draft: 'orphan' }, end)).toEqual({ turns: [], draft: '' })
+    expect(def.apply({ turns: [], promptSeen: false, draft: 'orphan' }, end)).toEqual({ turns: [], promptSeen: false, draft: '' })
     // …and a re-settled identical response keeps the entries' identity.
-    const settled: TurnOutlineState = { turns: [{ turn: 1, seq: SessionSeq(0), prompt: 'p', response: 'done' }], draft: 'done' }
+    const settled: TurnOutlineState = { turns: [{ turn: 1, seq: SessionSeq(0), prompt: 'p', response: 'done' }], promptSeen: true, draft: 'done' }
     const recommitted = def.apply(settled, end)
     expect(recommitted.turns).toBe(settled.turns)
     expect(recommitted.draft).toBe('')
   })
 
   it('skips a boundary that does not advance the turn number (fabricated envelope)', () => {
-    const state: TurnOutlineState = { turns: [{ turn: 2, seq: SessionSeq(5), prompt: 'kept', response: '' }], draft: '' }
+    const state: TurnOutlineState = { turns: [{ turn: 2, seq: SessionSeq(5), prompt: 'kept', response: '' }], promptSeen: true, draft: '' }
     const regressive = {
       type: 'turn/start',
       seq: SessionSeq(9),
@@ -275,6 +277,7 @@ describe('turn outline projection unit', () => {
             { turn: 2, seq: 1, prompt: '', response: '' },
             { turn: 2, seq: 4, prompt: '', response: '' },
           ],
+          promptSeen: false,
           draft: '',
         },
       },
@@ -288,6 +291,7 @@ describe('turn outline projection unit', () => {
             { turn: 1, seq: 1, prompt: 'ok', response: 'done' },
             { turn: 2, seq: 4, prompt: '', response: '' },
           ],
+          promptSeen: false,
           draft: '',
         },
       },

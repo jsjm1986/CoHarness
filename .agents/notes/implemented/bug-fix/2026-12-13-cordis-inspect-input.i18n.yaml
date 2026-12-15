@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-cordis-inspect-input.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-cordis-inspect-input.md
+document:
+  en: 6a44189e40038de59bf0e1032e78e123380b18d1
+  zh: a6f49b58b489c4efda0e398f6d281f89d2c9c692
+/agent-note-validate-the-delivered-cordis-query-value:
+  en: 82ee551bfd415e30
+  zh: bf8ebf8bff15641c
+/agent-note-validate-the-delivered-cordis-query-value/problem:
+  en: cbba4a069b252463
+  zh: a7b96fe4f82407b9
+/agent-note-validate-the-delivered-cordis-query-value/decision:
+  en: d0037411e8a16878
+  zh: 3a0ada6c3c77e6f1
+/agent-note-validate-the-delivered-cordis-query-value/alternatives-considered:
+  en: 5f8cb3255a85e6fc
+  zh: 511aa538860810d3
+/agent-note-validate-the-delivered-cordis-query-value/consequences:
+  en: c033b7e1800dc48d
+  zh: da8789eaf5fa6ac1

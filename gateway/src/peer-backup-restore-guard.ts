@@ -42,9 +42,9 @@ CREATE TEMP TABLE hgw_peer_schema_saved ON COMMIT DROP AS SELECT c.relname,a.att
 END IF; END $peer$;
 `
 
-/** Keep present-day destinations, credential rotations, disabled policies and point history. No earlier claim or rehearsal may publish. */
+/** Retain destination policies and points, including parents of immutable access approvals. Fence earlier work claims. */
 export const PEER_BACKUP_RESTORE_SUFFIX = `
-DO $peer$ DECLARE tables_present integer; migration_checksum text; BEGIN
+DO $peer$ DECLARE tables_present integer; migration_checksum text; policy_columns text; BEGIN
 ${inspectSchema}
 IF NOT EXISTS(SELECT FROM hgw_peer_presence_saved WHERE present=(tables_present=3) AND checksum IS NOT DISTINCT FROM migration_checksum) THEN
   RAISE EXCEPTION 'Peer backup migration 109 differs from destination';
@@ -69,15 +69,37 @@ IF tables_present=3 THEN
         OR (p.scope_kind='project' AND r.owner_kind='project' AND r.owner_id=p.scope_id))))
     OR (p.scope_kind='governance' AND p.scope_id<>p.organization_id)))
     THEN RAISE EXCEPTION 'Current peer backup scope cannot be certified against the restored deployment'; END IF;
-DELETE FROM harness.peer_backup_points;
+-- Recovery approvals reference both parents through immediate foreign keys, even after revocation.
+CREATE TEMP TABLE hgw_peer_approved(policy_id uuid,point_id uuid) ON COMMIT DROP;
+IF to_regclass('harness.peer_backup_recovery_access') IS NOT NULL THEN
+  IF EXISTS(SELECT FROM harness.peer_backup_recovery_access a
+    JOIN harness.peer_backup_points q ON q.id=a.point_id
+    JOIN harness.peer_backup_policies p ON p.id=a.policy_id
+    LEFT JOIN hgw_peer_point_saved s ON s.id=q.id AND s.policy_id=p.id AND s.organization_id=a.organization_id
+    LEFT JOIN hgw_peer_policy_saved d ON d.id=p.id AND d.organization_id=a.organization_id
+    WHERE to_jsonb(s) IS DISTINCT FROM to_jsonb(q) OR d.id IS NULL OR d.target_node_id<>a.repository_node_id
+      OR (d.source_node_id,d.target_node_id,d.scope_kind,d.scope_id) IS DISTINCT FROM (p.source_node_id,p.target_node_id,p.scope_kind,p.scope_id))
+    THEN RAISE EXCEPTION 'Peer recovery approval differs from destination history'; END IF;
+  INSERT INTO hgw_peer_approved SELECT DISTINCT policy_id,point_id FROM harness.peer_backup_recovery_access;
+END IF;
+DELETE FROM harness.peer_backup_points q WHERE NOT EXISTS(SELECT FROM hgw_peer_approved a WHERE a.point_id=q.id);
 DELETE FROM harness.peer_backup_work;
-DELETE FROM harness.peer_backup_policies;
+DELETE FROM harness.peer_backup_policies p WHERE NOT EXISTS(SELECT FROM hgw_peer_approved a WHERE a.policy_id=p.id);
 UPDATE hgw_peer_policy_saved SET revision=revision+1,updated_at=clock_timestamp();
 UPDATE hgw_peer_work_saved SET status='failed',phase='failed',error_code='peer-backup/recovery-fenced',finished_at=clock_timestamp()
   WHERE status IN ('queued','running');
 UPDATE hgw_peer_work_saved SET claim=NULL,lease_expires_at=NULL;
-INSERT INTO harness.peer_backup_policies SELECT * FROM hgw_peer_policy_saved;
-INSERT INTO harness.peer_backup_points SELECT * FROM hgw_peer_point_saved;
+IF EXISTS(TABLE hgw_peer_approved) THEN
+  -- The checked column inventory also covers versions with repository retirement fields.
+  SELECT string_agg(quote_ident(attname),',' ORDER BY attnum) INTO policy_columns
+    FROM hgw_peer_schema_saved WHERE relname='peer_backup_policies';
+  UPDATE harness.peer_backup_policies SET enabled=false WHERE enabled;
+  EXECUTE format('UPDATE harness.peer_backup_policies p SET (%s)=ROW(d.*) FROM hgw_peer_policy_saved d WHERE p.id=d.id',policy_columns);
+END IF;
+INSERT INTO harness.peer_backup_policies SELECT * FROM hgw_peer_policy_saved p
+  WHERE NOT EXISTS(SELECT FROM hgw_peer_approved a WHERE a.policy_id=p.id);
+INSERT INTO harness.peer_backup_points SELECT * FROM hgw_peer_point_saved q
+  WHERE NOT EXISTS(SELECT FROM hgw_peer_approved a WHERE a.point_id=q.id);
 INSERT INTO harness.peer_backup_work SELECT * FROM hgw_peer_work_saved;
 END IF; END $peer$;
 `

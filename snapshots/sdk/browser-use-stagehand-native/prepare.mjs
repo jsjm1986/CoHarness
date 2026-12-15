@@ -2,7 +2,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { materializeProfilePatch } from '../../../packages/test-support/session-snapshot/lib/index.js'
+import { hydrateSessionFixtureCwd, materializeProfilePatch } from '../../../packages/test-support/session-snapshot/lib/index.js'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const cwd = process.argv[2]
@@ -14,7 +14,7 @@ const patches = [
   'snapshots/session/browser-use-stagehand-native/cordis.snapshot.yml',
   'snapshots/session/text-turn/model.cordis.yml',
 ].map((path, index) => materializeProfilePatch(join(root, path), cwd, 'sdk', patchRoot, index))
-const fixture = (await readFile(new URL('./session.v7.jsonl', import.meta.url), 'utf8')).replaceAll('{{cwd}}', cwd)
+const fixture = hydrateSessionFixtureCwd(await readFile(new URL('./session.v7.jsonl', import.meta.url), 'utf8'), cwd)
 const records = fixture.trimEnd().split('\n').map(line => JSON.parse(line))
 const header = records.find(record => record.type === 'request/header')?.data.header.config
 const user = records.find(record => record.type === 'user/message')?.data

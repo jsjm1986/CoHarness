@@ -16,7 +16,14 @@ export function webShortcutStorage(window: Window, platform: ShortcutPlatform,
   publish: (snapshot: ShortcutConfigSnapshot) => void): DesktopShortcutsApi & { dispose(): void } {
   const persistence = new ShortcutPersistence({
     read: () => window.localStorage.getItem(SHORTCUT_STORAGE_KEY),
-    write: (raw) => { window.localStorage.setItem(SHORTCUT_STORAGE_KEY, raw) },
+    write: (raw, expected) => {
+      const replace = (): void | 'stale' => {
+        if (window.localStorage.getItem(SHORTCUT_STORAGE_KEY) !== expected) return 'stale'
+        window.localStorage.setItem(SHORTCUT_STORAGE_KEY, raw)
+      }
+      const locks = (window.navigator as { locks?: LockManager }).locks
+      return locks === undefined ? replace() : locks.request(SHORTCUT_STORAGE_KEY, replace)
+    },
   }, 'web', platform, true, publish)
   const changed = (event: StorageEvent): void => {
     if (event.key === null || event.key === SHORTCUT_STORAGE_KEY) void persistence.readCurrent()

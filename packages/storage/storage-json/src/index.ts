@@ -7,7 +7,7 @@
  */
 
 import { registerManagedDataPath } from '@deepseek-ai/dsh-managed-data'
-import { mkdir } from 'node:fs/promises'
+import { ensureStorageDirectory } from './atomic.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { StorageError, UNIT_NAME_RE, storageBackendServiceKey } from '@deepseek-ai/dsh-storage'
@@ -63,7 +63,7 @@ export class JsonStorageBackend implements StorageBackend {
   }
 
   private async openUnit(descriptor: KvUnitDescriptor): Promise<KvUnit> {
-    await mkdir(this.root, { recursive: true, mode: 0o700 })
+    await ensureStorageDirectory(this.root)
     // The two layouts differ in medium shape only; each opener owns its own
     // path convention under the shared root.
     const onClose = () => this.open.delete(descriptor.name)

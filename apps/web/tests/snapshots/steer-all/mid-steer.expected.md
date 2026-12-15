@@ -56,4 +56,3 @@
   - button "Skip"
   - button "Submit" [disabled]
 - separator "Adjust transcript content width"
-- separator "Adjust transcript content width"

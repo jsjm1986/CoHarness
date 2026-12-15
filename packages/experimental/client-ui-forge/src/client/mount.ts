@@ -8,7 +8,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { SessionBinding } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-import { IconBranchOutline16 } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconBranchOutline16, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -128,10 +128,10 @@ function registerUi(ctx: Context): void {
     return false
   }
   const copy = (text: string, copied: ForgePanelKey): void => {
-    void navigator.clipboard.writeText(text).then(
-      () => { notices.report(copied, { tone: 'success' }) },
-      () => { notices.report('toast.copyFailed') },
-    )
+    void writeClipboard(text).catch(() => false).then((written) => {
+      if (written) notices.report(copied, { tone: 'success' })
+      else notices.report('toast.copyFailed')
+    })
   }
   const copyText = (text: string): void => { copy(text, 'toast.copied') }
   const copyPath = (path: string): void => { copy(path, 'toast.pathCopied') }

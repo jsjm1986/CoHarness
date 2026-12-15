@@ -10,7 +10,7 @@
  * null; the overlay slot stays mounted. The card height clamps to the space
  * above the composer.
  */
-import { MenuGroup, MenuSurface, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives'
+import { MenuGroup, MenuSurface, observeComposition, observeStickyMenuGroups } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Fragment, useEffect, useMemo, useRef } from 'react'
 import { useSyncExternalStore } from 'react'
 import clsx from 'clsx'
@@ -45,6 +45,7 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
     () => popup.state.getSnapshot(),
   )
   const cardRef = useRef<HTMLDivElement>(null)
+  const composition = useRef<ReturnType<typeof observeComposition> | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   // The card can open under a resting cursor: a row mounting beneath it fires
@@ -97,8 +98,13 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
       if (cardRef.current !== null && ev.target instanceof Node && cardRef.current.contains(ev.target)) return
       popup.dismiss()
     }
+    composition.current = observeComposition(document)
     document.addEventListener('pointerdown', onPointerDown, true)
-    return () => { document.removeEventListener('pointerdown', onPointerDown, true) }
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      composition.current?.dispose()
+      composition.current = null
+    }
   }, [state.open, state.confirming, popup])
 
   // Focus the search input after it mounts (separate effect so the ref is populated).
@@ -114,6 +120,7 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
     : state.options.length === 0 ? state.searchLabels.empty : state.searchLabels.noResults
 
   const onKeyDown = (ev: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (ev.defaultPrevented || composition.current?.guards(ev.nativeEvent)) return
     // ArrowLeft/ArrowRight fall through on purpose: the search input keeps
     // its native caret movement.
     switch (ev.key) {
@@ -126,6 +133,7 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
         popup.move(-1)
         return
       case 'Enter':
+        if (ev.target !== searchRef.current) return
         ev.preventDefault()
         void popup.select(state.active)
         return

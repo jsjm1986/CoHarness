@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/typert/loader/README.md
 document:
-  en: b7b33a6665e4f157536b77d13e93bde4f9edd961
-  zh: c791ab668574cc2fd259b92e2934819dbe385b51
+  en: 704bff4c8e24eaf93a195e2fc1d7bf42fd16eec3
+  zh: 51e9c54dbed411f61640b0cfb8c171608d6555b6
 /:
   en: 3fa30a143acc79d7
   zh: 0c6fe79fba20f26f
@@ -27,8 +27,8 @@ document:
   en: 73660724a51afcea
   zh: 448a32bb29614c7a
 /deepseek-ai-dsh-typert-loader/use-this-package/observable-behavior-and-failures:
-  en: 01494e9fbd469ec8
-  zh: 3025d870c0f36e2b
+  en: 76a3bb1fcfc66ef3
+  zh: 1a500151373c68c7
 /deepseek-ai-dsh-typert-loader/understand-the-implementation:
   en: 519c0242ef4d9e21
   zh: a72967feb0ea1b41
@@ -39,8 +39,8 @@ document:
   en: c7d93c72a224e8fb
   zh: 51f0e4b8a043c238
 /deepseek-ai-dsh-typert-loader/understand-the-implementation/caching-and-ownership:
-  en: 38e781e052fdf44e
-  zh: d8f6b4d119bf9856
+  en: 17fa966becb5bec1
+  zh: 7145ca43412d0e0f
 /deepseek-ai-dsh-typert-loader/understand-the-implementation/source-map:
   en: 92aa195f1408a900
   zh: 1841e39a53de7873
@@ -54,8 +54,8 @@ document:
   en: f8a0ad3d0fc0eb32
   zh: 7649a694b279f5f3
 /deepseek-ai-dsh-typert-loader/known-limitations-and-deferred-work:
-  en: 9bc795b850f7ab8a
-  zh: f3aea571a70bf327
+  en: 2e61d63eabe6b2bb
+  zh: 2ddadc42ed41a5be
 /deepseek-ai-dsh-typert-loader/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

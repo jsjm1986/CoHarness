@@ -112,15 +112,20 @@ export function textLines(text: string): string[] {
  * added line sits at its number. A file changed after its diff was read fails.
  * @param lines - the file's lines.
  * @param hunks - hunks of the file's diff.
+ * @param local - Allow LF and CRLF to differ for local checkout lines with a line ending.
  * @returns whether the lines match.
  */
-export function matchesHunks(lines: readonly string[], hunks: readonly ForgeDiffHunk[]): boolean {
+export function matchesHunks(lines: readonly string[], hunks: readonly ForgeDiffHunk[], local = false): boolean {
   return hunks.every((hunk) => {
     let at = hunk.newStart - 1
-    for (const line of hunk.lines) {
+    for (const [index, line] of hunk.lines.entries()) {
       const sign = line.charAt(0)
       if (sign === '-' || sign === '\\') continue
-      if (lines[at] !== line.slice(1)) return false
+      const actual = lines[at]
+      if (actual === undefined) return false
+      const expected = line.slice(1)
+      if (actual !== expected && (!local || hunk.lines[index + 1]?.startsWith('\\')
+        || actual.replace(/\r$/u, '') !== expected.replace(/\r$/u, ''))) return false
       at++
     }
     return true

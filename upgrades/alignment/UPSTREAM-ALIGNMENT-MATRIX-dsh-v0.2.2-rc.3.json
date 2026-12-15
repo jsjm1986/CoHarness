@@ -10445,7 +10445,7 @@
         "packages/experimental/api-speech-to-text/locale/ru.json",
         "packages/experimental/api-speech-to-text/package.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/experimental/api-speech-to-text",
@@ -11831,7 +11831,7 @@
         "packages/experimental/forge-github/tests/viewed.spec.ts",
         "packages/experimental/forge-github/tsconfig.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "localDisposition": "Absorbed with the forge lane (417/417 tests): GitHub provider with its own auth and polling seams.",
       "localPlan": "P8 per upgrades/plans/UPGRADE-PLAN-dsh-v0.2.2-rc.3.md",
       "notes": "Cumulative dsh-v0.2.1-rc.2→dsh-v0.2.2-rc.3 review 2026-11-15: 29/39 target files byte-identical locally; 4 carry fork diffs; 6 not carried; 0 removed upstream this round."
@@ -13830,7 +13830,7 @@
         "packages/fs/fs-patch/tests/parse.spec.ts",
         "packages/fs/fs-patch/tsconfig.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "localPlan": "P2 per upgrades/plans/UPGRADE-PLAN-dsh-v0.2.2-rc.3.md",
       "notes": "Cumulative dsh-v0.2.1-rc.2→dsh-v0.2.2-rc.3 review 2026-11-15: 8/12 target files byte-identical locally; 4 carry fork diffs; 0 not carried; 0 removed upstream this round."
     },
@@ -17516,7 +17516,7 @@
       "cumulativeFiles": [
         "packages/spill/spill/package.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/spill/spill",
@@ -17579,7 +17579,7 @@
         "packages/spill/spill-policy/tests/spill-policy.spec.ts",
         "packages/spill/spill-policy/tsconfig.json"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/spill/spill-policy",
@@ -19432,7 +19432,7 @@
         "packages/util/plugin-market-index/src/types.ts",
         "packages/util/plugin-market-index/tests/plugin-market-index.spec.ts"
       ],
-      "localSovereignty": "tracked",
+      "localSovereignty": "adapted",
       "alpha2History": {
         "record": "upgrades/alignment/UPSTREAM-ALIGNMENT-MATRIX-dsh-v0.2.1-rc.2.json",
         "area": "packages/util/plugin-market-index",

@@ -7,6 +7,7 @@ import { en } from '../src/client/locales.ts'
 
 /** Recovery copy shared by test preview variants, from the owning locale. */
 export const previewRecoveryLabels = {
+  reconnectingNotice: en.previewReconnectingNotice,
   reloadFailed: en.previewReloadFailed,
   requestFailed: en.previewRequestFailed,
   requestFailedRetained: en.previewRequestFailedRetained,

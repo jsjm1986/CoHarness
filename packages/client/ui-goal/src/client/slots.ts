@@ -8,7 +8,7 @@
 
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
-import type { GoalActivation, GoalId } from '@deepseek-ai/dsh-goal/client'
+import type { GoalActivation, GoalId, GoalRef } from '@deepseek-ai/dsh-goal/client'
 
 /**
  * The one failure the strip reports without a wire call: the session projects
@@ -46,13 +46,14 @@ export interface GoalActivationInjected {
 /** Injected business face of the GoalBar dock entry: the mutation verbs (function properties: the strip destructures them freely). */
 export interface GoalBarActions {
   /**
-   * Replace the current goal's objective (CAS on the projected ref).
+   * Replace the objective only if the goal still matches the draft.
    * @param objective - replacement objective text.
+   * @param base - goal id and revision captured when editing began.
    */
-  onEdit: (objective: string) => Promise<GoalActionResult>
+  onEdit: (objective: string, base: GoalRef) => Promise<GoalActionResult>
   /** Pause an active goal. */
   onPause: () => Promise<GoalActionResult>
-  /** Resume a paused goal, or re-arm an active goal whose activation is disarmed. */
+  /** Resume a paused, blocked or disarmed active goal with remaining rounds. */
   onResume: () => Promise<GoalActionResult>
   /** Clear the current goal (tombstone). */
   onClear: () => Promise<GoalActionResult>

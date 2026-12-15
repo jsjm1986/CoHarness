@@ -73,6 +73,19 @@ describe('sqlite backend specifics', () => {
     finally { await reopened.close() }
   })
 
+  it('rejects the write asynchronously even when the serialization failure cannot be formatted', async () => {
+    const backend = backendAt(':memory:')
+    try {
+      const unit = await backend.kv.open(DESCRIPTOR)
+      const cause = new Error('format failed')
+      const value = { toJSON() { throw { toString() { throw cause } } } }
+      await expect(unit.putRecord('records', 'k', value)).rejects.toBe(cause)
+      expect((await unit.loadAll()).tables['records']).toEqual({})
+    } finally {
+      await backend.close()
+    }
+  })
+
   it('opens an in-memory database', async () => {
     const backend = backendAt(':memory:')
     const unit = await backend.kv.open(DESCRIPTOR)

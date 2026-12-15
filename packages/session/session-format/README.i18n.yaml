@@ -4,10 +4,10 @@
 #   pnpm run verify-translation-pairing --write packages/session/session-format/README.md
 document:
   en: 2d2a9bb73b6723b0c4295a973ca37ecdcb73063e
-  zh: 1447188975a507f6a41675752d0124a1142905ac
+  zh: 6bf80c789abc1a8d1f0d2f6ef7f1eaf4234b8100
 /:
   en: 37664a8a5e34f767
-  zh: a518408911070a5d
+  zh: 6822717d5b8d5f09
 /deepseek-ai-dsh-session-format:
   en: 70722b7f940bbee8
   zh: d5babcbe338748d4

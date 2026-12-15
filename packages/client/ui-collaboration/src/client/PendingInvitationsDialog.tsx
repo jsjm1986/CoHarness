@@ -44,7 +44,7 @@ export function PendingInvitationsDialog({
       await acceptInvitation(id)
       setInvitations(current => current.filter(invitation => invitation.id !== id))
     } catch {
-      setError(t('manager.acceptRefreshFailed'))
+      setError(t('manager.acceptUnconfirmed'))
     } finally {
       setBusy(false)
     }

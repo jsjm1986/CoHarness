@@ -249,7 +249,7 @@ export class AccountSettingsScopeController<T> implements SettingsScope<T> {
   }
   /* jscpd:ignore-end */
 
-  /** Stop the scope and wait for an in-flight mutation. */
+  /** Skip queued mutations and wait for the in-flight mutation to settle. */
   async dispose(): Promise<void> {
     this.disposed = true
     this.generation += 1
@@ -338,7 +338,10 @@ export class AccountSettingsScopeController<T> implements SettingsScope<T> {
 
   private enqueue(operation: () => Promise<void>): Promise<void> {
     if (this.transport === undefined || this.disposed) return Promise.resolve()
-    const task = this.tail.then(operation, operation)
+    const task = this.tail.then(async () => {
+      if (this.disposed) return
+      await operation()
+    })
     /* v8 ignore next -- the operation handles expected transport failures; this tail guard is a final containment fence. */
     this.tail = task.catch(() => {})
     return task

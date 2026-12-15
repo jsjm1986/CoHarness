@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { PassThrough } from 'node:stream'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import SubagentRuntime, { snapshotSubagentDescriptor } from '@deepseek-ai/dsh-subagent'
@@ -1125,6 +1126,40 @@ describe('dsh-subagent-acp', () => {
       outputSchema: false,
       depthLimit: false,
     })
+  })
+
+  it.each(['rejected', 'late'] as const)('cancels a pending ACP allocation before initialize (%s handle)', async (mode) => {
+    const controller = new AbortController()
+    const allocated = Promise.withResolvers<SubprocessHandle>()
+    let allocationSignal: AbortSignal | undefined
+    const onError = vi.fn()
+    const starting = startAcpRun(request('pending', controller.signal), {
+      command: 'synthetic', args: [], cwd: process.cwd(), permission: 'reject', env: {},
+      disposeEofGraceMs: 100, disposeGraceMs: 100, onError,
+      spawn(spec) { allocationSignal = spec.signal; return allocated.promise },
+    })
+    const reason = new Error('allocation cancelled')
+    controller.abort(reason)
+    const stdin = new PassThrough(), stdout = new PassThrough()
+    const sent = vi.fn(), waitForExit = vi.fn(async () => true)
+    stdin.on('data', sent)
+    stdin.once('data', () => stdout.end())
+    stdin.once('finish', () => stdout.end())
+    if (mode === 'rejected') allocated.reject(reason)
+    else {
+      allocated.resolve({
+        pid: undefined, stdin, stdout, stderr: undefined, control: undefined, collected: {},
+        done: Promise.resolve({ exitCode: 0, signal: null }), terminate: vi.fn(), waitForExit,
+      })
+    }
+    const error: unknown = await starting.catch((cause: unknown) => cause)
+    expect.soft(allocationSignal?.reason).toBe(reason)
+    expect.soft(sent).not.toHaveBeenCalled()
+    expect(error).toBeInstanceOf(Error)
+    expect(error).toMatchObject({ message: 'subagent request was aborted before the ACP child started' })
+    expect(onError).not.toHaveBeenCalled()
+    expect(waitForExit).toHaveBeenCalledTimes(mode === 'late' ? 1 : 0)
+    expect(stdin.writableEnded).toBe(mode === 'late')
   })
 
   it('rejects a start request whose signal is already aborted', async () => {

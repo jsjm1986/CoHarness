@@ -49,7 +49,7 @@ const { items, truncated, omitted } = retainer.finish()
 import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
 
 const out = new TextRetainer({ kind: 'headTail', headBytes: headCap, tailBytes: tailCap })
-child.stdout.on('data', (chunk: Buffer) => { out.push(chunk) })
+for await (const chunk of child.stdout) { out.push(chunk) }
 const { text, omittedBytes } = out.finish()
 ```
 
@@ -112,7 +112,7 @@ const footer = formatRetentionNotice(
 
 ### 两个 retainer，两种资源模型
 
-`ItemRetainer` 限制有序逻辑单元，只保留前 `maxItems` 个；调用方持续送入每个已观察单元，因此省略计数是精确的。`TextRetainer` 用同一个前缀/后缀累加器限制字节：`head` 只留前缀，`tail` 只留后缀，`headTail` 两者都留；累加器在内存中至多持有 `headBytes + tailBytes + 一个分片`，因此大流不会无界累积。
+`ItemRetainer` 限制有序逻辑单元，只保留前 `maxItems` 个；调用方持续送入每个已观察单元，因此省略计数是精确的。`TextRetainer` 用同一个前缀/后缀累加器限制字节：`head` 只留前缀，`tail` 只留后缀，`headTail` 两者都留；累加器独立保存所需字节。淘汰分片时立即释放缓冲引用。部分保留的分片额外占用的字节至多为一个尾部窗口。
 
 ### 预算事实如何保持诚实
 

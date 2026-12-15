@@ -163,7 +163,7 @@ export interface ISessions {
    */
   subagentAddress(id: SessionId): SubagentAddress | undefined
   /**
-   * Mark whether a catalog menu is consuming live membership updates.
+   * Report one menu opening or closing a catalog. Each open needs a matching close.
    * @param parentSessionId - catalog owner.
    * @param open - current menu state.
    */
@@ -220,12 +220,14 @@ export interface ISessions {
    * @param query - non-blank literal phrase.
    * @param signal - cancellation for a superseded search.
    * @param progress - receives each connected Runtime's outcome without waiting for other computers; omitted keeps one final result.
+   * @param archived - include only archived sessions if true, active ones if false, or both if omitted.
    * @returns bounded results, or a business/transport error.
    */
   search(
     query: string,
     signal: AbortSignal,
     progress?: (value: SessionSearchProgress) => void,
+    archived?: boolean,
   ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>>
   /**
    * Fork a session from a completed-turn prefix of the source; on resolution
@@ -234,10 +236,16 @@ export interface ISessions {
    *   cut (the boundary is the first turn/end at or after it; an in-log
    *   anchor in an open turn is unavailable rather than clipped backward),
    *   and whether to increment an inherited durable title before resolving.
-   * @returns the child session id.
-   * @throws when the fork fails, or when a requested child-title rename fails after creation.
+   *   With onRenameFailure, failed naming reports the proposed title and the fork still resolves.
+   * @returns the published child session id.
+   * @throws when creation fails or a naming failure has no handler.
    */
-  fork(opts: { sessionId: SessionId; atSeq?: number; increaseTitle?: boolean }): Promise<SessionId>
+  fork(opts: {
+    sessionId: SessionId
+    atSeq?: number
+    increaseTitle?: boolean
+    onRenameFailure?: (proposedTitle: string) => void
+  }): Promise<SessionId>
   /**
    * Register a per-session standard-props provider (hooks become `use<Name>`
    * selector hooks on the render side; props spread verbatim).

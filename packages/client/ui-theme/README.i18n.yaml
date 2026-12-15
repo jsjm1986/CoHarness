@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-theme/README.md
 document:
-  en: 3512fcd3293db579b5a2e498fff51c0483ceedda
-  zh: 9c0099a0307feef19355643f2f6249dca8a2752c
+  en: f2467ec25fdd9c855ee6a31bf2c7674444ecb57c
+  zh: 9fbc459acb2bbddc6c83e0fb31697d03c5547f3d
 /:
   en: 40f306d0fc90f330
   zh: 61495d48365178df
 /deepseek-ai-dsh-client-ui-theme:
-  en: a4f70d8d0e2ecd20
-  zh: 2d2accb3b47ebc18
+  en: b39b4519975ee209
+  zh: 730c3427739e179f
 /deepseek-ai-dsh-client-ui-theme/summary:
   en: d5fdae71305e3859
   zh: d7d1acad7b56c9a4
@@ -27,8 +27,8 @@ document:
   en: ca75c51c89c2c9b0
   zh: 2026c1566df4f78c
 /deepseek-ai-dsh-client-ui-theme/known-limitations-and-deferred-work:
-  en: 97de81ed2d42cdec
-  zh: 19ef1dc2adec4725
+  en: 3d1e91477ff6d1d8
+  zh: b8f0a2685bad61a3
 /deepseek-ai-dsh-client-ui-theme/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-memory-entry-confirmation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-memory-entry-confirmation.md
+document:
+  en: bc554093336b925b46ab964e981bfc03db12a992
+  zh: 23e4a4149c5c17b15ba8a7a61b31f9821e4ea4f2
+/agent-note-memory-entry-confirmation:
+  en: cd7380fd0198fb1f
+  zh: c427f5bbc477419f
+/agent-note-memory-entry-confirmation/problem:
+  en: 03e4bff6b4063f74
+  zh: 7be84270ee244104
+/agent-note-memory-entry-confirmation/decision:
+  en: fc0b5ca15886651a
+  zh: 06ff5995ff276219
+/agent-note-memory-entry-confirmation/alternatives-considered:
+  en: c787a282978be1fb
+  zh: 217df6400f63e425
+/agent-note-memory-entry-confirmation/consequences:
+  en: 373da5eae72c5a0b
+  zh: 62cb1b72b303bafc

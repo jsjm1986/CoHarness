@@ -32,7 +32,7 @@ Use the [catalog](../session-format-catalog/README.md) to restore a Session. Dir
 <a id="v3-to-v4-specification"></a>
 ## V3-to-V4 specification
 
-The logical header changes `version: 3` to `version: 4`; every other header field is retained. Source events must be dense from zero.
+The logical header changes `version: 3` to `version: 4`; every other header field is retained. Source events must be dense from zero. An ignorable event outside the V3 vocabulary keeps its opaque metadata. Folding changes only its top-level sequence number.
 
 Each `assistant/chunk` is buffered into its `(turn, step)` attempt group. A settling `assistant/message` or `assistant/attempt` in the same group emits the settlement with its own `data.stream` when present, otherwise the accumulated chunk stream; buffered chunks never appear in the target. A group left open by a closing `turn/end`, `step/end`, `llm/retry`, or `llm/retry-started`, or still open at `finish()`, emits a synthesized `assistant/attempt` carrying the accumulated stream, then replays the events interleaved after the last chunk in source order.
 

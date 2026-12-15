@@ -37,17 +37,17 @@ export DEEPSEEK_API_KEY=sk-your-key-here
 # export DSH_SYSTEM_PROMPT='You are a helpful software engineer assistant.'
 ```
 
-针对隔离的 workspace 和会话目录运行一个任务：
+为本次任务指定独立的工作区和数据目录。
 
 ```sh
 python examples/jsonrpc-agent/minimal.py \
   --workspace /absolute/path/to/workspace \
-  --session-root /absolute/path/to/sessions \
+  --dsh-home /absolute/path/to/dsh-home \
   --session-id example-001 \
   "Inspect the repository and fix the failing tests."
 ```
 
-脚本会打印 assistant 的最终回复。会话目录会收到 JSONL 日志，其中包含组装后的模型请求与工具调用。
+脚本输出助手的最终回复。默认的 `sdk-minimal` 配置将会话日志写到指定数据目录的 `sessions` 子目录。
 
 ## 在自己的程序中使用 SDK
 
@@ -58,17 +58,17 @@ from pathlib import Path
 
 from deepseek_harness import DeepSeekHarness
 
-config = Path("examples/jsonrpc-agent/minimal.cordis.yml").resolve()
 workspace = Path("/absolute/path/to/workspace").resolve()
-sessions = Path("/absolute/path/to/sessions").resolve()
+home = Path("/absolute/path/to/dsh-home").resolve()
 
 with DeepSeekHarness(
     provider="deepseek-official",
     model="deepseek-v4-flash",
     max_tokens=49_152,
     cwd=str(workspace),
-    session_root=str(sessions),
-    cordis=str(config),
+    profile="sdk-minimal",
+    dsh_home=str(home),
+    patches=(),
 ) as harness:
     result = harness.run(
         "Inspect the repository and fix the failing tests.",
@@ -84,38 +84,30 @@ print(result.final_response)
 
 | 属性 | 值 |
 |---|---|
-| 系统提示词 | `DSH_SYSTEM_PROMPT`；未设置时使用 `You are a helpful software engineer assistant.` |
-| `minimal.py` 使用的模型 | `--model`，其次为 `DSH_MODEL`，最后为 `deepseek-v4-flash` |
-| 面向模型的工具 | 仅持久 `bash`（Windows 上为 `pwsh`）与 `str_replace_editor` |
-| 持久 shell 超时 | 300 秒 |
-| 编辑器输出上限 | 16,000 个字符 |
-| 上下文压缩 | 已关闭 |
-| 文件系统 | 裸本地后端；编辑器使用绝对路径，可以访问运行时进程可见的任何路径 |
-| 会话持久化 | `DSH_SESSION_ROOT` 下未压缩的 JSONL |
+| 系统提示词 | `DSH_SYSTEM_PROMPT`，未设置时使用 `You are a helpful software engineer assistant.` |
+| 模型 | 优先使用 `--model`，其次为 `DSH_MODEL`，默认使用 `deepseek-v4-flash` |
+| 持久 shell | Windows 使用 `pwsh`，其他平台使用 `bash`，默认超时 300 秒 |
+| 会话持久化 | `$DSH_HOME/sessions` 下未压缩的 JSONL |
 
-该组合省略了 harness 身份、workspace 提示词文本、skill（技能）、一次性 Bash、任务工具、上下文压缩和其他所有面向模型的插件。沙箱策略事实记录为运行时用户上下文，而不会追加到系统提示词中。
+用 `profile` 选择基础配置。可按顺序重复传入 `--patch`，对应 Python 的 `patches` 路径元组。未指定补丁时使用空元组。
 
 ## 选择 workspace 与 session id
 
-`cwd` 用于选择 agent 可访问的 workspace，`session_root` 用于保存会话日志和状态。独立任务应使用新的 session id；只有下一次调用需要延续同一段对话和持久 shell 状态时，才复用原有 id。
+`cwd` 指定工作区。显式设置 `dsh_home` 或提供非空的 `DSH_HOME`。独立任务使用新的会话 ID，继续已有对话时复用原 ID。
 
-该组合使用 `danger-full-access`。只能在可丢弃的 checkout 或容器内运行：持久 shell 与编辑器可以修改运行时进程有权访问的任何路径。该组合在 Windows 上选择 `pwsh`，在其他平台选择 `bash`。
+`sdk-minimal` 使用 `danger-full-access`。持久 shell 可以修改运行时进程有权访问的路径，请只在可丢弃的检出目录或容器中运行。
 
-准确的组合内容归 [`jsonrpc-agent` 示例参考](../../../examples/jsonrpc-agent/README.zh.md)所有。[Python SDK 参考](../../../python/sdk/README.zh.md)介绍生命周期、结果、通知、运行时选择和配置；[Cordis primer](../../cordis-primer.zh.md)介绍组合语法。
+[Python SDK 参考](../../../python/sdk/README.zh.md)介绍配置与运行时生命周期。[Cordis 入门](../../cordis-primer.zh.md)介绍配置语法。
 
 <a id="opt-in-to-str_replace_editor"></a>
 ## 选择启用 `str_replace_editor`
 
-捆绑运行时包含 `str_replace_editor`，但 `sdk-minimal` profile 的默认 Cordis 树省略了它及其文件系统 provider。要在此使用它，请将以下配置保存为 `editor.patch.yml`；`insert` 会同时加入编辑器和 minimal profile 缺少的文件系统 provider：
+`sdk-minimal` 已提供本地文件系统服务。要启用 `str_replace_editor`，请将以下配置保存为 `editor.patch.yml`。补丁仅添加编辑器。
 
 ```yaml
 - insert:
-    - id: fs-local
-      name: '@deepseek-ai/dsh-fs-local'
-      config:
-        cwd: !!js process.cwd()
     - id: tool-str-replace-editor
       name: '@deepseek-ai/dsh-tool-str-replace-editor'
 ```
 
-通过 `dsh --profile sdk-minimal --patch /absolute/path/to/editor.patch.yml` 应用，或将该 patch 放到 `$DSH_HOME/profiles/sdk-minimal/cordis.patch.yml` 作为持久配置。下次启动运行时后，模型请求会在持久 shell 之外附带 `str_replace_editor`。本地文件系统 provider 以运行时工作目录解析相对路径，与 minimal shell 一样不会把访问限制在该目录内。标准 `sdk` profile 只需插入编辑器一行，即可复用已有的文件系统 provider 与策略。
+通过 `dsh --profile sdk-minimal --patch /absolute/path/to/editor.patch.yml` 应用，或将该 patch 放到 `$DSH_HOME/profiles/sdk-minimal/cordis.patch.yml` 作为持久配置。下次启动运行时后，模型请求会在持久 shell 之外附带 `str_replace_editor`。本地文件系统 provider 以运行时工作目录解析相对路径，与 minimal shell 一样不会把访问限制在该目录内。同一补丁在标准 `sdk` 配置下也会复用已有的文件系统服务与策略。

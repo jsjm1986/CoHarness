@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-first-page-migration-receipts.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-first-page-migration-receipts.md
+document:
+  en: fd9e13bcc621153b15283ed908d0e8fc7d636326
+  zh: 3240d37334841f5410952318a1b719441a58e8d6
+/agent-note-bind-the-first-history-page-to-its-migration-receipt:
+  en: aa5d262caf429a66
+  zh: f1cd412e9344f91b
+/agent-note-bind-the-first-history-page-to-its-migration-receipt/problem:
+  en: 214a57f0c474b2df
+  zh: 2b0e785582dc9bd1
+/agent-note-bind-the-first-history-page-to-its-migration-receipt/decision:
+  en: 6d2946fa1a107608
+  zh: 714c04dfa02b3e60
+/agent-note-bind-the-first-history-page-to-its-migration-receipt/alternatives-considered:
+  en: dffdc02cdc3e92b4
+  zh: a5d094b00713087f
+/agent-note-bind-the-first-history-page-to-its-migration-receipt/consequences:
+  en: 29eb2a805b4b8b9f
+  zh: 6e46aaa5bbc2a5a6

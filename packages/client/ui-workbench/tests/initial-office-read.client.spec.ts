@@ -61,6 +61,16 @@ it('waits for a claimed conversion and replaces a different version with one pin
   expect(read.mock.calls[1]).toEqual(['v2', 30, caller.signal])
 })
 
+it('replaces an unversioned source-change error once and surfaces a pinned source change', async () => {
+  const failure = new WorkspaceResourceError('office/source-changed', 'Source changed')
+  const read = vi.fn<Read>().mockRejectedValue(failure)
+  const { initial } = preparation(read)
+  const { signal } = new AbortController()
+  initial.prepare(signal)
+  await expect(initial.read('v2', 30, signal)).rejects.toBe(failure)
+  expect(read.mock.calls.map(([version]) => version)).toEqual([undefined, 'v2'])
+})
+
 it('preserves a prepared failure for the live read and leaves retry version-pinned', async () => {
   const entered = Promise.withResolvers<undefined>()
   const failure = new WorkspaceResourceError('office/busy', 'Converter busy')

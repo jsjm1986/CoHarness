@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The `speech` Remote connects browser recordings to `ctx.speechToText`. It exposes provider discovery and one complete-recording transcription call.
+The `speech` Remote connects browser recordings to `ctx.speechToText`. It exposes provider discovery and one complete-recording transcription call. The controller reports encoding, format, size and duration validation errors as `speech/invalid-audio`. Provider selection and transcription errors use `speech/transcription-failed`.
 
 ## Table of Contents
 

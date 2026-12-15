@@ -444,6 +444,9 @@ describe('expanded ChangeRequestCard', () => {
 
   it.each([
     ['passed checks', [check('build'), check('test')], 'All 2 checks passed', ['Show 2 more (passed, skipped)']],
+    ['mixed completed checks', [
+      check('build'), check('docs', { state: 'skipped' }), check('review', { state: 'neutral' }),
+    ], '1 passed · 1 skipped · 1 neutral', ['Show 3 more (passed, skipped)']],
     ['running and skipped checks', [
       check('docs', { state: 'skipped', startedAt: null, completedAt: null }),
       check('test', { state: 'pending', completedAt: null }),
@@ -496,6 +499,26 @@ function mergeRows(): string[] {
 
 describe('ChangeRequestCard actions', () => {
   const head = 'b'.repeat(40)
+
+  it('keeps the primary action disabled across a fold until its request settles', async () => {
+    const pending = deferred()
+    const markReady = vi.fn(() => pending.promise)
+    const actions: ChangeRequestActions = { openLink: vi.fn(), copyLink: vi.fn(), retry: vi.fn(), markReady }
+    const value = entry(7, snapshot(7, { draft: true }))
+    const cardView = (expanded: boolean) => <ChangeRequestCard locale="en" entry={value} expanded={expanded}
+      onToggle={vi.fn()} now={NOW} actions={actions} t={t} />
+    const view = render(cardView(true))
+    const ready = () => view.getByRole('button', { name: en['change.markReady'] })
+    fireEvent.click(ready())
+    view.rerender(cardView(false))
+    expect(view.queryByRole('button', { name: en['change.markReady'] })).toBeNull()
+    view.rerender(cardView(true))
+    expect(ready()).toHaveProperty('disabled', true)
+    fireEvent.click(ready())
+    expect(markReady).toHaveBeenCalledOnce()
+    await act(async () => { pending.resolve(); await pending.promise })
+    expect(ready()).toHaveProperty('disabled', false)
+  })
 
   it('marks a draft ready for review, refusing a second request until the first settles', async () => {
     const pending = deferred()

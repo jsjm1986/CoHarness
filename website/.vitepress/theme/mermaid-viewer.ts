@@ -193,6 +193,7 @@ function openDiagram(
 export function installMermaidViewer(doc: Document, language: () => string): MermaidViewer {
   const entries = new Map<Element, { svg: SVGSVGElement; button: HTMLButtonElement }>()
   let active: SVGSVGElement | undefined
+  let focusContainer: Element | undefined
   let close: (() => void) | undefined
   const closeActive = (): void => {
     close?.()
@@ -202,9 +203,13 @@ export function installMermaidViewer(doc: Document, language: () => string): Mer
   const scan = (): void => {
     const copy = language().startsWith('zh') ? messages.zh : messages.en
     const containers = new Set(doc.querySelectorAll('.vp-doc .mermaid'))
+    if (focusContainer && !containers.has(focusContainer)) focusContainer = undefined
     for (const [container, entry] of entries) {
       if (!containers.has(container) || container.querySelector('svg:not(.dsh-diagram-icon)') !== entry.svg || !entry.button.isConnected) {
-        if (entry.svg === active) closeActive()
+        if (entry.svg === active) {
+          if (containers.has(container)) focusContainer = container
+          closeActive()
+        }
         entry.button.remove()
         entries.delete(container)
       }
@@ -221,6 +226,7 @@ export function installMermaidViewer(doc: Document, language: () => string): Mer
       trigger.className = 'dsh-diagram-open'
       trigger.setAttribute('aria-haspopup', 'dialog')
       trigger.addEventListener('click', () => {
+        focusContainer = undefined
         closeActive()
         close = openDiagram(svg, trigger, language().startsWith('zh') ? messages.zh : messages.en, () => {
           close = undefined
@@ -230,6 +236,10 @@ export function installMermaidViewer(doc: Document, language: () => string): Mer
       })
       container.prepend(trigger)
       entries.set(container, { svg, button: trigger })
+      if (focusContainer === container) {
+        if (doc.activeElement === doc.body || doc.activeElement === null) trigger.focus({ preventScroll: true })
+        focusContainer = undefined
+      }
     }
   }
   const observer = new MutationObserver(scan)
@@ -237,8 +247,8 @@ export function installMermaidViewer(doc: Document, language: () => string): Mer
   scan()
   return {
     refresh() {
-      closeActive()
       scan()
+      closeActive()
     },
     dispose() {
       observer.disconnect()

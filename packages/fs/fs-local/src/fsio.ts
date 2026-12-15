@@ -14,6 +14,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { homedir } from 'node:os'
 import { TextDecoder, promisify } from 'node:util'
 import { DEFAULT_EDIT_MAX_BYTES, FsError, FsTargetKey, FsVersion, decodeEditText, fsErrorFromErrno } from '@deepseek-ai/dsh-fs'
+import { normalizeLineEndings, restoreLineEndings, splitEditText, type EditText, type LineEndings } from '@deepseek-ai/dsh-fs-patch'
 import { copyFileDaclWin32, replaceFileWin32 } from './win32.ts'
 
 const BINARY_SAMPLE_BYTES = 8192
@@ -806,38 +807,6 @@ export async function removeFile(absolutePath: string, displayPath: string, inte
 
 // --- Editing ---
 
-/** Line ending style detected before LF normalization. */
-export type LineEndings = 'LF' | 'CRLF'
-
-/**
- * Collapse CRLF to LF — the canonical in-memory form every edit/diff basis
- * uses. Lone `\r` bytes (not followed by `\n`) are left untouched.
- * @param content - decoded text in whatever line-ending style the file had.
- * @returns the text with every `\r\n` pair replaced by `\n`.
- */
-function normalizeLineEndings(content: string): string {
-  return content.replaceAll('\r\n', '\n')
-}
-
-function detectLineEndings(raw: string): LineEndings {
-  const sample = raw.slice(0, 4096)
-  const crlfCount = sample.split('\r\n').length - 1
-  const lfCount = sample.split('\n').length - 1 - crlfCount
-  return crlfCount > lfCount ? 'CRLF' : 'LF'
-}
-
-/**
- * Convert LF-normalized content back to the line-ending style detected at read
- * time, for write-back. `LF` returns the content unchanged; `CRLF` re-normalizes
- * first so an already-CRLF sequence is never doubled to `\r\r\n`.
- * @param content - the LF-normalized (edited) text.
- * @param lineEndings - the original file's style, as detected by {@link readForEdit}.
- * @returns the text in the original file's line-ending style.
- */
-function restoreLineEndings(content: string, lineEndings: LineEndings): string {
-  return lineEndings === 'LF' ? content : normalizeLineEndings(content).split('\n').join('\r\n')
-}
-
 function countOccurrences(content: string, needle: string): number {
   let count = 0
   let index = 0
@@ -850,24 +819,23 @@ function countOccurrences(content: string, needle: string): number {
 }
 
 /**
- * Read and decode a file for editing: rejects binaries, returns LF-normalized
- * content plus the original line-ending style for write-back.
+ * Decode bounded UTF-8 for matching, editing and unmodified moves.
  * @param absolutePath - the file to read (typically a target key).
  * @param displayPath - the caller-facing path used in error messages.
  * @param signal - aborts the read (`FS_ABORTED`).
  * @param maxBytes - inclusive byte budget before decoding the file.
- * @returns the LF-normalized content and the detected style to restore on write-back.
+ * @returns the original text, LF-normalized matching view, BOM flag and write-back style.
  */
 export async function readForEdit(
   absolutePath: string,
   displayPath: string,
   signal?: AbortSignal,
   maxBytes = DEFAULT_EDIT_MAX_BYTES,
-): Promise<{ content: string; lineEndings: LineEndings }> {
+): Promise<EditText & { raw: string }> {
   const buffer = await readBoundedFile({ targetKey: FsTargetKey(absolutePath), displayPath }, signal, maxBytes, 'edit')
   throwIfAborted(signal, 'edit')
-  const raw = decodeEditText(buffer, displayPath)
-  return { content: normalizeLineEndings(raw), lineEndings: detectLineEndings(raw) }
+  const raw = decodeEditText(buffer, displayPath, { preserveBom: true })
+  return { raw, ...splitEditText(raw) }
 }
 
 /**
@@ -968,4 +936,4 @@ export function applyLiteralEdit(
   return { content: content.split(oldNorm).join(newNorm), replacements }
 }
 
-export { normalizeLineEndings, restoreLineEndings }
+export { normalizeLineEndings, restoreLineEndings, type LineEndings }

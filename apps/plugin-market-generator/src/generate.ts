@@ -205,7 +205,7 @@ async function readGit(source: Extract<Source, { kind: 'git' }>, options: Genera
   const transports = options.gitTransports ?? ['https', 'ssh']
   const refs = await gitRefs(source.url, transports, options.limits)
   const tags = [...refs.tags].flatMap(([tag, commit]) => releaseTag(tag, commit) ?? [])
-  const file = cache.file('git', options.inlineIconBytes, source.url, refs.head, tags.map(tag => [tag.tag, tag.commit]))
+  const file = cache.file('git-complete', options.inlineIconBytes, source.url, refs.head, tags.map(tag => [tag.tag, tag.commit]))
   const cached = cache.plugins(file)
   if (cached !== undefined) return cached
   const warn = (message: string) => { options.warn(`${source.line}: ${message}`) }
@@ -217,7 +217,7 @@ async function readGit(source: Extract<Source, { kind: 'git' }>, options: Genera
       ...tags.flatMap(tag => packages.filter(found => tag.name === undefined || tag.name === found.name)
         .map(found => ({ found, commit: tag.commit, version: tag.version, rank: tag.name === undefined ? 1 : 0 }))),
       ...packages.map(found => ({ found, commit: refs.head, version: undefined, rank: 2 })),
-    ].map(unit => ({ ...unit, file: unitFile('release', unit.commit, unit.found.path) }))
+    ].map(unit => ({ ...unit, file: unitFile('release-checked', unit.commit, unit.found.path) }))
     const cached = new Map(units.map(unit => [unit.file, cache.release(unit.file)]))
     await objects.fetch(units.flatMap(unit => cached.get(unit.file) === undefined ? [unit.commit] : []))
     const releases = new Map<string, Release | null>()
@@ -251,10 +251,7 @@ async function readGit(source: Extract<Source, { kind: 'git' }>, options: Genera
   cache.write(file, { plugins }, [])
   return plugins
 
-  /**
-   * Read and cache the release at one commit and package directory; null when it lists none. A commit that cannot be
-   * read, such as a release-named tag on a blob, is reported and lists none, so it cannot fail the repository.
-   */
+  /** Only cache confirmed absences. A failed commit read leaves the previous source listing intact. */
   async function readRelease(objects: GitObjects, releaseFile: string, commit: string, path: string): Promise<Release | null> {
     let release: Release | null
     try {
@@ -264,6 +261,7 @@ async function readGit(source: Extract<Source, { kind: 'git' }>, options: Genera
       release = isBundle(manifest) && typeof manifest?.name === 'string' && typeof manifest.version === 'string'
         ? releaseOf(manifest.name, manifest, manifest.version, await objects.committed(commit), gitSource, warn) ?? null : null
     } catch (error) {
+      if (!await objects.nonCommit(commit)) throw error
       warn(`${commit}:${path} skipped: ${(error as Error).message}`)
       release = null
     }

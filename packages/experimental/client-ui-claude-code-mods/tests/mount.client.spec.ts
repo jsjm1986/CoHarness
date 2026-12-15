@@ -62,8 +62,10 @@ async function fixture() {
     streams.set(sessionId, handle)
     return handle
   })
-  const pressBand = vi.fn(async (_sessionId: SessionId, generation: number, actionId: string) => actionId === 'a0'
-    ? { ok: true as const, value: { generation: generation + 1, tree: null } satisfies SurfaceSnapshot }
+  const pressBand = vi.fn(async (_sessionId: SessionId, generation: number, actionId: string) => actionId === 'a0' || actionId === 'stale'
+    ? { ok: true as const, value: { generation: generation + 1, tree: null,
+      ...actionId === 'stale' ? { ignored: true as const } : {},
+    } satisfies SurfaceSnapshot }
     : { ok: false as const, error: new RemoteError('gateway/bad-request', `no action ${actionId}`, {}) })
   ctx.provide('remote.claudeCodeMods', { watchBand, pressBand })
   ctx.provide('locale', new LocaleRuntime(ctx))
@@ -143,7 +145,9 @@ it('presses through the Remote, applies the returned drawing, and surfaces a ref
   await band.press(2, 'a0')
   expect(f.pressBand).toHaveBeenCalledWith('s1', 2, 'a0')
   expect(band.hooks.band.getSnapshot()).toEqual({ generation: 3, tree: null })
-  await expect(band.press(3, 'a9')).rejects.toThrow('no action a9')
+  await expect(band.press(3, 'stale')).resolves.toBe('ignored')
+  expect(band.hooks.band.getSnapshot()).toMatchObject({ generation: 4, tree: null })
+  await expect(band.press(4, 'a9')).rejects.toThrow('no action a9')
   await f.dispose()
 })
 

@@ -414,7 +414,7 @@ describe('ModelSelect reasoning effort', () => {
       directory.set(state({
         groups,
         status: 'error',
-        error: '当前对话含有图片，DeepSeek-V4-Pro 仅支持文本。请选择“支持图片”的模型，或新建纯文本对话。',
+        error: '无法切换模型：当前对话含有图片，DeepSeek-V4-Pro 仅支持文本。请选择“支持图片”的模型，或新建纯文本对话。',
       }))
       return false
     })
@@ -606,7 +606,8 @@ describe('ModelSelect keyboard walk', () => {
     fireEvent.click(retry)
     // Mount, open, and the retry click each run one load.
     expect(load).toHaveBeenCalledTimes(3)
-    retry.focus()
+    expect(fireEvent.keyDown(trigger, { key: 'Tab' })).toBe(false)
+    expect(document.activeElement).toBe(retry)
     // A control that is not a row keeps the browser's traversal.
     expect(fireEvent.keyDown(retry, { key: 'Tab' })).toBe(true)
     // Escape still backs out of the pane and then closes the card.
@@ -615,6 +616,18 @@ describe('ModelSelect keyboard walk', () => {
     const cell = screen.getAllByRole('menuitem')[0]!
     fireEvent.keyDown(cell, { key: 'Escape' })
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('lets Tab leave an empty initial catalog and reach Retry after a load error', () => {
+    const initial = state({ current: null, groups: [], failures: [], status: 'loading', error: null })
+    const directory = createSnapshotStore<ModelDirectoryState>(initial)
+    render(<ModelSelect locked={false} available directory={directory} load={vi.fn()} select={vi.fn()} t={t} />)
+    const trigger = screen.getByRole('button', { name: /选择模型/ })
+    fireEvent.click(trigger)
+    expect(fireEvent.keyDown(trigger, { key: 'Tab' })).toBe(true)
+    act(() => { directory.set({ ...initial, status: 'error', error: 'catalog down' }) })
+    expect(fireEvent.keyDown(trigger, { key: 'Tab' })).toBe(false)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '重试' }))
   })
 
   it('drills into the model list on the selected model', () => {

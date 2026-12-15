@@ -336,6 +336,7 @@ export interface DocumentTransferListResponse {
   readonly directoryId?: string
   readonly parentDirectoryId?: string
   readonly directories?: readonly { readonly directoryId: string; readonly name: string }[]
+  readonly totalDirectories?: number
   readonly totalDocuments?: number
   readonly nextCursor?: string
 }
@@ -1047,7 +1048,6 @@ async function uploadSnapshotToRuntime(
   const reader = source.body.getReader()
   const finalHash = createHash('sha256')
   const pendingChunks: Buffer[] = []
-  let pendingHead = 0
   let pendingBytes = 0
   let done = false
   let offset = 0
@@ -1059,18 +1059,15 @@ async function uploadSnapshotToRuntime(
   }
   const takePending = (maximum: number): Buffer => {
     const length = Math.min(maximum, pendingBytes)
-    const first = pendingChunks[pendingHead]
+    const first = pendingChunks[0]
     if (first !== undefined && first.byteLength === length) {
-      pendingHead += 1
+      pendingChunks.shift()
       pendingBytes -= length
-      if (pendingHead === pendingChunks.length) {
-        pendingChunks.length = 0
-        pendingHead = 0
-      }
       return first
     }
     const output = Buffer.allocUnsafe(length)
     let written = 0
+    let pendingHead = 0
     while (written < length) {
       const chunk = pendingChunks[pendingHead]
       if (chunk === undefined) break
@@ -1081,10 +1078,8 @@ async function uploadSnapshotToRuntime(
       if (count === chunk.byteLength) pendingHead += 1
       else pendingChunks[pendingHead] = chunk.subarray(count)
     }
-    if (pendingHead === pendingChunks.length) {
-      pendingChunks.length = 0
-      pendingHead = 0
-    }
+    // A partial final chunk can survive every read. Release its consumed predecessors before awaiting upload.
+    pendingChunks.splice(0, pendingHead)
     return output
   }
   try {
@@ -1795,6 +1790,9 @@ async function listDocumentsForActor(
   if (candidate.limit !== undefined && (!Number.isSafeInteger(candidate.limit) || (candidate.limit as number) < 1 || (candidate.limit as number) > 100)) {
     throw new DocumentTransferError('INVALID_DOCUMENT_TRANSFER', 400, 'Invalid document scope page size.')
   }
+  if (candidate.documentsOnly !== undefined && typeof candidate.documentsOnly !== 'boolean') {
+    throw new DocumentTransferError('INVALID_DOCUMENT_TRANSFER', 400, 'Invalid directory listing mode.')
+  }
   if (candidate.query !== undefined && (typeof candidate.query !== 'string' || candidate.query.length > 255)) {
     throw new DocumentTransferError('INVALID_DOCUMENT_TRANSFER', 400, 'Invalid document scope search.')
   }
@@ -1810,7 +1808,7 @@ async function listDocumentsForActor(
   if (deps.browser !== undefined) {
     const identity = await deps.browser.authorize(requested, 'read')
     const url = new URL(deps.browser.url(requested, '/api/documents/scope'))
-    for (const key of ['directory', 'cursor', 'limit', 'type', 'sort', 'state'] as const) {
+    for (const key of ['directory', 'cursor', 'limit', 'type', 'sort', 'state', 'documentsOnly'] as const) {
       if (candidate[key] !== undefined) url.searchParams.set(key, String(candidate[key]))
     }
     if (typeof candidate.query === 'string') url.searchParams.set('q', candidate.query)
@@ -1823,6 +1821,7 @@ async function listDocumentsForActor(
     if (typeof candidate.directory === 'string') parameters.set('directory', candidate.directory)
     if (typeof candidate.cursor === 'string') parameters.set('cursor', candidate.cursor)
     if (typeof candidate.limit === 'number') parameters.set('limit', String(candidate.limit))
+    if (candidate.documentsOnly === true) parameters.set('documentsOnly', 'true')
     if (typeof candidate.query === 'string' && candidate.query !== '') parameters.set('q', candidate.query)
     if (typeof candidate.type === 'string' && candidate.type !== 'all') parameters.set('type', candidate.type)
     if (typeof candidate.sort === 'string' && candidate.sort !== 'date-desc') parameters.set('sort', candidate.sort)
@@ -1836,6 +1835,7 @@ async function listDocumentsForActor(
     if (typeof candidate.directory === 'string') runtimeUrl.searchParams.set('directory', candidate.directory)
     if (typeof candidate.cursor === 'string') runtimeUrl.searchParams.set('cursor', candidate.cursor)
     if (typeof candidate.limit === 'number') runtimeUrl.searchParams.set('limit', String(candidate.limit))
+    if (candidate.documentsOnly === true) runtimeUrl.searchParams.set('documentsOnly', 'true')
     if (typeof candidate.query === 'string' && candidate.query !== '') runtimeUrl.searchParams.set('q', candidate.query)
     if (typeof candidate.type === 'string' && candidate.type !== 'all') runtimeUrl.searchParams.set('type', candidate.type)
     if (typeof candidate.sort === 'string') runtimeUrl.searchParams.set('sort', candidate.sort)
@@ -1903,6 +1903,11 @@ function projectScopeListing(
       throw new DocumentTransferError('DOCUMENT_TRANSFER_FAILED', 502, 'The document runtime returned invalid directory metadata.')
     }
     const limits = value.limits === undefined ? undefined : documentLimits(value.limits)
+    const totalDirectories = value.totalDirectories
+    if (totalDirectories !== undefined && (typeof totalDirectories !== 'number'
+      || !Number.isSafeInteger(totalDirectories) || totalDirectories < (directories?.length ?? 0))) {
+      throw new DocumentTransferError('DOCUMENT_TRANSFER_FAILED', 502, 'The document runtime returned an invalid folder count.')
+    }
     const totalDocuments = value.totalDocuments === undefined ? undefined
       : Number.isSafeInteger(value.totalDocuments) && (value.totalDocuments as number) >= documents.length
         ? value.totalDocuments as number
@@ -1919,6 +1924,7 @@ function projectScopeListing(
       ...(directoryId === undefined ? {} : { directoryId }),
       ...(parentDirectoryId === undefined ? {} : { parentDirectoryId }),
       ...(directories === undefined ? {} : { directories }),
+      ...(totalDirectories === undefined ? {} : { totalDirectories }),
       ...(totalDocuments === undefined ? {} : { totalDocuments }),
       ...(nextCursor === undefined ? {} : { nextCursor }),
     }
@@ -2514,6 +2520,7 @@ export function createDocumentTransferPlanHandler(
               version: 1,
               scope: input.source,
               directory,
+              documentsOnly: true,
               limit: 100,
               ...(cursor === undefined ? {} : { cursor }),
             },

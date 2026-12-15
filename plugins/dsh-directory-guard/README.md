@@ -53,6 +53,8 @@ All dsh-internal imports (`Context`, `ToolExecution`, `PreToolDecision`, `ctx.fs
 
 ## Mounting
 
+Build this private plugin only from a full repository checkout. [The production build](../../scripts/build-production.ts) emits the Harness declarations before compiling the plugin. The plugin's `package-lock.json` omits both directory picker packages and several peer dependencies, so standalone `npm ci` is unsupported. The Gateway test build uses a separate transpile-only configuration.
+
 - **Dev (source workspace):** make the package resolvable (link it into the profile / workspace `node_modules`), then boot with the patch: `pnpm dsh web --patch plugins/dsh-directory-guard/cordis.patch.yml`.
 - **Production (pinned npm dsh):** `dsh plugin --profile <name> add <this package>`, which installs it into the profile and activates its `dsh.bundle` patch.
 

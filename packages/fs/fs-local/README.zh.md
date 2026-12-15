@@ -7,7 +7,7 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-`ctx.fs` 提供方约定（[`@deepseek-ai/dsh-fs`](../fs)）的**本地文件系统实现**。它使用宿主文件系统支持十二个 `FileSystem` 原语；将其作为插件加载会填充 `ctx.fs`。
+`ctx.fs` 提供方约定（[`@deepseek-ai/dsh-fs`](../fs)）的**本地文件系统实现**。它使用宿主文件系统支持十二个 `FileSystem` 原语；将其作为插件加载会填充 `ctx.fs`。写入完成后若版本读取失败，错误会指出写入已发生且版本未确认。重试前请重新读取目标。
 
 ```ts ignore-check
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
@@ -41,10 +41,10 @@ await ctx.plugin(LocalFileSystem, { cwd: process.cwd() })
 - **`editMaxBytes`**：本地编辑、补丁和文本移动默认最多读取 16 MiB 源内容。大小与类型依据已打开的文件检查。文件增长超限时在发布前拒绝。
 - **`listDir`**：按稳定的 `name.localeCompare()` 顺序列出一层目录。每个条目保留 `isLink` 标记，即使符号链接目标不存在也如此。条目还携带子项 basename、类型、解析后的子目标（`displayPath` 位于所列目录下，`targetKey` 是 realpath 身份）和低成本 stat 元数据（`version`，普通文件另有 `size`）。它绝不会打开或解码文件内容。缺失目标报告 `FS_NOT_FOUND`，文件/特殊文件目标报告 `FS_NOT_DIRECTORY`，已中止调用报告 `FS_ABORTED`，权限失败报告 `FS_PERMISSION_DENIED`，其他列出或子项元数据 I/O 失败报告 `FS_IO_ERROR`。损坏/消失的子项以无元数据的 `other` 返回，但解析子项时出现权限/I/O 失败会让整个列表以结构化 `FsError` 失败。
 - **`writeText`** 在目标旁随机命名的私有目录（`0o700`）内排他打开临时文件（`wx`、`0o600`），写入后执行 fsync 并原子发布。暂存目录和临时文件的名称长度固定，因此目标文件名可达到文件系统的长度上限。现有文件的 mode 会保留，新文件默认为 `0o600`；Windows 上的新文件继承目标目录的 DACL，而替换会在写入前把目标 DACL 复制到空临时文件，并通过 `ReplaceFileW` 发布，使原访问策略得以保留（见 [Windows DACL 保留 Agent Note](../../../.agents/notes/implemented/bug-fix/2026-07-19-windows-atomic-write-dacl-preservation.zh.md)）。`expected` 防护是可选的：省略时无条件创建或覆盖；`createIfAbsent` 通过硬链接把暂存文件发布到目标位置，以实现原子且不替换的发布，因此初始探测后创建的普通文件会被保留，并以 `FS_NOT_OBSERVED` 拒绝本次写入；非普通路径条目也会被保留，并以 `FS_NOT_REGULAR_FILE` 拒绝；`replaceIfVersion` 只在观察到的版本上替换（目标缺失或版本不匹配均为 `FS_STALE_VERSION`）。仅当打开后的旧文件和 UTF-8 替换内容都严格低于 `config.diffBasisMaxBytes`（默认 10 MiB）时，覆写才返回旧文本作为上下文 diff 基础。即使外部写入方在初次探测后替换文件或改变文件大小，文件描述符读取仍会强制执行该上限；否则提供方返回 `before: null`，由展示层使用整文件回退。
-- **`editText`**：在同一原语之上依次执行原子的字面量读取、修改和写入，并通过变更锁按目标串行化。`expected` 防护是可选的：提供时，会在字面量匹配之前校验版本（陈旧编辑报告 `FS_STALE_VERSION`，绝不会针对较新内容报告 `FS_EDIT_NOT_FOUND`/`FS_AMBIGUOUS_EDIT`）；省略时，无条件编辑当前内容。无论哪种情况，目标缺失都报告 `FS_STALE_VERSION`。匹配时规范化为 LF，随后恢复文件主要的 CRLF/LF 风格；空 `oldString` / 零匹配报告 `FS_EDIT_NOT_FOUND`，未设置 `replace_all` 的多个匹配则报告 `FS_AMBIGUOUS_EDIT`。
+- **`editText`**：在同一原语之上依次执行原子的字面量读取、修改和写入，并通过变更锁按目标串行化。`expected` 防护是可选的：提供时，会在字面量匹配之前校验版本（陈旧编辑报告 `FS_STALE_VERSION`，绝不会针对较新内容报告 `FS_EDIT_NOT_FOUND`/`FS_AMBIGUOUS_EDIT`）；省略时，无条件编辑当前内容。无论哪种情况，目标缺失都报告 `FS_STALE_VERSION`。匹配时规范化为 LF，随后恢复文件主要的 CRLF/LF 风格；空 `oldString` / 零匹配报告 `FS_EDIT_NOT_FOUND`，未设置 `replace_all` 的多个匹配则报告 `FS_AMBIGUOUS_EDIT`。字面编辑和补丁编辑会保留文件开头的 UTF-8 字节序标记。标记不参与文本匹配和差异展示。
 - **`patchText`**：在版本检查的同一把锁内通过 `applyHunks` 应用解析后的 `PatchHunk`；上下文不匹配以 `FS_PATCH_MISMATCH` 拒绝，目标缺失以 `FS_STALE_VERSION` 拒绝。补丁文本内部按 LF 规范化，并恢复为源文件的行尾风格；结果文本使用 LF。
 - **`deleteFile`**：校验可选版本防护，在 `diffBasisMaxBytes` 下捕获有界的 `before` 基准（二进制内容为 `null`），随后以非递归方式删除普通文件；目录及其他条目会被拒绝。
-- **`moveFile`**：按 `targetKey` 字典序锁定源与目标（无死锁），按需修改源文本，原子发布目标后再删除源。是两个效果而非一个事务：源删除失败返回已发布的目标及 `sourceDeleted: false` 与结构化 `sourceFailure`；相同目标在任何 I/O 之前以 `FS_SAME_TARGET` 拒绝。在目标提交点之前检查取消。
+- **`moveFile`**：按 `targetKey` 字典序锁定源与目标（无死锁），按需修改源文本，原子发布目标后再删除源。是两个效果而非一个事务：源删除失败返回已发布的目标及 `sourceDeleted: false` 与结构化 `sourceFailure`；相同目标在任何 I/O 之前以 `FS_SAME_TARGET` 拒绝。在目标提交点之前检查取消。不带编辑的移动保留原始 UTF-8 字节，包括混合换行。
 - **`watch`**：Chokidar 通过 OS 事件观察单个文件或目录的直接子项，不轮询、不递归；文件监听使用经过过滤的父目录监听，因此就绪后也覆盖最初缺失文件的创建。
 - **errno 分类**：解析、元数据、读取、列出及变更失败都经由 `dsh-fs` 的 `fsErrorFromErrno`，因此每个 errno 都变为类型化 `FsError` 错误码（`ENOENT`/`ENOTDIR` → `FS_NOT_FOUND`，`EACCES`/`EPERM` → `FS_PERMISSION_DENIED`，其他 Node I/O 错误 → `FS_IO_ERROR`），原错误作为 `cause`；不带 errno 错误码的抛值属于缺陷，原样传播。
 

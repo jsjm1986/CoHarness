@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-captured-output-stream-identity.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-captured-output-stream-identity.md
+document:
+  en: ee288fb3282488b2f3994fbe2147a4369005b1dd
+  zh: 8631974188d8b63e0d5b2ac801ebcb76d946ff28
+/agent-note-captured-byte-stream-ownership:
+  en: 41c822c21f8f9d79
+  zh: 3b04c98b90e6bdc6
+/agent-note-captured-byte-stream-ownership/problem:
+  en: 3676ba732ea9da52
+  zh: e122fa58f782e958
+/agent-note-captured-byte-stream-ownership/decision:
+  en: 8f3915d4b40a62c8
+  zh: 3f7856202c7ae399
+/agent-note-captured-byte-stream-ownership/alternatives-considered:
+  en: 3c5b4a3b2cb362db
+  zh: 63550b4af435fce5
+/agent-note-captured-byte-stream-ownership/consequences:
+  en: 783a46e335093910
+  zh: 7f6719ebe7fde5c5

@@ -95,6 +95,7 @@ export function ShortcutReference({
   }, [open, config, runtime, notify, t])
   const closeEditor = (): void => {
     setTarget(null)
+    if (document.activeElement === search.current) return
     const dialog = search.current?.closest<HTMLElement>('[role="dialog"]')
     /* v8 ignore next -- Editor callbacks run while its reference dialog and search input are mounted. */
     if (dialog != null) focusWithoutRing(dialog, { preventScroll: true })
@@ -109,22 +110,27 @@ export function ShortcutReference({
   useEffect(() => { if (!open) setResetRevision(null) }, [open])
   const persist: typeof edit = async (...args) => {
     setBusy(true)
-    const result = await edit(...args)
-    if (mounted.current) setBusy(false)
-    return result
+    try { return await edit(...args) } finally {
+      if (mounted.current) setBusy(false)
+    }
   }
   const resetAll = async (): Promise<void> => {
     /* v8 ignore next -- The reset control is accessible only while its confirmation is open. */
     if (resetRevision === null) return
-    const result = await persist({ type: 'reset-all' }, resetRevision)
+    let result
+    try { result = await persist({ type: 'reset-all' }, resetRevision) } catch {
+      if (mounted.current) notify(t('save-unknown'), true)
+      return
+    }
     if (!mounted.current) return
     if (result.status === 'saved' || result.status === 'stale') setResetRevision(null)
+    if (result.status === 'saved' && result.catalogError) { notify(t('saved-refresh'), true); return }
     notify(result.status === 'saved' ? t('reset-saved')
       : result.status === 'write-failed' ? t('reset-failed') : shortcutFailure(result, catalog, t, runtime), result.status !== 'saved')
   }
   const editorProps = { useCatalog, useConfig, useFixedCatalog, platform, runtime, edit: persist, recording, describeBinding, t,
     onClose: closeEditor,
-    onSaved: () => { notify(t('saved')); closeEditor() },
+    onSaved: (catalogError = false) => { notify(t(catalogError ? 'saved-refresh' : 'saved'), catalogError); closeEditor() },
     onError: (message: string) => { notify(message, true) } }
   useLayoutEffect(() => {
     const input = search.current
@@ -143,6 +149,8 @@ export function ShortcutReference({
     || Number(left.id > right.id) - Number(left.id < right.id))
   const ranked = rankByName(entries.flatMap(row => row.names.map(name => ({ name, label: row.label, row }))), query.trim())
   const matches = [...new Set(ranked.map(match => match.row))]
+  const editing = target && entries.find(row => row.id === target.id)
+  if (editing && !matches.includes(editing)) matches.unshift(editing)
   const modifiedCount = Object.keys(config.document.profiles[`${runtime}:${platform}`] ?? {}).length
   useLayoutEffect(() => {
     const input = search.current

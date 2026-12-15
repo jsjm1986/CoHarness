@@ -142,6 +142,11 @@ export function WorkspaceFilePreview({ request, read, readBytes, resource, close
     }).finally(finish)
     return () => { abort.abort() }
   }, [denied, version, request, offset, read, readBytes, revision, revoke, byteEstimate, reloading, imageType, metadata.status])
+  const changePage = (next: number): void => {
+    // Repeating a failed read needs a fresh key while the displayed page stays put.
+    if (next === offset) setRevision(value => value + 1)
+    else setOffset(next)
+  }
   const reload = async (): Promise<void> => {
     setReloading(true)
     setError(undefined)
@@ -178,12 +183,12 @@ export function WorkspaceFilePreview({ request, read, readBytes, resource, close
         hasContent={page !== undefined || rawBytes !== undefined} failure={failure} message={failure?.message} labels={labels}>
         {page !== undefined && (
           <>
-            <Button size="sm" disabled={pending || changed || denied || offset <= 1}
-              onClick={() => { setOffset(value => Math.max(1, value - page.limit)) }}>
+            <Button size="sm" disabled={pending || changed || denied || page.offset <= 1}
+              onClick={() => { changePage(Math.max(1, page.offset - page.limit)) }}>
               {labels.previous}
             </Button>
             <Button size="sm" disabled={pending || changed || denied || page.eof}
-              onClick={() => { setOffset(value => value + page.limit) }}>
+              onClick={() => { changePage(page.offset + page.limit) }}>
               {labels.next}
             </Button>
           </>

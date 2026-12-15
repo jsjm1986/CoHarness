@@ -329,6 +329,23 @@ describe('JsonTree', () => {
     }
   })
 
+  it.each([true, false])('keeps delayed clipboard feedback on the initiating row (success=%s)', async (success) => {
+    const pending = Promise.withResolvers<undefined>()
+    writeText.mockReturnValueOnce(pending.promise)
+    render(<JsonTree data={{ first: 'one', second: 'two' }} />)
+    const rows = screen.getAllByRole('treeitem')
+    fireEvent.mouseOver(rows[0]!)
+    fireEvent.click(screen.getByRole('button', { name: 'Copy value' }))
+    expect(writeText).toHaveBeenCalledWith('one')
+    fireEvent.mouseOver(rows[1]!)
+    await act(async () => {
+      if (success) pending.resolve(undefined)
+      else pending.reject(new Error('unavailable'))
+    })
+    expect(screen.getByRole('button', { name: 'Copy value' }).getAttribute('data-state')).toBe('idle')
+  })
+
+
   it('reports clipboard failure, resets feedback, and clears a prior timer', async () => {
     vi.useFakeTimers()
     writeText.mockRejectedValue(new Error('denied'))

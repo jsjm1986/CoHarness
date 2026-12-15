@@ -84,11 +84,12 @@ function stagePackages(staging, repositoryUrl) {
 
 const repositoryUrl = workflowRepositoryUrl();
 const staging = repositoryUrl === undefined ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'native-system-pack-'));
+let pending;
 try {
   if (staging !== undefined) stagePackages(staging, repositoryUrl);
   const packRoot = staging ?? root;
-  fs.rmSync(destination, { recursive: true, force: true });
-  fs.mkdirSync(destination, { recursive: true });
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  pending = fs.mkdtempSync(`${destination}.pending-`);
 
   const dirs = [...(currentPlatformOnly ? hostPlatformDirs() : platformDirs()), ...entryDirs()];
   const platformSet = new Set(platformDirs());
@@ -102,21 +103,39 @@ try {
     // workspace-protocol conversion — the entry packages do, and carry no
     // executables, so they keep pnpm pack.
     if (platformSet.has(dir)) {
-      run('npm', ['pack', `./${dir}`, '--pack-destination', destination], packRoot);
+      run('npm', ['pack', `./${dir}`, '--pack-destination', pending], packRoot);
     } else {
-      run('pnpm', ['--dir', dir, 'pack', '--pack-destination', destination], packRoot);
+      run('pnpm', ['--dir', dir, 'pack', '--pack-destination', pending], packRoot);
     }
 
     const tarball = tarballName(manifest);
-    const tarballPath = path.join(destination, tarball);
+    const tarballPath = path.join(pending, tarball);
     if (!fs.existsSync(tarballPath)) {
       throw new Error(`expected pack output not found: ${tarballPath}`);
     }
     publishOrder.push(tarball);
   }
 
-  fs.writeFileSync(path.join(destination, 'publish-order.txt'), `${publishOrder.join('\n')}\n`);
+  fs.writeFileSync(path.join(pending, 'publish-order.txt'), `${publishOrder.join('\n')}\n`);
+  const previous = `${pending}.previous`;
+  const replacing = fs.existsSync(destination);
+  if (replacing) fs.renameSync(destination, previous);
+  try {
+    fs.renameSync(pending, destination);
+  } catch (error) {
+    if (replacing) {
+      try {
+        fs.renameSync(previous, destination);
+      } catch (recovery) {
+        throw new AggregateError([error, recovery], `Previous packages retained at ${previous}`);
+      }
+    }
+    throw error;
+  }
+  pending = undefined;
+  if (replacing) fs.rmSync(previous, { recursive: true, force: true });
   console.log(`Packed ${publishOrder.length} packages into ${path.relative(root, destination)}`);
 } finally {
+  if (pending !== undefined) fs.rmSync(pending, { recursive: true, force: true });
   if (staging !== undefined) fs.rmSync(staging, { recursive: true, force: true });
 }

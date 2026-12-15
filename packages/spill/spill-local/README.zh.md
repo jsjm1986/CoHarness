@@ -41,7 +41,7 @@ kind: "package-reference"
 | `root` | 私有 0700 临时目录 | spill 文件的根目录。设置后可将这些文件保存在已知位置。 |
 | `cleanupPeriodDays` | `30` | 文件达到该天数后，一次性的启动清扫方可删除它；`0` 表示关闭清扫。 |
 
-`saveText` 在发生真实存储故障（权限、ENOSPC）时返回拒绝；spill 策略会按尽力而为原则处理该拒绝，并保留内联结果。词汇见 seam README，设计见[工具输出 spill Agent Note](../../../.agents/notes/implemented/architecture/2026-07-08-tool-output-spill-files.zh.md)。
+`saveText` 在发生真实存储故障（权限、ENOSPC）时返回拒绝；spill 策略会按尽力而为原则处理该拒绝，并保留内联结果。词汇见 seam README，设计见[工具输出 spill Agent Note](../../../.agents/notes/implemented/architecture/2026-07-08-tool-output-spill-files.zh.md)。后端在创建目录或文件前将最终文件名、字节数和读取提示交给可选的检查函数。
 
 <a id="startup-cleanup"></a>
 ## 启动清扫

@@ -71,6 +71,7 @@ Host 在页面和 Session 变化期间拥有准备任务：检查资源、下载
 
 <a id="known-limitations-and-deferred-work"></a>
 
+- SenseVoice 按整份 WAV（含文件头）检查 `maxAudioBytes`，默认上限为 4 MiB（4,194,304 字节）。通过 `speech` Remote 提交时，还须满足该接口单独设置的 `maxAudioBytes` 和 `maxDurationSeconds`，默认分别为 4 MiB 和 120 秒。通过检查后，`segmentSeconds`（默认 30 秒）才限制推理时的语音分段时长。调整分段时长不会改变单次输入上限。
 - 仅使用 CPU。原生包面向 macOS arm64/x64、Linux glibc arm64/x64 和 Windows x64；Windows ARM64 与 Linux musl 尚非已验证部署目标。INT8 权重约 239 MB，FP32 约 938 MB，另需运行时和 VAD。模型内存大于文件大小，并随录音长度增长；安装提示属于估算。语言提示包括自动、中文、英语、粤语、日语和韩语。禁用插件保留模型缓存。桌面发行包仍需各平台签名和麦克风权限验收；Linux 桌面分发不属于此 Provider。
 
 -----

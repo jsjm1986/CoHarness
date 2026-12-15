@@ -27,7 +27,7 @@ View the session's goal above the Web composer and edit, pause, resume, or clear
 
 Use this plugin with the conversation composer and the Host goal service. The standard Web composition supplies its browser dependencies; the package has no configuration fields.
 
-The goal bar sits after Todo and before Queue. Loading, absent, completed, and successfully cleared goals render nothing. Armed active goals offer Pause; disarmed active goals and paused goals offer Resume. When an active goal's activation is unknown, Pause remains available because the Host can pause either activation state using the current goal revision.
+The goal bar sits after Todo and before Queue. Loading, absent, completed, and successfully cleared goals render nothing. Armed active goals offer Pause; disarmed active goals, paused goals and blocked goals offer Resume while rounds remain. When an active goal's activation is unknown, Pause remains available because the Host can pause either activation state using the current goal revision.
 
 Editing uses a growing text box: Enter saves, Shift+Enter inserts a newline, and Escape cancels. Only one mutation runs at a time. Rejected mutations wrap in full below the objective, and a successful clear hides that goal immediately while the durable projection catches up.
 
@@ -45,7 +45,7 @@ Recorded `/goal` commands appear as right-aligned `Command input` bubbles withou
 
 The Session projection supplies durable goal state. A private observable supplies process-local activation through Remote reads and events, subscribed only while the goal bar is observed. Reads run on mount, projection changes, connection resets, and running-state changes; newer events or goal revisions invalidate older reads. Resetting the connection or resuming observation clears cached activation until a current read or event arrives.
 
-Mutation callbacks read the current CAS ref when invoked. A synchronous mutation guard covers clicks that precede React's pending render. The goal command's Conversation Definition reconstructs the user-facing command entry from durable runs; a history window containing only completion data retains the generic result row.
+Objective edits keep the goal ID and revision from the start of editing. If the same goal changes, saving reports a conflict and keeps the draft. Pause, resume, and clear use the current revision. A synchronous mutation guard covers clicks that precede React's pending render. The goal command's Conversation Definition reconstructs the user-facing command entry from durable runs; a history window containing only completion data retains the generic result row.
 
 | Source | Responsibility |
 |---|---|

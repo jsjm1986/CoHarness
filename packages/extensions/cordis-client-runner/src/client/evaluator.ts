@@ -77,16 +77,19 @@ function harnessTrap(): unknown {
 /** Per-package style-tag bookkeeping behind the `styles.insert` symbol. */
 export class DynamicCordisStyles {
   private readonly tags = new Set<HTMLStyleElement>()
+  private disposed = false
 
   /** @param pluginId - owning Plugin ID, stamped as `data-dyn` on every tag. */
   constructor(private readonly pluginId: CordisDynamicPluginId) {}
 
   /**
-   * Inject one stylesheet, removed automatically on package unload.
+   * Inject one stylesheet while the evaluation owns a live handle.
+   * Late inserts after failure or unload have no effect.
    * @param css - raw CSS text.
    * @returns disposer removing this one tag early.
    */
   insert(css: string): () => void {
+    if (this.disposed) return () => {}
     if (typeof css !== 'string') throw new Error('styles.insert(css) needs a CSS string')
     const tag = document.createElement('style')
     tag.dataset.dyn = this.pluginId
@@ -104,8 +107,9 @@ export class DynamicCordisStyles {
     return this.tags.size
   }
 
-  /** Remove every tag this package still owns (unload path). */
+  /** Close this evaluation's handle and remove every remaining tag. */
   dispose(): void {
+    this.disposed = true
     for (const tag of this.tags) tag.remove()
     this.tags.clear()
   }

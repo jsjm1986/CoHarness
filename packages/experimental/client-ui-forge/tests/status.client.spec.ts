@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  checkCounts, checkDuration, ciSummary, flagOf, needsAttention, numberOf, toneOf,
+  checkCounts, checkDuration, ciSummary, flagOf, needsAttention, numberOf, openChangeRequestOf, toneOf,
 } from '../src/client/status.ts'
-import { check, entry, ref, snapshot, unserved } from './client-fixtures.client.ts'
+import { check, entry, ready, ref, snapshot, unserved } from './client-fixtures.client.ts'
 
 describe('toneOf', () => {
   it.each([
@@ -105,6 +105,31 @@ describe('needsAttention', () => {
   it('reads the kept snapshot of a binding whose latest poll failed', () => {
     const failed = entry(1, { code: 'unavailable', message: 'down' }, { kept: snapshot(1, { checksRollup: 'failure' }) })
     expect(needsAttention(failed)).toBe(true)
+  })
+})
+
+describe('openChangeRequestOf', () => {
+  const draft = entry(1, snapshot(1, { draft: true }))
+  const branch = { branch: 'feat' }
+  const repository = ref(1).repository
+
+  it.each(['forge', 'host', 'owner', 'name'] as const)('ignores a same-name branch with a different repository %s', (key) => {
+    const other = { ...repository, [key]: 'other' }
+    expect(openChangeRequestOf(ready({ repository: other, changeRequests: [draft] }, branch))).toBeUndefined()
+  })
+
+  it('matches repository casing but keeps branch names case-sensitive', () => {
+    const state = { repository: { ...repository, owner: 'OCTO', name: 'Demo' }, changeRequests: [draft] }
+    expect(openChangeRequestOf(ready(state, branch))).toBe(draft)
+    expect(openChangeRequestOf(ready(state, { branch: 'Feat' }))).toBeUndefined()
+    expect(openChangeRequestOf(ready({ ...state, repository: null }, branch))).toBeUndefined()
+  })
+
+  it('skips an unserved binding or a retained snapshot from a different repository', () => {
+    const other = { ...ref(2), repository: { ...repository, owner: 'other' } }
+    const stale = entry(2, snapshot(2, { ref: other }))
+    const changeRequests = [{ ...draft, ref: null }, { ...draft, ref: other }, stale, draft]
+    expect(openChangeRequestOf(ready({ changeRequests }, branch))).toBe(draft)
   })
 })
 

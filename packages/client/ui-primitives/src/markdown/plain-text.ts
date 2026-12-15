@@ -1,7 +1,7 @@
 /**
  * Markdown-to-plain-text projection for compact summaries and labels.
  * Parsing shares the renderer's streaming GFM grammar ({@link parseGfm}), so
- * the projection strips exactly the markup the renderer would draw; raw HTML
+ * the projection strips the markup the renderer would draw. By default, raw HTML
  * stays literal, links keep their labels, images keep alt text, and code
  * keeps its source text.
  */
@@ -15,6 +15,8 @@ export type MarkdownPlainTextMode = 'all' | 'first-line' | 'first-paragraph'
 export interface MarkdownPlainTextOptions {
   /** Projection boundary; defaults to the complete document. */
   mode?: MarkdownPlainTextMode
+  /** Omit raw HTML nodes while retaining code and plain text, as in a review comment. */
+  omitHtml?: boolean
 }
 
 interface MarkdownNode {
@@ -22,6 +24,11 @@ interface MarkdownNode {
   value?: string
   alt?: string
   children?: MarkdownNode[]
+}
+
+function omitRawHtml(node: MarkdownNode): void {
+  if (node.type === 'html') node.value = ''
+  node.children?.forEach(omitRawHtml)
 }
 
 function inlineText(node: MarkdownNode): string {
@@ -95,10 +102,10 @@ function firstVisibleLine(root: MarkdownNode): string {
 }
 
 /**
- * Parse GFM Markdown, remove its presentation markup, and preserve raw HTML literally.
+ * Parse GFM Markdown and remove presentation markup. Raw HTML stays literal unless omitHtml is set.
  * Titles stop at hard breaks. Complete summaries keep code indentation and empty table columns.
  * @param markdown - Markdown source.
- * @param options - Optional extraction boundary.
+ * @param options - How much text to return and whether to omit raw HTML.
  * @returns Plain text for the whole document, first visible line, or first semantic paragraph.
  */
 export function extractMarkdownPlainText(
@@ -107,6 +114,7 @@ export function extractMarkdownPlainText(
 ): string {
   const { mode = 'all' } = options
   const root = parseGfm(markdown) as MarkdownNode
+  if (options.omitHtml) omitRawHtml(root)
   switch (mode) {
     case 'all':
       return blockText(root, false)

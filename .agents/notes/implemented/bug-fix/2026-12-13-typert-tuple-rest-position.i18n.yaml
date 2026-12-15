@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-typert-tuple-rest-position.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-typert-tuple-rest-position.md
+document:
+  en: 46cff1778ce6a750a59028fab870c4850df67cdd
+  zh: 4976771e22206f55e4ff6d9b5edce9f00b859e26
+/agent-note-tuple-order-in-generated-zod-schemas:
+  en: 5ee65fa873c26e24
+  zh: d99b6ad803434724
+/agent-note-tuple-order-in-generated-zod-schemas/problem:
+  en: cc5c606392a35f0d
+  zh: 8ec98376f2c60ca6
+/agent-note-tuple-order-in-generated-zod-schemas/decision:
+  en: 66a02e13c130fe5e
+  zh: 272680e2e46020fc
+/agent-note-tuple-order-in-generated-zod-schemas/alternatives-considered:
+  en: f8ad19f6c8042b8a
+  zh: 1355aacced199408
+/agent-note-tuple-order-in-generated-zod-schemas/consequences:
+  en: b981a5d9ae405a05
+  zh: 9b7f44bbc8691162

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-schedule-tab-binding-cleanup.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-schedule-tab-binding-cleanup.md
+document:
+  en: 6f14ae71ac4a813cf44bddea0260fd394e741ad4
+  zh: 9f944a2943563e02f14b15562cc58cdda5862928
+/agent-note-task-tab-cleanup:
+  en: 7736c4ea0aa6e5a1
+  zh: 6b428151465c1523
+/agent-note-task-tab-cleanup/problem:
+  en: 8ed99f1ff1bb8304
+  zh: 499380c7d44a919b
+/agent-note-task-tab-cleanup/decision:
+  en: 900ce27c9a2ea67b
+  zh: 6ebd7296d0b46f0e
+/agent-note-task-tab-cleanup/alternatives-considered:
+  en: e866de4c3b25e5a8
+  zh: 5850f630f707b54c
+/agent-note-task-tab-cleanup/consequences:
+  en: 4d0c4c47a9dd26ac
+  zh: 3ed654f2529abe86

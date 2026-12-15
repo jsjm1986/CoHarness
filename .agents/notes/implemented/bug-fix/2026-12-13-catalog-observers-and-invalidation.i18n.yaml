@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-catalog-observers-and-invalidation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-catalog-observers-and-invalidation.md
+document:
+  en: 7bdee9d742eb0e6b6e152447ddae1e7f789e8409
+  zh: ffd0d16081c475e7f942f23bd8773fa2ffe47e0f
+/agent-note-catalog-readers-and-pending-updates:
+  en: 1164a4d0e01b1646
+  zh: ddc33a3c752f9ff5
+/agent-note-catalog-readers-and-pending-updates/problem:
+  en: bc583c6eba455130
+  zh: 600dff96193d9123
+/agent-note-catalog-readers-and-pending-updates/decision:
+  en: 785e1ddf9a14d241
+  zh: 9f69b21ed16634d5
+/agent-note-catalog-readers-and-pending-updates/alternatives-considered:
+  en: a563832872303900
+  zh: 00aa5b3ddbbdf2df
+/agent-note-catalog-readers-and-pending-updates/consequences:
+  en: 914bb5172c3613b7
+  zh: 11288b7023e8ae84

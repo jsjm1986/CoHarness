@@ -183,8 +183,18 @@
 }
 
 @media (max-width: 359px) {
-  .detail {
+  .row:not([aria-disabled='true']) .detail {
     display: none;
+  }
+
+  .row[aria-disabled='true'] {
+    flex-wrap: wrap;
+  }
+
+  .row[aria-disabled='true'] .detail {
+    flex-basis: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .label {

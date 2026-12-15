@@ -194,12 +194,10 @@ export class StewardQueryService {
   }
 
   /**
-   * Execute one audited statement for the steward runtime. Every attempt —
-   * denied, failed, or applied — lands in `harness.steward_query_log`. Write
-   * statements verify, execute, and journal inside one transaction: the
-   * approval check locks the response row so an `allowed-once` verdict can
-   * only ever green-light one write, and an audit-insert failure rolls the
-   * statement back instead of leaving an unlogged write.
+   * Some preflight failures precede journaling. Reads, dry runs, denials
+   * and errors use best-effort logging. A write locks the approval response
+   * for single use and commits with its journal and audit records in one
+   * transaction. Failure to record either rolls back the write.
    * @param subject - steward project identity resolved from the runtime token.
    * @param input - statement plus dry-run and approval coordinates.
    * @returns columns/rows (capped) or an EXPLAIN plan for dry runs.

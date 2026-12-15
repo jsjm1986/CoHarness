@@ -44,11 +44,11 @@ Schema 21 使用整数内部会话键和稳定的外部 `session_key`。复合�
 
 SQLite Session 存储会拒绝创建绑定受管 SSH 目标的 Session。此类 Session 使用部署的 JSONL 或 Gateway 持久化。
 
-全新数据库初始化为 schema 21。打开时会拒绝其他应用的标识、非空且没有版本号的文件、其他 SQLite schema 版本或不兼容的 schema 对象。升级 SQLite schema 必须显式离线转换。[Schema 20 转换工具](../../../.agents/notes/implemented/architecture/2026-08-29-session-sqlite-schema20.zh.md) 支持文档所列的 v18 与 v20 互转。
+全新数据库初始化为 schema 21。打开时会拒绝其他应用的标识、非空且没有版本号的文件、其他 SQLite schema 版本或不兼容的 schema 对象。升级 SQLite schema 必须显式离线转换。[Schema 20 转换工具](../../../.agents/notes/implemented/architecture/2026-08-29-session-sqlite-schema20.zh.md) 支持文档所列的 v18 与 v20 互转。离线 v20 读取器在核对事件序号前展开打包的文本、推理和工具调用增量。Schema 21 仍拒绝打包行。
 
 每次写入均在写事务内校验应用标识、格式版本、schema 版本和外部写入版本。连接首次写入、schema 版本变化或另一连接提交后，均重新校验有序的 schema 定义。仅空白有差异的等价定义仍兼容。运行时语句和 pragma 位于随包发布的 `.sql` 资源中。
 
-逻辑 Session 格式迁移独立于数据库 schema。提供方按检查时的源修订号验证，在同一事务中发布迁移后的头信息和事件，并返回该后继版本的精确修订号。
+逻辑 Session 格式迁移独立于数据库 schema。提供方按检查时的源修订号验证，在同一事务中发布迁移后的头信息和事件，并返回该后继版本的精确修订号。首次分页若发布了迁移，续页游标绑定到已提交的后继修订。
 
 <a id="configuration-schemastery"></a>
 ## 配置（schemastery）
@@ -90,7 +90,7 @@ interface Config {
 
 - **SQLite 专用设计**——实现参考了 [morlay/session-persistence-rdb](https://github.com/morlay/session-persistence-rdb)。其他关系数据库和可配置 schema 超出本包范围。
 - **同步压缩**——Node 的 SQLite 与 Zstandard 调用都会阻塞 JavaScript 线程；4 KiB 阈值限制了小型记录的逐 frame 工作。
-- **繁忙等待会阻塞事件循环**——SQLite 会在同步 `DatabaseSync` 调用内等待；只有繁忙的 journal-mode 切换会在两次尝试之间让出执行，而且从打开时计算的截止点只阻止新尝试，不会中断正在执行的调用。
+- **繁忙等待会阻塞事件循环**——SQLite 会在同步 `DatabaseSync` 调用内等待；只有繁忙的 journal-mode 切换会在两次尝试之间让出执行，而且从打开时计算的截止点只阻止新尝试，不会中断正在执行的调用。并发调用共享一次打开操作。遇到忙碌或锁定结果时，下一次调用可以重试。归属或结构校验失败在当前实例内持续生效。
 - **追加只做插入**——提供方没有后台历史压缩。
 
 <a id="dev-note"></a>

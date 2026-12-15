@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-panel-gesture-completion.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-panel-gesture-completion.md
+document:
+  en: 31d9f7d16119f329571782ba437b84bd299c7ccf
+  zh: e0a82fd0baffb4c87645c61ec670020ac6cb4bb7
+/agent-note-panel-gesture-completion:
+  en: 0f61d76f03e339fb
+  zh: 5b5a51220eb0c634
+/agent-note-panel-gesture-completion/problem:
+  en: f104a4bcc8dc2e92
+  zh: 22c0640cfec96b7b
+/agent-note-panel-gesture-completion/decision:
+  en: 6df51c20087ecb26
+  zh: 569a235a56bbe562
+/agent-note-panel-gesture-completion/alternatives-considered:
+  en: cb0b3364bbf16ea9
+  zh: b0c5094e04ab7e85
+/agent-note-panel-gesture-completion/consequences:
+  en: 56a23fb424ed5c1a
+  zh: d99a4e918d97d1fd

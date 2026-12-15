@@ -726,6 +726,7 @@ export class GoalService extends TypertRemoteService {
     }
     return {
       ...goal,
+      ...goal.blockedReason === undefined ? {} : { blockedReason: { ...goal.blockedReason } },
       roundsStarted: cache.state.roundsStarted,
       createdAt,
       updatedAt,
@@ -738,6 +739,7 @@ export class GoalService extends TypertRemoteService {
     if (state === null) return undefined
     return {
       ...state.goal,
+      ...state.goal.blockedReason === undefined ? {} : { blockedReason: { ...state.goal.blockedReason } },
       roundsStarted: state.roundsStarted,
       createdAt: state.createdAt,
       updatedAt: state.updatedAt,

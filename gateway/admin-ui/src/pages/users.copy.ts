@@ -2,14 +2,14 @@
 
 export const zh = {
   pageTitle: '用户管理',
-  pageDescription: '管理账号权限、登录状态和每位用户的独立 Harness 实例。点击用户进入详情页管理准入资格、模型例外、项目成员和配额。',
+  pageDescription: '管理账号权限、登录状态和分配给用户的 Harness 实例。点击用户进入详情页管理准入资格、模型例外、项目成员和配额。',
   userCount: '{count} 位用户',
   createUser: '新建用户',
   sectionTitle: '账号与实例',
   recordCount: '{count} 条记录',
   loadingUsers: '正在加载用户',
   emptyTitle: '还没有用户',
-  emptyDetail: '创建第一个账号后，可在这里配置角色并控制其 Harness 实例。',
+  emptyDetail: '创建第一个账号后，可在这里配置角色并管理分配给该账号的 Harness 实例。',
   colUser: '用户',
   colRole: '角色',
   colAutoReview: 'Auto 审查资格',
@@ -35,14 +35,14 @@ export type UsersCopyKey = keyof typeof zh
 
 export const en = {
   pageTitle: 'User management',
-  pageDescription: 'Manage account permissions, sign-in status, and each user’s dedicated Harness instance. Open a user to manage qualifications, model overrides, project memberships, and quota.',
+  pageDescription: 'Manage account permissions, sign-in status, and any Harness instances assigned to each user. Open a user to manage qualifications, model overrides, project memberships, and quota.',
   userCount: '{count} users',
   createUser: 'New user',
   sectionTitle: 'Accounts and instances',
   recordCount: '{count} records',
   loadingUsers: 'Loading users',
   emptyTitle: 'No users yet',
-  emptyDetail: 'After creating the first account, you can configure its role and control its Harness instance here.',
+  emptyDetail: 'After creating the first account, you can configure its role and manage any Harness instances assigned to it here.',
   colUser: 'User',
   colRole: 'Role',
   colAutoReview: 'Auto review qualification',

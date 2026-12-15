@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-peer-recovery-approval-parents.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-peer-recovery-approval-parents.md
+document:
+  en: ef698f248d88385858a9bc1cbf04dbdead119b01
+  zh: 9e69880ef4b33db3d7afb699367d2e4833fc08e1
+/agent-note-preserve-parents-of-recovery-approvals:
+  en: 92fc27d52196bc2a
+  zh: 113631a406bc03eb
+/agent-note-preserve-parents-of-recovery-approvals/problem:
+  en: e16e5d8675384739
+  zh: abf49c240f0c0c60
+/agent-note-preserve-parents-of-recovery-approvals/decision:
+  en: b3f403106dc9e589
+  zh: 3dfcd55f494552b2
+/agent-note-preserve-parents-of-recovery-approvals/alternatives-considered:
+  en: 443f57f37ffc58b8
+  zh: 7d5909184fbcfae1
+/agent-note-preserve-parents-of-recovery-approvals/consequences:
+  en: 42e5ef16d2e97dc5
+  zh: 1d710dd530d0c74f

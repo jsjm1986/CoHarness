@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/lsp/tool-lsp/README.md
 document:
-  en: 7f18ed5204432533bc56399a1eefc92a6aec2065
-  zh: c236a04ced7c080b1a94aef36efac84890f30649
+  en: 32d7e4b4c9d02c2882efff87235a96833e00cfb6
+  zh: d581034cc31c3a8117d1a05e324836b84d78be0b
 /:
   en: e1b7ba3f757a48e2
   zh: 61495d48365178df
@@ -57,8 +57,8 @@ document:
   en: 8e1b2953471f22ba
   zh: 765a7c4655654c0a
 /deepseek-ai-dsh-tool-lsp/model-experience/results/what-the-model-sees:
-  en: bd542c34738f89ff
-  zh: ea5dfb355a69b77d
+  en: fa66bbc7348f5e57
+  zh: 5f5eb1c2ba19b09a
 /deepseek-ai-dsh-tool-lsp/model-experience/results/token-effect:
   en: aabdabfa49d5d9ae
   zh: e94db3156a4b89ba

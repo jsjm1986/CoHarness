@@ -20,6 +20,8 @@ export interface DisclosureRowProps {
   /** Keeps `collapsedContent` inline while open. */
   keepContentWhenOpen?: boolean | undefined
   collapsedContent?: ReactNode
+  /** Interactive control beside the disclosure, outside its accessible name and focus target. */
+  headerAction?: ReactNode
   children?: ReactNode
   className?: string | undefined
   rowClassName?: string | undefined
@@ -49,6 +51,7 @@ export const DisclosureRow = memo(function DisclosureRow({
   previewChevron = expandable,
   keepContentWhenOpen = false,
   collapsedContent,
+  headerAction,
   children,
   className,
   rowClassName,
@@ -81,47 +84,56 @@ export const DisclosureRow = memo(function DisclosureRow({
     ? <IconChevronUpOutline14 className={chevronClassName} />
     : collapsedLeading
 
+  const row = (
+    <div
+      className={clsx(css.row, rowClassName)}
+      data-disclosure-row
+      data-expandable={rowExpands || undefined}
+      role={rowExpands ? 'button' : undefined}
+      tabIndex={rowExpands ? 0 : undefined}
+      aria-expanded={rowExpands ? open : undefined}
+      onClick={rowExpands ? (event) => {
+        const control = event.target instanceof Element ? event.target.closest('button, a, input, textarea, select, [role="button"]') : null
+        if (control !== null && control !== event.currentTarget) return
+        onToggle()
+      } : undefined}
+      onKeyDown={rowExpands ? toggleFromKeyboard : undefined}
+    >
+      {expandable && !rowExpands ? (
+        <button
+          type="button"
+          className={clsx(css.leading, leadingClassName)}
+          aria-expanded={open}
+          aria-label={title}
+          onClick={toggleFromLeading}
+        >
+          {leading}
+        </button>
+      ) : (
+        <span className={clsx(css.leading, leadingClassName)}>
+          {leading}
+        </span>
+      )}
+      <span className={clsx(css.contentWrap, contentClassName)}>
+        <span className={clsx(css.contentLine, contentLayoutClassName)}>
+          {/* Only the title shimmers: the decorative copy duplicates its
+              DOM, and collapsing the whole content column would duplicate
+              every interactive summary fragment (file links, buttons). */}
+          <TextShimmer className={clsx(css.title, titleClassName)} active={running}>{title}</TextShimmer>
+          {(keepContentWhenOpen || !open) && collapsedContent}
+        </span>
+      </span>
+    </div>
+  )
+
   return (
     <div className={clsx(css.root, className)} data-open={open || undefined}>
-      <div
-        className={clsx(css.row, rowClassName)}
-        data-disclosure-row
-        data-expandable={rowExpands || undefined}
-        role={rowExpands ? 'button' : undefined}
-        tabIndex={rowExpands ? 0 : undefined}
-        aria-expanded={rowExpands ? open : undefined}
-        onClick={rowExpands ? (event) => {
-          const control = event.target instanceof Element ? event.target.closest('button, a, input, textarea, select, [role="button"]') : null
-          if (control !== null && control !== event.currentTarget) return
-          onToggle()
-        } : undefined}
-        onKeyDown={rowExpands ? toggleFromKeyboard : undefined}
-      >
-        {expandable && !rowExpands ? (
-          <button
-            type="button"
-            className={clsx(css.leading, leadingClassName)}
-            aria-expanded={open}
-            aria-label={title}
-            onClick={toggleFromLeading}
-          >
-            {leading}
-          </button>
-        ) : (
-          <span className={clsx(css.leading, leadingClassName)}>
-            {leading}
-          </span>
-        )}
-        <span className={clsx(css.contentWrap, contentClassName)}>
-          <span className={clsx(css.contentLine, contentLayoutClassName)}>
-            {/* Only the title shimmers: the decorative copy duplicates its
-                DOM, and collapsing the whole content column would duplicate
-                every interactive summary fragment (file links, buttons). */}
-            <TextShimmer className={clsx(css.title, titleClassName)} active={running}>{title}</TextShimmer>
-            {(keepContentWhenOpen || !open) && collapsedContent}
-          </span>
-        </span>
-      </div>
+      {headerAction == null ? row : (
+        <div className={css.headerWithAction}>
+          {row}
+          {headerAction}
+        </div>
+      )}
       {open && children}
     </div>
   )

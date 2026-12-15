@@ -4,13 +4,11 @@
  * generation, and — when the connection drops — restarts the configured
  * server with bounded exponential backoff.
  *
- * One outage shares one attempt budget (`maxAttempts` consecutive failed
- * attempts, delays doubling from `initialDelayMs` up to `maxDelayMs`). A
- * connection that stays up past the stability window closes the outage, so
- * the next disconnect starts a fresh budget while a crash-looping server —
- * even one whose connects briefly succeed — still exhausts the cap instead of
- * restarting forever. Exhaustion unregisters the server's tools and stops;
- * a changed credential binding or a fresh instance resets that budget.
+ * Each outage allows up to `maxAttempts` reconnect attempts. Delays double
+ * from `initialDelayMs` up to `maxDelayMs`. A connection that lasts at least
+ * `maxDelayMs` resets the count on disconnect. Shorter connections do not.
+ * When the budget runs out, the supervisor stops reconnecting and queues
+ * tool cleanup. A changed credential binding or a fresh instance resets the budget.
  *
  * @module
  */
@@ -41,7 +39,7 @@ export interface ReconnectConfig {
   initialDelayMs?: number
   /** Maximum reconnect delay cap for exponential backoff, in milliseconds (default 30000). */
   maxDelayMs?: number
-  /** Consecutive failed attempts tolerated before giving up (default 10). */
+  /** Maximum reconnect attempts per outage, including brief reconnections (default 10). */
   maxAttempts?: number
 }
 
@@ -221,7 +219,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     if (failedAttempts > policy.maxAttempts) {
       syncChain = syncChain.then(clearTools)
       status.update({ state: 'failed', reason: 'gave-up', lastError: error })
-      ctx.logger.error(`${label}: giving up after ${policy.maxAttempts} consecutive failed reconnect attempts — tools unregistered; reload the plugin or restart the Host to reconnect`)
+      ctx.logger.error(`${label}: stopped reconnecting after ${policy.maxAttempts} ${policy.maxAttempts === 1 ? 'attempt' : 'attempts'}. Tool cleanup is queued. Reload the plugin or restart the Host to reconnect.`)
       return
     }
     const delayMs = Math.min(policy.maxDelayMs, policy.initialDelayMs * 2 ** (failedAttempts - 1))

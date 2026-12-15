@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/develop/basic/index.md
 document:
-  en: 08199624e638aaf4a36b04446c39c228b2af6025
-  zh: 2ea894079ffb3c5b8c4563fd535fe6e654861b1b
+  en: 004e638e644b2e7273948fe07f9af4ac2b9e2760
+  zh: 0d36a7429035c2840f9b23b85005102018047bd5
 /your-first-plugin:
   en: 66684c875e13acbb
   zh: 48b5444386cf714c
@@ -18,8 +18,8 @@ document:
   en: 80e4e9f139d4773e
   zh: c045d63ec04a2f3d
 /your-first-plugin/register-it-in-cordis-yml:
-  en: 216e79287d237f2a
-  zh: 16e5e8ad2b1b9263
+  en: 1ea1e993bf93b7d3
+  zh: b7705af11e9bef52
 /your-first-plugin/automatic-cleanup:
   en: 0a1486714b9d67d7
   zh: 544df97baa7a8c59

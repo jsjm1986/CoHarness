@@ -100,6 +100,9 @@ export class JsonRpcLineTransport implements JsonRpcTransportPeer {
   private queuedOutputBytes = 0
   private closed = false
   private failure: Error | undefined
+  private readonly termination = Promise.withResolvers<Error>()
+  /** Settles with the first transport failure or explicit close after all received frames have been dispatched. */
+  readonly ended = this.termination.promise
 
   constructor(
     private readonly input: Readable,
@@ -397,6 +400,7 @@ export class JsonRpcLineTransport implements JsonRpcTransportPeer {
 
   private failPending(error: Error): void {
     this.failure ??= error
+    this.termination.resolve(this.failure)
     const pending = [...this.pending.values()]
     this.pending.clear()
     for (const waiter of pending) waiter.reject(error)

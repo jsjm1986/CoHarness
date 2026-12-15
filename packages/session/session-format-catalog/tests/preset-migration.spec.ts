@@ -30,9 +30,9 @@ describe('catalog preset migration', () => {
     expect(JSON.stringify({ header, source })).toBe(before)
   })
 
-  it('does not reinterpret a native v3 custom preset named code', () => {
+  it.each([3, 7])('preserves a native v%i custom preset named code', (version) => {
     const header = {
-      type: 'session', version: 3, id: 'native', createdAt: 1, isSeeded: false,
+      type: 'session', version, id: 'native', createdAt: 1, isSeeded: false,
       delegationDepth: 0, agentPreset: 'code',
     }
     const row = { type: 'agent-preset/selected', seq: 0, time: 1, data: { agentPreset: 'code' } }

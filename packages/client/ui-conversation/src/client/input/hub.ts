@@ -316,14 +316,9 @@ export class InputHub implements SessionInputResolver {
   }
 
   /**
-   * Steer every still-pending queued message into the running turn, in FIFO
-   * order — the same strict-steer operation as the queue dock's per-row
-   * button. A turn closing mid-way (`steer-unavailable`) or a row already
-   * claimed by the agent (`queue-item-not-found`) converges silently, while a
-   * genuine failure surfaces as one composer notice. Repeated triggers
-   * (e.g. two rapid empty-draft chords) rely on that `queue-item-not-found`
-   * convergence: the snapshot may still list a row the host already steered,
-   * and the duplicate strict steer is a silent no-op.
+   * Steer queued messages in FIFO order. Skip an occurrence the Host has
+   * already claimed or removed. A closed steering window ends the batch
+   * silently. Other failures stop the batch with one composer notice.
    * @param session - the addressed host session.
    * @param shell - the resident shell (notice outlet).
    */
@@ -332,8 +327,8 @@ export class InputHub implements SessionInputResolver {
     if (queued.length === 0) return
     for (const item of queued) {
       const result = await session.updateQueue(item.id, { kind: 'steer' })
-      if (result.ok) continue
-      if (result.error.code === 'steer-unavailable' || result.error.code === 'queue-item-not-found') return
+      if (result.ok || result.error.code === 'queue-item-not-found') continue
+      if (result.error.code === 'steer-unavailable') return
       shell.notify('error', this.t('queue.steerFailed'))
       return
     }

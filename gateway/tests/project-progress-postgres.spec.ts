@@ -9,6 +9,7 @@ import type { Pool } from 'pg'
 import { sessionLogicalFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
 import type { SessionFormatArtifact } from '@deepseek-ai/dsh-session-format'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { ResourceOperationId } from '@deepseek-ai/dsh-resource-budget/types'
 import { GatewayModelBudget } from '../src/gateway-model-budget.ts'
 import { PostgresAccessMonitor } from '../src/access-invalidation.ts'
 import { NodeResourceBudget } from '../src/node-resource-budget.ts'
@@ -17,19 +18,23 @@ import { OrganizationModelCredentialCipher } from '../src/organization-model-cre
 import { PostgresAuditService } from '../src/postgres/audit-service.ts'
 import { PostgresAuthService } from '../src/postgres/auth-service.ts'
 import { PostgresCollaborationService } from '../src/postgres/collaboration-service.ts'
-import { ConversationRepository } from '../src/postgres/conversation-repository.ts'
-import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
+import { migrateNodeContent } from '../src/node-content-migrations.ts'
+import { NodeContentStore } from '../src/node-content-store.ts'
+import { ConversationRepository, PostgresConversationStore } from '../src/postgres/conversation-repository.ts'
+import { createPostgresPool, runMigrations, transaction } from '../src/postgres/database.ts'
 import { PostgresInstanceRepository } from '../src/postgres/instance-repository.ts'
 import { PostgresModelGovernanceService } from '../src/postgres/model-governance-service.ts'
-import { periodKeyOf, PostgresProgressService, type ProgressConfig, type ProgressContent } from '../src/postgres/progress-service.ts'
+import { DEFAULT_PROGRESS_CONFIG, periodKeyOf, PostgresProgressService, type ProgressConfig, type ProgressContent } from '../src/postgres/progress-service.ts'
 import { PostgresProgressUsage } from '../src/postgres/progress-usage.ts'
 import { PostgresProjectService } from '../src/postgres/project-service.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { PostgresUserService } from '../src/postgres/user-service.ts'
 import { createGatewayServer } from '../src/server.ts'
 import { testConfig } from './test-config.ts'
-import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
+import { postgresTestDatabaseUrl, provisionPostgresTestDatabase } from './postgres-test-database.mjs'
 
+const contentUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_NODE_CONTENT_DATABASE_URL)
+const dataDirectory = process.env.HGW_TEST_NODE_CONTENT_PGDATA
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
 const describePg = databaseUrl === undefined ? describe.skip : describe
 const cleanups: Array<() => Promise<void>> = []
@@ -336,6 +341,135 @@ describePg('project digest governed model path', () => {
     await f.progress.close()
     expect((await successor.progressForUser(f.project.id, f.member.id)).current?.content.summary).toBe('Successor')
     expect((await f.state())?.last_error).toBeNull()
+  })
+
+  async function adoptedReply(
+    f: Awaited<ReturnType<typeof fixture>>, database: Pool, schema: 'harness' | 'node_content',
+    projectId: string, runtimeId: string, sessionId: string,
+  ): Promise<void> {
+    const batch = randomUUID(), decision = randomUUID(), input = randomUUID()
+    const participant = { userId: f.member.id, displayName: 'Member' }
+    const event = {
+      type: 'user/message', seq: 2, time: Date.now() - 1000, surfaceOp: 'append',
+      data: { id: input, role: 'user', content: [{ type: 'text', text: 'Answer' }], source: {
+        kind: 'user-question-reply', outcome: 'answered', callId: 'choose', participant,
+        gatewayExecutionInput: input, projectDecision: { id: decision, version: 2 },
+      } },
+    }
+    await database.query(`INSERT INTO ${schema}.conversation_events(organization_id,runtime_id,session_id,seq,event_type,occurred_at,event,payload_bytes,query_fields)
+      VALUES($1,$2,$3,2,'user/message',to_timestamp($4/1000.0),$5::text::json,octet_length($5::text),'{}')`,
+    [f.context.organizationId, runtimeId, sessionId, event.time, JSON.stringify(event)])
+    await database.query(`INSERT INTO ${schema}.project_decisions(organization_id,runtime_id,project_id,decision_id,
+      session_id,root_session_id,call_id,questions,opened_seq,version,state,adopted_event_seq,adopted_batch_id)
+      VALUES($1,$2,$3,$4,$5,$5,'choose','[{"question":"Choose a plan"}]',1,2,'adopted',2,$6)`,
+    [f.context.organizationId, runtimeId, projectId, decision, sessionId, batch])
+    await database.query(`INSERT INTO ${schema}.project_decision_versions(organization_id,runtime_id,decision_id,version,
+      submission_id,actor_id,actor_public_id,action,answers,input_id,participant)
+      VALUES($1,$2,$3,2,'selected',$4,$5,'answer','[{"selected":["Plan Indigo"]}]',$6,$7)`,
+    [f.context.organizationId, runtimeId, decision, f.ids.user_id, f.member.id, input, participant])
+  }
+
+  it('sweeps an adopted project decision when ordinary messages are outside the window', async () => {
+    const f = await fixture(undefined, undefined, { enabled: true, idleMs: 0, intervalMs: 0, minActivity: 10, materialWindowDays: 1 })
+    await adoptedReply(f, pool, 'harness', f.ids.project_id, f.runtimeId, f.sessionId)
+    const pending = async () => (await f.progress.progressForUser(f.project.id, f.member.id)).status.pending
+    expect(await pending()).toBe(1)
+    await f.grant()
+    await f.progress.sweep()
+    expect(f.requests).toHaveLength(1)
+    expect(f.requests[0]).toContain('Plan Indigo')
+    expect(await pending()).toBe(0)
+    await f.progress.sweep()
+    expect(f.requests).toHaveLength(1)
+  })
+
+  it.skipIf(!contentUrl || !dataDirectory)('sweeps an adopted decision on a project volume and retries its receipt', async () => {
+    const f = await fixture()
+    const isolated = await provisionPostgresTestDatabase(contentUrl!)
+    const content = createPostgresPool(isolated.url, { max: 3 })
+    cleanups.push(async () => { try { await content.end() } finally { await isolated.drop() } })
+    const { organizationId, nodeId } = f.context
+    const options = { pool: content, organizationId, nodeId, volumeId: randomUUID(), dataDirectory: dataDirectory!, proofTimeoutMs: 5000 }
+    await migrateNodeContent(options, resolve(import.meta.dirname, '../deploy/node-content/migrations'))
+    const store = await NodeContentStore.open(options)
+    const { binding, publicId } = await transaction(pool, async tx => {
+      const project = (await tx.query<{ id: string; public_id: string }>(
+        'INSERT INTO harness.projects(organization_id,name,created_by,owner_user_id) VALUES($1,$2,$3,$3) RETURNING id,public_id',
+        [organizationId, randomUUID(), f.ids.user_id])).rows[0]!
+      await tx.query('INSERT INTO harness.project_mounts(organization_id,project_id,node_id,local_path,canonical_path) VALUES($1,$2,$3,$4,$4)',
+        [organizationId, project.id, nodeId, '/opaque/' + project.id])
+      await tx.query("INSERT INTO harness.project_members(organization_id,project_id,user_id,access_mode) VALUES($1,$2,$3,'rw')",
+        [organizationId, project.id, f.ids.user_id])
+      const runtimeId = (await tx.query<{ runtime_id: typeof f.runtimeId }>(
+        'INSERT INTO harness.instances(organization_id,project_id,assigned_node_id,port) VALUES($1,$2,$3,47300) RETURNING runtime_id',
+        [organizationId, project.id, nodeId])).rows[0]!.runtime_id
+      const staged = await store.stageProject(tx, { projectId: project.id, runtimeId, name: 'Journal', rootPath: '/journal' })
+      await tx.query(`INSERT INTO harness.project_content_placement(organization_id,project_id,node_id,runtime_id,volume_id,writer_epoch)
+        VALUES($1,$2,$3,$4,$5,$6)`, [organizationId, project.id, nodeId, runtimeId, staged.volumeId, staged.writerEpoch])
+      return { binding: staged, publicId: Number(project.public_id) }
+    })
+    const { runtimeId, projectId } = binding
+    const session = randomUUID()
+    const repository = new PostgresConversationStore(pool, store).forRuntime({ organizationId, runtimeId }, { generation: 1, contentBinding: binding })
+    await repository.append(session, randomUUID(), [{ type: 'turn/start', seq: 0, time: 1000, data: { turn: 1 } }],
+      { id: session, organizationId, runtimeId, projectId, creatorUserId: f.ids.user_id, visibility: 'project', sessionFormatVersion: 1, createdAt: 1000 })
+    await adoptedReply(f, content, 'node_content', projectId, runtimeId, session)
+    await f.governance.setProjectAccess(publicId, 'org-digest', 'chat', true)
+    const usage = new PostgresProgressUsage(f.context, f.governance, 1, undefined, store)
+    const progress = new PostgresProgressService(f.context, { collaboration: new PostgresCollaborationService(f.context, undefined, store),
+      governance: f.governance, budget: f.owner, nodeContent: store, usage },
+    { ...DEFAULT_PROGRESS_CONFIG, idleMs: 0, intervalMs: 0, materialWindowDays: 1 })
+    cleanups.push(() => progress.close())
+    const sink = vi.spyOn(f.governance, 'ingest').mockRejectedValueOnce(new Error('receipt unavailable'))
+    await f.grant()
+    await progress.sweep()
+    expect(f.requests).toHaveLength(1)
+    expect(f.requests[0]).toContain('Plan Indigo')
+    const queued = () => pool.query('SELECT request_id FROM harness.node_journal_deliveries WHERE project_id=$1', [projectId])
+    expect((await queued()).rowCount).toBe(1)
+    sink.mockRejectedValueOnce(new Error('still unavailable'))
+    await expect(usage.flush()).rejects.toThrow('Progress usage receipts remain queued')
+    expect((await queued()).rowCount).toBe(1)
+    await usage.flush()
+    expect((await queued()).rowCount).toBe(0)
+    expect((await content.query('SELECT delivered_at FROM node_content.project_journal_requests WHERE project_id=$1', [projectId])).rows)
+      .toEqual([{ delivered_at: expect.any(Date) }])
+  })
+
+  it.each([1, 8])('isolates an unavailable usage receipt from other deliveries and digests with batch %i', async (usageReplayBatchSize) => {
+    const f = await fixture(undefined, undefined, { enabled: true, idleMs: 0, intervalMs: 0, minActivity: 1, usageReplayBatchSize })
+    const other = await f.projects.createManaged({ name: 'Other', ownerUserId: f.creator.id })
+    const pid = (await pool.query<{ id: string }>('SELECT id FROM harness.projects WHERE organization_id=$1 AND public_id=$2',
+      [f.context.organizationId, other.id])).rows[0]!.id
+    const enqueue = async (projectId: number, internalProjectId: string) => {
+      const id = await f.usage.prepare({ projectId, internalProjectId, actorId: 0, provider: 'org-digest',
+        credentialSource: 'organization', operationId: randomUUID() as ResourceOperationId,
+        request: { model: 'chat', messages: [{ role: 'user', content: 'A summary' }], max_tokens: 64, temperature: 0, stream: false } })
+      await f.usage.complete(id, { status: 'succeeded', usage: { inputTokens: 3, outputTokens: 1 } })
+      return id
+    }
+    const blocked = await enqueue(other.id, pid)
+    await pool.query("UPDATE harness.project_journal_requests SET occurred_at=now()-interval '1 minute' WHERE request_id=$1", [blocked])
+    const healthy = await enqueue(f.project.id, f.ids.project_id)
+    const ingest = f.governance.ingest.bind(f.governance)
+    const sink = vi.spyOn(f.governance, 'ingest').mockImplementation(async (subject, event) => {
+      if (event.eventId === blocked) throw new Error('receipt unavailable')
+      return ingest(subject, event)
+    })
+    const pending = async () => (await pool.query('SELECT request_id FROM harness.project_journal_requests WHERE organization_id=$1 AND delivered_at IS NULL ORDER BY occurred_at',
+      [f.context.organizationId])).rows.map(r => r.request_id)
+    await expect(f.usage.flush(blocked)).rejects.toThrow('receipt unavailable')
+    expect(await pending()).toEqual([blocked, healthy])
+    await f.grant()
+    await f.progress.sweep()
+    expect(f.requests).toHaveLength(1)
+    if (usageReplayBatchSize === 1) await f.progress.sweep()
+    expect(await pending()).toEqual([blocked])
+    expect(sink.mock.calls.filter(([, event]) => event.eventId === healthy)).toHaveLength(1)
+    sink.mockRestore()
+    await f.progress.sweep()
+    expect(await pending()).toEqual([])
+    expect(f.requests).toHaveLength(1)
   })
 
   it('replays a committed billing result after acknowledgement loss without double charging', async () => {

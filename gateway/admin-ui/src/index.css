@@ -73,6 +73,7 @@
   --dsw-alias-border-l3: var(--border-strong);
   --dsw-alias-border-l4: var(--border-strong);
   --dsw-alias-border-subtle: var(--border);
+  --brand-lamp: #2563eb;
   --dsw-alias-brand-primary: var(--text);
   --dsw-alias-state-business-primary: var(--accent-ink);
   --dsw-alias-state-warning-primary: var(--warning);
@@ -136,10 +137,7 @@
     --danger-soft: #462727;
     --danger-foreground: #151517;
     --shadow-dialog: 0 24px 70px rgba(0, 0, 0, 0.5);
-  }
-
-  .brandMark .lamp {
-    fill: #6b93ff;
+    --brand-lamp: #6b93ff;
   }
 }
 
@@ -238,7 +236,7 @@ summary {
 }
 
 .brandMark .lamp {
-  fill: #2563eb;
+  fill: var(--brand-lamp);
 }
 
 .brandMark .cut {
@@ -3567,8 +3565,9 @@ summary {
   }
 
   .adminShell {
+    --mobile-nav-inset: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
     display: block;
-    padding-bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
+    padding-bottom: var(--mobile-nav-inset);
   }
 
   .sidebar {
@@ -4635,9 +4634,10 @@ summary {
 
 .draftBar {
   position: sticky;
-  bottom: 8px;
+  bottom: calc(var(--mobile-nav-inset, 0px) + 8px);
   z-index: 5;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -4650,12 +4650,24 @@ summary {
 }
 
 .draftBarText {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 0.8125rem;
 }
 
 .draftBarActions {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 8px;
+}
+
+.draftBarActions .button {
+  max-width: 100%;
+  padding-block: 6px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Cross-space plugin inventory cards. */

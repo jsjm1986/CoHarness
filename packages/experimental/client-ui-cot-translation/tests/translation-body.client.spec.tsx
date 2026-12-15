@@ -39,6 +39,21 @@ it('honors an explicit Google selection and the UI language, and switches to the
   expect(view.container.querySelector('[data-translation-view]')?.getAttribute('data-translation-view')).toBe('translated')
 })
 
+it('passes the current original to the first render after a language or source change', async () => {
+  const b = fixture()
+  const factory = vi.spyOn(b.props, 'renderFactorySlot')
+  const view = render(<TranslationBody {...b.props} />)
+  await view.findByText('google:zh:Original paragraph')
+  factory.mockClear()
+  act(() => { b.locale.set({ active: 'ja', locales: [], revision: 1 }) })
+  expect(factory.mock.calls[0]?.[1]).toMatchObject({ text: 'Original paragraph' })
+  await view.findByText('google:ja:Original paragraph')
+  factory.mockClear()
+  view.rerender(<TranslationBody {...b.props} text="Next paragraph" />)
+  expect(factory.mock.calls[0]?.[1]).toMatchObject({ text: 'Next paragraph' })
+  await view.findByText('google:ja:Next paragraph')
+})
+
 it('cancels stale provider or locale requests and honors an explicit language after locale changes', async () => {
   const b = fixture(), first = Promise.withResolvers<string>()
   b.translate.mockImplementationOnce(() => first.promise)

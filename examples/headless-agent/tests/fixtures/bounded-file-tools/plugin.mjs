@@ -18,6 +18,7 @@ export function apply(ctx) {
     ['apply_patch', { input: patch }],
     ['str_replace_editor', { command: 'str_replace', path, old_str: 'abcdefghi', new_str: 'updated' }],
     ['str_replace_editor', { command: 'create', path, file_text: 'updated' }],
+    ['str_replace_editor', { command: 'str_replace', path: join(process.cwd(), 'overlap.txt'), old_str: 'aba', new_str: 'x' }],
   ]
   class FixtureModel extends LlmAdapter {
     async *stream(options) {

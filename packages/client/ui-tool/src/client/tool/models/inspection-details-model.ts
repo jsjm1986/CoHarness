@@ -91,11 +91,14 @@ function textFields(text: string, t: DetailTranslate, locale: string): DetailIte
 
 function searchDetails(name: string, text: string, t: DetailTranslate, locale: string): ToolDetailsModel | null {
   if (text === 'No prior session matches found.' || text.endsWith('\n\nNo prior event matches found.')) return detailList([], t('detail.matches.count', { count: 0 }), t)
-  const blocks = text.split(/\n(?=\d+\. )/u).filter(block => /^\d+\. /u.test(block))
+  const notice = '\n\nResult cap reached. Narrow the query or add filters to find additional matches.'
+  const capped = text.endsWith(notice)
+  const body = capped ? text.slice(0, -notice.length) : text
+  const blocks = body.split(/\n(?=\d+\. )/u).filter(block => /^\d+\. /u.test(block))
   if (blocks.length === 0) return null
   const items: DetailItem[] = []
   for (const block of blocks) {
-    const snippet = /\n\s*Snippet: ([\s\S]*?)(?:\n\nResult cap reached\.|$)/u.exec(block)?.[1]
+    const snippet = /\n\s*Snippet: ([\s\S]*)/u.exec(block)?.[1]
     if (name === 'session_search') {
       const match = /^\d+\. Session (\S+) — (.*)/u.exec(block)
       if (match === null || match[1] === undefined || match[2] === undefined) return null
@@ -112,7 +115,7 @@ function searchDetails(name: string, text: string, t: DetailTranslate, locale: s
   }
   return {
     ...detailList(items, t('detail.matches.count', { count: items.length }), t),
-    ...text.includes('Result cap reached.') ? { caption: t('detail.matches.capped') } : {},
+    ...capped ? { caption: t('detail.matches.capped') } : {},
   }
 }
 

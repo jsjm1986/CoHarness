@@ -363,7 +363,7 @@ it('reviews commits, resolves threads and submits or discards reviews through th
     expect(await viewed.isChecked()).toBe(true)
     await auditWorkflowState(page, 'forge-review', 'file-viewed', changes, [viewed])
     await viewed.uncheck()
-    await changes.getByRole('button', { name: 'All 1 files', exact: true }).click()
+    await changes.getByRole('button', { name: 'All files (1)', exact: true }).click()
     const fileFilter = page.getByRole('menu').getByRole('textbox', { name: 'Filter files…', exact: true })
     await fileFilter.fill('missing')
     await page.getByRole('menu').getByText('No matching files', { exact: true }).waitFor()

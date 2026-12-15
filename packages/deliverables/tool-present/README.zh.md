@@ -71,7 +71,7 @@ kind: "package-reference"
 
 #### 模型看到的内容
 
-[present schema](../../../docs/tool-catalog.zh.md#present)要求已有且可访问的文件：“Declare selected existing files as final deliverables for the user. Use it when the user needs a separate file, especially Office documents, spreadsheets, and slide decks; prefer your final response when that suffices. The user opens the current files; their contents are not copied.” `files` 参数要求选择 1-2 个最重要的交付物，每次调用最多 4 个。每个文件的结果为 `Presented <path>`；程序结果和持久事件包含路径及可选说明。
+[present schema](../../../docs/tool-catalog.zh.md#present)要求已有且可访问的文件：“Declare selected existing files as final deliverables for the user. Use it when the user needs a separate file, especially Office documents, spreadsheets, and slide decks; prefer your final response when that suffices. The user opens the current files; their contents are not copied.” `files` 参数建议只选最重要的交付物，并显示配置的 `maxFiles` 单次上限。每个文件的结果为 `Presented <path>`；程序结果和持久事件包含路径及可选说明。
 
 #### Token 影响
 
@@ -83,8 +83,6 @@ kind: "package-reference"
 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延期工作
-
-<a id="known-limitations-and-deferred-work"></a>
 
 - 元数据和 Host 路径检查无法原子性地阻止桌面应用打开文件前发生的路径替换。
 - 编辑会改变打开的内容。源文件删除或移动后，无法通过原声明打开。

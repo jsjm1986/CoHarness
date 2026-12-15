@@ -59,7 +59,13 @@ it('shows loading then a workbook with editing and recalculation disabled', asyn
   const view = render(<ExcelBody {...loadedProps} />)
   expect(screen.getByText(en.loading)).toBeDefined()
   await waitFor(() => { expect(mocked.workbook).toHaveBeenCalledOnce() })
-  expect(screen.getByRole('button', { name: en.formulaWarning })).toBeDefined()
+  const warning = screen.getByRole('button', { name: en.formulaWarning })
+  fireEvent.click(warning)
+  const tooltip = screen.getByRole('tooltip', { hidden: true })
+  expect(tooltip.textContent).toBe(en.formulaWarning)
+  expect(warning.getAttribute('aria-describedby')).toBe(tooltip.id)
+  fireEvent.click(warning)
+  expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
   expect(screen.queryByRole('note')).toBeNull()
   expect(mocked.workbook.mock.calls[0]![0]).toMatchObject({ data: formulaValue.sheets, allowEdit: false, forceCalculation: false, showToolbar: false, showSheetTabs: true, lang: 'en', cellContextMenu: ['copy'] })
   const signal = mocked.parse.mock.calls[0]![3] as AbortSignal
@@ -73,6 +79,7 @@ it.each([en, zh])('lists only detected unsupported content and clears the notice
     .mockResolvedValueOnce(value)
   const view = render(<ExcelBody {...loadedProps} t={t} />)
   const notice = await screen.findByRole('note')
+  expect(screen.getByRole('region', { name: dictionary.title })).toBeDefined()
   expect(notice.textContent).toBe(t('unsupportedNotice', {
     features: [dictionary.charts, dictionary.images, dictionary.shapes, dictionary.conditionalFormatting].join(dictionary.featureSeparator),
   }))
@@ -100,10 +107,18 @@ it('ignores a retired file result and cancels parsing when the bytes change', as
   await waitFor(() => { expect(mocked.workbook).toHaveBeenCalledTimes(1) })
 })
 
-it.each(['invalid', 'tooLarge', 'timeout', 'encoding', 'unexpected'])('shows localized %s errors and retries explicitly', async (error) => {
+it('shows guidance without retry for a fixed workbook limit', async () => {
+  mocked.parse.mockRejectedValueOnce(new Error('tooLarge'))
+  render(<ExcelBody {...loadedProps} />)
+  await screen.findByText(en.tooLarge)
+  expect(screen.queryByRole('button', { name: en.retry })).toBeNull()
+  expect(mocked.parse).toHaveBeenCalledOnce()
+})
+
+it.each(['invalid', 'timeout', 'encoding', 'unexpected'])('shows localized %s errors and retries explicitly', async (error) => {
   mocked.parse.mockRejectedValueOnce(new Error(error)).mockResolvedValueOnce(value)
   render(<ExcelBody {...loadedProps} />)
-  const key = error === 'tooLarge' || error === 'timeout' || error === 'encoding' ? error : 'invalid'
+  const key = error === 'timeout' || error === 'encoding' ? error : 'invalid'
   await screen.findByText(en[key])
   fireEvent.click(screen.getByRole('button', { name: en.retry }))
   await waitFor(() => { expect(mocked.workbook).toHaveBeenCalledOnce() })

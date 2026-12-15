@@ -856,13 +856,13 @@
    and subagent lineage switchers available, but remove the ordinary current
    title so it is not painted twice. The status dot and title meta modify that
    title, so they collapse with it. */
-:global([data-viewport='compact']) .crumbs,
+:global([data-viewport='compact']) .crumbCurrent,
 :global([data-viewport='compact']) .sessionDot,
 :global([data-viewport='compact']) .titleMeta {
   display: none;
 }
 
-:global([data-viewport='compact']) .crumbSeg:has(.crumbCurrent) {
+:global([data-viewport='compact']) .crumbSeg:has(> .crumbCurrent):not(:has([data-slot]:not(:empty))) > .crumbSep {
   display: none;
 }
 

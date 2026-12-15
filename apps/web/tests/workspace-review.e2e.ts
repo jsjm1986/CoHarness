@@ -622,7 +622,7 @@ describe('web e2e: delivered files and historical review', () => {
       expect(await more.isDisabled()).toBe(true)
       await auditWorkflowState(target, 'deliverables', 'native-open-pending', card)
       openGate.resolve()
-      await expect.poll(() => status.innerText()).toBe('Could not open. Click to retry.')
+      await expect.poll(() => status.innerText()).toBe('Open failed. Retry in More file actions.')
       expectTextContrast(await captureTextContrast(target, [{ label: 'open-error', text: status, region: card.locator('[role="status"]') }], 'deliverables-native-open-error'))
       await auditWorkflowState(target, 'deliverables', 'native-open-failed', card)
       await compareWorkflowGolden(join(DIRECTORY, 'native-open-error.expected.md'),

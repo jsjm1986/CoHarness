@@ -16,7 +16,7 @@
  * reconciles each dirty name against the live
  * loader entries; the activation pass seeds the same dirty set with all
  * current entries. Package verdicts and imported manifests are cached per
- * package name and never expire — plugin-set changes take effect on restart.
+ * package name per Loader instance.
  *
  * Manual `ctx.typert.register()` remains available for contributions
  * that do not use a `./typert` artifact (hand-written wire schemas,
@@ -353,9 +353,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const publication = new AbortController()
   // Artifact paths by package name. Negative verdicts (unresolvable specifier —
   // unconfigured loader builtins and subpath rows — or no typert export) are
-  // cached as null and never expire: plugin-set changes take effect on restart.
+  // cached as null for the lifetime of this instance.
   const artifactPath = new Map<string, TypertArtifact | null>()
-  // Imported+validated manifests by package name (one import per package per process).
+  // Imported and validated manifests keyed by package name within this instance.
   const manifests = new Map<string, Promise<TypertContribution>>()
   const dirty = new Set<string>()
   let flushQueued = false

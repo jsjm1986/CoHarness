@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 /* oxlint-disable typescript/no-unsafe-assignment -- Vitest asymmetric matchers are typed as any. */
 
-import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as rootedFs from '../src/rooted-fs.ts'
 import {
   DOCUMENT_DIRECTORY_CONFLICT_CODE,
   DOCUMENT_DIRECTORY_NOT_EMPTY_CODE,
@@ -24,6 +25,7 @@ import {
   listDocFiles,
   moveDocFile,
   openDocFile,
+  publishDocPartial,
   readDocFile,
   removeDocFile,
   removeDocDirectory,
@@ -53,6 +55,25 @@ async function root(): Promise<string> {
   temporaries.push(base)
   return join(base, 'uploads')
 }
+
+it('returns the published document when removing the private upload partial fails', async () => {
+  const base = await root()
+  await mkdir(base, { recursive: true })
+  const partial = join(base, 'pending.part')
+  const target = { path: join(base, 'saved.txt'), name: 'saved.txt', docId: UserDocId('saved.txt') }
+  await writeFile(partial, 'contents')
+  const cleanup = vi.fn(async () => { throw new Error('Deferred upload cleanup') })
+  const original = rootedFs.withRootedDocumentPaths
+  const spy = vi.spyOn(rootedFs, 'withRootedDocumentPaths').mockImplementation((dir, paths, action) =>
+    original(dir, paths, pinned => action(paths[0] === partial ? { ...pinned, unlink: cleanup } : pinned)))
+  try {
+    await expect(publishDocPartial(base, target, partial, 8)).resolves.toMatchObject({ docId: target.docId, bytes: 8 })
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    expect(await readFile(target.path, 'utf8')).toBe('contents')
+  } finally {
+    spy.mockRestore()
+  }
+})
 
 /** One-chunk body; the common case for a small upload. */
 function body(text: string): ReadableStream<Uint8Array> {

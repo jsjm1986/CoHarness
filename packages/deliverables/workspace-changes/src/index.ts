@@ -21,6 +21,7 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-fs'
 import { PosixRecorderExecution } from './execution.ts'
 import type {} from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-working-directory'
 import { SessionPersistenceReadError, type SessionPersistencePage } from '@deepseek-ai/dsh-session-persistence'
 import type { ProjectionDefinition, SessionProjectionStateMap } from '@deepseek-ai/dsh-session-projection'
 import { GitRunner } from './git.ts'
@@ -321,9 +322,10 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('tools/pre-execute', async (exec, next) => {
     const session = exec.agent?.session
     const recorder = session === undefined ? undefined : recorders.get(session)
-    if (recorder !== undefined) {
+    if (recorder !== undefined && session !== undefined) {
       await recorder.settled()
-      recorder.capture(exec.name, exec.arguments)
+      const cwd = exec.name === 'write' || exec.name === 'edit' ? ctx.get('workingDirectory')?.get(session) : undefined
+      recorder.capture(exec.name, exec.arguments, cwd)
       await recorder.settled()
     }
     return next()

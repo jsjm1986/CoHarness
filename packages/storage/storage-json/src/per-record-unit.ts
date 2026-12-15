@@ -28,12 +28,12 @@
  * @module @deepseek-ai/dsh-storage-json/src/per-record-unit
  */
 
-import { mkdir, readFile, readdir, rename, rm } from 'node:fs/promises'
+import { readFile, readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Dirent } from 'node:fs'
 import { StorageError } from '@deepseek-ai/dsh-storage'
 import type { KvUnit, KvUnitDescriptor } from '@deepseek-ai/dsh-storage'
-import { fsyncDirectory, writeAtomic } from './atomic.ts'
+import { ensureStorageDirectory, fsyncDirectory, writeAtomic } from './atomic.ts'
 import { parseRecord, serializeRecord } from './format.ts'
 import type { UnitState } from './format.ts'
 
@@ -156,7 +156,7 @@ async function bootstrapLegacyUnit(
   }
   const { recordsByTable, global } = decoded
   // The durable source snapshot owns retries; a partial tree is never mistaken for a completed migration.
-  await mkdir(dir, { recursive: true, mode: 0o700 })
+  await ensureStorageDirectory(dir)
   const marker = join(dir, BOOTSTRAP_FILE)
   if (pending === undefined) {
     await writeAtomic(marker, `${JSON.stringify({ version: 1, status: 'copying', source: text })}\n`)
@@ -164,7 +164,7 @@ async function bootstrapLegacyUnit(
   for (const [table, records] of recordsByTable) {
     for (const [key, value] of records) {
       const path = join(dir, table, `${key}.json`)
-      await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+      await ensureStorageDirectory(dirname(path))
       await writeAtomic(path, serializeRecord(descriptor.version, value))
       state.tables.get(table)?.set(key, value)
     }
@@ -364,7 +364,7 @@ export class PerRecordJsonUnit implements KvUnit {
   /** Durably replace one document, creating its parent directory. */
   private writeDocument(path: string, value: unknown): Promise<void> {
     return (async () => {
-      await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+      await ensureStorageDirectory(dirname(path))
       await writeAtomic(path, serializeRecord(this.descriptor.version, value))
     })()
   }

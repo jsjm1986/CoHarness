@@ -157,6 +157,8 @@ export interface SessionInspection extends SessionStorageMetadata {
 
 /** Detached logical suffix returned by one explicit stored-log offset read. */
 export interface SessionEventSuffix extends SessionStorageMetadata {
+  /** Exact source and successor when this read committed a format migration. */
+  readonly publishedMigration?: { readonly source: SessionPersistenceRevision; readonly successor: SessionPersistenceRevision }
   /** First requested log offset; {@link events} contains only seqs at or after it. */
   readonly fromSeq: SessionLogOffset
   /** Valid contiguous stored events at or after {@link fromSeq}; not a complete Session log when the offset is nonzero. */
@@ -973,7 +975,9 @@ export abstract class SessionPersistence extends Service {
   /**
    * Read a bounded event-log page. Third-party providers inherit a safe
    * compatibility fallback through {@link readFrom}; seek-capable providers
-   * override this method so source acquisition remains bounded.
+   * override this method so source acquisition remains bounded. A cursorless
+   * read may adopt its own committed migration after verifying both revisions.
+   * A continuation stays bound to the cursor's original revision.
    * @param id - persisted session to read.
    * @param request - revision-aware page request.
    * @param signal - optional cancellation for backend read work.
@@ -1034,8 +1038,11 @@ export abstract class SessionPersistence extends Service {
       }
       expectedSeq++
     }
+    const migration = loaded.publishedMigration
+    const pageRevision = migration?.successor ?? revision
     const currentRevision = await this.readRevision(id, signal)
-    if (currentRevision === undefined || String(currentRevision) !== String(revision)) {
+    if (currentRevision !== pageRevision
+      || (migration !== undefined && (normalized.cursor !== undefined || migration.source !== revision))) {
       throw new SessionPersistenceReadError('dependency', 'session persistence revision changed during page read')
     }
     const all = loaded.events
@@ -1062,14 +1069,14 @@ export abstract class SessionPersistence extends Service {
       ? encodeSessionPersistenceCursor({
         version: 1,
         sessionId: id,
-        revision: String(revision),
+        revision: String(pageRevision),
         direction: normalized.direction,
         anchor: nextAnchor,
       })
       : undefined
     return {
       meta: loaded.meta,
-      revision,
+      revision: pageRevision,
       events: selected.events,
       startSeq: first?.seq ?? null,
       endSeq: last?.seq ?? null,

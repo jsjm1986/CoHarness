@@ -38,6 +38,7 @@ it('breaks score ties by updated.at desc then key asc', async () => {
     { key: 'alpha', summary: 'term', content: 'x' },
   ])
   const hits = await test.service.search([PERSONAL], 'term')
+  expect(Array.isArray(hits)).toBe(true)
   if (Array.isArray(hits)) {
     // Same score; later updated.at first — alpha saved second.
     expect(hits[0]!.entry.key).toBe('alpha')
@@ -51,9 +52,16 @@ it('matches CJK runs and bigrams', async () => {
     { key: 'latin', summary: 'english only', content: 'nothing relevant' },
   ])
   const hits = await test.service.search([PERSONAL], '发布')
+  expect(Array.isArray(hits)).toBe(true)
   if (Array.isArray(hits)) {
     expect(hits.map(h => h.entry.key)).toEqual(['cn'])
   }
+})
+
+it('shows the exact character in the excerpt when there are no derived terms', async () => {
+  const test = await bootWith([{ key: 'weather', summary: '天气', content: '窗外有雨' }])
+  const hits = await test.service.search([PERSONAL], '雨')
+  expect(hits).toMatchObject([{ excerpt: '窗外有雨' }])
 })
 
 it('produces a bounded excerpt around the matching term, falling back to the summary', async () => {
@@ -62,6 +70,7 @@ it('produces a bounded excerpt around the matching term, falling back to the sum
     { key: 'ex', summary: 'no term here', content: body },
   ])
   const hits = await test.service.search([PERSONAL], 'needle')
+  expect(Array.isArray(hits)).toBe(true)
   if (Array.isArray(hits)) {
     expect(hits.length).toBe(1)
     const excerpt = hits[0]!.excerpt
@@ -106,6 +115,7 @@ it('caps results at searchMaxResults', async () => {
     )
   }
   const hits = await test.service.search([PERSONAL], 'term')
+  expect(Array.isArray(hits)).toBe(true)
   if (Array.isArray(hits)) expect(hits.length).toBe(2)
 })
 

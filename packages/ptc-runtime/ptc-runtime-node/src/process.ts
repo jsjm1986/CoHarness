@@ -68,12 +68,13 @@ export async function runNodeMain(
       return value
     },
   }
-  const logSink = { push(text: string): void {
+  const currentLogs = (): LogBuffer | undefined => {
     const evaluation = context.getStore()
-    if (evaluation && acceptsCalls(evaluation)) evaluation.logs.push(text)
-  } }
-  captureStreamWrites(logSink, processState.stdout)
-  captureStreamWrites(logSink, processState.stderr)
+    return evaluation && acceptsCalls(evaluation) ? evaluation.logs : undefined
+  }
+  const logSink = { push(text: string): void { currentLogs()?.push(text) } }
+  captureStreamWrites(currentLogs, processState.stdout)
+  captureStreamWrites(currentLogs, processState.stderr)
   const { rpc: connection, whenWritableIdle } = createProcessRpcChannel<HostMethods, ProgramMethods>(stream, maxMessageBytes, {
     async run(cwd, data) {
       if (current?.active) throw new Error('overlapping PTC evaluation')

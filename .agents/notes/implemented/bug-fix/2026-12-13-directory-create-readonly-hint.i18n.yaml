@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-directory-create-readonly-hint.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-directory-create-readonly-hint.md
+document:
+  en: 805dc02b00699ef139c9af398ad558c67c1912a0
+  zh: d8e06c53be430e5eb3ba557c320f42fefbdcca11
+/agent-note-read-only-directory-targets:
+  en: ec4d117eda14d5a0
+  zh: 9842dc495db67b98
+/agent-note-read-only-directory-targets/problem:
+  en: 5b30de302ff1be1b
+  zh: 311193d3afdd095c
+/agent-note-read-only-directory-targets/decision:
+  en: d0668c279d81f150
+  zh: 0506172d31322322
+/agent-note-read-only-directory-targets/alternatives-considered:
+  en: eba006cb702d0637
+  zh: 7897da8d221f7551
+/agent-note-read-only-directory-targets/consequences:
+  en: 4de7800704714360
+  zh: c552e6d2a73123bc

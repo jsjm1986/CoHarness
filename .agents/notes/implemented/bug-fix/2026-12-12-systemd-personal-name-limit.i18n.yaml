@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-systemd-personal-name-limit.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-systemd-personal-name-limit.md
+document:
+  en: acfbd55fd9365c38154553af43f5ec245d3a56ac
+  zh: 15b15267285f63847d4d3d1f9d8de714dbedf38e
+/agent-note-personal-service-account-length:
+  en: d53cfa4e75ecb213
+  zh: e084d18e10b8a509
+/agent-note-personal-service-account-length/problem:
+  en: d7489fb035e44f9b
+  zh: bf88f8a8f548d02c
+/agent-note-personal-service-account-length/decision:
+  en: 7d5164ad2e99ab86
+  zh: c5234a4a00bc882f
+/agent-note-personal-service-account-length/alternatives-considered:
+  en: 54ac9bfbdb7ede2b
+  zh: e43acb039b974393
+/agent-note-personal-service-account-length/consequences:
+  en: 2bb191151bc8198c
+  zh: f20fe34ae18db52d

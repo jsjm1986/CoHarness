@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-session-format-source-positions.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-session-format-source-positions.md
+document:
+  en: c9b0f72d56e908336af88c598f0eec798cf0b60e
+  zh: 54e01f1eedfda048c8c174ee60ce3c81ae896f69
+/agent-note-preserve-source-positions-and-preset-identity-during-session-restoration:
+  en: c530441b41564f89
+  zh: 622d0baab7fa2a81
+/agent-note-preserve-source-positions-and-preset-identity-during-session-restoration/problem:
+  en: f7cd2d4dfea7e601
+  zh: fdbd78467038a9c0
+/agent-note-preserve-source-positions-and-preset-identity-during-session-restoration/decision:
+  en: e8cdb2e2b7474d34
+  zh: 739772a009dcae39
+/agent-note-preserve-source-positions-and-preset-identity-during-session-restoration/alternatives-considered:
+  en: cb2e4a80abee459b
+  zh: 46d21fcd1da4aa4f
+/agent-note-preserve-source-positions-and-preset-identity-during-session-restoration/consequences:
+  en: 829f25bfe784d0a2
+  zh: a9ba4368d6c45e96

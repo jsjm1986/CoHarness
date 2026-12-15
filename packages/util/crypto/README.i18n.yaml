@@ -4,7 +4,7 @@
 #   pnpm run verify-translation-pairing --write packages/util/crypto/README.md
 document:
   en: b0ba1adcd99a0546ba9a672f679700d60e03a7c7
-  zh: 1c8f9f588300efb48e4937f26637d0a6e4ac358c
+  zh: 749544c82e8ea71528125fcba405f7d338bfa34e
 /:
   en: 58bd7f089e72bee8
   zh: 51e441375196f25d
@@ -19,7 +19,7 @@ document:
   zh: 632c2e2991f0b0c8
 /dsh-util-crypto/api:
   en: 464b4f5e536b3fe1
-  zh: 7b8f483a66e4febb
+  zh: de3c5bda90db2ce5
 /dsh-util-crypto/model-experience:
   en: beb00a2635b78870
   zh: d93b828c08217472
@@ -31,4 +31,4 @@ document:
   zh: 3acabdfc5e8260dc
 /dsh-util-crypto/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
-  zh: 4438af76c19be347
+  zh: 3bb0c20c93f16f98

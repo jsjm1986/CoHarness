@@ -24,7 +24,8 @@ async function findWatchRoot(filename: string): Promise<{ filename: string; root
 
 /**
  * Watch one patch path and its parent chain without subscribing to sibling files or directories.
- * Missing parents are observed as they appear; refresh callbacks run serially.
+ * Missing parents are observed as they appear. Refreshes run serially.
+ * Disposal drops queued notifications and waits for the active refresh outside its own transaction.
  * @param ctx Context that owns watcher disposal and receives refresh failures.
  * @param filename Absolute patch-file path.
  * @param options Deployment watcher options; configuration watches enable write stabilization by default.
@@ -48,14 +49,11 @@ export async function watchConfig(
     },
   })
   const state = { dirty: false }
+  let disposed = false
   let running: Promise<void> | undefined
-  const onChange = (path: string) => {
-    const observed = resolve(path)
-    if (observed !== filename && observed !== target.filename) return
-    state.dirty = true
-    if (running) return
-    running = (async () => {
-      while (state.dirty) {
+  const drain = async () => {
+    try {
+      while (state.dirty && !disposed) {
         state.dirty = false
         try {
           await refresh()
@@ -65,14 +63,23 @@ export async function watchConfig(
           ctx.logger.warn(error)
         }
       }
-    })().finally(() => { running = undefined })
+    } finally {
+      // Release ownership in the same turn as the final dirty check.
+      running = undefined
+    }
+  }
+  const onChange = (path: string) => {
+    if (disposed) return
+    const observed = resolve(path)
+    if (observed !== filename && observed !== target.filename) return
+    state.dirty = true
+    running ??= Promise.resolve().then(drain)
   }
   watcher.on('add', onChange)
   watcher.on('change', onChange)
   watcher.on('unlink', onChange)
   const ready = Promise.withResolvers<void>()
   let pending = true
-  let disposed = false
   watcher.once('ready', () => { pending = false; ready.resolve() })
   const onError = (error: unknown): void => {
     // A watcher error after disposal is not actionable: this registration's

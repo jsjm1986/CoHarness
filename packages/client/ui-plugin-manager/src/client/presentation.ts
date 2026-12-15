@@ -176,11 +176,15 @@ const RESTART_REASON_KEYS = {
  * @param key - the prompt's sentence, which takes the reason as `{reason}`.
  * @param reason - why the change waits for a restart.
  * @param t - the manager's translate seat.
- * @returns the prompt.
+ * @param warnings - diagnostics returned with the restart request.
+ * @returns the prompt with any diagnostics.
  */
-export function restartText(key: 'restartNotice' | 'installDoneRestart', reason: RestartReason | undefined, t: Translate): string {
+export function restartText(
+  key: 'restartNotice' | 'installDoneRestart', reason: RestartReason | undefined, t: Translate, warnings: readonly string[] = [],
+): string {
   // A Host that names no reason still asks for the restart.
-  return t(key, { reason: reason === undefined ? '' : t(RESTART_REASON_KEYS[reason]) }).trimEnd()
+  const prompt = t(key, { reason: reason === undefined ? '' : t(RESTART_REASON_KEYS[reason]) }).trimEnd()
+  return [prompt, ...warnings].join('\n')
 }
 
 /**
@@ -191,7 +195,7 @@ export function restartText(key: 'restartNotice' | 'installDoneRestart', reason:
  */
 export function noticeText(notice: ManagerNotice, t: Translate): string {
   switch (notice.kind) {
-    case 'restart': return restartText('restartNotice', notice.reason, t)
+    case 'restart': return restartText('restartNotice', notice.reason, t, notice.warnings)
     case 'overridden': return t('overriddenNotice', { name: notice.packageName })
     case 'cancelled': return t('installCancelled')
     case 'refresh-failed': return t('refreshError')

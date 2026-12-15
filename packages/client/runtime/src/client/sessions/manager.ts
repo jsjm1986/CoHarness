@@ -128,7 +128,7 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 type SessionListMutation =
-  | { kind: 'upsert'; summary: Omit<ClientSessionSummary, 'visibility' | 'projectId'> }
+  | { kind: 'upsert'; presetSelected?: true; summary: Omit<ClientSessionSummary, 'visibility' | 'projectId'> }
   | { kind: 'remove'; sessionId: SessionId }
   | { kind: 'status'; sessionId: SessionId; running: boolean }
   | { kind: 'activity'; sessionId: SessionId; updatedAt: number }
@@ -191,8 +191,8 @@ export class SessionManager {
   private readonly projectionStores = new Map<SessionId, ProjectionValueStore>()
   /** Session ids with durable evidence of non-empty conversation content. */
   private readonly engagedSessions = new Set<SessionId>()
-  /** Workspace hints for blank Sessions until the Host attaches their first visible message. */
-  private readonly draftWorkspaceIds = new Map<SessionId, WorkspaceId>()
+  /** Retain local blank Sessions until their first visible message. Null retains a published, ungrouped draft. */
+  private readonly draftWorkspaceIds = new Map<SessionId, WorkspaceId | null>()
   private summaries: ClientSessionSummary[] = []
   private listState: 'idle' | 'loading' | 'error' = 'idle'
   /** Arrival phase; the pending → ready edge fires on the first successful pull (see SessionListPhase). */
@@ -210,7 +210,7 @@ export class SessionManager {
   /** Catalog owners whose membership changed while a pull was in flight: one trailing refresh after it settles. */
   private readonly lifetime = new AbortController()
   private readonly catalogStale = new Set<SessionId>()
-  private readonly openCatalogs = new Set<SessionId>()
+  private readonly openCatalogs = new Map<SessionId, number>()
   private readonly catalogDebounce = new Map<SessionId, ReturnType<typeof setTimeout>>()
   /** Connection generation used to invalidate queued resync work. */
   private resyncGeneration = 0
@@ -398,6 +398,7 @@ export class SessionManager {
     this.draftWorkspaceIds.clear()
     for (const timer of this.catalogDebounce.values()) clearTimeout(timer)
     this.catalogDebounce.clear()
+    this.openCatalogs.clear()
     this.catalogStale.clear()
     for (const entry of this.jobObservations.values()) entry.abort.abort()
     this.jobObservations.clear()
@@ -803,15 +804,18 @@ export class SessionManager {
   }
 
   /**
-   * Mark whether a catalog menu is consuming live membership updates.
+   * Report one menu opening or closing a catalog. Each open needs a matching close.
    * @param parentSessionId - catalog owner.
    * @param open - current menu state.
    */
   setSubagentCatalogOpen(parentSessionId: SessionId, open: boolean): void {
+    const count = this.openCatalogs.get(parentSessionId) ?? 0
     if (open) {
-      this.openCatalogs.add(parentSessionId)
-      void this.refreshSubagents(parentSessionId)
-    } else {
+      this.openCatalogs.set(parentSessionId, count + 1)
+      if (count === 0) void this.refreshSubagents(parentSessionId)
+    } else if (count > 1) {
+      this.openCatalogs.set(parentSessionId, count - 1)
+    } else if (count === 1) {
       this.openCatalogs.delete(parentSessionId)
       const timer = this.catalogDebounce.get(parentSessionId)
       if (timer !== undefined) {
@@ -945,14 +949,17 @@ export class SessionManager {
    * state to the list snapshot.
    * @param query - non-blank literal phrase.
    * @param signal - cancellation for superseded UI queries.
+   * @param archived - limit hits to one archive state before counting them.
    * @returns the Host result or a folded transport error.
    */
   async search(
     query: string,
     signal: AbortSignal,
+    archived?: boolean,
   ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>> {
     try {
-      return (await this.api.sessions.search({ query }, signal)).result
+      const payload = archived === undefined ? { query } : { query, archived }
+      return (await this.api.sessions.search(payload, signal)).result
     } catch (error: unknown) {
       return transportError(error)
     }
@@ -1000,15 +1007,12 @@ export class SessionManager {
         // so expose it immediately as Ungrouped while the caller keeps the
         // prompt buffer and decides whether to retry attachment.
         if (publishedSessionId !== undefined) {
-          if (opts.workspaceId !== undefined) {
-            this.draftWorkspaceIds.set(publishedSessionId, opts.workspaceId)
-          }
+          this.draftWorkspaceIds.set(publishedSessionId, null)
           this.recordMutation({ kind: 'upsert', summary: {
             sessionId: publishedSessionId,
             updatedAt: Date.now(),
             running: false,
             blank: true,
-            ...(opts.workspaceId === undefined ? {} : { workspaceId: opts.workspaceId }),
           } })
         }
       }
@@ -1105,7 +1109,7 @@ export class SessionManager {
    * @param agentPreset - the preset id the host confirmed.
    */
   noteAgentPreset(sessionId: SessionId, agentPreset: string): void {
-    this.recordMutation({ kind: 'upsert', summary: {
+    this.recordMutation({ kind: 'upsert', presetSelected: true, summary: {
       sessionId, updatedAt: Date.now(), running: false, blank: true, agentPreset,
     } })
   }
@@ -1138,12 +1142,12 @@ export class SessionManager {
     const present = new Set(baseline.map(summary => summary.sessionId))
     const retained = baseline.map((summary) => {
       const workspaceId = this.draftWorkspaceIds.get(summary.sessionId)
-      return workspaceId === undefined || !summary.blank ? summary : { ...summary, workspaceId }
+      return workspaceId == null || !summary.blank ? summary : { ...summary, workspaceId }
     })
     for (const summary of this.summaries) {
       const workspaceId = this.draftWorkspaceIds.get(summary.sessionId)
       if (workspaceId === undefined || present.has(summary.sessionId) || !summary.blank) continue
-      retained.push({ ...summary, workspaceId })
+      retained.push(workspaceId === null ? summary : { ...summary, workspaceId })
       present.add(summary.sessionId)
     }
     return retained
@@ -1483,7 +1487,7 @@ export class SessionManager {
     const selectedAddress = this.selected === undefined ? undefined : this.addresses.get(this.selected)
     if (selectedAddress !== undefined) void this.refreshSubagents(selectedAddress.parentSessionId)
     if (this.selected !== undefined) void this.refreshSubagents(this.selected)
-    for (const parentSessionId of this.openCatalogs) void this.refreshSubagents(parentSessionId)
+    for (const parentSessionId of this.openCatalogs.keys()) void this.refreshSubagents(parentSessionId)
     // Re-publish the Agent a restart took: only identities that already went
     // through explicit activation, so a session restored cold stays cold.
     if (this.selected !== undefined && this.activated.has(this.selected)) this.activate(this.selected)
@@ -1865,10 +1869,8 @@ function applyMutation(summaries: readonly ClientSessionSummary[], mutation: Ses
           ? { origin: mutation.summary.origin } : {}),
         ...(existing.sshTarget === undefined && mutation.summary.sshTarget !== undefined
           ? { sshTarget: mutation.summary.sshTarget } : {}),
-        // Newest wins, not fill-only: a blank-session preset switch replaces
-        // the creation-time value, and every producer of this field (the
-        // create echo, the select echo, a list row) reports the CURRENT one.
-        ...(mutation.summary.agentPreset !== undefined
+        // Creation receipts can arrive after a confirmed selection, including during list replay.
+        ...(mutation.summary.agentPreset !== undefined && (existing.agentPreset === undefined || mutation.presetSelected)
           ? { agentPreset: mutation.summary.agentPreset } : {}),
         ...(mutation.summary.executionRestriction === undefined ? {} : { executionRestriction: mutation.summary.executionRestriction }),
       }

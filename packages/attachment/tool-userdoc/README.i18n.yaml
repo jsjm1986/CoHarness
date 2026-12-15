@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/attachment/tool-userdoc/README.md
 document:
-  en: eccaa025997b7eda0e1334d9991c4202b68426cd
-  zh: 5f474f97e953afc7e4395fa506d31e0baa395001
+  en: a0dd67196cc06681d82be7f0fff3e7fcc07059ad
+  zh: 766aa6bb732fb6ec444245a01eac6c84aa0b0549
 /:
   en: 2d280444d3c3efc4
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: 62629be2f4583101
   zh: 999f1dc8fd637051
 /deepseek-ai-dsh-tool-userdoc/tools:
-  en: d31b3a38b4deaa1c
-  zh: 0b4f70bba8d26129
+  en: bf1f763a5705e1f0
+  zh: fbd078016d3b8078
 /deepseek-ai-dsh-tool-userdoc/configuration:
   en: ed344dca0ec05fe1
   zh: a5b944ab3d77438d
@@ -63,8 +63,8 @@ document:
   en: beaabb79f229692a
   zh: 8573891441963be4
 /deepseek-ai-dsh-tool-userdoc/model-experience/tool-results/what-the-model-sees:
-  en: 3ba7ea7f69d49292
-  zh: 2b81773dbb00a531
+  en: 1312641e7d53acd0
+  zh: 8038cbbf5f04284a
 /deepseek-ai-dsh-tool-userdoc/model-experience/tool-results/token-effect:
   en: ea350d80fba3c73c
   zh: 56f0b0725f562ea3

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/host/directory-picker-native/README.md
 document:
-  en: 92428448b41d461053abc34e9a645927679f1172
-  zh: e49e759b089379205b30a677d6a453d12b1f18e8
+  en: 552473bc1bc536a7346536201164998d4bf6b5a4
+  zh: 0d6c793109a66be4b9e548d9fde61b185a792344
 /:
   en: da76a4b2d2d7b566
   zh: 61495d48365178df
@@ -24,8 +24,8 @@ document:
   en: ca75c51c89c2c9b0
   zh: 2026c1566df4f78c
 /deepseek-ai-dsh-host-directory-picker-native/known-limitations-and-deferred-work:
-  en: fc3389336904a586
-  zh: b2cbd3694fe44538
+  en: 10cda2bcae5d87d4
+  zh: ae9437b6f9fb8a7d
 /deepseek-ai-dsh-host-directory-picker-native/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

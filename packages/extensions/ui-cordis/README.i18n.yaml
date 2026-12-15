@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/extensions/ui-cordis/README.md
 document:
-  en: b4b37e22331b019fb0d25154442a321c9902beff
-  zh: 0c8f7842fc4a9370ee8c7b2eba147a7f934048eb
+  en: 20c13da9040b305ed62f194d4998d6662739c420
+  zh: 41b5b344d5ff7e64688632456613e69aa64ff770
 /:
   en: c7dd9af70877ba4e
   zh: 61495d48365178df
@@ -18,8 +18,8 @@ document:
   en: 164de71fe671767e
   zh: 93f064ee2db450b2
 /deepseek-ai-dsh-client-ui-cordis/presentation-and-ownership:
-  en: 7e8c2572b39f6153
-  zh: 171a60523171e31f
+  en: a635164b2f9fd2af
+  zh: c109773f5f06aa33
 /deepseek-ai-dsh-client-ui-cordis/model-experience:
   en: dd230a84ce5fe6c8
   zh: d3012ba6248bd80f

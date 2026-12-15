@@ -8,7 +8,7 @@ The seam is a [capability seam](../../.agents/notes/implemented/architecture/202
 
 ## The flush checkpoint
 
-`session/event` is a *synchronous* notification; persistence plugins copy the event into a per-session controller without blocking the producer. The first pending event starts a fixed batching window, and later events join without resetting its deadline. Expiry starts one durable batch; events admitted during that write receive their own deadline and form a follow-up batch. `session/flush` cancels the wait and drains through quiescence, so the loop still uses it as the ordering and error-observation checkpoint before claiming the next ordinary turn. A rejected background write retains its events and pauses automatic retry; a new event starts a fresh window, while explicit flush retries immediately and reports failure through `agent/error` and the logger, never as a session event past the closed turn. Disposal performs the same final drain. The configured maximum bounds only intentional batching wait, not event-loop scheduling or backend durability latency ([decision](../../.agents/notes/implemented/architecture/2026-08-08-bounded-session-persistence-write-batching.md)).
+`session/event` is a *synchronous* notification; persistence plugins copy the event into a per-session controller without blocking the producer. The first pending event starts a fixed batching window, and later events join without resetting its deadline. Expiry starts one durable batch; events admitted during that write receive their own deadline and form a follow-up batch. `session/flush` cancels the wait and drains pending events. `dsh-session-checkpoint-policy` owns the request checkpoint. The loop does not wait for a flush at turn end. Consumers that read storage after `whenIdle()` must flush first. A rejected background write retains its events and pauses automatic retry; a new event starts a fresh window, while explicit flush retries immediately and reports failure through `agent/error` and the logger, never as a session event past the closed turn. Disposal performs the same final drain. The configured maximum bounds only intentional batching wait, not event-loop scheduling or backend durability latency ([decision](../../.agents/notes/implemented/architecture/2026-08-08-bounded-session-persistence-write-batching.md)).
 
 ## Crash recovery preserves an interrupted turn
 
@@ -347,6 +347,8 @@ interface SessionInspection extends SessionStorageMetadata {
 ```ts type-equiv
 /** Detached logical suffix returned by one explicit stored-log offset read. */
 interface SessionEventSuffix extends SessionStorageMetadata {
+  /** Exact source and successor when this read committed a format migration. */
+  readonly publishedMigration?: { readonly source: SessionPersistenceRevision; readonly successor: SessionPersistenceRevision }
   /** First requested log offset; {@link events} contains only seqs at or after it. */
   readonly fromSeq: SessionLogOffset
   /** Valid contiguous stored events at or after {@link fromSeq}; not a complete Session log when the offset is nonzero. */
@@ -407,10 +409,11 @@ interface ReservedProjectDraft {
 
 ## The backends
 
-All implement the same abstract `SessionPersistence` (locate/create/append/prepare/load/inspect/readFrom/list/listSnapshots over `SessionEvent`, with optional cancellation on observation methods) and pass the shared `runPersistenceContract` suite:
+The three providers implement `SessionPersistence` and share the `runPersistenceContract` suite. Optional capabilities, including access to raw per-session artifacts, depend on the provider.
 
 - **[dsh-session-persistence-jsonl](../../packages/session/session-persistence-jsonl)** — an append-only logical JSONL log per session, stored as checksummed concatenated Zstandard frames by default or raw lines by configuration, with crash-safe atomic writes, interrupted-turn recovery, and a read/replay path.
-- **[dsh-session-persistence-sqlite](../../packages/session/session-persistence-sqlite)** — an opt-in `node:sqlite` backend using schema 17 to store exact same-block delta runs in bounded physical `text-chunks`, `reasoning-chunks`, and `tool-call-chunks` rows. It reconstructs the complete logical event stream before returning it, packs only newly durable batches, and rejects older schemas rather than migrating them.
+- **[dsh-session-persistence-sqlite](../../packages/session/session-persistence-sqlite)** uses `node:sqlite` schema 21. It packs runs of deltas for the same block into bounded physical rows and reconstructs logical events on read. Opening a database with a different nonzero schema version fails. Changing the version number by hand does not convert the data.
+- **[dsh-session-persistence-gateway](../../packages/session/session-persistence-gateway)** persists shared project Session headers and events through the Gateway. Personal runtimes retain their configured local provider.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -763,7 +766,9 @@ readAccessRevision?(id: SessionId, signal?: AbortSignal): Promise<SessionPersist
 /**
  * Read a bounded event-log page. Third-party providers inherit a safe
  * compatibility fallback through {@link readFrom}; seek-capable providers
- * override this method so source acquisition remains bounded.
+ * override this method so source acquisition remains bounded. A cursorless
+ * read may adopt its own committed migration after verifying both revisions.
+ * A continuation stays bound to the cursor's original revision.
  * @param id - persisted session to read.
  * @param request - revision-aware page request.
  * @param signal - optional cancellation for backend read work.

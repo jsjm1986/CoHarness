@@ -101,6 +101,23 @@ describe('normalizeLocations', () => {
     expect(() => normalizeLocations([{ uri: 'file:///a', range: { start: null, end: null } }])).toThrow(/neither a Location/)
   })
 
+  it('keeps empty ranges and ranges ending at a smaller column on a later line', () => {
+    const locations = [
+      { uri: 'file:///a', range: { start: RANGE.start, end: RANGE.start } },
+      { uri: 'file:///b', range: { start: RANGE.end, end: { line: 2, character: 0 } } },
+    ]
+    expect(normalizeLocations(locations)).toEqual(locations)
+  })
+
+  it('rejects locations and links whose end precedes their start', () => {
+    const range = { start: RANGE.end, end: RANGE.start }
+    const targetSelectionRange = { start: { line: 2, character: 0 }, end: RANGE.end }
+    expect(() => normalizeLocations({ uri: 'file:///a', range }))
+      .toThrow(expect.objectContaining({ code: 'LSP_MALFORMED_RESPONSE' }))
+    expect(() => normalizeLocations([{ targetUri: 'file:///b', targetSelectionRange }]))
+      .toThrow(expect.objectContaining({ code: 'LSP_MALFORMED_RESPONSE' }))
+  })
+
   it('rejects negative and fractional position coordinates', () => {
     expect(() => normalizeLocations([{ uri: 'file:///a', range: { start: { line: -1, character: 0 }, end: RANGE.end } }]))
       .toThrow(expect.objectContaining({ code: 'LSP_MALFORMED_RESPONSE' }))
@@ -168,6 +185,8 @@ describe('normalizeHover', () => {
 
   it('rejects a malformed range instead of silently dropping it', () => {
     expect(() => normalizeHover({ contents: 'x', range: { start: { line: 1 } } }))
+      .toThrow(expect.objectContaining({ code: 'LSP_MALFORMED_RESPONSE' }))
+    expect(() => normalizeHover({ contents: 'x', range: { start: RANGE.end, end: RANGE.start } }))
       .toThrow(expect.objectContaining({ code: 'LSP_MALFORMED_RESPONSE' }))
   })
 })

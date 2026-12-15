@@ -1,5 +1,5 @@
 ---
-description: "Standalone SDK profile with a small read-only tool surface for users who need a minimal cross-platform coding agent without the shared base bundle."
+description: "Standalone SDK profile for cross-platform coding agents with a minimal toolset and no dependency on the shared base bundle."
 kind: "package-bundle"
 ---
 

@@ -5,7 +5,10 @@ import { GatewayRuntime } from '@deepseek-ai/dsh-gateway-runtime'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { UserDocDirectoryId, UserDocId, UserDocIncarnationId, UserDocTrashId } from '@deepseek-ai/dsh-userdoc'
 import type { UserDocLimits } from '@deepseek-ai/dsh-userdoc'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
+import { Readable, Writable } from 'node:stream'
+import { serveGatewayDocumentStore, type GatewayDocumentBackend } from '../src/server.ts'
 import { expect, it, vi } from 'vitest'
 import { DocumentTransport } from '../src/client.ts'
 import { documentFrame, DocumentStreamCleanupError, readDocumentFrame } from '../src/frame.ts'
@@ -16,7 +19,7 @@ const limits: UserDocLimits = { maxFileBytes: null, maxFilesPerMessage: 8, maxMe
   upload: { protocol: 'resumable-v1', chunkBytes: 1024, sessionTtlMs: 60_000, resumable: true } }
 const success = { version: 1, kind: 'success', operation: 'describe', result: { root: '/documents', limits } }
 
-function fixture(request: GatewayRuntime['request'], maxPendingRequests = 1) {
+function fixture(request: GatewayRuntime['request'], maxPendingRequests = 1, maxMetadataBytes = 4096) {
   const ctx = new Context()
   // Only the two injected service methods are replaced; stream ownership uses the real transport and Context effects.
   const gateway = Object.create(GatewayRuntime.prototype) as GatewayRuntime
@@ -27,10 +30,108 @@ function fixture(request: GatewayRuntime['request'], maxPendingRequests = 1) {
   authority.current = () => ({ parentSessionId: SessionId('captured-session'), scopeId: 'captured-scope' as ExecutionScopeId,
     inputs: [], unverifiedHistory: false, primaryActorUserId: 7 })
   ctx.provide('executionAuthority', authority)
-  const transport = new DocumentTransport(ctx, { maxMetadataBytes: 4096, maxPendingRequests, requestTimeoutMs: 60_000 })
+  const transport = new DocumentTransport(ctx, { maxMetadataBytes, maxPendingRequests, requestTimeoutMs: 60_000 })
   ctx.effect(() => () => transport.dispose())
   return { ctx, transport }
 }
+
+it.each([[4096, 540], [540, 4096]])('resumes directory frames within client %i and server %i byte budgets', async (clientBudget, serverBudget) => {
+  const root = resolve('/documents'), directoryId = UserDocDirectoryId('')
+  const directories = Array.from({ length: 7 }, (_, index) => {
+    const name = `folder-${index}`
+    return { directoryId: UserDocDirectoryId(name), name, path: resolve(root, name), modifiedAt: 1 }
+  })
+  const documents = ['a.txt', 'b.txt'].map(name => ({
+    docId: UserDocId(name), name, path: resolve(root, name), modifiedAt: 1, bytes: 1, mediaType: 'text/plain',
+  }))
+  const operations: DocumentStoreOperation[] = []
+  const { ctx, transport } = fixture(async (_path, init) => {
+    if (!(init?.body instanceof ReadableStream)) throw new Error('Missing synthetic request.')
+    const request = Object.assign(Readable.from([Buffer.from(await new Response(init.body).arrayBuffer())]), {
+      method: 'POST', complete: true,
+    }) as IncomingMessage
+    const chunks: Buffer[] = []
+    let status = 0
+    const response: Writable = Object.assign(new Writable({
+      write(chunk: Buffer, _encoding, done) { chunks.push(chunk); done() },
+    }), {
+      writeHead(code: number) { status = code },
+      setHeader() {},
+    })
+    await serveGatewayDocumentStore(request, response as ServerResponse, {
+      maxMetadataBytes: serverBudget,
+      signal: new AbortController().signal,
+      async withStore(envelope, signal, work) {
+        operations.push(envelope.operation)
+        // Only the metadata read is available in this in-memory backend.
+        const backend: Pick<GatewayDocumentBackend, 'listDirectory'> = {
+          listDirectory: async () => ({ directoryId, directories, documents }),
+        }
+        return work({ store: backend as GatewayDocumentBackend, signal, async finish() {} })
+      },
+    })
+    return new Response(new Uint8Array(Buffer.concat(chunks)), { status })
+  }, 1, clientBudget)
+  transport.bindRoot(root, root)
+  const store = new GatewayUserDocStore(transport, { root, limits })
+  try {
+    const first = await store.listDirectoryPage(directoryId, { limit: 8, sort: 'name-asc' })
+    expect(first.directories).toEqual(directories)
+    expect(first.documents).toEqual([documents[0]])
+    expect(first).toMatchObject({ totalDocuments: 2, totalDirectories: 7, nextCursor: '8' })
+    expect(operations.length).toBeGreaterThan(1)
+    const last = await store.listDirectoryPage(directoryId, { limit: 8, sort: 'name-asc', cursor: first.nextCursor! })
+    expect(last.directories).toEqual([])
+    expect(last.documents).toEqual([documents[1]])
+    expect(last.nextCursor).toBeUndefined()
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('cancels a directory read while waiting for the next frame', async () => {
+  const controller = new AbortController(), cancelled = new Error('closing folder')
+  const root = resolve('/documents'), directoryId = UserDocDirectoryId('')
+  const requested = Promise.withResolvers<undefined>()
+  const request = vi.fn<GatewayRuntime['request']>()
+    .mockResolvedValueOnce(new Response(documentFrame({
+      version: 1, kind: 'success', operation: 'listDirectoryPage',
+      result: {
+        directoryId, directories: [{ directoryId: 'first', path: resolve(root, 'first'), name: 'first', modifiedAt: 1 }],
+        documents: [], totalDocuments: 0, totalDirectories: 3, nextCursor: 'second',
+      },
+    }, 4096)))
+    .mockImplementationOnce((_path, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => { reject(cancelled) }, { once: true })
+      requested.resolve(undefined)
+    }))
+  const { ctx, transport } = fixture(request)
+  transport.bindRoot(root, root)
+  const store = new GatewayUserDocStore(transport, { root, limits })
+  try {
+    const pending = store.listDirectoryPage(directoryId, { limit: 3 }, controller.signal)
+    await requested.promise
+    controller.abort(cancelled)
+    await expect(pending).rejects.toBe(cancelled)
+    expect(request).toHaveBeenCalledTimes(2)
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('keeps old directory responses intact when they have no folder count', async () => {
+  const root = resolve('/documents'), directoryId = UserDocDirectoryId('')
+  const result = {
+    directoryId, directories: [{ directoryId: 'folder', path: resolve(root, 'folder'), name: 'folder', modifiedAt: 1 }],
+    documents: [], totalDocuments: 1, nextCursor: 'legacy',
+  }
+  const request = vi.fn<GatewayRuntime['request']>(async () => new Response(documentFrame({
+    version: 1, kind: 'success', operation: 'listDirectoryPage', result,
+  }, 4096)))
+  const { ctx, transport } = fixture(request)
+  transport.bindRoot(root, root)
+  try {
+    const store = new GatewayUserDocStore(transport, { root, limits })
+    expect(await store.listDirectoryPage(directoryId)).toEqual(result)
+    expect(request).toHaveBeenCalledTimes(1)
+  } finally { await ctx.fiber.dispose() }
+})
 
 it('carries exact file and trash selections through every managed mutation', async () => {
   const docId = UserDocId('a.txt'), incarnationId = UserDocIncarnationId('incarnation-a')

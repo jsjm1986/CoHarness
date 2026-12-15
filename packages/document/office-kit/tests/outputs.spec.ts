@@ -324,6 +324,15 @@ function missing(): Error {
   return Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' })
 }
 
+it('classifies retries by the write error even when output cleanup fails', async () => {
+  const { outputs } = store()
+  const failure = busy()
+  io.writeFailures = [missing(), failure]
+  io.rmFailure = new Error('cleanup failed')
+  await expect(outputs.save('a', 'a.pdf', Uint8Array.of(7))).rejects.toBe(failure)
+  expect(io.writeFailures).toEqual([])
+})
+
 it('recreates a directory removed by concurrent cleanup and retries the write once', async () => {
   const { outputs } = store()
   io.writeFailures = [missing()]

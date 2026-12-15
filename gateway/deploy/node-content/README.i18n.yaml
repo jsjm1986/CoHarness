@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/deploy/node-content/README.md
 document:
-  en: a59d0dfc8c059ca4aba89fa38b44948a01c71e48
-  zh: 70f4f22e4c874c96e9cd06cc4639cad03e807ffc
+  en: 70c9df8d69c3beca8e42fe402728c29b2d7465cd
+  zh: 10fc91c9089528aa2071549d4d83eb7abf3f451b
 /postgresql-storage-for-one-project-computer:
   en: 3bc3cbdb3cd88dc1
   zh: ce4b4edb374d5c0c
@@ -30,8 +30,8 @@ document:
   en: b3fd62b1f414330c
   zh: e9cd6d825144a34a
 /postgresql-storage-for-one-project-computer/move-an-existing-project:
-  en: 8d7e260c3b28aee2
-  zh: 184f4aa064fac76e
+  en: 4f075b73fa520902
+  zh: 104f99a9c515c40d
 /postgresql-storage-for-one-project-computer/review-a-project-plugin:
   en: 205a0e7d7212f5a2
   zh: 78816db7b19e1669

@@ -364,7 +364,7 @@ it('reports a stopped entry that no recomposition started again by its fiber sta
   expect(warnings).toEqual([expect.stringMatching(/^addon \(addon\): fiber state 4/u)])
 })
 
-it('logs a failure to restore the stopped rows and still reports the rejected publication', async () => {
+it('reports a failed restoration alongside the restart reason', async () => {
   const f = await fixture()
   const warn = vi.spyOn(f.ctx.logger, 'warn').mockImplementation(() => {})
   onTestFinished(() => { warn.mockRestore() })
@@ -373,7 +373,7 @@ it('logs a failure to restore the stopped rows and still reports the rejected pu
   const restoring = vi.spyOn(include.subgroup!, 'create').mockRejectedValueOnce(new Error('restore failed'))
   onTestFinished(() => { restoring.mockRestore() })
   f.select(['addon'])
-  await expect(f.reconcile()).resolves.toEqual({ warnings: [], pending: [], restartReason: 'package-moved' })
+  await expect(f.reconcile()).resolves.toEqual({ warnings: ['other: Error: restore failed'], pending: [], restartReason: 'package-moved' })
   expect(warn).toHaveBeenCalledWith(expect.objectContaining({ message: 'restore failed' }))
 })
 

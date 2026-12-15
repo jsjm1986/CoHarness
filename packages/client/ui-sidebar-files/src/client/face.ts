@@ -20,7 +20,7 @@
  */
 import type { IApiClient, RpcResult } from '@deepseek-ai/dsh-client-connection/client'
 import type { BoundActions } from '@deepseek-ai/dsh-client-ui-slots'
-import type { WorkspaceResourceRegistry, WorkspaceResourceTarget } from '@deepseek-ai/dsh-client-runtime/client'
+import { workspaceEntryPath, type WorkspaceResourceRegistry, type WorkspaceResourceTarget } from '@deepseek-ai/dsh-client-runtime/client'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { DirLevel, createFilesStore } from './store.ts'
@@ -139,7 +139,7 @@ export function createList(
     }
     let response: Awaited<ReturnType<WorkspaceFilesListApi['list']>>
     try {
-      response = await api.list(directory === '' ? { sessionId } : { sessionId, path: directory }, signal)
+      response = await api.list(directory === '' ? { sessionId } : { sessionId, path: workspaceEntryPath(directory) }, signal)
     } catch (error) {
       return { ok: false, error: { code: 'internal', message: error instanceof Error ? error.message : String(error), details: {} } }
     }

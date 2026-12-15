@@ -172,6 +172,14 @@ function ArchiveTimelineItemView({ item }: { item: ArchiveTimelineItem }) {
   )
 }
 
+/** Project archives carry the stored event. Runtime readers already supply its payload. */
+function eventPayload(event: ArchiveEvent): Record<string, unknown> | undefined {
+  const value = record(event.data)
+  return value?.type === event.type && value.seq === event.seq && value.time === event.time
+    ? record(value.data)
+    : value
+}
+
 function projectArchiveEvents(events: readonly ArchiveEvent[]): { items: ArchiveTimelineItem[] } {
   const t = translateCopy(adminLanguage(), { zh: archiveConversationZh, en: archiveConversationEn })
   const items: ArchiveTimelineItem[] = []
@@ -180,7 +188,7 @@ function projectArchiveEvents(events: readonly ArchiveEvent[]): { items: Archive
 
   for (const event of events) {
     if (event.type === 'user/message' || event.type === 'assistant/message') {
-      const data = record(event.data)
+      const data = eventPayload(event)
       const content = event.type === 'user/message' ? data?.content : record(data?.message)?.content
       const extracted = contentText(content ?? data?.content)
       if (extracted.text !== '') {
@@ -197,7 +205,7 @@ function projectArchiveEvents(events: readonly ArchiveEvent[]): { items: Archive
     }
 
     if (event.type === 'tool/call') {
-      const data = record(event.data)
+      const data = eventPayload(event)
       const callId = stringValue(data?.callId)
       const item: ToolItem = {
         kind: 'tool',
@@ -214,7 +222,7 @@ function projectArchiveEvents(events: readonly ArchiveEvent[]): { items: Archive
     }
 
     if (event.type === 'tool/result') {
-      const data = record(event.data)
+      const data = eventPayload(event)
       const message = record(data?.message)
       const resultBlock = firstToolResultBlock(message?.content ?? data?.content)
       const callId = stringValue(resultBlock?.toolCallId) ?? stringValue(record(message?.source)?.callId) ?? stringValue(data?.callId)
@@ -259,7 +267,7 @@ function projectArchiveEvents(events: readonly ArchiveEvent[]): { items: Archive
 
 function readableSystemEvent(event: ArchiveEvent): Omit<Extract<ArchiveTimelineItem, { kind: 'system' }>, 'kind' | 'key' | 'time'> | undefined {
   const t = translateCopy(adminLanguage(), { zh: archiveConversationZh, en: archiveConversationEn })
-  const data = record(event.data)
+  const data = eventPayload(event)
   switch (event.type) {
     case 'permission/preset': {
       const preset = stringValue(data?.preset)

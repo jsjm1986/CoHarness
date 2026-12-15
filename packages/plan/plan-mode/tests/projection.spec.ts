@@ -79,6 +79,17 @@ describe('plan projection unit', () => {
     expect(bench.values().plan).toEqual({ active: true, pending: false })
   })
 
+  it('keeps a pending plan selection when a later plan command fails', async () => {
+    const bench = await harness(true)
+    const accepted = runPlanCommand(bench.session, '', 0)
+    settlePlanCommand(bench.session, accepted, 'success')
+    const rejected = runPlanCommand(bench.session, 'off', 1)
+    settlePlanCommand(bench.session, rejected, 'error')
+    expect(bench.values().plan).toEqual({ active: false, pending: true })
+    commitPlanMode(bench.session, true, 0)
+    expect(bench.values().plan).toEqual({ active: true, pending: false })
+  })
+
   it('drops a plan selection when its command settles with an error', async () => {
     const bench = await harness(true)
     commitPlanMode(bench.session, true, 0)
@@ -88,7 +99,7 @@ describe('plan projection unit', () => {
     expect(bench.values().plan).toEqual({ active: true, pending: false })
   })
 
-  it('records that plan mode was entered and keeps the record after leaving', async () => {
+  it('sets entered on the first activation of plan mode', async () => {
     const bench = await harness(true)
     expect(bench.ctx.sessionProjections.checkpoint(bench.session).plan?.val).toMatchObject({ entered: false })
     commitPlanMode(bench.session, false, 0)

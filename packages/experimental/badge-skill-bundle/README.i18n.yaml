@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/badge-skill-bundle/README.md
 document:
-  en: c57feea7bbd407dd89874b565d626e16719e4021
-  zh: 64f52732708aa60952420881f5f2f1d8a73f1f90
+  en: cd7dc77bc90ee11b9db48f46085a245bf9da81de
+  zh: 26d72a5150cfdf17124532c6511da3da3482f249
 /:
   en: 72f49fe6ea5dd927
   zh: beaa882ed23f0dd1
@@ -21,8 +21,8 @@ document:
   en: 1f289067bc77ab43
   zh: 20333d9cc0827d30
 /deepseek-ai-dsh-experimental-badge-skill-bundle/understand-the-implementation:
-  en: 41f0d53f0b947f31
-  zh: daf7cdf7e90d4de3
+  en: 6b7fccbce77335a5
+  zh: d53d2f5e83987dc4
 /deepseek-ai-dsh-experimental-badge-skill-bundle/further-exploration:
   en: b2dd938da9419439
   zh: 3eeebd585ef40027
@@ -33,8 +33,8 @@ document:
   en: 1b2209bbbf869b1a
   zh: 5b9de62271343e4e
 /deepseek-ai-dsh-experimental-badge-skill-bundle/known-limitations-and-deferred-work:
-  en: f3354bcc59680879
-  zh: 377932bb94079fa4
+  en: c73f1584406a989e
+  zh: eed429d632d60035
 /deepseek-ai-dsh-experimental-badge-skill-bundle/known-limitations-and-deferred-work/dev-note:
   en: 279d01435256cd2a
   zh: 83780964e5de2f54

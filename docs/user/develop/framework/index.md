@@ -11,7 +11,8 @@ Every loaded plugin owns a **Fiber** scope with the following states:
 ```
 PENDING → LOADING → ACTIVE
                  ↘ FAILED
-ACTIVE → UNLOADING → DISPOSED
+ACTIVE → UNLOADING → PENDING
+                   ↘ DISPOSED
 ```
 
 | State | Meaning |
@@ -21,7 +22,7 @@ ACTIVE → UNLOADING → DISPOSED
 | ACTIVE | The plugin is running |
 | FAILED | `apply` threw an error |
 | UNLOADING | The plugin is unloading and disposing resources |
-| DISPOSED | The plugin is fully unloaded |
+| DISPOSED | The plugin instance has been removed |
 
 ## Dependency-driven loading
 
@@ -35,7 +36,7 @@ export function apply(ctx: Context) {
 }
 ```
 
-If a required service disappears, for example during provider replacement, the plugin unloads automatically (ACTIVE → DISPOSED) and loads again when the service returns.
+When a required service becomes unavailable, the plugin unloads its effects and keeps its instance while it waits for the service (`ACTIVE → UNLOADING → PENDING`). It loads again when the service returns. Removing the instance permanently puts it in `DISPOSED`.
 
 ## Automatic cleanup
 

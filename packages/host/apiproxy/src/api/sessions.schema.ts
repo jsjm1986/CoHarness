@@ -100,6 +100,7 @@ const SESSION_SEARCH_QUERY_MAX_CHARS = 500
 
 /** session.search request payload. */
 export const sessionSearchRequestSchema = z.object({
+  archived: z.boolean().optional(),
   query: z.string().trim().min(1).max(SESSION_SEARCH_QUERY_MAX_CHARS)
     .refine(query => !query.includes('\0'), { message: 'search query must not contain NUL' }),
 }) satisfies z.ZodType<Wire<RequestPayload<'session.search'>>>
@@ -181,6 +182,7 @@ export const sessionCreateRequestSchema = z.object({
 export const sessionRenameRequestSchema = z.object({
   sessionId: sessionIdSchema,
   title: z.string(),
+  preserveForkNumber: z.boolean().optional(),
 }) satisfies z.ZodType<Wire<RequestPayload<'session.rename'>>>
 
 /** session.rename response value (the normalized accepted title and its event seq). */

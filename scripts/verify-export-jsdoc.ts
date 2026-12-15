@@ -1,7 +1,8 @@
 /**
- * Enforce JSDoc on every non-vendored package export. Functions and public
- * class methods require parameter and non-void return documentation; exported
- * declarations require description prose. Inline callable types, overload
+ * Check JSDoc for package exports defined in .ts files. Declarations in .tsx
+ * files require manual review, including those re-exported from .ts.
+ * Functions and public class methods require parameter and non-void return
+ * documentation. Exported declarations require description prose. Inline callable types, overload
  * signatures, namespace members, and public class members are included;
  * framework slots, constructors, inherited contracts, augmentations, and source
  * re-exports keep their docs at the declaring contract. Unknown forms fail closed.
@@ -432,7 +433,7 @@ function checkScope(
       continue // `declare module '…'` / `declare global` augmentation: not an export of this package
     }
     if (ts.isExportDeclaration(stmt)) {
-      if (stmt.moduleSpecifier) continue // re-export: the defining module is walked on its own
+      if (stmt.moduleSpecifier) continue // Only definitions in the scanned .ts files are checked.
       if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
         for (const el of stmt.exportClause.elements) {
           const local = (el.propertyName ?? el.name).text
@@ -566,7 +567,7 @@ function loadCompilerOptions(scanRoot: string): ts.CompilerOptions {
 }
 
 /**
- * Walk every non-vendored package source file and collect JSDoc-completeness
+ * Walk package .ts sources and collect JSDoc-completeness
  * violations for its module-level exports. Returns findings instead of
  * throwing so tests assert on the list; the CLI entry turns a non-empty list
  * into exit 1.
@@ -599,11 +600,11 @@ export function collectExportJsdocViolations(scanRoot: string = root): string[] 
   return violations
 }
 
-/** CLI entry: list every violation and exit 1, or confirm a documented API. */
+/** Report violations in the scanned .ts exports and exit 1 if any are found. */
 function main(): void {
   const violations = collectExportJsdocViolations()
   if (violations.length === 0) {
-    console.log('verify-export-jsdoc: every exported name in each package API is documented.')
+    console.log('verify-export-jsdoc: no JSDoc violations found in the checked .ts exports.')
     return
   }
   console.error(`verify-export-jsdoc: ${violations.length} JSDoc completeness violation(s) (see AGENTS.md):`)

@@ -239,7 +239,7 @@ export class GitHubProvider implements ForgeProvider {
     return await this.read([
       'api', '--hostname', host, '-H', 'Accept: application/vnd.github.raw+json',
       `repos/${owner}/${name}/contents/${encodedPath(path)}?ref=${commit}`,
-    ], signal)
+    ], signal, 'raw')
   }
 
   /** List the pull request's commits through GraphQL, at most `maxCommits`, all read at one head. */
@@ -357,10 +357,10 @@ export class GitHubProvider implements ForgeProvider {
    * Run one reading `gh` command, returning its output. A refusal, a `gh` that
    * cannot start, output over `maxOutputBytes`, and a run past `timeoutMs` become failures.
    */
-  private async read(args: readonly string[], signal: AbortSignal): Promise<string | ForgeFailure> {
+  private async read(args: readonly string[], signal: AbortSignal, format?: 'raw'): Promise<string | ForgeFailure> {
     let output: GhOutput | GhUnavailableError
     try {
-      output = await this.attempt(args, signal)
+      output = await this.attempt(args, signal, format)
     } catch (error) {
       if (error instanceof GhOutputLimitError) return { code: 'too-large', message: error.message }
       if (error instanceof GhTimeoutError) return { code: 'unavailable', message: error.message }
@@ -406,9 +406,9 @@ export class GitHubProvider implements ForgeProvider {
   }
 
   /** Run one `gh` command; a `gh` that cannot start resolves to its error, and every other rejection passes on. */
-  private async attempt(args: readonly string[], signal: AbortSignal): Promise<GhOutput | GhUnavailableError> {
+  private async attempt(args: readonly string[], signal: AbortSignal, format?: 'raw'): Promise<GhOutput | GhUnavailableError> {
     try {
-      return await this.gh(args, signal)
+      return await this.gh(args, signal, undefined, format)
     } catch (error) {
       if (error instanceof GhUnavailableError) return error
       throw error

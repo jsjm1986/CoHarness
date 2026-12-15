@@ -6,7 +6,7 @@ import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import { DOCUMENT_NOT_FOUND_CODE, DOCUMENT_READ_FAILED_CODE, UserDocError, UserDocId, type UserDocRef, type UserDocStore } from '@deepseek-ai/dsh-userdoc'
+import { DOCUMENT_NOT_FOUND_CODE, DOCUMENT_READ_FAILED_CODE, UserDocError, UserDocId, UserDocStore, type UserDocRef, type UserDocReadRange } from '@deepseek-ai/dsh-userdoc'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import * as ToolUserDoc from '@deepseek-ai/dsh-tool-userdoc'
 import { USERDOC_NOT_TEXT_CODE, USERDOC_PERSONAL_SCOPE_UNAVAILABLE_CODE, USERDOC_TOOL_FAILED_CODE, USERDOC_TOOL_NO_AGENT_CODE } from '../src/index.ts'
@@ -64,7 +64,12 @@ function stream(value: Uint8Array, pending = false): ReadableStream<Uint8Array> 
 }
 
 function fakeStore(contents: Map<string, Uint8Array> = new Map()): UserDocStore {
-  return {
+  const sample = (id: UserDocId) => {
+    const ref = refs.find(candidate => candidate.docId === id)!
+    const bytes = contents.get(String(id)) ?? new TextEncoder().encode('one\ntwo\nthree')
+    return { ref: { ...ref, bytes: bytes.length }, bytes }
+  }
+  return Object.assign(Object.create(UserDocStore.prototype) as UserDocStore, {
     limits: {
       maxFileBytes: null,
       maxFilesPerMessage: 20,
@@ -73,17 +78,12 @@ function fakeStore(contents: Map<string, Uint8Array> = new Map()): UserDocStore 
       upload: { protocol: 'resumable-v1', chunkBytes: 65536, sessionTtlMs: 86_400_000, resumable: true },
     },
     list: vi.fn(async () => refs),
-    stat: vi.fn(async (id: UserDocId) => {
-      const ref = refs.find(candidate => candidate.docId === id)
-      if (ref === undefined) throw new Error(`missing ${String(id)}`)
-      return ref
+    stat: vi.fn(async (id: UserDocId) => sample(id).ref),
+    openRead: vi.fn(async (id: UserDocId, range?: UserDocReadRange) => {
+      const { ref, bytes } = sample(id)
+      return { ref, body: stream(range === undefined ? bytes : bytes.slice(range.start, range.end + 1)) }
     }),
-    openRead: vi.fn(async (id: UserDocId) => {
-      const ref = refs.find(candidate => candidate.docId === id)
-      if (ref === undefined) throw new Error(`missing ${String(id)}`)
-      return { ref, body: stream(contents.get(String(id)) ?? new TextEncoder().encode('one\ntwo\nthree')) }
-    }),
-  } as unknown as UserDocStore
+  })
 }
 
 function fakeAgent(ctx: Context, id = 'tool-userdoc-session'): Agent {
@@ -91,14 +91,14 @@ function fakeAgent(ctx: Context, id = 'tool-userdoc-session'): Agent {
   return { id: session.id, session } as unknown as Agent
 }
 
-async function setup(store = fakeStore()): Promise<{ ctx: Context; agent: Agent }> {
+async function setup(store = fakeStore(), limits = LIMITS): Promise<{ ctx: Context; agent: Agent }> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolExecutor)
   ctx.provide('userDocs', store as never)
-  await ctx.plugin(ToolUserDoc, LIMITS)
+  await ctx.plugin(ToolUserDoc, limits)
   return { ctx, agent: fakeAgent(ctx) }
 }
 
@@ -198,6 +198,24 @@ describe('personal user-document tool registration', () => {
 })
 
 describe('userdoc_list', () => {
+  it('requests just the filtered page when the full inventory exceeds the metadata budget', async () => {
+    const store = fakeStore()
+    const page = vi.fn().mockResolvedValue({ documents: [refs[0]], totalDocuments: 3 })
+    Object.assign(store, { listPage: page })
+    const full = vi.spyOn(store, 'list').mockRejectedValue(new Error('Full inventory does not fit'))
+    const { ctx, agent } = await setup(store)
+    const result = await call(ctx, agent, 'userdoc_list', {
+      query: ' REPORTS/ ', directory: 'reports', offset: 1, limit: 1,
+    })
+    expect(result.isError).toBe(false)
+    expect(page).toHaveBeenCalledExactlyOnceWith({
+      query: 'REPORTS/', directoryId: 'reports', offset: 1, limit: 1,
+    }, expect.any(AbortSignal))
+    expect(full).not.toHaveBeenCalled()
+    expect(text(result)).toContain('Personal documents (2-2 of 3):')
+    expect(text(result)).toContain('offset=2')
+  })
+
   it('lists all personal documents with folders and stable ids', async () => {
     const { ctx, agent } = await setup()
     const result = await call(ctx, agent, 'userdoc_list', {})
@@ -299,6 +317,74 @@ describe('userdoc_list', () => {
 })
 
 describe('userdoc_read', () => {
+  it('resumes beyond an exact byte window without rereading earlier lines', async () => {
+    const first = 'a'.repeat(15) + '\n' + 'b'.repeat(14) + '\r\n'
+    const data = new TextEncoder().encode(first + '第三行\nfour')
+    const store = fakeStore()
+    const ref = { ...refs[1]!, bytes: data.byteLength }
+    vi.spyOn(store, 'stat').mockResolvedValue(ref)
+    const open = vi.spyOn(store, 'openRead').mockImplementation(async (_id, range) => ({
+      ref, body: stream(range === undefined ? data : data.slice(range.start, range.end + 1)),
+    }))
+    const { ctx, agent } = await setup(store)
+    const request = { doc_id: 'notes.txt' }
+    const page = text(await call(ctx, agent, 'userdoc_read', request))
+    expect(page).toContain('offset=3')
+    const cursor = /cursor="([^"]+)"/u.exec(page)?.[1]
+    const next = text(await call(ctx, agent, 'userdoc_read', { ...request, offset: 3, cursor }))
+    expect(next).toContain('3: 第三行\n4: four')
+    expect(next).not.toContain('More content')
+    expect(open.mock.calls).toEqual([['notes.txt', { start: 0, end: 31 }], ['notes.txt', { start: 32, end: 63 }]])
+  })
+
+  it('stops without a cursor for empty documents and a character wider than the byte cap', async () => {
+    const store = fakeStore(new Map([['notes.txt', new Uint8Array()], ['reports/annual.txt', new TextEncoder().encode('🙂ok')]]))
+    const { ctx, agent } = await setup(store, { ...LIMITS, maxReadBytes: 1 })
+    const empty = await call(ctx, agent, 'userdoc_read', { doc_id: 'notes.txt' })
+    expect(empty.isError).toBe(false)
+    expect(text(empty)).toContain('No lines available at offset 1.')
+    expect(text(empty)).not.toContain('cursor=')
+    const short = await call(ctx, agent, 'userdoc_read', { doc_id: 'reports/annual.txt' })
+    expect(short.isError).toBe(false)
+    expect(text(short)).toContain('Increase maxReadBytes')
+    expect(text(short)).not.toContain('cursor=')
+  })
+
+  it.each(['🙂', 'ࠀ'])('resumes a partial line before the split lead byte of %s', async (character) => {
+    const data = new TextEncoder().encode('\uFEFF' + 'x'.repeat(28) + character + ' end\nlast')
+    const { ctx, agent } = await setup(fakeStore(new Map([['notes.txt', data]])))
+    const request = { doc_id: 'notes.txt' }
+    const page = text(await call(ctx, agent, 'userdoc_read', request))
+    expect(page).toContain('1: ' + 'x'.repeat(28))
+    const cursor = /cursor="([^"]+)"/u.exec(page)?.[1]
+    expect(cursor).toMatch(/^31:1:partial:/u)
+    const next = text(await call(ctx, agent, 'userdoc_read', { ...request, cursor }))
+    expect(next).toContain(`1 (continued): ${character} end\n2: last`)
+    expect(next).not.toContain('More content')
+  })
+
+  it('resumes split CRLF once, preserves a later BOM and checks cursor consistency', async () => {
+    const data = new TextEncoder().encode('x'.repeat(31) + '\r\n\uFEFFtwo\nthree')
+    const store = fakeStore(new Map([['notes.txt', data], ['reports/annual.txt', data]]))
+    const { ctx, agent } = await setup(store)
+    const request = { doc_id: 'notes.txt' }
+    const page = text(await call(ctx, agent, 'userdoc_read', request))
+    const cursor = /cursor="([^"]+)"/u.exec(page)?.[1]
+    expect(cursor).toMatch(/^32:2:cr:/u)
+    const next = text(await call(ctx, agent, 'userdoc_read', { ...request, cursor }))
+    expect(next).toContain('2: \uFEFFtwo\n3: three')
+    const read = ctx.tools.get('userdoc_read')
+    expect(read?.presentCall?.({ ...request, cursor })).toMatchObject({ locations: [{ line: 2 }] })
+    const other = { ...refs[1]!, bytes: data.length, modifiedAt: 4 }
+    expect((await call(ctx, agent, 'userdoc_read', { ...request, cursor, offset: 1 })).isError).toBe(true)
+    expect((await call(ctx, agent, 'userdoc_read', { doc_id: 'reports/annual.txt', cursor })).isError).toBe(true)
+    expect((await call(ctx, agent, 'userdoc_read', { ...request, cursor: 'incomplete' })).isError).toBe(true)
+    vi.spyOn(store, 'openRead').mockResolvedValueOnce({ ref: other, body: stream(data.slice(32)) })
+    expect((await call(ctx, agent, 'userdoc_read', { ...request, cursor })).isError).toBe(true)
+    vi.spyOn(store, 'stat').mockResolvedValueOnce(other)
+    expect((await call(ctx, agent, 'userdoc_read', { ...request, cursor })).isError).toBe(true)
+  })
+
   it('returns line-numbered UTF-8 content and supports continuation offsets', async () => {
     const contents = new Map([['reports/annual.txt', new TextEncoder().encode('第一行\n第二行\n第三行')]])
     const { ctx, agent } = await setup(fakeStore(contents))
@@ -319,7 +405,8 @@ describe('userdoc_read', () => {
     expect(text(bounded)).not.toContain('\uFFFD')
     expect(text(bounded)).toContain('More content is available.')
     const empty = await call(ctx, agent, 'userdoc_read', { doc_id: 'notes.txt', offset: 99 })
-    expect(text(empty)).toContain('No lines available at offset 99.')
+    expect(text(empty)).toContain('offset=99, cursor=')
+    expect(text(empty)).not.toContain('No lines available')
   })
 
   it('rejects malformed ids, binary content, and invalid windows', async () => {

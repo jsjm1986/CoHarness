@@ -48,7 +48,8 @@ function matchOffsets(content: string, search: string): number[] {
     const match = content.indexOf(search, offset)
     if (match < 0) return offsets
     offsets.push(match)
-    offset = match + search.length
+    // Uniqueness counts distinct starting positions, including overlaps.
+    offset = match + 1
   }
 }
 
@@ -144,11 +145,15 @@ function formatFileView(
   maxOutputChars: number,
   viewRange?: number[],
 ): string {
-  const allLines = content.split('\n')
-  let lines = allLines
+  let totalLines = 1
+  let lineStart = 0
+  for (let index = content.indexOf('\n'); index >= 0; index = content.indexOf('\n', index + 1)) {
+    totalLines += 1
+    if (totalLines === viewRange?.[0]) lineStart = index + 1
+  }
   let initialLine = 1
   let finalLine: number | undefined
-  let prompt = `Here's the content of ${path} with line numbers (which has a total of ${allLines.length} lines)`
+  let prompt = `Here's the content of ${path} with line numbers (which has a total of ${totalLines} lines)`
   if (viewRange !== undefined) {
     const [requestedInitialLine, requestedFinalLine] = viewRange
     if (
@@ -161,14 +166,14 @@ function formatFileView(
     }
     initialLine = requestedInitialLine
     finalLine = requestedFinalLine
-    if (initialLine < 1 || initialLine > allLines.length) {
+    if (initialLine < 1 || initialLine > totalLines) {
       throw new ToolArgsError([
-        `Invalid \`view_range\`: [${viewRange.join(', ')}]. Its first element \`${initialLine}\` should be within the range of lines of the file: [1, ${allLines.length}]`,
+        `Invalid \`view_range\`: [${viewRange.join(', ')}]. Its first element \`${initialLine}\` should be within the range of lines of the file: [1, ${totalLines}]`,
       ])
     }
-    if (finalLine > allLines.length) {
+    if (finalLine > totalLines) {
       throw new ToolArgsError([
-        `Invalid \`view_range\`: [${viewRange.join(', ')}]. Its second element \`${finalLine}\` should be smaller than the number of lines in the file: \`${allLines.length}\``,
+        `Invalid \`view_range\`: [${viewRange.join(', ')}]. Its second element \`${finalLine}\` should be smaller than the number of lines in the file: \`${totalLines}\``,
       ])
     }
     if (finalLine !== -1 && finalLine < initialLine) {
@@ -176,15 +181,18 @@ function formatFileView(
         `Invalid \`view_range\`: [${viewRange.join(', ')}]. Its second element \`${finalLine}\` should be larger or equal than its first \`${initialLine}\``,
       ])
     }
-    lines = finalLine === -1
-      ? allLines.slice(initialLine - 1)
-      : allLines.slice(initialLine - 1, finalLine)
     prompt += ` with view_range=[${initialLine}, ${finalLine}]`
   }
-  const numbered = lines
-    .map((line, index) => `${String(initialLine + index).padStart(6, ' ')}  ${line}`)
-    .join('\n')
-  return maybeTruncate(`${prompt}:\n${numbered}\n`, maxOutputChars)
+  let result = `${prompt}:\n`
+  const last = finalLine === undefined || finalLine === -1 ? totalLines : finalLine
+  for (let line = initialLine; line <= last && result.length <= maxOutputChars; line += 1) {
+    const next = content.indexOf('\n', lineStart)
+    const lineEnd = next < 0 ? content.length : next
+    const limit = lineStart + maxOutputChars - result.length + 1
+    result += `${String(line).padStart(6, ' ')}  ${content.slice(lineStart, Math.min(lineEnd, limit))}\n`
+    lineStart = lineEnd + 1
+  }
+  return maybeTruncate(result, maxOutputChars)
 }
 
 async function listDirectory(
@@ -193,9 +201,18 @@ async function listDirectory(
   maxOutputChars: number,
   exec: ToolRunContext,
 ): Promise<string> {
-  async function visit(dir: FsTarget, depth: number): Promise<string[]> {
-    const entries = await ctx.fs.listDir(dir, exec.signal)
-    const rows: string[] = []
+  // Charge filtered names against the same budget at both depths. One extra entry detects truncation.
+  const budget = { remaining: maxOutputChars, clipped: false }
+  const rows = [`d\t${target.displayPath}`]
+  async function visit(dir: FsTarget, depth: number): Promise<void> {
+    if (budget.remaining === 0) {
+      budget.clipped = true
+      return
+    }
+    const children = await ctx.fs.listDir(dir, exec.signal, Math.min(Number.MAX_SAFE_INTEGER, budget.remaining + 1))
+    if (children.length > budget.remaining) budget.clipped = true
+    const entries = children.slice(0, budget.remaining)
+    budget.remaining -= entries.length
     for (const entry of entries.filter(candidate =>
       !candidate.name.startsWith('.')
       && candidate.name !== 'node_modules'
@@ -208,18 +225,20 @@ async function listDirectory(
       const type = entry.type === 'directory' ? 'd' : entry.type === 'file' ? 'f' : '?'
       rows.push(`${type}\t${entry.target.displayPath}`)
       if (entry.type === 'directory' && depth < 2) {
-        rows.push(...await visit(entry.target, depth + 1))
+        await visit(entry.target, depth + 1)
       }
     }
-    return rows
   }
-  const rows = [`d\t${target.displayPath}`, ...await visit(target, 1)]
+  await visit(target, 1)
   rows.sort((left, right) => {
     const leftPath = left.slice(left.indexOf('\t') + 1)
     const rightPath = right.slice(right.indexOf('\t') + 1)
     return codepointCompare(leftPath, rightPath)
   })
-  const listing = maybeTruncate(rows.join('\n') + '\n', maxOutputChars)
+  const content = rows.join('\n') + '\n'
+  const listing = budget.clipped && content.length <= maxOutputChars
+    ? content + '<response clipped>'
+    : maybeTruncate(content, maxOutputChars)
   return `Here're the files and directories up to 2 levels deep in ${target.displayPath}, excluding hidden items, node_modules, and Python cache directories:\n${listing}\n`
 }
 
@@ -241,7 +260,7 @@ async function viewPath(
   if (info.type !== 'file') {
     throw new FsError(`cannot view "${target.displayPath}": not a regular file or directory`, 'FS_NOT_REGULAR_FILE')
   }
-  const content = await ctx.fs.readText(target, exec.signal)
+  const content = await ctx.fs.readEditText(target, exec.signal)
   ctx.emit('fs/observed', target, { kind: 'present', version: info.version }, exec)
   return formatFileView(target.displayPath, content, maxOutputChars, viewRange)
 }
@@ -283,6 +302,13 @@ async function createFile(
   return `New file created successfully at: ${target.displayPath}`
 }
 
+/** The compatibility editor matches original line endings, with the encoding mark kept outside the editable text. */
+async function readForReplacement(ctx: Context, target: FsTarget, signal: AbortSignal) {
+  const raw = await ctx.fs.readEditText(target, signal, undefined, { preserveBom: true })
+  const prefix = raw.startsWith('\uFEFF') ? '\uFEFF' : ''
+  return { prefix, before: raw.slice(prefix.length) }
+}
+
 async function replaceInFile(
   ctx: Context,
   policy: MutationPolicy,
@@ -303,7 +329,7 @@ async function replaceInFile(
   if (info.type !== 'file') {
     throw new FsError(`cannot edit "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
   }
-  const before = await ctx.fs.readEditText(target, exec.signal)
+  const { prefix, before } = await readForReplacement(ctx, target, exec.signal)
   const offsets = matchOffsets(before, oldValue)
   const offset = offsets[0]
   if (offset === undefined) {
@@ -324,7 +350,7 @@ async function replaceInFile(
     await ctx.serial('fs/authorize-target', ctx.fs.processPath(target), 'write')
     outcome = await ctx.fs.writeText(
       target,
-      before.slice(0, offset) + newValue + before.slice(offset + oldValue.length),
+      prefix + before.slice(0, offset) + newValue + before.slice(offset + oldValue.length),
       intent === undefined
         ? { kind: 'replaceIfVersion', version: info.version }
         : { kind: 'replaceIfVersion', version: intent.version },
@@ -355,7 +381,7 @@ async function insertInFile(
   if (info.type !== 'file') {
     throw new FsError(`cannot insert into "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
   }
-  const before = await ctx.fs.readEditText(target, exec.signal)
+  const { prefix, before } = await readForReplacement(ctx, target, exec.signal)
   const lines = before.split('\n')
   if (!Number.isInteger(insertLine) || insertLine < 0 || insertLine > lines.length) {
     throw new ToolArgsError([
@@ -373,7 +399,7 @@ async function insertInFile(
   let outcome
   try {
     await ctx.serial('fs/authorize-target', ctx.fs.processPath(target), 'write')
-    outcome = await ctx.fs.writeText(target, after, expected, exec.signal, sandboxPolicy)
+    outcome = await ctx.fs.writeText(target, prefix + after, expected, exec.signal, sandboxPolicy)
   } catch (error: unknown) {
     throw policy.mapError(error, sandboxPolicy)
   }

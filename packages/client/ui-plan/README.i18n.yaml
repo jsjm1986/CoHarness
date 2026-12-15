@@ -4,7 +4,7 @@
 #   pnpm run verify-translation-pairing --write packages/client/ui-plan/README.md
 document:
   en: 2fc39655cfce660a4eae13775cf46ad546cbeff3
-  zh: 89610f248cfa57fd2f439f1cff435bbd93a18b06
+  zh: 44f2256c606cb1adb6c4bdfeca07739271854592
 /:
   en: 5abb1dcf34712512
   zh: 61495d48365178df
@@ -16,7 +16,7 @@ document:
   zh: 57ffbbfa1bcbdff4
 /deepseek-ai-dsh-client-ui-plan/table-of-contents:
   en: b4683d2a53256fda
-  zh: c0049950bcb4d89e
+  zh: 91059ed6b5b613c1
 /deepseek-ai-dsh-client-ui-plan/model-experience:
   en: 7258ebe3500a48fa
   zh: 033220a5061618bc
@@ -28,4 +28,4 @@ document:
   zh: ef70f2be9be27091
 /deepseek-ai-dsh-client-ui-plan/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
-  zh: 4438af76c19be347
+  zh: 3bb0c20c93f16f98

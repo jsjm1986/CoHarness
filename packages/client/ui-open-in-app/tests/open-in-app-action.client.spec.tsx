@@ -74,6 +74,7 @@ function bench(over: {
     useWorkspaces: vi.fn() as never,
     useOpenInAppApps: useSelector(apps),
     useOpenInAppChoice: useSelector(choice),
+    retryLoad: vi.fn(),
     launch,
     choose,
     iconUrl: (appId: string) => `open-in-app/icon/${appId}`,
@@ -84,6 +85,16 @@ function bench(over: {
 }
 
 describe('OpenInAppAction visibility', () => {
+  it('offers a catalog retry for the local workspace without launching an app', () => {
+    const { props, launch } = bench({ cwd: '/work' })
+    const view = render(<OpenInAppAction {...props} useOpenInAppApps={select => select('failed')} />)
+    fireEvent.click(screen.getByRole('button', { name: /重试/ }))
+    expect(props.retryLoad).toHaveBeenCalledOnce()
+    expect(launch).not.toHaveBeenCalled()
+    view.rerender(<OpenInAppAction {...props} useOpenInAppApps={select => select('failed')} localTarget={() => false} />)
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
   it('renders nothing before availability arrives, with no apps, without a cwd, and for unnameable ids', () => {
     for (const over of [
       { apps: null, cwd: '/w' },
@@ -309,7 +320,7 @@ describe('OpenInAppAction launching', () => {
   })
 
   it('falls back to the generic icon after a failed image load', async () => {
-    const b = bench({ apps: ['terminal'], cwd: '/w/dir' })
+    const b = bench({ apps: ['terminal', 'cursor'], choice: 'terminal', cwd: '/w/dir' })
     const { container } = render(<OpenInAppAction {...b.props} />)
     const img = container.querySelector('img')
     expect(img?.getAttribute('src')).toBe('open-in-app/icon/terminal')
@@ -318,5 +329,9 @@ describe('OpenInAppAction launching', () => {
       expect(container.querySelector('img')).toBeNull()
       expect(container.querySelector('svg rect')).not.toBeNull()
     })
+    act(() => { b.choice.set('cursor') })
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('open-in-app/icon/cursor')
+    act(() => { b.choice.set('terminal') })
+    expect(container.querySelector('img')).toBeNull()
   })
 })

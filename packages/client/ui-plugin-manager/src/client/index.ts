@@ -145,6 +145,7 @@ export function apply(ctx: ClientContext): void {
     const disposeNavigation = ctx.reflect.provide('pluginNavigation', {
       openItem: (itemId: string) => {
         ctx.layout.selectPanel(PANEL_ID)
+        instance.actions.setTab('installed')
         instance.actions.setView({ kind: 'item', id: itemId })
       },
       openBundle: (packageName: string) => {

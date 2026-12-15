@@ -133,6 +133,8 @@ export const zh = {
   roleAdmin: '管理员',
   roleUser: '普通用户',
   permissionAria: '{name} 目录权限',
+  memberChangeVisible: '成员名单已更新，尚未确认变更是否生效。{error}',
+  memberRefreshFailed: '{error} 无法刷新成员名单。{reason}',
   permissionNone: '无权限',
   permissionRo: '只读',
   permissionRw: '读写',
@@ -165,6 +167,8 @@ export const zh = {
   // Rename dialog
   renameDialogTitle: '重命名项目',
   renameDialogDescription: '项目路径和成员权限不会改变。',
+  renameDuplicate: '项目名称已存在，请换一个名称。',
+  renameDuplicateNamed: '项目名称“{name}”已存在，请换一个名称。',
   saveName: '保存名称',
   projectNameLabel: '项目名称',
 
@@ -317,6 +321,8 @@ export const en = {
   roleAdmin: 'Admin',
   roleUser: 'User',
   permissionAria: 'Directory access for {name}',
+  memberChangeVisible: 'The member list shows the change. We could not confirm whether it took effect. {error}',
+  memberRefreshFailed: '{error} Could not refresh the member list. {reason}',
   permissionNone: 'None',
   permissionRo: 'Read-only',
   permissionRw: 'Read-write',
@@ -349,6 +355,8 @@ export const en = {
   // Rename dialog
   renameDialogTitle: 'Rename project',
   renameDialogDescription: 'The project path and member permissions stay unchanged.',
+  renameDuplicate: 'duplicate project name',
+  renameDuplicateNamed: 'duplicate project name: {name}',
   saveName: 'Save name',
   projectNameLabel: 'Project name',
 

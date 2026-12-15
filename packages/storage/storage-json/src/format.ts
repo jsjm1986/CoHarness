@@ -1,8 +1,8 @@
 /**
- * On-disk JSON unit format: the file is always the current net state, kept
- * human-readable (pretty-printed, stable key order from insertion) — that
- * legibility is this backend's reason to exist. `single`-layout units are
- * one document with a unit header; `per-record`-layout units are a directory
+ * Each unit stores its current state as pretty-printed JSON. The `single`
+ * layout uses one document with a unit header. For table names and record
+ * keys, array-index keys come first in ascending numeric order, followed by
+ * other strings in insertion order. The `per-record` layout uses a directory
  * with one version-stamped document per record (`<table>/<key>.json`) plus a
  * `global.json` for the global slot, so a write rewrites one record instead
  * of the whole unit.

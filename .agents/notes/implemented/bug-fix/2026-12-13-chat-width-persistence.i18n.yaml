@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-chat-width-persistence.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-chat-width-persistence.md
+document:
+  en: aff7caba3b3f94bac42c7740df266ec2d268ca86
+  zh: 5b8527257d9efc4f8bdd1d0f3478d6a4e54a96a5
+/agent-note-saving-a-fixed-chat-width:
+  en: 6f6cc16dbb718f77
+  zh: a02b4f2b1a86efe1
+/agent-note-saving-a-fixed-chat-width/problem:
+  en: a9498a9b79766309
+  zh: 5123ad88ca299563
+/agent-note-saving-a-fixed-chat-width/decision:
+  en: 3fbdc43a12cd5253
+  zh: dd344ab76532caa4
+/agent-note-saving-a-fixed-chat-width/alternatives-considered:
+  en: c4391dd07ad4b8ae
+  zh: 230bddbe7fac8579
+/agent-note-saving-a-fixed-chat-width/consequences:
+  en: 0e986d6252f8c1f2
+  zh: 6719d0d697feadb3

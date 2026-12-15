@@ -171,8 +171,9 @@ export class TurnRecorder {
    * {@link settled} afterwards so the tool cannot overtake the capture.
    * @param name - wire tool name.
    * @param args - parsed call arguments.
+   * @param cwd - current directory for this call. The original workspace still anchors the review.
    */
-  capture(name: string, args: unknown): void {
+  capture(name: string, args: unknown, cwd?: string): void {
     const path = mutationPath(name, args)
     if (path === undefined) return
     const state = this.state
@@ -181,8 +182,8 @@ export class TurnRecorder {
       if (paths === undefined) return
       let absolute: string
       /* v8 ignore else -- the POSIX execution world is exercised only by POSIX-gated suites. */
-      if (this.env.execution === undefined) absolute = await canonicalPath(resolve(paths.cwd, path))
-      else absolute = await this.env.execution.canonical(path, signal)
+      if (this.env.execution === undefined) absolute = await canonicalPath(resolve(cwd ?? paths.cwd, path))
+      else absolute = await this.env.execution.canonical(path, signal, cwd)
       if (state.captures.has(absolute)) return
       const capture = await this.captureFile(absolute, signal)
       if (capture !== undefined) state.captures.set(absolute, capture)

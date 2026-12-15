@@ -301,7 +301,7 @@ function rowTexts(section: HTMLElement): string[] {
 /** Geometry of 200px sections `gap` pixels apart, with a short final page whose scroll position is clamped by the viewport. */
 function fileViewport(m: ReturnType<typeof mount>, gap = 0) {
   const nodes = [...m.view.container.querySelectorAll<HTMLElement>('[data-forge-diff-file]')]
-  const viewport = m.view.getByRole('region', { name: `All ${nodes.length} files` })
+  const viewport = m.view.getByRole('region', { name: `All files (${nodes.length})` })
   const step = 200 + gap
   vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 300))
   nodes.forEach((node, index) => {
@@ -473,7 +473,7 @@ describe('ChangesTab local reads', () => {
     expect(m.view.getByRole('button', { name: 'Base branch: origin/main' })).toBeTruthy()
     expect(m.view.getByText(en['diff.base.uncommitted'])).toBeTruthy()
     expect(m.view.getByRole('status').textContent).toBe('2 more untracked files are not listed')
-    expect(m.view.getByRole('button', { name: 'All 6 files' })).toBeTruthy()
+    expect(m.view.getByRole('button', { name: 'All files (6)' })).toBeTruthy()
     expect(m.view.container.querySelector(`.${css.totals}`)?.textContent).toBe('+4−3')
     const badge = (path: string): string | null => m.section(path).querySelector(`.${css.badge}`)?.textContent ?? null
     expect(badge('src/app.ts')).toBeNull()
@@ -524,6 +524,12 @@ describe('ChangesTab local reads', () => {
     expect(m.faces.localDiff.mock.calls.map(([scope]) => scope.kind)).toEqual(['branch', 'staged', 'unstaged', 'uncommitted'])
   })
 
+  it('starts the local fallback on uncommitted changes without reading the branch', async () => {
+    const m = mount({ params: { scope: 'uncommitted' } })
+    await settle()
+    expect(m.faces.localDiff.mock.calls.map(([scope]) => scope.kind)).toEqual(['uncommitted'])
+  })
+
   it('names a detached HEAD by its commit, and the automatic choice while the panel has no fork point', async () => {
     const m = mount({ state: ready({}, { branch: null, commit: 'abc1234' }) })
     await settle()
@@ -540,7 +546,7 @@ describe('ChangesTab local reads', () => {
     await settle()
     expect(m.view.getByRole('status').textContent).toBe(message)
     expect(m.view.queryByRole('button', { name: en.retry })).toBeNull()
-    expect(m.view.getByRole('button', { name: 'All 0 files' }).hasAttribute('disabled')).toBe(true)
+    expect(m.view.getByRole('button', { name: 'All files (0)' }).hasAttribute('disabled')).toBe(true)
   })
 
   it.each([['en', en], ['zh', zh]] as const)('explains a filter configuration failure in %s and retries the comparison', async (_locale, dictionary) => {
@@ -902,7 +908,7 @@ describe('ChangesTab layout', () => {
     try {
       const m = mount()
       await settle()
-      const scrollport = m.view.getByRole('region', { name: `All ${LOCAL.files.length} files` })
+      const scrollport = m.view.getByRole('region', { name: `All files (${LOCAL.files.length})` })
       const resize = observed.get(scrollport)
       if (resize === undefined) throw new Error('Diff scrollport has no size observer')
       const split = m.view.getByRole('button', { name: en['diff.splitAria'] })
@@ -1015,18 +1021,39 @@ describe('ChangesTab layout', () => {
     const m = mount()
     await settle()
     fireEvent.click(within(m.section('docs/gone.txt')).getByRole('button', { name: 'Collapse gone.txt' }))
-    fireEvent.click(m.view.getByRole('button', { name: 'All 6 files' }))
+    fireEvent.click(m.view.getByRole('button', { name: 'All files (6)' }))
     expect(m.view.getAllByRole('menuitem').map(item => item.getAttribute('aria-label'))).toEqual([
       'assets', 'assets/logo.png', 'docs', 'docs/gone.txt', 'lib', 'lib/a.txt → lib/b.txt', 'logs', 'logs/big.log', 'src', 'src/app.ts', 'src/new.ts',
     ])
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    fireEvent.click(m.view.getByRole('button', { name: 'All 6 files' }))
+    fireEvent.click(m.view.getByRole('button', { name: 'All files (6)' }))
     fireEvent.click(m.view.getByRole('menuitem', { name: 'docs/gone.txt' }))
     expect(m.view.queryAllByRole('menuitem')).toEqual([])
     expect(m.section('docs/gone.txt').hasAttribute('data-expanded')).toBe(true)
     expect(scrolled).toHaveBeenCalledOnce()
     expect(scrolled.mock.contexts[0]).toBe(m.section('docs/gone.txt'))
     expect(scrolled).toHaveBeenCalledWith({ block: 'start' })
+  })
+
+  it('waits for a new local file on the same tab and forgets a confirmed missing target', async () => {
+    const m = mount()
+    await settle()
+    const navigate = (path: string, revision: number) => {
+      act(() => { m.navigation.set({ address: m.navigation.getSnapshot().address, params: { path }, revision }) })
+    }
+    const pending = deferred<RemoteResult<ForgeLocalDiff>>()
+    m.faces.localDiff.mockReturnValueOnce(pending.promise)
+    navigate('new.txt', 2)
+    expect(scrolled).not.toHaveBeenCalled()
+    pending.settle(ok({ ...LOCAL, files: [APP, file('new.txt')] }))
+    await settle()
+    expect(scrolled.mock.contexts).toEqual([m.section('new.txt')])
+    navigate('missing.txt', 3)
+    await settle()
+    m.faces.localDiff.mockResolvedValueOnce(ok({ ...LOCAL, files: [file('missing.txt')] }))
+    fireEvent.click(m.view.getByRole('button', { name: en['diff.refresh'] }))
+    await settle()
+    expect(scrolled).toHaveBeenCalledOnce()
   })
 
   it('scrolls once to the file each navigation names when its changes arrive', async () => {
@@ -1052,7 +1079,7 @@ describe('ChangesTab layout', () => {
     await settle()
     expect(m.view.getByText(en['diff.empty'])).toBeTruthy()
     expect(scrolled).not.toHaveBeenCalled()
-    expect(m.view.getByRole('button', { name: 'All 0 files' }).hasAttribute('disabled')).toBe(true)
+    expect(m.view.getByRole('button', { name: 'All files (0)' }).hasAttribute('disabled')).toBe(true)
     expect(m.view.getByRole('button', { name: en['diff.expandAll'] }).hasAttribute('disabled')).toBe(true)
     expect(m.view.queryByRole('status')).toBeNull()
   })
@@ -1155,7 +1182,7 @@ describe('ChangesTab actions', () => {
     await settle()
     const section = m.section('src/app.ts')
     if (kind === 'file') menu(m, 'src/app.ts')
-    else fireEvent.click(m.view.getByRole('button', { name: kind === 'scope' ? 'Branch' : 'All 6 files' }))
+    else fireEvent.click(m.view.getByRole('button', { name: kind === 'scope' ? 'Branch' : 'All files (6)' }))
     expect(within(document.body).getByRole('menu')).toBeTruthy()
     act(() => { m.visibility.set(false) })
     expect(within(document.body).queryByRole('menu')).toBeNull()
@@ -1385,6 +1412,16 @@ describe('line review actions', () => {
     }
     return { ...m, sectionQueries: section, publish }
   }
+  it('keeps an unfinished line comment in the folded file until the user dismisses it', async () => {
+    const { sectionQueries: section } = await comment()
+    const input = section.getByRole('textbox')
+    fireEvent.click(section.getByRole('button', { name: 'Collapse app.ts' }))
+    expect(section.queryByRole('textbox')).toBeNull()
+    fireEvent.click(section.getByRole('button', { name: 'Expand app.ts' }))
+    expect(section.getByRole('textbox')).toBe(input)
+    expect(input).toHaveProperty('value', 'Check the guard')
+  })
+
   it.each(['stale', 'unsupported', 'failed'] as const)('retains the draft after a known %s refusal and permits a later deliberate publish', async (code) => {
     const m = await comment({ setup: (faces) => { faces.submitReview.mockResolvedValueOnce(ok({ ok: false, code, message: 'Denied' })) } })
     m.publish()
@@ -1785,6 +1822,21 @@ describe('ChangesTab review layers', () => {
   const MANIFEST = file('package.json', { layer: 'interface', digest: 'manifest-1' })
   const LAYERED: ForgeLocalDiff = { base: BASE, files: [APP, SPEC, MANIFEST], omitted: 0 }
 
+  it('preserves choices outside the current lens when expanding or folding all files', async () => {
+    const m = mount({ setup: (faces) => { faces.localDiff.mockResolvedValue(ok(LAYERED)) } })
+    await settle()
+    const lens = within(m.view.getByRole('radiogroup', { name: en['lens.aria'] }))
+    fireEvent.click(m.view.getByRole('button', { name: en['diff.collapseAll'] }))
+    fireEvent.click(within(m.section('src/app.ts')).getByRole('button', { name: 'Expand app.ts' }))
+    fireEvent.click(lens.getByRole('radio', { name: /^Interface/ }))
+    fireEvent.click(m.view.getByRole('button', { name: en['diff.expandAll'] }))
+    fireEvent.click(m.view.getByRole('button', { name: en['diff.collapseAll'] }))
+    fireEvent.click(lens.getByRole('radio', { name: /^All/ }))
+    expect(m.section('src/app.ts').hasAttribute('data-expanded')).toBe(true)
+    expect(m.section('src/app.spec.ts').hasAttribute('data-expanded')).toBe(false)
+    expect(m.section('package.json').hasAttribute('data-expanded')).toBe(false)
+  })
+
   it('counts each lens, keeps the files of the chosen layer in the tree and the diff, and hides test files', async () => {
     const m = mount({ setup: (faces) => { faces.localDiff.mockResolvedValue(ok(LAYERED)) } })
     await settle()
@@ -1793,6 +1845,11 @@ describe('ChangesTab review layers', () => {
     expect(m.paths()).toEqual(['src/app.spec.ts', 'src/app.ts', 'package.json'])
 
     fireEvent.click(within(lens).getByRole('radio', { name: /^Interface/ }))
+    const diff = m.view.getByRole('region', { name: 'All files (1)' })
+    expect(diff.tabIndex).toBe(0)
+    diff.focus()
+    expect(document.activeElement).toBe(diff)
+
     expect(m.paths()).toEqual(['package.json'])
     expect(within(m.view.getByRole('navigation')).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['package.json'])
     fireEvent.click(within(lens).getByRole('radio', { name: /^Tests/ }))
@@ -1804,7 +1861,7 @@ describe('ChangesTab review layers', () => {
     expect(within(lens).getAllByRole('radio').map(radio => radio.textContent)).toEqual(['All2', 'Interface1', 'Implementation1', 'Tests'])
     fireEvent.click(within(lens).getByRole('radio', { name: /^Implementation/ }))
     expect(m.paths()).toEqual(['src/app.ts'])
-    expect(m.view.getByRole('button', { name: 'All 1 files' })).toBeDefined()
+    expect(m.view.getByRole('button', { name: 'All files (1)' })).toBeDefined()
     fireEvent.click(m.view.getByRole('button', { name: 'Review layer: Implementation' }))
     fireEvent.click(within(document.body).getByRole('menuitem', { name: 'Interface1' }))
     expect(m.paths()).toEqual(['package.json'])
@@ -2056,6 +2113,28 @@ describe('ChangesTab viewed marks the host keeps', () => {
     expect(box(m, 'src/app.ts', 'app.ts').disabled).toBe(false)
   })
 
+  it('keeps a refreshed mark when a reversal of an unconfirmed choice fails', async () => {
+    const reversal = Promise.withResolvers<RemoteResult<void>>()
+    const m = mount({ source, setup: (faces) => {
+      faces.changeRequestViewed.mockResolvedValue(hosted({ 'src/app.ts': 'unviewed' }))
+      faces.setFileViewed.mockResolvedValueOnce({ ok: false, error: new RemoteError('forgePanel/action-unknown', 'unknown', {}) })
+        .mockReturnValueOnce(reversal.promise)
+    } })
+    await settle()
+    const checkbox = () => box(m, 'src/app.ts', 'app.ts')
+    fireEvent.click(checkbox())
+    await settle()
+    expect(checkbox().checked).toBe(true)
+    fireEvent.click(checkbox())
+    fireEvent.click(m.view.getByRole('button', { name: en['diff.refresh'] }))
+    await settle()
+    expect(m.faces.changeRequestViewed).toHaveBeenCalledTimes(2)
+    expect(checkbox().disabled).toBe(true)
+    await act(async () => { reversal.resolve({ ok: false, error: new RemoteError('forgePanel/action-failed', 'refused', {}) }) })
+    expect(checkbox().disabled).toBe(false)
+    expect(checkbox().checked).toBe(false)
+  })
+
   it('keeps a mark the host may have saved and tells the reader to check', async () => {
     const m = mount({ source, setup: (faces) => {
       faces.changeRequestViewed.mockResolvedValue(hosted({}))
@@ -2178,6 +2257,24 @@ describe('ChangesTab commits', () => {
     expect((m.view.getByRole('button', { name: en['review.submit'] }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('keeps the commit range when reselecting Branch and clears it on a scope change', async () => {
+    const m = mount()
+    await settle()
+    const range = { from: '2'.repeat(40), to: '3'.repeat(40) }
+    act(() => { m.store.actions.committed(TAB, range) })
+    await settle()
+    const choose = (name: string) => {
+      fireEvent.click(m.view.getByRole('button', { name: 'Branch' }))
+      fireEvent.click(m.view.getByRole('menuitem', { name }))
+    }
+    choose(en['diff.scope.branch'])
+    expect(m.store.getSnapshot().byTab[TAB]?.commits).toEqual(range)
+    expect(m.view.queryByRole('menu')).toBeNull()
+    choose(en['diff.scope.staged'])
+    expect(m.store.getSnapshot().byTab[TAB]).toMatchObject({ scope: 'staged', commits: null })
+    await settle()
+  })
+
   it('lists the commits of the branch scope only, and offers every commit when chosen ones are gone or not one run', async () => {
     const m = mount({ setup: (faces) => {
       faces.localDiff.mockImplementation(async (scope) => {
@@ -2295,7 +2392,8 @@ describe('ChangesTab review threads', () => {
     expect(app.querySelector('[data-forge-outdated-threads]')?.textContent).toContain('1 outdated threads')
     fireEvent.click(within(card(m, 'outdated')!).getByRole('button', { name: en['thread.viewOriginal'] }))
     expect(m.faces.changeRequestText).toHaveBeenLastCalledWith(URL7, OLD, 'src/app.ts')
-    expect(m.section('docs/notes.txt').firstElementChild?.nextElementSibling?.getAttribute('data-forge-thread')).toBe('file-thread')
+    const fileBody = m.section('docs/notes.txt').firstElementChild?.nextElementSibling
+    expect(fileBody?.firstElementChild?.getAttribute('data-forge-thread')).toBe('file-thread')
     expect(m.section('docs/gone.txt').querySelector(`.${css.code}`)?.lastElementChild?.getAttribute('data-forge-thread')).toBe('beyond')
     for (const id of ['binary', 'oversized', 'renamed', 'large']) expect(card(m, id)).not.toBeNull()
     expect(within(m.view.getByRole('navigation')).getByTitle('4 unresolved threads').textContent).toBe('4')
@@ -2380,8 +2478,15 @@ describe('ChangesTab review threads', () => {
       fireEvent.click(m.view.getByRole('button', { name: 'Review threads, 13 in total' }))
       const list = m.view.getByRole('complementary')
       expect(document.activeElement).toBe(list)
+      const background = m.section('src/app.ts').closest('[inert]')!
+      expect(background.hasAttribute('inert')).toBe(true)
+      fireEvent.keyDown(list, { key: 'Escape' })
+      expect(background.hasAttribute('inert')).toBe(false)
+      const toggle = m.view.getByRole('button', { name: 'Review threads, 13 in total' })
+      expect(document.activeElement).toBe(toggle)
+      fireEvent.click(toggle)
       scrolled.mockClear()
-      fireEvent.click(list.querySelector('[data-forge-thread-item="on-row"]')!)
+      fireEvent.click(m.view.getByRole('complementary').querySelector('[data-forge-thread-item="on-row"]')!)
       expect(m.view.queryByRole('complementary')).toBeNull()
       expect(scrolled.mock.contexts).toContain(card(m, 'on-row'))
       expect(document.activeElement).toBe(card(m, 'on-row'))

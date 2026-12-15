@@ -66,7 +66,7 @@ export function WorkspaceDocumentPreview({ request, resource, read, pdfT, office
       initial.prepare(lifetime.signal)
     }
   }, [denied, initial, lifetime, office, resource.metadata])
-  const PdfBody = usePreviewViewer(loadPdfBody, !denied)
+  const PdfBody = usePreviewViewer(loadPdfBody, !denied, pdfT('viewerUnavailable'), pdfT('retry'))
   const bytes = result?.bytes
   const data = useMemo(() => bytes === undefined ? undefined : workspaceFileBytes(bytes), [bytes])
   const code = (error as { code?: unknown } | undefined)?.code

@@ -7,11 +7,11 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-位于 `ctx.sessionQuery` 之上、经工作区授权的模型工具。该 opt-in 包只依赖统一接口，并注册 `session_search`、`session_event_search`、`session_trace`、`session_event_trace`、`session_handoff` 和 `session_event_read`；`standard` 代理预设会挂载它。
+位于 `ctx.sessionQuery` 之上、经工作区授权的模型工具。工具通过统一接口读取历史。交接时使用宿主提供的对等依赖 `@deepseek-ai/dsh-compaction` 识别检查点消息。包会注册 `session_search`、`session_event_search`、`session_trace`、`session_event_trace`、`session_handoff` 和 `session_event_read`；`standard` 代理预设会挂载它。
 
 ## 概述
 
-使用 `dsh-tool-session-query` 可让模型搜索既往会话、检查事件匹配、追踪会话或事件关系，并读取精确事件数据。它的六个只读工具返回无游标文本；只有目标会话的 `cwd` 与调用方完全相等时才允许跨会话访问。组合了 `collaboration` 服务时，每个跨会话目标还必须出现在绑定参与方的 `readableSessionIds` 集合中；没有绑定主体的轮次会拒绝一切跨会话目标。搜索会排除调用方会话，并在达到结果上限时要求模型缩小查询。`standard` 预设挂载本包，每次模型请求会增加固定指引与六个工具 schema。
+`standard` 预设在每次请求中加入指引和六个只读的 `ctx.sessionQuery` 工具。搜索排除发起会话，达到上限时要求缩小查询范围。结果为无游标文本。跨会话读取要求 `cwd` 完全相同。启用 `collaboration` 时必须绑定参与者，且目标须在其 `readableSessionIds` 内。基础和 Web 配置将 `session-query-sqlite` 设为 `openAt: never`。精确读取和关系追踪仍可用。全文搜索返回 `SESSION_QUERY_SEARCH_DISABLED`，直至后续配置层选择 `first-search` 或 `startup`。
 
 ## 目录
 
@@ -40,7 +40,7 @@ kind: "package-reference"
 
 搜索绝不公开提供方游标、偏移、分页大小或模型可控上限。由于一次搜索会在内部消费与世代绑定的提供方游标，两个搜索工具都与同级工具调用排他执行；三个精确跟踪/读取工具选择并行执行。每个精确执行器都将未更改的执行信号传递给授权和服务跟踪/读取，因此取消会等待协作式持久化清理，并保留信号的精确原因。工具边界上的时间戳要求显式 `Z` 或数字偏移，并转换为包含端点的 epoch 毫秒过滤器。
 
-`session_search` 始终省略调用方会话。请求的父 id 会被去重，并在 FTS 前根据调用方工作区权限——以及协作组合时的可读集合——检查；只有已授权 id 会到达提供方，而缺失、跨工作区和不可读猜测的行为完全相同，root 标记仍独立使用 OR。当前会话中的 `session_event_search` 会在调用它的步骤之前立即停止，因此当前 assistant 输出和已记录工具调用无法匹配自身。直接目标在跟踪、事件或标题读取前完成授权。血缘输出会用不含隐藏会话 id 的标记替换未授权祖先和后代边界；在共享项目工作区中，同样的遮蔽覆盖调用方不可读的成员会话。`session_handoff` 对已授权会话当前界面的末尾做续接简报：投影直接的用户与 assistant 对话、保留压缩检查点，返回字符受限的本地尾部，或在 `llm` 服务与路由目标可解析时返回单个辅助模型 capsule（涵盖目标、决策、文件、状态与下一步）；非空 capsule 必须以正常的 `stop` 结束。提供方错误、提供方取消、输出 token 耗尽、工具调用结束、缺失结束状态、空提取、界面超限、服务缺失或开关关闭都会回退到本地尾部。调用方取消与交接截止时间仍终止操作；披露内容前继续复核权限。
+`session_search` 始终省略调用方会话。请求的父 id 会被去重，并在 FTS 前根据调用方工作区权限——以及协作组合时的可读集合——检查；只有已授权 id 会到达提供方，而缺失、跨工作区和不可读猜测的行为完全相同，root 标记仍独立使用 OR。当前会话中的 `session_event_search` 会在调用它的步骤之前立即停止，因此当前 assistant 输出和已记录工具调用无法匹配自身。直接目标在跟踪、事件或标题读取前完成授权。血缘输出会用不含隐藏会话 id 的标记替换未授权祖先和后代边界；在共享项目工作区中，同样的遮蔽覆盖调用方不可读的成员会话。`session_handoff` 对已授权会话当前界面的末尾做续接简报：投影直接的用户与 assistant 对话、保留压缩检查点，返回字符受限的本地尾部，或在 `llm` 服务与路由目标可解析时返回单个辅助模型 capsule（涵盖目标、决策、文件、状态与下一步）；非空 capsule 必须以正常的 `stop` 结束。提供方错误、提供方取消、输出 token 耗尽、工具调用结束、缺失结束状态、空提取、界面超限、服务缺失或开关关闭都会回退到本地尾部。调用方取消与交接截止时间仍终止操作；披露内容前继续复核权限。本地预算包括角色标签、换行和省略说明。整条消息和省略说明放不下时，用省略号标识最近消息保留的末尾内容。
 
 每次辅助提取会在打开模型流之前，向调用方 Session 追加仅日志可见的 `session/handoff-llm-request`。它保留已授权的源 Session、请求的提供方／模型及完整输入消息，并按字面保留源文本。提供方默认值仍在现有流内解析；输入记录不声明提供方特定的 HTTP 请求体。输入记录失败会返回本地尾部，不派发模型请求。新增必读事件遵循[交接输入升级指南](../../../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/session-handoff-input/guide.zh.md)。
 

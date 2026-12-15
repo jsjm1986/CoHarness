@@ -33,6 +33,7 @@ import type { DraftDecorations } from '../contract/decorations.ts'
 import { attachmentErrorText, imageSizeText } from '../image-labels.ts'
 import { isImageMediaType } from '../service.ts'
 import { ContextMeter } from './ContextMeter.tsx'
+import { wheelDeltaY } from './ConversationRoot.tsx'
 import { PermissionSelect } from './PermissionSelect.tsx'
 import { SessionSettingsSheet, type SessionSettingsSection, type SessionSettingsSectionId } from './SessionSettingsSheet.tsx'
 import { isSafariBrowser, repairSafariTextareaLayout } from './safari.ts'
@@ -524,13 +525,14 @@ export const InputBar = memo(function InputBar({
     const el = scrollRef.current
     if (el === null) return
     const onWheel = (e: WheelEvent): void => {
+      if (e.ctrlKey || e.deltaY === 0) return
       const host = el.closest('[data-conversation-scroll]')
-      if (!(host instanceof HTMLElement) || e.deltaY === 0) return
+      if (!(host instanceof HTMLElement)) return
       const atTop = el.scrollTop <= 0
       const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 1
       if ((e.deltaY < 0 && !atTop) || (e.deltaY > 0 && !atEnd)) return
       e.preventDefault()
-      host.scrollTop += e.deltaY
+      host.scrollTop += wheelDeltaY(e, host)
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => { el.removeEventListener('wheel', onWheel) }

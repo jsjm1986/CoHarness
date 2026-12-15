@@ -30,14 +30,14 @@
       - button "Open folder reports": reports
       - 'button "More actions: folder reports"':
         - img
-    - group "Upload date 2026-08-16":
+    - group "Modified date 2026-08-16":
       - text: 2026-08-16
       - listitem:
         - checkbox "notes.txt"
         - button "Preview notes.txt": notes.txt 30.0 KB
         - 'button "More actions: notes.txt"':
           - img
-    - group "Upload date 2026-08-14":
+    - group "Modified date 2026-08-14":
       - text: 2026-08-14
       - listitem:
         - checkbox "brief.txt"

@@ -50,7 +50,7 @@
   - checkbox "Select this page"
   - text: "Visible only to you Folders: 0 · Documents: 21"
   - list "Document Manager":
-    - group "Upload date 2026-08-01":
+    - group "Modified date 2026-08-01":
       - text: 2026-08-01
       - listitem:
         - checkbox "f-01.txt"

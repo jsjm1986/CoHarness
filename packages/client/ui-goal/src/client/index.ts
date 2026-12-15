@@ -1,8 +1,8 @@
 /**
  * Goal dock and command-input presentation. Durable goal state comes from the
  * Session projection; process-local activation comes from Goal Remote reads
- * and forwarded events. Mutations read the current projected CAS ref at call
- * time. Goal creation belongs to the /goal Host command.
+ * and forwarded events. Objective edits use the revision at edit start.
+ * Other mutations use the current projection. The /goal command creates goals.
  */
 import type { ClientContext, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 // Type-only: pulls the generated Remote API and ctx.remote merge through the Client assembly boundary.
@@ -54,7 +54,7 @@ export function apply(ctx: ClientContext): void {
 
   const sessions = ctx.sessions
 
-  /** The session's current projected CAS ref, read at verb call time (no staleness fence: the RPC's CAS is the guard). */
+  /** Immediate actions use the latest projection. Draft edits carry their own opening revision. */
   const refOf = (sessionId: SessionId): GoalRef | undefined => {
     const face = sessions.binding(sessionId)?.session.projections.faceOf('goal')
     const projection = face?.getSnapshot() as GoalProjection | null | undefined
@@ -86,10 +86,9 @@ export function apply(ctx: ClientContext): void {
       })
       return {
         hooks: { goalActivation },
-        onEdit: async (objective) => {
-          const ref = refOf(sessionId)
-          if (ref === undefined) return noCurrentGoal
-          return await ctx.remote.goals.edit(sessionId, ref, { objective })
+        onEdit: async (objective, base) => {
+          if (refOf(sessionId)?.id !== base.id) return noCurrentGoal
+          return await ctx.remote.goals.edit(sessionId, base, { objective })
         },
         onPause: async () => {
           const ref = refOf(sessionId)

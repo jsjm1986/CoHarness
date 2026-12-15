@@ -133,9 +133,10 @@ export interface ISession {
    * Rename this session (explicit user title; pins it against automatic
    * regeneration).
    * @param title - raw title text (the host normalizes acceptance).
+   * @param options - reserve space for a generated fork number during normalization.
    * @returns the normalized accepted title and its event seq, or the business error.
    */
-  rename(title: string): Promise<RpcResult<{ title: string; seq: number }>>
+  rename(title: string, options?: { preserveForkNumber?: boolean }): Promise<RpcResult<{ title: string; seq: number }>>
   /**
    * Extend the history window backwards (older messages pagination).
    * The staged live session may perform the same operation in the background;

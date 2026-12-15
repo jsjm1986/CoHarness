@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write examples/acp-agent/README.md
 document:
-  en: 9b97712647a38b02623bc03ef7b3f0a673e296dd
-  zh: 2375d0cb09d739ec9d83a49fb2426487b86f937e
+  en: 65dd83b8dcf5fd11ffef85145119018deb2c1983
+  zh: 2767a8e6378bb36c4a953bf22f6a18da7907bdc8
 /acp-agent-example:
   en: 06b3832bd59d49b7
   zh: da90b0ecacc497fc
 /acp-agent-example/protocol-channel:
-  en: a880a52c0f46e818
-  zh: 693b5bb39cc5015f
+  en: 8aa3611d1c5736d5
+  zh: 8b0cf80b79fe1fa1
 /acp-agent-example/session-workspaces-and-permissions:
   en: 4dee5b8f25eaf1c3
   zh: c04f6f56a60821eb

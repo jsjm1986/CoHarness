@@ -322,15 +322,30 @@ describe('ProducedFiles row', () => {
   const capability = (
     canOpenPath: boolean | undefined,
     isLoopback = true,
-  ): Pick<ProducedFilesProps, 'isLoopback' | 'useHostDescription'> => {
+    showCodeDiff = true,
+  ): Pick<ProducedFilesProps, 'isLoopback' | 'useHostDescription' | 'useShowCodeDiff'> => {
     const description = canOpenPath === undefined
       ? undefined
       : { version: 'test', cwd: '/workspace', attachedSessions: 1, home: '/h', canOpenPath }
     return {
       isLoopback,
       useHostDescription: selector => selector(description),
+      useShowCodeDiff: selector => selector(showCodeDiff),
     }
   }
+
+  it('restores produced files when code comparisons are hidden and no explicit deliveries take precedence', () => {
+    const data = { ...produced([1, 'notes.md']), changes: { seq: 2 } }
+    const owner = tailOwner(data, 3)
+    const view = render(<ProducedFiles {...owner} {...capability(false)} t={t} />)
+    expect(view.queryByText('notes.md')).toBeNull()
+    const hidden = capability(false, true, false)
+    view.rerender(<ProducedFiles {...owner} {...hidden} t={t} />)
+    expect(view.getByRole('button', { name: '打开 notes.md' })).toBeTruthy()
+    const declared = tailOwner({ ...data, presented: [{ path: 'report.md', seq: 2, index: 0 }] }, 3)
+    view.rerender(<ProducedFiles {...declared} {...hidden} t={t} />)
+    expect(view.queryByText('notes.md')).toBeNull()
+  })
 
   it('renders the bounded CSS candidates and opens a file or the workspace folder', () => {
     const paths = ['deep/a.html', 'b.css', 'c.ts', 'd.ts', 'e.ts', 'f.ts', 'g.ts', 'h.ts']
@@ -450,6 +465,7 @@ describe('plugin registration', () => {
       const entry = ctx.slots.entries('conversation.chat.turnTail')
         .find(item => item.options.id === '@deepseek-ai/dsh-client-ui-deliverables')!
       const face = entry.inject!(sessionId as never) as unknown as DeliverablesInjected
+      expect(capability.hooks.showCodeDiff).toBe(face.hooks.showCodeDiff)
       forTarget.mockReturnValueOnce(undefined as never)
       expect(() => entry.inject!(SessionId('missing-runtime') as never)).toThrow('runtime is unavailable')
       await face.loadChangesSummary(sessionId, 5)
@@ -634,7 +650,10 @@ describe('plugin registration', () => {
     const entries = ctx.slots.entries('conversation.chat.turnTail')
     const entry = entries.find(item => item.options.id === '@deepseek-ai/dsh-client-ui-deliverables/produced-files')
     expect(entry).toBeDefined()
-    expect(entry?.inject?.()).toEqual({ isLoopback: false, hooks: { hostDescription } })
+    expect(entry?.inject?.()).toEqual({
+      isLoopback: false,
+      hooks: { hostDescription, showCodeDiff: ctx.settingsScope.developerTools.enabled },
+    })
     // List-seat gating lives inside the component: the produced row appears
     // only when the turn produced files AND no delivery/changes card claimed
     // the tail.
@@ -791,10 +810,10 @@ describe('ChangedFiles card', () => {
     expect(summaries.state.getSnapshot()).toEqual({})
     fetchMock.mockRejectedValueOnce(new Error('offline'))
     await summaries.load(SessionId('child-session'), 5)
-    expect(summaries.state.getSnapshot()[changesSummaryUrl(SessionId('child-session'), 5)]).toBe('missing')
+    expect(summaries.state.getSnapshot()[changesSummaryUrl(SessionId('child-session'), 5)]).toBe('error')
     fetchMock.mockResolvedValueOnce(Response.json({ turn: 'x' }))
     await summaries.load(SessionId('child-session'), 8)
-    expect(summaries.state.getSnapshot()[changesSummaryUrl(SessionId('child-session'), 8)]).toBe('missing')
+    expect(summaries.state.getSnapshot()[changesSummaryUrl(SessionId('child-session'), 8)]).toBe('error')
     await summaries.dispose()
     await summaries.load(SessionId('child-session'), 9)
     expect(summaries.state.getSnapshot()[changesSummaryUrl(SessionId('child-session'), 9)]).toBeUndefined()
@@ -809,10 +828,10 @@ describe('ChangedFiles card', () => {
     expect(view.queryByRole('button', { name: '在侧边栏查看本轮改动' })).toBeNull()
   })
 
-  it('retries an unavailable immutable review only after an explicit click', async () => {
+  it.each(['missing', 'error'] as const)('retries an unavailable immutable review only after an explicit click (%s)', async (state) => {
     const fetchRecord = vi.fn(async () => Response.json(served))
     const summaries = new ChangesSummaryStore(fetchRecord)
-    summaries.state.set({ [changesSummaryUrl(SessionId('child-session'), 5)]: 'missing' })
+    summaries.state.set({ [changesSummaryUrl(SessionId('child-session'), 5)]: state })
     const { props, view } = renderCard(undefined, en, { changes, presented: [] as never[] }, summaries)
     expect(fetchRecord).not.toHaveBeenCalled()
     fireEvent.click(view.getByRole('button', { name: 'Retry' }))

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-background-disposal-stop.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-background-disposal-stop.md
+document:
+  en: ce88c106873bae21faa2e6e007e7478ca1d0d36f
+  zh: 2202813c6711dee6d7e8abb7c500516c985a1381
+/agent-note-remember-a-stop-during-background-workflow-disposal:
+  en: 22002a89ec6c6b1b
+  zh: 7d19077684d18e3c
+/agent-note-remember-a-stop-during-background-workflow-disposal/problem:
+  en: cef1a8a38bc12203
+  zh: ecd90ba87328b62c
+/agent-note-remember-a-stop-during-background-workflow-disposal/decision:
+  en: 7282568ad603770a
+  zh: 3a246179fd079491
+/agent-note-remember-a-stop-during-background-workflow-disposal/alternatives-considered:
+  en: 7d3b012094739f96
+  zh: 60f4c3897de1805b
+/agent-note-remember-a-stop-during-background-workflow-disposal/consequences:
+  en: df1d9d768b0e543f
+  zh: 52670c8909c4b100

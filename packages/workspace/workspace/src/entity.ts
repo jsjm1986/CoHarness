@@ -57,6 +57,12 @@ export interface WorkspaceEntityHost {
   sessionPath(id: SessionId): string | undefined
 
   /**
+   * @param id - Session with a stored membership candidate.
+   * @returns whether path resolution failed before it could establish a match or mismatch.
+   */
+  unresolvedSessionPath(id: SessionId): boolean
+
+  /**
    * Find another durable Workspace account, including filtered membership.
    * @param sessionId - Session proposed for attachment.
    * @param destination - Workspace already checked in its domain write slot.
@@ -212,9 +218,8 @@ export class WorkspaceEntity implements Workspace {
 
   /**
    * The single write path: run `fn` on the domain write chain via
-   * `table.update`, stamping `updatedAt` and pruning candidates that no
-   * longer pass the id-plus-canonical-cwd membership check, then swap the
-   * snapshot.
+   * `table.update`, stamping `updatedAt` and pruning invalid candidates.
+   * An unresolved cwd hides the row but preserves its recorded position.
    *
    * `fn` sees the value current at its chain slot, so membership decisions
    * (attach/detach idempotence) are race-free against queued writes; a fn
@@ -228,7 +233,7 @@ export class WorkspaceEntity implements Workspace {
       next = await this.host.table().update(this.id, (current) => {
         const changed = fn(current)
         const sessionIds = changed.sessionIds.filter(
-          id => this.host.sessionPath(id) === changed.path,
+          id => this.host.sessionPath(id) === changed.path || this.host.unresolvedSessionPath(id),
         )
         if (changed === current && sessionIds.length === current.sessionIds.length) {
           throw unchangedSentinel

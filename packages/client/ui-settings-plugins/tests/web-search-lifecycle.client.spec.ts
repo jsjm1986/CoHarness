@@ -1,7 +1,7 @@
 /** Credential hint demand, invalidation, and operation ownership on the web-search page. */
 
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { stubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
+import { stubMutationScope, stubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
 import { WebSearchCardController, type WebSearchSettings } from '../src/client/web-search-card-controller.ts'
 
 function response(configured: boolean, ref = 'DEEPSEEK_API_KEY') {
@@ -9,7 +9,7 @@ function response(configured: boolean, ref = 'DEEPSEEK_API_KEY') {
 }
 
 function fixture() {
-  const web = stubSettingsScope<{ searchProvider?: string; fetchProvider?: string }>()
+  const web = stubMutationScope<{ searchProvider?: string; fetchProvider?: string }>()
   const messages = stubSettingsScope<WebSearchSettings>()
   const api = stubSettingsScope<WebSearchSettings>()
   for (const scope of [web, messages, api]) scope.publish({ status: 'ready', writable: true, value: {}, user: {} })

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-userdoc-range-pagination.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-userdoc-range-pagination.md
+document:
+  en: c48a3c63bf10534f5af75af549af304edaace147
+  zh: f4914e810c3fa18a1eef7c54e9ed1dfd17196fb3
+/agent-note-bounded-personal-document-reads:
+  en: e27ff0beac2ba364
+  zh: 4df28ac4e8972d6e
+/agent-note-bounded-personal-document-reads/problem:
+  en: 54dd0de7cdbbb8b2
+  zh: c07405c212341872
+/agent-note-bounded-personal-document-reads/decision:
+  en: a9902b218c7c1792
+  zh: 7647eadc2686939c
+/agent-note-bounded-personal-document-reads/alternatives-considered:
+  en: e0ca388a24464fab
+  zh: 06e24b8dfc2e6b2e
+/agent-note-bounded-personal-document-reads/consequences:
+  en: 4b0ba6e892979ceb
+  zh: df40e0158501bb0f

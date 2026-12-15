@@ -412,7 +412,8 @@ function catalogMessage(
 /** Normalized, length-bounded description exactly as the catalog publishes it (unescaped). */
 function catalogDescription(value: string, maxLength: number): string {
   const normalized = value.replaceAll(/\s+/g, ' ').trim()
-  return normalized.length <= maxLength ? normalized : `${normalized.slice(0, maxLength - 3)}...`
+  if (normalized.length <= maxLength) return normalized
+  return normalized.slice(0, maxLength - 3).replace(/[\uD800-\uDBFF]$/u, '') + '...'
 }
 
 function assertPositiveInteger(name: string, value: number, minimum = 1): void {

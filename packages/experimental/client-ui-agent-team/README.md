@@ -29,7 +29,7 @@ Enable this package through [`@deepseek-ai/dsh-experimental-agent-team-profile`]
 
 ### Inspect and navigate the roster
 
-The panel renders `useProjection('agentTeam')` for mode and tasks, and the direct-child catalog for member rows: durable names and runtime activity, with the Lead pinned as the first row. Selecting a teammate opens the ordinary `{ parentSessionId, childSessionId, mode: 'continuable' }` address. History and later human prompts continue through the stable addressed-subagent conversation path; this package adds no Team-specific address field. The action renders only on root Sessions — addressed or listed child conversations return null.
+The panel renders `useProjection('agentTeam')` for mode and tasks, and continuable entries from the direct-child catalog for member rows showing durable names and runtime activity, with the Lead pinned as the first row. Selecting a teammate opens the ordinary `{ parentSessionId, childSessionId, mode: 'continuable' }` address. History and later human prompts continue through the stable addressed-subagent conversation path; this package adds no Team-specific address field. The action renders only on root Sessions — addressed or listed child conversations return null.
 
 ### Toggle Team mode
 
@@ -39,7 +39,7 @@ The trigger's mode control calls `agentTeams.setEnabled` for the current root Se
 
 The task board shows task identity, owner, blockers, readiness, advisory write scopes, and overlap warnings. It is read-only; agents mutate tasks through the Team tools while the panel renders the resulting view.
 
-On narrow screens, the roster and task board use one column. Long task names wrap, and the panel scrolls within the visible viewport so its close action remains reachable. Section headings keep their numeric badges centered and separated from the label. The opaque panel keeps background conversation text out of the reading surface; mode-confirmation copy and actions wrap below the mode label when space is limited.
+On narrow screens, the roster and task board use one column. Long task names wrap, and the panel scrolls within the visible viewport so its close action remains reachable. Section headings keep their numeric badges centered and separated from the label. The opaque panel keeps background conversation text out of the reading surface; mode-confirmation copy and actions wrap below the mode label when space is limited. Keyboard focus moves to Cancel during confirmation and returns to the switch when canceled. Closing the panel from its header returns focus to the trigger. A successful mode save clears only the mode error.
 
 -----
 

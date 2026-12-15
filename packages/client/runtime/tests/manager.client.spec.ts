@@ -466,12 +466,13 @@ describe('subagent catalogs', () => {
     })
   })
 
-  it('refetches debounced membership only while the parent catalog is open', async () => {
+  it('refetches debounced membership until the last menu observing the parent closes', async () => {
     vi.useFakeTimers()
     try {
       const api = new FakeApiClient()
       const manager = new SessionManager(api, fakeRemote(api))
       await manager.refreshSubagents(S1)
+      manager.setSubagentCatalogOpen(S1, true)
       manager.setSubagentCatalogOpen(S1, true)
       await Promise.resolve()
       const baseline = api.callsOf('subagent.list').length
@@ -487,6 +488,7 @@ describe('subagent catalogs', () => {
           type: 'host/session-added', sessionId: 'fk-m3' as SessionId, parentSessionId: S1, blank: false,
         },
       })
+      manager.setSubagentCatalogOpen(S1, false)
       await vi.advanceTimersByTimeAsync(50)
       expect(api.callsOf('subagent.list')).toHaveLength(baseline + 1)
 

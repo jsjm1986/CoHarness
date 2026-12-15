@@ -11,7 +11,7 @@ The model-facing tools are:
 - `subagent`, using one foreground in-process spawn provider
 - `todo_write`
 
-The surrounding runtime also loads JSONL session persistence and automatic context compaction. `maxTokensAsSuccess` keeps a token-limited model turn as an accepted evaluation result while preserving its `max-tokens` reason.
+The runtime loads JSONL session persistence and automatic context compaction. The root session reports `max-tokens` in `turn/end` regardless of `maxTokensAsSuccess`. For local child sessions, the setting controls `subagent.finished.status` while `stopReason` remains `max-tokens`.
 
 ## Runtime environment
 
@@ -21,12 +21,12 @@ The surrounding runtime also loads JSONL session persistence and automatic conte
 | `DEEPSEEK_BASE_URL` | Host endpoint used by `dsh-llm-deepseek` |
 | `DSH_CWD` | Agent workspace for bash and filesystem tools |
 | `DSH_CONTEXT_WINDOW` | Context capacity recorded for the `DSH_MODEL` catalog entry in the minimal variant |
-| `DSH_MAX_TOKENS_AS_SUCCESS` | `true` (default) accepts token-limited results; `false` reports them as errors |
+| `DSH_MAX_TOKENS_AS_SUCCESS` | In `cordis.yml`, `true` (default) maps a token-limited child's status to `ok` and `false` maps it to `error`. `minimal.cordis.yml` fixes the setting at `false`. |
 | `DSH_MODEL` | Default model used by `minimal.py`; `--model` takes precedence |
 | `DSH_SESSION_ROOT` | JSONL session directory |
 | `DSH_SYSTEM_PROMPT` | Deployment-provided coding persona |
 
-Pass the config path through the Python SDK's `cordis` option or `DSH_CORDIS_CONFIG`. The bundled executable already carries every plugin named by this file; the target machine does not need Node.js.
+The YAML files here describe standalone compositions. For the bundled SDK, select a `profile`, pass optional overlays as `patches`, and specify `dsh_home` or a nonempty `DSH_HOME`.
 
 ## Minimal variant
 
@@ -37,4 +37,4 @@ Pass the config path through the Python SDK's `cordis` option or `DSH_CORDIS_CON
 
 It composes the local PTY, bare `fs-local` backend, danger-full-access policy for the persistent shell, and uncompressed JSONL persistence needed by the bundled runtime. `disabled: !!js` conditionals select the platform's shell dialect, so the Windows composition mounts the PowerShell tool instead of Bash. The persistent shell and absolute editor paths can modify any path available to the runtime process, so run this variant only against a disposable checkout or container.
 
-[`minimal.py`](minimal.py) runs the composition through the Python SDK and uses `DSH_MODEL` as its default model. The [Python SDK tutorial](../../docs/user/guide/python-sdk.md) covers installation, execution, workspace selection, and session identity; the [SDK reference](../../python/sdk/README.md) owns runtime lifecycle and result semantics.
+[`minimal.py`](minimal.py) defaults to the bundled `sdk-minimal` profile. Its configuration differs from `minimal.cordis.yml`. See the [Python SDK tutorial](../../docs/user/guide/python-sdk.md) for the invocation and the [SDK reference](../../python/sdk/README.md) for runtime options.

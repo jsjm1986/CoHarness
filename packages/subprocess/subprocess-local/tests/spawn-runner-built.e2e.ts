@@ -49,9 +49,9 @@ async function executePosix(invocation: RunnerInvocation): Promise<{ status: num
     let stderr = ''
     child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString() })
     child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
-    const status = await new Promise<number | null>((resolveExit, rejectExit) => {
-      child.once('error', rejectExit)
-      child.once('exit', resolveExit)
+    const status = await new Promise<number | null>((resolveClose, rejectClose) => {
+      child.once('error', rejectClose)
+      child.once('close', resolveClose)
     })
     return { status, stdout, stderr }
   } finally {

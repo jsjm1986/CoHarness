@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/develop/framework/index.md
 document:
-  en: 8cc673148d7fec4f7d9b994907e17293bc3a6a97
-  zh: 8f55bd1cdd472b2f7b90e9280c58d15533ffce57
+  en: 0b14a6eff679d640dcaa2b096dc4a48ea2a78730
+  zh: 6ddc4b714bd8a1ff5e598a1bb1f68a929f23fce0
 /plugins-and-lifecycle:
   en: bc1c66795191727b
   zh: e0666a674ca9921c
 /plugins-and-lifecycle/fiber-state-machine:
-  en: 66b51bb63094de1a
-  zh: 1d9f70611c9930ea
+  en: d7b6e58a3cd6751d
+  zh: 1371b044edf350cc
 /plugins-and-lifecycle/dependency-driven-loading:
-  en: 726a61e5c20db20f
-  zh: bd935ca733c30a15
+  en: f72f6e48f5bbb598
+  zh: 9dfe91c05a5bb33d
 /plugins-and-lifecycle/automatic-cleanup:
   en: e9bcc83f7a752d13
   zh: c8df4bd5c23c8875

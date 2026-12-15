@@ -68,6 +68,13 @@ it('orders a file\'s threads as its section shows them', () => {
   ]
   expect(inFileOrder(items, file).map(item => item.id))
     .toEqual(['whole', 'before', 'deleted', 'added', 'between', 'second-hunk', 'tail', 'gone', 'away'])
+  const mixed = diffFile('a.ts', [
+    { oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: ['-a', '-b', '+c', '+d'] },
+  ])
+  const pair = [line('L2', 'L', 2), line('R1', 'R', 1)]
+  expect(inFileOrder(pair, mixed, false).map(item => item.id)).toEqual(['L2', 'R1'])
+  expect(inFileOrder(pair, mixed, true).map(item => item.id)).toEqual(['R1', 'L2'])
+  expect(inFileOrder(items, file, true).map(item => item.id)).toEqual(inFileOrder(items, file).map(item => item.id))
   // Without the file's diff, lines sort by their number.
   expect(inFileOrder([line('b', 'R', 9), line('a', 'L', 2)], undefined).map(item => item.id)).toEqual(['a', 'b'])
 })

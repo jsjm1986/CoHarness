@@ -29,7 +29,7 @@ kind: "package-reference"
 
 ### 页面会做什么
 
-浏览器半用纯 JavaScript 编写——无 JSX、无 TypeScript、不能 import 模块——并作为一个 async 函数运行。它拿到一组固定的名字——`React`、`console`、`styles` 与 `host`——而 `fetch`、`setTimeout` 这类浏览器全局不可用。返回的插件只能使用生命周期动词，以及它自己在 `inject` 里声明的服务。从已装载半调用 `host.call(method, args)` 会到达它自己的 host 半。React 渲染已装载半时发生的崩溃会上报 host，点名槽位、崩溃是否已把条目摘掉，以及写给作者的 message。
+浏览器半用纯 JavaScript 编写——无 JSX、无 TypeScript、不能 import 模块——并作为一个 async 函数运行。它拿到一组固定的名字——`React`、`console`、`styles` 与 `host`——而 `fetch`、`setTimeout` 这类浏览器全局不可用。返回的插件只能使用生命周期动词，以及它自己在 `inject` 里声明的服务。从已装载半调用 `host.call(method, args)` 会到达它自己的 host 半。React 渲染已装载半时发生的崩溃会上报 host，点名槽位、崩溃是否已把条目摘掉，以及写给作者的 message。评估失败、超时或卸载会关闭该次评估在本页的样式句柄。之后的插入不生效。
 
 ### 运行界面提供什么
 
@@ -37,7 +37,7 @@ kind: "package-reference"
 
 ### 生命周期边界
 
-装载是幂等的：要求装载这一页已在运行的 revision 不会改变任何东西，更新的 revision 顶替已装载的那个，同一 revision 在 retract 之后再装则重新装载。同一定义的操作串行执行。刷新按设计从干净状态开始——host 仍持有定义，本页在再次被要求之前不运行它。
+装载是幂等的：要求装载这一页已在运行的 revision 不会改变任何东西，更新的 revision 顶替已装载的那个，同一 revision 在 retract 之后再装则重新装载。同一定义的操作串行执行。刷新按设计从干净状态开始——host 仍持有定义，本页在再次被要求之前不运行它。释放节流或防抖函数会取消待执行的回调，此后调用该函数不再触发回调。
 
 运行器、审批和 Host 调用按 Runtime 隔离。浏览器模块、视图与主题贡献键带有 Runtime 前缀，Host Plugin 与 Run ID 保持不变。动态插件通过自身 fiber 读取固定 Runtime 的 Remote 与 Connection 服务。Inspect 查询 ID 按 Host 隔离，目录发布和重连不等待其他 Runtime。
 

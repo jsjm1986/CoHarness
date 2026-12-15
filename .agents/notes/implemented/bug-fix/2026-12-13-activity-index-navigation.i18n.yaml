@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-activity-index-navigation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-activity-index-navigation.md
+document:
+  en: 41cff6aa8ea5eb8e9727c46f635db57d62ec54ea
+  zh: 9989a500dcc803e674932ba4864fcee5f9e41959
+/agent-note-activity-jumps-and-inline-reasoning:
+  en: 57b1c45e9a1e34f6
+  zh: f21b9e9ca3c9bc12
+/agent-note-activity-jumps-and-inline-reasoning/problem:
+  en: e5a020d64afc398b
+  zh: 13cc61e93b8b563f
+/agent-note-activity-jumps-and-inline-reasoning/decision:
+  en: 5f2cee4d6d88c594
+  zh: b086571b7829526f
+/agent-note-activity-jumps-and-inline-reasoning/alternatives-considered:
+  en: 480fec62d3e08d1d
+  zh: b9118fe2b0d71001
+/agent-note-activity-jumps-and-inline-reasoning/consequences:
+  en: e98cdcd8eccdcd3d
+  zh: 46738a0823d0acec

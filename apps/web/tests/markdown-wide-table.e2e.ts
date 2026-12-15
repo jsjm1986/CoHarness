@@ -601,6 +601,10 @@ describe('web e2e: markdown tables fill the column, wide ones break out and scro
         await auditWorkflowState(touchPage, 'markdown', state, table, [], async () => {
           await table.scrollIntoViewIfNeeded()
           if (marker === WIDE_MARKER) {
+            const touchScroll = await table.evaluate(element =>
+              matchMedia('(hover: none), (any-pointer: coarse)').matches || element.closest('[data-viewport="compact"]') !== null
+                ? getComputedStyle(element).overflowX : undefined)
+            if (touchScroll !== undefined) expect(['auto', 'scroll']).toContain(touchScroll)
             await table.evaluate((element) => { element.scrollLeft = 0 })
             await table.focus()
             await touchPage.keyboard.press('ArrowRight')

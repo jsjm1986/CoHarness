@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-popup-enter-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-popup-enter-ownership.md
+document:
+  en: 329e1c04826e82a6d520221e6ce926d67c9763ac
+  zh: 4dae4b3cbab9163743caccd7aa15ea3fb4376be6
+/agent-note-enter-in-the-selection-popup:
+  en: 2f2d56d2086fbfc6
+  zh: 3ceb9927e76d6446
+/agent-note-enter-in-the-selection-popup/problem:
+  en: 789edb2eb2f7372c
+  zh: 7c2f3ab2acd044d4
+/agent-note-enter-in-the-selection-popup/decision:
+  en: 8dda3a4e5d176586
+  zh: bc99760c722feb6c
+/agent-note-enter-in-the-selection-popup/alternatives-considered:
+  en: 08001cd853318ea5
+  zh: 0565c08edd33d7d7
+/agent-note-enter-in-the-selection-popup/consequences:
+  en: 892c2da0b5aed13f
+  zh: 1463894d0233b767

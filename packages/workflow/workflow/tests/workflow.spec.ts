@@ -18,8 +18,8 @@ class StubEngine extends WorkflowEngine {
     throw new Error('not under test')
   }
 
-  emit(name: Parameters<WorkflowEngine['emitWorkflowEvent']>[0], ...args: unknown[]): void {
-    this.emitWorkflowEvent(name, ...args)
+  emit(name: Parameters<WorkflowEngine['emitWorkflowEvent']>[0], info: WorkflowRunInfo, ...args: unknown[]): void {
+    this.emitWorkflowEvent(name, info, ...args)
   }
 }
 
@@ -121,6 +121,28 @@ describe('dsh-workflow (interface)', () => {
       [INFO, 'hello'],
       [INFO, { seq: 1, label: 'l', childId: 'c' }],
     ])
+  })
+
+  it('shares a frozen snapshot of the run and its phases without freezing the source', async () => {
+    const ctx = new Context()
+    await ctx.plugin(StubEngine)
+    const phase = { title: 'Scan' }
+    const info = { id: INFO.id, meta: { ...INFO.meta, phases: [phase] } }
+    const seen: WorkflowRunInfo[] = []
+    ctx.on('workflow/start', (run) => { seen.push(run) })
+    ctx.on('workflow/start', (run) => { seen.push(run) })
+    const engine = ctx.workflowEngine as StubEngine
+    engine.emit('workflow/start', info)
+    const snapshot = seen[0]!
+    expect(snapshot).toEqual(info)
+    expect(seen[1]).toBe(snapshot)
+    expect(Object.isFrozen(snapshot)).toBe(true)
+    expect(Object.isFrozen(snapshot.meta)).toBe(true)
+    expect(Object.isFrozen(snapshot.meta.phases)).toBe(true)
+    expect(Object.isFrozen(snapshot.meta.phases?.[0])).toBe(true)
+    phase.title = 'Edited'
+    info.meta.phases.length = 0
+    expect(snapshot.meta.phases).toEqual([{ title: 'Scan' }])
   })
 
   it('contains an asynchronously rejected listener without starving peers', async () => {

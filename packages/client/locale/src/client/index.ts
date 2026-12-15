@@ -294,14 +294,14 @@ export class LocaleRuntime {
   }
 
   /**
-   * Adopt the scope's accepted durable selection without writing it back; an
-   * absent selection returns to the browser-derived locale.
+   * Keep the optimistic choice while a save still reports the previous value.
+   * After settlement, an absent preference restores the browser-derived locale.
    * @param host - the constructor-narrowed scope driving this adoption.
    */
   private adopt(host: SettingsScope<LocaleSettings>): void {
-    const section = host.getSnapshot().value
-    if (section === undefined) return
-    this.preference = section.preference
+    const { value, write } = host.getSnapshot()
+    if (write.status === 'saving' || value === undefined) return
+    this.preference = value.preference
     const target = this.resolveActive()
     if (this.snapshot.active === target) return
     this.publish(target, true)

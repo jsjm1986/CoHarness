@@ -42,9 +42,9 @@ function chunkUrl(row: BootModuleRow, fileName: string, rev: string): string {
   return `${url.slice(0, dirEnd)}/${row.id}/${fileName}?${url.slice(revisionStart + 1)}`
 }
 
-/** Untagged <style> elements present before a factory runs; the factory must not claim them. */
-const untaggedStyles = (): ReadonlySet<Element> =>
-  typeof document === 'undefined' ? new Set() : new Set(document.querySelectorAll('style:not([data-plugin])'))
+/** Snapshot element identities, including styles from previously loaded chunks of the same package. */
+const styleSnapshot = (): ReadonlySet<Element> =>
+  typeof document === 'undefined' ? new Set() : new Set(document.querySelectorAll('style'))
 
 /**
  * Claim and inventory the <style> tags a factory injected during
@@ -52,12 +52,12 @@ const untaggedStyles = (): ReadonlySet<Element> =>
  * an untagged tag that was absent from `before` is claimed for the
  * materializing plugin (HMR bookkeeping).
  * @param id - package whose factory ran.
- * @param before - untagged styles already present, from {@link untaggedStyles}.
+ * @param before - style elements present before factory execution.
  * @returns the materializing plugin's owned `data-plugin-css` inventory.
  */
 const claimStyles = (id: string, before: ReadonlySet<Element>): string[] => {
   if (typeof document === 'undefined') return []
-  for (const el of untaggedStyles()) {
+  for (const el of document.querySelectorAll('style:not([data-plugin])')) {
     if (!before.has(el)) el.setAttribute('data-plugin', id)
   }
   const owned: string[] = []
@@ -347,7 +347,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
       throw new Error(`client-modules: require cycle through "${id}" (factory-form CJS cannot deliver partial exports)`)
     }
     this.materializing.add(id)
-    const before = untaggedStyles()
+    const before = styleSnapshot()
     try {
       const edges = new Set<string>()
       const exports = registered.factory(this.makeRequire(ownerId, edges))
@@ -355,8 +355,11 @@ export class ClientModuleSystem implements ClientModuleLoader {
       this.loadCache.set(id, record)
       return record
     } catch (error) {
-      claimStyles(ownerId, before)
-      removeOwnedStyles(ownerId)
+      for (const el of styleSnapshot()) {
+        if (before.has(el)) continue
+        const owner = el.getAttribute('data-plugin')
+        if (owner === null || owner === ownerId) el.remove()
+      }
       throw error
     } finally {
       this.materializing.delete(id)

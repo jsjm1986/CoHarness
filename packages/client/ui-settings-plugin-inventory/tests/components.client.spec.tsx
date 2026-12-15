@@ -314,6 +314,15 @@ describe('PluginInventorySettingsTab', () => {
     expect(screen.getByText(en.moduleLabel).nextElementSibling?.textContent).toBe('@acme/dsh-legacy')
   })
 
+  it('keeps details on the same preset entry when clearing the search', async () => {
+    const { container } = await renderReady()
+    const search = screen.getByRole('searchbox', { name: en.search })
+    fireEvent.change(search, { target: { value: 'pwsh' } })
+    fireEvent.click(container.querySelector('[data-plugin-entry="pwsh"] button')!)
+    fireEvent.change(search, { target: { value: '' } })
+    expect(container.querySelector('[data-open="true"]')?.getAttribute('data-plugin-entry')).toBe('pwsh')
+  })
+
   it('shows the default preset first with its group open and the global plane folded', async () => {
     const view = await renderReady()
 

@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write examples/jsonrpc-agent/README.md
 document:
-  en: 11e2494bab95e05017e93df5d538b1364e4eb9d2
-  zh: bb7489f394c15116a8b53b167e6d46e50eb73538
+  en: f6771239ccdf68a8bfc99d222eb82a78b796517e
+  zh: e523096f608b45be065d17e0acd1e9a2eeafc4bc
 /jsonrpc-agent:
-  en: b379ece7d79a459f
-  zh: 4d3144c8fb749848
+  en: 985976d9afba30c6
+  zh: c96352674b902a3e
 /jsonrpc-agent/runtime-environment:
-  en: 6a11ee09d780a930
-  zh: 8cce7a6f1bf18e86
+  en: b29e9b8f1cf30bbc
+  zh: 80bf3553de06e68d
 /jsonrpc-agent/minimal-variant:
-  en: 094b87036aa9823d
-  zh: 58d87bf08ee303cb
+  en: 2ba3b9dd5d9dcaec
+  zh: 73375e3aaf5b7e20

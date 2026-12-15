@@ -12,9 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import { apply as settingsApply, inject as settingsInject } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { TestRemote } from '@deepseek-ai/dsh-client-test-runtime'
+import { stubSettingsScope, TestRemote } from '@deepseek-ai/dsh-client-test-runtime'
 import { apply, inject } from '@deepseek-ai/dsh-client-locale/client'
-import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import type { LocaleRuntime, LocaleSettings } from '@deepseek-ai/dsh-client-locale/client'
 import { LOCALE_SETTINGS_NAMESPACE, LocaleSettingsSchema } from '../src/locale-settings.ts'
 
 /** Boot the plugin over a stub Host settings document. */
@@ -83,6 +83,39 @@ describe('document language', () => {
     expect(langOf()).toBe('en')
     locale.setLocale('zh')
     expect(langOf()).toBe('zh-CN')
+  })
+
+  it('keeps the chosen language while an account save still reports the previous preference', async () => {
+    const account = stubSettingsScope<LocaleSettings>()
+    account.publish({ mode: 'account', status: 'ready', writable: true, value: { preference: 'zh' }, revision: 1 })
+    const pending = Promise.withResolvers<undefined>()
+    account.set.mockImplementation(() => pending.promise)
+    const ctx = new Context()
+    await ctx.plugin(SlotRegistry).await()
+    ctx.provide('connection', {} as never)
+    ctx.provide('settingsScope', { bind: () => account.scope } as never)
+    new TestRemote(ctx)
+    await ctx.plugin({ inject: [...inject], apply }).await()
+    const locale = ctx.get('locale') as LocaleRuntime
+    const changes: string[] = []
+    locale.subscribe(() => { changes.push(langOf()) })
+    try {
+      locale.setLocale('en')
+      expect(account.set).toHaveBeenCalledWith('preference', 'en')
+      account.publish({ write: { status: 'saving' } })
+      expect(locale.getLocale().active).toBe('en')
+      expect(langOf()).toBe('en')
+      account.publish({ value: { preference: 'en' }, revision: 2 })
+      account.publish({ write: { status: 'idle' } })
+      pending.resolve(undefined)
+      await pending.promise
+      expect(changes).toEqual(['en'])
+      account.publish({ value: { preference: 'zh' }, revision: 3 })
+      expect(changes).toEqual(['en', 'zh-CN'])
+    } finally {
+      pending.resolve(undefined)
+      await ctx.fiber.dispose()
+    }
   })
 
   it('follows an explicit Host preference that overrides browser detection', async () => {

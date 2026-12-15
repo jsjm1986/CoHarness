@@ -4,6 +4,7 @@ import type { TrajectoryTurnModel } from './layout.ts'
 import type { TrajectoryCellProps } from './trajectory-record.ts'
 import { trajectoryRecordId } from './trajectory-record.ts'
 import { TRAJECTORY_PREVIEW_SOURCE_CHARACTERS, trajectoryPreviewText } from './trajectory-preview.ts'
+import type { TrajectoryTranslate } from './locales.ts'
 
 interface SearchEntry {
   readonly index: number
@@ -44,6 +45,7 @@ function recordSources(
   turn: number | null,
   group: string,
   cell: TrajectoryCellProps,
+  t: TrajectoryTranslate,
 ): readonly string[] {
   const blocks = [
     ...(cell.sourceBlocks ?? []),
@@ -51,7 +53,9 @@ function recordSources(
   ]
   return [
     turn === null ? 'between turns' : `turn ${turn}`,
+    turn === null ? t('section.betweenTurns') : t('turn.label', { turn }),
     group,
+    t(cell.kind === 'message' ? 'kind.assistant' : `kind.${cell.kind}`),
     cell.kind,
     cell.kind === 'message' ? 'assistant' : '',
     cell.text,
@@ -104,6 +108,8 @@ export class TrajectorySearchIndex {
   private readonly entries = new Map<string, SearchEntry>()
   private turns: readonly TrajectoryTurnModel[] | undefined
 
+  constructor(private readonly t: TrajectoryTranslate) {}
+
   private update(turns: readonly TrajectoryTurnModel[]): void {
     if (this.turns === turns) return
     const seen = new Set<string>()
@@ -113,7 +119,7 @@ export class TrajectorySearchIndex {
           if (cell.requestOnly === true) continue
           const id = trajectoryRecordId(cell)
           seen.add(id)
-          const sources = recordSources(turn.turn, group.title, cell)
+          const sources = recordSources(turn.turn, group.title, cell, this.t)
           const previous = this.entries.get(id)
           if (previous !== undefined && sameSources(previous.sources, sources)) {
             if (previous.index !== cell.index) this.entries.set(id, { ...previous, index: cell.index })

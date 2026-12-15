@@ -18,13 +18,16 @@ import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
 import { createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
 import type { Message, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { TokenMeasurement, TokenMeter } from '@deepseek-ai/dsh-token-meter'
-import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionSeq, type EpochHeader, type Session, type SessionEvent, type SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { frameSummary } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
 interface RegionDependencies {
   readonly meter: TokenMeter
+  /** Proposed model switch used only to price the selected surface, including recovery and stability checks. */
+  readonly pricingHeader: EpochHeader | undefined
   readonly pairing: ToolPairingIndex
+  readonly entries: CompactionEntryIndex
   summarize(input: SummarizationInput, agent: Agent, signal: AbortSignal): Promise<SummaryResult>
   recover(error: unknown, agent: Agent, sourceEventSeqs: readonly SessionSeq[], signal: AbortSignal): boolean
 }
@@ -64,10 +67,13 @@ interface CompactionTransactionOptions {
 }
 
 interface CompactionEntryState {
+  readonly nextSeq: SessionLogOffset
   readonly openTurn: number | null
-  readonly unmatchedCompactionStart: SessionEvent<'compaction/start'> | undefined
-  readonly latestEndSeedSeq: SessionSeq | undefined
+  readonly active: boolean
 }
+
+/** One engine's last observed turn and compaction lock per Session object. */
+export type CompactionEntryIndex = WeakMap<Session, CompactionEntryState>
 
 /**
  * Rejects a summary whose replacement boundaries are no longer the ones it was
@@ -183,24 +189,12 @@ export async function compactSurfaceRegion(
 ): Promise<CompactionResult> {
   signal.throwIfAborted()
   const selection = validateSurfaceRegion(session, start, end, dependencies.pairing)
-  const entryState = inspectCompactionEntryState(session)
-  assertCompactionInactive(
-    entryState.unmatchedCompactionStart,
-    entryState.latestEndSeedSeq,
-    'compaction',
-  )
-
-  let owner: number | null
-  if (options.owner === null) {
-    if (entryState.openTurn !== null) {
-      throw new ManualCompactionError('busy', 'manual compaction: the session already has an open turn')
-    }
-    owner = null
-  } else {
-    if (entryState.openTurn === null) {
-      throw new Error('compactRegion: no open turn — automatic compaction events must be enclosed in a turn')
-    }
-    owner = entryState.openTurn
+  const owner = assertNoActiveCompaction(session, 'compaction', dependencies.entries)
+  if (options.owner === null && owner !== null) {
+    throw new ManualCompactionError('busy', 'manual compaction: the session already has an open turn')
+  }
+  if (options.owner === 'current-turn' && owner === null) {
+    throw new Error('compactRegion: no open turn — automatic compaction events must be enclosed in a turn')
   }
 
   const compactionId = CompactionId(randomUUID())
@@ -214,7 +208,7 @@ export async function compactSurfaceRegion(
     ? assertWholeSurfaceUnchanged
     : assertSelectedSpanStable
   let failure: TransactionFailure | undefined
-  let flushFailure: unknown
+  let flushFailure: ErrorOptions | undefined
   let result: CompactionResult | undefined
   let closed = false
   let closing = false
@@ -268,7 +262,8 @@ export async function compactSurfaceRegion(
     try {
       await options.flush()
     } catch (error: unknown) {
-      flushFailure = error
+      // A listener may reject without providing a reason.
+      flushFailure = { cause: error }
     }
   }
 
@@ -281,7 +276,7 @@ export async function compactSurfaceRegion(
     throw new ManualCompactionError(
       'persistence',
       'manual compaction durability checkpoint failed',
-      { cause: flushFailure },
+      flushFailure,
     )
   }
   /* v8 ignore next -- every path without a result records and throws a failure above. */
@@ -313,38 +308,22 @@ function throwManualFailure(failure: TransactionFailure): never {
 }
 
 /**
- * Reject a durable unmatched compaction marker unless a later constructor-seed
- * boundary proves that its owner belongs to an earlier session lifecycle.
- * @param unmatchedCompactionStart - latest unmatched opening marker, if any.
- * @param latestEndSeedSeq - newest constructor-seed boundary, if any.
- * @param stage - operation label included in the busy diagnostic.
- */
-function assertCompactionInactive(
-  unmatchedCompactionStart: SessionEvent<'compaction/start'> | undefined,
-  latestEndSeedSeq: SessionSeq | undefined,
-  stage: string,
-): void {
-  if (unmatchedCompactionStart === undefined
-    || (latestEndSeedSeq !== undefined
-      && latestEndSeedSeq > unmatchedCompactionStart.seq)) return
-  throw new ManualCompactionError(
-    'busy',
-    `${stage}: compaction already in progress; the session compaction lock is already active`,
-  )
-}
-
-/**
- * Recheck the durable compaction lock after an asynchronous policy decision.
+ * Check the durable compaction lock and resolve the current turn from the same log prefix.
  * @param session - session whose latest marker state is inspected.
  * @param stage - operation label included in the busy diagnostic.
+ * @param entries - engine-owned record of previously inspected prefixes.
+ * @returns the open turn number or `null` between turns.
+ * @throws when a compaction opened in the current lifecycle has not closed.
  */
-export function assertNoActiveCompaction(session: Session, stage: string): void {
-  const entryState = inspectCompactionEntryState(session)
-  assertCompactionInactive(
-    entryState.unmatchedCompactionStart,
-    entryState.latestEndSeedSeq,
-    stage,
-  )
+export function assertNoActiveCompaction(session: Session, stage: string, entries: CompactionEntryIndex): number | null {
+  const state = inspectCompactionEntryState(session, entries)
+  if (state.active) {
+    throw new ManualCompactionError(
+      'busy',
+      `${stage}: compaction already in progress; the session compaction lock is already active`,
+    )
+  }
+  return state.openTurn
 }
 
 /** Validate one requested surface-position span before asynchronous work begins. */
@@ -376,7 +355,7 @@ function prepareCompaction(
   session: Session,
   selection: SurfaceSelection,
 ): PreparedCompaction {
-  const measurement = dependencies.meter.measure(session)
+  const measurement = dependencies.meter.measure(session, dependencies.pricingHeader)
   const selectedNodes = measurement.nodes.slice(selection.startIdx, selection.endIdx + 1)
   if (selectedNodes.length !== selection.shadowedSeqs.length
     || selectedNodes.some((node, index) => node.seq !== selection.shadowedSeqs[index])) {
@@ -437,7 +416,7 @@ function assertWholeSurfaceUnchanged(
   session: Session,
   prepared: PreparedCompaction,
 ): void {
-  const current = dependencies.meter.measure(session)
+  const current = dependencies.meter.measure(session, dependencies.pricingHeader)
   if (!isDeepStrictEqual(current.nodes, prepared.measurement.nodes)) {
     throw new SurfaceChangedError('compaction: session surface changed during summarization')
   }
@@ -465,7 +444,7 @@ function assertSelectedSpanStable(
   if (!isDeepStrictEqual([...current.shadowedSeqs], [...prepared.shadowedSeqs])) {
     throw new SurfaceChangedError('compaction: the selected span changed during summarization')
   }
-  const measured = dependencies.meter.measure(session).nodes.slice(current.startIdx, current.endIdx + 1)
+  const measured = dependencies.meter.measure(session, dependencies.pricingHeader).nodes.slice(current.startIdx, current.endIdx + 1)
   if (!isDeepStrictEqual(measured, prepared.selectedNodes)) {
     throw new SurfaceChangedError('compaction: the selected span was rewritten during summarization')
   }
@@ -577,39 +556,34 @@ function buildSummarizationInput(
   }
 }
 
-/** Inspect open-turn, unmatched-compaction, and latest seed-boundary state independently. */
-function inspectCompactionEntryState(session: Session): CompactionEntryState {
-  let openTurn: number | null = null
-  let openTurnStateKnown = false
-  let unmatchedCompactionStart: SessionEvent<'compaction/start'> | undefined
-  let compactionEntryStateKnown = false
-  let latestEndSeedSeq: SessionSeq | undefined
-  for (let seq = session.seq - 1; seq >= 0; seq -= 1) {
+/** Only the newest turn and lock markers in the appended tail can change the previous answers. */
+function inspectCompactionEntryState(session: Session, entries: CompactionEntryIndex): CompactionEntryState {
+  const previous = entries.get(session)
+  const nextSeq = session.seq
+  if (previous?.nextSeq === nextSeq) return previous
+  const from = previous?.nextSeq ?? 0
+  let openTurn: number | null | undefined
+  let active: boolean | undefined
+  for (let seq = nextSeq - 1; seq >= from; seq -= 1) {
     // Existing Session history read; migration deferred.
     // oxlint-disable-next-line typescript/no-non-null-assertion, typescript/no-deprecated
     const event = session.eventAt(SessionSeq(seq))!
-    if (latestEndSeedSeq === undefined && event.type === 'session/end-seed') {
-      latestEndSeedSeq = event.seq
+    // A seed boundary retires an inherited lock, independently of turn ownership.
+    if (active === undefined) {
+      if (event.type === 'compaction/start') active = true
+      else if (event.type === 'compaction/end' || event.type === 'session/end-seed') active = false
     }
-    if (!compactionEntryStateKnown) {
-      if (event.type === 'compaction/start') {
-        unmatchedCompactionStart = event
-        compactionEntryStateKnown = true
-      } else if (event.type === 'compaction/end') {
-        compactionEntryStateKnown = true
-      }
+    if (openTurn === undefined) {
+      if (event.type === 'turn/start') openTurn = event.data.turn
+      else if (event.type === 'turn/end') openTurn = null
     }
-    if (!openTurnStateKnown) {
-      if (event.type === 'turn/start') {
-        openTurn = event.data.turn
-        openTurnStateKnown = true
-      } else if (event.type === 'turn/end') {
-        openTurnStateKnown = true
-      }
-    }
-    if (openTurnStateKnown
-      && compactionEntryStateKnown
-      && latestEndSeedSeq !== undefined) break
+    if (openTurn !== undefined && active !== undefined) break
   }
-  return { openTurn, unmatchedCompactionStart, latestEndSeedSeq }
+  const state = {
+    nextSeq,
+    openTurn: openTurn === undefined ? previous?.openTurn ?? null : openTurn,
+    active: active ?? previous?.active ?? false,
+  }
+  entries.set(session, state)
+  return state
 }

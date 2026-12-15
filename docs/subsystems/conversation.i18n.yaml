@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/conversation.md
 document:
-  en: 12e0a63d70d7484c1e3459477ddc5b6b4fd10f0b
-  zh: 01ce0c9e6d1fba4e254d6eb22c6699f31c9fa60a
+  en: 3493e1e8f1b11a9a06ea165e64882970d03ba813
+  zh: 6625bef706a6c7debe40f5ace1dbe240f42ef8c0
 /conversation-assembly:
-  en: b884067f36f802cc
-  zh: f04273c1ffaf7fe0
+  en: c32573f70d429df4
+  zh: c2b3d33d543fc3a7
 /conversation-assembly/data-model-and-ownership:
   en: 5a609ae8fae8e3fe
   zh: 4919260f89922090
@@ -18,14 +18,14 @@ document:
   en: 879d652d2954cbc9
   zh: e82bf4c5af2573b5
 /conversation-assembly/definition-and-typed-chat-payload:
-  en: 3007d2ab42c29238
-  zh: 3328267dec7ad31d
+  en: b29208ef587bdab8
+  zh: 73dc450fb9250836
 /conversation-assembly/predecessor-reads:
   en: da849b3b5da81da8
   zh: 37a647a439bc24b1
 /conversation-assembly/window-update-paths:
-  en: 1e22169d3d7b8ff1
-  zh: 669d03d2148e9a46
+  en: 4094731bcab73491
+  zh: ed8ee221e98b1546
 /conversation-assembly/verification-obligations:
-  en: 8520b16ceb9a57ba
-  zh: 60648e3856878ecb
+  en: 40c5b91a1129fceb
+  zh: 454f545569d6bed9

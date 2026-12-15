@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/boot/workspace-dependencies/README.md
 document:
-  en: 2b993ae188d57b9bec793bd32bae4923e4717954
-  zh: 440cf345e2d5db220e1a3a677728ca594dc011b4
+  en: a2d5716ae03fa26b652662e0901f8ec3bcf7700e
+  zh: 675bcb77f7a7a5f1fe7f87bb681eaedf1289e543
 /:
   en: 28711a0a29fb9465
   zh: 7afbec7ff645d2ae
@@ -21,8 +21,8 @@ document:
   en: af76b3bd12f82f52
   zh: 124b25659bd6752f
 /deepseek-ai-dsh-workspace-dependencies/installation:
-  en: 59fe5a415f57f080
-  zh: 09eb040500968733
+  en: 5ce6b3a9eb635da3
+  zh: e689635793f7e2ae
 /deepseek-ai-dsh-workspace-dependencies/dev-note:
   en: a0644747c7506b35
   zh: 34c1af3328857ddb

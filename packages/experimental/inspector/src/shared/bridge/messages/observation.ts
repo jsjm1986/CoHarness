@@ -334,7 +334,10 @@ function parseRecordsFrame(
       : ['v', 't', 'sourceId', 'generation', 'firstSequence', 'droppedBefore', 'records'],
     replace ? 'source/replace frame' : 'source/append frame',
   )
-  if (!Array.isArray(value.records) || value.records.length > maxRecords) {
+  if (!Array.isArray(value.records)) {
+    throw new Error('inspector protocol: records must be an array')
+  }
+  if (value.records.length > maxRecords) {
     throw new Error(`inspector protocol: source batch exceeds ${String(maxRecords)} records`)
   }
   const records = value.records.map(parseRecord)

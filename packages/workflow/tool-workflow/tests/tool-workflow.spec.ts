@@ -895,6 +895,35 @@ describe('dsh-tool-workflow', () => {
       expect(jobs.get(secondId, parent.id).detail).toBe('unknown error')
     })
 
+    it('retries a background disposal when its only stop arrived during the failed attempt', async () => {
+      const { ctx, engine, parent, session } = await setupBackground()
+      const first = Promise.withResolvers<undefined>()
+      engine.disposeBarrier = first.promise
+      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+      const result = await execute(ctx, { script: SCRIPT, meta: META, run_in_background: true }, { agent: parent })
+      if (result.isError) throw new Error('expected background acceptance')
+      const jobId = (result.value as { jobId: JobId }).jobId
+      try {
+        engine.settle({ value: 'done', stopReason: 'completed', agentsStarted: 0 })
+        await vi.waitFor(() => { expect(engine.disposed).toBe(1) })
+        expect(ctx.jobs.kill(jobId, parent.id, 'stop during disposal')).toBe('requested')
+        engine.disposeBarrier = undefined
+        first.reject(new Error('cleanup temporarily unavailable'))
+        await vi.waitFor(() => { expect(engine.disposed).toBe(2) })
+        const settled = await ctx.jobs.wait(jobId, 5000, parent.id)
+        expect(settled.status).toBe('failed')
+        expect(settled.detail).toContain('cleanup temporarily unavailable')
+        expect(engine.cancels).toEqual(['stop during disposal'])
+        expect(session.snapshotEvents().filter(event => event.type === 'job/settled')).toHaveLength(1)
+        expect(ctx.bail(agentCarrier(parent), 'agent/idle-release-check', { agent: parent })).toBeUndefined()
+      } finally {
+        first.resolve(undefined)
+        warn.mockRestore()
+        ctx.jobs.kill(jobId, parent.id, 'test cleanup')
+        await ctx.jobs.wait(jobId, 5000, parent.id)
+      }
+    })
+
     it('keeps a nested job live after disposal failure and retries cleanup on termination', async () => {
       const { ctx, engine, parent, session } = await setupBackground()
       engine.disposeError = new Error('worker already gone')

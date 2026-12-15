@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-request-cache-decoding.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-request-cache-decoding.md
+document:
+  en: 4517e8704c3d1d46fe68475ab13f7662608d0ea5
+  zh: a629ceb1c3499231c380fab5486fb2578edff573
+/agent-note-decoding-cached-request-images:
+  en: 456cdb46369f423e
+  zh: 842dd3c1fcdd02d9
+/agent-note-decoding-cached-request-images/problem:
+  en: 13ff195f310f6ad7
+  zh: 850f73b3b180604a
+/agent-note-decoding-cached-request-images/decision:
+  en: 275a44a389aa9e1e
+  zh: c64e446db4c2a740
+/agent-note-decoding-cached-request-images/alternatives-considered:
+  en: 8befea5b17a70645
+  zh: d06e71fcb92efc2d
+/agent-note-decoding-cached-request-images/consequences:
+  en: f43580fe5b2c1f6d
+  zh: d8d433adac4bfc64

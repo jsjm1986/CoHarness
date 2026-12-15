@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-catalog-update-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-catalog-update-ownership.md
+document:
+  en: d7b8c7a3324ce8a1b862b88795d3398d3e3587e5
+  zh: dac0076a7b041ee8413de44ab29ebefed88c8373
+/agent-note-catalog-updates-and-plugin-controls:
+  en: d178ea4f875b5148
+  zh: 1b3b0a095869251a
+/agent-note-catalog-updates-and-plugin-controls/problem:
+  en: ea736e5319823d39
+  zh: 01626ff48bb47bf4
+/agent-note-catalog-updates-and-plugin-controls/decision:
+  en: 33cd5120853f845a
+  zh: ba2a4171b257bffb
+/agent-note-catalog-updates-and-plugin-controls/alternatives-considered:
+  en: 187241f35abc4414
+  zh: 318f6d5d771a4567
+/agent-note-catalog-updates-and-plugin-controls/consequences:
+  en: 2a050c503fa8ac55
+  zh: 1161b6b8a6c1aa69

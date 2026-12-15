@@ -59,35 +59,52 @@ function DetailsColumn(props: { children?: ReactNode; fullscreen: boolean }) {
  */
 function DragHandle(props: { side: 'sidebar' | 'details'; left: number; onStart: () => void; onDrag: (dx: number) => void }) {
   const [dragging, setDragging] = useState(false)
+  const pointer = useRef<number | null>(null)
   const origin = useRef(0)
   const latest = useRef(0)
+  const applied = useRef(0)
   const frame = useRef<number | null>(null)
   const callbacks = useRef({ onStart: props.onStart, onDrag: props.onDrag })
   callbacks.current = { onStart: props.onStart, onDrag: props.onDrag }
 
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointer.current !== null) return
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
+    pointer.current = e.pointerId
     origin.current = e.clientX
     latest.current = e.clientX
+    applied.current = e.clientX
     callbacks.current.onStart()
     setDragging(true)
   }, [])
+  const applyPosition = useCallback((x: number) => {
+    if (applied.current === x) return
+    applied.current = x
+    callbacks.current.onDrag(x - origin.current)
+  }, [])
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+    if (pointer.current !== e.pointerId || !e.currentTarget.hasPointerCapture(e.pointerId)) return
     latest.current = e.clientX
     frame.current ??= requestAnimationFrame(() => {
       frame.current = null
-      callbacks.current.onDrag(latest.current - origin.current)
+      applyPosition(latest.current)
     })
-  }, [])
-  const onPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
-    e.currentTarget.releasePointerCapture(e.pointerId)
+  }, [applyPosition])
+  const cancelFrame = useCallback(() => {
     if (frame.current !== null) { cancelAnimationFrame(frame.current); frame.current = null }
-    callbacks.current.onDrag(latest.current - origin.current)
-    setDragging(false)
   }, [])
+  useLayoutEffect(() => cancelFrame, [cancelFrame])
+  const endDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointer.current !== e.pointerId) return
+    pointer.current = null
+    cancelFrame()
+    setDragging(false)
+    if (e.type === 'pointerup' && e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+      applyPosition(e.clientX)
+    }
+  }, [applyPosition, cancelFrame])
 
   return (
     <div
@@ -97,7 +114,9 @@ function DragHandle(props: { side: 'sidebar' | 'details'; left: number; onStart:
       data-dragging={dragging || undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
     />
   )
 }

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-first-input-preset-order.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-first-input-preset-order.md
+document:
+  en: 2957a92058e1a24fba4b7fc63483ba4cdc17ef34
+  zh: 44d56f19d628ddece970721b97ebf9b44b8dae0e
+/agent-note-ordering-preset-selection-and-first-input:
+  en: a82f8dc378cbeb7f
+  zh: e0ac8fbbd91a72b2
+/agent-note-ordering-preset-selection-and-first-input/problem:
+  en: 2747ba30f0d1a6ae
+  zh: 0401b4888adfdcfe
+/agent-note-ordering-preset-selection-and-first-input/decision:
+  en: 587922786e13a02d
+  zh: 80819a8ea84ebecb
+/agent-note-ordering-preset-selection-and-first-input/alternatives-considered:
+  en: a0db341dd221d17a
+  zh: 2ccab4d36ae3ac35
+/agent-note-ordering-preset-selection-and-first-input/consequences:
+  en: c4148b6ce5542346
+  zh: f714b0dde8602e46

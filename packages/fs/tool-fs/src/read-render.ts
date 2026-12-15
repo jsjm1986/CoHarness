@@ -147,12 +147,14 @@ export async function buildWindow(
  * Format a read outcome as one OpenCode-style line-numbered text block body.
  * @param displayPath - the backend-resolved path rendered in the envelope's `<path>` element.
  * @param outcome - the windowed read to render.
- * @returns the model-facing envelope: numbered lines plus a continuation or end-of-file footer.
+ * @returns the model-facing envelope: numbered lines plus a continuation, byte limit or end-of-file footer.
  */
 export function formatReadOutput(displayPath: string, outcome: FileReadOutcome): string {
   const endLine = outcome.lines.at(-1)?.number ?? Math.max(0, outcome.offset - 1)
   let footer: string
-  if (outcome.truncatedByBytes) {
+  if (outcome.truncatedByBytes && outcome.lines.length === 0) {
+    footer = `(Line ${outcome.offset} exceeds readMaxBytes. Increase the byte limit to read this line.)`
+  } else if (outcome.truncatedByBytes) {
     footer = `(Output capped. Showing lines ${outcome.offset}-${endLine}. Use offset=${endLine + 1} to continue.)`
   } else if (endLine < outcome.totalLines) {
     footer = `(Showing lines ${outcome.offset}-${endLine} of ${outcome.totalLines}. Use offset=${endLine + 1} to continue.)`

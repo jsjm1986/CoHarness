@@ -96,7 +96,7 @@ export async function commitPatch(
             outcome = { status: 'completed', operation: record, changes: [...changes, { path: ctx.fs.processPath(target), before: result.sourceBefore, after: null }] }
           } else {
             const error = new FsError(result.sourceFailure.message, result.sourceFailure.code)
-            outcome = { status: 'failed', operation: record, failure: patchFailure(sandbox, policy, error, target.displayPath), changes }
+            outcome = { status: 'failed', operation: record, failure: patchFailure(sandbox, exec, policy, error, target.displayPath), changes }
           }
           break
         }
@@ -105,7 +105,7 @@ export async function commitPatch(
       }
     } catch (error) {
       if (!(error instanceof FsError)) throw error
-      const failure = patchFailure(sandbox, policy, error, failurePath)
+      const failure = patchFailure(sandbox, exec, policy, error, failurePath)
       // A cancelled remote request rejects while the provider may still be writing, so no
       // stat can settle an aborted mutation; an I/O failure is settled by unchanged versions.
       const uncertain = started && (error.code === 'FS_ABORTED' || (error.code === 'FS_IO_ERROR' && !await unchanged(ctx, before)))

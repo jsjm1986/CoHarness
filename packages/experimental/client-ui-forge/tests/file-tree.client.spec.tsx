@@ -57,6 +57,11 @@ it('searches through folded directories and restores their fold state when searc
   fireEvent.keyDown(view.getByRole('button', { name: 'src' }), { key: 'ArrowLeft' })
   expect(view.queryByRole('button', { name: 'src/a.ts' })).toBeNull()
   fireEvent.change(view.getByRole('textbox'), { target: { value: 'a.ts' } })
+  const folder = view.getByRole('button', { name: 'src' })
+  expect(folder).toHaveProperty('disabled', true)
+  expect(folder.getAttribute('aria-expanded')).toBe('true')
+  fireEvent.keyDown(folder, { key: 'ArrowLeft' })
+  fireEvent.click(folder)
   fireEvent.click(view.getByRole('button', { name: 'src/a.ts' }))
   expect(jump).toHaveBeenCalledWith('src/a.ts')
   expect(view.queryByRole('button', { name: 'README.md' })).toBeNull()
@@ -91,7 +96,7 @@ it('centers the selected file on each menu opening and then follows selection st
   const rows = (): HTMLElement => document.querySelector<HTMLElement>('[data-forge-file-tree] > :last-child')!
   const props = { files, t: makeTranslate(en), filter: vi.fn(), toggle: vi.fn(), jump: vi.fn() }
   const menu = render(<ChangedFilesMenu {...props} state={{ query: '', collapsed: {}, selected: 'f.ts' }} visible />)
-  const trigger = menu.getByRole('button', { name: 'All 10 files' })
+  const trigger = menu.getByRole('button', { name: 'All files (10)' })
   for (const opening of [1, 2]) {
     fireEvent.click(trigger)
     // f.ts spans 250–280 and the view 100–190, so its middle moves to the view's middle.

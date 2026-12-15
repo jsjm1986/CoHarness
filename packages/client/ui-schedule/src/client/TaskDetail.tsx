@@ -107,6 +107,10 @@ const INTERVAL_UNIT_SECONDS: Record<IntervalUnit, number> = { second: 1, minute:
 /** Shortest elapsed interval the Host accepts, stated in seconds. */
 const MIN_INTERVAL_SECONDS = 60
 
+function intervalMinimumSeconds(unit: IntervalUnit): number {
+  return Math.max(MIN_INTERVAL_SECONDS, INTERVAL_UNIT_SECONDS[unit])
+}
+
 /** Exhaustive recurrence-choice labels of the stored rule records. */
 const RULE_KIND_BY_RECORD: Record<ScheduleRecord['kind'], RuleKind> = {
   at: 'once', after: 'once', every: 'every', daily: 'daily', weekly: 'weekly', cron: 'cron',
@@ -381,7 +385,7 @@ export function TaskDetail({
   // leaves the hint slot as soon as edits remove the cause and the descriptive
   // hint returns; Host failures stay until the next cancel or save.
   const shownFailure = failure !== undefined && LOCAL_FAILURES.has(failure)
-    ? draftError(edit.shown)
+    ? draftError(edit.shown, intervalUnit)
     : failure
   const [deletionConfirmed, setDeletionConfirmed] = useState(false)
   const deletionInFlight = useRef<ScheduleId | null>(null)
@@ -483,14 +487,8 @@ export function TaskDetail({
     // An ended task is read-only: its unsaved notice and Cancel action are gone,
     // so a surviving draft would read as the stored rule. The refresh replaces
     // the draft with the stored values instead.
-    setEdit(task.status === 'inactive'
-      ? { propKey, stored: storedValues, shown: storedValues }
-      // `mergeRuleDraft` decides by rule kind: a staged switch keeps its own time
-      // fields, a remote kind change adopts or keeps a whole rule, and matching
-      // kinds re-seed field by field, so a value the user changed survives while
-      // every other field takes the refreshed record. The refreshed record stays
-      // the complete expected rule of the next save.
-      : { propKey, stored: storedValues, shown: mergeRuleDraft(storedValues, edit.shown, edit.stored) })
+    const shown = task.status === 'inactive' ? storedValues : mergeRuleDraft(storedValues, edit.shown, edit.stored)
+    setEdit({ propKey, stored: storedValues, shown, textBase: ruleTextBase(edit, storedValues, shown) })
   }
   useEffect(() => {
     // An ended task is read-only and offers no Cancel, so nothing can submit the
@@ -498,10 +496,15 @@ export function TaskDetail({
     if (task.status !== 'inactive') return
     setEdit(current => (shownValues(current.shown) === shownValues(current.stored)
       ? current
-      : { ...current, shown: current.stored }))
+      : { ...current, shown: current.stored, textBase: current.stored }))
   }, [task.status])
   const shown = edit.shown
   const dirty = shownValues(shown) !== shownValues(edit.stored)
+  useEffect(() => {
+    if (failure === 'rule.error.unknown' && authoritative && status === 'ready' && !dirty) {
+      setFailure(undefined)
+    }
+  }, [authoritative, dirty, failure, status])
   // The deletion is done once the refreshed catalog reports no row: the owner
   // then leaves the task through `onDeleted`, and the guards below keep the
   // one frame before that effect from showing a rule the deletion removed.
@@ -626,17 +629,22 @@ export function TaskDetail({
     setEdit(current => ({ ...current, shown: { ...current.shown, draft: { ...current.shown.draft, ...patch } } }))
   }
   const editContent = (patch: Partial<Pick<RuleShown, 'title' | 'prompt'>>): void => {
-    setEdit(current => ({ ...current, shown: { ...current.shown, ...patch } }))
+    setEdit((current) => {
+      const next = { ...current.shown, ...patch }
+      return { ...current, shown: next, textBase: ruleTextBase(current, current.stored, next) }
+    })
   }
   const cancelDraft = (): void => {
     // The stored values become the shown values again, so the notice clears with them.
     chosenWeekdays.current = undefined
-    setEdit(current => ({ ...current, shown: current.stored }))
+    setEdit(current => ({ ...current, shown: current.stored, textBase: current.stored }))
     setFailure(undefined)
   }
+  const textConflict = edit.textBase.title !== edit.stored.title || edit.textBase.prompt !== edit.stored.prompt
+  const canSave = !textConflict && dirty && !busy && !pending && !deleted && task.status !== 'inactive'
   const saveDraft = async (): Promise<void> => {
-    if (!available || pending) return
-    const invalid = draftError(shown)
+    if (!canSave) return
+    const invalid = draftError(shown, intervalUnit)
     if (invalid !== undefined) {
       setFailure(invalid)
       return
@@ -683,8 +691,8 @@ export function TaskDetail({
     // not put those older values back; the newer seed stays authoritative and
     // the in-flight draft leaves with the completed save.
     setEdit(current => (current.propKey === propKey
-      ? { ...current, stored: saved, shown: saved }
-      : { ...current, shown: current.stored }))
+      ? { ...current, stored: saved, shown: saved, textBase: saved }
+      : { ...current, shown: current.stored, textBase: current.stored }))
   }
 
   const confirmDelete = (): void => {
@@ -811,6 +819,10 @@ export function TaskDetail({
             rule form. It stays inside this region, so a read that starts or
             settles while this detail is mounted moves no fixed row above it. */}
         <CatalogFeedback status={status} populated onRetry={onRetry} t={t} />
+        {shownFailure === 'rule.error.unknown' && status === 'ready' && !deleted &&
+          <Button variant="outline" size="sm" disabled={busy || pending} onClick={() => { void onRetry() }}>
+            {t('rule.refresh')}
+          </Button>}
         {/* The mock's `.detail-heading`: the editable name leads the scrolling
             rule view, directly above the next-run line. The records view's tab
             strip is its whole header and carries neither. A deleted task has no
@@ -896,12 +908,20 @@ export function TaskDetail({
           where that slot is hidden with its panel. */}
       {tab === 'records' && shownFailure !== undefined && <p className={css.saveFailure} role="alert">
         {t(shownFailure === 'timing.invalidInterval' ? INTERVAL_ERROR_KEYS[intervalUnit] : shownFailure)}</p>}
+      {textConflict && !pending && !deleted && task.status !== 'inactive' && <div className={css.saveFailure} role="alert">
+        {t('rule.textConflict')}{' '}
+        <Button disabled={busy} onClick={() => { setEdit({ ...edit, textBase: edit.stored }) }}>
+          {t('rule.keepDraft')}
+        </Button>
+      </div>}
       {/* The mock's staged-edit bar sits under the detail tab strip and
           appears only while the draft differs from the stored task. */}
       {dirty && !deleted && task.status !== 'inactive' && <footer className={css.saveFooter}>
-        <span className={css.saveNotice}>{t('rule.unsaved')}</span>
+        <span className={css.saveNotice}>
+          {t(shownFailure === 'rule.error.unknown' ? 'rule.pendingConfirmation' : 'rule.unsaved')}
+        </span>
         <Button disabled={pending} onClick={cancelDraft}>{t('rule.cancel')}</Button>
-        <Button variant="primary" disabled={!available || pending || !dirty} onClick={() => { void saveDraft() }}>
+        <Button variant="primary" disabled={!canSave} onClick={() => { void saveDraft() }}>
           {t(pending ? 'rule.saving' : 'rule.save')}
         </Button>
       </footer>}
@@ -1121,14 +1141,15 @@ function validIsoDate(value: string): boolean {
 /**
  * Local validation of a staged draft before it is saved.
  * @param shown - values the detail shows.
+ * @param unit - displayed interval unit whose minimum the input enforces.
  * @returns dictionary key of the invalid field, or undefined when the draft can be saved.
  */
-function draftError(shown: RuleShown): TaskManagerKey | undefined {
+function draftError(shown: RuleShown, unit: IntervalUnit): TaskManagerKey | undefined {
   const title = shown.title.trim()
   if (title.length === 0 || title.length > RULE_TITLE_MAX_LENGTH) return 'rule.invalidTitle'
   if (shown.prompt.trim().length === 0) return 'rule.invalidPrompt'
   if (shown.kind === 'every') {
-    return /^\d+$/.test(shown.draft.seconds) && Number(shown.draft.seconds) >= MIN_INTERVAL_SECONDS
+    return /^\d+$/.test(shown.draft.seconds) && Number(shown.draft.seconds) >= intervalMinimumSeconds(unit)
       ? undefined
       : 'timing.invalidInterval'
   }
@@ -1290,6 +1311,8 @@ interface RuleShown {
 
 /** One task's staged draft and the authoritative values it is compared against. */
 interface RuleEdit {
+  /** Values against which the user began or explicitly accepted each text edit. */
+  readonly textBase: Pick<RuleShown, 'title' | 'prompt'>
   /** Key of the task prop this state last reconciled with. */
   readonly propKey: string
   /** Authoritative values the shown draft is compared against. */
@@ -1317,7 +1340,17 @@ function ruleValues(record: ScheduleRecord): RuleShown {
  */
 function initialRuleEdit(record: ScheduleRecord): RuleEdit {
   const values = ruleValues(record)
-  return { propKey: shownValues(values), stored: values, shown: values }
+  return { propKey: shownValues(values), stored: values, shown: values, textBase: values }
+}
+
+/** Keep the original value only while that specific field has an outstanding edit. */
+function ruleTextBase(edit: RuleEdit, stored: RuleShown, shown: RuleShown): RuleEdit['textBase'] {
+  const base = (key: 'title' | 'prompt'): string => (
+    edit.shown[key].trim() === edit.stored[key].trim() || shown[key].trim() === stored[key].trim()
+      ? stored[key]
+      : edit.textBase[key]
+  )
+  return { title: base('title'), prompt: base('prompt') }
 }
 
 /**
@@ -1531,7 +1564,7 @@ function RuleCard({
   }
   // The interval stepper's arrows move the staged quantity by one whole unit of
   // the row's own unit and never below the Host's floor in that unit.
-  const intervalMin = Math.ceil(MIN_INTERVAL_SECONDS / INTERVAL_UNIT_SECONDS[intervalUnit])
+  const intervalMin = intervalMinimumSeconds(intervalUnit) / INTERVAL_UNIT_SECONDS[intervalUnit]
   const intervalValue = shown.draft.seconds === '' ? undefined : Number(shown.draft.seconds) / INTERVAL_UNIT_SECONDS[intervalUnit]
   const stepInterval = (delta: 1 | -1): void => {
     const next = intervalValue === undefined ? intervalMin : Math.max(intervalMin, intervalValue + delta)
@@ -1547,46 +1580,24 @@ function RuleCard({
   const zoneCatalog = useMemo(() => {
     if (!zoneOpen) return []
     const at = Date.now()
-    const byLabel = new Map<string, { id: string; label: string; disabled: boolean; zones: string[] }>()
-    for (const zone of zoneChoices(shown.draft.timeZone, systemZone, at)) {
-      const label = zoneName(zone, systemZone, t, at)
-      const existing = byLabel.get(label)
-      if (existing === undefined) {
-        byLabel.set(label, { id: zone, label, disabled, zones: [zone] })
-        continue
-      }
-      existing.zones.push(zone)
-      // Preserve the rule's exact IANA identity when its visible label shares
-      // a row with equivalent zones. Every alias remains searchable below.
-      if (zone === shown.draft.timeZone) existing.id = zone
-    }
-    return [...byLabel.values()]
+    // Equal local names and offsets can describe regions with different future transitions.
+    const counts = new Map<string, number>()
+    const entries = zoneChoices(shown.draft.timeZone, systemZone, at).map((id) => {
+      const label = zoneName(id, systemZone, t, at)
+      counts.set(label, (counts.get(label) ?? 0) + 1)
+      return { id, label, disabled }
+    })
+    return entries.map(item => counts.get(item.label) === 1 ? item
+      : { ...item, label: `${item.label} · ${item.id}` })
   }, [disabled, shown.draft.timeZone, systemZone, t, zoneOpen])
   const zoneLocale = t('time.locale')
   const normalizedZoneQuery = zoneQuery.trim().toLocaleLowerCase(zoneLocale)
-  // The zone a search names: an exact id always, otherwise the id the query
-  // matched. A row whose ids several matches share keeps the id the rule states
-  // while it is among them, and otherwise takes the first match, so a zone the
-  // query never named is never selected. A friendly-name or offset search names no
-  // zone, so its row keeps the preferred id.
-  const namedZone = (zones: readonly string[], preferred: string): string | undefined => {
-    if (normalizedZoneQuery === '') return undefined
-    const exact = zones.find(zone => zone.toLocaleLowerCase(zoneLocale) === normalizedZoneQuery)
-    if (exact !== undefined) return exact
-    const partial = zones.filter(zone => zone.toLocaleLowerCase(zoneLocale).includes(normalizedZoneQuery))
-    if (partial.length === 0) return undefined
-    return partial.includes(preferred) ? preferred : partial[0]
-  }
-  const zoneItems = zoneCatalog
-    .filter(item => `${item.zones.join(' ')} ${item.label}`
-      .toLocaleLowerCase(zoneLocale).includes(normalizedZoneQuery))
-    .map(item => ({ ...item, id: namedZone(item.zones, item.id) ?? item.id }))
-  const recentItems = normalizedZoneQuery === '' ? recentZones.flatMap((zone) => {
-    const item = zoneCatalog.find(choice => choice.zones.includes(zone))
-    return item === undefined ? [] : [{ ...item, id: zone }]
-  }).filter((item, index, items) => items.findIndex(candidate => candidate.label === item.label) === index) : []
-  const recentLabels = new Set(recentItems.map(item => item.label))
-  const availableZoneItems = zoneItems.filter(item => !recentLabels.has(item.label))
+  const zoneItems = zoneCatalog.filter(item => `${item.id} ${item.label}`
+    .toLocaleLowerCase(zoneLocale).includes(normalizedZoneQuery))
+  const recentItems = normalizedZoneQuery === '' ? recentZones.flatMap(zone =>
+    zoneCatalog.find(item => item.id === zone) ?? []) : []
+  const recentIds = new Set(recentItems.map(item => item.id))
+  const availableZoneItems = zoneItems.filter(item => !recentIds.has(item.id))
   const shownZoneItems: readonly TaskMenuEntry[] = recentItems.length === 0 ? availableZoneItems
     : availableZoneItems.length === 0 ? recentItems : [
       ...recentItems,

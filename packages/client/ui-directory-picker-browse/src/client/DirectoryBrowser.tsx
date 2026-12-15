@@ -109,16 +109,12 @@ function displayCrumbs(listing: DirectoryListing, homeLabel: string): DirectoryE
 }
 
 /**
- * The listing's platform separator, inferred from the home path the host
- * stamped — never from typed text or entry paths, where a backslash is a
- * legal POSIX name character. Still a heuristic at the last step: a POSIX
- * home directory whose own name contains a backslash would misread.
- * TODO: replace with a host-stamped `separator` field on the wire
- * DirectoryListing so the platform fact travels verbatim (the trade-off is
- * recorded in the directory-picker capability seam Agent Note).
+ * The Host resolves each listing to an absolute native path. POSIX paths
+ * start with a slash even when names contain literal backslashes. Windows
+ * paths start with a drive or a backslash-prefixed UNC root.
  */
 function separatorOf(listing: DirectoryListing): '\\' | '/' {
-  return listing.home.includes('\\') ? '\\' : '/'
+  return listing.path.startsWith('/') ? '/' : '\\'
 }
 
 /** The listed level as a directory part: its own path, separator-terminated (the root already is). */
@@ -204,6 +200,14 @@ function visibleEntries(
     if (narrowing) return matches(entry)
     return showHidden || !entry.hidden
   })
+}
+
+/** Keep a new selection outside a truncated window visible until the next pick. */
+function parentEntries(level: DirectoryListing, selected: DirectoryEntry | null): readonly DirectoryEntry[] {
+  if (!level.truncated || selected === null || level.entries.some(entry => entry.path === selected.path)) {
+    return level.entries
+  }
+  return [selected, ...level.entries]
 }
 
 /** One column of folder rows (the Miller view renders one or two of these). */
@@ -591,12 +595,13 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
 
   /** The folder a create or Open acts on: the selection, else the listed level. */
   const targetPath = selected?.path ?? parent?.path ?? null
+  const targetReadOnly = (selected === null ? parent : child)?.readOnly === true
   const targetName = selected?.name
     ?? (parent === null ? '' : (displayCrumbs(parent, t('browser.home')).at(-1)?.name ?? parent.path))
 
   const confirmCreate = (): void => {
     /* v8 ignore next -- reentry fence: the nested dialog only renders with a target and disables while creating. */
-    if (targetPath === null || folderDraft === null || creatingFolder) return
+    if (targetPath === null || targetReadOnly || folderDraft === null || creatingFolder) return
     // Trim only rejects an all-whitespace draft; the Host gets the original
     // spelling — the backend accepts any non-blank single segment verbatim,
     // and trimming here would create (and select) a different sibling.
@@ -916,7 +921,7 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
           <div className={css.millerRow} ref={millerRowRef}>
             {parent !== null && (
               <LevelColumn
-                entries={parent.entries}
+                entries={parentEntries(parent, selected)}
                 selectedPath={selected?.path ?? null}
                 busy={parentInert}
                 onPick={select}
@@ -948,13 +953,14 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
           * on every navigation away from it. */}
           {(parent?.truncated === true || child?.truncated === true)
           && <div className={css.status} role="status">{t('browser.truncated')}</div>}
+          {targetReadOnly && <div className={css.status} role="status">{t('browser.readOnly')}</div>}
           {error !== null && <div className={css.error} role="alert">{error}</div>}
         </div>
         <div className={css.footerBar}>
           <Button
             variant="outline"
             icon={<IconPlusOutline16 size={14} />}
-            disabled={parent === null || loading || parentInert || draftPending}
+            disabled={parent === null || targetReadOnly || loading || parentInert || draftPending}
             onClick={() => {
               setFolderDraft('')
               setCreateError(null)
@@ -1030,7 +1036,7 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
             <Button variant="outline" disabled={creatingFolder} onClick={() => { setFolderDraft(null) }}>{t('browser.cancel')}</Button>
             <Button
               variant="primary"
-              disabled={creatingFolder || folderDraft === null || folderDraft.trim() === ''}
+              disabled={targetReadOnly || creatingFolder || folderDraft === null || folderDraft.trim() === ''}
               onClick={confirmCreate}
             >
               {t('browser.create')}

@@ -134,11 +134,21 @@ describe('untrackedFile', () => {
     expect(digest).toMatch(/^[0-9a-f]{32}$/)
   })
 
+  it.each(['', 'note\n'])('tracks a UTF-8 BOM separately from the preview of %j', (body) => {
+    const file = (text: string) => untrackedFile('note.txt', new TextEncoder().encode(text))
+    const bare = file(body)
+    const marked = file('\uFEFF' + body)
+    expect(marked.hunks).toEqual(bare.hunks)
+    expect(marked.digest).not.toBe(bare.digest)
+    expect(file('\uFEFF' + body).digest).toBe(marked.digest)
+  })
+
   it('digests binary content by its bytes and an oversized file by its path alone', () => {
     const digest = (bytes: number[]): string => untrackedFile('blob', Uint8Array.from(bytes)).digest
     expect(digest([0, 1])).toBe(digest([0, 1]))
     expect(digest([0, 1])).not.toBe(digest([0, 2]))
     expect(oversizedUntrackedFile('big.log')).toMatchObject({ oversized: true, binary: false, hunks: [], untracked: true })
+    expect(oversizedUntrackedFile('big.log').digest).not.toBe(oversizedUntrackedFile('big.log').digest)
     expect(oversizedUntrackedFile('big.log').digest).not.toBe(untrackedFile('big.log', new Uint8Array()).digest)
   })
 

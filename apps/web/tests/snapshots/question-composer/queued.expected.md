@@ -19,12 +19,12 @@
   - img
   - img
   - text: Thinking The user wants me to use the ask_user_question tool with specific parameters. Let me do exactly that.
-- button "Ask question 1/1 answered View answers" [expanded]:
+- button "Ask question 1/1 answered" [expanded]:
   - img
   - text: Ask question 1/1 answered
-  - button "View answers":
-    - img
-    - text: View answers
+- button "View answers":
+  - img
+  - text: View answers
 - term: Which color do you prefer?
 - definition: Green Answered after the timeout
 - button "Inspect":
@@ -58,5 +58,4 @@
   - button "4.4K tok · Cache hit 97%":
     - img
     - text: 4.4K tokCache hit 97%
-- separator "Adjust transcript content width"
 - separator "Adjust transcript content width"

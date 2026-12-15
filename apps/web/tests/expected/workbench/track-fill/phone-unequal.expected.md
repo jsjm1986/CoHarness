@@ -9,5 +9,5 @@
 - button "Add conversation":
   - img
 - tablist "Workbench":
-  - tab "Use the read tool twice Ready" [selected]
-  - tab "Use the read tool twice Ready"
+  - tab "1 · Use the read tool twice Ready" [selected]
+  - tab "2 · Use the read tool twice Ready"

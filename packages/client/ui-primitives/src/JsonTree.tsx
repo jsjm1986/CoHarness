@@ -458,6 +458,7 @@ export function JsonTree({
     : isExpandableValue(data) && rootEntries.length > 0 ? pathId([]) : null
   const rootRef = useRef<HTMLDivElement>(null)
   const activeRowRef = useRef<HTMLElement>(undefined)
+  const copyRequest = useRef(0)
   const copyButtonRef = useRef<HTMLButtonElement>(null)
   const copyMenuButtonRef = useRef<HTMLButtonElement>(null)
   const copyMenuOpenRef = useRef(false)
@@ -468,6 +469,9 @@ export function JsonTree({
   const [tabStopId, setTabStopId] = useState<string | null>(initialTabStopId)
 
   const setActiveRow = (row: HTMLElement | undefined) => {
+    if (activeRowRef.current === row) return
+    copyRequest.current++
+    setCopyState('idle')
     activeRowRef.current?.removeAttribute('data-json-copy-active')
     activeRowRef.current = row
     row?.setAttribute('data-json-copy-active', '')
@@ -476,7 +480,6 @@ export function JsonTree({
   const clearCopyTarget = () => {
     setActiveRow(undefined)
     setCopyTarget(undefined)
-    setCopyState('idle')
     copyMenuOpenRef.current = false
     setCopyMenuOpen(false)
   }
@@ -514,11 +517,9 @@ export function JsonTree({
   }, [])
 
   useEffect(() => {
-    activeRowRef.current?.removeAttribute('data-json-copy-active')
-    activeRowRef.current = undefined
+    setActiveRow(undefined)
     copyMenuOpenRef.current = false
     setCopyTarget(undefined)
-    setCopyState('idle')
     setCopyMenuOpen(false)
     setTabStopId(initialTabStopId)
   }, [data, expandTopLevel, initialTabStopId])
@@ -540,7 +541,6 @@ export function JsonTree({
     if (!copyable || copyMenuOpenRef.current) return
     if (activeRowRef.current === row) return
     setActiveRow(row)
-    setCopyState('idle')
     copyMenuOpenRef.current = false
     setCopyMenuOpen(false)
     positionCopyButton(row, target)
@@ -571,13 +571,15 @@ export function JsonTree({
   const copy = async (mode: 'json' | 'path' | 'prettyJson' | 'value') => {
     /* v8 ignore next -- copy controls only render while their target exists. */
     if (copyTarget === undefined) return
+    const request = ++copyRequest.current
+    let copied: boolean
     try {
-      const copied = await writeClipboard(copyText(copyTarget, mode))
-      if (rootRef.current === null) return
-      setCopyState(copied ? 'copied' : 'failed')
+      copied = await writeClipboard(copyText(copyTarget, mode))
     } catch {
-      setCopyState('failed')
+      copied = false
     }
+    if (rootRef.current === null || request !== copyRequest.current) return
+    setCopyState(copied ? 'copied' : 'failed')
     if (resetTimer.current !== undefined) clearTimeout(resetTimer.current)
     resetTimer.current = setTimeout(() => { setCopyState('idle') }, 1_500)
   }

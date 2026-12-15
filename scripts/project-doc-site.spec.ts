@@ -711,6 +711,7 @@ describe('emitRawMarkdownPages', () => {
 
     expect(readFileSync(join(out, 'guide/index.md'), 'utf8')).toBe('\uFEFF# C\n\n[A](../a.md)\n')
     expect(readFileSync(join(out, 'guide.md'), 'utf8')).toBe('\uFEFF# C\n\n[A](./a.md)\n')
+    expect(rawMarkdownRoute('guide.md', { pages, repoRoot: root, repositoryRef: 'abc123' })).toBe('# C\n\n[A](./a.md)\n')
   })
 
   it('identifies UTF-8 to document readers while fetch decoding preserves the Markdown body', async () => {

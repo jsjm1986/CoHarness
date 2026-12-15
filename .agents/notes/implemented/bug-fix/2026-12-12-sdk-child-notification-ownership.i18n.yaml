@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-sdk-child-notification-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-sdk-child-notification-ownership.md
+document:
+  en: 37abc21f03aa4384869e256edb524742b416e73d
+  zh: a4111ea5b7392d8386e68cd3d4be0622883e1017
+/agent-note-release-only-the-current-child-relationship:
+  en: 3e991b42b740ec01
+  zh: 0309570cd26952cf
+/agent-note-release-only-the-current-child-relationship/problem:
+  en: 8d0fe319c8065dee
+  zh: 30bb8784f70dec18
+/agent-note-release-only-the-current-child-relationship/decision:
+  en: e95780a9f9c67e52
+  zh: a77f6fbc3b8a07f3
+/agent-note-release-only-the-current-child-relationship/alternatives-considered:
+  en: 796703fa7f567966
+  zh: 7bc7e559d89bff00
+/agent-note-release-only-the-current-child-relationship/consequences:
+  en: cbaa0ed687a0289b
+  zh: 25eaf25a479018bd

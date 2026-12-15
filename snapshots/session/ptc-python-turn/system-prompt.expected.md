@@ -271,7 +271,7 @@ class PresentArgsFiles(TypedDict):
     description: NotRequired[str]
 
 class PresentArgs(TypedDict):
-    # Usually the 1-2 most important deliverables; at most 4 per call.
+    # Choose only the most important deliverables. Include at most 8 per call.
     files: list[PresentArgsFiles]
     # Additional keys beyond those declared are allowed.
 
@@ -497,8 +497,8 @@ class WebFetchOutputBody2(TypedDict):
     content: str
 
 class WebFetchOutput(TypedDict):
-    url: str
-    statusCode: int
+    url: str | None
+    statusCode: int | None
     body: WebFetchOutputBody1 | WebFetchOutputBody2
     truncated: bool
 

@@ -118,9 +118,11 @@ export function registerModelSearch<Options extends ModelSearchRoute, Request>(
               }, request, initial, signal)
               signal.throwIfAborted()
               if (session !== undefined) implementation.record(session, prepared.request)
-              return await prepared.run({ ...prepared.config, signal, resourceOrigin: 'execution', purpose: 'web-search',
+              const result = await prepared.run({ ...prepared.config, signal, resourceOrigin: 'execution', purpose: 'web-search',
                 ...session === undefined ? {} : { sessionId: session.id },
               })
+              signal.throwIfAborted()
+              return result
             }
             const budget = resourceBudgetOf(ctx)
             const original = (value: ResourceBudget | undefined): ResourceBudget | undefined =>
@@ -142,6 +144,7 @@ export function registerModelSearch<Options extends ModelSearchRoute, Request>(
             assertOwnership()
             const options = implementation.options(session)
             outcome = { kind: 'success', result: await implementation.independent(request, options, effective, assertOwnership) }
+            effective.throwIfAborted()
           } catch (error) {
             if (error instanceof WebError) outcome = { kind: 'failure', error }
             else {
@@ -160,6 +163,7 @@ export function registerModelSearch<Options extends ModelSearchRoute, Request>(
             throw new WebError(`${label} model-permit release failed`, 'WEB_PROVIDER_ERROR', { cause })
           }
           if (outcome.kind === 'failure') throw outcome.error
+          if (signal.aborted) throw new WebError(`${label} aborted`, 'WEB_ABORTED', { cause: signal.reason })
           return outcome.result
         } finally {
           active.delete(completed.promise)

@@ -7,7 +7,8 @@ import { trajectoryRecordId } from './trajectory-record.ts'
 export interface TrajectoryVirtualRowMetrics {
   contentHeight: number
   collapsedSummaryHeight: number
-  terminalBoundaryHeight: number
+  /** Null when requests without content have their own full-height rows. */
+  terminalBoundaryHeight: number | null
 }
 
 /** Fixed dimensions for the desktop trajectory table's virtual rows. */
@@ -21,7 +22,7 @@ export const DESKTOP_TRAJECTORY_ROW_METRICS: TrajectoryVirtualRowMetrics = {
 export const MOBILE_TRAJECTORY_ROW_METRICS: TrajectoryVirtualRowMetrics = {
   contentHeight: 56,
   collapsedSummaryHeight: 40,
-  terminalBoundaryHeight: 9,
+  terminalBoundaryHeight: null,
 }
 
 /** Minimal record shape required by the trajectory virtual-row projection. */
@@ -59,7 +60,8 @@ export function trajectoryVirtualRecordKey(
 }
 
 /**
- * Attach separator-only records to the next content row so the virtualizer
+ * Compact feeds show standalone requests. Desktop tables attach request
+ * separators to the next content row so the virtualizer
  * never owns a zero-height item. A terminal separator retains its CSS-owned
  * lower-marker clearance as a standalone item.
  * @param records - Final search/fold projection in ledger order.
@@ -75,7 +77,7 @@ export function groupTrajectoryVirtualRows<T extends VirtualizableTrajectoryReco
 
   for (const [logicalIndex, record] of records.entries()) {
     const entry = { logicalIndex, record }
-    if (record.cell.requestOnly === true) {
+    if (record.cell.requestOnly === true && metrics.terminalBoundaryHeight !== null) {
       pending.push(entry)
       continue
     }
@@ -90,7 +92,7 @@ export function groupTrajectoryVirtualRows<T extends VirtualizableTrajectoryReco
     })
   }
 
-  if (pending.length > 0) {
+  if (pending.length > 0 && metrics.terminalBoundaryHeight !== null) {
     rows.push({
       entries: pending,
       height: metrics.terminalBoundaryHeight,

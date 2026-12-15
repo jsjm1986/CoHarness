@@ -49,8 +49,8 @@ export function resolveKitModule(lookupKitEntry: KitEntryLookup): KitModuleResol
  * WASM and paths outside archives stay unchanged. Kit validates the returned manifest and required engine assets.
  * @throws Node's error if `kitEntry` cannot be used by `createRequire`.
  * On invocation, the callback preserves Node errors for absent packages and other resolution failures.
- * An installed package with an unresolvable manifest throws an incomplete-installation Error with the Node error as its cause,
- * preventing engine fallback. Filesystem inspection errors propagate unchanged.
+ * If the manifest is missing, a directory or symbolic link indicates an incomplete installation and blocks fallback.
+ * A regular file with the package name is ignored. Filesystem inspection errors propagate unchanged.
  */
 export function createEnginePackageResolver(kitEntry: string | URL): EnginePackageResolver {
   const fromKit = createRequire(kitEntry)
@@ -60,9 +60,10 @@ export function createEnginePackageResolver(kitEntry: string | URL): EnginePacka
       manifest = fromKit.resolve(`${name}/package.json`)
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'MODULE_NOT_FOUND') {
-        const installed = (fromKit.resolve.paths(name) ?? []).some(directory =>
-          lstatSync(join(directory, name), { throwIfNoEntry: false }) !== undefined,
-        )
+        const installed = (fromKit.resolve.paths(name) ?? []).some((directory) => {
+          const entry = lstatSync(join(directory, name), { throwIfNoEntry: false })
+          return entry !== undefined && (entry.isDirectory() || entry.isSymbolicLink())
+        })
         if (installed) throw new Error(`Installed LibreOfficeKit package is incomplete: ${name}. Reinstall the package.`, { cause: error })
       }
       throw error

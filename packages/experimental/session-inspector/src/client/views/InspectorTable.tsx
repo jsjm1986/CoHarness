@@ -46,6 +46,7 @@ export type InspectorTableProps = Pick<ConvViewProps, 'useSession'> & InjectFace
 
 interface RowProps extends Pick<InspectorTableProps, 'useRecord' | 't' | 'flash' | 'showTime'> {
   readonly row: InspectorRow
+  readonly rowIndex: number
   readonly selected: boolean
   readonly branch: boolean
   readonly collapsed: boolean
@@ -64,7 +65,7 @@ interface ObjectHistory {
   readonly references: readonly InspectorObjectReference[]
 }
 
-const DataRow = memo(function DataRow({ row, selected, branch, collapsed, added, stickyLevel, pulse,
+const DataRow = memo(function DataRow({ row, rowIndex, selected, branch, collapsed, added, stickyLevel, pulse,
   context, select, toggle, useRecord, flash, showTime, t, rowHeight }: RowProps) {
   const record = useRecord(row.key)
   const element = useRef<HTMLTableRowElement>(null)
@@ -83,7 +84,7 @@ const DataRow = memo(function DataRow({ row, selected, branch, collapsed, added,
   }, [record, added, flash, pulse])
   const summary = useMemo(() => (collapsed ? record?.collapsedSummary : undefined)
     ?? record?.summary ?? inspectorPreview(record?.value), [record, collapsed])
-  return <tr ref={element} aria-selected={selected} data-inspector-context={context ? '' : undefined}
+  return <tr ref={element} aria-rowindex={rowIndex + 2} aria-selected={selected} data-inspector-context={context ? '' : undefined}
     title={context ? t('filter.context') : undefined}
     className={[selected && css.selected, stickyLevel !== undefined && css.sticky, context && css.contextRow].filter(Boolean).join(' ')}
     style={stickyLevel === undefined ? undefined : { top: (stickyLevel + 1) * rowHeight, zIndex: 9 - stickyLevel }}>
@@ -106,6 +107,7 @@ const DataRow = memo(function DataRow({ row, selected, branch, collapsed, added,
 
 /**
  * Render a paged hierarchy with stable virtual row keys and live JSON details.
+ * A removed row leaves its reference history available while the reader navigates it.
  * @param props - Framework hooks, pagination, locale, and the view's highlight policy.
  * @returns Virtual table and selected raw data.
  */
@@ -288,6 +290,7 @@ export function InspectorTable({ title, flash, showTime, modeSelector, objects, 
   const lastItem = items.at(-1)
   const bottom = lastItem === undefined ? 0 : Math.max(0, virtual.getTotalSize() - lastItem.end)
   const detailValue = objectTarget === undefined ? record?.value : objectTarget.read()
+  const removed = record === undefined && detailValue === undefined
   const breadcrumbs = [objectHistory?.rootLabel ?? rowLabel,
     ...(objectHistory?.references.map(reference => `${t(`object.${reference.kind}`)} · ${reference.identity}`) ?? [])]
   const columns = showTime ? 5 : 4
@@ -310,7 +313,7 @@ export function InspectorTable({ title, flash, showTime, modeSelector, objects, 
       }
     }}>
       <table className={css.table} aria-label={title} aria-rowcount={rows.length + 1}>
-        <thead ref={header}><tr><th className={css.idColumn}>{t('table.id')}</th><th className={css.typeColumn}>
+        <thead ref={header}><tr aria-rowindex={1}><th className={css.idColumn}>{t('table.id')}</th><th className={css.typeColumn}>
           <span className={css.typeHeader}>{t('table.type')}<TypeFilter value={typeQuery} suggest={suggestTypes} apply={applyTypeFilter} t={t} /></span>
         </th>
         <th className={css.locationColumn}>{t('table.location')}</th>
@@ -324,7 +327,7 @@ export function InspectorTable({ title, flash, showTime, modeSelector, objects, 
             const arrival = arrivals.get(entry.row.key)!
             return <Fragment key={item.key}>
               {gap > 0 && <tr aria-hidden="true"><td colSpan={columns} style={{ height: gap, padding: 0 }} /></tr>}
-              <DataRow row={entry.row} selected={entry.row.key === selected} rowHeight={rowHeight}
+              <DataRow row={entry.row} rowIndex={entry.rowIndex} selected={entry.row.key === selected} rowHeight={rowHeight}
                 context={typeFilter.active && !filtered.matches.has(entry.row.key)}
                 branch={hierarchy.isBranch(entry.row.key)} collapsed={inspectorRowCollapsed(entry.row, disclosures)}
                 stickyLevel={sticky.get(item.index)}
@@ -339,10 +342,9 @@ export function InspectorTable({ title, flash, showTime, modeSelector, objects, 
       </table>
       {rows.length === 0 && <p className={css.empty}>{t('table.empty')}</p>}
     </div>
-    {selected !== null && <InspectorDetails text={record === undefined ? t('table.removed') : ''}
+    {selected !== null && <InspectorDetails text={removed ? t('table.removed') : ''}
       close={() => { setSelected(null); setObjectHistory(null) }} t={t}>
-      {objects === undefined ? record === undefined ? undefined
-        : <InspectorJsonTree key={selected} value={record.value} revision={record} t={t} /> : <>
+      {objects !== undefined && (record !== undefined || objectTarget !== undefined) ? <>
         <nav className={css.objectBreadcrumbs} aria-label={t('object.navigation')}><ol>
           {breadcrumbs.map((label, index) => <li key={index}>
             {index > 0 && <span aria-hidden="true">›</span>}
@@ -351,8 +353,10 @@ export function InspectorTable({ title, flash, showTime, modeSelector, objects, 
               onClick={() => { backToObject(index) }}>{label}</button>
           </li>)}
         </ol></nav>
-        <InspectorObjectTree key={objectTarget?.id ?? selected} value={detailValue} objects={objects} navigate={navigate} t={t} />
-      </>}
+        {removed ? <p>{t('table.removed')}</p>
+          : <InspectorObjectTree key={objectTarget?.id ?? selected} value={detailValue} objects={objects} navigate={navigate} t={t} />}
+      </> : record === undefined ? undefined
+        : <InspectorJsonTree key={selected} value={record.value} revision={record} t={t} />}
     </InspectorDetails>}
   </section>
 }

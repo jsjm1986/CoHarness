@@ -109,6 +109,34 @@ it('anchors a surviving later row when a preceding block closes', () => {
   expect(after.items.at(-1)?.key).toBe('tail-2')
 })
 
+it.each([2, 3])('anchors a surviving row when a block closes and %i rows arrive together', (count) => {
+  const tail = Array.from({ length: 8 }, (_, i) => ({ key: `tail-${i}`, depth: 0 }))
+  const added = Array.from({ length: count }, (_, i) => ({ key: `added-${i}`, depth: 0 }))
+  const before = new InspectorTableLayout(hierarchy([...open, ...tail]))
+  const after = new InspectorTableLayout(hierarchy([...closed, ...tail, ...added]), before, { offset: 120, height: 120 })
+  expect(after.preservedCollapse).toBe(true)
+  expect(after.scrollOffset).toBe(60)
+  expect(after.bottomPadding).toBe(0)
+})
+
+it('leaves appends unanchored when an empty block closes', () => {
+  const before = new InspectorTableLayout(hierarchy(open.slice(0, 2)))
+  const after = new InspectorTableLayout(hierarchy([...closed.slice(0, 2), { key: 'new', depth: 0 }]), before)
+  expect(after.preservedCollapse).toBe(false)
+  expect(after.scrollOffset).toBeUndefined()
+})
+
+it.each([
+  { from: 30, to: 44, offset: 90, expected: 72 },
+  { from: 44, to: 30, offset: 132, expected: 2 },
+])('preserves the row top when a block closes and row height changes from $from to $to', ({ from, to, offset, expected }) => {
+  const tail = Array.from({ length: 8 }, (_, i) => ({ key: `tail-${i}`, depth: 0 }))
+  const before = new InspectorTableLayout(hierarchy([...open, ...tail]), undefined, undefined, undefined, from)
+  const after = new InspectorTableLayout(hierarchy([...closed, ...tail]), before, { offset, height: 120 }, undefined, to)
+  expect(after.scrollOffset).toBe(expected)
+  expect(after.bottomPadding).toBe(0)
+})
+
 it('resets a removed viewport anchor when another retained block closes', () => {
   const before = new InspectorTableLayout(hierarchy([
     { key: 'removed-turn', depth: 0 }, { key: 'removed-child', parent: 'removed-turn', depth: 1 },

@@ -4,6 +4,15 @@ import { expect, it } from 'vitest'
 import { AssistantLogStream } from '../src/client/views/session-log/stream.ts'
 import { INSPECTOR_PREVIEW_LIMIT } from '../src/client/views/format.ts'
 
+it('ends the folded preview before an emoji that would cross the limit', () => {
+  const stream = new AssistantLogStream('assistant')
+  stream.append({ type: 'block-start', index: 0, blockType: 'reasoning' })
+  const prefix = 'blockType: reasoning · '
+  const text = 'x'.repeat(INSPECTOR_PREVIEW_LIMIT - prefix.length - 1)
+  expect(stream.append({ type: 'reasoning-delta', index: 0, text: text + '🌱' }).collapsed?.summary).toBe(prefix + text)
+  expect(stream.append({ type: 'reasoning-delta', index: 0, text: 'x' }).collapsed?.summary).toBe(prefix + text)
+})
+
 it('joins only matching reasoning deltas, including before manual folding of an unfinished block', () => {
   const stream = new AssistantLogStream('assistant')
   expect(stream.append({ type: 'block-start', index: 0, blockType: 'reasoning' }).collapsed)

@@ -16,6 +16,9 @@ export const DEFAULT_DESKTOP_COPY_MIN_RETENTION_MS = 60_000
 /** A changed document or exhausted copy allowance can still be revealed in its file manager. */
 export class DesktopDocumentRefusal extends Error {}
 
+/** The launcher accepted the copy before the final retention record update failed. */
+export class DesktopCopyRefreshError extends Error {}
+
 interface Reservation {
   readonly bytes: number
   directory?: string
@@ -128,7 +131,11 @@ export class DesktopDocumentCopies {
       } finally {
         entry.handoff = { path: copy, revision, protectedUntil: performance.now() + this.minRetentionMs }
       }
-      await recordDesktopCopy(entry.directory, revision, digest, this.minRetentionMs)
+      try {
+        await recordDesktopCopy(entry.directory, revision, digest, this.minRetentionMs)
+      } catch (error) {
+        throw new DesktopCopyRefreshError('Desktop accepted the copy but its retention record could not be refreshed.', { cause: error })
+      }
     } finally {
       if (!accepted) await this.remove(entry)
     }

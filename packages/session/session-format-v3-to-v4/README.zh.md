@@ -32,7 +32,7 @@ kind: "package-library"
 <a id="v3-to-v4-specification"></a>
 ## V3 到 V4 规格
 
-逻辑 header 将 `version: 3` 改为 `version: 4`；其余 header 字段全部保留。源事件必须从 0 开始密集编号。
+逻辑 header 将 `version: 3` 改为 `version: 4`；其余 header 字段全部保留。源事件必须从 0 开始密集编号。V3 词汇以外的可忽略事件保留其不透明元数据。折叠只更新它的顶层序号。
 
 每个 `assistant/chunk` 缓冲进其 `(turn, step)` 尝试组。同组内的结算 `assistant/message` 或 `assistant/attempt` 携带自身 `data.stream`（若存在）否则携带累积的 chunk 流发出；被缓冲的 chunk 不出现在目标中。被 `turn/end`、`step/end`、`llm/retry`、`llm/retry-started` 关闭仍开放的组，或 `finish()` 时仍开放的组，发出一个携带累积流的合成 `assistant/attempt`，然后按源顺序重放最后一条 chunk 之后交错的事件。
 

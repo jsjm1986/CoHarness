@@ -4,15 +4,17 @@ import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
+import type { AppCatalog } from './controller.ts'
 import { NS, type OpenInAppKey } from './locales.ts'
 import css from './OpenInAppAction.module.css'
 
 /** Browser operations and state injected into the Session Header contribution. */
 export interface OpenInAppActionInjected {
   hooks: {
-    openInAppApps: ObservableSnapshot<readonly string[] | null>
+    openInAppApps: ObservableSnapshot<AppCatalog>
     openInAppChoice: ObservableSnapshot<string>
   }
+  retryLoad: () => void
   launch: (appId: string, path: string) => Promise<void>
   choose: (appId: string) => void
   iconUrl: (appId: string) => string
@@ -115,10 +117,8 @@ const BUSY_DRESS_DELAY_MS = 250
 /**
  * Session-header split button: the main button opens the session's workspace
  * directory in the remembered application, the chevron opens the menu of
- * every application the host probed as installed. It renders nothing until
- * the host reported at least one nameable application and the session has a
- * known workspace directory, so a host without the capability never grows
- * the control.
+ * every application the host probed as installed. Failed reads offer a retry
+ * only for a workspace on the local target.
  * @param props - session runtime, injected controller face, and localized copy.
  * @returns the split button and its menu, or null when there is nothing to offer.
  */
@@ -138,11 +138,15 @@ export function OpenInAppAction(props: OpenInAppActionProps): React.JSX.Element 
     clearTimeout(errorTimer.current)
   }, [])
 
+  if (cwd === undefined || cwd === '' || !props.localTarget(sessionId)) return null
+  if (available === 'failed') {
+    return <button type="button" className={css.main} onClick={props.retryLoad}>{t('catalog.retry')}</button>
+  }
   const apps = (available ?? [])
     .map(id => ({ id, labelKey: APP_LABEL_KEY[id] }))
     .filter((entry): entry is { id: string; labelKey: OpenInAppKey } => entry.labelKey !== undefined)
   const currentEntry = apps.find(entry => entry.id === choice) ?? apps[0]
-  if (currentEntry === undefined || cwd === undefined || cwd === '' || !props.localTarget(sessionId)) return null
+  if (currentEntry === undefined) return null
 
   const current = currentEntry.id
   const currentLabel = t(currentEntry.labelKey)
@@ -204,7 +208,7 @@ export function OpenInAppAction(props: OpenInAppActionProps): React.JSX.Element 
               aria-label={title}
               onClick={() => { launch(current) }}
             >
-              <AppIcon id={current} url={props.iconUrl(current)} size={15} />
+              <AppIcon key={current} id={current} url={props.iconUrl(current)} size={15} />
             </button>
           </Tooltip>
           <button

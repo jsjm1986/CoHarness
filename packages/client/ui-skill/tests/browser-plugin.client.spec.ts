@@ -104,7 +104,7 @@ function countingList(skills: SkillRow[] = CATALOG) {
   const payloads: object[] = []
   const list: ListFn = (payload) => {
     payloads.push(payload)
-    return listOk(skills)(payload)
+    return listOk([...skills])(payload)
   }
   return { list, payloads }
 }
@@ -279,6 +279,19 @@ describe('candidates: sessionId addressing', () => {
 })
 
 describe('catalog cache', () => {
+  it('refreshes the same session on a new opening and filters locally until then', async () => {
+    const skills = [CATALOG[0]!]
+    const { list, payloads } = countingList(skills)
+    const { source } = await bench(list)
+    const open = (query: string) => source.candidates(proj('s1'), { ...req(query), opening: true })
+    expect((await open(''))[0]?.name).toBe('commit-helper')
+    skills.splice(0, 1, CATALOG[2]!)
+    expect((await source.candidates(proj('s1'), req('co')))[0]?.name).toBe('commit-helper')
+    expect((await open('de'))[0]?.name).toBe('deploy')
+    expect(source.lexicon!(proj('s1'))).toEqual(['deploy'])
+    expect(payloads).toHaveLength(2)
+  })
+
   it('re-polls on the same session filter locally: one RPC across keystrokes', async () => {
     const { list, payloads } = countingList()
     const { source } = await bench(list)
@@ -338,7 +351,7 @@ describe('catalog cache', () => {
     source.warm!(proj('s1'))
     await vi.waitFor(() => { expect(payloads).toHaveLength(1) })
     expect(payloads[0]).toEqual({ sessionId: 's1' })
-    // The prewarmed key serves candidates with zero further RPC; other
+    // A follow-up filter uses the warm key without a new opening. Other
     // sessions' keys stay untouched.
     await expect(source.candidates(proj('s1'), req(''))).resolves.toHaveLength(3)
     expect(payloads).toHaveLength(1)

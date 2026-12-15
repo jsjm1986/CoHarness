@@ -73,15 +73,16 @@ const turnOutlineEntriesSchema: ZodType<readonly TurnOutlineEntry[]> = z.array(z
 
 const turnOutlineStateSchema: ZodType<TurnOutlineState> = z.object({
   turns: turnOutlineEntriesSchema,
+  promptSeen: z.boolean(),
   draft: z.string().max(RESPONSE_PREVIEW_LIMIT),
 }).strict()
 
-const EMPTY_OUTLINE: TurnOutlineState = { turns: [], draft: '' }
+const EMPTY_OUTLINE: TurnOutlineState = { turns: [], promptSeen: false, draft: '' }
 
 /** The `turnOutline` unit registered on `ctx.sessionProjections` (exported for the unit spec). */
 export const turnOutlineProjectionDefinition = {
   key: 'turnOutline',
-  stateVersion: 3,
+  stateVersion: 4,
   stateSchema: turnOutlineStateSchema,
   init: () => EMPTY_OUTLINE,
   apply: (state, event) => {
@@ -97,31 +98,30 @@ export const turnOutlineProjectionDefinition = {
         if (last !== undefined && event.data.turn <= last.turn) return state
         return {
           turns: [...state.turns, { turn: event.data.turn, seq: event.seq, prompt: '', response: '' }],
+          promptSeen: false,
           draft: '',
         }
       }
       case 'user/message': {
-        // Only the newest turn can still be waiting for its opening human
-        // prompt; later human messages in the same turn (steering) keep the
-        // first preview.
-        if (event.data.source.kind !== 'user') return state
+        if (event.data.source.kind !== 'user' || state.promptSeen) return state
         const last = state.turns.at(-1)
-        if (last === undefined || last.prompt !== '') return state
+        if (last === undefined) return state
         const prompt = preview(event.data.content, PROMPT_PREVIEW_LIMIT)
-        if (prompt === '') return state
-        return { turns: [...state.turns.slice(0, -1), { ...last, prompt }], draft: state.draft }
+        // An image-only first human message fixes the preview at '' without changing the wire view.
+        const turns = prompt === '' ? state.turns : [...state.turns.slice(0, -1), { ...last, prompt }]
+        return { ...state, turns, promptSeen: true }
       }
       case 'assistant/message': {
         // Newest text-bearing message wins; the buffer commits at turn/end.
         const draft = preview(event.data.message.content, RESPONSE_PREVIEW_LIMIT)
         if (draft === '' || draft === state.draft) return state
-        return { turns: state.turns, draft }
+        return { ...state, draft }
       }
       case 'turn/end': {
         if (state.draft === '') return state
         const last = state.turns.at(-1)
-        if (last === undefined || last.response === state.draft) return { turns: state.turns, draft: '' }
-        return { turns: [...state.turns.slice(0, -1), { ...last, response: state.draft }], draft: '' }
+        if (last === undefined || last.response === state.draft) return { ...state, draft: '' }
+        return { ...state, turns: [...state.turns.slice(0, -1), { ...last, response: state.draft }], draft: '' }
       }
       default:
         return state

@@ -66,7 +66,7 @@ export function apply(ctx: ClientContext): void {
         const transport = transportFor(sessionId)
         return {
           isLoopback: transport === connection && transport.isLoopback,
-          hooks: { hostDescription: transport.hostDescription },
+          hooks: { hostDescription: transport.hostDescription, showCodeDiff: ctx.settingsScope.developerTools.enabled },
         }
       },
     }, ProducedFiles),
@@ -94,7 +94,8 @@ export function apply(ctx: ClientContext): void {
         ? await transport.api.workspaceChanges.summary({ sessionId, seq }, signal)
         : await transport.api.workspaceChanges.diff({ sessionId, seq, index: Number(parsed.searchParams.get('index')) }, signal)
       if (!response.result.ok) {
-        return new Response(null, { status: 403 })
+        const { code } = response.result.error
+        return new Response(null, { status: code === 'internal' || code === 'cancelled' ? 500 : 403 })
       } else {
         return response.result.value === null ? new Response(null, { status: 404 }) : Response.json(response.result.value)
       }

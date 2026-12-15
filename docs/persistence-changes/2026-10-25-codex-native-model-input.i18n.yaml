@@ -4,7 +4,7 @@
 #   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-10-25-codex-native-model-input.md
 document:
   en: 7dd53928346868b8cb48aec06ad9e9df6fd7d67c
-  zh: f73785741c2a1f157c4506cd24645612773d3e4b
+  zh: 97c6f71e72b7c8426cc5bc76f83c8919624ccfa6
 /:
   en: 3d5a424ae7d7e46b
   zh: c22a8e4a62d8cc1a
@@ -22,7 +22,7 @@ document:
   zh: 02f8298485f3d8e7
 /2026-10-25-codex-native-model-input/compatibility:
   en: 83c855f348d087fb
-  zh: e45f4c71025d9b30
+  zh: fd6980713b1c3bb1
 /2026-10-25-codex-native-model-input/verification:
   en: 4bdb33a4d9ebbf2e
   zh: e4e5cbd451edc447

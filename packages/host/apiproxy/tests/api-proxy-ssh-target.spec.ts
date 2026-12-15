@@ -367,7 +367,7 @@ describe('live session re-admission', () => {
     live.session.append('turn/end', { turn: 0, reason: { kind: 'interrupted' } })
     Object.assign(live, {
       inbox: {
-        nextTurn: [{ id: 'item-1' }],
+        nextTurn: [{ id: 'item-1', source: { kind: 'user' } }],
         nextStep: [],
       },
     })

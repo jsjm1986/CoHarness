@@ -2099,11 +2099,37 @@ describe('automatic listener and loader composition', () => {
       retainTokens: 900,
     })
     const session = oversizedToolResult()
+    const step = { turn: 2, step: 1 }
+    const usage = { inputTokens: 10, outputTokens: 1 }
+    session.append('step/start', step)
+    session.append('assistant/attempt', {
+      ...step,
+      stream: [
+        { type: 'chunk', time: 1, chunk: { type: 'usage', usage } },
+        { type: 'chunk', time: 2, chunk: { type: 'finish', reason: {
+          kind: 'error', failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE, message: 'overflow' },
+        } } },
+      ],
+    })
 
     expect(await recover(ctx, agent(session, MODEL), overflow())).toBe(true)
     expect(session.surface.replaceGeneration).toBe(1)
     expect(session.snapshotEvents().some(event => event.type === 'compaction/summary')).toBe(false)
     expect(compact.calls).toHaveLength(0)
+    session.append('assistant/message', {
+      ...step,
+      stream: [],
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'recovered' }],
+        source: { kind: 'model', provider: MODEL, model: MODEL },
+      }),
+      usage,
+    }, { surfaceOp: 'append' })
+    session.append('step/end', step)
+    expect(ctx.sessionProjections.snapshot(session).values.tokenUsage).toMatchObject({
+      uncachedInputTokens: 20, outputTokens: 2,
+    })
   })
 
   it('continues overflow recovery with summarization on the pruned surface', async () => {

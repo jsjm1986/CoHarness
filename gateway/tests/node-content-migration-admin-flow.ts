@@ -2,7 +2,9 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { expect } from 'vitest'
+import { expect, vi } from 'vitest'
+import { NodeContentMigration } from '../src/node-content-migration.ts'
+import { nodeMigrationPreflightSchema } from '../src/node-content-migration-protocol.ts'
 import { prepareMigratingDecision } from './project-decision-publication.ts'
 import { NodeArchiveRouter } from '../src/node-archive-router.ts'
 import { NodeContentDocuments } from '../src/node-content-documents.ts'
@@ -85,9 +87,25 @@ export async function verifyAdminProjectMigration(context:PostgresRuntimeContext
     await expect(admin.publish(actor,source.id,intent)).rejects.toMatchObject({status:409})
     expect((await admin.preflight(actor,source.id)).blockers).toContain('runtime-busy')
     await context.pool.query("UPDATE harness.instances SET desired_state='stopped',observed_state='stopped' WHERE runtime_id=$1",[target.runtimeId])
-    const active=await admin.publish(actor,source.id,intent)
+    const interruption = new Error('Local publication interrupted')
+    const finish = vi.spyOn(NodeContentMigration.prototype, 'finishPublished').mockRejectedValueOnce(interruption)
+    try { await expect(admin.publish(actor,source.id,intent)).rejects.toBe(interruption) }
+    finally { finish.mockRestore() }
+
+    const reopened = new NodeContentMigrationAdmin(context,async()=>store,manager,publication)
+    const pending = await reopened.preflight(actor,source.id)
+    expect(pending).toMatchObject({storage:'node',sourceRetirement:'retiring',canPrepare:false,canPublish:true,snapshot:staged.snapshot})
+    if (!pending.snapshot) throw new Error('Missing sealed migration')
+    const retry = {...target,generation:pending.generation,snapshot:pending.snapshot}
+    await expect(reopened.publish(actor,source.id,{...retry,snapshot:{...retry.snapshot,id:randomUUID()}})).rejects.toMatchObject({status:409})
+    const active=await reopened.publish(actor,source.id,retry)
     expect(active).toMatchObject({storage:'node',sourceRetirement:'retiring',canPrepare:false,canPublish:false})
-    expect((await admin.publish(actor,source.id,intent)).sourceRetirement).toBe('retiring')
+    const repeated = await admin.publish(actor,source.id,intent)
+    const transcript = [original, staged, pending, active, repeated].map((view) => {
+      const { storage, sourceRetirement, canPrepare, canPublish, snapshot } = nodeMigrationPreflightSchema.parse(view)
+      return JSON.stringify({ storage, sourceRetirement, canPrepare, canPublish, reviewed: snapshot?.id === intent.snapshot.id })
+    })
+    await expect(transcript.join('\n') + '\n').toMatchFileSnapshot(join(import.meta.dirname, 'expected/projects/node-content-publication.jsonl'))
     const placement=(await context.pool.query('SELECT b.*,p.name::text alias,m.local_path mount FROM harness.project_content_placement b JOIN harness.projects p ON p.id=b.project_id JOIN harness.project_mounts m ON m.project_id=p.id WHERE b.runtime_id=$1',[target.runtimeId])).rows[0]
     expect(placement.alias).toBe('hgw-project-'+placement.project_id)
     expect(placement.mount).toBe('urn:hgw:project:'+placement.project_id)

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-project-invitation-eligibility.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-project-invitation-eligibility.md
+document:
+  en: 28ee749169d3dc2dd4cfa81613087016ac8c3d48
+  zh: a899df32cec9d8e3714a992a3bc7f8ace25476b6
+/agent-note-project-invitation-eligibility:
+  en: 095a8d216cfaedd6
+  zh: 1fe1016d1a4b49e2
+/agent-note-project-invitation-eligibility/problem:
+  en: 4a8072674bc77e15
+  zh: 2fe59c20a72a2afa
+/agent-note-project-invitation-eligibility/decision:
+  en: 98e5c1f5afa3bb1a
+  zh: d1f06ab2a735f4c1
+/agent-note-project-invitation-eligibility/alternatives-considered:
+  en: 62e6770749a23be0
+  zh: 8285babb8dc0b26c
+/agent-note-project-invitation-eligibility/consequences:
+  en: 53583576a2b7e7a9
+  zh: da49910d18aa0dd3

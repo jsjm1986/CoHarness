@@ -57,6 +57,8 @@ interface StubCounters {
 }
 
 interface StubHooks {
+  /** A legacy read handle may report only the event prefix. */
+  omitReadRevision?: boolean
   /** Overrides immutable metadata reported when opening a durable source. */
   openHeader?: SessionHeader
   /** Runs inside `stat` before it resolves. */
@@ -119,7 +121,10 @@ function stubPersistence(
         }
         const events = structuredClone(entry.events)
         hooks.onReadResult?.(events)
-        return Promise.resolve({ eventState: 'detached', events })
+        return Promise.resolve({
+          eventState: 'detached', events,
+          ...hooks.omitReadRevision ? {} : { revision: SessionPersistenceRevision(entry.revision) },
+        })
       },
       append: () => Promise.reject(new SessionReadOnlyError(id, 'append')),
       flush: () => Promise.reject(new SessionReadOnlyError(id, 'flush')),
@@ -316,6 +321,39 @@ describe('SessionObservationReader cold path', () => {
 
     expect(counters).toEqual({ stat: 2, open: 1, read: 1 })
     expect(second.events).toBe(first.events)
+    await ctx.fiber.dispose()
+  })
+
+  it('keys the observed prefix by the revision from the same read', async () => {
+    const ctx = await readerContext()
+    const meta = header('body-revision')
+    const entry = { header: meta, events: [messageEvent(0, 'current')], revision: 'r1' }
+    const counters = { stat: 0, open: 0, read: 0 }
+    ctx.provide('sessionPersistence', stubPersistence(new Map([[meta.id, entry]]), counters, {
+      onRead: () => { entry.revision = 'r2' },
+    }))
+    const reader = new SessionObservationReader(ctx)
+    using first = await reader.read(meta.id, { projectionMode: 'none' })
+    using second = await reader.read(meta.id, { projectionMode: 'none' })
+    expect(first.revision).toBe(SessionPersistenceRevision('r2'))
+    expect(second.events).toBe(first.events)
+    expect(counters.read).toBe(1)
+    await ctx.fiber.dispose()
+  })
+
+  it('checks the metadata again when a handle omits its revision', async () => {
+    const ctx = await readerContext()
+    const meta = header('legacy-revision')
+    const entry = { header: meta, events: [messageEvent(0, 'current')], revision: 'r1' }
+    const counters = { stat: 0, open: 0, read: 0 }
+    ctx.provide('sessionPersistence', stubPersistence(new Map([[meta.id, entry]]), counters, {
+      omitReadRevision: true, onRead: () => { entry.revision = 'r2' },
+    }))
+    const reader = new SessionObservationReader(ctx)
+    await expect(reader.read(meta.id)).rejects.toMatchObject({ code: 'SESSION_QUERY_SOURCE_CONFLICT' })
+    using stable = await reader.read(meta.id, { projectionMode: 'none' })
+    expect(stable.revision).toBe(SessionPersistenceRevision('r2'))
+    expect(counters.read).toBe(2)
     await ctx.fiber.dispose()
   })
 

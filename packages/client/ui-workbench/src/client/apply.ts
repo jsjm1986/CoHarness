@@ -4,6 +4,7 @@ import type { WorkspaceResourceOpenRequest, WorkspaceResourceSource, WorkspaceRe
 import type { ClientContext, ConversationViewport, ProjectUiPolicySnapshot, SessionId, SessionRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type {} from '@deepseek-ai/dsh-client-shortcuts/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-connection/client'
@@ -48,6 +49,12 @@ const ABSENT_PROJECT_POLICY_SNAPSHOT: ProjectUiPolicySnapshot = Object.freeze({
 })
 const ABSENT_PROJECT_POLICY = {
   getSnapshot: (): ProjectUiPolicySnapshot => ABSENT_PROJECT_POLICY_SNAPSHOT,
+  subscribe: () => () => {},
+}
+
+const NO_SHORTCUTS = Object.freeze([])
+const ABSENT_SHORTCUTS = {
+  getSnapshot: () => NO_SHORTCUTS,
   subscribe: () => () => {},
 }
 
@@ -464,6 +471,7 @@ export function apply(ctx: ClientContext): void {
     inject: (): WorkbenchSidebarInjected => ({
       hooks: {
         viewport: viewport.snapshot,
+        shortcuts: ctx.get('shortcuts')?.catalog ?? ABSENT_SHORTCUTS,
         // Row tiles resolve the same per-pane steward tone as the pane header.
         projectPolicy: ctx.get('projectUiPolicy') ?? ABSENT_PROJECT_POLICY,
       },

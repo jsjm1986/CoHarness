@@ -7,9 +7,9 @@ kind: "package-library"
 
 [English](README.md) | 中文
 
-Slot 注册表纯核心、slot 终端设计：SlotMap 声明合并、SlotCore 上唯一的 `register` 组合 API、四 share 组件 props 类型家族、store seat 类型家族，以及 renderer 安装约定。只使用 React 类型；该包不依赖 React，也不依赖 Cordis。
+`SlotCore` 提供两种注册方式。`register` 向已声明的 Slot 注册组件，`registerFactory` 定义可在不同位置复用的组件工厂。本包还定义了 `SlotMap` 的声明合并、组件属性和 Store 类型，以及渲染器的安装约定。本包只引用 React 类型，运行时不依赖 React 或 Cordis。
 
-一次 `register({ name, children?, store?, inject?, ...kind }, Component)` 调用会向已声明 slot 贡献一个组件，同时声明子 slot（声明 = 渲染授权 = 运行时规范，三者共用一张表）、store seat 以及注册方的业务表层。组件会在调用点依据 `ComposedProps` 接受类型检查；该类型是四个 share 的交集，每个 share 都从各自的唯一真源派生：
+调用 `register({ name, children?, store?, inject?, ...kind }, Component)` 时，TypeScript 根据 `ComposedProps` 检查组件属性。下表列出五类来源。运行时属性、子 Slot 渲染和工厂渲染构成基础部分。`children` 限定可渲染的子 Slot，并提供运行时规范。声明 `store` 或 `inject` 时才会提供相应的状态或业务属性。此外，链式 Slot 的组件会收到 `matched`，声明 `locale` 的组件会收到翻译函数 `t`。
 
 | share | 类型 | 来源 |
 |---|---|---|

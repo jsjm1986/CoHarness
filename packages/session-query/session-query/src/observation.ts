@@ -55,9 +55,9 @@ export interface SessionObservationOptions {
  * instance still reports the same revision.
  */
 interface PreparedEntry {
-  /** The persistence instance whose `stat` produced {@link revision}; revisions from another instance are incomparable. */
+  /** The persistence instance that issued the revision. Revisions from another instance are incomparable. */
   readonly persistence: SessionPersistence
-  /** Durable revision observed by `stat` immediately before the log read. */
+  /** Revision paired with the stored event prefix. */
   readonly revision: SessionPersistenceRevision
   /** Unpublished Session restored from the balanced log; never entered into the store. */
   readonly session: Session
@@ -71,7 +71,7 @@ interface PreparedEntry {
  * Builds point observations without a corpus listing preflight.
  *
  * Cold reads are cached per session id, keyed by the persistence instance and
- * the `stat` revision observed before the log read: an unchanged revision
+ * the revision of the stored event prefix. An unchanged `stat` revision
  * reuses the restored Session without re-reading the log. The cache is bounded
  * (least-recently-used unpinned entries are evicted past the capacity), and
  * entries pinned by active leases survive eviction and replacement — a lease's
@@ -148,6 +148,19 @@ export class SessionObservationReader {
         const attached = this.ctx.sessions.get(sessionId)
         if (attached !== undefined) return { observation: this.live(attached, projectionMode), session: attached }
         assertSessionHeadersCompatible(snapshot.header, loaded.header)
+        if (loaded.revision === undefined) {
+          // Older providers only expose a revision through stat. Require it to cover the full read.
+          const confirmed = await this.statSource(persistence, sessionId, signal)
+          const liveAfterRead = this.ctx.sessions.get(sessionId)
+          if (liveAfterRead !== undefined) return { observation: this.live(liveAfterRead, projectionMode), session: liveAfterRead }
+          assertSessionHeadersCompatible(confirmed.header, loaded.header)
+          if (confirmed.revision !== snapshot.revision) {
+            throw new SessionQueryError(
+              `stored session "${sessionId}" changed during observation`,
+              'SESSION_QUERY_SOURCE_CONFLICT',
+            )
+          }
+        }
         // The handle marks persisted events as adoptable; synthetic closers
         // are owned by this read, so the combined seed needs no copy.
         const seed = loaded.events
@@ -172,7 +185,7 @@ export class SessionObservationReader {
         }
         entry = {
           persistence,
-          revision: snapshot.revision,
+          revision: loaded.revision ?? snapshot.revision,
           session,
           events: Object.freeze(seed),
           refs: 0,

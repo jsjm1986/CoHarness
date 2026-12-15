@@ -46117,7 +46117,7 @@
       "digest": "1e788d9e90f320b51cba113f9dbed35cae28a903fec07a9cd4c52605d2a0c0dd",
       "names": [],
       "sources": [
-        "packages/attachment/userdoc/src/types.ts:472"
+        "packages/attachment/userdoc/src/types.ts:501"
       ]
     },
     {
@@ -46247,7 +46247,7 @@
       "digest": "275a4fcdb1adac21ee846fc5b6dcd16c6808a3969c53ca22008c6b076f729dfe",
       "names": [],
       "sources": [
-        "packages/attachment/userdoc/src/types.ts:473"
+        "packages/attachment/userdoc/src/types.ts:502"
       ]
     },
     {
@@ -47497,7 +47497,7 @@
         "packages/attachment/userdoc/src/types.ts#UserDocPromptAttachment"
       ],
       "sources": [
-        "packages/attachment/userdoc/src/types.ts:476"
+        "packages/attachment/userdoc/src/types.ts:505"
       ]
     },
     {
@@ -49330,7 +49330,7 @@
         "packages/attachment/userdoc/src/types.ts#UserDocPromptRepresentation"
       ],
       "sources": [
-        "packages/attachment/userdoc/src/types.ts:471"
+        "packages/attachment/userdoc/src/types.ts:500"
       ]
     },
     {
@@ -49346,7 +49346,7 @@
         "packages/workflow/workflow/src/types.ts#WorkflowAgentOutcome"
       ],
       "sources": [
-        "packages/workflow/workflow/src/types.ts:110"
+        "packages/workflow/workflow/src/types.ts:112"
       ]
     },
     {

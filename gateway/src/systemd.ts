@@ -14,6 +14,7 @@
  */
 
 import { posix } from 'node:path'
+import { USERNAME_RE } from './user-name.ts'
 import type { RuntimeRecoveryPolicy } from './launcher.ts'
 import { DEFAULT_SYSTEMD_PROJECT_SUPERVISOR } from './systemd-project-supervisor.ts'
 
@@ -66,7 +67,6 @@ export interface GrantEntry {
   mode: 'ro' | 'rw'
 }
 
-const USERNAME_RE = /^[a-z][a-z0-9-]{1,30}$/
 const RUNTIME_KEY_RE = /^[a-z][a-z0-9_-]{1,30}$/
 
 /** Reject values that would break a systemd unit line or the `src:dst` bind grammar. */

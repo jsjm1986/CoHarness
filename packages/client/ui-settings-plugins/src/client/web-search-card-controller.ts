@@ -14,6 +14,7 @@
  * so one save covers everything the card shows.
  */
 
+import type { SettingsMutationScope } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { IApiClient } from '@deepseek-ai/dsh-client-connection/client'
 import { createSnapshotStore, type SettingsScope, type SettingsScopeSnapshot, type SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import {
@@ -69,6 +70,8 @@ export interface WebApiSettings {
   baseURL?: string
   /** Search API results per search. */
   count?: number
+  /** Include a bounded excerpt of the triggering user question with the query. */
+  sendOriginalQuestion?: boolean
 }
 
 /** What the credentials domain last reported, and for which reference. */
@@ -91,6 +94,8 @@ export interface WebSearchCardState extends CardShell {
   apiSwitchBlocked: boolean
   /** Staged switch position: true selects the Search and Fetch APIs. */
   useSearchApi: boolean
+  /** Staged choice for the Search API, retained across provider switches. */
+  sendOriginalQuestion: boolean
   /** Endpoint of the selected API. */
   baseURL: CardFieldState
   /** Maximum Messages server-tool uses. */
@@ -122,7 +127,7 @@ export interface WebSearchCardFace extends CardActions {
 /** Settings scopes for the namespaces the card edits. */
 export interface WebSearchCardScopes {
   /** The web service's provider selection. */
-  web: SettingsScope<WebProviderSelection>
+  web: SettingsMutationScope<WebProviderSelection>
   /** Messages search settings. */
   messages: SettingsScope<WebSearchSettings>
   /** Search and Fetch API settings. */
@@ -169,6 +174,7 @@ export class WebSearchCardController {
       scopes.web,
       [textField('searchProvider'), textField('fetchProvider')],
       [{ field: API_KEY_FIELD, write: text => this.writeKey(text) }],
+      ops => scopes.web.mutate(ops),
     )
     this.messages = new CardForm(
       scopes.messages,
@@ -176,7 +182,11 @@ export class WebSearchCardController {
     )
     this.api = new CardForm(
       scopes.api,
-      [textField('baseURL'), countField('count')],
+      [textField('baseURL'), countField('count'), {
+        field: 'sendOriginalQuestion',
+        format: value => value === false ? 'false' : 'true',
+        parse: text => text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined,
+      }],
     )
     this.store = createSnapshotStore(this.projection())
     // A staged switch can change which section names the key, without any
@@ -215,6 +225,7 @@ export class WebSearchCardController {
       apiSwitchAvailable: this.switchAvailable(),
       apiSwitchBlocked: shell.invalid || shell.failed,
       useSearchApi: searchApi,
+      sendOriginalQuestion: this.api.field('sendOriginalQuestion').text === 'true',
       baseURL: (searchApi ? this.api : this.messages).field('baseURL'),
       maxUses: this.messages.field('maxUses'),
       count: this.api.field('count'),
@@ -336,7 +347,7 @@ export class WebSearchCardController {
     const formOf = (field: string): CardForm<never> => {
       if (field === API_KEY_FIELD) return this.selection as CardForm<never>
       if (field === 'maxUses') return this.messages as CardForm<never>
-      if (field === 'count') return this.api as CardForm<never>
+      if (field === 'count' || field === 'sendOriginalQuestion') return this.api as CardForm<never>
       return (this.searchApi() ? this.api : this.messages) as CardForm<never>
     }
     return {

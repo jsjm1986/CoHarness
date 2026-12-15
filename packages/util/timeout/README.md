@@ -85,7 +85,7 @@ The library is built on one boundary: share the timing and classification, keep 
 
 ### How a deadline fuses sources
 
-`deadline` arms one timer and fuses its abort with the upstream signal via `AbortSignal.any`, which adopts the reason of whichever source aborts first — so a race resolves to a single cause. The `TimeoutReason` carries the capability-owned `code` and the elapsed `timeoutMs`; `timeoutOf` reads it only when the timeout won, and upstream-wins leaves an ordinary abort reason. `[Symbol.dispose]` clears the timer.
+`deadline` arms one timer and fuses its abort with the upstream signal via `AbortSignal.any`, which adopts the reason of whichever source aborts first — so a race resolves to a single cause. The `TimeoutReason` carries the capability-owned `code` and the elapsed `timeoutMs`. If the upstream signal aborts first, its reason is preserved unchanged. For a `TimeoutReason` from either source, `timeoutOf` returns that reason if `code` is omitted or matches exactly. Otherwise it returns `undefined`. `[Symbol.dispose]` clears the timer.
 
 ### The no-timeout sentinel
 

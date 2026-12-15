@@ -50,7 +50,7 @@ Source compositions requiring strict Remote validation prebuild and load the ord
 
 ### Observable behavior and failures
 
-Packages without the export are skipped silently. Resolution verdicts and imported manifests are cached for the process lifetime, so adding a `./typert` export requires a restart. A malformed artifact among already-mounted entries fails activation loudly; a later failure is logged per package without preventing unrelated packages from registering. An explicit `packages` entry that cannot be resolved from the config tree, or that lacks the export, fails loudly and names the package.
+Packages without the export are skipped silently. Each Loader instance caches lookups, including missing exports. A malformed artifact among already-mounted entries fails activation loudly; a later failure is logged per package without preventing unrelated packages from registering. An explicit `packages` entry that cannot be resolved from the config tree, or that lacks the export, fails loudly and names the package.
 
 -----
 
@@ -72,7 +72,7 @@ The plugin is an incremental scanner mirroring the client-modules node half: eve
 
 ### Caching and ownership
 
-Verdicts (resolvable specifier, export presence) and imported manifests are cached per package name and never expire. Registrations are keyed by entry name and withdrawn through the exact `ctx.typert.register()` disposer; in-flight tasks are tracked per entry so a late import cannot register a contribution after its owner is gone.
+Resolution results and imported manifests are cached by package name per Loader instance. Registrations are keyed by entry name and withdrawn through the exact `ctx.typert.register()` disposer; in-flight tasks are tracked per entry so a late import cannot register a contribution after its owner is gone.
 
 ### Source map
 
@@ -114,7 +114,7 @@ These limits define what the loader does not discover or register; they are curr
 
 - **Host face only** — discovery imports only the host `./typert` artifact; client runtimes need a separate composition owner before equivalent discovery is added.
 - **Explicit entries for nested plugins** — Loader entries are discovered automatically, but plugins nested behind another entry, or not loaded by the Loader at all, need an explicit `packages` entry or direct `ctx.typert.register()` ownership.
-- **Cached verdicts never expire** — a package that gains a `./typert` export mid-process needs a restart before the loader registers it.
+- **Changes to exports** — Remounting creates fresh lookup and manifest maps. The configuration resolver and Node.js module cache have separate lifetimes. Restart the process to pick up changed exports reliably.
 - **Host readiness remains composition-owned** — consumers requiring strict metadata must wait for registration before serving calls. The lazy info factory does not make asynchronous Loader registration ready; `local.hasSeen()` only protects definitions already observed.
 
 <a id="dev-note"></a>

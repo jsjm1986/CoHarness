@@ -11,7 +11,8 @@
 ```
 PENDING → LOADING → ACTIVE
                  ↘ FAILED
-ACTIVE → UNLOADING → DISPOSED
+ACTIVE → UNLOADING → PENDING
+                   ↘ DISPOSED
 ```
 
 | 状态 | 含义 |
@@ -21,7 +22,7 @@ ACTIVE → UNLOADING → DISPOSED
 | ACTIVE | 插件运行中 |
 | FAILED | `apply` 抛出异常 |
 | UNLOADING | 插件正在卸载并释放资源 |
-| DISPOSED | 已完全卸载 |
+| DISPOSED | 插件实例已移除 |
 
 ## 依赖驱动的加载
 
@@ -35,7 +36,7 @@ export function apply(ctx: Context) {
 }
 ```
 
-如果依赖的服务消失（例如提供方被替换时），插件会被自动卸载（ACTIVE → DISPOSED），待服务恢复后重新加载。
+必要服务暂时不可用时，插件会清理已注册的效果，保留实例并等待服务恢复（`ACTIVE → UNLOADING → PENDING`）。服务恢复后，插件会重新加载。永久移除实例后才进入 `DISPOSED`。
 
 ## 自动清理机制
 

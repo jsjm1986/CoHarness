@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/develop/framework/events.md
 document:
-  en: 17ce5f6c4a70e406b5e3d9e5dd26182f62dc9868
-  zh: 6936a5ad6c51393d2fbcd5103d4e418ce010d569
+  en: 13960286193af555581c0f3f2cc134afa6c19432
+  zh: e43471ccedb298c9bb755c8e2b97f8b4b757fa34
 /event-system:
   en: 325f3d8726f52d9b
   zh: 059d0c424e70feb7
@@ -21,14 +21,14 @@ document:
   en: 95c09e39e3c07143
   zh: d8ac8b6b65f092eb
 /event-system/event-modes/emit-broadcast:
-  en: 486df849733f05ff
-  zh: 1031ccfa266c13b7
+  en: d759c10c6438f5db
+  zh: 35d18f902fd16d9d
 /event-system/event-modes/bail-short-circuit:
   en: bae8dbcf78cb8217
   zh: 9310977dbfe6f197
 /event-system/event-modes/serial-ordered-execution:
-  en: f8937683891b0c88
-  zh: 071feca4572f3f97
+  en: cf0d465125a4a15f
+  zh: 080ad303feaf74af
 /event-system/event-modes/waterfall-pipeline:
   en: 64a336bbc72680a6
   zh: 22fe42401ccf3dae

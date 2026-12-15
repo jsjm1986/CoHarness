@@ -171,20 +171,21 @@ describe('ui-goal browser plugin', () => {
     expect(b.chatEntry()?.locale).toBe('goal')
   })
 
-  it('verbs read the CAS ref from the current projected value at call time', async () => {
+  it('edits use the opening revision while other actions use the current projection', async () => {
     const b = await bench({ projection: makeProjection(5) })
     await b.fiber.await()
     const verbs = b.entry()!.inject!(sid('s1'))
     // The strip forwards the Remote value verbatim; `answered` is the fake's
     // reply, unrelated to the CAS ref the call carries.
     const answered = { id: 'g-1', revision: 3 }
-    expect(await verbs.onEdit('New objective')).toEqual({ ok: true, value: { ref: answered } })
+    const base = { id: GOAL_ID, revision: 4 }
+    expect(await verbs.onEdit('New objective', base)).toEqual({ ok: true, value: { ref: answered } })
     expect(await verbs.onPause()).toEqual({ ok: true, value: { ref: answered } })
     expect(await verbs.onResume()).toEqual({ ok: true, value: { ref: answered } })
     expect(await verbs.onClear()).toEqual({ ok: true, value: answered })
     expect(b.calls.map(c => c.method)).toEqual(['goals/edit', 'goals/pause', 'goals/resume', 'goals/clear'])
     const ref = { id: 'g-1', revision: 5 }
-    expect(b.calls[0]?.args).toEqual(['s1', ref, { objective: 'New objective' }])
+    expect(b.calls[0]?.args).toEqual(['s1', base, { objective: 'New objective' }])
     expect(b.calls[1]?.args).toEqual(['s1', ref])
     expect(b.calls[2]?.args).toEqual(['s1', ref])
     expect(b.calls[3]?.args).toEqual(['s1', ref])
@@ -235,7 +236,7 @@ describe('ui-goal browser plugin', () => {
     // declares remote.goals in `inject`, so cordis disposes the dock entry along
     // with the namespace. Only a React closure that outlived that disposal can
     // reach these verbs, so no consumer-side guard renders it as an error.
-    for (const verb of [() => verbs.onEdit('x'), () => verbs.onPause(), () => verbs.onResume(), () => verbs.onClear()]) {
+    for (const verb of [() => verbs.onEdit('x', { id: GOAL_ID, revision: 3 }), () => verbs.onPause(), () => verbs.onResume(), () => verbs.onClear()]) {
       await expect(verb()).rejects.toThrow(TypeError)
     }
     expect(b.calls).toHaveLength(0)
@@ -246,7 +247,7 @@ describe('ui-goal browser plugin', () => {
       const b = await bench({ projection })
       await b.fiber.await()
       const verbs = b.entry()!.inject!(sid('s1'))
-      for (const result of [await verbs.onEdit('x'), await verbs.onPause(), await verbs.onResume(), await verbs.onClear()]) {
+      for (const result of [await verbs.onEdit('x', { id: GOAL_ID, revision: 3 }), await verbs.onPause(), await verbs.onResume(), await verbs.onClear()]) {
         expect(result).toEqual({ ok: false, error: { code: 'no-current-goal', message: 'no current goal to mutate' } })
       }
       expect(b.calls).toHaveLength(0)
@@ -257,7 +258,7 @@ describe('ui-goal browser plugin', () => {
     const b = await bench({ projection: makeProjection(), failWith: { code: 'internal', message: 'stale revision', details: {} } })
     await b.fiber.await()
     const verbs = b.entry()!.inject!(sid('s1'))
-    expect(await verbs.onEdit('x')).toEqual({ ok: false, error: { code: 'internal', message: 'stale revision', details: {} } })
+    expect(await verbs.onEdit('x', { id: GOAL_ID, revision: 3 })).toEqual({ ok: false, error: { code: 'internal', message: 'stale revision', details: {} } })
   })
 
   it('drops the dock entry when the plugin fiber unloads (HMR safety)', async () => {
@@ -291,6 +292,16 @@ describe('GoalDock adapter', () => {
       ({ useProjection: up, useGoalActivation, ...actions, t }) as unknown as Parameters<typeof GoalDock>[0]
     const shown = render(<GoalDock {...dockProps(useProjection)} />)
     expect(shown.getByText('Ship it')).toBeTruthy()
+    cleanup()
+
+    const blocked: GoalProjection = { ...projection, goal: {
+      ...projection.goal, phase: 'blocked', blockedReason: { code: 'stalled', message: 'No progress' },
+    } }
+    const recoverable = render(<GoalDock {...dockProps(() => blocked)} />)
+    expect(screen.getByRole('button', { name: '恢复目标' })).toBeTruthy()
+    recoverable.rerender(<GoalDock {...dockProps(() => ({ ...blocked, roundsStarted: blocked.goal.maxGoalRounds }))} />)
+    expect(screen.queryByRole('button', { name: '恢复目标' })).toBeNull()
+    expect(screen.getByText('No progress')).toBeTruthy()
     cleanup()
 
     const empty = render(<GoalDock {...dockProps(() => null)} />)

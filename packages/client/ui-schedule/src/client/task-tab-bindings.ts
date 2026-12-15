@@ -144,7 +144,7 @@ export class TaskTabBindings {
   dropMismatched(sessionId: SessionId, page: TaskTabPage): void {
     const entry = this.document(sessionId).get(page.id)
     if (entry === undefined || (entry.kind === page.kind && entry.contentId === page.contentId)) return
-    this.forget(sessionId, page)
+    this.forget(sessionId, { ...page, kind: entry.kind, contentId: entry.contentId }, entry)
   }
 
   /**
@@ -163,12 +163,30 @@ export class TaskTabBindings {
    * Drop one page's entry once a read that succeeded after the tab appeared shows
    * its task is gone.
    * @param sessionId - the Session holding the tab.
-   * @param page - the layout record whose entry is removed.
+   * @param page - identity of the entry the page observed.
+   * @param target - task the completed catalog read could not resolve.
    */
-  forget(sessionId: SessionId, page: TaskTabPage): void {
-    const entries = new Map(this.document(sessionId))
+  forget(sessionId: SessionId, page: TaskTabPage, target: TaskTabTarget): void {
+    const matches = (entry: StoredEntry | undefined): boolean => entry !== undefined
+      && entry.kind === page.kind && entry.contentId === page.contentId
+      && entry.sessionId === target.sessionId && entry.id === target.id
+    const entries = this.document(sessionId)
+    if (!matches(entries.get(page.id))) return
     entries.delete(page.id)
-    this.store(sessionId, entries)
+    // A different window can have rebound the tab or added siblings since this read.
+    if (typeof localStorage === 'undefined') return
+    let raw: string | null
+    try {
+      raw = localStorage.getItem(PREFIX + sessionId)
+    } catch (error) {
+      console.error('Task tab binding cleanup could not read storage:', error)
+      return
+    }
+    if (raw === null) return
+    const latest = entriesOf(raw)
+    if (!matches(latest.get(page.id))) return
+    latest.delete(page.id)
+    this.persist(sessionId, latest)
   }
 
   /** Release this window's cached documents. */
@@ -211,6 +229,10 @@ export class TaskTabBindings {
       ? entries
       : new Map([...entries].filter(([tabId]) => live.includes(tabId)))
     this.memory.set(sessionId, kept)
+    this.persist(sessionId, kept)
+  }
+
+  private persist(sessionId: SessionId, kept: Map<string, StoredEntry>): void {
     if (typeof localStorage === 'undefined') return
     try {
       const key = PREFIX + sessionId

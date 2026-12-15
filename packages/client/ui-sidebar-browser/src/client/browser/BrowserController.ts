@@ -33,7 +33,7 @@ export class BrowserController {
     this.navigation = new BrowserNavigation(options.initial)
     this.frame = new IframeImpl(
       () => { this.reload() },
-      (revision, origin) => { this.frameLoaded(revision, origin) },
+      (revision, origin, firstLoad) => { this.frameLoaded(revision, origin, firstLoad) },
     )
     options.signal.addEventListener('abort', () => { this.dispose() }, { once: true })
   }
@@ -95,7 +95,7 @@ export class BrowserController {
     this.frame.setDocument({ target: request.target, src: request.target.url, revision: request.revision })
   }
 
-  private frameLoaded(revision: number, origin?: string): void {
+  private frameLoaded(revision: number, origin?: string, firstLoad?: boolean): void {
     if (this.disposed || this.frame.getSnapshot().document?.revision !== revision) return
     if (origin === this.options.applicationOrigin && origin !== 'null') {
       this.frame.clearDocument()
@@ -104,7 +104,7 @@ export class BrowserController {
       return
     }
     const previous = this.navigation.snapshot
-    this.navigation.frameLoaded(revision)
+    this.navigation.frameLoaded(revision, firstLoad)
     if (this.navigation.snapshot !== previous) this.publish()
   }
 
@@ -141,8 +141,13 @@ export interface BrowserInjected {
   reload(tabId: TabId): void
   /** @param tabId - tab occurrence. */
   toggleSandbox(tabId: TabId): void
-  /** @param tabId - tab occurrence. @param revision - rendered document revision. @param origin - readable final document origin. */
-  reportLoaded(tabId: TabId, revision: number, origin?: string): void
+  /**
+   * @param tabId - tab occurrence.
+   * @param revision - rendered document revision.
+   * @param origin - readable final document origin.
+   * @param firstLoad - whether this is the newly mounted frame’s first load.
+   */
+  reportLoaded(tabId: TabId, revision: number, origin?: string, firstLoad?: boolean): void
   /** @param tabId - tab occurrence. @param revision - rendered document revision that emitted `error`. */
   reportLoadFailed(tabId: TabId, revision: number): void
 }
@@ -186,7 +191,7 @@ export function createBrowserControllers(
     goForward: (tabId) => { controller(tabId)?.goForward() },
     reload: (tabId) => { controller(tabId)?.reload() },
     toggleSandbox: (tabId) => { controller(tabId)?.frame.toggleSandbox() },
-    reportLoaded: (tabId, revision, origin) => { controller(tabId)?.frame.reportLoaded(revision, origin) },
+    reportLoaded: (tabId, revision, origin, firstLoad) => { controller(tabId)?.frame.reportLoaded(revision, origin, firstLoad) },
     reportLoadFailed: (tabId, revision) => { controller(tabId)?.frame.reportLoadFailed(revision) },
   }
 }

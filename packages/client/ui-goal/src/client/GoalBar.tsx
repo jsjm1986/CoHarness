@@ -2,7 +2,7 @@
  * GoalBar: the goal indicator docked above the message composer (input dock
  * strip). A present goal shows a goal glyph, a phase label, the truncated
  * objective, and actions to pause, resume, edit, or clear. Resume is available
- * for paused goals and active goals whose continuation is disarmed. Goal
+ * for paused, blocked and disarmed active goals with rounds remaining. Goal
  * creation belongs to `/goal`; absent, loading, and complete goals render
  * nothing. Durable state comes from the Session projection; activation and
  * mutation callbacks come from the injected face. Blocked reasons expand
@@ -10,7 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { GoalActivation, GoalSnapshot } from '@deepseek-ai/dsh-goal/client'
+import type { GoalActivation, GoalRef, GoalSnapshot } from '@deepseek-ai/dsh-goal/client'
 import {
   IconCheckOutline16, IconCloseOutline16, IconEditOutline16, IconGoalOutline16,
   IconPauseOutline16, IconPlayOutline16, IconTrashOutline16, InlineEditor, Tooltip,
@@ -25,6 +25,8 @@ export interface GoalBarProps extends GoalBarActions {
   goal: GoalSnapshot | null | undefined
   /** Process-local continuation state; absent until confirmed for this goal revision. */
   activation?: GoalActivation
+  /** A goal at its admitted round limit needs a higher budget before resuming. */
+  roundsExhausted?: boolean
 }
 
 /** Strip label keys per visible phase; complete goals render nothing. */
@@ -40,8 +42,8 @@ function activeLabel(activation: GoalActivation | undefined, t: TranslateNS<'goa
   return t(PHASE_LABELS.active)
 }
 
-export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, t }: GoalBarProps & PropsLocale<'goal'>) {
-  const [editing, setEditing] = useState(false)
+export function GoalBar({ goal, activation, roundsExhausted, onEdit, onPause, onResume, onClear, t }: GoalBarProps & PropsLocale<'goal'>) {
+  const [editing, setEditing] = useState<GoalRef | null>(null)
   const [draft, setDraft] = useState('')
   const [pending, setPending] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -52,7 +54,7 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
   // state: without the reset a surviving draft's Enter would write over the NEW goal.
   const goalId = goal?.id
   useEffect(() => {
-    setEditing(false)
+    setEditing(null)
     setActionError(null)
     setClearedGoalId(null)
   }, [goalId])
@@ -73,10 +75,10 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
 
   const handleEdit = useCallback(async () => {
     const trimmed = draft.trim()
-    if (trimmed === '') return
-    const result = await runAction(() => onEdit(trimmed))
-    if (result?.ok) setEditing(false)
-  }, [draft, onEdit, runAction])
+    if (trimmed === '' || editing === null) return
+    const result = await runAction(() => onEdit(trimmed, editing))
+    if (result?.ok) setEditing(null)
+  }, [draft, editing, onEdit, runAction])
 
   const handleClear = useCallback(async (clearedId: GoalSnapshot['id']) => {
     const result = await runAction(onClear)
@@ -86,7 +88,7 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
   // Loading, absent, and complete goals have no strip at all.
   if (goal === undefined || goal === null || goal.phase === 'complete' || goal.id === clearedGoalId) return null
 
-  if (editing) {
+  if (editing?.id === goal.id) {
     return (
       <div className={css.dock} data-goal-bar>
         <div className={css.bar}>
@@ -95,7 +97,7 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
             label={t('objective.aria')}
             onChange={setDraft}
             onSave={() => { void handleEdit() }}
-            onCancel={() => { setEditing(false) }}
+            onCancel={() => { setEditing(null) }}
           />
           {actionError !== null && <span className={css.error} role="alert">{actionError}</span>}
           <div className={css.actions}>
@@ -114,7 +116,7 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
               <button
                 type="button"
                 className={css.iconBtn}
-                onClick={() => { setEditing(false) }}
+                onClick={() => { setEditing(null) }}
                 disabled={pending}
                 aria-label={t('action.cancel')}
               >
@@ -129,8 +131,8 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
 
   const blockedReason = goal.phase === 'blocked' ? goal.blockedReason?.message : undefined
   const label = goal.phase === 'active' ? activeLabel(activation, t) : t(PHASE_LABELS[goal.phase])
-  const showResume = goal.phase === 'paused'
-    || (goal.phase === 'active' && activation === 'disarmed')
+  const showResume = !roundsExhausted && (goal.phase === 'paused' || goal.phase === 'blocked'
+    || activation === 'disarmed')
   return (
     <div className={css.dock} data-goal-bar>
       <div className={css.bar}>
@@ -158,7 +160,7 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
               type="button"
               className={css.iconBtn}
               disabled={pending}
-              onClick={() => { setDraft(goal.objective); setEditing(true) }}
+              onClick={() => { setDraft(goal.objective); setEditing({ id: goal.id, revision: goal.revision }) }}
               aria-label={t('action.edit')}
             >
               <IconEditOutline16 size={14} />
@@ -202,6 +204,7 @@ export function GoalDock({
   return (
     <GoalBar
       goal={goal}
+      roundsExhausted={projection != null && projection.roundsStarted >= projection.goal.maxGoalRounds}
       {...activation === undefined ? {} : { activation }}
       onEdit={onEdit}
       onPause={onPause}

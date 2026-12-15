@@ -235,8 +235,12 @@ const SUMMARY_KEYS: Record<ToolRowVariant, readonly string[]> = {
 export function relativizeToCwd(text: string, cwd: string | undefined): string {
   if (cwd === undefined || cwd === '') return text
   const root = cwd.replace(/[/\\]+$/, '')
-  if (text.startsWith(`${root}/`) || text.startsWith(`${root}\\`)) return text.slice(root.length + 1)
-  return text
+  const separator = text[root.length]
+  if (separator !== '/' && separator !== '\\') return text
+  const prefix = text.slice(0, root.length)
+  const windows = /^[A-Za-z]:[/\\]/.test(cwd) || cwd.startsWith('\\\\') || text.startsWith('\\\\')
+  const matches = prefix === root || (windows && prefix.replaceAll('\\', '/') === root.replaceAll('\\', '/'))
+  return matches ? text.slice(root.length + 1) : text
 }
 
 function deriveSummary(variant: ToolRowVariant, argsRaw: string): string {

@@ -173,10 +173,10 @@ export function MemoryRevision(value: string): MemoryRevision {
 }
 
 /**
- * The recall/extraction word proxy: whitespace-separated tokens plus each
- * Han ideograph as one unit, so CJK prose measures by characters the same
- * way Latin prose measures by words. Extraction and recall thresholds
- * consume this count, not raw length.
+ * Extraction and recall thresholds use this word count. Each Han character
+ * counts as one unit. Whitespace and Han characters separate the remaining
+ * text into tokens. Each token counts as one unit, including an unbroken
+ * sequence of kana or Hangul.
  * @param text - The prose to measure.
  * @returns the signal-word count.
  */

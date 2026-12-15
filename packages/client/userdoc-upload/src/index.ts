@@ -38,7 +38,7 @@ interface ResumeRecord {
   readonly directoryId: UserDocDirectoryIdType
   readonly bytes: number
   readonly updatedAt: number
-  /** Server expiry copied at admission; old records fall back to the local TTL. */
+  /** Receiving expiry. Accepted verification and older records use the local TTL. */
   readonly expiresAt?: number
 }
 
@@ -424,6 +424,43 @@ async function delay(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+function verificationTimeout(): Error {
+  return Object.assign(new Error('Document upload verification timed out.'), {
+    status: 504,
+    code: 'DOCUMENT_UPLOAD_VERIFY_TIMEOUT',
+  })
+}
+
+async function verificationStatus(
+  options: ResumableUploadOptions,
+  url: string,
+  verifyDeadline: number,
+  signal?: AbortSignal,
+): Promise<UserDocUploadSession> {
+  signal?.throwIfAborted()
+  const remaining = verifyDeadline - Date.now()
+  if (remaining <= 0) throw verificationTimeout()
+  const controller = new AbortController()
+  const cancel = (): void => { controller.abort(abortError(signal)) }
+  // Some request adapters ignore cancellation. Settle the wait independently of the adapter.
+  const interrupted = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener('abort', () => { reject(abortError(controller.signal)) }, { once: true })
+  })
+  const timer = setTimeout(() => { controller.abort(verificationTimeout()) }, remaining)
+  signal?.addEventListener('abort', cancel, { once: true })
+  try {
+    const result = await Promise.race([
+      interrupted,
+      options.requestJson<UserDocUploadSession>(url, { signal: controller.signal }),
+    ])
+    if (Date.now() >= verifyDeadline) throw verificationTimeout()
+    return result
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', cancel)
+  }
+}
+
 async function uploadChunkWithRetry(request: ChunkRequest): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -486,15 +523,15 @@ export async function resumableUpload(
       throw options.responseError(422, session)
     }
   }
-  await putResumeRecord(key, {
+  const record = {
     fingerprint,
     uploadId: session.uploadId,
     name: file.name,
     directoryId,
     bytes: file.size,
     updatedAt: Date.now(),
-    expiresAt: session.expiresAt,
-  })
+  }
+  await putResumeRecord(key, session.state === 'verifying' ? record : { ...record, expiresAt: session.expiresAt })
   if (session.state === 'complete' && session.ref !== undefined) {
     await deleteResumeRecord(key)
     return session.ref
@@ -536,24 +573,19 @@ export async function resumableUpload(
       ...(signal === undefined ? {} : { signal }),
     },
   ), file, options.responseError, directoryId)
+  if (current.state === 'verifying') {
+    // Verification outlives the receiving deadline. Keep the id within the local retention budget.
+    await putResumeRecord(key, { ...record, updatedAt: Date.now() })
+  }
   onProgress?.(file.size, file.size, 'verifying')
   const verifyDeadline = Date.now() + MAX_VERIFY_WAIT_MS
   let firstVerificationRead = true
   while (current.state === 'verifying') {
     const remaining = verifyDeadline - Date.now()
-    if (!firstVerificationRead && remaining <= 0) {
-      await deleteResumeRecord(key)
-      throw Object.assign(new Error('Document upload verification timed out.'), {
-        status: 504,
-        code: 'DOCUMENT_UPLOAD_VERIFY_TIMEOUT',
-      })
-    }
-    if (firstVerificationRead) signal?.throwIfAborted()
-    else await delay(Math.min(500, remaining), signal)
+    if (!firstVerificationRead && remaining > 0) await delay(Math.min(500, remaining), signal)
     firstVerificationRead = false
-    current = checkedSession(await options.requestJson<UserDocUploadSession>(
-      endpoint(root, `/uploads/${encodeURIComponent(String(session.uploadId))}`, query),
-      signal === undefined ? {} : { signal },
+    current = checkedSession(await verificationStatus(
+      options, endpoint(root, `/uploads/${encodeURIComponent(String(session.uploadId))}`, query), verifyDeadline, signal,
     ), file, options.responseError, directoryId)
   }
   if (current.state === 'complete' && current.ref !== undefined) {

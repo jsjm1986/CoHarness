@@ -36,7 +36,7 @@ export function MicrophonePicker({ useMicrophoneDevice, selectMicrophone, create
   const [devices, setDevices] = useState<DeviceChoice[]>([
     { id: selected.id, label: selected.id === '' ? '' : selected.label },
   ])
-  const [preview, setPreview] = useState<Recording>(), [error, setError] = useState<{ failure: unknown }>()
+  const [preview, setPreview] = useState<Recording>(), [error, setError] = useState<{ failure: unknown; stage: 'devicesFailed' | 'previewFailed' }>()
   useEffect(() => {
     const media = (navigator as Partial<Navigator>).mediaDevices
     const lifetime = new AbortController()
@@ -46,9 +46,9 @@ export function MicrophonePicker({ useMicrophoneDevice, selectMicrophone, create
       capture = undefined
     }
     setPreview(undefined); setError(undefined)
-    const fail = (failure: unknown): void => {
+    const fail = (failure: unknown, stage: 'devicesFailed' | 'previewFailed' = 'previewFailed'): void => {
       if (lifetime.signal.aborted) return
-      setError({ failure })
+      setError({ failure, stage })
     }
     const acquire = async (): Promise<void> => {
       const recording = createRecording()
@@ -99,7 +99,7 @@ export function MicrophonePicker({ useMicrophoneDevice, selectMicrophone, create
         })
         if (missing) { release(); setPreview(undefined); setError(undefined) }
         else if (!document.hidden && !capture) void acquire()
-      } catch (failure) { if (request === enumeration) fail(failure) }
+      } catch (failure) { if (request === enumeration) fail(failure, 'devicesFailed') }
     }
     const changed = (): void => { void refresh() }
     const hidden = (): void => {
@@ -135,6 +135,6 @@ export function MicrophonePicker({ useMicrophoneDevice, selectMicrophone, create
       </select>
       {preview && !missing && <span className={css.deviceMeter}><InputLevel recording={preview} label={t('inputLevel')} /></span>}
     </span>
-    {error && <span className={css.deviceError} role="alert">{failureText(error.failure, t)}</span>}
+    {error && <span className={css.deviceError} role="alert">{failureText(error.failure, t, error.stage)}</span>}
   </div>
 }

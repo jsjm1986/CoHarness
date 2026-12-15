@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-project-creation-and-attachment.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-project-creation-and-attachment.md
+document:
+  en: 14f96f315cfb5727ada9e4c40fcf57c157ebc1ae
+  zh: 653f30bd38b6644e8c9f1aa4770f9949f4a016cd
+/agent-note-project-creation-and-workspace-attachment:
+  en: abe247ebdff8ae3d
+  zh: 5f3981dd398f08ad
+/agent-note-project-creation-and-workspace-attachment/problem:
+  en: 817f37ea459c3d3c
+  zh: f2a84bf916352157
+/agent-note-project-creation-and-workspace-attachment/decision:
+  en: 4d61f385624950ab
+  zh: e905d239b14f325e
+/agent-note-project-creation-and-workspace-attachment/alternatives-considered:
+  en: a82f2c0e3bb8773d
+  zh: ed86fa4131f6aee5
+/agent-note-project-creation-and-workspace-attachment/consequences:
+  en: f41f4d00ae07263c
+  zh: 296cfcd7f4c66eb6

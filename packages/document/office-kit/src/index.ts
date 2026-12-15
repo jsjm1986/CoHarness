@@ -260,7 +260,8 @@ export class OfficeKit extends TypertRemoteService {
       const result = await convert(active)
       active.throwIfAborted()
       const path = await this.outputs.save(output.owner, output.name, result.data)
-      active.throwIfAborted()
+      // A caller cancellation cannot undo the save. Owner release can still remove the output.
+      owner.signal.throwIfAborted()
       return { path, bytes: result.data.byteLength, ...(result.pageCount === undefined ? {} : { pageCount: result.pageCount }),
         missingFonts: result.missingFonts }
     } finally {

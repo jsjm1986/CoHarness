@@ -3,6 +3,7 @@
  * @module @deepseek-ai/dsh-ptc-runtime-node/src/bootstrap
  */
 
+import { StringDecoder } from 'node:string_decoder'
 import { inspect, types } from 'node:util'
 import type { HostMethods, ProgramResult, ProgramBootData } from './protocol.ts'
 import { jsonStringBytesUpTo, jsonValueBytesUpTo, truncateJsonStringBytes } from './output-json.ts'
@@ -43,6 +44,7 @@ export class LogBuffer {
   private bytes = 2 // JSON serialization of the empty logs array: []
   private entries = 0
   private truncated = false
+  private readonly decoders = new Map<PatchableStream, StringDecoder>()
   // Explicit fields, not constructor parameter properties: this module loads
   // under Node's native strip-only mode, which rejects non-erasable syntax —
   // and parameter properties are non-erasable.
@@ -84,8 +86,41 @@ export class LogBuffer {
     this.sink(text)
   }
 
-  /** Remaining exact JSON-byte budget for the completion value or failure message. */
+  /**
+   * Decode consecutive bytes independently for each stream of this evaluation.
+   * @param stream - source whose incomplete UTF-8 character may span writes.
+   * @param chunk - string or byte view passed to write.
+   */
+  pushChunk(stream: PatchableStream, chunk: unknown): void {
+    if (!ArrayBuffer.isView(chunk)) {
+      this.flushStream(stream)
+      this.push(String(chunk))
+      return
+    }
+    let decoder = this.decoders.get(stream)
+    if (!decoder) {
+      decoder = new StringDecoder('utf8')
+      this.decoders.set(stream, decoder)
+    }
+    const text = decoder.write(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength))
+    if (text) this.push(text)
+  }
+
+  /**
+   * Finish any partial character when capture ends.
+   * @param stream - stream leaving byte capture.
+   */
+  flushStream(stream: PatchableStream): void {
+    const decoder = this.decoders.get(stream)
+    if (!decoder) return
+    this.decoders.delete(stream)
+    const tail = decoder.end()
+    if (tail) this.push(tail)
+  }
+
+  /** Finish captured byte streams and return the JSON-byte budget for completion or failure. */
   remainingOutputBytes(): number {
+    for (const stream of this.decoders.keys()) this.flushStream(stream)
     return this.maxBytes - this.bytes
   }
 }
@@ -119,18 +154,19 @@ export function makeConsoleShim(logs: Pick<LogBuffer, 'push'>): Record<(typeof C
  * contract: the callback runs asynchronously after admission, even when the log budget drops
  * the write.
  *
- * @param logs - the buffer captured writes are pushed into.
+ * @param logs - the local buffer or a lookup for the current evaluation.
  * @param stream - the stream whose `write` slot is patched.
  * @returns the restore function (the in-process tests un-patch; the real
  *   child never needs to).
  */
-export function captureStreamWrites(logs: Pick<LogBuffer, 'push'>, stream: PatchableStream): () => void {
+export function captureStreamWrites(logs: LogBuffer | (() => LogBuffer | undefined), stream: PatchableStream): () => void {
+  const current = typeof logs === 'function' ? logs : () => logs
   // The slot's VALUE is stored for restore and reassigned — never invoked
   // detached, so the unbound-method concern does not apply.
   // oxlint-disable-next-line typescript/unbound-method
   const original = stream.write
   stream.write = (chunk: unknown, ...rest: unknown[]): boolean => {
-    logs.push(typeof chunk === 'string' ? chunk : String(chunk))
+    current()?.pushChunk(stream, chunk)
     // Node's optional-encoding shape: the callback is whichever of the next
     // two positions holds a function (a non-function there is the encoding).
     const callback = [rest[0], rest[1]].find(
@@ -139,7 +175,10 @@ export function captureStreamWrites(logs: Pick<LogBuffer, 'push'>, stream: Patch
     if (callback) queueMicrotask(() => { callback(null) })
     return true
   }
-  return () => { stream.write = original }
+  return () => {
+    stream.write = original
+    current()?.flushStream(stream)
+  }
 }
 
 /** Bounded inspect options: deep enough to be useful, bounded so a pathological value cannot explode the rendering. */

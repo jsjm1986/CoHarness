@@ -116,8 +116,8 @@ describe('workspace file tab', () => {
     expect(view.queryByText('project content')).toBeNull()
   })
 
-  it('opens a requested line and moves an existing file tab to a new line without a second resource owner', async () => {
-    const h = harness()
+  it.each(['guide.md', 'guide.markdown', 'guide.txt'])('opens %s at the requested source line and follows later line links in the same tab', async (path) => {
+    const h = harness(path)
     const view = render(<WorkspaceFileTab {...h.props(true, 24, 1)} />)
     await waitFor(() => { expect(h.readPreview).toHaveBeenCalledWith(expect.objectContaining({ offset: 24 }), expect.any(AbortSignal)) })
     const firstSignal = (h.readPreview.mock.calls[0] as unknown as [unknown, AbortSignal])[1]

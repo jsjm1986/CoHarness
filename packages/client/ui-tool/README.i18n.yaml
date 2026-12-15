@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-tool/README.md
 document:
-  en: 610822ebae751ca0c260a36b18cb7381e7f9b8ac
-  zh: a4bfe2ce755f91916ee9b6ffc610786cf949ad53
+  en: 744952940ced9164e2be97e00fad470e395cbe0d
+  zh: 89ca97677e718501fe1dba64076e8a99baf55f37
 /:
   en: d5ef8fa5a5ebfbc2
   zh: 9870b3f207a248cc
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-client-ui-tool/use-this-package:
-  en: 14084b4545418777
-  zh: a205a0a1dd173d7b
+  en: 4715cf77f5bff08a
+  zh: dd423f01b2f612ac
 /deepseek-ai-dsh-client-ui-tool/use-this-package/registering-a-business-tool-view:
   en: 5332d87e76037f07
   zh: db5d06e7e46b8429
@@ -33,8 +33,8 @@ document:
   en: 2959b10b01e08a7b
   zh: 7084ca22650cbb5b
 /deepseek-ai-dsh-client-ui-tool/understand-the-implementation/cards:
-  en: 9d20857489e85b63
-  zh: 736ff6b3684f7a4a
+  en: 3984079d41a42a98
+  zh: 5a3d3b49bd0b2e0e
 /deepseek-ai-dsh-client-ui-tool/understand-the-implementation/declared-optional-capabilities:
   en: 296cd1f16bf23ecd
   zh: 6b0584d44c83a2b8

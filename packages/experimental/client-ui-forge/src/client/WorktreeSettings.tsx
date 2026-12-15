@@ -36,7 +36,7 @@ export function WorktreeSettings(props: WorktreeSettingsProps) {
         <label className={css.title} htmlFor={id}>{t('settings.retainOnArchive.title')}</label>
         <p className={css.description}>{t('settings.retainOnArchive.description')}</p>
       </div>
-      <Switch checked={state.retainOnArchive.text === 'true'} disabled={disabled} label={t('settings.retainOnArchive.title')}
+      <Switch id={id} checked={state.retainOnArchive.text === 'true'} disabled={disabled} label={t('settings.retainOnArchive.title')}
         onChange={(next) => { props.edit('retainOnArchive', next ? 'true' : 'false') }} />
     </div>
   </SettingsForm>

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-timeline-range-identity.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-timeline-range-identity.md
+document:
+  en: 051e35d69e32af40c7cc35c4bfdc2e2e077c4933
+  zh: 011594883c6a92618748bc177cb1867a94562c6b
+/agent-note-keep-a-timeline-selection-when-history-expands:
+  en: d457b539c9851acd
+  zh: 692b604367571289
+/agent-note-keep-a-timeline-selection-when-history-expands/problem:
+  en: 9aa055cd4e26b7d5
+  zh: 14c93be67cf25d68
+/agent-note-keep-a-timeline-selection-when-history-expands/decision:
+  en: 5bb4e439259ea8d2
+  zh: 75938f33cec608cb
+/agent-note-keep-a-timeline-selection-when-history-expands/alternatives-considered:
+  en: ae630b8c89bc6482
+  zh: 7055ec6c07013254
+/agent-note-keep-a-timeline-selection-when-history-expands/consequences:
+  en: ba02ef4e87328c65
+  zh: 580756bb31dbd779

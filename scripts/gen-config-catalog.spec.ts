@@ -62,6 +62,46 @@ afterEach(() => {
 })
 
 describe('shared config schema catalog', () => {
+  it.each([false, true])('uses the default object method and its static metadata (invalid=%s)', (invalid) => {
+    const { root, write } = fixture()
+    write('packages/test/provider/src/index.ts', `
+import Schema from '@deepseek-ai/schemastery'
+export interface Config {
+  /** Maximum number of retained entries. */
+  limit: number
+}
+class Provider {
+  static inject = ['sessions']
+  static Config = Schema.object({ ${invalid ? 'other' : 'limit'}: Schema.number() })
+}
+export default {
+  Config: Provider.Config,
+  inject: Provider.inject,
+  apply(ctx: unknown, config: Config) {},
+}
+`)
+    if (invalid) expect(() => collectConfigCatalog(root)).toThrow("schema validates key 'other'")
+    else expect(collectConfigCatalog(root).find(entry => entry.pkg === '@test/provider')).toMatchObject({
+      kind: 'config', configTypeName: 'Config', inject: ['sessions'], schemaKeys: ['limit'],
+    })
+  })
+
+  it('accepts a shorthand apply method on a named default object', () => {
+    const { root, write } = fixture()
+    write('packages/test/provider/src/index.ts', `
+export function apply(ctx: unknown) {}
+const plugin = { apply }
+export default plugin
+`)
+    expect(collectConfigCatalog(root).find(entry => entry.pkg === '@test/provider')?.kind).toBe('no-config')
+  })
+
+  it('keeps object data without an apply method in the library list', () => {
+    const { root, write } = fixture()
+    write('packages/test/provider/src/index.ts', "export default { name: 'metadata' }")
+    expect(collectConfigCatalog(root).find(entry => entry.pkg === '@test/provider')?.kind).toBe('library')
+  })
+
   it('collects every branch through a renamed named import from a public source subpath', () => {
     const { root } = fixture()
     const provider = collectConfigCatalog(root).find(entry => entry.pkg === '@test/provider')

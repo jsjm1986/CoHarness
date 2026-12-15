@@ -13,7 +13,8 @@ import { modelSelectionSchema } from './api/sessions.schema.ts'
 const modelSelectionProjectionStateSchema = z.object({
   lastUsed: modelSelectionSchema.nullable(),
   pending: modelSelectionSchema.nullable(),
-}) as unknown as z.ZodType<ModelSelectionProjectionState>
+  lastEffortDefaulted: z.boolean(),
+}) as z.ZodType<ModelSelectionProjectionState>
 
 const modelSelectionProjectionSchema = z.object({
   lastUsed: modelSelectionSchema.nullable(),
@@ -40,7 +41,7 @@ function applyModelSelectionProjection(
   if (event.type === 'model/selection') {
     return sameSelection(state.pending, event.data)
       ? state
-      : { lastUsed: state.lastUsed, pending: event.data }
+      : { ...state, pending: event.data }
   }
   if (event.type !== 'request/header') return state
   const lastUsed: ModelSelection = {
@@ -50,21 +51,28 @@ function applyModelSelectionProjection(
       ? {}
       : { reasoningEffort: String(event.data.header.config.reasoningEffort) }),
   }
+  const lastEffortDefaulted = event.data.header.adapterDefaults?.reasoningEffort === true
   const pending = sameSelection(state.pending, lastUsed) ? null : state.pending
-  return sameSelection(state.lastUsed, lastUsed) && pending === state.pending
+  return sameSelection(state.lastUsed, lastUsed)
+    && lastEffortDefaulted === state.lastEffortDefaulted && pending === state.pending
     ? state
-    : { lastUsed, pending }
+    : { lastUsed, pending, lastEffortDefaulted }
 }
 
 /** Fold and wire view for the durable model-selection projection unit. */
 export const modelSelectionProjectionDefinition = {
   key: 'modelSelection',
   stateSchema: modelSelectionProjectionStateSchema,
-  init: () => ({ lastUsed: null, pending: null }),
+  init: () => ({ lastUsed: null, pending: null, lastEffortDefaulted: false }),
   apply: applyModelSelectionProjection,
   wire: {
     viewSchema: modelSelectionProjectionSchema,
-    view: state => ({ lastUsed: state.lastUsed, next: state.pending ?? state.lastUsed }),
+    view: ({ lastUsed, pending, lastEffortDefaulted }) => ({
+      lastUsed,
+      next: pending ?? (lastUsed !== null && lastEffortDefaulted
+        ? { provider: lastUsed.provider, model: lastUsed.model }
+        : lastUsed),
+    }),
   },
-  stateVersion: 1,
+  stateVersion: 2,
 } satisfies ProjectionDefinition<'modelSelection', ModelSelectionProjectionState>

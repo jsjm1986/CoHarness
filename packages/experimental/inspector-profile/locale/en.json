@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Developer Tools",
-    "description": "Inspect and debug raw session data, grouped chat messages, and the NodeJS backend."
+    "description": "Inspect sessions, chat messages and the Node.js backend. Enabling this plugin starts local diagnostics and captures unredacted Host fetch traffic even with the panel closed."
   }
 }

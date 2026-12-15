@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/spill/spill-policy/README.md
 document:
-  en: 6ff2b6553c6386934c459fc6264966ac6ba4655a
-  zh: 350fc9b9f85924b10e69f3ba44aea8002c6aba80
+  en: 87315da6467e552c1e18b1614eb124dd210f156e
+  zh: 3c5327cceafa4e5d1cec44efd16d7540873f301f
 /:
   en: 07748986630e8da3
   zh: 4ff004a12b883fdf
@@ -24,8 +24,8 @@ document:
   en: a5d85ae7f7962b9e
   zh: 73c44a9413c3c8cf
 /deepseek-ai-dsh-spill-policy/use-this-package/what-the-model-sees:
-  en: 7cb5bba705975712
-  zh: 26adbdee1252d2bb
+  en: 009fcf2a422205b6
+  zh: 3bba8dfc484490a2
 /deepseek-ai-dsh-spill-policy/use-this-package/which-results-are-affected:
   en: c419117e6b5f84f8
   zh: 1a43afb623346603

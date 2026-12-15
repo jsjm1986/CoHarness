@@ -186,6 +186,24 @@ describe('WebRuntime execution resolution', () => {
     expect(result.sources).toEqual([{ url: 'https://a' }])
   })
 
+  it('skips cancelled dispatch and discards late success after cleanup', async () => {
+    const { web } = await mountWeb()
+    const caller = new AbortController()
+    let calls = 0
+    web.registerSearchProvider({
+      id: 'example', available: () => true,
+      search: async () => {
+        calls += 1
+        caller.abort()
+        return searchResult('late')
+      },
+    })
+    await expect(web.search({ query: 'q' }, AbortSignal.abort())).rejects.toMatchObject({ code: 'WEB_ABORTED' })
+    expect(calls).toBe(0)
+    await expect(web.search({ query: 'q' }, caller.signal)).rejects.toMatchObject({ code: 'WEB_ABORTED' })
+    expect(calls).toBe(1)
+  })
+
   it('propagates the abort signal to the provider', async () => {
     const { web } = await mountWeb()
     const seen: (AbortSignal | undefined)[] = []

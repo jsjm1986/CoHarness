@@ -160,7 +160,7 @@ it.skipIf(MODE === 'record').each([
       await saveFailureShot(target, `workspace-preview-reconnect-${viewport.name}`)
       throw error
     })
-    expect(await outageAlert.textContent()).toBe('Workspace connection is reconnecting')
+    expect(await outageAlert.textContent()).toBe(chinese ? '正在重新连接工作区' : 'Workspace connection is reconnecting')
     await retryRequested.promise
   }
   const recover = async (outageAlert = alert): Promise<void> => {

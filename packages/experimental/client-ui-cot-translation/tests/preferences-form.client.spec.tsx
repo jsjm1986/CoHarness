@@ -12,6 +12,79 @@ import { en, zh, formLabels } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
+it('requires an explicit choice for the displayed settings revision before a new save', async () => {
+  const scope = stubMutationScope<CotTranslationPreferences>()
+  const value = { provider: 'bing', targetLanguage: 'auto' } as const
+  scope.publish({ status: 'ready', value, base: value, user: {}, writable: true, revision: 1 })
+  const form = new TranslationPreferencesForm(scope.scope)
+  const { hooks, ...actions } = form.inject()
+  try {
+    actions.edit('targetLanguage', 'ja')
+    scope.mutate.mockImplementationOnce(async () => {
+      scope.publish({ revision: 2 })
+      throw new Error('changed')
+    })
+    actions.save()
+    const snapshot = () => hooks.translationForm.getSnapshot()
+    await vi.waitFor(() => { expect(snapshot()).toMatchObject({ failed: true, conflictRevision: 2 }) })
+    actions.save()
+    scope.publish({ revision: 3 })
+    actions.keepDraft(2)
+    expect(snapshot().conflictRevision).toBe(3)
+    actions.keepDraft(3)
+    expect(snapshot().targetLanguage.text).toBe('ja')
+    expect(scope.mutate).toHaveBeenCalledTimes(1)
+    actions.save()
+    await vi.waitFor(() => { expect(snapshot().saving).toBe(false) })
+    expect(scope.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['targetLanguage'], value: 'ja' }], 3)
+    actions.edit('targetLanguage', 'en')
+    scope.publish({ revision: 4 })
+    actions.discard()
+    expect(snapshot().conflictRevision).toBeUndefined()
+    expect(snapshot().targetLanguage.text).toBe('auto')
+  } finally { form.dispose() }
+})
+
+it('releases reverted fields and keeps the original revision for other edits', () => {
+  const scope = stubMutationScope<CotTranslationPreferences>()
+  const value = { provider: 'bing', targetLanguage: 'auto' } as const
+  scope.publish({ status: 'ready', value, base: value, user: {}, writable: true, revision: 1 })
+  const form = new TranslationPreferencesForm(scope.scope)
+  const { hooks, ...actions } = form.inject()
+  const state = () => hooks.translationForm.getSnapshot()
+  try {
+    actions.edit('provider', 'google')
+    actions.edit('provider', 'bing')
+    expect(state()).toMatchObject({ dirty: false, provider: { overridden: false } })
+    scope.publish({ revision: 2 })
+    expect(state().conflictRevision).toBeUndefined()
+    actions.edit('targetLanguage', 'ja')
+    actions.edit('provider', 'google')
+    actions.edit('provider', 'bing')
+    scope.publish({ revision: 3 })
+    expect(state()).toMatchObject({ dirty: true, conflictRevision: 3, targetLanguage: { text: 'ja' }, provider: { overridden: false } })
+    actions.save()
+    expect(scope.mutate).not.toHaveBeenCalled()
+  } finally { form.dispose() }
+})
+
+it.each([['Auto', 'auto'], [' AUTO ', 'auto'], ['auto', 'auto'], ['zh-Hant', 'zh-Hant']] as const)(
+  'saves the language preference %s as %s', async (input, expected) => {
+    const scope = stubMutationScope<CotTranslationPreferences>()
+    const value = { provider: 'bing', targetLanguage: 'ja' } as const
+    scope.publish({ status: 'ready', value, base: value, user: {}, writable: true, revision: 1 })
+    const form = new TranslationPreferencesForm(scope.scope)
+    try {
+      const actions = form.inject()
+      actions.edit('targetLanguage', input)
+      actions.save()
+      await vi.waitFor(() => {
+        expect(scope.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['targetLanguage'], value: expected }], 1)
+      })
+    } finally { form.dispose() }
+  },
+)
+
 it('stages provider and language together, rejects malformed codes, and resets the language', async () => {
   const scope = stubMutationScope<CotTranslationPreferences>()
   scope.publish({ status: 'ready', value: { provider: 'bing', targetLanguage: 'auto' },
@@ -58,6 +131,17 @@ it('uses the shared unavailable and read-only states and supplies both dictionar
     view.rerender(<TranslationSettings {...props} />)
     expect(view.getByText(en.readOnly)).toBeTruthy()
     expect(view.getByLabelText(en.provider)).toHaveProperty('disabled', true)
+    act(() => { scope.publish({ writable: true, revision: 5 }) })
+    act(() => { actions.edit('targetLanguage', 'ja') })
+    const save = view.getByRole('button', { name: en.save })
+    expect(save).toHaveProperty('disabled', false)
+    act(() => { scope.publish({ writable: false }) })
+    expect(save).toHaveProperty('disabled', true)
+    expect(view.getByText(en.readOnly)).toBeTruthy()
+    expect(view.getByLabelText(en.targetLanguage)).toHaveProperty('value', 'ja')
+    act(() => { scope.publish({ writable: true }) })
+    expect(save).toHaveProperty('disabled', false)
+    expect(scope.mutate).not.toHaveBeenCalled()
   } finally { form.dispose() }
 })
 

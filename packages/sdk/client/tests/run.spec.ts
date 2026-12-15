@@ -1,4 +1,6 @@
 /** Unified input receipt and observation over an independently running protocol peer. */
+import { ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import { createProcessDeepSeekHarness } from '../src/api.ts'
@@ -286,6 +288,31 @@ it('reports command timeout without cancelling the runtime operation', async () 
   await expect(harness.session('main').run('/compact')).rejects.toThrow(RequestTimeoutError)
   expect(await harness.client.request('test/state', undefined, 5000)).toMatchObject({ waitingCommands: 1 })
   await harness.client.request('test/release', undefined, 5000)
+})
+
+it.each(['hold', '/plan hold'])('settles %s after output EOF even while the peer is still running', async (input) => {
+  const harness = harnessWith()
+  await harness.start()
+  const child: unknown = Reflect.get(harness.client, 'child')
+  if (!(child instanceof ChildProcess) || child.stdout === null) throw new Error('Missing runtime output')
+  const ended = once(child.stdout, 'end')
+  const notices = harness.client.subscribe()
+  const admitted = Promise.withResolvers<undefined>()
+  const result = harness.session('eof').run(input, { onNotification() { admitted.resolve(undefined) } })
+    .catch((error: unknown) => error)
+  await admitted.promise
+  expect(await harness.client.request('test/state')).toMatchObject({ waitingPrompts: 1 })
+  // Windows can keep the child's output pipe open until exit. Deliver EOF on the
+  // reader after the pending query and all its initial frames have arrived.
+  child.stdout.push(null)
+  await ended
+  await new Promise<void>(resolve => setImmediate(resolve))
+  expect(child.exitCode).toBeNull()
+  expect(await Promise.race([result, Promise.resolve('still waiting')])).toBeInstanceOf(TransportClosedError)
+  expect(notices.tryNext()?.method).toBe('session.event')
+  while (notices.tryNext() !== undefined) { /* Drain the remaining frames accepted before EOF. */ }
+  await expect(notices.next()).rejects.toThrow(TransportClosedError)
+  await expect(harness.client.subscribe().next()).rejects.toThrow(TransportClosedError)
 })
 
 it('reports runtime loss from run', async () => {

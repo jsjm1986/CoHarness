@@ -1,5 +1,5 @@
 ---
-description: "Product plugins that add model-visible request context without defining a tool. `agent-instructions` is included by the default `dsh-agent-spine-demo` bundle and can be disabled through bundle config; `time-context`, `tmux-context`, `session-reference`, `file-reference`, and `file-reference-local` are opt-in."
+description: "Context plugins add information to model requests. The default selection depends on the profile."
 kind: "package-group"
 ---
 
@@ -7,7 +7,7 @@ kind: "package-group"
 
 English | [中文](README.zh.md)
 
-Product plugins that add model-visible request context without defining a tool. `agent-instructions` is included by the default `dsh-agent-spine-demo` bundle and can be disabled through bundle config; `time-context`, `tmux-context`, `session-reference`, `file-reference`, and `file-reference-local` are opt-in.
+These plugins add context to model requests without defining tools. The `dsh-agent-spine-demo` bundle includes `agent-instructions` by default and lets the bundle configuration disable it.
 
 | Package | Role | ctx key |
 |---|---|---|
@@ -24,4 +24,4 @@ Session references are documented in [docs/subsystems/session-reference.md](../.
 
 ## Summary
 
-The context group provides plugins that add model-visible context to each request without defining any tool: workspace instruction files become guidance, `@file` mentions offer path completion, other sessions can be referenced as bounded snapshots, and the model can see the current time and the agent's tmux location. All of them are opt-in except `agent-instructions`, which `dsh-base` includes by default and a profile patch can disable. Context is durable: injected instructions and references enter session history as user-role messages, so they persist, replay, and compact like other conversation content. This page maps the group; each package README owns the per-package contract.
+Context plugins add workspace instructions, `@file` completion, bounded session references, the current time and the agent’s tmux location without defining tools. `dsh-base` enables `agent-instructions` by default. A profile patch can disable it. Web also includes `session-reference` and `file-reference-local`. Injected instructions and references persist as user messages and participate in replay and compaction. Each package README describes its behavior.

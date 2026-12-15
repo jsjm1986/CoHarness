@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { FsError } from '@deepseek-ai/dsh-fs'
 import type { FsInfo, FsTarget, FsTargetKey } from '@deepseek-ai/dsh-fs'
-import { applyHunks } from '@deepseek-ai/dsh-fs-patch'
+import { applyHunks, restoreEditText, splitEditText, type EditText } from '@deepseek-ai/dsh-fs-patch'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
@@ -14,7 +14,7 @@ import type { PatchFailure, PatchRefusal, PlannedOperation } from './types.ts'
 interface SimulatedFile {
   exists: boolean
   info: FsInfo | undefined
-  content?: string
+  edit?: EditText
   contentBytes: number
   touched: boolean
 }
@@ -64,15 +64,23 @@ class Preflight {
     }
   }
 
-  private async content(state: SimulatedFile, target: FsTarget): Promise<string> {
-    if (state.content === undefined) {
+  private async content(state: SimulatedFile, target: FsTarget): Promise<EditText> {
+    if (state.edit === undefined) {
       const remaining = this.ctx.fs.editMaxBytes - this.retainedBytes
-      const text = await this.ctx.fs.readEditText(target, this.exec.signal, remaining)
-      state.content = text.replace(/\r\n/g, '\n')
-      state.contentBytes = Buffer.byteLength(state.content)
+      const text = await this.ctx.fs.readEditText(target, this.exec.signal, remaining, { preserveBom: true })
+      state.edit = splitEditText(text)
+      state.contentBytes = Buffer.byteLength(state.edit.content)
       this.retainedBytes += state.contentBytes
     }
-    return state.content
+    // The retained text is normalized, but a later edit must read the stored bytes.
+    if (!state.touched) return state.edit
+    const raw = restoreEditText(state.edit.content, state.edit)
+    const size = Buffer.byteLength(raw)
+    const limit = this.ctx.fs.editMaxBytes
+    if (size > limit) {
+      throw new FsError(`cannot edit "${target.displayPath}": ${size} bytes exceeds the ${limit}-byte limit`, 'FS_TOO_LARGE')
+    }
+    return splitEditText(raw)
   }
 
   private overBudget(target: FsTarget): FsError {
@@ -82,15 +90,15 @@ class Preflight {
   }
 
   private publish(
-    target: FsTarget, previousBytes: number, content?: string, movedFrom?: { targetKey: FsTargetKey; contentBytes: number },
+    target: FsTarget, previousBytes: number, edit?: EditText, movedFrom?: { targetKey: FsTargetKey; contentBytes: number },
   ): void {
-    const bytes = content === undefined ? 0 : Buffer.byteLength(content)
+    const bytes = edit === undefined ? 0 : Buffer.byteLength(edit.content)
     const moved = movedFrom?.contentBytes ?? 0
     const retained = this.retainedBytes - previousBytes - moved + bytes
     if (retained > this.ctx.fs.editMaxBytes) throw this.overBudget(target)
     this.retainedBytes = retained
-    this.states.set(target.targetKey, { exists: content !== undefined, info: undefined, touched: true, contentBytes: bytes,
-      ...(content === undefined ? {} : { content }) })
+    this.states.set(target.targetKey, { exists: edit !== undefined, info: undefined, touched: true, contentBytes: bytes,
+      ...(edit === undefined ? {} : { edit }) })
     if (movedFrom !== undefined) {
       this.states.set(movedFrom.targetKey, { exists: false, info: undefined, touched: true, contentBytes: 0 })
     }
@@ -101,7 +109,7 @@ class Preflight {
     this.failurePath = operation.target.displayPath
     try { return await this.simulate(operation) } catch (error) {
       if (!(error instanceof FsError)) throw error
-      return patchFailure(this.sandbox, this.policy, error, this.failurePath)
+      return patchFailure(this.sandbox, this.exec, this.policy, error, this.failurePath)
     }
   }
 
@@ -118,7 +126,7 @@ class Preflight {
     switch (operation.kind) {
       case 'add':
         await this.destination(state, operation.target)
-        this.publish(operation.target, state.contentBytes, operation.content)
+        this.publish(operation.target, state.contentBytes, splitEditText(operation.content))
         return
       case 'delete':
         await this.source(state, operation.target, 'delete')
@@ -134,7 +142,8 @@ class Preflight {
           await this.destination(destination, operation.destination)
           this.failurePath = operation.target.displayPath
         }
-        const result = applyHunks(await this.content(state, operation.target), operation.hunks)
+        const current = await this.content(state, operation.target)
+        const result = applyHunks(current.content, operation.hunks)
         if (!result.ok) {
           const first = result.failure.pattern.slice(0, 1).join('')
           const characters = Array.from(first)
@@ -142,12 +151,13 @@ class Preflight {
           return { code: 'FS_PATCH_MISMATCH', hunkLine: result.failure.hunkLineNumber,
             message: `cannot patch "${operation.target.displayPath}": hunk at patch line ${result.failure.hunkLineNumber} (${result.failure.stage}) does not match — ${preview}` }
         }
+        const next = { ...current, content: result.after }
         if (operation.kind === 'move') {
           this.failurePath = operation.destination.displayPath
-          this.publish(operation.destination, destination.contentBytes, result.after, {
+          this.publish(operation.destination, destination.contentBytes, next, {
             targetKey: operation.target.targetKey, contentBytes: state.contentBytes,
           })
-        } else this.publish(operation.target, state.contentBytes, result.after)
+        } else this.publish(operation.target, state.contentBytes, next)
         return
       }
       /* v8 ignore next -- Closed parsed-operation union; assertNever checks exhaustiveness at compile time. */

@@ -14,7 +14,7 @@ import { LocalUserDocFs } from '@deepseek-ai/dsh-userdoc-local'
 import { DocumentIdentityStore } from '../../userdoc-local/src/identity.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { documentFrame, readDocumentFrame } from '../src/frame.ts'
-import type { DocumentStoreRequest } from '../src/protocol.ts'
+import { documentRequestSchema, type DocumentStoreRequest } from '../src/protocol.ts'
 import { documentOperationAccess, serveGatewayDocumentStore, type DocumentStoreAccess } from '../src/server.ts'
 import { apply } from '../src/index.ts'
 
@@ -117,8 +117,8 @@ it('returns a recoverable conflict when the directory inventory changes after ad
   expect((await server.engine.list()).map(ref => ref.name).sort()).toEqual(['concurrent.txt', 'selected.txt'])
 })
 
-it('runs the managed provider through real HTTP storage, pagination, upload ownership and lifecycle operations', async () => {
-  const server = await fixture(), ctx = new Context(), owner = UserDocUploadOwnerId('user:7')
+function managedContext(server: Awaited<ReturnType<typeof fixture>>): Context {
+  const ctx = new Context()
   const runtime = Object.create(GatewayRuntime.prototype) as GatewayRuntime
   runtime.interactive = () => undefined
   runtime.request = async (_path, options) => {
@@ -130,6 +130,80 @@ it('runs the managed provider through real HTTP storage, pagination, upload owne
   authority.current = () => ({ parentSessionId: SessionId('wire-session'), scopeId: 'wire-scope' as ExecutionScopeId,
     inputs: [], unverifiedHistory: false, primaryActorUserId: 7 })
   ctx.provide('executionAuthority', authority)
+  return ctx
+}
+
+it.each([false, true])('streams an inclusive byte range with whole-document metadata (identity=%s)', async (identity) => {
+  const server = await fixture(undefined, identity), ctx = managedContext(server)
+  try {
+    await apply(ctx, { documentRoot: server.engine.root, maxMetadataBytes: 4096, maxPendingRequests: 8, requestTimeoutMs: 60000 })
+    const store = ctx.get('userDocs')!
+    const target = await store.resolveTarget({ name: 'sample.txt' })
+    const saved = await store.save(target, new ReadableStream({ start(controller) {
+      controller.enqueue(new TextEncoder().encode('one\n二\nthree')); controller.close()
+    } }))
+    const opened = await store.openRead(saved.docId, { start: 4, end: 6 })
+    expect(await new Response(opened.body).text()).toBe('二')
+    expect(opened.ref).toEqual(await store.stat(saved.docId))
+    expect(opened.ref.bytes).toBe(13)
+    const whole = await store.openRead(saved.docId)
+    expect(await new Response(whole.body).text()).toBe('one\n二\nthree')
+    const tail = await store.openRead(saved.docId, { start: 8, end: 39 })
+    expect(await new Response(tail.body).text()).toBe('three')
+    const emptyTarget = await store.resolveTarget({ name: 'empty.txt' })
+    const empty = await store.save(emptyTarget, new ReadableStream({ start(controller) { controller.close() } }))
+    const blank = await store.openRead(empty.docId, { start: 0, end: 31 })
+    expect(await new Response(blank.body).text()).toBe('')
+    expect(blank.ref.bytes).toBe(0)
+    await server.settle()
+    expect(server.failures).toEqual([])
+  } finally { await ctx.fiber.dispose(); await server.close() }
+})
+
+it('validates document page and byte bounds before reading', () => {
+  const parse = (operation: unknown) => documentRequestSchema.safeParse({ version: 1, authority: { kind: 'request' }, operation }).success
+  const read = { kind: 'openRead', docId: 'selected.txt' }
+  expect(parse({ ...read, range: { start: 1, end: 1 } })).toBe(true)
+  expect(parse({ ...read, range: { start: 2, end: 1 } })).toBe(false)
+  expect(parse({ ...read, range: { start: -1, end: 3 } })).toBe(false)
+  const query = { directoryId: '', query: '', offset: 0, limit: 100 }
+  expect(parse({ kind: 'listPage', maxMetadataBytes: 4096, query })).toBe(true)
+  expect(parse({ kind: 'listPage', maxMetadataBytes: 4096, query: { ...query, limit: 101 } })).toBe(false)
+})
+
+it.each([1024, 8192])('filters and pages a recursive inventory before the metadata frame (%i bytes)', async (maxMetadataBytes) => {
+  const server = await fixture(), ctx = managedContext(server)
+  try {
+    await apply(ctx, { documentRoot: server.engine.root, maxMetadataBytes, maxPendingRequests: 8, requestTimeoutMs: 60000 })
+    const store = ctx.get('userDocs')!
+    const inventory = Array.from({ length: 40 }, (_, index) => {
+      const name = 'item-' + String(index) + '.txt'
+      const docId = UserDocId('reports/sub/' + name)
+      return { name, docId, path: join(server.engine.root, docId), bytes: 3, modifiedAt: 40 - index, mediaType: 'text/plain' }
+    })
+    expect(Buffer.byteLength(JSON.stringify(inventory))).toBeGreaterThan(4096)
+    const list = vi.spyOn(server.engine, 'list').mockResolvedValue(inventory)
+    const query = { directoryId: UserDocDirectoryId('reports'), query: '', offset: 0, limit: 50 }
+    const narrow = await store.listPage({ ...query, query: 'SUB/ITEM-39' })
+    expect(narrow).toEqual({ totalDocuments: 1, documents: [inventory[39]] })
+    const first = await store.listPage(query)
+    expect(first.totalDocuments).toBe(40)
+    expect(first.documents.length).toBeGreaterThan(0)
+    expect(first.documents.length).toBeLessThan(40)
+    expect(first.documents).toEqual(inventory.slice(0, first.documents.length))
+    const second = await store.listPage({ ...query, offset: first.documents.length, limit: 1 })
+    expect(second.documents).toEqual([inventory[first.documents.length]])
+    expect(server.completed).not.toContain('list')
+    expect(documentOperationAccess({ kind: 'listPage', query, maxMetadataBytes })).toBe('read')
+    list.mockResolvedValue([{ ...inventory[0]!, name: '一'.repeat(2000) }])
+    await expect(store.listPage(query)).rejects.toMatchObject({ code: 'DOCUMENT_STORE_UNAVAILABLE' })
+    await server.settle()
+    expect(server.failures).toEqual([])
+  } finally { await ctx.fiber.dispose(); await server.close() }
+})
+
+it('runs the managed provider through real HTTP storage, pagination, upload ownership and lifecycle operations', async () => {
+  const server = await fixture(), ctx = managedContext(server), owner = UserDocUploadOwnerId('user:7')
   const source = (text: string) => new ReadableStream<Uint8Array>({ start(controller) {
     controller.enqueue(new TextEncoder().encode(text)); controller.close()
   } })

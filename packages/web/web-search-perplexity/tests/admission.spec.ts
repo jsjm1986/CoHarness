@@ -112,6 +112,19 @@ it('resolves current independent credentials after a grant and settles the owned
   } finally { granted.resolve(lease); await Promise.allSettled([pending]) }
 })
 
+it('rejects a completed search when the caller cancels during permit release', async () => {
+  const f = await fixture()
+  const caller = new AbortController()
+  const release = vi.fn(async () => { caller.abort() })
+  f.ctx.provide('resourceBudget', { async acquire() {
+    return { signal: new AbortController().signal, release, uncertain: async () => {} }
+  } })
+  await f.start()
+  await expect(f.ctx.web.search({ query: 'cancel on release' }, caller.signal)).rejects.toMatchObject({ code: 'WEB_ABORTED' })
+  expect(f.fetch).toHaveBeenCalledOnce()
+  expect(release).toHaveBeenCalledOnce()
+})
+
 it('joins a late Sonar permit during plugin unload without credentials or HTTP', async () => {
   const f = await fixture()
   const entered = Promise.withResolvers<undefined>(), granted = Promise.withResolvers<ResourceLease>()

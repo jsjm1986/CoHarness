@@ -207,6 +207,7 @@ describe('imageCardModel', () => {
     const nested = imageCardModel(settled({ meta: undefined }), undefined, undefined, true)
     expect(nested).not.toBeNull()
     expect(nested?.label).toBe('shots/card.png')
+    expect(imageCardModel(settled({ meta: undefined, parentCallId: 'outer' }))).toEqual(nested)
   })
 
   it('declines a malformed attachment reference in the content', () => {

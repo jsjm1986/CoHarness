@@ -550,7 +550,8 @@ resolveMaxDepth(configured?: number | 'provider-managed'): number | undefined
  * Establish one durable continuable child and deliver its initial prompt.
  * Resolves when the child's inbox accepts that prompt, without waiting for the
  * turn to start or for the message to reach the Session log; any earlier
- * failure rejects with no ids and rolls back the child entirely.
+ * failure rejects with no ids and rolls back the child entirely. Replacing
+ * the provider registration during preparation rejects with `PROVIDER_CHANGED`.
  * @param spec - provider, delegation request, and caller cancellation.
  * @returns the durable child id, the committed model-facing member name,
  *   and the accepted prompt's message id.

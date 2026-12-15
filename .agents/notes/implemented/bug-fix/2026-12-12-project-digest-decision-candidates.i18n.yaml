@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-project-digest-decision-candidates.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-project-digest-decision-candidates.md
+document:
+  en: 532c9712ec34b449ee54e2f1743f30c7aad05c65
+  zh: d9f722b3206de0e071a0532ceda7d684a97d3cef
+/agent-note-include-adopted-decisions-in-automatic-project-digests:
+  en: e88a3e00de67440f
+  zh: bd9df1ff14f964d4
+/agent-note-include-adopted-decisions-in-automatic-project-digests/problem:
+  en: be8f566b446a7c74
+  zh: 61f823aa1ec83142
+/agent-note-include-adopted-decisions-in-automatic-project-digests/decision:
+  en: 774c69414084d014
+  zh: 4e11448fcb2e40b7
+/agent-note-include-adopted-decisions-in-automatic-project-digests/alternatives-considered:
+  en: 987e0d17d549f50a
+  zh: 203a4e912ef19660
+/agent-note-include-adopted-decisions-in-automatic-project-digests/consequences:
+  en: 23729a6ed8da07f1
+  zh: 7d39ed6ade49265f

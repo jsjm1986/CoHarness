@@ -78,9 +78,9 @@ export function RemoteDesktopBody({ status, confirm, attach, openScreen, useTabI
   const sameTarget = (status: RemoteDesktopStatusView): boolean =>
     target !== undefined && status.target.nodeId === target.nodeId && status.target.desktop === target.desktop
   useEffect(() => {
-    if (phase.kind !== 'live' || !tab.visible || fullscreenAsked.current || sidebar.fullscreen) return
+    if (phase.kind !== 'live' || !tab.visible || fullscreenAsked.current) return
     fullscreenAsked.current = true
-    tab.actions.setPanelMode('fullscreen')
+    if (!sidebar.fullscreen) tab.actions.setPanelMode('fullscreen')
   }, [phase.kind, tab.visible, sidebar.fullscreen, tab.actions])
 
   const deny = (error: unknown): void => {

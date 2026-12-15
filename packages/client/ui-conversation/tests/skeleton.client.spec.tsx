@@ -517,17 +517,14 @@ describe('ConversationRoot resident composer', () => {
       value: () => ({ left: 0, width, top: 0, right: width, bottom: 800, height: 800 }),
     })
   }
-  const handles = (b: ReturnType<typeof mount>) => {
-    const pair = b.view.getAllByRole('separator', { name: '调整对话内容宽度' })
-    return {
-      left: pair.find(h => h.getAttribute('data-side') === 'left')!,
-      right: pair.find(h => h.getAttribute('data-side') === 'right')!,
-    }
-  }
+  const handles = (b: ReturnType<typeof mount>) => ({
+    left: b.view.container.querySelector<HTMLElement>('[data-width-handle="left"]')!,
+    right: b.view.getByRole('separator', { name: '调整对话内容宽度' }),
+  })
   const userWidth = (root: HTMLElement) => root.style.getPropertyValue('--dsh-chat-user-width')
   const flushFrames = async () => { await act(async () => { await new Promise(r => setTimeout(r, 25)) }) }
 
-  it('uses the delivered pane width to clamp content and restores the preference when the pane widens', () => {
+  const mountResizable = () => {
     const observers = new Map<Element, ResizeObserverCallback>()
     vi.stubGlobal('ResizeObserver', class extends ResizeObserverStub {
       constructor(private readonly callback: ResizeObserverCallback) { super() }
@@ -538,22 +535,64 @@ describe('ConversationRoot resident composer', () => {
     const b = mount(conversationSnapshot())
     const root = rootOf(b)
     const observer = observers.get(root)!
-    const layoutRead = vi.spyOn(root, 'getBoundingClientRect')
     const resize = (inlineSize: number) => {
-      observer([{
+      act(() => { observer([{
         target: root,
         contentRect: new DOMRectReadOnly(0, 0, inlineSize, 800),
         borderBoxSize: [{ inlineSize, blockSize: 800 }],
         contentBoxSize: [],
         devicePixelContentBoxSize: [],
-      }], new ResizeObserverStub())
+      }], new ResizeObserverStub()) })
     }
+    return { b, root, resize }
+  }
+
+  it('uses the delivered pane width to clamp content and restores the preference when the pane widens', () => {
+    const { b, root, resize } = mountResizable()
+    const { left, right } = handles(b)
+    const layoutRead = vi.spyOn(root, 'getBoundingClientRect')
     resize(800)
     expect(userWidth(root)).toBe('624px')
     expect(b.displaySettings.getSnapshot().chatContentWidth).toBe(748)
+    expect(left.getAttribute('aria-hidden')).toBe('true')
+    expect(left.tabIndex).toBe(-1)
+    expect(right.getAttribute('data-side')).toBe('right')
+    expect(right.tabIndex).toBe(0)
+    expect(right.getAttribute('aria-valuenow')).toBe('624')
+    expect(right.getAttribute('aria-valuemax')).toBe('624')
     resize(1300)
     expect(userWidth(root)).toBe('748px')
+    expect(right.getAttribute('aria-valuenow')).toBe('748')
+    expect(right.getAttribute('aria-valuemax')).toBe('1080')
     expect(layoutRead).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('steps the keyboard width from the clamped column in fill mode %s', (chatFullWidth) => {
+    const { b, root, resize } = mountResizable()
+    act(() => { b.displaySettings.set({ ...b.displaySettings.getSnapshot(), chatFullWidth }) })
+    mockColumn(root, 800)
+    resize(800)
+    const { right } = handles(b)
+    fireEvent.keyDown(right, { key: 'ArrowLeft' })
+    expect(b.displaySettings.getSnapshot()).toMatchObject({ chatContentWidth: 608, chatFullWidth: false })
+    expect(userWidth(root)).toBe('608px')
+    expect(right.getAttribute('aria-valuenow')).toBe('608')
+    fireEvent.keyDown(right, { key: 'ArrowRight', shiftKey: true })
+    expect(b.displaySettings.getSnapshot().chatContentWidth).toBe(624)
+    fireEvent.keyDown(right, { key: 'Home' })
+    expect(b.displaySettings.getSnapshot().chatContentWidth).toBe(560)
+    fireEvent.keyDown(right, { key: 'End' })
+    expect(b.displaySettings.getSnapshot().chatContentWidth).toBe(624)
+  })
+
+  it('keeps the wider preference when a keyboard width step cannot widen the column', () => {
+    const { b, root, resize } = mountResizable()
+    mockColumn(root, 800)
+    resize(800)
+    fireEvent.keyDown(handles(b).right, { key: 'ArrowRight' })
+    expect(b.displaySettings.getSnapshot().chatContentWidth).toBe(748)
+    resize(1300)
+    expect(userWidth(root)).toBe('748px')
   })
 
   it('renders symmetric handles on both edges and resizes from either side', async () => {
@@ -718,6 +757,7 @@ describe('ConversationRoot resident composer', () => {
   it('keeps the handles off the hero phase', () => {
     const b = mount(conversationSnapshot({ composerPhase: 'blank', blank: true }))
     expect(b.view.queryAllByRole('separator', { name: '调整对话内容宽度' })).toHaveLength(0)
+    expect(b.view.container.querySelectorAll('[data-width-handle]')).toHaveLength(0)
   })
 
   it('renders the composer inert with the blocker\u2019s own reason', () => {

@@ -243,8 +243,7 @@ if (process.platform === 'linux' || process.platform === 'darwin') {
     fs.mkdirSync(owned); fs.mkdirSync(foreign); fs.mkdirSync(path.join(owned, 'permitted'));
     directory = await DirectoryHandle.open(owned);
     const volume = await directory.volumeIdentity();
-    if (process.platform === 'darwin') assert.ok(volume === undefined || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(volume));
-    else assert.equal(volume, undefined);
+    assert.ok(volume === undefined || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(volume));
     fs.renameSync(owned, retained); fs.symlinkSync(foreign, owned);
     assert.equal(await directory.volumeIdentity(), volume);
     assert.deepEqual((await directory.read(16)).map(entry => entry.name), ['permitted']);

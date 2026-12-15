@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-sidebar-right/README.md
 document:
-  en: 90c1b3356145ef0fc425f9bcedc0b539364690ed
-  zh: ed458bd9cd4a71003b1d58068b75421fe4186a4c
+  en: 3040143289e223e119d7bd33535a57345ae4344b
+  zh: 357f41a63afddf161d83ab8ab4853bb21c3e7119
 /:
   en: 0960aa113255a3a8
   zh: 48e5173172a55a91
@@ -21,8 +21,8 @@ document:
   en: 3b007cc4d2d89c60
   zh: 74d9795c6392ad74
 /deepseek-ai-dsh-client-ui-sidebar-right/presentations:
-  en: 942489ea912d8225
-  zh: b0dbf8f24ce00d6b
+  en: c631a5f92915fbc6
+  zh: 38540a30d6085e87
 /deepseek-ai-dsh-client-ui-sidebar-right/the-expand-button:
   en: 13f62c1a4399edaa
   zh: 403c2077f979a0f8
@@ -36,8 +36,8 @@ document:
   en: ccca2902b0bbee9c
   zh: 2bf90e1946b265cb
 /deepseek-ai-dsh-client-ui-sidebar-right/the-tab-domain:
-  en: d17acab066e57636
-  zh: 165dd82a36613f6f
+  en: 6914ef7cbe64212e
+  zh: d72fadbee98e2b0d
 /deepseek-ai-dsh-client-ui-sidebar-right/the-guide:
   en: 601f9f6635babc4d
   zh: a61f3bd919a522ed
@@ -52,7 +52,7 @@ document:
   zh: ae5eece628147ab8
 /deepseek-ai-dsh-client-ui-sidebar-right/known-limitations-and-deferred-work:
   en: 76a763b4dd71babd
-  zh: 3aa1d0c61fe3f894
+  zh: 8c416352d61cfb3a
 /deepseek-ai-dsh-client-ui-sidebar-right/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: e88aeb617ffb74ea

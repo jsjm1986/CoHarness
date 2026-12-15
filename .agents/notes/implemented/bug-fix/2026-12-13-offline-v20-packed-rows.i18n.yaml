@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-offline-v20-packed-rows.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-offline-v20-packed-rows.md
+document:
+  en: efdd4e1b733e7df69c2963c5d97208b3027a8467
+  zh: 77eb37e96834336f2cf2283912f263ac07498a7c
+/agent-note-offline-sqlite-v20-chunk-rows:
+  en: 4c1098b9b8f05cb2
+  zh: ded4dc61bbb91b86
+/agent-note-offline-sqlite-v20-chunk-rows/problem:
+  en: 7000c20a94f8375c
+  zh: a7e9a763291465ce
+/agent-note-offline-sqlite-v20-chunk-rows/decision:
+  en: da721537aff01baa
+  zh: 44e6b0d20ac9267e
+/agent-note-offline-sqlite-v20-chunk-rows/alternatives-considered:
+  en: 56b7f2f026554c54
+  zh: d15a46df0ce72721
+/agent-note-offline-sqlite-v20-chunk-rows/consequences:
+  en: da3586495335ee8b
+  zh: 65f076a1863fd0c2

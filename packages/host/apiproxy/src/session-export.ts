@@ -169,7 +169,7 @@ function collectEventAttachmentRefs(
   if (typeof data !== 'object' || data === null) return
   const carrier = data as {
     content?: unknown
-    message?: { content?: unknown }
+    message?: { role?: unknown; content?: unknown; source?: { kind?: unknown; callId?: unknown } }
     inserted?: unknown
     summary?: unknown
     rawOutput?: unknown
@@ -180,7 +180,23 @@ function collectEventAttachmentRefs(
     case 'user/message': case 'tool/ptc-dispatch':
       collectAttachmentRefs(carrier.content, images, files)
       return
-    case 'system/message': case 'developer/message': case 'tool/result': case 'team/message/queued':
+    case 'tool/result': {
+      const message = carrier.message
+      if (message?.role !== 'user') {
+        collectAttachmentRefs(message?.content, images, files)
+        return
+      }
+      // The v6 carrier has exactly one result for the same tool call.
+      const { content, source } = message
+      if (source?.kind !== 'tool' || typeof source.callId !== 'string' || !source.callId
+        || !Array.isArray(content) || content.length !== 1) return
+      const wrapper = content[0] as { type?: unknown; toolCallId?: unknown; content?: unknown } | null
+      if (wrapper?.type === 'tool-result' && wrapper.toolCallId === source.callId) {
+        collectAttachmentRefs(wrapper.content, images, files)
+      }
+      return
+    }
+    case 'system/message': case 'developer/message': case 'team/message/queued':
       collectAttachmentRefs(carrier.message?.content, images, files)
       return
     case 'agent/inbox/spliced': {

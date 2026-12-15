@@ -6,7 +6,7 @@
  * re-reads the roster because a copy changes more than the row it targeted.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ClientRemote, IApiClient } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SettingsDescribeFace } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsWritableReason } from '@deepseek-ai/dsh-client-runtime/client'
@@ -222,15 +222,16 @@ function harness(options: FakeOptions = {}) {
   let rosterChanges = 0
   const pickerPolicy = options.pickerPolicy ?? { enabled: options.showPicker ?? true }
   const shared = { ...options, pickerPolicy, calls: options.calls ?? calls }
+  const remote = fakeRemote(presets, defaultId, shared)
   const controller = new AgentPresetSectionController(
-    fakeRemote(presets, defaultId, shared),
+    remote,
     fakeApi(defaultId, shared),
     () => options.hasDocument ?? true,
     fakeDescribe(options),
     () => { rosterChanges += 1 },
   )
   return {
-    controller, presets, defaultId, pickerPolicy, calls,
+    controller, remote, presets, defaultId, pickerPolicy, calls,
     rosterChanges: () => rosterChanges,
   }
 }
@@ -345,6 +346,21 @@ describe('the read-only viewer', () => {
 })
 
 describe('the copy dialog', () => {
+  it('keeps a confirmed copy when an earlier roster finishes last', async () => {
+    const { controller, remote } = harness()
+    await controller.load()
+    controller.beginCopy('standard')
+    controller.setCopyId('new-copy')
+    const old = await remote.agentPresets.list()
+    const gate = Promise.withResolvers<typeof old>()
+    vi.spyOn(remote.agentPresets, 'list').mockReturnValueOnce(gate.promise)
+    const loading = controller.load()
+    await controller.confirmCopy()
+    gate.resolve(old)
+    await loading
+    expect(controller.store.getSnapshot().rows.map(row => row.id)).toContain('new-copy')
+  })
+
   it('opens over the source with its display name in the title', async () => {
     const { controller } = harness()
     await controller.load()

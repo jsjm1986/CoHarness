@@ -1,11 +1,11 @@
 /** One level of an oversized raw value, with independent pages for fields and string content. */
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { InspectorObjectValue, type InspectorObjectEntry } from './object-value.ts'
 import { RAW_PAGE_SIZE, RAW_STRING_PAGE_SIZE } from './raw-json.ts'
 import css from './inspector.module.css'
 
-interface Frame { value: unknown; name: string; page: number }
+interface Frame { value: unknown; name: string | null; page: number }
 
 /**
  * Abbreviate a string for a field or path while keeping its last character intact.
@@ -96,12 +96,14 @@ export function fieldNameLabel(name: string, inspect: (name: string) => void, cl
 
 /**
  * Browse oversized raw data without mounting the contents of sibling branches.
+ * When a keyboard page turn removes its button, focus moves to the new page label.
  * @param props - Original raw value and localized navigation labels.
  * @returns One page of the selected branch. Entering a child replaces the parent's rendered rows.
  */
 export function PagedJson({ value, name = '$', revision, t }: PropsLocale<'session-inspector'> & {
   readonly value: unknown
-  readonly name?: string
+  /** Literal heading, or null to show the field-name heading in the current locale. */
+  readonly name?: Frame['name']
   readonly revision?: object
 }) {
   const root = useMemo((): Frame => ({ value, name, page: 0 }), [value, name, revision])
@@ -113,17 +115,26 @@ export function PagedJson({ value, name = '$', revision, t }: PropsLocale<'sessi
   const parent = parents.at(-1)
   const fields = useMemo(() => new FieldPages(frame.value), [frame.value, revision])
   const page = useMemo(() => readPage(frame, fields), [frame, fields])
-  const open = (item: unknown, name: string) => {
+  const open = (item: unknown, name: Frame['name']) => {
     setPosition({ root, parents: [...parents, frame], frame: { value: item, name, page: 0 } })
   }
-  const inspectName = (name: string) => { open(name, t('object.fieldName')) }
-  const turn = (delta: number) => {
+  const inspectName = (name: string) => { open(name, null) }
+  const pageLabel = useRef<HTMLDivElement>(null)
+  const turnFrom = useRef<HTMLButtonElement | null>(null)
+  useLayoutEffect(() => {
+    const button = turnFrom.current
+    turnFrom.current = null
+    if (button && !button.isConnected) pageLabel.current?.focus()
+  }, [frame])
+  const turn = (delta: number, event: MouseEvent<HTMLButtonElement>) => {
+    const button = event.currentTarget
+    turnFrom.current = event.detail === 0 && button.ownerDocument.activeElement === button ? button : null
     setPosition({ root, parents, frame: { ...frame, page: frame.page + delta } })
   }
   return <div className={css.objectTree}>
     {parent !== undefined && <button type="button" className={css.objectReference}
       onClick={() => { setPosition({ root, parents: parents.slice(0, -1), frame: parent }) }}>{t('object.parent')}</button>}
-    <div><strong>{fieldNameLabel(frame.name, inspectName)}</strong>
+    <div ref={pageLabel} tabIndex={-1}><strong>{fieldNameLabel(frame.name ?? t('object.fieldName'), inspectName)}</strong>
       {page.error === undefined ? page.label : <span role="alert">{page.error}</span>}</div>
     {page.rows !== undefined && <ul>{page.rows.map((field) => {
       const name = textPreview(field.name)
@@ -138,7 +149,7 @@ export function PagedJson({ value, name = '$', revision, t }: PropsLocale<'sessi
           : field.accessor ? t('object.accessor') : field.absent ? t('object.absent') : circular ? t('object.circular') : display.label}
       </li>
     })}</ul>}
-    {frame.page > 0 && <button type="button" className={css.objectReference} onClick={() => { turn(-1) }}>{t('object.previous')}</button>}
-    {page.more && <button type="button" className={css.objectReference} onClick={() => { turn(1) }}>{t('object.more')}</button>}
+    {frame.page > 0 && <button type="button" className={css.objectReference} onClick={(event) => { turn(-1, event) }}>{t('object.previous')}</button>}
+    {page.more && <button type="button" className={css.objectReference} onClick={(event) => { turn(1, event) }}>{t('object.more')}</button>}
   </div>
 }

@@ -69,6 +69,7 @@ export function webCardModel(block: ToolCallBlock): WebCardModelProps | null {
       url: result.url,
       statusCode: result.statusCode,
       truncated: result.truncated,
+      ...(result.bodyOmitted === true ? { bodyOmitted: true } : {}),
     }
   }
   return null

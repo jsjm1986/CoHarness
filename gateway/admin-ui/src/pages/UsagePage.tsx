@@ -28,14 +28,12 @@ import { formatCostInput, parseCostInput } from '../money.ts'
 import { en as usagePageEn, zh as usagePageZh } from './usage-page.copy.ts'
 
 type QuotaMode = 'inherit' | 'unlimited' | 'custom'
+type MonthlyUsage = { overview: UsageOverview; health: UsageHealth }
 
 export function UsagePage() {
   const t = useMemo(() => translateCopy(adminLanguage(), { zh: usagePageZh, en: usagePageEn }), [])
   const [month, setMonth] = useState('')
-  // Each selection can request the server's current month again after it resolves.
-  const [requestedMonth, setRequestedMonth] = useState({ month: '' })
-  const [overview, setOverview] = useState<UsageOverview | null>(null)
-  const [health, setHealth] = useState<UsageHealth | null>(null)
+  const [usage, setUsage] = useState<MonthlyUsage | null>(null)
   const [users, setUsers] = useState<AdminUser[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -65,14 +63,16 @@ export function UsagePage() {
   const reload = useCallback(async (showLoading = false) => {
     const requestMonth = monthRef.current
     const generation = ++requestGeneration.current
-    if (showLoading) setLoading(true)
+    if (showLoading) {
+      setLoading(true)
+      setError('')
+    }
     try {
       const [nextOverview, nextUsers, nextHealth] = await Promise.all([
         listUsageOverview(requestMonth || undefined), listUsers(), getUsageHealth(requestMonth || undefined),
       ])
       if (!alive.current || requestGeneration.current !== generation) return
-      setOverview(nextOverview)
-      setHealth(nextHealth)
+      setUsage({ overview: nextOverview, health: nextHealth })
       if (requestMonth === '') {
         monthRef.current = nextOverview.month
         setMonth(current => current === '' ? nextOverview.month : current)
@@ -88,10 +88,16 @@ export function UsagePage() {
   }, [])
 
   useEffect(() => {
-    monthRef.current = requestedMonth.month
     void reload(true)
     return () => { requestGeneration.current += 1 }
-  }, [requestedMonth, reload])
+  }, [reload])
+
+  function selectMonth(next: string) {
+    monthRef.current = next
+    setMonth(next)
+    setUsage(null)
+    void reload(true)
+  }
 
   const subjectKey = `${subjectType}:${subjectId}`
 
@@ -176,16 +182,6 @@ export function UsagePage() {
     setQuotaReadyFor('')
   }
 
-  const rows = overview?.users ?? []
-  const totals = useMemo(() => ({
-    personalCalls: overview?.personal.calls ?? 0,
-    personalTokens: overview?.personal.totalTokens ?? 0,
-    projectTokens: overview?.projects.totalTokens ?? 0,
-    unattributedTokens: overview?.unattributedProjects.totalTokens ?? 0,
-    companyCost: overview?.personal.companyCostMicros ?? 0,
-    alerts: rows.reduce((sum, row) => sum + row.personal.alerts.length, 0),
-  }), [overview, rows])
-
   async function save(event: FormEvent) {
     event.preventDefault()
     // Only the loaded subject may write: pending or mismatched reads never POST.
@@ -228,97 +224,17 @@ export function UsagePage() {
         description={t('pageDescription')}
         actions={(
           <div className="pageToolbar">
-            <label className="monthPicker"><span>{t('monthLabel')}</span><input className="input" type="month" value={month} onChange={event => {
-              setMonth(event.target.value)
-              setRequestedMonth({ month: event.target.value })
-            }} /></label>
+            <label className="monthPicker">
+              <span>{t('monthLabel')}</span>
+              <input className="input" type="month" value={month} onChange={event => selectMonth(event.target.value)} />
+            </label>
             <Button icon={Settings2} onClick={openQuotaDialog}>{t('configureQuota')}</Button>
           </div>
         )}
       />
       <ErrorBanner message={error} />
-      <div className="metricGrid usageOverviewMetrics" aria-label={t('summaryAria')}>
-        <Metric label={t('metricPersonalCalls')} value={totals.personalCalls.toLocaleString()} />
-        <Metric label={t('metricPersonalTokens')} value={formatCompact(totals.personalTokens)} />
-        <Metric label={t('metricProjectTokens')} value={formatCompact(totals.projectTokens)} />
-        <Metric label={t('metricProjectCost')} value={formatMoney(overview?.projects.companyCostMicros ?? 0, 2)} />
-        <Metric label={t('metricUnattributedTokens')} value={formatCompact(totals.unattributedTokens)} tone={totals.unattributedTokens > 0 ? 'warning' : undefined} />
-        <Metric label={t('metricPersonalCost')} value={formatMoney(totals.companyCost, 2)} />
-        <Metric label={t('metricQuotaAlerts')} value={totals.alerts.toLocaleString()} tone={totals.alerts > 0 ? 'warning' : undefined} />
-      </div>
-      <Section flush className="responsiveSection" title={t('usersTitle')} meta={loading ? undefined : t('usersMeta', { count: String(rows.length), timeZone: overview?.timeZone ?? '' })}>
-        {loading ? <LoadingState label={t('loadingUsage')} /> : rows.length === 0 ? (
-          <EmptyState icon={Gauge} title={t('emptyTitle')} detail={t('emptyDetail')} />
-        ) : (
-          <>
-            <div className="tableWrap desktopOnly" role="region" aria-label={t('usersTitle')} tabIndex={0}>
-              <table className="dataTable usageTable">
-                <thead>
-                  <tr><th>{t('columnUser')}</th><th>{t('metricPersonalCalls')}</th><th>{t('metricPersonalTokens')}</th><th>{t('columnContribution')}</th><th>{t('metricPersonalCost')}</th><th>{t('columnPricing')}</th><th>{t('columnMeteringQuota')}</th></tr>
-                </thead>
-                <tbody>
-                  {rows.map(row => (
-                    <tr key={row.userId}>
-                      <td className="tableTextCell"><UsageIdentity row={row} /></td>
-                      <td>{row.personal.calls.toLocaleString()}</td>
-                      <td><TokenBreakdown summary={row.personal} /></td>
-                      <td><ContributionValue value={row.projectContribution.totalTokens} calls={row.projectContribution.calls} /></td>
-                      <td>{formatMoney(row.personal.companyCostMicros)}</td>
-                      <td><PricingState pricing={row.personal.pricing} /></td>
-                      <td><div className="usageStatusStack"><MeteringState missing={row.personal.missingUsageCalls} /><QuotaSummary summary={row.personal} /></div></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="mobileList">
-              {rows.map(row => (
-                <article className="mobileItem" key={row.userId}>
-                  <div className="mobileItemHeader"><UsageIdentity row={row} /><MeteringState missing={row.personal.missingUsageCalls} /></div>
-                  <div className="mobileItemBody">
-                    <dl className="definitionGrid">
-                      <Definition label={t('metricPersonalCalls')}>{row.personal.calls.toLocaleString()}</Definition>
-                      <Definition label={t('metricPersonalTokens')}>{row.personal.totalTokens.toLocaleString()}</Definition>
-                      <Definition label={t('columnContribution')}>{t('contributionValue', { tokens: row.projectContribution.totalTokens.toLocaleString(), calls: row.projectContribution.calls.toLocaleString() })}</Definition>
-                      <Definition label={t('metricPersonalCost')}>{formatMoney(row.personal.companyCostMicros)}</Definition>
-                      <Definition label={t('columnPricing')}><PricingState pricing={row.personal.pricing} /></Definition>
-                    </dl>
-                    <QuotaSummary summary={row.personal} />
-                  </div>
-                </article>
-              ))}
-            </div>
-          </>
-        )}
-      </Section>
-      <Section flush className="responsiveSection" title={t('healthTitle')} meta={health?.timeZone}>
-        {health === null ? loading ? <LoadingState label={t('loadingHealth')} /> : null : (
-          <div className="usageHealthMetrics" aria-label={t('healthAria')}>
-            <Metric
-              label={t('healthMissing')}
-              value={t('callsValue', { count: health.missingUsageCalls.toLocaleString() })}
-              tone={health.missingUsageCalls > 0 ? 'warning' : undefined}
-            />
-            <Metric
-              label={t('healthUnattributedCalls')}
-              value={t('callsValue', { count: health.unattributedProjectCalls.toLocaleString() })}
-              tone={health.unattributedProjectCalls > 0 ? 'warning' : undefined}
-            />
-            <Metric
-              label={t('metricUnattributedTokens')}
-              value={health.unattributedProjectTokens.toLocaleString()}
-              tone={health.unattributedProjectTokens > 0 ? 'warning' : undefined}
-            />
-            <Metric
-              label={t('healthUnpriced')}
-              value={t('callsValue', { count: health.unpricedCalls.toLocaleString() })}
-              tone={health.unpricedCalls > 0 ? 'warning' : undefined}
-            />
-            <Metric label={t('healthHistoricalUnknown')} value={t('callsValue', { count: health.historicalUnknownCalls.toLocaleString() })} />
-            <Metric label={t('healthMaxLag')} value={t('lagValue', { value: (health.maxIntakeLagMs / 1000).toFixed(1) })} />
-          </div>
-        )}
-      </Section>
+      {error !== '' && <Button type="button" onClick={() => void reload(true)}>{t('retry')}</Button>}
+      {loading ? <LoadingState label={t('loadingUsage')} /> : usage !== null && <UsageReport {...usage} />}
 
       <Dialog
         open={quotaOpen}
@@ -389,6 +305,96 @@ export function UsagePage() {
         </form>
       </Dialog>
     </div>
+  )
+}
+
+function UsageReport({ overview, health }: MonthlyUsage) {
+  const t = useMemo(() => translateCopy(adminLanguage(), { zh: usagePageZh, en: usagePageEn }), [])
+  const rows = overview.users
+  const alerts = useMemo(() => rows.reduce((sum, row) => sum + row.personal.alerts.length, 0), [rows])
+  return (
+    <>
+      <div className="metricGrid usageOverviewMetrics" aria-label={t('summaryAria')}>
+        <Metric label={t('metricPersonalCalls')} value={overview.personal.calls.toLocaleString()} />
+        <Metric label={t('metricPersonalTokens')} value={formatCompact(overview.personal.totalTokens)} />
+        <Metric label={t('metricProjectTokens')} value={formatCompact(overview.projects.totalTokens)} />
+        <Metric label={t('metricProjectCost')} value={formatMoney(overview.projects.companyCostMicros, 2)} />
+        <Metric label={t('metricUnattributedTokens')} value={formatCompact(overview.unattributedProjects.totalTokens)} tone={overview.unattributedProjects.totalTokens > 0 ? 'warning' : undefined} />
+        <Metric label={t('metricPersonalCost')} value={formatMoney(overview.personal.companyCostMicros, 2)} />
+        <Metric label={t('metricQuotaAlerts')} value={alerts.toLocaleString()} tone={alerts > 0 ? 'warning' : undefined} />
+      </div>
+      <Section flush className="responsiveSection" title={t('usersTitle')} meta={t('usersMeta', { count: String(rows.length), timeZone: overview.timeZone })}>
+        {rows.length === 0 ? (
+          <EmptyState icon={Gauge} title={t('emptyTitle')} detail={t('emptyDetail')} />
+        ) : (
+          <>
+            <div className="tableWrap desktopOnly" role="region" aria-label={t('usersTitle')} tabIndex={0}>
+              <table className="dataTable usageTable">
+                <thead>
+                  <tr><th>{t('columnUser')}</th><th>{t('metricPersonalCalls')}</th><th>{t('metricPersonalTokens')}</th><th>{t('columnContribution')}</th><th>{t('metricPersonalCost')}</th><th>{t('columnPricing')}</th><th>{t('columnMeteringQuota')}</th></tr>
+                </thead>
+                <tbody>
+                  {rows.map(row => (
+                    <tr key={row.userId}>
+                      <td className="tableTextCell"><UsageIdentity row={row} /></td>
+                      <td>{row.personal.calls.toLocaleString()}</td>
+                      <td><TokenBreakdown summary={row.personal} /></td>
+                      <td><ContributionValue value={row.projectContribution.totalTokens} calls={row.projectContribution.calls} /></td>
+                      <td>{formatMoney(row.personal.companyCostMicros)}</td>
+                      <td><PricingState pricing={row.personal.pricing} /></td>
+                      <td><div className="usageStatusStack"><MeteringState missing={row.personal.missingUsageCalls} /><QuotaSummary summary={row.personal} /></div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="mobileList">
+              {rows.map(row => (
+                <article className="mobileItem" key={row.userId}>
+                  <div className="mobileItemHeader"><UsageIdentity row={row} /><MeteringState missing={row.personal.missingUsageCalls} /></div>
+                  <div className="mobileItemBody">
+                    <dl className="definitionGrid">
+                      <Definition label={t('metricPersonalCalls')}>{row.personal.calls.toLocaleString()}</Definition>
+                      <Definition label={t('metricPersonalTokens')}>{row.personal.totalTokens.toLocaleString()}</Definition>
+                      <Definition label={t('columnContribution')}>{t('contributionValue', { tokens: row.projectContribution.totalTokens.toLocaleString(), calls: row.projectContribution.calls.toLocaleString() })}</Definition>
+                      <Definition label={t('metricPersonalCost')}>{formatMoney(row.personal.companyCostMicros)}</Definition>
+                      <Definition label={t('columnPricing')}><PricingState pricing={row.personal.pricing} /></Definition>
+                    </dl>
+                    <QuotaSummary summary={row.personal} />
+                  </div>
+                </article>
+              ))}
+            </div>
+          </>
+        )}
+      </Section>
+      <Section flush className="responsiveSection" title={t('healthTitle')} meta={health.timeZone}>
+        <div className="usageHealthMetrics" aria-label={t('healthAria')}>
+          <Metric
+            label={t('healthMissing')}
+            value={t('callsValue', { count: health.missingUsageCalls.toLocaleString() })}
+            tone={health.missingUsageCalls > 0 ? 'warning' : undefined}
+          />
+          <Metric
+            label={t('healthUnattributedCalls')}
+            value={t('callsValue', { count: health.unattributedProjectCalls.toLocaleString() })}
+            tone={health.unattributedProjectCalls > 0 ? 'warning' : undefined}
+          />
+          <Metric
+            label={t('metricUnattributedTokens')}
+            value={health.unattributedProjectTokens.toLocaleString()}
+            tone={health.unattributedProjectTokens > 0 ? 'warning' : undefined}
+          />
+          <Metric
+            label={t('healthUnpriced')}
+            value={t('callsValue', { count: health.unpricedCalls.toLocaleString() })}
+            tone={health.unpricedCalls > 0 ? 'warning' : undefined}
+          />
+          <Metric label={t('healthHistoricalUnknown')} value={t('callsValue', { count: health.historicalUnknownCalls.toLocaleString() })} />
+          <Metric label={t('healthMaxLag')} value={t('lagValue', { value: (health.maxIntakeLagMs / 1000).toFixed(1) })} />
+        </div>
+      </Section>
+    </>
   )
 }
 

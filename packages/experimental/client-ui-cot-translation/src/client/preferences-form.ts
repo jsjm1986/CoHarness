@@ -15,7 +15,7 @@ export interface TranslationFormInjected extends SettingsFormActions {
   hooks: { translationForm: SnapshotStore<TranslationFormState> }
 }
 
-/** Stages provider and language edits until the reader saves them. */
+/** Stages provider and language edits. Saving normalizes the auto keyword and preserves the case of language tags. */
 export class TranslationPreferencesForm {
   private readonly form: SettingsFormModel<CotTranslationPreferences>
   private readonly state: SnapshotStore<TranslationFormState>
@@ -31,8 +31,11 @@ export class TranslationPreferencesForm {
       },
     }, {
       ...settingsTextField('targetLanguage'),
-      parse: text => LANGUAGE_PREFERENCE_PATTERN.test(text.trim())
-        ? { kind: 'set', value: text.trim() } : undefined,
+      parse: (text) => {
+        const language = text.trim()
+        if (!LANGUAGE_PREFERENCE_PATTERN.test(language)) return undefined
+        return { kind: 'set', value: language.toLowerCase() === 'auto' ? 'auto' : language }
+      },
     }])
     this.state = this.form.bind(() => ({ ...this.form.shell(), provider: this.form.field('provider'),
       targetLanguage: this.form.field('targetLanguage') }))

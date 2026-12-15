@@ -518,6 +518,14 @@ abstract cancelUpload(uploadId: UserDocUploadId, signal?: AbortSignal, ownerId?:
 abstract list(signal?: AbortSignal): Promise<UserDocRef[]>
 
 /**
+ * Search an entire directory subtree by name or identifier.
+ * @param query - directory, text and result bounds. A page can be shorter than requested.
+ * @param signal - optional cancellation for the search.
+ * @returns matching documents and the total before paging. Advance by the returned row count.
+ */
+listPage(query: UserDocPageQuery, signal?: AbortSignal): Promise<UserDocPage>
+
+/**
  * List one directory's immediate children.
  * @param directoryId - store-scoped directory identifier; the empty identifier selects the root.
  * @param signal - optional cancellation for the directory scan.
@@ -533,7 +541,7 @@ abstract listDirectory( directoryId: UserDocDirectoryId, signal?: AbortSignal, )
  * @param directoryId - directory to inspect.
  * @param query - filtering, ordering and cursor options.
  * @param signal - optional cancellation.
- * @returns a page with an opaque offset cursor.
+ * @returns matching folders in name order followed by sorted documents, sharing one limit and opaque cursor.
  */
 async listDirectoryPage( directoryId: UserDocDirectoryId, query: UserDocListQuery = {}, signal?: AbortSignal, ): Promise<UserDocDirectoryPage>
 
@@ -657,10 +665,11 @@ abstract read(docId: UserDocId, signal?: AbortSignal): Promise<StoredUserDoc>
  * Open one stored document as a byte stream, for a download response that must
  * not hold the whole file in memory.
  * @param docId - identifier from a previous `save` or `list`.
- * @returns the reference and its byte stream.
+ * @param range - optional inclusive byte range. Omission streams the whole document. Reads stop at EOF.
+ * @returns whole-document metadata and the requested byte stream.
  * @throws UserDocError when the identifier does not resolve to a file.
  */
-abstract openRead(docId: UserDocId): Promise<{ ref: UserDocRef; body: ReadableStream<Uint8Array> }>
+abstract openRead(docId: UserDocId, range?: UserDocReadRange): Promise<{ ref: UserDocRef; body: ReadableStream<Uint8Array> }>
 
 /**
  * Delete one stored document. Deleting an already-absent document succeeds, so

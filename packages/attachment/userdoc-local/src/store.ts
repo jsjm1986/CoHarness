@@ -29,6 +29,7 @@ import type {
   UserDocDirectoryRef,
   UserDocId,
   UserDocLimits,
+  UserDocReadRange,
   UserDocRef,
   UserDocTarget,
 } from '@deepseek-ai/dsh-userdoc'
@@ -412,7 +413,9 @@ export async function publishDocPartial(
           }
           throw error
         }
-        await sourcePaths.unlink(0)
+        try { await sourcePaths.unlink(0) } catch {
+          // The verified public link is committed. The session sweep retries private partial cleanup.
+        }
       })
     })
   } catch (error) {
@@ -429,10 +432,6 @@ export async function publishDocPartial(
     }
     throw new UserDocError('Unable to publish the uploaded document.', DOCUMENT_WRITE_FAILED_CODE, { cause: error })
   }
-  // The hard link is the publication commit. A best-effort cleanup keeps a
-  // transient unlink failure from turning a successfully published document
-  // into a failed session; the session cleanup sweep removes the private
-  // directory later.
   const published = await openDocument(root, target.path)
   await published.handle.close()
   return documentRef(root, target.path, published.info)
@@ -822,16 +821,24 @@ export async function readDocFile(root: string, docId: UserDocId, signal?: Abort
  * Open one stored document as a byte stream.
  * @param root - absolute document root.
  * @param docId - document identifier to open.
+ * @param range - inclusive byte range, or the whole body if omitted.
  * @returns the reference and its byte stream.
  */
 export async function openDocFile(
   root: string,
   docId: UserDocId,
+  range?: UserDocReadRange,
 ): Promise<{ ref: UserDocRef; body: ReadableStream<Uint8Array> }> {
   const path = pathForDocId(root, docId)
   const { handle, info } = await openDocument(root, path)
   const ref = documentRef(root, path, info)
-  return { ref, body: Readable.toWeb(handle.createReadStream()) as ReadableStream<Uint8Array> }
+  try {
+    const options = range === undefined ? {} : { start: range.start, end: range.end }
+    return { ref, body: Readable.toWeb(handle.createReadStream(options)) as ReadableStream<Uint8Array> }
+  } catch (error) {
+    await handle.close()
+    throw error
+  }
 }
 
 /**

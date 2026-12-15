@@ -10,6 +10,7 @@ import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
 import { stubDeveloperTools, stubMutationScope, TestRemote, usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SettingsMirrorSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ClientEntryState } from '@deepseek-ai/dsh-client-modules/client'
+import type { createNavigationStore } from '../src/client/navigation-store.ts'
 import { apply, inject, NS, PANEL_ID } from '../src/client/index.ts'
 import { PluginManagerTitle } from '../src/client/PluginManagerTitle.tsx'
 import { PluginRefreshToast, type PluginRefreshToastFace } from '../src/client/PluginRefreshToast.tsx'
@@ -87,7 +88,7 @@ describe('ui-plugin-manager browser plugin', () => {
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const entry = b.slots.entries('main')[0]!
     assert(entry.store && 'create' in entry.store)
-    const navigation = entry.store.create()
+    const navigation = (entry.store as ReturnType<typeof createNavigationStore>).create()
     b.ctx.pluginNavigation.openBundle('dsh-navigation-test')
     expect(b.panelInfo.getSnapshot().activePanelId).toBe(PANEL_ID)
     expect(navigation.getSnapshot()).toEqual({ tab: 'installed', view: { kind: 'package', name: 'dsh-navigation-test' } })
@@ -95,8 +96,7 @@ describe('ui-plugin-manager browser plugin', () => {
     expect(navigation.getSnapshot()).toEqual({ tab: 'installed', view: { kind: 'list' } })
     b.selectPanel(PANEL_ID)
     expect(navigation.getSnapshot()).toEqual({ tab: 'installed', view: { kind: 'list' } })
-    b.ctx.pluginNavigation.openBundle('dsh-navigation-test')
-    // A caller naming an official plugin opens that plugin's own page.
+    navigation.actions.setTab('discover')
     b.ctx.pluginNavigation.openItem('speech-to-text')
     expect(b.panelInfo.getSnapshot().activePanelId).toBe(PANEL_ID)
     expect(navigation.getSnapshot()).toEqual({ tab: 'installed', view: { kind: 'item', id: 'speech-to-text' } })

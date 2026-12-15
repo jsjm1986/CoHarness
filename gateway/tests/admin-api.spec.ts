@@ -172,6 +172,39 @@ describe('admin JSON API', () => {
     expect(adminRead).toHaveBeenCalledTimes(1)
   })
 
+  it('rejects an outdated model price edit and accepts a refreshed catalog row', async () => {
+    const { base, cookie, deps } = await setup()
+    const url = `${base}/admin/api/models`
+    const put = (body: object) => fetch(url, {
+      method: 'PUT', headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    })
+    const original = { provider: 'p', model: 'm', displayName: 'Original', enabled: true, adminAllowed: true,
+      userAllowed: false, inputMicrosPerMillion: 1, outputMicrosPerMillion: 2,
+      cacheReadMicrosPerMillion: 3, cacheWriteMicrosPerMillion: 4 }
+    expect((await put(original)).status).toBe(204)
+    const first = { ...original, userAllowed: true }
+    expect((await put({ ...first, expected: original })).status).toBe(204)
+    const stale = await put({ ...original, expected: original, inputMicrosPerMillion: 5 })
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toMatchInlineSnapshot(`
+      {
+        "error": "settings-conflict",
+      }
+    `)
+    expect(await deps.governance!.listModels()).toEqual([first])
+    expect((await put({ ...first, expected: { ...first, model: 'other' } })).status).toBe(409)
+    expect((await put({ ...first, expected: { ...first, enabled: null } })).status).toBe(400)
+    expect((await put({ ...first, expected: first, enabled: undefined })).status).toBe(400)
+    const latest = { ...first, inputMicrosPerMillion: 5 }
+    expect((await put({ ...latest, expected: first })).status).toBe(204)
+    expect(await deps.governance!.listModels()).toEqual([latest])
+    expect(await deps.audit.query({ action: 'admin.models.upsert' })).toHaveLength(3)
+    expect((await put({ provider: 'p', model: 'other', displayName: 'Other' })).status).toBe(204)
+    expect((await deps.governance!.listModels()).find(row => row.model === 'other')).toMatchObject({
+      enabled: true, adminAllowed: true, userAllowed: false, inputMicrosPerMillion: 0,
+    })
+  })
+
   it('applies accepted numeric quota subjects to the same account used by quota reads', async () => {
     const { base, cookie, member } = await setup()
     const response = await fetch(`${base}/admin/api/quotas`, { method: 'PUT',

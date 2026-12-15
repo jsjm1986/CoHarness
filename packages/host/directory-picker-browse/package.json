@@ -32,7 +32,7 @@
     "@deepseek-ai/dsh-host-directory-picker": "workspace:*",
     "@deepseek-ai/dsh-launch-environment": "workspace:*",
     "@deepseek-ai/node-addon-system": "workspace:~",
-    "koffi": "^3.3.4",
+    "koffi": "^3.3.8",
     "@deepseek-ai/schemastery": "workspace:~"
   },
   "peerDependencies": {

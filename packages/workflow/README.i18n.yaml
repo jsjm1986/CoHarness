@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/workflow/README.md
 document:
-  en: d14a3b2233d739b8d121cd677733320f46896a5d
-  zh: cad6657cb6254add789a85fe259336febcf474fa
+  en: abbacbec5e273b9ee6c76aaed353694fabcf68cd
+  zh: bea9000406c0e813d28a6e32806e53b0334442e0
 /:
   en: cdf665efa49dab97
   zh: 5bd6fa8ddf4daed3
 /workflow-dynamic-workflow-capability-family:
-  en: d2e388bcfb7f2f15
-  zh: 1755df59652c999f
+  en: 2d2ae33eb153efb0
+  zh: be059b8867a94a64
 /workflow-dynamic-workflow-capability-family/summary:
-  en: 3fee8a896346ff4d
-  zh: fb37dbe9ac084eb5
+  en: bc998d202814ab16
+  zh: ef7a9691c935ca5a

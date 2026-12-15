@@ -271,10 +271,15 @@ describe('--json projection', () => {
     expect(longEvent.truncated).toBe(true)
   })
 
-  it('drops a split trailing multibyte character when truncating', () => {
+  it.each([
+    ['ééé', 'éé'],
+    ['ab�x', 'ab�'],
+    ['�🌱', '�'],
+    ['\uFEFFabc', '\uFEFFab'],
+  ])('keeps only complete UTF-8 characters in a bounded prefix (%#)', (text, prefix) => {
     const test = harness({ maxStringBytes: 5 }, 's1')
-    test.emitSession(assistantMessage([{ type: 'text', text: 'ééé' }]))
-    expect(test.parsed()[1]).toEqual({ type: 'text', text: 'éé', truncated: true })
+    test.emitSession(assistantMessage([{ type: 'text', text }]))
+    expect(test.parsed()[1]).toEqual({ type: 'text', text: prefix, truncated: true })
   })
 
   it('normalizes empty tool arguments to an empty object like the executor', () => {

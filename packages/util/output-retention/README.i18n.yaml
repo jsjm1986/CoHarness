@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/output-retention/README.md
 document:
-  en: a9c6e30d5f4d38e507d21162216abaa68fd62004
-  zh: 1987aca22a7e21cdecb06bc9ed4a7f7e4bd799e9
+  en: 641eb87aa44e14d09078a46190c017dce209d6d5
+  zh: caae2f6f6ff0ca6d9f03fa65cc19d4d95e3282f2
 /:
   en: 058416b280f64a3a
   zh: 6dd741394b67bd30
@@ -45,8 +45,8 @@ document:
   en: 1345eb3d839aa564
   zh: 4470f726cb8fb3b0
 /deepseek-ai-dsh-output-retention/understand-the-implementation/two-retainers-two-resource-models:
-  en: 6a5dd228d9f9808b
-  zh: 9bba82c5771ee705
+  en: 497e629f6b6dbf96
+  zh: 3d460cffa9a515f7
 /deepseek-ai-dsh-output-retention/understand-the-implementation/how-the-budget-facts-stay-honest:
   en: 101d99e1107d91c7
   zh: ab64a35b62938db1

@@ -21,6 +21,11 @@ type ActiveDetailsView = { selection: DetailsSelection; digestRead?: DigestModel
   | { status: 'error' }
 )
 type ActiveModelsView = { status: 'catalog' } | ActiveDetailsView
+type AccountOverrides = { userId: string } & (
+  | { status: 'loading' }
+  | { status: 'failed'; message: string }
+  | { status: 'ready' | 'saving'; rows: Map<string, boolean> }
+)
 
 const EMPTY_REGISTRATION_FILTERS: RegistrationFilters = {
   user: '', provider: '', model: '', action: '', from: '', to: '',
@@ -63,6 +68,7 @@ export function ModelsPage() {
       setView(current => current.status !== 'catalog' && current.selection === selection ? update(current) : current)
     }
     if (next === 'governance') {
+      setAccount(current => ({ userId: current.userId, status: 'loading' }))
       void getDigestModelSettings().then(
         settings => updateSelection(current => ({ ...current, digestRead: { ok: true, settings } })),
         cause => updateSelection(current => ({ ...current, digestRead: { ok: false, message: messageFrom(cause) } })),
@@ -86,12 +92,9 @@ export function ModelsPage() {
   const users = userList ?? EMPTY_USERS
   const [loading, setLoading] = useState(true)
   const [modelsError, setModelsError] = useState('')
-  const [accessLoading, setAccessLoading] = useState(false)
-  const [error, setError] = useState('')
-
-  const [selectedUser, setSelectedUser] = useState('')
-  const [overrides, setOverrides] = useState(new Map<string, boolean>())
-  const [overridePending, setOverridePending] = useState('')
+  const [account, setAccount] = useState<AccountOverrides>({ userId: '', status: 'loading' })
+  const selectedUser = account.userId
+  const selectUser = useCallback((userId: string) => setAccount({ userId, status: 'loading' }), [])
   const [registrationReport, setRegistrationReport] = useState<ModelRegistrationReport | null>(null)
   const [registrationLoading, setRegistrationLoading] = useState(false)
   const [registrationError, setRegistrationError] = useState('')
@@ -104,8 +107,10 @@ export function ModelsPage() {
     try {
       setModels(await listModels())
       setModelsError('')
+      return true
     } catch (cause) {
       setModelsError(messageFrom(cause))
+      return false
     } finally {
       if (showLoading) setLoading(false)
     }
@@ -121,12 +126,12 @@ export function ModelsPage() {
     void listUsers('organization', signal).then(nextUsers => {
       if (signal.aborted) return
       setUserList(nextUsers)
-      setSelectedUser(String(nextUsers[0]?.id ?? ''))
+      selectUser(String(nextUsers[0]?.id ?? ''))
     }, cause => {
       if (!signal.aborted) setUserListError(messageFrom(cause))
     })
     return () => { controller.abort() }
-  }, [showDetails, userList, userListAttempt])
+  }, [showDetails, userList, userListAttempt, selectUser])
 
   const reloadRegistrations = useCallback(async () => {
     registrationRequest.current?.abort()
@@ -163,25 +168,18 @@ export function ModelsPage() {
   }, [reloadRegistrations, view])
 
   useEffect(() => {
-    if (view !== 'governance') return
+    if (view !== 'governance' || account.status !== 'loading' || account.userId === '') return
     let active = true
-    if (selectedUser === '') {
-      setOverrides(new Map())
-      setAccessLoading(false)
-      return () => { active = false }
+    const { userId } = account
+    function finish(next: AccountOverrides): void {
+      if (active) setAccount(current => current === account ? next : current)
     }
-    setAccessLoading(true)
-    void getModelAccess(Number(selectedUser)).then(access => {
-      if (!active) return
-      setOverrides(new Map(access.overrides.map(row => [modelKey(row), row.allowed])))
-      setError('')
-    }).catch(cause => {
-      if (active) setError(messageFrom(cause))
-    }).finally(() => {
-      if (active) setAccessLoading(false)
-    })
+    void getModelAccess(Number(userId)).then(
+      access => finish({ userId, status: 'ready', rows: new Map(access.overrides.map(row => [modelKey(row), row.allowed])) }),
+      cause => finish({ userId, status: 'failed', message: messageFrom(cause) }),
+    )
     return () => { active = false }
-  }, [selectedUser, view])
+  }, [account, view])
 
   const selected = useMemo(() => users.find(user => String(user.id) === selectedUser), [selectedUser, users])
   const modelSettingsChanged = useCallback(() => { void reload() }, [reload])
@@ -205,19 +203,15 @@ export function ModelsPage() {
   }
 
   async function changeOverride(row: ModelGovernanceRow, value: string) {
-    if (selectedUser === '') return
-    const key = modelKey(row)
-    setOverridePending(key)
+    if (account.status !== 'ready') return
+    const pending = { ...account, status: 'saving' as const }
+    setAccount(pending)
     try {
       const allowed = value === 'inherit' ? null : value === 'allow'
       await setModelAccess(Number(selectedUser), row.provider, row.model, allowed)
-      const access = await getModelAccess(Number(selectedUser))
-      setOverrides(new Map(access.overrides.map(item => [modelKey(item), item.allowed])))
-      setError('')
+      setAccount(current => current === pending ? { userId: selectedUser, status: 'loading' } : current)
     } catch (cause) {
-      setError(messageFrom(cause))
-    } finally {
-      setOverridePending('')
+      setAccount(current => current === pending ? { userId: selectedUser, status: 'failed', message: messageFrom(cause) } : current)
     }
   }
 
@@ -239,7 +233,11 @@ export function ModelsPage() {
         meta={loading || (models.length === 0 && modelsError !== '') ? undefined : t('pageMeta', { count: String(models.length) })}
         actions={actions}
       />
-      <ErrorBanner message={view === 'personal' ? registrationError : modelsError || error} />
+      <ErrorBanner message={view === 'personal' ? registrationError : modelsError} />
+      {view === 'governance' && account.status === 'failed' ? <>
+        <ErrorBanner message={account.message} />
+        <Button onClick={() => selectUser(selectedUser)}>{t('refresh')}</Button>
+      </> : null}
       {showDetails && userListError !== '' ? <>
         <ErrorBanner message={userListError} />
         <Button onClick={() => retryUserList(value => value + 1)}>{t('refresh')}</Button>
@@ -262,12 +260,9 @@ export function ModelsPage() {
           usersLoaded={userList !== undefined}
           selectedUser={selectedUser}
           selected={selected}
-          accessLoading={accessLoading}
-          overrides={overrides}
-          overridePending={overridePending}
-          onSelectUser={setSelectedUser}
-          error={error}
-          onError={setError}
+          overrides={'rows' in account ? account.rows : undefined}
+          overridePending={account.status === 'saving'}
+          onSelectUser={selectUser}
           reload={reload}
           onOverride={changeOverride}
           digestRead={activeView.digestRead}

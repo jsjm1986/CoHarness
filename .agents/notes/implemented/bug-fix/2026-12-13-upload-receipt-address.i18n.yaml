@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-upload-receipt-address.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-upload-receipt-address.md
+document:
+  en: 43e0379196625fb64608ea837b8fe927238f2e60
+  zh: f3f171fb4c3df0ea13285649c27ed2fc6ac67498
+/agent-note-replaying-an-upload-after-a-rename:
+  en: 815eed1d82760378
+  zh: f0b11996c676c2ab
+/agent-note-replaying-an-upload-after-a-rename/problem:
+  en: 71f00f51974ee716
+  zh: af423f8271c33a17
+/agent-note-replaying-an-upload-after-a-rename/decision:
+  en: 48f00b8ab7b9249a
+  zh: 871e43ce807146b6
+/agent-note-replaying-an-upload-after-a-rename/alternatives-considered:
+  en: f8dbc978702c0a4e
+  zh: ff9f5178c8371623
+/agent-note-replaying-an-upload-after-a-rename/consequences:
+  en: 69d3eff4a0e27515
+  zh: f55f02cd3a1c08de

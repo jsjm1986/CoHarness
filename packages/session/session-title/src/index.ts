@@ -463,17 +463,19 @@ export class SessionTitleService extends Service {
    * {@link SessionTitleService.refresh} remains the deliberate unpin).
    * @param session - exact live session to rename.
    * @param title - raw user input; normalized before acceptance.
+   * @param preserveForkNumber - reserve space for the full number of a generated fork title.
    * @returns the accepted title snapshot.
-   * @throws {SessionTitleInvalidError} when the title normalizes to empty.
+   * @throws {SessionTitleInvalidError} when no title or required fork number fits.
    * @throws {Error} when the session is not live or the service is disposed.
    */
-  rename(session: Session, title: string): SessionTitleSnapshot {
+  rename(session: Session, title: string, preserveForkNumber: boolean = false): SessionTitleSnapshot {
     this.assertServiceActive()
     if (this.ctx.sessions.get(session.id) !== session) {
       throw new Error(`session "${session.id}" is not live in this store`)
     }
-    const normalized = normalizeSessionTitle(title, this.config.maxTitleBytes)
+    const normalized = normalizeSessionTitle(title, this.config.maxTitleBytes, preserveForkNumber)
     if (normalized.length === 0) {
+      if (preserveForkNumber) throw new SessionTitleInvalidError('fork title must fit within the configured title limit')
       throw new SessionTitleInvalidError('session title must contain visible characters')
     }
     const state = this.stateFor(session)

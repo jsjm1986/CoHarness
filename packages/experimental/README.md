@@ -11,7 +11,7 @@ This group contains Cordis plugins and runtime libraries with experimental contr
 
 | Package | Role | ctx key |
 |---|---|---|
-| `agent-team/` | Implicit-root Agent Teams roster, durable peer mailbox, shared task DAG, and runtime coordination | `ctx.agentTeams` |
+| `agent-team/` | Team mode and shared task board. `ctx.subagents` supplies the teammate catalog and messaging. | `ctx.agentTeams` |
 | `tool-agent-team/` | Scoped model-facing Agent Teams tools and collaboration guidance | — |
 | [`ptc-runtime-python/`](ptc-runtime-python/README.md) | CPython subprocess backend for the code-execution seam | `ctx.ptcRuntime` |
 

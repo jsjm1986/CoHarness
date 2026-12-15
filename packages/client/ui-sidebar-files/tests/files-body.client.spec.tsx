@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { RpcError } from '@deepseek-ai/dsh-client-connection/client'
+import { parseWorkspaceResourceAddress, workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
+import * as face from '../src/client/face.ts'
 import { failureLine, orderEntries } from '../src/client/FilesBody.tsx'
 import type { DirLevel } from '../src/client/store.ts'
 import { zh } from '../src/client/locales.ts'
@@ -148,10 +150,30 @@ describe('FilesBody', () => {
     const { view, script, tabActions } = mountBody()
     await act(() => script.watches.ready(ROOT))
     await act(() => script.settle({ ok: true, value: ROOT_LEVEL }))
-    fireEvent.click(view.container.querySelector(`[data-files-path="${ROOT}/README.md"] > button`)!)
+    const file = view.container.querySelector(`[data-files-path="${ROOT}/README.md"] > button`)!
+    const relative = vi.spyOn(face, 'directoryRelative').mockReturnValueOnce(undefined)
+    try {
+      fireEvent.click(file)
+      expect(tabActions.openResource).not.toHaveBeenCalled()
+    } finally {
+      relative.mockRestore()
+    }
+    fireEvent.click(file)
     // Every row sits under the tree's root, so the address is the path relative to it.
     expect(tabActions.openResource).toHaveBeenCalledWith(fileAddressFor(SESSION, ROOT, `${ROOT}/README.md`))
     expect(tabActions.openResource).toHaveBeenCalledWith('dsh-resource://file/session/s-test/README.md')
+  })
+
+  it('opens a listed POSIX name with a colon as a relative file', async () => {
+    const { view, script, tabActions } = mountBody()
+    const name = 'report:weekly.txt'
+    await act(() => script.watches.ready(ROOT))
+    await act(() => script.settle({ ok: true, value: { entries: [{ name, type: 'file', path: name, version: 'v1' }], truncated: false } }))
+    fireEvent.click(view.container.querySelector(`[data-files-path="${ROOT}/${name}"] > button`)!)
+    const address = tabActions.openResource.mock.calls[0]![0]
+    const owner = parseWorkspaceResourceAddress(address)
+    expect(owner).toEqual({ sessionId: SESSION, path: `./${name}` })
+    expect(workspaceResourceAddress(SESSION, owner!.path)).toBe(address)
   })
 
   it('marks a cut listing and an empty one', async () => {

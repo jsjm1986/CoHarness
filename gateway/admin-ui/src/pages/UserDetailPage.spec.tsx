@@ -255,6 +255,51 @@ describe('UserDetailPage', () => {
     expect(within(await screen.findByRole('dialog', { name: '移出项目' })).queryByRole('alert')).toBeNull()
   })
 
+  it('waits for the stored quota before allowing edits after a failed read', async () => {
+    const user = userEvent.setup()
+    const retry = Promise.withResolvers<api.UserQuotaView>()
+    vi.mocked(api.getUserQuota)
+      .mockRejectedValueOnce(new Error('quota unavailable'))
+      .mockReturnValueOnce(retry.promise)
+    renderPage()
+    expect(await screen.findByText('quota unavailable')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '保存配额' })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Token 额度' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    expect(screen.getByText('正在加载配额')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '保存配额' })).toBeNull()
+    expect(api.setQuota).not.toHaveBeenCalled()
+    await act(async () => {
+      retry.resolve({ ...quota, companyCostMode: 'custom', companyCostMicrosLimit: 9_250_001 })
+    })
+    expect(screen.queryByText('quota unavailable')).toBeNull()
+    const tokens = within(screen.getByRole('group', { name: 'Token 额度' }))
+    await user.selectOptions(tokens.getByLabelText('额度模式'), 'custom')
+    await user.type(tokens.getByLabelText('每月 Token'), '5000')
+    await user.click(screen.getByRole('button', { name: '保存配额' }))
+    expect(api.setQuota).toHaveBeenCalledExactlyOnceWith({
+      subjectType: 'user', subjectId: '1', tokenLimit: 5000, companyCostMicrosLimit: 9_250_001,
+    })
+  })
+
+  it('requires a fresh quota read if the read after a successful save fails', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.getUserQuota)
+      .mockResolvedValueOnce(quota)
+      .mockRejectedValueOnce(new Error('quota refresh failed'))
+      .mockResolvedValueOnce({ ...quota, tokenMode: 'custom', tokenLimit: 12 })
+    renderPage()
+    const tokens = within(await screen.findByRole('group', { name: 'Token 额度' }))
+    await user.selectOptions(tokens.getByLabelText('额度模式'), 'custom')
+    await user.type(tokens.getByLabelText('每月 Token'), '12')
+    await user.click(screen.getByRole('button', { name: '保存配额' }))
+    expect(await screen.findByText('quota refresh failed')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '保存配额' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByDisplayValue('12')).toBeTruthy()
+    expect(api.setQuota).toHaveBeenCalledTimes(1)
+  })
+
   it('saves a custom user quota', async () => {
     const user = userEvent.setup()
     renderPage()

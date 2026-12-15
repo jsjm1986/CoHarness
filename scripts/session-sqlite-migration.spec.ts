@@ -78,6 +78,37 @@ describe('offline Session SQLite migrations', () => {
     }
   })
 
+  it('expands packed v20 text chunks before checking sequence continuity and converting to v18', async () => {
+    const { root, path } = await fixture()
+    const store = new SqliteStore({ path, journalMode: 'delete', busyTimeoutMs: DEFAULT_BUSY_TIMEOUT_MS })
+    const header: SessionHeader = { id: SessionId('packed'), version: SESSION_FORMAT_VERSION, createdAt: 1, cwd: '/work', isSeeded: false }
+    try {
+      await store.appendBatch({ meta: header, inheritedEventCount: SessionLogOffset(0) }, events().slice(0, 1), false)
+    } finally {
+      await store.close()
+    }
+    stampV20(path)
+    const texts = ['a', 'β', 'c']
+    const db = new DatabaseSync(path)
+    try {
+      db.prepare(`INSERT INTO events (session_id, seq, type, time, data, is_packed)
+        SELECT id, 1, 'text-chunks', 7, ?, 1 FROM sessions`).run(JSON.stringify({
+        turn: 1, step: 1, index: 0, dt: [2, 5], texts,
+      }))
+    } finally {
+      db.close()
+    }
+
+    const expected = [events()[0], ...[7, 9, 14].map((time, i) => ({
+      type: 'assistant/chunk', seq: i + 1, time,
+      data: { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: texts[i] } },
+    }))]
+    expect(readV20(path)[0]?.events).toEqual(expected)
+    const output = join(root, 'expanded.db')
+    await migrateV20ToV18({ input: path, output })
+    expect(readV18(output)[0]?.events).toEqual(expected)
+  })
+
   it('migrates an empty store using its singleton identity', async () => {
     const { root, path } = await fixture()
     const empty = new SqliteStore({ path, journalMode: 'delete', busyTimeoutMs: DEFAULT_BUSY_TIMEOUT_MS })

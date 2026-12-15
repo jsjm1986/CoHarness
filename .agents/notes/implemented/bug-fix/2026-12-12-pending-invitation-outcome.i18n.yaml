@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-pending-invitation-outcome.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-pending-invitation-outcome.md
+document:
+  en: 46dc1db4091fc4a2178b5cab0425289f1e2c6f52
+  zh: bdba93fbb0acf76d0be102b1c488f3a26e54f17d
+/agent-note-unconfirmed-invitation-acceptance:
+  en: e22b3058a4c37178
+  zh: ff839ee27a1fa275
+/agent-note-unconfirmed-invitation-acceptance/problem:
+  en: ec6df54c6123bc64
+  zh: e912e99bab04d760
+/agent-note-unconfirmed-invitation-acceptance/decision:
+  en: 86aa35f10ef37584
+  zh: 86f481a7a3133db8
+/agent-note-unconfirmed-invitation-acceptance/alternatives-considered:
+  en: 3dfff00dafe52c9f
+  zh: 40b1140723f74aba
+/agent-note-unconfirmed-invitation-acceptance/consequences:
+  en: b880bf4183448601
+  zh: 9fb30553acd9cdc9

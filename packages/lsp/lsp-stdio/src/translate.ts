@@ -18,6 +18,7 @@ import type {
   WireLocation,
   WireLocationLink,
   WireMarkedString,
+  WirePosition,
   WireProviderCapability,
   WireRange,
   WireServerCapabilities,
@@ -137,15 +138,16 @@ function isLocation(value: Record<string, unknown>): boolean {
   return typeof value.uri === 'string' && isRange(value.range)
 }
 
-/** Structural range guard used by both location shapes. */
+/** Locations and hovers accept empty ranges and ranges in document order. */
 function isRange(value: unknown): value is WireRange {
   if (value === null || typeof value !== 'object') return false
-  const range = value as Record<string, unknown>
-  return isPosition(range.start) && isPosition(range.end)
+  const { start, end } = value as Record<string, unknown>
+  if (!isPosition(start) || !isPosition(end)) return false
+  return start.line === end.line ? start.character <= end.character : start.line < end.line
 }
 
 /** Structural position guard. */
-function isPosition(value: unknown): boolean {
+function isPosition(value: unknown): value is WirePosition {
   if (value === null || typeof value !== 'object') return false
   const position = value as Record<string, unknown>
   return isProtocolCoordinate(position.line) && isProtocolCoordinate(position.character)

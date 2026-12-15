@@ -11,8 +11,8 @@ without-focus-event / Markdown
   - img
   - text: Add conversation
 - tablist "Workbench":
-  - tab "Use the read tool twice Ready"
-  - tab "Use the read tool twice Ready" [selected]
+  - tab "1 · Use the read tool twice Ready"
+  - tab "2 · Use the read tool twice Ready" [selected]
 
 without-focus-event / PDF
 - button "Select workbench":
@@ -27,8 +27,8 @@ without-focus-event / PDF
   - img
   - text: Add conversation
 - tablist "Workbench":
-  - tab "Use the read tool twice Ready"
-  - tab "Use the read tool twice Ready" [selected]
+  - tab "1 · Use the read tool twice Ready"
+  - tab "2 · Use the read tool twice Ready" [selected]
 
 pointer / Markdown
 - button "Select workbench":
@@ -43,8 +43,8 @@ pointer / Markdown
   - img
   - text: Add conversation
 - tablist "Workbench":
-  - tab "Use the read tool twice Ready"
-  - tab "Use the read tool twice Ready" [selected]
+  - tab "1 · Use the read tool twice Ready"
+  - tab "2 · Use the read tool twice Ready" [selected]
 
 pointer / PDF
 - button "Select workbench":
@@ -59,8 +59,8 @@ pointer / PDF
   - img
   - text: Add conversation
 - tablist "Workbench":
-  - tab "Use the read tool twice Ready"
-  - tab "Use the read tool twice Ready" [selected]
+  - tab "1 · Use the read tool twice Ready"
+  - tab "2 · Use the read tool twice Ready" [selected]
 
 keyboard / Markdown
 - button "Select workbench":
@@ -75,8 +75,8 @@ keyboard / Markdown
   - img
   - text: Add conversation
 - tablist "Workbench":
-  - tab "Use the read tool twice Ready"
-  - tab "Use the read tool twice Ready" [selected]
+  - tab "1 · Use the read tool twice Ready"
+  - tab "2 · Use the read tool twice Ready" [selected]
 
 keyboard / PDF
 - button "Select workbench":
@@ -91,5 +91,5 @@ keyboard / PDF
   - img
   - text: Add conversation
 - tablist "Workbench":
-  - tab "Use the read tool twice Ready"
-  - tab "Use the read tool twice Ready" [selected]
+  - tab "1 · Use the read tool twice Ready"
+  - tab "2 · Use the read tool twice Ready" [selected]

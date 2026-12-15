@@ -140,8 +140,6 @@ describe('UsagePage', () => {
 
   it('separates personal billing from shared-project contribution activity', async () => {
     render(<UsagePage />)
-    // The metric labels render inside the loading skeleton, so only a data
-    // value can prove the reload committed.
     expect(await screen.findByText('900')).toBeTruthy()
     expect(screen.getByText('项目 Token')).toBeTruthy()
     const table = screen.getByRole('table')
@@ -214,6 +212,48 @@ describe('UsagePage', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: '重试' }))
     expect(await within(dialog).findByDisplayValue('10')).toBeTruthy()
     await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false))
+  })
+
+  it('hides the previous month during a failed switch and retries the selected month', async () => {
+    const health = Promise.withResolvers<api.UsageHealth>()
+    render(<UsagePage />)
+    const month = screen.getByLabelText('月份') as HTMLInputElement
+    await screen.findByRole('table')
+    expect(month.value).toBe('2026-08')
+    expect(screen.getByText('900')).toBeTruthy()
+    expect(screen.getByText('0.1 秒')).toBeTruthy()
+
+    vi.mocked(api.getUsageHealth).mockReturnValueOnce(health.promise)
+    fireEvent.change(month, { target: { value: '2026-07' } })
+    expect(screen.getByText('正在加载用量')).toBeTruthy()
+    expect.soft(screen.queryByText('900')).toBeNull()
+    expect.soft(screen.queryByText('0.1 秒')).toBeNull()
+    await act(async () => { health.reject(new Error('July health unavailable')) })
+    expect(await screen.findByText('July health unavailable')).toBeTruthy()
+    expect(month.value).toBe('2026-07')
+    expect({
+      summary: screen.queryByLabelText('用量汇总') !== null,
+      health: screen.queryByLabelText('计量健康指标') !== null,
+      users: screen.queryAllByText('alice').length,
+      empty: screen.queryByText('本月暂无用量') !== null,
+    }).toEqual({ summary: false, health: false, users: 0, empty: false })
+
+    vi.mocked(api.listUsageOverview).mockResolvedValueOnce({
+      month: '2026-07', timeZone: 'Asia/Shanghai',
+      personal: measure(0, 0), projects: measure(0, 0), unattributedProjects: measure(0, 0), users: [],
+    })
+    vi.mocked(api.getUsageHealth).mockResolvedValueOnce({
+      month: '2026-07', timeZone: 'Asia/Shanghai', missingUsageCalls: 0,
+      unattributedProjectCalls: 0, unattributedProjectTokens: 0, unpricedCalls: 0,
+      historicalUnknownCalls: 0, maxIntakeLagMs: 0,
+    })
+    await userEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByText('本月暂无用量')).toBeTruthy()
+    expect(api.listUsageOverview).toHaveBeenLastCalledWith('2026-07')
+    expect(api.getUsageHealth).toHaveBeenLastCalledWith('2026-07')
+    expect(screen.getByLabelText('用量汇总')).toBeTruthy()
+    expect(screen.getByText('0.0 秒')).toBeTruthy()
+    expect(screen.queryByText('July health unavailable')).toBeNull()
   })
 
   it('ignores an older month response that lands after a newer selection', async () => {

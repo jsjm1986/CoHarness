@@ -116,7 +116,8 @@ export function captureExpectedWorkspaceSnapshot(root: string): Promise<Workspac
 
 /**
  * Replace one `workspace.expected/` tree with captured entries, marking an
- * empty expected workspace so Git retains the directory.
+ * empty expected workspace so Git retains the directory. Nested empty
+ * directories exist locally but disappear on a fresh checkout.
  *
  * @param root - Expected-workspace directory to rewrite.
  * @param entries - Captured workspace state.

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-document-picker-reads.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-document-picker-reads.md
+document:
+  en: 2e8ed5ded7dd91493204042082ad03a8c4a298d0
+  zh: ffa1fac0742b5e6b6e27a9bbbeaf1a651e7f7541
+/agent-note-paging-and-retrying-document-choices:
+  en: 8007cd8dd103725d
+  zh: e5ee6b2bbc40677f
+/agent-note-paging-and-retrying-document-choices/problem:
+  en: 689c82495ab50308
+  zh: f55ffcb13de5c40d
+/agent-note-paging-and-retrying-document-choices/decision:
+  en: e733b2ceb04c51c2
+  zh: cb921ec2be870941
+/agent-note-paging-and-retrying-document-choices/alternatives-considered:
+  en: 094ec3ec65686163
+  zh: b86581820edbd19e
+/agent-note-paging-and-retrying-document-choices/consequences:
+  en: 7bb50a3e04089739
+  zh: f6b68c1a0f6c16d2

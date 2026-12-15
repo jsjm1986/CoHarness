@@ -89,7 +89,7 @@ export function Deliverables({
   const changes = announced !== null && typeof summary === 'object' && (summary.files.length > 0 || summary.incomplete === true)
     ? { seq: announced.seq, ...summary }
     : null
-  const unavailable = announced !== null && summary === 'missing'
+  const unavailable = announced !== null && (summary === 'missing' || summary === 'error')
   const collapsible = matched.presented.length > COLLAPSED_PRESENTED_COUNT
   const presented = collapsible && !expanded
     ? matched.presented.slice(0, COLLAPSED_PRESENTED_COUNT)

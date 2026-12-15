@@ -15,7 +15,7 @@
 import { spawn } from 'node:child_process'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir, platform as osPlatform } from 'node:os'
-import { dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import {
   canOpenNativePath, openNativePath, runNativeCommand, desktopEntryFields, desktopDataDirectories, type NativeCommandRunner,
 } from '@deepseek-ai/dsh-native-command'
@@ -464,6 +464,33 @@ export function specFor(app: OpenInAppApp, platform: NodeJS.Platform): OpenInApp
     : undefined
 }
 
+/**
+ * Fixed arguments for Zed's direct and Flatpak desktop launchers.
+ * @param launcher - executable verified by the desktop locator.
+ * @param exec - desktop entry command line, used only to recognize the supported Flatpak form.
+ * @returns arguments for a local directory, or null for an unsupported wrapper.
+ */
+export function zedDesktopArgs(launcher: string, exec: string | undefined): readonly string[] | null {
+  const name = basename(launcher)
+  if (['zed', 'zed-editor', 'zeditor', 'zed-preview', 'dev.zed.Zed'].includes(name)) return []
+  if (name !== 'flatpak' || exec === undefined) return null
+  const command = execCommand(exec)
+  if (command === null || basename(command) !== 'flatpak') return null
+  const tokens = exec.slice(command.length + (exec.startsWith('"') ? 2 : 0)).trim().split(/\s+/)
+  const app = tokens.indexOf('dev.zed.Zed')
+  if (tokens[0] !== 'run' || app < 1) return null
+  const options = tokens.slice(1, app)
+  if (!options.every(option => /^(?:--(?:branch|arch)=[\w.-]+|--command=zed|--file-forwarding)$/.test(option))) return null
+  const target = tokens.slice(app + 1).join(' ')
+  const fixed = tokens.slice(0, app + 1)
+  if (options.includes('--file-forwarding')) {
+    if (!/^@@u? %[fFuU] @@$/.test(target)) return null
+    // The caller supplies a local directory path, even for URI placeholders.
+    return [...fixed, '@@', PATH_TOKEN, '@@']
+  }
+  return target === '' || /^%[fFuU]$/.test(target) ? fixed : null
+}
+
 /** Icon source for a resolved executable: Windows extracts from the binary itself. */
 function executableIcon(path: string, internals: ResolvedInternals): OpenInAppIconSource | undefined {
   return internals.platform === 'win32' ? { kind: 'executable', path } : undefined
@@ -563,6 +590,7 @@ async function locate(
     case 'install-record': {
       for (const record of (await registry.read()).installRecords) {
         if (!record.displayName.startsWith(locator.displayNamePrefix)) continue
+        if (locator.excludeDisplayNamePrefix !== undefined && record.displayName.startsWith(locator.excludeDisplayNamePrefix)) continue
         const launcher = await recordLauncher(record, locator.relativeLauncher, internals)
         if (launcher !== null) {
           return { launch: { kind: 'argv', command: launcher, args: locator.args }, icon: { kind: 'executable', path: launcher } }
@@ -605,7 +633,9 @@ async function locate(
       const entry = await findDesktopEntry(locator.desktopId, internals)
       if (entry === null) return null
       const launcher = await desktopLauncher(entry, internals)
-      return launcher === null ? null : { launch: { kind: 'argv', command: launcher, args: locator.args } }
+      if (launcher === null) return null
+      const args = locator.desktopId === 'dev.zed.Zed' ? zedDesktopArgs(launcher, entry.exec) : locator.args
+      return args === null ? null : { launch: { kind: 'argv', command: launcher, args } }
     }
     /* v8 ignore next -- closed locator union */
     default: return assertNever(locator)

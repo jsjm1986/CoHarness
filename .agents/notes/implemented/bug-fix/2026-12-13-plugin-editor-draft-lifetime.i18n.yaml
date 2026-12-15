@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-plugin-editor-draft-lifetime.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-plugin-editor-draft-lifetime.md
+document:
+  en: ad52bb574f5fbaff362bfe2bc453991149a77b30
+  zh: 58b2511be2a24abd46777d3c3d346a092cb0d0d2
+/agent-note-plugin-drafts-during-navigation-and-live-changes:
+  en: d0aa9b6a45c1de88
+  zh: 3a5ef1ae10fdf81b
+/agent-note-plugin-drafts-during-navigation-and-live-changes/problem:
+  en: 566afd43e7e99f6f
+  zh: d27b6958d9603792
+/agent-note-plugin-drafts-during-navigation-and-live-changes/decision:
+  en: 35b0f5bf88b7d5c4
+  zh: 6957ba5ab780f4ed
+/agent-note-plugin-drafts-during-navigation-and-live-changes/alternatives-considered:
+  en: 75c47ea492a1e78f
+  zh: 052849ee66445e93
+/agent-note-plugin-drafts-during-navigation-and-live-changes/consequences:
+  en: 118874d76b864909
+  zh: dfb414f0d20c3434

@@ -7,6 +7,7 @@ import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { zstdDecompressSync } from 'node:zlib'
 import {
+  decodeChunkRow,
   decodeStorageRecord,
   isChunkRow,
   SessionSeq,
@@ -16,7 +17,7 @@ import {
 } from '@deepseek-ai/dsh-session'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm/types'
-import { decodeRow, bindRecord, type BoundRecord } from '../packages/session/session-persistence-sqlite/src/compression.ts'
+import { decodeData, decodeRow, bindRecord, type BoundRecord } from '../packages/session/session-persistence-sqlite/src/compression.ts'
 import { sql } from '../packages/session/session-persistence-sqlite/src/sql.ts'
 import {
   SESSION_PERSISTENCE_SQLITE_APPLICATION_ID,
@@ -182,6 +183,22 @@ function bindV20Record(record: StorageRecord): BoundRecord {
   }
 }
 
+/** Expand released v20 runs without admitting packed events in the live schema. */
+function decodeV20Row(value: unknown): SessionEvent[] {
+  const row = decodeEventRow(value)
+  if (row.is_packed === 0) return decodeRow(row)
+  if (row.surface_op !== null || row.source_event_seqs !== null) {
+    throw new Error('packed v20 chunk rows cannot carry surface metadata')
+  }
+  const data: unknown = JSON.parse(decodeData(row.data))
+  return decodeChunkRow({
+    type: row.type,
+    seq0: row.seq,
+    time0: row.time,
+    data,
+  })
+}
+
 /** One logical session extracted from either physical schema. */
 export interface LogicalSession {
   readonly header: ReturnType<typeof rowToStorage>['meta']
@@ -289,7 +306,7 @@ export function readV20(path: string): LogicalSession[] {
         FROM events AS e JOIN sessions AS s ON s.id = e.session_id
         LEFT JOIN event_extensions AS x ON x.session_id = e.session_id AND x.seq = e.seq
         WHERE s.session_key = ? ORDER BY e.seq`).all(row.id)
-      const events = physical.flatMap(item => decodeRow(decodeEventRow(item)))
+      const events = physical.flatMap(decodeV20Row)
       assertContiguous(events, row.id)
       return toLogicalSession(row, events, storeId)
     })

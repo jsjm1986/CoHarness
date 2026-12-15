@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/storage/storage-json/README.md
 document:
-  en: 5a10f276e310df21d79abb2dba8b892d67e37294
-  zh: fb4f07c522855430945d91ef3a04ef59e8bb2926
+  en: 9a18dfeffba010f95e1380c1dff842d02ad9abb1
+  zh: 1500810a42d33fe2ebf5212e85b0bce3abfff946
 /:
   en: d09ec006ecc765b0
   zh: 61495d48365178df
@@ -18,8 +18,8 @@ document:
   en: 92b2d929e790e060
   zh: bc28dfcce810f342
 /deepseek-ai-dsh-storage-json/model:
-  en: efff9c10c1720a07
-  zh: 1291be68d22b30e2
+  en: 4485983298e9121b
+  zh: b8dfc651769e387e
 /deepseek-ai-dsh-storage-json/config:
   en: b375ae9b54137796
   zh: 9fd58e410ca74c82

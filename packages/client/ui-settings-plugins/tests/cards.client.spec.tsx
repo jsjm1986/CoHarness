@@ -294,6 +294,7 @@ describe('WebSearchCard', () => {
       apiSwitchAvailable: false,
       apiSwitchBlocked: false,
       useSearchApi: false,
+      sendOriginalQuestion: true,
       baseURL: field(''),
       maxUses: field('5'),
       count: field(''),
@@ -308,6 +309,13 @@ describe('WebSearchCard', () => {
     render(<WebSearchCard {...props} />)
     return actions
   }
+
+  it('shows the excerpt choice separately when using the Search API', () => {
+    const actions = renderWebSearch({ apiSwitchAvailable: true, useSearchApi: true })
+    expect(screen.getByText(en.webSearchQuestionHint)).toBeTruthy()
+    fireEvent.click(screen.getByRole('switch', { name: en.webSearchQuestion }))
+    expect(actions.edit).toHaveBeenCalledWith('sendOriginalQuestion', 'false')
+  })
 
   it('renders nothing while its namespace is unavailable, and answers only its one-liner for a summary', () => {
     const { container } = render(<div />)

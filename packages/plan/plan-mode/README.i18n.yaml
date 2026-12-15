@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/plan/plan-mode/README.md
 document:
-  en: d6221f5f1b69e16e0b9f895968c189c8e61881cb
-  zh: a1a53812c4f9707be6dd779db0db3e648989a683
+  en: e3c4a691d31f836dc8d78d6dddbae3976b366552
+  zh: f3e946b63feaf7550bd0d67f913912d5d0f0b5df
 /:
   en: 2d2e1f1234a40dd8
   zh: 137e06497bc0faa4
@@ -51,8 +51,8 @@ document:
   en: 791c458efb2d5a71
   zh: 6072cc92ca5ab6cf
 /deepseek-ai-dsh-plan-mode/understand-the-implementation/session-projection-unit:
-  en: 4ae93e9975b553fa
-  zh: a12d9f7153c17295
+  en: 5e041197429824df
+  zh: b84017c23f06b186
 /deepseek-ai-dsh-plan-mode/understand-the-implementation/source-map:
   en: fa97e858495a8105
   zh: 8be1fbd7e420ff8a

@@ -16,6 +16,7 @@ export type AgentPresetSettingsKey =
   | 'displayName' | 'displayNamePlaceholder'
   | 'inUse' | 'noDescription' | 'builtInGroup' | 'customGroup'
   | 'brokenBadge' | 'brokenNoCopy'
+  | 'brokenYaml' | 'brokenMissing' | 'brokenUnreadable'
   | 'composition' | 'cancel' | 'close' | 'retry'
   | 'copyTitle' | 'copyIntro' | 'create' | 'creating' | 'creatorDraft'
   | 'createPlugin' | 'createPluginDescription' | 'createPluginChecking' | 'createPluginUnavailable' | 'createPluginMissing'
@@ -53,13 +54,13 @@ export const en: Record<AgentPresetSettingsKey, string> = {
     'Full coding agent with file editing, shell, file and web search, skills, planning, goals, subagents, and workflows.',
   presetPtcName: 'PTC mode',
   presetPtcDescription:
-    'Full coding agent without the workflow tool; other tools are exposed through the PTC mode SDK so the model can combine multi-step operations in one TypeScript program.',
+    'Combine this preset’s tools in one TypeScript program with the PTC SDK. Workflow and session history tools are unavailable by default.',
   presetMinimalName: 'Minimal mode',
   presetMinimalDescription:
     'Single-tool coding agent with the platform-selected persistent shell.',
   presetCordisName: 'Creator mode',
   presetCordisDescription:
-    'Built for creating custom agent presets, with all Standard mode capabilities plus runtime inspection, plugin experiments, and preset-authoring guidance.',
+    'Create custom agent presets, inspect the runtime and install persistent plugins. Session history tools are unavailable by default.',
   duplicate: 'Duplicate',
   duplicateUnavailable: 'This deployment has no writable preset directory',
   delete: 'Delete',
@@ -72,6 +73,9 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   customGroup: 'Custom',
   noDescription: 'No description.',
   brokenBadge: 'Failed to load',
+  brokenYaml: 'The preset file is not valid YAML.',
+  brokenMissing: 'The preset file agent.cordis.yml is missing. Restore it to use this preset. The directory still holds the preset ID.',
+  brokenUnreadable: 'Could not read the preset file agent.cordis.yml.',
   brokenNoCopy: 'A preset that failed to load cannot be duplicated',
   copyOf: 'Copied from',
   composition: 'Composition (agent.cordis.yml)',
@@ -139,11 +143,11 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   presetStandardName: '标准模式',
   presetStandardDescription: '功能完整的编码 Agent，支持文件编辑、Shell、文件与网页检索、Skills、计划、目标、子智能体和工作流。',
   presetPtcName: 'PTC 模式',
-  presetPtcDescription: '功能完整的编码 Agent，但默认不提供 workflow 工具；其他工具通过 PTC 模式 SDK 呈现，让模型用一个 TypeScript 程序组合多步操作。',
+  presetPtcDescription: '通过 PTC SDK 将本预设提供的工具组合成多步 TypeScript 程序。默认不提供 workflow 和会话历史查询工具。',
   presetMinimalName: '极简模式',
   presetMinimalDescription: '仅提供平台持久 shell 的单工具编码 Agent。',
   presetCordisName: '创造模式',
-  presetCordisDescription: '用于创建自定义 Agent preset：具备标准模式的全部能力，并提供运行时检查、插件实验和 preset 创作指导。',
+  presetCordisDescription: '支持创建自定义 Agent 预设、只读运行时检查和持久插件安装。默认不提供会话历史查询工具。',
   duplicate: '复制',
   duplicateUnavailable: '此部署未配置可写的预设目录',
   delete: '删除',
@@ -156,6 +160,9 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   customGroup: '自定义',
   noDescription: '暂无描述。',
   brokenBadge: '加载失败',
+  brokenYaml: '预设文件的 YAML 格式有误。',
+  brokenMissing: '缺少预设文件 agent.cordis.yml。目录仍占用此预设 ID，请恢复该文件。',
+  brokenUnreadable: '无法读取预设文件 agent.cordis.yml。',
   brokenNoCopy: '预设加载失败，不能复制',
   copyOf: '复制自',
   composition: '组装（agent.cordis.yml）',

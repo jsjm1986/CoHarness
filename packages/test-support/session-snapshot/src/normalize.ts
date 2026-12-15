@@ -250,6 +250,20 @@ function tokenizeFixtureValue(
 }
 
 /**
+ * Expand the recorded workspace token in JSONL string values.
+ * @param rawLog - Session fixture with one JSON value per nonblank line.
+ * @param cwd - Literal workspace path for this run.
+ * @returns JSONL with the original record boundaries and property names.
+ */
+export function hydrateSessionFixtureCwd(rawLog: string, cwd: string): string {
+  return rawLog.split('\n').map((line) => {
+    if (line.trim().length === 0) return line
+    return JSON.stringify(JSON.parse(line, (_key, value: unknown) =>
+      typeof value === 'string' ? value.replaceAll(CWD, () => cwd) : value))
+  }).join('\n')
+}
+
+/**
  * Store one generated workspace as `{{cwd}}` while retaining every other
  * session value. The caller opts in only for workspaces created under a
  * platform temporary root; explicitly relocated workspaces keep their real
@@ -385,6 +399,7 @@ export function normalizeSessionLog(
       const data = record.data as Record<string, unknown>
       if ('createdAt' in data) data.createdAt = 0
       if ('updatedAt' in data) data.updatedAt = 0
+      if (data.operation === 'clear' && typeof data.clearedAt === 'number') data.clearedAt = 0
     }
     if ((record.type === 'job/registered' || record.type === 'job/settled')
       && record.data !== null && typeof record.data === 'object') {

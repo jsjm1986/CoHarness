@@ -159,12 +159,19 @@ export class InputTriggerController {
       this.reduce({ type: 'close' })
       return
     }
-    if (launched || !prev.open || prev.hit === null || prev.hit.trigger !== hit.trigger) {
-      this.menu.set(seedGroups(this.menu.getSnapshot(), roster))
+    let base = prev
+    const opening = launched || !prev.open || prev.hit?.trigger !== hit.trigger
+    if (opening) {
+      base = seedGroups(prev, roster)
+    } else if (prev.groups.length !== roster.length || roster.some((source, i) => prev.groups[i]?.source !== source.name)) {
+      // Failure drops a group for one query. Keep surviving rows and the highlight during retry.
+      const previous = new Map(prev.groups.map(group => [group.source, group]))
+      const groups = seedGroups(prev, roster).groups.map(group => previous.get(group.source) ?? group)
+      base = { ...prev, groups }
     }
-    this.reduce({ type: 'hit', hit })
+    this.menu.set(menuReduce(base, { type: 'hit', hit }))
     this.refreshHeaders(hit, roster)
-    this.fetchCandidates(hit, roster)
+    this.fetchCandidates(hit, roster, opening)
   }
 
   /**
@@ -192,7 +199,7 @@ export class InputTriggerController {
     this.menu.set(seedGroups(this.menu.getSnapshot(), [match]))
     this.reduce({ type: 'hit', hit })
     this.refreshHeaders(hit, [match])
-    this.fetchCandidates(hit, [match])
+    this.fetchCandidates(hit, [match], true)
   }
 
   /**
@@ -469,7 +476,7 @@ export class InputTriggerController {
   }
 
   /** Launch the candidate fetch for one hit generation, superseding the previous one. */
-  private fetchCandidates(hit: TriggerHit, roster: readonly InputTriggerSource[]): void {
+  private fetchCandidates(hit: TriggerHit, roster: readonly InputTriggerSource[], opening = false): void {
     this.stopFetch()
     const controller = new AbortController()
     this.fetch = controller
@@ -478,6 +485,7 @@ export class InputTriggerController {
     for (const source of roster) {
       void source
         .candidates(projection, {
+          opening,
           query: hit.query,
           quoted: hit.quoted,
           position: hit.position,

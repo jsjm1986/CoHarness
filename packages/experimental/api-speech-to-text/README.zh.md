@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`speech` Remote 将浏览器录音连接至 `ctx.speechToText`，提供 Provider 发现和完整录音转写调用。
+`speech` Remote 将浏览器录音连接至 `ctx.speechToText`，提供 Provider 发现和完整录音转写调用。控制器将编码、格式、大小和时长校验错误归为 `speech/invalid-audio`，将提供方选择和转写错误归为 `speech/transcription-failed`。
 
 ## 目录
 
@@ -55,11 +55,11 @@ kind: "package-reference"
 <a id="model-experience"></a>
 ## 模型体验
 
-无，因为录音与准备不进入模型请求；之后的文字由普通用户提交拥有。
+录音和准备过程不进入模型请求。转写完成时不会自动发送消息。只有用户另行提交后，转写文字才会成为普通消息的一部分。
 
 #### KV 缓存影响
 
-没有直接影响；普通提交拥有消息内容。
+转写本身不直接影响 KV 缓存。用户提交转写文字后，系统按普通消息处理。
 
 ## 已知限制与后续工作
 

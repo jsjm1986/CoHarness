@@ -6,6 +6,8 @@ import { NodeConfigurationError, readNodeConfiguration, writeNodeConfiguration, 
 export interface NodeConfigurationApplyHost {
   /** Database lease lifetime; aborted owners cannot publish configuration or recovery writes. */
   readonly signal: AbortSignal
+  /** Verify the lease, node, write epoch and maintenance state for an already published revision. */
+  assertAuthority(record: NodeConfigurationRecord): Promise<void>
   /** Prove node identity, maintenance, paths, ports and database compatibility before publication. */
   preflight(record: NodeConfigurationRecord): Promise<void>
   /** Restart only the declared Gateway service and verify its exact revision and release. */
@@ -33,9 +35,14 @@ export async function applyNodeConfiguration(
     const operation = record.operation
     if (operation.revision !== record.revision) throw new NodeConfigurationError(409, 'node-configuration-operation-revision-mismatch')
     try {
-      await host.preflight(record)
+      if (operation.status === 'applying') await host.assertAuthority(record)
+      else await host.preflight(record)
+      host.signal.throwIfAborted()
     } catch (error) {
       host.signal.throwIfAborted()
+      // Lost maintenance or an unavailable authority must not strand a published revision.
+      if (operation.status === 'applying' && !(error instanceof NodeConfigurationError
+        && error.message === 'node-configuration-request-predates-restored-data')) throw error
       operation.status = 'failed'
       operation.error = error instanceof Error ? error.message : 'node-configuration-preflight-failed'
       await writeNodeConfiguration(file, record, host.signal)

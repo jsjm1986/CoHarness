@@ -43,7 +43,7 @@ function PreparationFailure({ state, t }: { state: Extract<SpeechPreparationStat
   </div>
 }
 
-/** Render a collapsed current-step summary or all Host-owned preparation steps. */
+/** The collapsed summary prioritizes reconnection, then cancellation, over the last reported step. */
 export function PreparationCard({ provider, connected, prepare, cancelPreparation, t }: PreparationCardProps) {
   const state = provider.preparation
   const [expanded, setExpanded] = useState(false), [now, setNow] = useState(Date.now), [error, setError] = useState('')
@@ -67,7 +67,8 @@ export function PreparationCard({ provider, connected, prepare, cancelPreparatio
   }
   const metric = state.phase === 'downloading' ? byteText(state, t)
     : preparing && startedAt !== undefined ? t('elapsed', { seconds: String(Math.max(0, Math.floor((now - startedAt) / 1000))) }) : ''
-  const summary = !connected ? t('reconnecting') : preparing && current ? t(`step.${current.kind}`, { name: provider.name })
+  const showStep = preparing && state.phase !== 'cancelling'
+  const summary = !connected ? t('reconnecting') : showStep && current ? t(`step.${current.kind}`, { name: provider.name })
     : state.phase === 'downloading' ? t('short.downloading')
       : state.phase === 'failed' ? t('short.failed')
         : state.phase === 'ready' && provider.location === 'cloud' ? t('cloudReady')
@@ -126,7 +127,7 @@ export function PreparationCard({ provider, connected, prepare, cancelPreparatio
       {preparing && state.phase !== 'waking' && <Button variant="ghost" size="sm" disabled={!connected || submitting || state.phase === 'cancelling'}
         onClick={() => { void run(() => cancelPreparation(provider.id)) }}>{t('cancelPrepare')}</Button>}
     </div>
-    {error && <p className={css.preparationError} role="alert">{t('failed', { message: error })}</p>}
+    {error && <p className={css.preparationError} role="alert">{t('preparationFailed', { message: error })}</p>}
   </section>
 }
 
@@ -157,12 +158,12 @@ export function VoicePreparation({ useSpeechReadiness, ...props }: Pick<InjectFa
           <option key={language} value={language}>{languageNames[language] ?? language}</option>)}
       </select></label>
       <p>{props.t(selected?.location === 'cloud' ? 'cloud' : 'local')}</p>
-      {error && <p role="alert">{props.t('failed', { message: error })}</p>}
+      {error && <p role="alert">{props.t('settingsFailed', { message: error })}</p>}
     </div>}
     {catalog?.providers.map(provider =>
       <PreparationCard key={provider.id} provider={provider} connected={readiness.connected} {...props} />)}
-    {!catalog && <p role="status">{props.t('loading')}</p>}
-    {readiness.error && <p role="alert">{props.t('failed', { message: readiness.error })}</p>}
+    {!catalog && !readiness.terminal && <p role="status">{props.t('loading')}</p>}
+    {readiness.error !== null && <p role="alert">{props.t('readinessFailed', { message: readiness.error })}</p>}
   </div>
 }
 

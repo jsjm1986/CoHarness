@@ -20,6 +20,9 @@ import {
   INVALID_DOCUMENT_DIRECTORY_CODE,
   INVALID_DOCUMENT_NAME_CODE,
   INVALID_DOCUMENT_REF_CODE,
+  defaultUserDocDirectoryPage,
+  USERDOC_PAGE_DEFAULT,
+  USERDOC_PAGE_LIMIT,
   UserDocDirectoryId,
   UserDocError,
   userDocErrorStatus,
@@ -37,8 +40,7 @@ import {
   type UserDocDirectoryRef,
   type UserDocTrashRef,
   type UserDocTrashPage,
-  type UserDocDirectoryListing,
-  type UserDocDirectoryPage,
+  type UserDocListQuery,
   type UserDocListSort,
   type UserDocListType,
   type UserDocStore,
@@ -613,8 +615,6 @@ const UPLOAD_METADATA_BODY_LIMIT = 64 * 1024
 /** Maximum JSON retained from one runtime metadata response before validation. */
 const RUNTIME_JSON_RESPONSE_LIMIT = 8 * 1024 * 1024
 const RANGE_PATTERN = /^bytes ([0-9]+)-([0-9]+)\/([0-9]+)$/u
-const DOCUMENT_PAGE_DEFAULT = 20
-const DOCUMENT_PAGE_MAX = 100
 /** Keep untrusted offset cursors from forcing pathological in-memory slices. */
 const DOCUMENT_PAGE_MAX_OFFSET = 1_000_000
 
@@ -1002,6 +1002,11 @@ function safeTransferList(value: unknown): Record<string, unknown> {
       return { directoryId: item.directoryId, name: item.name }
     })
     : (() => { throw new DocumentTransferHttpError(503, 'DOCUMENT_TRANSFER_UNAVAILABLE', 'Cross-scope document listing contains invalid directories.') })()
+  const totalDirectories = candidate.totalDirectories
+  if (totalDirectories !== undefined && (typeof totalDirectories !== 'number'
+    || !Number.isSafeInteger(totalDirectories) || totalDirectories < (directories?.length ?? 0))) {
+    throw new DocumentTransferHttpError(503, 'DOCUMENT_TRANSFER_UNAVAILABLE', 'Cross-scope document listing has an invalid folder count.')
+  }
   const totalDocuments = candidate.totalDocuments === undefined ? undefined
     : typeof candidate.totalDocuments === 'number' && Number.isSafeInteger(candidate.totalDocuments) && candidate.totalDocuments >= documents.length
       ? candidate.totalDocuments
@@ -1018,6 +1023,7 @@ function safeTransferList(value: unknown): Record<string, unknown> {
     ...(directoryId === undefined ? {} : { directoryId }),
     ...(parentDirectoryId === undefined ? {} : { parentDirectoryId }),
     ...(directories === undefined ? {} : { directories }),
+    ...(totalDirectories === undefined ? {} : { totalDirectories }),
     ...(totalDocuments === undefined ? {} : { totalDocuments }),
     ...(nextCursor === undefined ? {} : { nextCursor }),
   }
@@ -1303,6 +1309,9 @@ async function readTransferPayloadForScope(req: UserDocRequest): Promise<Record<
   const type = optionalString('type', 16)
   const sort = optionalString('sort', 32)
   const state = optionalString('state', 16)
+  if (value.documentsOnly !== undefined && typeof value.documentsOnly !== 'boolean') {
+    throw new DocumentTransferHttpError(400, 'INVALID_DOCUMENT_TRANSFER', 'Invalid directory listing mode.')
+  }
   const rawLimit = value.limit
   if (rawLimit !== undefined && (!Number.isSafeInteger(rawLimit) || (rawLimit as number) < 1 || (rawLimit as number) > 100)) {
     throw new DocumentTransferHttpError(400, 'INVALID_DOCUMENT_TRANSFER', 'Invalid document scope listing limit.')
@@ -1322,6 +1331,7 @@ async function readTransferPayloadForScope(req: UserDocRequest): Promise<Record<
     ...(directory === undefined ? {} : { directory }),
     ...(cursor === undefined ? {} : { cursor }),
     ...(rawLimit === undefined ? {} : { limit: rawLimit }),
+    ...(value.documentsOnly === true ? { documentsOnly: true } : {}),
     ...(query === undefined ? {} : { query }),
     ...(type === undefined ? {} : { type }),
     ...(sort === undefined ? {} : { sort }),
@@ -1655,6 +1665,7 @@ function directoryQuery(url: URL): ReturnType<typeof UserDocDirectoryId> {
 }
 
 interface ParsedListQuery {
+  readonly documentsOnly: boolean
   readonly limit: number
   readonly offset: number
   readonly providerCursor?: string
@@ -1742,8 +1753,8 @@ function inlinePreviewMedia(mediaType: string): boolean {
 
 function parseListQuery(url: URL, state: 'active' | 'trash' = 'active'): ParsedListQuery {
   const rawLimit = url.searchParams.get('limit')
-  const limit = rawLimit === null || rawLimit === '' ? DOCUMENT_PAGE_DEFAULT : Number(rawLimit)
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > DOCUMENT_PAGE_MAX) {
+  const limit = rawLimit === null || rawLimit === '' ? USERDOC_PAGE_DEFAULT : Number(rawLimit)
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > USERDOC_PAGE_LIMIT) {
     throw new UserDocError('Document page size is invalid.', DOCUMENT_LIST_QUERY_CODE)
   }
   const query = url.searchParams.get('q') ?? ''
@@ -1754,8 +1765,10 @@ function parseListQuery(url: URL, state: 'active' | 'trash' = 'active'): ParsedL
   }
   const type = listType(url.searchParams.get('type'))
   const sort = listSort(url.searchParams.get('sort'))
+  const documentsOnly = state === 'active' && url.searchParams.get('documentsOnly') === 'true'
   const fingerprint = JSON.stringify({
     directory: url.searchParams.get('directory') ?? '',
+    ...(documentsOnly ? { documentsOnly } : {}),
     query,
     type,
     sort,
@@ -1763,6 +1776,7 @@ function parseListQuery(url: URL, state: 'active' | 'trash' = 'active'): ParsedL
   })
   const decodedCursor = pageCursor(url.searchParams.get('cursor'), fingerprint)
   return {
+    documentsOnly,
     limit,
     offset: decodedCursor.offset,
     ...(decodedCursor.providerCursor === undefined ? {} : { providerCursor: decodedCursor.providerCursor }),
@@ -1808,8 +1822,20 @@ function pageRows<T extends PageableDocumentRow>(
   }
 }
 
-function pageListing(listing: UserDocDirectoryListing, options: ParsedListQuery) {
-  return { ...listing, ...pageRows(listing.documents, options, document => document.modifiedAt) }
+async function pageListing(
+  store: UserDocStoreApi, directoryId: UserDocDirectoryId, options: ParsedListQuery, signal: AbortSignal,
+) {
+  const query: UserDocListQuery = {
+    ...(options.providerCursor === undefined ? {} : { cursor: options.providerCursor }),
+    ...(options.documentsOnly ? { documentsOnly: true } : {}),
+    limit: options.limit, query: options.query, type: options.type, sort: options.sort, state: 'active',
+  }
+  const page = typeof store.listDirectoryPage === 'function'
+    ? await store.listDirectoryPage(directoryId, query, signal)
+    : await defaultUserDocDirectoryPage(store, directoryId, {
+      ...query, cursor: options.providerCursor ?? String(options.offset),
+    }, signal)
+  return wrapProviderCursor(page, options)
 }
 
 function pageTrashListing(documents: readonly UserDocTrashRef[], options: ParsedListQuery): UserDocTrashPage {
@@ -2006,6 +2032,21 @@ async function createFolder(host: UserDocHttpHost, res: UserDocResponse, url: UR
   json(res, 201, publicDirectoryRef(created))
 }
 
+/** A later listing can reconcile metadata after the store commits the change. */
+async function reportCatalogUpdate(
+  res: UserDocResponse,
+  ref: UserDocRef | UserDocDirectoryRef,
+  synchronize: () => Promise<void>,
+): Promise<void> {
+  try {
+    await synchronize()
+  } catch {
+    json(res, 200, { ...ref, catalogSyncPending: true })
+    return
+  }
+  json(res, 200, ref)
+}
+
 async function renameFolder(host: UserDocHttpHost, res: UserDocResponse, url: URL): Promise<void> {
   authorizeDocumentAction(host, 'write')
   const directoryId = requiredDirectoryQuery(url, 'id')
@@ -2014,8 +2055,8 @@ async function renameFolder(host: UserDocHttpHost, res: UserDocResponse, url: UR
   const expected = runtimeForCatalog(host) === undefined ? undefined : selections.map(selection => activeSelection(selection))
   const renamed = expected === undefined ? await host.userDocs.renameDirectory(directoryId, folderNameQuery(url))
     : await host.userDocs.renameDirectory(directoryId, folderNameQuery(url), expected)
-  await syncCatalog(host, await host.userDocs.list(), true, 'legacy', [], true)
-  json(res, 200, publicDirectoryRef(renamed))
+  await reportCatalogUpdate(res, publicDirectoryRef(renamed), async () =>
+    syncCatalog(host, await host.userDocs.list(), true, 'legacy', [], true))
 }
 
 async function deleteFolder(host: UserDocHttpHost, res: UserDocResponse, url: URL): Promise<void> {
@@ -2036,8 +2077,8 @@ async function moveDocument(host: UserDocHttpHost, res: UserDocResponse, url: UR
   const expected = activeSelection(selection)
   const moved = expected === undefined ? await host.userDocs.move(docId, directoryQuery(url))
     : await host.userDocs.move(docId, directoryQuery(url), expected)
-  await syncCatalog(host, [moved], false, 'legacy', [], true)
-  json(res, 200, publicRef(moved))
+  await reportCatalogUpdate(res, publicRef(moved), () =>
+    syncCatalog(host, [moved], false, 'legacy', [], true))
 }
 
 async function download(host: UserDocHttpHost, req: UserDocRequest, res: UserDocResponse, url: URL): Promise<void> {
@@ -2268,27 +2309,13 @@ export async function handleUserDocHttp(host: UserDocHttpHost, req: UserDocReque
       try {
         const paged = url.searchParams.has('cursor') || url.searchParams.has('limit')
           || url.searchParams.has('q') || url.searchParams.has('type') || url.searchParams.has('sort')
-          || url.searchParams.has('state')
+          || url.searchParams.has('state') || url.searchParams.has('documentsOnly')
         const listOptions = paged ? parseListQuery(url, 'active') : undefined
         if (url.searchParams.has('directory')) {
           const directoryId = directoryQuery(url)
-          const pageMethod = host.userDocs.listDirectoryPage
-          const usesProviderPage = listOptions !== undefined && typeof pageMethod === 'function'
-          const providerListing = listOptions === undefined
+          const listing = listOptions === undefined
             ? await host.userDocs.listDirectory(directoryId, abort.signal)
-            : typeof pageMethod === 'function'
-              ? await pageMethod.call(host.userDocs, directoryId, {
-                ...(listOptions.providerCursor === undefined ? {} : { cursor: listOptions.providerCursor }),
-                limit: listOptions.limit,
-                query: listOptions.query,
-                type: listOptions.type,
-                sort: listOptions.sort,
-                state: 'active',
-              }, abort.signal)
-              : pageListing(await host.userDocs.listDirectory(directoryId, abort.signal), listOptions)
-          const listing = listOptions === undefined || !usesProviderPage
-            ? providerListing
-            : wrapProviderCursor(providerListing as UserDocDirectoryPage, listOptions)
+            : await pageListing(host.userDocs, directoryId, listOptions, abort.signal)
           if (!abort.signal.aborted) {
             const response = listOptions === undefined ? {
               ...listing,
@@ -2305,7 +2332,7 @@ export async function handleUserDocHttp(host: UserDocHttpHost, req: UserDocReque
             })
             // Catalog reconciliation is metadata maintenance and must not delay
             // the document page that the user is waiting to see.
-            await queueCatalogSync(host, providerListing.documents, false)
+            await queueCatalogSync(host, listing.documents, false)
           }
         } else {
           const documents = listOptions === undefined ? await host.userDocs.list(abort.signal) : undefined
@@ -2315,18 +2342,12 @@ export async function handleUserDocHttp(host: UserDocHttpHost, req: UserDocReque
                 documents: documents ?? [],
                 totalDocuments: documents?.length ?? 0,
               }
-              : await (typeof host.userDocs.listDirectoryPage === 'function'
-                ? host.userDocs.listDirectoryPage(UserDocDirectoryId(''), {
-                  ...(listOptions.providerCursor === undefined ? {} : { cursor: listOptions.providerCursor }),
-                  limit: listOptions.limit,
-                  query: listOptions.query,
-                  type: listOptions.type,
-                  sort: listOptions.sort,
-                  state: 'active',
-                }, abort.signal).then(page => wrapProviderCursor(page, listOptions))
-                : pageListing({
-                  directoryId: UserDocDirectoryId(''), directories: [], documents: await host.userDocs.list(abort.signal),
-                }, listOptions))
+              : typeof host.userDocs.listDirectoryPage === 'function'
+                ? await pageListing(host.userDocs, UserDocDirectoryId(''), listOptions, abort.signal)
+                : {
+                  directoryId: UserDocDirectoryId(''), directories: [],
+                  ...pageRows(await host.userDocs.list(abort.signal), listOptions, document => document.modifiedAt),
+                }
             abort.signal.throwIfAborted()
             json(res, 200, {
               limits: host.userDocs.limits,

@@ -205,7 +205,7 @@
 | tool schema | 工具 schema | | | |
 | toolkit | 工具包 | | | |
 | turn | 轮次 | | | |
-| VFS | VFS | 虚拟文件系统（VFS） | | |
+| VFS | VFS | VFS（虚拟文件系统） | | |
 | typecheck | 类型检查 | | | |
 | vocabulary | 词汇 | | | |
 | wire format | 协议格式 | 协议格式（wire format） | | |

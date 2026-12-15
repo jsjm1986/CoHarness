@@ -100,6 +100,14 @@ describe('renderConfigDump', () => {
     expect(dump.indexOf('# == base.yml, patched by surface.yml')).toBeLessThan(dump.indexOf('# == base.yml\n- id: untouched'))
   })
 
+  it('keeps an empty composition readable as a YAML sequence', () => {
+    const base = join(tmp(), 'base.yml')
+    writeFileSync(base, '[]\n')
+    const dump = renderConfigDump(NAME, base, [])
+    expect(dump).toBe('[]\n')
+    expect(yaml.load(dump, { schema: entryListSchema })).toEqual([])
+  })
+
   it('groups contiguous rows with the same origin and patches under one separator', () => {
     const dir = tmp()
     const base = join(dir, 'base.yml')

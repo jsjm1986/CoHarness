@@ -187,6 +187,39 @@ describe('list store projection', () => {
     expect(b.svc.list.getSnapshot().byId[sid('s1')]?.agentPreset).toBe('minimal')
   })
 
+  it('keeps a confirmed preset when a delayed creation frame adds missing fields', async () => {
+    const b = bench()
+    const sessionId = sid('new-draft')
+    try {
+      await feedList(b, [{ id: sessionId, blank: true, agentPreset: 'standard' }])
+      b.svc.noteAgentPreset(sessionId, 'minimal')
+      await Promise.resolve()
+      expect(b.svc.list.getSnapshot().byId[sessionId]?.agentPreset).toBe('minimal')
+      b.svc.handleHostEnvelope({
+        rpcId: 'created' as never,
+        payload: { type: 'host/session-added', sessionId, blank: true, agentPreset: 'standard', cwd: '/example' },
+      })
+      await Promise.resolve()
+      expect(b.svc.list.getSnapshot().byId[sessionId]).toMatchObject({ agentPreset: 'minimal', cwd: '/example' })
+      b.svc.noteAgentPreset(sessionId, 'standard')
+      await Promise.resolve()
+      expect(b.svc.list.getSnapshot().byId[sessionId]?.agentPreset).toBe('standard')
+    } finally { await b.ctx.fiber.dispose() }
+  })
+
+  it('fills a missing initial preset from the creation frame', async () => {
+    const b = bench()
+    const sessionId = sid('new-draft')
+    try {
+      await feedList(b, [{ id: sessionId, blank: true }])
+      b.svc.handleHostEnvelope({
+        rpcId: 'created' as never, payload: { type: 'host/session-added', sessionId, blank: true, agentPreset: 'standard' },
+      })
+      await Promise.resolve()
+      expect(b.svc.list.getSnapshot().byId[sessionId]?.agentPreset).toBe('standard')
+    } finally { await b.ctx.fiber.dispose() }
+  })
+
   it('reflects live increments (host stream via manager) into the store', async () => {
     const b = bench()
     await feedList(b, [{ id: 's1' }])
@@ -982,12 +1015,23 @@ describe('create', () => {
       rpcError: { code: 'workspace-attach-failed' },
     })
     expect(b.svc.list.getSnapshot().byId[sid('published')]).toMatchObject({ id: 'published', blank: true })
+    const published = () => b.svc.list.getSnapshot().byId[sid('published')]
+    expect(published()?.workspaceId).toBeUndefined()
+    await feedList(b, [])
+    expect(published()).toMatchObject({ id: 'published', blank: true })
+    expect(published()?.workspaceId).toBeUndefined()
+    await feedList(b, [{ id: 'published', blank: true }])
+    expect(published()?.workspaceId).toBeUndefined()
+    b.api.onCreate = () => Promise.resolve(ok({ sessionId: sid('published') }))
+    await b.svc.create({ sessionId: sid('published'), workspaceId: 'chosen' as never })
+    expect(published()?.workspaceId).toBe('chosen')
   })
 })
 
 describe('fork', () => {
   it.each([
     ['Roadmap', 'Roadmap (1)'],
+    ['章'.repeat(13) + '（9）', '章'.repeat(13) + '（10）'],
     ['Roadmap (1)', 'Roadmap (2)'],
     ['计划（1）', '计划（2）'],
     ['计划 （9）', '计划 （10）'],
@@ -1009,7 +1053,7 @@ describe('fork', () => {
     })).resolves.toBe('child')
 
     expect(b.api.callsOf('session.fork')).toEqual([{ sessionId: 'source', atSeq: 7 }])
-    expect(b.api.callsOf('session.rename')).toEqual([{ sessionId: 'child', title: childTitle }])
+    expect(b.api.callsOf('session.rename')).toEqual([{ sessionId: 'child', title: childTitle, preserveForkNumber: true }])
     await Promise.resolve()
     expect(b.svc.list.getSnapshot().byId[sid('child')]).toMatchObject({
       title: childTitle,
@@ -1040,6 +1084,25 @@ describe('fork', () => {
     await expect(b.svc.fork({ sessionId: sid('source') })).resolves.toBe('child-2')
     expect(b.api.callsOf('session.rename')).toEqual([])
   })
+
+  it('returns the published child to a caller handling a title failure without forking again', async () => {
+    const b = bench()
+    b.svc.handleMuxEnvelope({
+      rpcId: 'source-title' as never,
+      payload: { type: 'session/projection', sessionId: sid('source'), key: 'title', value: 'Roadmap', seq: 2 } as never,
+    })
+    await feedList(b, [{ id: 'source' }])
+    b.api.onFork = () => Promise.resolve(ok({ sessionId: sid('child') }))
+    b.api.onRename = () => Promise.resolve(err({
+      code: 'title-invalid', message: 'rejected', details: { sessionId: sid('child') },
+    }))
+    const onRenameFailure = vi.fn()
+    await expect(b.svc.fork({ sessionId: sid('source'), increaseTitle: true, onRenameFailure })).resolves.toBe('child')
+    expect(onRenameFailure).toHaveBeenCalledWith('Roadmap (1)')
+    expect(b.api.callsOf('session.fork')).toHaveLength(1)
+    expect(b.svc.binding(sid('child'))).toBeUndefined()
+  })
+
 
   it('rejects when child rename fails while keeping the published child addressable', async () => {
     const b = bench()

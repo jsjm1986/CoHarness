@@ -7,7 +7,7 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-基于 `ctx.fs`、面向模型的独立 `str_replace_editor`。它可与持久 Bash、一次性 Bash、沙箱 Bash 或其他终端接口组合。
+基于 `ctx.fs`、面向模型的独立 `str_replace_editor`。它可与持久 Bash、一次性 Bash、沙箱 Bash 或其他终端接口组合。替换与插入保留原文件开头的 UTF-8 字节序标记，标记不参与匹配。
 
 ## 概述
 
@@ -63,7 +63,7 @@ schema 提供针对绝对路径的 `view`、`create`、`str_replace` 与 `insert
 
 #### Token 影响
 
-随数据变化，并受 `maxOutputChars` 与固定截断提示约束。
+随数据变化，并受 `maxOutputChars` 与固定截断提示约束。查看文件还受提供方的 `editMaxBytes` 输入上限约束。两层目录共用 `maxOutputChars` 个条目的枚举预算，隐藏项也计入，额外探测一项以识别截断。
 
 #### KV Cache 影响
 
@@ -73,7 +73,7 @@ schema 提供针对绝对路径的 `view`、`create`、`str_replace` 与 `insert
 ## 已知限制与暂缓事项
 
 - 操作面向 UTF-8 文本，不支持二进制文件。
-- `str_replace` 刻意拒绝零匹配或多匹配，且没有 `replace_all` 参数。
+- `str_replace` 要求匹配起点唯一。重叠匹配的起点分别计数。工具没有 `replace_all` 参数。
 - 每个修改操作都会经过 `fs/write-intent` 或 `fs/edit-intent`，解析当前会话的沙箱策略，并交由挂载的文件系统与策略插件实施约束。
 
 <a id="dev-note"></a>

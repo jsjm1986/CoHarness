@@ -53,6 +53,8 @@ macOS 开发环境（无 systemd）下，本插件是普通用户的主要目录
 
 ## 挂载方式
 
+此私有插件仅支持在完整仓库中构建。[生产构建脚本](../../scripts/build-production.ts)先生成 Harness 类型声明，再编译插件。插件目录的 `package-lock.json` 缺少两个目录选择器包和部分对等依赖，因此不支持单独运行 `npm ci`。Gateway 测试另用只转译的配置。
+
 - **开发（源码工作区）：** 使包可解析（链接进 profile / 工作区 `node_modules`），然后带补丁启动：`pnpm dsh web --patch plugins/dsh-directory-guard/cordis.patch.yml`。
 - **生产（钉死版本的 npm dsh）：** `dsh plugin --profile <name> add <本包>`，安装进 profile 并激活其 `dsh.bundle` 补丁。
 

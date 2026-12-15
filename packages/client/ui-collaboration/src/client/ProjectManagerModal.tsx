@@ -21,6 +21,8 @@ export interface ProjectManagerModalProps {
   currentUserId: number
   t: (key: CollaborationKey, params?: Record<string, string | number>) => string
   createProject?: (name: string, nodeId?: CollaborationComputerId) => Promise<number>
+  /** Verify the created project in the current roster or retry its read. */
+  checkCreatedProject?: (projectId: number, refresh: boolean) => Promise<boolean>
   listComputers?: () => Promise<CollaborationComputer[]>
   initialNodeId?: string
   /** Only this computer is available when this entry has local scope. */
@@ -86,11 +88,12 @@ async function readInvitations(
 export function ProjectManagerModal({
   open, mode, projectId, projectName, canManage = false, steward = false, currentUserId, t,
   initialScope = 'current', initialView = 'received',
-  createProject, listComputers, initialNodeId, allowedNodeId,
+  createProject, checkCreatedProject, listComputers, initialNodeId, allowedNodeId,
   listInvitations, inviteMember, acceptInvitation, listUsers, onCreated, onClose,
 }: ProjectManagerModalProps) {
   const id = useId()
   const [name, setName] = useState('')
+  const [created, setCreated] = useState<number>()
   const [username, setUsername] = useState('')
   const [memberMode, setMemberMode] = useState<'ro' | 'rw'>('rw')
   const [invitations, setInvitations] = useState<ProjectInvitation[]>([])
@@ -143,6 +146,7 @@ export function ProjectManagerModal({
   useEffect(() => {
     if (!open) return
     setName('')
+    setCreated(undefined)
     if (mode === 'create') setNodeId('')
     setUsername('')
     setMemberMode('rw')
@@ -198,12 +202,13 @@ export function ProjectManagerModal({
     let active = true
     setLoadingUsers(true)
     setUsersError(false)
-    void listUsers()
+    setUsers([])
+    void listUsers(projectId)
       .then((next) => { if (active) setUsers(next) })
       .catch(() => { if (active) setUsersError(true) })
       .finally(() => { if (active) setLoadingUsers(false) })
     return () => { active = false }
-  }, [open, mode, canInvite, listUsers, usersReload])
+  }, [open, mode, canInvite, listUsers, projectId, usersReload])
 
   const refreshAfterMutation = async (failure: CollaborationKey): Promise<void> => {
     if (listInvitations === undefined) return
@@ -229,13 +234,15 @@ export function ProjectManagerModal({
 
   const submitCreate = async (event: SyntheticEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (busy || unavailableComputer || createProject === undefined || name.trim() === ''
+    if (busy || created !== undefined || unavailableComputer || createProject === undefined || name.trim() === ''
       || listComputers !== undefined && (loadingComputers || nodeId === '')) return
     setBusy(true)
     setError(undefined)
     try {
-      onCreated(await (listComputers === undefined && initialNodeId === undefined
-        ? createProject(name.trim()) : createProject(name.trim(), nodeId === '' ? undefined : nodeId)))
+      const project = await (listComputers === undefined && initialNodeId === undefined
+        ? createProject(name.trim()) : createProject(name.trim(), nodeId === '' ? undefined : nodeId))
+      if (checkCreatedProject === undefined || await checkCreatedProject(project, false)) onCreated(project)
+      else setCreated(project)
     } catch (nextError) {
       setError(errorText(nextError, t))
     } finally {
@@ -285,7 +292,7 @@ export function ProjectManagerModal({
 
   const invitedMemberIds = new Set<number>()
   for (const invitation of invitations) {
-    if (hasLoadedScope && invitation.projectId === projectId && invitation.invitee.id !== currentUserId) {
+    if (hasLoadedScope && invitation.projectId === projectId && invitation.status === 'pending' && invitation.invitee.id !== currentUserId) {
       invitedMemberIds.add(invitation.invitee.id)
     }
   }
@@ -294,7 +301,9 @@ export function ProjectManagerModal({
     && `${user.displayName} ${user.username}`.toLowerCase().includes(normalizedUserQuery))
   const selectedUser = users.find(user => user.username === username)
   const visibleInvitations = invitations.filter(invitation => (
-    (direction === 'received' ? invitation.invitee.id === currentUserId : invitation.invitee.id !== currentUserId)
+    (direction === 'received'
+      ? invitation.invitee.id === currentUserId
+      : invitation.invitee.id !== currentUserId && (scope === 'all' || invitation.projectId === projectId))
     && (!pendingOnly || invitation.status === 'pending')
   ))
   const backToList = (): void => { setPickerOpen(false); setError(undefined); setOutcome(undefined); setView('list') }
@@ -305,6 +314,23 @@ export function ProjectManagerModal({
     : view === 'compose' ? t('manager.composeTitle') : t('manager.invitationCenter')
   const fieldBlocked = busy || loadingUsers || loadingInvitations || usersError
     || (listInvitations !== undefined && (!hasLoadedScope || scope !== 'current' || loadError !== undefined))
+
+  if (mode === 'create' && created !== undefined) {
+    const retry = async (): Promise<void> => {
+      setBusy(true)
+      try {
+        if (await checkCreatedProject?.(created, true)) onCreated(created)
+      } finally {
+        setBusy(false)
+      }
+    }
+    return (
+      <CollaborationDialog open={open} title={title} busy={busy} onClose={onClose} closeLabel={t('manager.close')}
+        footer={<Button disabled={busy} onClick={() => { void retry() }}>{t('manager.retry')}</Button>}>
+        <p role="status">{t('manager.createdPending', { id: created })}</p>
+      </CollaborationDialog>
+    )
+  }
 
   return (
     <CollaborationDialog open={open} title={title} busy={busy} onClose={onClose}

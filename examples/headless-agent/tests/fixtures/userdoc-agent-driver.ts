@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** Snapshot-only driver for model-facing personal-document discovery and read. */
 
+import { utimes } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import type { Context } from '@deepseek-ai/cordis'
 import { boot, installFailLoud, loadEnv, resolveConfigPath } from '@deepseek-ai/dsh-app-boot'
@@ -47,7 +48,12 @@ try {
   await agent.whenIdle()
 
   const annualTarget = await ctx.userDocs.resolveTarget({ name: 'annual.txt' })
-  await ctx.userDocs.save(annualTarget, stream('Revenue: 42\nForecast: 50\n'))
+  await ctx.userDocs.save(annualTarget, stream('Revenue: 420\nForecast: 50\n'))
+  // The continuation in the replay identifies this exact document version.
+  await utimes(annualTarget.path, 1_700_000_000, 1_700_000_000)
+  const outlineTarget = await ctx.userDocs.resolveTarget({ name: 'annual-outline.txt' })
+  await ctx.userDocs.save(outlineTarget, stream('Draft outline\n'))
+  await utimes(outlineTarget.path, 1_700_000_010, 1_700_000_010)
   const notesTarget = await ctx.userDocs.resolveTarget({ name: 'notes.txt' })
   await ctx.userDocs.save(notesTarget, stream('Private notes\n'))
 

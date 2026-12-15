@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-document-storage-registration.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-document-storage-registration.md
+document:
+  en: 4bcda2b349b2b2e3c1177759d258403cd3351867
+  zh: 6661095ca99212c20e9edfa52bbaffb80696b12f
+/agent-note-resume-an-interrupted-document-directory-registration:
+  en: df719d2395de27b0
+  zh: c01c931893b803f0
+/agent-note-resume-an-interrupted-document-directory-registration/problem:
+  en: 96fdd6ea064aa4dc
+  zh: ed24989c6eb7b272
+/agent-note-resume-an-interrupted-document-directory-registration/decision:
+  en: 60f1f2a13c813354
+  zh: 61a5bdf7537ed5d9
+/agent-note-resume-an-interrupted-document-directory-registration/alternatives-considered:
+  en: 6ac29acbabb16f35
+  zh: 3d4c9dbad5af4eb3
+/agent-note-resume-an-interrupted-document-directory-registration/consequences:
+  en: 7f39495f3b787bfa
+  zh: c92923ca07b47201

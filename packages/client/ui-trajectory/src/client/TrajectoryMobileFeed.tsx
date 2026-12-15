@@ -38,7 +38,7 @@ export interface TrajectoryMobileRequestInfo {
   seq?: number
 }
 
-/** One visible or separator entry in the compact feed. */
+/** One event or standalone request in the compact feed. */
 export interface TrajectoryMobileFeedItem {
   record: TrajectoryMobileRecord
   position: number
@@ -114,6 +114,7 @@ function kindIcon(kind: TrajectoryCellKind): ReactNode {
 
 function stateOf(record: TrajectoryMobileRecord): RecordState {
   if (record.cell.isError) return 'error'
+  if (record.cell.kind === 'message' && record.cell.assistantMetrics?.completedTime === null) return 'running'
   if (record.cell.kind === 'compacted' && record.cell.timeSeconds === null) return 'running'
   if (
     (record.cell.kind === 'tool' || record.cell.kind === 'subtool')
@@ -181,12 +182,12 @@ function turnLabel(record: TrajectoryMobileRecord): string | undefined {
   return `#${record.turn}`
 }
 
-function itemClass(item: TrajectoryMobileFeedItem, selected: boolean): string {
+function itemClass(item: TrajectoryMobileFeedItem, selected: boolean, state: RecordState): string {
   const classes = [css.item]
   if (selected) classes.push(css.itemSelected)
   if (item.record.collapsedSummaryKind !== undefined) classes.push(css.itemSummary)
-  if (item.record.cell.isError) classes.push(css.itemError)
-  if (stateOf(item.record) === 'running') classes.push(css.itemRunning)
+  if (state === 'error') classes.push(css.itemError)
+  if (state === 'running') classes.push(css.itemRunning)
   return classes.join(' ')
 }
 
@@ -245,29 +246,30 @@ export function TrajectoryMobileFeed({
       {items.map((item) => {
         const record = item.record
         const request = requestLabel(item, t)
-        const state = stateOf(record)
-        const selected = selectedIndex === record.cell.index
+        const requestOnly = record.cell.requestOnly === true
+        const state = requestOnly
+          ? item.requestInfo?.status ?? (record.cell.isError ? 'error' : record.cell.timeSeconds === null ? 'running' : 'complete')
+          : stateOf(record)
+        const selected = requestOnly ? item.requestSelected : selectedIndex === record.cell.index
         const outside = timelineFocusIndexes !== null
           && record.collapsedSummaryKind === undefined
           && !timelineFocusIndexes.has(record.cell.index)
-        if (record.cell.requestOnly === true) {
-          return (
-            <div
-              key={`${trajectoryRecordId(record.cell)}-boundary`}
-              className={css.boundary}
-              data-trajectory-row-key={trajectoryRecordId(record.cell)}
-              aria-hidden="true"
-            />
-          )
+        const selectRequest = (): void => {
+          onRequestSelect({
+            turn: record.turn,
+            group: record.group,
+            ...(item.requestInfo?.seq === undefined ? {} : { seq: item.requestInfo.seq }),
+          })
         }
+        const title = requestOnly ? request ?? t('request.noContent') : titleOf(record)
         const result = resultText(record.cell)
         const time = timeLabel(record.cell)
         const duration = formatElapsedSeconds(record.cell.timeSeconds, t)
         const turn = turnLabel(record)
         const ariaLabel = [
-          request,
+          requestOnly ? undefined : request,
           t(KIND_LABEL_KEY[record.cell.kind]),
-          titleOf(record),
+          title,
           statusLabel(state, t),
           duration === '—' ? undefined : duration,
           time,
@@ -276,7 +278,7 @@ export function TrajectoryMobileFeed({
         return (
           <div
             key={trajectoryRecordId(record.cell) + (summary ? `-${record.collapsedSummaryKind}` : '')}
-            className={itemClass(item, selected)}
+            className={itemClass(item, selected, state)}
             data-trajectory-row-key={trajectoryRecordId(record.cell)}
             data-record-index={record.cell.index}
             data-kind={record.cell.kind}
@@ -291,7 +293,7 @@ export function TrajectoryMobileFeed({
             aria-setsize={logicalCount}
             aria-posinset={item.position + 1}
           >
-            {request !== undefined && (
+            {!requestOnly && request !== undefined && (
               <button
                 type="button"
                 className={requestMarkerClass(item)}
@@ -300,11 +302,7 @@ export function TrajectoryMobileFeed({
                 onClick={(event) => {
                   event.stopPropagation()
                   focusWithoutRing(event.currentTarget)
-                  onRequestSelect({
-                    turn: record.turn,
-                    group: record.group,
-                    ...(item.requestInfo?.seq === undefined ? {} : { seq: item.requestInfo.seq }),
-                  })
+                  selectRequest()
                 }}
               >
                 <span aria-hidden="true">{item.request}</span>
@@ -317,6 +315,10 @@ export function TrajectoryMobileFeed({
               aria-pressed={selected}
               onClick={(event) => {
                 focusWithoutRing(event.currentTarget)
+                if (requestOnly) {
+                  selectRequest()
+                  return
+                }
                 if (summary) {
                   if (record.collapsedSummaryKind === 'turn' && record.turn !== null) onToggleTurn(record.turn)
                   else onToggleAssistant(trajectoryRecordId(record.cell))
@@ -332,7 +334,7 @@ export function TrajectoryMobileFeed({
               <span className={css.copy}>
                 <span className={css.primaryLine}>
                   <span className={css.kindLabel}>{t(KIND_LABEL_KEY[record.cell.kind])}</span>
-                  <span className={css.title} title={titleOf(record)}>{titleOf(record)}</span>
+                  <span className={css.title} title={title}>{title}</span>
                 </span>
                 <span className={css.metaLine}>
                   <span className={`${css.statusDot} ${css[`status${state}`]}`} aria-hidden="true" />

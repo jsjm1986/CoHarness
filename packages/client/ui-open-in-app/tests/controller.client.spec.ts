@@ -26,14 +26,26 @@ describe('OpenInAppController availability', () => {
     expect(controller.apps.getSnapshot()).toEqual(['finder'])
   })
 
-  it('publishes an empty list for a non-OK availability answer and for a non-array payload', async () => {
+  it('retries a temporary catalog failure and caches the first confirmed list', async () => {
+    const fetcher = vi.fn(async () => jsonResponse({ apps: ['finder'] }))
+      .mockRejectedValueOnce(new Error('offline'))
+    const controller = new OpenInAppController(fetcher)
+    await controller.load()
+    await Promise.all([controller.load(), controller.load()])
+    await controller.load()
+    expect(controller.apps.getSnapshot()).toEqual(['finder'])
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+
+  it('publishes a retryable error for a non-OK availability answer and for a non-array payload', async () => {
     const failing = new OpenInAppController(async () => jsonResponse({}, 500))
     await failing.load()
-    expect(failing.apps.getSnapshot()).toEqual([])
+    expect(failing.apps.getSnapshot()).toBe('failed')
 
     const malformed = new OpenInAppController(async () => jsonResponse({ apps: 'nope' }))
     await malformed.load()
-    expect(malformed.apps.getSnapshot()).toEqual([])
+    expect(malformed.apps.getSnapshot()).toBe('failed')
   })
 
   it('requests the document-relative availability route', async () => {

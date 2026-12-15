@@ -90,7 +90,12 @@ function encodeData(serialized: string): string | Uint8Array {
   return compressed.length < bytes.length ? compressed : serialized
 }
 
-function decodeData(value: string | Uint8Array): string {
+/**
+ * Decode a size-limited SQLite event cell for live storage and offline conversion.
+ * @param value - JSON text or dictionary-compressed bytes.
+ * @returns the decoded JSON text.
+ */
+export function decodeData(value: string | Uint8Array): string {
   if (typeof value === 'string') {
     assertDataSize(Buffer.byteLength(value))
     return value

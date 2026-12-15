@@ -103,6 +103,7 @@ export class FsSandboxController {
       { requestedMode: args.sandbox_permissions, justification: args.justification, effectiveMode: policy.mode, subject: 'operation' },
       {
         approver: this.ctx.get('approval'),
+        humanApprovalDisabled: this.humanApprovalDisabled(exec),
         agent: exec.agent,
         callId: exec.callId,
         toolName,
@@ -113,32 +114,38 @@ export class FsSandboxController {
   }
 
   /**
-   * Map a thrown provider error for the model: a `FS_SANDBOX_DENIED` becomes a
-   * `FsError` whose text is the shared `[sandbox: …]` denial marker plus the
-   * same-turn escalation hint, so a policy denial reads identically to bash's
-   * WHILE keeping the structured `FS_SANDBOX_DENIED` code — `ToolRuntime`
-   * populates `result.error` only for `HarnessError` instances, so a plain
-   * `Error` would strip the code retry/observers key off. Any other error
-   * passes through unchanged. A `FS_SANDBOX_DENIED` only arises under a
-   * confining backend, which always advertises the escalation fields, so the
-   * hint always applies here.
-   * @param error - the error thrown by the mutation.
-   * @param policy - the policy stamped onto the call (names the mode in the marker).
-   * @returns the error to throw — the marker `FsError` for a sandbox denial, else the original.
+   * Whether the session automatically rejects approval requests.
+   * @param exec - context of the operation being described.
+   * @returns true when no human can be asked under the session policy.
    */
-  mapError(error: FsError, policy: SandboxExecutionPolicy | undefined): FsError
+  private humanApprovalDisabled(exec: ToolExecution): boolean {
+    return exec.agent !== undefined && this.ctx.get('approval')?.effectivePolicy(exec.agent.session) === 'never'
+  }
+
   /**
-   * Map a caught value, preserving failures other than sandbox denials.
+   * Keep the denial code and describe the options available to this session.
    * @param error - value thrown by a mutation.
    * @param policy - policy stamped onto the call, when applicable.
+   * @param exec - calling session for the diagnostic.
    * @returns the denial marker error, or the unchanged caught value.
    */
-  mapError(error: unknown, policy: SandboxExecutionPolicy | undefined): unknown
-  mapError(error: unknown, policy: SandboxExecutionPolicy | undefined): unknown {
+  mapError(error: FsError, policy: SandboxExecutionPolicy | undefined, exec: ToolExecution): FsError
+  /**
+   * Preserve unrelated failures when mapping an untyped exception.
+   * @param error - caught value.
+   * @param policy - sandbox mode used by the operation.
+   * @param exec - session context for the message.
+   * @returns the denial diagnostic or the original value.
+   */
+  mapError(error: unknown, policy: SandboxExecutionPolicy | undefined, exec: ToolExecution): unknown
+  mapError(error: unknown, policy: SandboxExecutionPolicy | undefined, exec: ToolExecution): unknown {
     if (!(error instanceof FsError) || error.code !== 'FS_SANDBOX_DENIED') return error
     // A FS_SANDBOX_DENIED only arises under a confining backend, whose tool
     // path always resolves a policy before mutation.
     const mode = (policy as SandboxExecutionPolicy).mode
-    return new FsError(`${sandboxDenialMarker(mode)}\n${escalationHintMarker('operation')}`, 'FS_SANDBOX_DENIED', { cause: error })
+    const hint = this.humanApprovalDisabled(exec)
+      ? '[sandbox: this session does not allow human approval. Stop and explain the denial.]'
+      : escalationHintMarker('operation')
+    return new FsError(`${sandboxDenialMarker(mode)}\n${hint}`, 'FS_SANDBOX_DENIED', { cause: error })
   }
 }

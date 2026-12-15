@@ -7,12 +7,12 @@
  * and replacement is the intended semantic here — unlike the session-log
  * backend's link()+unlink() no-clobber protocol, a unit file has exactly one
  * writer per process and last-write-wins is correct. After the rename the
- * parent directory is fsynced on POSIX so the new entry is crash-durable.
+ * backend attempts to sync the containing directory on POSIX.
  * @module @deepseek-ai/dsh-storage-json/src/atomic
  */
 
-import { open, rename, rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { mkdir, open, rename, rm } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 const WINDOWS_TRANSIENT_RENAME_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
@@ -67,7 +67,37 @@ export async function renameOverTarget(
 }
 
 /**
+ * Create the storage directory and its missing parents.
+ * @param path - directory that will contain a unit or its documents.
+ * @returns after attempting to sync each newly created entry in its parent on POSIX.
+ */
+export async function ensureStorageDirectory(path: string): Promise<void> {
+  const first = await mkdir(path, { recursive: true, mode: 0o700 })
+  if (first === undefined || process.platform === 'win32') return
+  const existing = dirname(resolve(first))
+  let current = resolve(path)
+  while (current !== existing && current !== dirname(current)) {
+    current = dirname(current)
+    try {
+      await fsyncDirectory(current)
+    } catch {
+      // Some filesystems do not support directory sync. Still try the remaining parents.
+    }
+  }
+}
+
+async function cleanupAfterFailure(cleanup: () => Promise<void>): Promise<void> {
+  try {
+    await cleanup()
+  } catch {
+    // Preserve the original error if closing or removing the temporary file also fails.
+  }
+}
+
+/**
  * Durably replace `path` with `data`.
+ * Before replacement, the first failure propagates even if closing or
+ * removing the temporary file also fails. A temporary file may remain.
  * @param path - Absolute target file path.
  * @param data - Full new file content.
  * @returns resolution once the replacement is committed; the post-commit
@@ -81,12 +111,14 @@ export async function writeAtomic(path: string, data: string): Promise<void> {
     try {
       await handle.writeFile(data, 'utf8')
       await handle.sync()
-    } finally {
-      await handle.close()
+    } catch (error) {
+      await cleanupAfterFailure(() => handle.close())
+      throw error
     }
+    await handle.close()
     await renameOverTarget(tmp, path)
   } catch (error) {
-    await rm(tmp, { force: true })
+    await cleanupAfterFailure(() => rm(tmp, { force: true }))
     throw error
   }
   try {

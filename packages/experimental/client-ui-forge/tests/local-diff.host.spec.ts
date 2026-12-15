@@ -546,6 +546,12 @@ describe('localChanges', () => {
       ],
     })
 
+    await writeFile(join(repo, 'extra.txt'), 'extra')
+    const limited = await localChanges(ctx, { ...CONFIG, maxUntrackedFiles: 1 },
+      plainSession(repo), await inspected(ctx, repo), null, signal)
+    expect(limited?.omitted).toBe(1)
+    expect(limited?.files.at(-1)?.path).toBe('extra.txt')
+
     const plain = await repository(await directory(), 'plain')
     const other = await context(plain)
     await expect(localChanges(other, CONFIG, plainSession(plain), await inspected(other, plain), null, signal)).resolves.toBeNull()

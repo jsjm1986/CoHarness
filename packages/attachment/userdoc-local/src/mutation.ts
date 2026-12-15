@@ -532,9 +532,10 @@ export class DocumentMutationExecutor {
           await ensureIdentityDirectory(this.storage, 'trash')
         }
         await assertNestedDirectories(this.storage.fileRoot(target), dirname(target), DOCUMENT_TARGET_CONFLICT_CODE)
-        try { await anchor.publish(target) } catch (error) {
-          if (fresh) {
-            // No ordinary mutation has preceded this first exclusive publication.
+        const publication = { linked: false }
+        try { await anchor.publish(target, () => { publication.linked = true }) } catch (error) {
+          // After the link exists, recovery needs the retained object even if verification failed.
+          if (fresh && !publication.linked) {
             try { await anchor.release(); this.store.abandon(pending) } catch (cleanupError) {
               throw new AggregateError([error, cleanupError], 'Document publication and intent cleanup failed.')
             }

@@ -21,6 +21,18 @@ describe('logical Session format catalog', () => {
     expect(result.header).toMatchObject({ version: 7, id: 'old', createdAt: 1 })
   })
 
+  it.each([0, 1, 2, 3, 4, 5, 6, 7])('resolves the code preset at the V2 upgrade only for source v%i', (version) => {
+    const source = { version, id: 'preset', createdAt: 1, agentPreset: 'code', isSeeded: false }
+    const row = event('agent-preset/selected', 0, { agentPreset: 'code' })
+    const agentPreset = version < 3 ? 'ptc' : 'code'
+    const restored = migrate(source, [row])
+    expect(restored.header.agentPreset).toBe(agentPreset)
+    expect(restored.events).toMatchObject([{ data: { agentPreset } }])
+    expect(sessionLogicalFormatCatalog.readHeader(source)).toMatchObject({ header: { agentPreset } })
+    expect(source.agentPreset).toBe('code')
+    expect(row.data).toEqual({ agentPreset: 'code' })
+  })
+
   it('refuses newer generations before body decoding', () => {
     expect(sessionLogicalFormatCatalog.readHeader({ version: 8, id: 'newer', createdAt: 1 })).toMatchObject({
       status: 'unsupported',

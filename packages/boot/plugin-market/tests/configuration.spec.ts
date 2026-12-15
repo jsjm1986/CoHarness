@@ -66,6 +66,14 @@ it('saves index sources without remounting, announces them, and restores them at
     const market = ctx.get('pluginMarket')!
     expect(market.listIndexes()).toEqual([{ url: 'https://first.example/index.json' }])
     await expect(market.indexOptions()).resolves.toBeNull()
+    const manager = ctx.pluginManager
+    assert(manager instanceof StubPluginManager)
+    manager.approved = []
+    await expect(market.setIndexes(['https://new.example/index.json'])).rejects.toThrow('Choose an index approved by the operator.')
+    expect(market.listIndexes()).toEqual([{
+      url: 'https://first.example/index.json', error: 'The operator has not approved this index.',
+    }])
+    manager.approved = undefined
     const fiberOf = (): unknown => [...ctx!.loader.entries()].find(entry => entry.options.id === 'plugin-market')?.fiber
     const fiber = fiberOf()
     let changes = 0
@@ -78,8 +86,6 @@ it('saves index sources without remounting, announces them, and restores them at
     const saved = readFileSync(join(home, 'settings.yaml'), 'utf8')
     expect(saved).toContain('plugin-market')
     expect(saved).toContain('https://second.example/index.json')
-    const manager = ctx.pluginManager
-    assert(manager instanceof StubPluginManager)
     manager.approved = ['https://first.example/index.json']
     manager.canManage = false
     await expect(market.indexOptions()).rejects.toThrow('Profile management is unavailable.')

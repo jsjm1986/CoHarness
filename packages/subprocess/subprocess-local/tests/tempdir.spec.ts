@@ -1,11 +1,16 @@
 /** Platform-specific fallback for private process directories. */
 import { mkdtempSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { privateTemporaryDirectory } from '../src/tempdir.ts'
 
 vi.mock('node:fs', () => ({ mkdtempSync: vi.fn() }))
 vi.mock('node:os', () => ({ tmpdir: () => 'configured-temp' }))
+
+it('resolves a relative temporary root before preparing the launch path', () => {
+  vi.mocked(mkdtempSync).mockReset().mockImplementation(prefix => prefix + 'sample')
+  expect(privateTemporaryDirectory('private-')).toBe(join(resolve('configured-temp'), 'private-sample'))
+})
 
 it.each(['win32', 'darwin', 'linux'])('handles an unavailable configured temp directory on %s', (platform) => {
   const failure = new Error('temporary directory unavailable')
@@ -20,7 +25,7 @@ it.each(['win32', 'darwin', 'linux'])('handles an unavailable configured temp di
       expect(open()).toBe('created')
       expect(create).toHaveBeenNthCalledWith(2, join('/tmp', 'private-'))
     }
-    expect(create).toHaveBeenNthCalledWith(1, join('configured-temp', 'private-'))
+    expect(create).toHaveBeenNthCalledWith(1, join(resolve('configured-temp'), 'private-'))
   } finally {
     vi.unstubAllGlobals()
   }

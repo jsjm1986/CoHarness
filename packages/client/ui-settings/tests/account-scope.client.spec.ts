@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createBrowserAccountPreferencesTransport } from '@deepseek-ai/dsh-client-connection/client'
 import type {
   AccountPreferenceMutation, AccountPreferencesTransport, AccountPreferencesView,
 } from '@deepseek-ai/dsh-client-connection/client'
@@ -533,20 +534,24 @@ describe('account settings scope', () => {
     await scope.dispose()
   })
 
-  it('does not publish a response that settles after disposal', async () => {
+  it('drains the current write without publishing it or starting queued writes after disposal', async () => {
     const pending = deferred<AccountPreferencesView>()
+    const mutate = vi.fn(async () => pending.promise)
     const api: AccountPreferencesTransport = {
       describe: async () => structuredClone(initial),
-      mutate: async () => pending.promise,
+      mutate,
     }
     const mirror = new AccountPreferencesMirror(api)
     const scope = new AccountSettingsScopeController(api, { namespace: 'ui-theme' }, mirror)
     await mirror.ensure()
     const write = scope.set('preference', 'dark')
     await vi.waitFor(() => { expect(scope.getSnapshot().write.status).toBe('saving') })
+    const queued = scope.set('preference', 'light')
     const disposed = scope.dispose()
     pending.resolve(structuredClone(initial))
-    await Promise.all([write, disposed])
+    await Promise.all([write, queued, disposed])
+    await scope.set('preference', 'system')
+    expect(mutate).toHaveBeenCalledOnce()
     expect(scope.getSnapshot().write.status).toBe('saving')
   })
 
@@ -838,6 +843,29 @@ describe('account settings scope', () => {
       recovery.resolve(current)
       failureRead.resolve(current)
       await Promise.allSettled([...work, scope.dispose()])
+      await mirror.dispose()
+    }
+  })
+
+  it('keeps account writes off the Host when an intermediary serves a temporary page', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response('<html>Back soon</html>', { headers: { 'content-type': 'text/html' } }))
+      .mockResolvedValueOnce(Response.json(initial))
+    const api = createBrowserAccountPreferencesTransport(fetcher)
+    const mirror = new AccountPreferencesMirror(api)
+    const account = new AccountSettingsScopeController(api, { namespace: 'ui-theme' }, mirror)
+    const host = { ...hostScope(), set: vi.fn(async () => {}) }
+    const scope = new AccountOrHostSettingsScopeController(account, host, mirror, 'ui-theme')
+    try {
+      await mirror.ensure()
+      await scope.set('preference', 'dark')
+      expect(host.set).not.toHaveBeenCalled()
+      expect(scope.getSnapshot()).toMatchObject({ mode: 'account', status: 'unavailable', writable: false })
+      await mirror.ensure()
+      expect(scope.getSnapshot()).toMatchObject({ mode: 'account', status: 'ready', writable: true })
+      expect(fetcher).toHaveBeenCalledTimes(2)
+    } finally {
+      await scope.dispose()
       await mirror.dispose()
     }
   })

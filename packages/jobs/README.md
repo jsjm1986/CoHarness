@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The jobs group is the background-work capability family: tools that run long work register it as a job, and the owning agent can read, wait on, list, and cancel it without blocking its own turn. Jobs belong to the agent session that started them, so one agent never sees another's work, and completion is delivered to the owning agent in-session instead of polled. The group splits into the registry contract (`jobs`), its process-local storage (`jobs-local`), and the model-facing control tools with completion notices (`tool-jobs`).
+Tools register long-running work as background jobs. The agent can list its jobs, request cancellation, and read their output. A `job_output` read returns immediately by default. With `wait: true`, the call waits for completion, timeout or cancellation. On supported drivers, user steering can also end the wait. A timeout leaves the job running. Each job belongs to the session that started it and sends completion notices there. The group provides the registry interface (`jobs`), process-local storage (`jobs-local`) and controls with completion notices (`tool-jobs`).
 
 ## Table of Contents
 

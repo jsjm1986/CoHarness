@@ -909,6 +909,7 @@ export class CollaborationClient {
   private readonly conversationLoads = new Map<string, ConversationRead>()
   private readonly conversationRefreshPending = new Set<string>()
   private membershipRevision = 0
+  private readonly projectNameReads = new Map<number, symbol>()
   private contextLoad: { promise: Promise<void>; controller: AbortController } | undefined
   private disposed = false
   private environmentLoad: {
@@ -1184,7 +1185,7 @@ export class CollaborationClient {
       .map(sessionId => this.loadConversation(sessionId, { force: true })))
   }
 
-  /** Read the next names and roots for one selected computer. A new account or permission snapshot cannot adopt an old result.
+  /** Read names and roots for one computer. Each project accepts only its latest read in the same membership revision.
    * @param nodeId - computer explicitly chosen in the space selector.
    * @param ids - up to 32 visible project memberships, or just the active project.
    * @param signal - selector lifetime.
@@ -1204,26 +1205,37 @@ export class CollaborationClient {
     const active = AbortSignal.any([signal, this.abortController.signal])
     const current = (): boolean => this.membershipRevision === revision && this.getSnapshot().contextVerified
       && this.getSnapshot().context?.user.id === context.user.id
-    const rows = await this.transport.loadProjectMetadata(nodeId, references, active).catch((cause: unknown) => {
-      if (!active.aborted && current()) this.store.update((draft) => {
-        hideOwnerProjectNames(draft.context, row => row.nodeId === nodeId && ids.includes(row.projectId))
-      })
-      throw cause
-    })
     active.throwIfAborted()
-    if (!current()) throw new Error('Project membership changed')
-    const verified = new Map(rows.map(row => [row.projectId, row]))
-    this.store.update((draft) => {
-      if (!draft.context) return
-      for (const project of draft.context.projects) {
-        const name = verified.get(project.projectId)
-        if (!name || project.nodeId !== name.nodeId || !project.metadataOnNode) continue
-        project.name = name.name
-        project.path = name.rootPath
-        project.ownerDisplayLoaded = true
-        if (draft.context.scope.kind === 'project' && draft.context.scope.projectId === project.projectId) draft.context.scope.projectName = name.name
+    const read = Symbol()
+    const owns = (projectId: number) => this.projectNameReads.get(projectId) === read
+    for (const { projectId } of references) this.projectNameReads.set(projectId, read)
+    try {
+      let rows: OwnerProjectDisplay[]
+      try {
+        rows = await this.transport.loadProjectMetadata(nodeId, references, active)
+      } catch (cause) {
+        if (!active.aborted && current()) this.store.update((draft) => {
+          hideOwnerProjectNames(draft.context, row => row.nodeId === nodeId && owns(row.projectId))
+        })
+        throw cause
       }
-    })
+      active.throwIfAborted()
+      if (!current()) throw new Error('Project membership changed')
+      const verified = new Map(rows.map(row => [row.projectId, row]))
+      this.store.update((draft) => {
+        if (!draft.context) return
+        for (const project of draft.context.projects) {
+          const name = verified.get(project.projectId)
+          if (!name || !owns(project.projectId) || project.nodeId !== name.nodeId || !project.metadataOnNode) continue
+          project.name = name.name
+          project.path = name.rootPath
+          project.ownerDisplayLoaded = true
+          if (draft.context.scope.kind === 'project' && draft.context.scope.projectId === project.projectId) draft.context.scope.projectName = name.name
+        }
+      })
+    } finally {
+      for (const { projectId } of references) if (owns(projectId)) this.projectNameReads.delete(projectId)
+    }
   }
 
   /**
@@ -1379,6 +1391,18 @@ export class CollaborationClient {
     if (this.abortController.signal.aborted) throw new CollaborationRequestError(499, 'client-disposed')
     await this.load(true)
     return result.projectId
+  }
+
+  /**
+   * Check whether a confirmed creation is visible in the verified project list.
+   * @param projectId - id returned by creation.
+   * @param refresh - request a new context read on explicit retry.
+   * @returns whether the project is available for selection.
+   */
+  async checkCreatedProject(projectId: number, refresh: boolean): Promise<boolean> {
+    if (refresh) await this.load(true)
+    const state = this.getSnapshot()
+    return !this.disposed && state.contextVerified && state.context?.projects.some(project => project.projectId === projectId) === true
   }
 
   /**

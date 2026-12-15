@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-shortcut-save-and-refresh.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-shortcut-save-and-refresh.md
+document:
+  en: 27a788605f8c7edcf158324c3c72596947ac30a1
+  zh: 8495884f1ff0dcd914e5376623a14914131bd7fe
+/agent-note-shortcut-save-and-refresh:
+  en: 73c55c77617200c8
+  zh: ca3ea1e599b8fa07
+/agent-note-shortcut-save-and-refresh/problem:
+  en: ea215dde9d4f4992
+  zh: d5a17c19828b53c6
+/agent-note-shortcut-save-and-refresh/decision:
+  en: 65ba756f58456451
+  zh: fc96d287d1ed8094
+/agent-note-shortcut-save-and-refresh/alternatives-considered:
+  en: 8fb200c3bd891943
+  zh: 1ba1e186a59b4642
+/agent-note-shortcut-save-and-refresh/consequences:
+  en: 8fc8e12add631d1c
+  zh: ef652dfe7b366bcd

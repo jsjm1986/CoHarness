@@ -308,7 +308,7 @@ describe('ProjectDetailPage', () => {
 
   it('keeps rename failures and the submitted name in the dialog, then permits correction', async () => {
     const user = userEvent.setup()
-    vi.mocked(api.renameProject).mockRejectedValueOnce(new Error('项目名称已存在')).mockResolvedValueOnce(undefined)
+    vi.mocked(api.renameProject).mockRejectedValueOnce(new Error('duplicate project name')).mockResolvedValueOnce(undefined)
     renderPage()
     await screen.findByRole('heading', { name: 'People' })
     await user.click(screen.getByRole('button', { name: '重命名' }))
@@ -316,7 +316,7 @@ describe('ProjectDetailPage', () => {
     const name = dialog.getByLabelText('项目名称') as HTMLInputElement
     await user.clear(name); await user.type(name, 'Duplicate')
     await user.click(dialog.getByRole('button', { name: '保存名称' }))
-    expect((await dialog.findByRole('alert')).textContent).toContain('项目名称已存在')
+    expect((await dialog.findByRole('alert')).textContent).toBe('项目名称已存在，请换一个名称。')
     expect(name.value).toBe('Duplicate')
     await user.clear(name); await user.type(name, 'Available')
     await user.click(dialog.getByRole('button', { name: '保存名称' }))

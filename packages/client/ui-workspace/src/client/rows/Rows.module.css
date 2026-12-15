@@ -24,8 +24,10 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
+.projectRow:focus-visible,
+.searchResultRow:focus-visible,
 .sessionRow:focus-visible {
-  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: calc(-1 * var(--dsw-focus-ring-width));
 }
 
@@ -298,6 +300,8 @@
   gap: var(--dsw-space-3);
 }
 
+.searchResultRow:hover .rowActions,
+.searchResultRow:focus-within .rowActions,
 .projectRow:hover .rowActions,
 .sessionRow:hover .rowActions,
 .projectRow.menuOpen .rowActions,
@@ -450,6 +454,7 @@
     min-height: var(--dsw-touch-target);
   }
 
+  .searchResultRow .rowActions,
   .projectRow .rowActions,
   .sessionRow .rowActions {
     display: flex;
@@ -480,6 +485,7 @@
   background: var(--dsw-alias-interactive-bg-active);
 }
 
+:global([data-viewport='compact']) .searchResultRow .rowActions,
 :global([data-viewport='compact']) .projectRow .rowActions,
 :global([data-viewport='compact']) .sessionRow .rowActions {
   display: flex;

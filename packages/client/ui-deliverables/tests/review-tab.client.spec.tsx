@@ -141,6 +141,7 @@ describe('hunk rows', () => {
 describe('ReviewTab', () => {
   function mount(options: {
     summaries?: ChangesSummaryStore
+    loadSummary?: ReviewInjected['loadChangesSummary']
     diffs?: ChangesDiffStore
     controller?: PresentedOpenController
     locale?: typeof en
@@ -163,7 +164,7 @@ describe('ReviewTab', () => {
       close: vi.fn<SidebarRightTabActions['close']>(),
     }
     const injected = {
-      loadChangesSummary: vi.fn<ReviewInjected['loadChangesSummary']>(() => Promise.resolve()),
+      loadChangesSummary: vi.fn<ReviewInjected['loadChangesSummary']>(options.loadSummary ?? (() => Promise.resolve())),
       loadChangesDiff: vi.fn<ReviewInjected['loadChangesDiff']>(() => Promise.resolve()),
       reloadPresentedHost: vi.fn<ReviewInjected['reloadPresentedHost']>(() => Promise.resolve()),
       loadPresentedApps: vi.fn<ReviewInjected['loadPresentedApps']>(),
@@ -210,6 +211,39 @@ describe('ReviewTab', () => {
       rerender: () => { view.rerender(<ReviewTab {...runtime} />) },
     }
   }
+
+  it.each(['transport', 'host'])('retries a failed summary on demand and restores the navigated file (%s)', async (failure) => {
+    const read = vi.fn(async () => Response.json(summary))
+    if (failure === 'transport') read.mockRejectedValueOnce(new Error('temporarily unavailable'))
+    else read.mockResolvedValueOnce(new Response(null, { status: 500 }))
+    const summaries = new ChangesSummaryStore(read)
+    const { view, rerender, injected } = mount({ summaries, loadSummary: summaries.load.bind(summaries), params: { index: 2 } })
+    const retry = await view.findByRole('button', { name: en['presented.retry'] })
+    expect(view.getByRole('alert').textContent).toContain(en['diff.error'])
+    expect(view.queryByText(en['diff.missing'])).toBeNull()
+    rerender()
+    expect(read).toHaveBeenCalledTimes(1)
+    fireEvent.click(retry)
+    const selector = await view.findByRole('button', { name: en['review.selectFile'] })
+    expect(selector.getAttribute('data-review-file')).toBe('notes.txt')
+    expect(injected.loadChangesSummary).toHaveBeenLastCalledWith(SESSION, 5)
+    expect(injected.loadChangesDiff).toHaveBeenCalledWith(SESSION, 5, 2)
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries a missing summary in a restored review tab only on request', async () => {
+    const read = vi.fn(async () => Response.json(summary))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    const summaries = new ChangesSummaryStore(read)
+    const { view, rerender } = mount({ summaries, loadSummary: summaries.load.bind(summaries), params: { index: 2 } })
+    expect(await view.findByText(en['diff.missing'])).toBeTruthy()
+    rerender()
+    expect(read).toHaveBeenCalledTimes(1)
+    fireEvent.click(view.getByRole('button', { name: en['presented.retry'] }))
+    const selector = await view.findByRole('button', { name: en['review.selectFile'] })
+    expect(selector.getAttribute('data-review-file')).toBe('notes.txt')
+    expect(read).toHaveBeenCalledTimes(2)
+  })
 
   it('reads the summary, opens on the navigated file, and switches files through the selector', () => {
     const summaries = new ChangesSummaryStore((url, signal) => fetch(url, { signal }))

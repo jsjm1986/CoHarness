@@ -130,14 +130,15 @@ export class SqliteKvUnit implements KvUnit {
    * a rejection so the Promise-returning contract never throws synchronously.
    */
   private settle<T>(operation: () => T): Promise<T> {
-    try {
-      this.ensureOpen()
-      return Promise.resolve(operation())
-    } catch (error) {
-      // Non-Error throws can only enter through JSON.stringify propagating a
-      // value's own toJSON throw; wrap those, preserve every real Error.
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)))
-    }
+    return new Promise<T>((resolve, reject) => {
+      try {
+        this.ensureOpen()
+        resolve(operation())
+      } catch (error) {
+        // Formatting a thrown value can itself fail. Callers receive either failure as a rejection.
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
   }
 
   private ensureOpen(): void {

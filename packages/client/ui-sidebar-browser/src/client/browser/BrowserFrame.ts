@@ -26,8 +26,12 @@ export interface BrowserFrame extends HostObservable<BrowserFrameState> {
   setDocument(document: BrowserDocument): void
   /** Remove the current prepared document. */
   clearDocument(): void
-  /** @param revision - rendered document revision. @param origin - readable final document origin, when available. */
-  reportLoaded(revision: number, origin?: string): void
+  /**
+   * @param revision - rendered document revision.
+   * @param origin - readable final document origin, when available.
+   * @param firstLoad - whether this is the newly mounted frame’s first load.
+   */
+  reportLoaded(revision: number, origin?: string, firstLoad?: boolean): void
   /** @param revision - rendered document revision whose carrier reported an error. */
   reportLoadFailed(revision: number): void
 }
@@ -46,7 +50,7 @@ export class IframeImpl implements BrowserFrame {
    */
   constructor(
     private readonly sandboxChanged: (sandboxed: boolean) => void,
-    private readonly documentLoaded: (revision: number, origin?: string) => void,
+    private readonly documentLoaded: (revision: number, origin?: string, firstLoad?: boolean) => void,
   ) {}
 
   /** @returns the immutable renderer snapshot. */
@@ -84,9 +88,13 @@ export class IframeImpl implements BrowserFrame {
     }
   }
 
-  /** @param revision - rendered document revision. @param origin - readable final document origin. */
-  reportLoaded(revision: number, origin?: string): void {
-    this.documentLoaded(revision, origin)
+  /**
+   * @param revision - rendered document revision.
+   * @param origin - readable final document origin.
+   * @param firstLoad - whether this is the newly mounted frame’s first load.
+   */
+  reportLoaded(revision: number, origin?: string, firstLoad?: boolean): void {
+    this.documentLoaded(revision, origin, firstLoad)
   }
 
   /** @param revision - rendered document revision whose iframe emitted `error`. */

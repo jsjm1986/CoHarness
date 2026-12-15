@@ -118,18 +118,29 @@ function ProjectDetail({ projectId }: { projectId: number }) {
   const t = useMemo(() => translateCopy(adminLanguage(), { zh: copyZh, en: copyEn }), [])
 
   const projectRequest = useRef<AbortController | undefined>(undefined)
-  const reload = useCallback(async (showLoading = false) => {
+  const reload = useCallback(async (showLoading = false, failedChange?: { userId: number; mode: MatrixMode; message: string }) => {
     projectRequest.current?.abort()
     const controller = new AbortController()
     projectRequest.current = controller
     if (showLoading) setLoading(true)
     try {
-      const [nextProject, nextUsers] = await Promise.all([getProject(projectId, 'members', controller.signal), listUsers()])
+      const [nextProject, nextUsers] = await Promise.all([
+        getProject(projectId, 'members', controller.signal),
+        failedChange === undefined ? listUsers() : undefined,
+      ])
       if (controller.signal.aborted) return
       setProject(nextProject)
       setRuntimeNeedsRefresh(undefined)
-      setUsers(nextUsers)
-      setError('')
+      if (nextUsers !== undefined) setUsers(nextUsers)
+      let warning = failedChange?.message ?? ''
+      if (failedChange !== undefined) {
+        const member = nextProject.members.find(row => row.userId === failedChange.userId)
+        if ((member?.mode ?? 'none') === failedChange.mode) {
+          warning = t('memberChangeVisible', { error: failedChange.message })
+          if (failedChange.mode === 'none') setRemoveTarget(null)
+        }
+      }
+      setError(warning)
       setLoading(false)
       if (nextProject.metadataOnNode) {
         try {
@@ -138,13 +149,15 @@ function ProjectDetail({ projectId }: { projectId: number }) {
         } catch (cause) {
           if (controller.signal.aborted) return
           if (cause && typeof cause === 'object' && 'status' in cause && (cause.status === 401 || cause.status === 403)) setProject(null)
-          setError(t('ownerUnavailable'))
+          setError([warning, t('ownerUnavailable')].filter(Boolean).join(' '))
         }
       }
     } catch (cause) {
       if (controller.signal.aborted) return
       setProject(null)
-      setError(messageFrom(cause))
+      setError(failedChange === undefined ? messageFrom(cause) : t('memberRefreshFailed', {
+        error: failedChange.message, reason: messageFrom(cause),
+      }))
     } finally {
       if (!controller.signal.aborted) setLoading(false)
     }
@@ -238,30 +251,17 @@ function ProjectDetail({ projectId }: { projectId: number }) {
     [assignableModels, modelAssignments],
   )
 
-  async function applyMode(userId: number, mode: GrantMode) {
+  async function applyMode(userId: number, mode: MatrixMode) {
     setPending(`member:${userId}`)
-    try {
-      await setMember(projectId, userId, mode)
-      if (!alive.current) return
-      await reload()
-    } catch (cause) {
-      if (alive.current) setError(messageFrom(cause))
-    } finally {
-      if (alive.current) setPending('')
-    }
-  }
-
-  async function confirmRemove() {
-    if (removeTarget === null) return
     setError('')
-    setPending(`member:${removeTarget.id}`)
     try {
-      await removeMember(projectId, removeTarget.id)
+      if (mode === 'none') await removeMember(projectId, userId)
+      else await setMember(projectId, userId, mode)
       if (!alive.current) return
-      setRemoveTarget(null)
+      if (mode === 'none') setRemoveTarget(null)
       await reload()
     } catch (cause) {
-      if (alive.current) setError(messageFrom(cause))
+      if (alive.current) await reload(false, { userId, mode, message: messageFrom(cause) })
     } finally {
       if (alive.current) setPending('')
     }
@@ -669,7 +669,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
                           <tr key={user.id}>
                             <td><MemberIdentity user={user} /></td>
                             <td><StatusBadge tone={user.status === 'active' ? 'success' : 'danger'}>{user.status === 'active' ? t('userActive') : t('userDisabled')}</StatusBadge></td>
-                            <td><PermissionControl user={user} mode={mode} pending={pending === `member:${user.id}`} onChange={value => changeMode(user, mode, value, setRemoveTarget, applyMode)} /></td>
+                            <td><PermissionControl user={user} mode={mode} pending={pending.startsWith('member:')} onChange={value => changeMode(user, mode, value, setRemoveTarget, applyMode)} /></td>
                           </tr>
                         )
                       })}
@@ -687,7 +687,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
                         </div>
                         <div className="mobileItemBody">
                           <span className="fieldLabel">{t('directoryAccessLabel')}</span>
-                          <PermissionControl user={user} mode={mode} pending={pending === `member:${user.id}`} onChange={value => changeMode(user, mode, value, setRemoveTarget, applyMode)} />
+                          <PermissionControl user={user} mode={mode} pending={pending.startsWith('member:')} onChange={value => changeMode(user, mode, value, setRemoveTarget, applyMode)} />
                         </div>
                       </article>
                     )
@@ -757,7 +757,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
         )}
       >
         <form id="rename-project-form" onSubmit={event => void onRename(event)}>
-          <ErrorBanner message={renameError} />
+          <ErrorBanner message={renameErrorMessage(renameError)} />
           <Field label={t('projectNameLabel')}><input className="input" required autoFocus value={projectName} onChange={event => setProjectName(event.target.value)} /></Field>
         </form>
       </Dialog>
@@ -787,7 +787,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
         error={error}
         pending={removeTarget !== null && pending === `member:${removeTarget.id}`}
         onClose={() => { if (!pending.startsWith('member:')) setRemoveTarget(null) }}
-        onConfirm={() => void confirmRemove()}
+        onConfirm={() => { if (removeTarget !== null) void applyMode(removeTarget.id, 'none') }}
       />
       <ConfirmDialog
         open={deleteOpen}
@@ -911,6 +911,15 @@ function changeMode(
     return
   }
   void applyMode(user.id, next)
+}
+
+function renameErrorMessage(message: string): string {
+  const duplicate = 'duplicate project name'
+  if (message === duplicate) return translate('renameDuplicate')
+  const prefix = duplicate + ': '
+  return message.startsWith(prefix)
+    ? translate('renameDuplicateNamed', { name: message.slice(prefix.length) })
+    : message
 }
 
 function messageFrom(cause: unknown): string {

@@ -37,7 +37,8 @@ function Rows({ nodes, depth, props }: {
   const { state, toggle, jump, menu, threadCounts, t } = props
   return nodes.map((node) => {
     const directory = node.kind === 'directory'
-    const expanded = directory && (state.query.trim() !== '' || state.collapsed[node.path] !== true)
+    const forcedOpen = directory && state.query.trim() !== ''
+    const expanded = directory && (forcedOpen || state.collapsed[node.path] !== true)
     const threads = node.kind === 'file' ? threadCounts?.get(node.path) ?? 0 : 0
     const label = node.kind === 'file' && node.file.previousPath !== null
       ? t('diff.renamedPath', { from: node.file.previousPath, path: node.path }) : node.path
@@ -45,9 +46,10 @@ function Rows({ nodes, depth, props }: {
       <Tooltip label={label} portal side="left">
         <button type="button" role={menu ? 'menuitem' : undefined} className={clsx(css.row, !directory && state.selected === node.path && css.selected)}
           style={{ paddingInlineStart: `${8 + depth * 14}px` }} aria-label={label} aria-expanded={directory ? expanded : undefined}
+          disabled={forcedOpen}
           aria-current={!directory && state.selected === node.path ? 'true' : undefined}
           onKeyDown={(event) => {
-            if (!directory || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+            if (!directory || forcedOpen || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
             event.preventDefault()
             if ((event.key === 'ArrowRight') !== expanded) toggle(node.path)
           }}

@@ -3,6 +3,14 @@
 import { expect, it } from 'vitest'
 import { inspectorPreview } from '../src/client/views/format.ts'
 
+it('keeps complete characters at both field and row limits', () => {
+  const field = 'a'.repeat(179)
+  expect(inspectorPreview(field + '🌱')).toBe(field)
+  expect(inspectorPreview(field.slice(1) + '🌱')).toBe(field.slice(1) + '🌱')
+  const key = 'b'.repeat(237)
+  expect(inspectorPreview({ [key]: '🌱', other: 1 })).toBe(key + ': ')
+})
+
 it('shows only tool-call argument deltas without mutating the raw chunk', () => {
   const chunk = Object.freeze({ type: 'tool-call-delta', index: 3, id: 'call-1', name: 'bash', argumentsDelta: '{"command":' })
   expect(inspectorPreview(chunk)).toBe('{"command":')

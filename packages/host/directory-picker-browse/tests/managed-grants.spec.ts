@@ -1,5 +1,5 @@
 /** Managed directory browsing preserves explicit grants independently of the model tool guard. */
-import { mkdtemp, mkdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -35,7 +35,9 @@ it('lists a read-only grant but refuses directory creation inside it', async () 
   const readonly = await mkdir(join(root, 'readonly')).then(() => join(root, 'readonly'))
   await writeFile(grants, JSON.stringify([{ path: readonly, mode: 'ro' }]))
   const capability = await load()
-  expect((await capability.list(readonly)).path).toBe(readonly)
+  const canonical = await realpath(readonly)
+  expect(await capability.list()).toMatchObject({ path: canonical, home: canonical, readOnly: true })
+  expect(await capability.list(readonly)).toMatchObject({ path: readonly, readOnly: true })
   await expect(capability.createDirectory(readonly, 'unauthorized')).rejects.toThrow('read-only')
   await expect(stat(join(readonly, 'unauthorized'))).rejects.toMatchObject({ code: 'ENOENT' })
 })

@@ -50,13 +50,9 @@ changes:
 每项改动只为引用元素增加一个可选属性。写入方可以输出该字段，读取方必须接受缺省，现有载荷语义不变，因此 Session 格式版本保持不变。
 
 <a id="verification"></a>
-
-<a id="verification"></a>
 ## 验证
 
 四个事件 schema 在当前清单与本记录的 after 快照中均携带该可选字段；packages/context/session-reference 在捕获快照格式版本已知时写入它，其 spec 覆盖 seeded 与非 seeded 捕获。
-
-<a id="dev-note"></a>
 
 <a id="dev-note"></a>
 ## 开发备注

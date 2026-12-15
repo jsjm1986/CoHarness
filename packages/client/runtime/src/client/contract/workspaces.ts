@@ -104,9 +104,10 @@ export interface IWorkspaces {
   /**
    * Open the Host's native directory picker.
    * @param runtimeTarget - captured Runtime; null uses the bootstrap Host, omission uses current selection.
+   * @param signal - withdrawal of this picker request.
    * @returns the selected path, or null when the user cancelled.
    */
-  pickDirectory(runtimeTarget?: SessionRuntimeTarget | null): Promise<string | null>
+  pickDirectory(runtimeTarget?: SessionRuntimeTarget | null, signal?: AbortSignal): Promise<string | null>
   /**
    * List one directory level through the Host's `browse` capability.
    * @param path - absolute directory to list; absent lists the Host home directory.

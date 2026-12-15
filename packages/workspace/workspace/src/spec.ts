@@ -19,7 +19,8 @@ const sessionId = z.string().transform(value => brandString<SessionId>(value))
 /**
  * Durable shape of one workspace record. `path` is the canonical Workspace
  * path stamped at create; `sessionIds` is the ordered ownership account
- * (array order is display order); timestamps are ISO-8601 strings.
+ * (array order is display order). Writers use ISO 8601 timestamps.
+ * This schema checks only that both timestamp fields are strings.
  */
 export const workspaceRecord = z.object({
   path: z.string(),

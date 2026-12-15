@@ -23,7 +23,7 @@ Storage providers use this library to record the actual files and dedicated data
 <a id="use-this-package"></a>
 ## Use this package
 
-Pass an actual resolved file or dedicated data-directory path, its owning package and an absolute inventory filename to `registerManagedDataPath()`. The caller supplies the destination explicitly; an absent destination performs no registration. Gateway-managed launches supply it through `DSH_MANAGED_DATA_MANIFEST`. Call registration before creating or changing the provider's data. A malformed or unreadable inventory rejects that operation without replacing its original bytes.
+Pass an actual resolved file or dedicated data-directory path, its owning package and an absolute inventory filename to `registerManagedDataPath()`. The caller supplies the destination explicitly; an absent destination performs no registration. Gateway-managed launches supply it through `DSH_MANAGED_DATA_MANIFEST`. Call registration before creating or changing the provider's data. A malformed or unreadable inventory rejects that operation without replacing its original bytes. The owning package name must be nonempty when an inventory is configured.
 
 Pass the file metadata returned by `lstat` as the second argument to `readManagedDataPaths` when a decision depends on a specific inventory. The reader compares that metadata with the open file before and after reading. An intervening update requires a new review.
 

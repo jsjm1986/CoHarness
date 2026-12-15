@@ -57,6 +57,8 @@ export interface ModelsSettingsState {
   status: 'idle' | 'loading' | 'onboarding-ready' | 'ready' | 'error'
   /** Whole-load failure text; row-level write failures stay in the editor. */
   error: string | null
+  /** A confirmed project change awaiting its first successful directory refresh. */
+  projectChange?: 'saved' | 'deleted'
   /** Credential enrichment failure; provider/settings rows remain usable. */
   credentialError: string | null
   /** Whether the settings provider accepts writes. */
@@ -240,18 +242,19 @@ export class ModelsSettingsStore {
    * answer keeps the last good rows and surfaces an error; a failed settings
    * refresh reuses the mirror's held view. Concurrent callers resolve only
    * after the current refresh publishes its ready or error snapshot.
+   * @param projectChange - completed project write to acknowledge if this read fails.
    * @returns resolution after the current snapshot is published.
    * @throws the current read's unexpected rejection; superseded rejections are ignored.
    */
-  load(): Promise<void> {
-    return this.refresh(false)
+  load(projectChange?: ModelsSettingsState['projectChange']): Promise<void> {
+    return this.refresh(false, projectChange)
   }
 
-  private refresh(onboarding: boolean): Promise<void> {
+  private refresh(onboarding: boolean, projectChange?: ModelsSettingsState['projectChange']): Promise<void> {
     const pending = Promise.withResolvers<void>()
     this.pendingLoads.add(pending)
     const generation = ++this.generation
-    void this.read(generation, onboarding).then(
+    void this.read(generation, onboarding, projectChange).then(
       () => { this.settleLoads(generation, (load) => { load.resolve() }) },
       (error: unknown) => { this.settleLoads(generation, (load) => { load.reject(error) }) },
     )
@@ -259,8 +262,12 @@ export class ModelsSettingsStore {
   }
 
   /** Publish the current read only while its generation still owns the surface. */
-  private async read(generation: number, onboarding: boolean): Promise<void> {
-    this.store.update((s) => { s.status = 'loading'; s.error = null })
+  private async read(generation: number, onboarding: boolean, projectChange?: ModelsSettingsState['projectChange']): Promise<void> {
+    this.store.update((s) => {
+      s.status = 'loading'
+      s.error = null
+      if (projectChange !== undefined) s.projectChange = projectChange
+    })
     let providersResponse: Awaited<ReturnType<IApiClient['llm']['providers']>>
     let modelsResponse: Awaited<ReturnType<IApiClient['llm']['models']>>
     try {
@@ -348,6 +355,7 @@ export class ModelsSettingsStore {
     this.store.update((s) => {
       s.status = 'ready'
       s.error = null
+      delete s.projectChange
       s.credentialError = credentialError
       s.writable = writable
       const reason = this.describeFace.getSnapshot().view?.writableReason

@@ -30,7 +30,7 @@ Use this package to delegate a task to an ACP-compatible agent running in a fres
 <a id="start-and-ownership"></a>
 ## Start and ownership
 
-`start(request)` resolves the child's working directory, then performs `spawn` → ACP `initialize` → `newSession` before it fulfills. Fulfillment therefore means a remote session is ready and ownership has transferred to the caller. A spawn, initialization, new-session, or pre-publication cancellation failure waits for subprocess cleanup before rejecting; cleanup failures remain in the rejection rather than claiming quiescence. A working-directory resolution failure rejects before anything is spawned.
+`start(request)` resolves the child's working directory, then performs `spawn` → ACP `initialize` → `newSession` before it fulfills. Fulfillment therefore means a remote session is ready and ownership has transferred to the caller. A spawn, initialization, new-session, or pre-publication cancellation failure waits for subprocess cleanup before rejecting; cleanup failures remain in the rejection rather than claiming quiescence. A working-directory resolution failure rejects before anything is spawned. Cancellation during resource allocation stops admission. If a handle arrives after cancellation, the provider closes it before sending any ACP request.
 
 One-shot runs use the delegation request’s `cwd` when supplied and the parent Session’s working directory otherwise. The subagent service resolves the directory before ACP starts. The resolved path becomes both the process working directory and the `session/new` workspace on the selected execution target.
 

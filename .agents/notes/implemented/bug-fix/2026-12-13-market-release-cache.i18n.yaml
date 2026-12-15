@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-market-release-cache.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-market-release-cache.md
+document:
+  en: b37449a1e14db6da319c0490f9e838a8ad4d8281
+  zh: 524a931d659ea422dbf5bfdf4c5cdf1c4c399b63
+/agent-note-git-release-cache-completeness:
+  en: 8b012238a9a13756
+  zh: fadbb5745d7fc457
+/agent-note-git-release-cache-completeness/problem:
+  en: 3d4c08df6998c6c3
+  zh: 9700e0b7de440ec6
+/agent-note-git-release-cache-completeness/decision:
+  en: bc90dce20eb35f2e
+  zh: 4ef42a497669051b
+/agent-note-git-release-cache-completeness/alternatives-considered:
+  en: ca4c3dca738b1972
+  zh: ea47c86aa45657fc
+/agent-note-git-release-cache-completeness/consequences:
+  en: 6851d4b1d7fe2627
+  zh: d08f9ea8037b7d99

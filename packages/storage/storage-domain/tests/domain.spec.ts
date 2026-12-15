@@ -465,6 +465,25 @@ describe('close and lifecycle', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
+  it('shares one close with a synchronous call from the owner drain', async () => {
+    const { ctx, facility, changes } = await harness()
+    let nested: Promise<void> | undefined
+    let drains = 0
+    try {
+      const domain = await facility.open(bareSpec, async () => {
+        drains++
+        if (drains > 1) return
+        nested = domain.close()
+        await domain.table('rows').put('last', { label: 'draining', count: 1 })
+      })
+      const closing = domain.close()
+      await Promise.all([closing, nested])
+      expect(nested).toBe(closing)
+      expect(drains).toBe(1)
+      expect(changes).toHaveLength(1)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('releases the unit and reports both owner and backend errors during close', async () => {
     const { ctx, backend, facility } = await harness()
     const ownerFailure = new Error('owner could not finish accepted work')
@@ -529,6 +548,19 @@ describe('close and lifecycle', () => {
     await fiber.dispose()
     await expect(table.put('b', { label: 'y', count: 2 })).rejects.toMatchObject({ code: 'closed' })
     expect(() => ctx.storage.form('domain')).toThrow(/not mounted/)
+  })
+
+  it('keeps a committed change when reporting an observer error fails', async () => {
+    const { ctx, facility } = await harness()
+    const format = vi.fn(() => { throw new Error('format') })
+    const failure = Object.assign(new Error('observer'), { toString: format })
+    try {
+      const domain = await facility.open(spec)
+      ctx.on('domain/changed', () => { throw failure })
+      await expect(domain.global.set({ theme: 'dark' })).resolves.toBeUndefined()
+      expect(format).toHaveBeenCalledOnce()
+      expect(domain.global.get()).toEqual({ theme: 'dark' })
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('contains a throwing domain/changed listener without rejecting the committed write', async () => {

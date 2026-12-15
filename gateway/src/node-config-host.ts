@@ -88,14 +88,20 @@ export function createNodeConfigurationHost(environment: NodeJS.ProcessEnv, cont
     } catch { signal.throwIfAborted(); return false }
   }
 
+  async function assertAuthority(record: NodeConfigurationRecord) {
+    signal.throwIfAborted()
+    if (record.nodeId !== context.nodeId || record.organizationId !== context.organizationId) throw new NodeConfigurationError(409, 'node-configuration-identity-mismatch')
+    const state = await maintenance.state()
+    if (record.operation !== null && record.operation.writeEpoch !== state.writeEpoch) throw new NodeConfigurationError(409, 'node-configuration-request-predates-restored-data')
+    if (state.mode !== 'maintenance' || !state.writersQuiesced) throw new NodeConfigurationError(409, 'configuration-requires-quiesced-maintenance')
+    signal.throwIfAborted()
+  }
+
   return {
     signal,
+    assertAuthority,
     async preflight(record) {
-      signal.throwIfAborted()
-      if (record.nodeId !== context.nodeId || record.organizationId !== context.organizationId) throw new NodeConfigurationError(409, 'node-configuration-identity-mismatch')
-      const state = await maintenance.state()
-      if (record.operation !== null && record.operation.writeEpoch !== state.writeEpoch) throw new NodeConfigurationError(409, 'node-configuration-request-predates-restored-data')
-      if (state.mode !== 'maintenance' || !state.writersQuiesced) throw new NodeConfigurationError(409, 'configuration-requires-quiesced-maintenance')
+      await assertAuthority(record)
       const currentEnv = nodeSettingsEnvironment(environment, record.applied), nextEnv = nodeSettingsEnvironment(environment, record.desired)
       const current = loadConfig(currentEnv), next = loadConfig(nextEnv)
       // Moving the credentials file is not permission to select an unrelated database copy.

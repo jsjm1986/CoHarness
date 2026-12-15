@@ -60,6 +60,7 @@ export const hostListDirectoryRequestSchema = z.object({
 
 /** host.listDirectory response value. */
 export const hostListDirectoryValueSchema = z.object({
+  readOnly: z.boolean().optional(),
   path: z.string(),
   home: z.string(),
   crumbs: z.array(directoryEntrySchema),
@@ -91,6 +92,7 @@ export const hostOpenPathRequestSchema = z.object({
 /** host.openPath response value. */
 export const hostOpenPathValueSchema = z.object({
   opened: z.literal(true),
+  copyRecordWarning: z.literal(true).optional(),
 }) satisfies z.ZodType<Wire<ResponseValue<'host.openPath'>>>
 
 /** host.fileApplications request payload. */

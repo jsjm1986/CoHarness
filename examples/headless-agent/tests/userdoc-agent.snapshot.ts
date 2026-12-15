@@ -64,8 +64,8 @@ function normalizedStream(content: string, cwd: string): string {
 }
 
 describe('assembled personal-document Agent snapshots', () => {
-  it('lists and reads a personal document without a browser attachment', async () => {
-    const prompt = 'Find my annual document and summarize it.'
+  it('lists and reads a personal document across a byte limit without a browser attachment', async () => {
+    const prompt = 'Find my annual.txt document and summarize it.'
     let cwd = ''
     let session = ''
     const result = await runLoaderSmoke({
@@ -100,7 +100,12 @@ describe('assembled personal-document Agent snapshots', () => {
       expect(normalized).toBe(expectedStream)
     }
     expect(normalizedSession).toContain('userdoc_list')
+    expect(normalizedSession).toContain('Call userdoc_list with offset=1.')
+    expect(normalizedSession).toContain('Personal documents (2-2 of 2)')
     expect(normalizedSession).toContain('userdoc_read')
+    expect(normalizedSession).toContain('1: Revenue: 420')
+    expect(normalizedSession).toContain('offset=2, cursor=')
+    expect(normalizedSession).toContain('2: Forecast: 50')
     expect(normalized).toContain('PERSONAL_DOCUMENT_OK')
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 })

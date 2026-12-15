@@ -59,18 +59,18 @@ export class Storage extends Service {
    * returned disposer unmounts the form.
    * @param form - Form key declared in {@link StorageForms}.
    * @param facility - The facility instance to expose.
-   * @returns the disposer that unmounts the form.
+   * @returns An idempotent disposer that removes only this mount.
    */
   mount<K extends keyof StorageForms>(form: K, facility: StorageForms[K]): () => void {
     if (this.forms.has(form)) {
       throw new StorageError('duplicate-mount', `storage form '${String(form)}' is already mounted`)
     }
     this.forms.set(form, facility)
+    let disposed = false
     return () => {
-      // Same stale-disposer guard as BackendRegistry.register.
-      if (this.forms.get(form) === facility) {
-        this.forms.delete(form)
-      }
+      if (disposed) return
+      disposed = true
+      this.forms.delete(form)
     }
   }
 

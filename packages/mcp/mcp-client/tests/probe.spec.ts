@@ -4,6 +4,7 @@
  * Isolated file so vi.mock of the MCP SDK doesn't pollute other test suites.
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { Context } from '@deepseek-ai/cordis'
 import type { Transport } from '@modelcontextprotocol/client'
 import { Config } from '@deepseek-ai/dsh-mcp-client'
@@ -194,6 +195,17 @@ describe('probeServer', () => {
     const result = await pending
     expect(result).toMatchObject({ ok: false, stage: 'connect', message: 'probe aborted' })
     expect(mockClose).toHaveBeenCalled()
+  })
+
+  it('rejects a budget beyond the timer limit before connecting', async () => {
+    await expect(probeServer(new Context(), httpConfig(), { timeoutMs: MAX_TIMER_DELAY_MS + 1 }))
+      .rejects.toThrow(new TypeError(`probeServer: timeoutMs must not exceed ${MAX_TIMER_DELAY_MS} ms`))
+    expect(mockConnect).not.toHaveBeenCalled()
+  })
+
+  it.each([MAX_TIMER_DELAY_MS, 1000.5])('accepts a timer budget of %d ms', async (timeoutMs) => {
+    await probeServer(new Context(), httpConfig(), { timeoutMs })
+    expect(mockConnect).toHaveBeenCalledOnce()
   })
 
   it('rejects a non-positive budget before doing anything', async () => {

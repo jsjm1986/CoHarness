@@ -81,6 +81,14 @@ async function fixture() {
   return { root, store, directory: join(root, sha(sessionId)) }
 }
 
+it('rejects an invalid turn before publishing the first review', async () => {
+  const { root, store } = await fixture()
+  await expect(store.save({ ...review, summary: { ...review.summary, turn: 0 } })).rejects.toMatchObject({
+    issues: [{ path: ['summary', 'turn'] }],
+  })
+  expect(await readdir(root)).toEqual([])
+})
+
 it('reopens exact historical comparisons from disk after the recorder is gone', async () => {
   const { root, store, directory } = await fixture()
   const id = await store.save(review)

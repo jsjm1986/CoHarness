@@ -1,4 +1,3 @@
-import { GatewayInputError } from './input-error.ts'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import type Database from 'better-sqlite3'
@@ -10,7 +9,7 @@ import { BOOTSTRAP_ADMIN_USERNAME, retireBootstrapAdminPassword } from './bootst
 import { prepareUserData } from './user-data.ts'
 import { requireSqliteAdministrator } from './administrator-authority.ts'
 import { clearSqliteUserQuotaAliases } from './sqlite-user-quota.ts'
-import { personalRuntimeSystemUser, USERNAME_RE } from './user-name.ts'
+import { assertProvisionableUsername } from './user-name.ts'
 
 export class UserService {
   constructor(private readonly db: Database.Database, private readonly cfg: GatewayConfig) {}
@@ -37,8 +36,7 @@ export class UserService {
   }
 
   async create(input: { username: string; password: string; role?: 'admin' | 'user'; displayName?: string }, actorUserId?: number): Promise<UserRow> {
-    if (!USERNAME_RE.test(input.username)) throw new GatewayInputError(`invalid username: ${input.username}`)
-    personalRuntimeSystemUser(this.cfg, input.username)
+    assertProvisionableUsername(this.cfg, input.username)
     const homePath = join(this.cfg.usersRoot, input.username, 'home')
     const now = Date.now()
     const hash = await hashPassword(input.password)

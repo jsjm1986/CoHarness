@@ -9,8 +9,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { collectPackageSources, EventRelationCollector } from './gen-doc-graphs.ts'
+import { assertServiceRolesComplete, collectPackageSources, EventRelationCollector } from './gen-doc-graphs.ts'
 import { TypeScriptProject } from './ts-project.ts'
+
+it('rejects a second role for a service even when all service keys are present', () => {
+  const services = [{ key: 'resourceBudget' }]
+  expect(() => { assertServiceRolesComplete(services, services) }).not.toThrow()
+  expect(() => { assertServiceRolesComplete(services, [...services, ...services]) })
+    .toThrow('duplicate service role classification: resourceBudget')
+})
 
 const FIXTURE: Record<string, string> = {
   'tsconfig.host.json': JSON.stringify({

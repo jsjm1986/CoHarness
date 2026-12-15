@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/slots.md
 document:
-  en: e0c12fe886aabd13f993e573b9df6e6d0e975960
-  zh: 30a5f8e9ef168eb0dee91c1756c526795feb9e28
+  en: db777bf062b8cf36182fe8c3ed9ba2dfde340bf5
+  zh: a9c952e14fa9693a28c3a38535870f616a434a8a
 /web-client-slots:
   en: 658e15faf926bdf5
   zh: 429b5354136e7c21
@@ -15,8 +15,8 @@ document:
   en: 5b0ada069239576b
   zh: 7e71ced7f17d78a6
 /web-client-slots/component-inputs:
-  en: 9cb70abb2e39b958
-  zh: cd4b6f1705d90e17
+  en: 9efa028e9a988632
+  zh: a78aa662fab63172
 /web-client-slots/framework-provided-hooks:
   en: 2fcfc55fbac80f72
   zh: ea3016f394c56b07
@@ -24,8 +24,8 @@ document:
   en: b61815ea61ae72fd
   zh: 59cb0c6c1d6143ae
 /web-client-slots/current-hierarchy:
-  en: 8a4cc4b8608ce0f6
-  zh: 21281dcf047503b2
+  en: 4fb2cd52a7445773
+  zh: 1cb72df843f63980
 /web-client-slots/extension-rules:
   en: b2cce357141883ee
   zh: 278080a5fb941189

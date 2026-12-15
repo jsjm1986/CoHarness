@@ -44,7 +44,7 @@ describe('reading the registry', () => {
     expect(seen.mock.calls.length).toBe(before)
   })
 
-  it('is single-flight: concurrent triggers read once', async () => {
+  it('coalesces changes during a read and publishes only the new inventory', async () => {
     let release: ((rows: readonly CordisInventoryRow[]) => void) | undefined
     const seam = port(() => new Promise((resolve) => { release = resolve }))
     const inventory = createCordisInventory(seam.port, vi.fn())
@@ -52,11 +52,12 @@ describe('reading the registry', () => {
     inventory.refresh()
     inventory.refresh()
     expect(seam.reads()).toBe(1)
-    release?.([ROW])
-    await vi.waitFor(() => { expect(inventory.getSnapshot().read).toBe(true) })
-    // The slot frees once it settles, so the next trigger reads again.
-    inventory.refresh()
+    release?.([])
     await vi.waitFor(() => { expect(seam.reads()).toBe(2) })
+    expect(inventory.getSnapshot().read).toBe(false)
+    release?.([ROW])
+    await vi.waitFor(() => { expect(inventory.getSnapshot().rows).toEqual([ROW]) })
+    expect(seam.reads()).toBe(2)
   })
 
   it('keeps the rows it had when a read fails, and says why', async () => {

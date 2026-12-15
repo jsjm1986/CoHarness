@@ -12,7 +12,7 @@ import type { DirectoryFlowOwnerProps } from '@deepseek-ai/dsh-client-ui-workspa
 /** Injected face: the wire call the flow drives (bound in apply's closure). */
 export interface NativeFlowInjected {
   /** Ask the local Host to open its native single-directory chooser. */
-  pick: (target?: SessionRuntimeTarget | null) => Promise<string | null>
+  pick: (target?: SessionRuntimeTarget | null, signal?: AbortSignal) => Promise<string | null>
 }
 
 /**
@@ -30,41 +30,36 @@ export function NativeDirectoryFlow(props: DirectoryFlowOwnerProps & NativeFlowI
   // latest handlers, not the ones captured when the chooser opened.
   const outcome = useRef(props)
   outcome.current = props
-  // Unmount (HMR replacing the occupant) discards settlements wholesale: the
-  // dead instance must neither adopt a path nor drive the owner's error
-  // surface. The wire carries no per-request abort, so the host-side chooser
-  // survives until answered — its answer just lands nowhere; the replacement
-  // instance re-arms under the owner's still-open request. An injected-face
-  // identity change alone (re-registration) keeps the pending settlement:
-  // the chooser on the host display is still the same dialog.
+  const pending = useRef<AbortController | null>(null)
   const alive = useRef(true)
   useEffect(() => {
-    // StrictMode's development replay runs the cleanup once before the real
-    // lifetime: re-arm on setup or every outcome would be discarded.
     alive.current = true
-    return () => { alive.current = false }
+    return () => {
+      alive.current = false
+      // StrictMode replays setup synchronously without withdrawing the pick.
+      queueMicrotask(() => { if (!alive.current) pending.current?.abort() })
+    }
   }, [])
-  // Each open edge launches one pick tagged with the current generation. The
-  // owner withdrawing `open` orphans the in-flight settlement (the retracted
-  // request takes no answer), so a chooser still on screen when the next
-  // request opens can never land its stale path on the new handlers.
-  const generation = useRef(0)
   useEffect(() => {
     if (!open) {
       armed.current = false
-      generation.current += 1
+      pending.current?.abort()
+      pending.current = null
       return
     }
     if (armed.current) return
     armed.current = true
-    const launched = ++generation.current
-    pick(outcome.current.runtimeTarget).then(
+    const controller = new AbortController()
+    pending.current = controller
+    pick(outcome.current.runtimeTarget, controller.signal).then(
       (path) => {
-        if (!alive.current || generation.current !== launched) return
+        if (!alive.current || controller.signal.aborted) return
+        pending.current = null
         if (path === null) outcome.current.onCancel(); else outcome.current.onPicked(path)
       },
       (reason: unknown) => {
-        if (!alive.current || generation.current !== launched) return
+        if (!alive.current || controller.signal.aborted) return
+        pending.current = null
         outcome.current.onError(reason instanceof Error ? reason.message : String(reason))
       },
     )

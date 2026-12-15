@@ -26,6 +26,7 @@ export type PluginsSettingsLocaleKey =
   | 'webSearchApiKey' | 'webSearchApiKeyHint' | 'webSearchApiKeyManaged' | 'webSearchApiKeySet' | 'webSearchApiKeyUnset'
   | 'webSearchApiKeyChecking' | 'webSearchApiKeyUnknown'
   | 'webSearchBaseUrl' | 'webSearchBaseUrlHint' | 'webSearchMaxUses' | 'webSearchMaxUsesHint'
+  | 'webSearchQuestion' | 'webSearchQuestionHint' | 'webSearchQuestionInactive'
   | 'webSearchUseSearchApi' | 'webSearchUseSearchApiHint' | 'webSearchSearchGuide' | 'webSearchSearchGuideUrl'
   | 'webSearchApiBaseUrl' | 'webSearchApiBaseUrlHint' | 'webSearchCount' | 'webSearchCountHint' | 'webSearchInvalidCount'
 
@@ -99,8 +100,11 @@ export const en: Record<PluginsSettingsLocaleKey, string> = {
   webSearchBaseUrlHint: 'Include the API prefix, such as https://api.deepseek.com/anthropic/v1. The provider appends /messages. Leave blank to restore the default.',
   webSearchMaxUses: 'Max searches per request',
   webSearchMaxUsesHint: 'How many searches the auxiliary model may run within one Messages request. Applies only to the Messages API.',
+  webSearchQuestion: 'Include an excerpt of the user’s question with search terms',
+  webSearchQuestionHint: 'When enabled, the Search API also receives the start of the user’s question for this turn, up to 128 characters after whitespace is collapsed. Review this choice when changing the service URL.',
+  webSearchQuestionInactive: 'This choice applies only to the Search API. Switching back retains the excerpt setting.',
   webSearchUseSearchApi: 'Use the new Web Search API',
-  webSearchUseSearchApiHint: 'Off by default: search runs through DeepSeek Messages. For the new Web Search API\'s features and pricing, see the ',
+  webSearchUseSearchApiHint: 'The switch reflects the search provider. The standard setup uses the Search API and reads pages over HTTP. Turning it off selects Messages and HTTP. Turning it back on selects the Search and Fetch APIs. See the ',
   webSearchSearchGuide: 'Search & Fetch guide',
   webSearchSearchGuideUrl: 'https://api-docs.deepseek.com/guides/search',
   webSearchApiBaseUrl: 'Search / Fetch API base URL',
@@ -179,8 +183,11 @@ export const zh: Record<PluginsSettingsLocaleKey, string> = {
   webSearchBaseUrl: 'Messages API 基础地址',
   webSearchBaseUrlHint: '填写含 API 前缀的地址，例如 https://api.deepseek.com/anthropic/v1；程序追加 /messages，留空恢复默认。',
   webSearchMaxUses: '单次请求最多搜索次数',
+  webSearchQuestion: '随搜索词附上用户问题片段',
+  webSearchQuestionHint: '开启后，Search API 会在搜索词之外收到本轮用户问题的开头片段（合并空白后最多 128 个字符）。更改服务地址时请确认是否仍要附上原文。',
+  webSearchQuestionInactive: '此选项只用于 Search API。切换回该服务时会沿用原文片段设置。',
   webSearchUseSearchApi: '启用新版 Web 搜索 API',
-  webSearchUseSearchApiHint: '默认关闭，搜索通过 DeepSeek Messages 完成。新版 Web 搜索 API 功能与计费详见',
+  webSearchUseSearchApiHint: '开关显示搜索方式。标准配置用 Search API 搜索，通过 HTTP 读取网页。关闭后改用 Messages 搜索和 HTTP 读取，重新开启后改用 Search 和 Fetch API。详见',
   webSearchSearchGuide: '网页搜索与抓取指南',
   webSearchSearchGuideUrl: 'https://api-docs.deepseek.com/zh-cn/guides/search',
   webSearchApiBaseUrl: 'Search / Fetch API 基础地址',

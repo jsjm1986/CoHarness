@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-sdk-transport-termination.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-sdk-transport-termination.md
+document:
+  en: 9860974ed3142cf2d7d64c6450160f315d215af7
+  zh: a0ef590426feaf342be317feca30f13e89cfc3f1
+/agent-note-settle-sdk-subscriptions-when-output-ends:
+  en: 9af6cfde3602db45
+  zh: 958b5aca369da632
+/agent-note-settle-sdk-subscriptions-when-output-ends/problem:
+  en: 6879dd319f9e655f
+  zh: d67c08f23691610c
+/agent-note-settle-sdk-subscriptions-when-output-ends/decision:
+  en: 440ae0e8efaf8069
+  zh: 04d33fac7e96a868
+/agent-note-settle-sdk-subscriptions-when-output-ends/alternatives-considered:
+  en: e2e2728cf3760eac
+  zh: 12913703c90a7114
+/agent-note-settle-sdk-subscriptions-when-output-ends/consequences:
+  en: c4049b4082258c30
+  zh: 2c055e539aa6bc08

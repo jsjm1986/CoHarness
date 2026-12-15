@@ -120,7 +120,7 @@ export async function documentScopeStorageKey(options: ScopeStorageOptions): Pro
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
     throw error
   })
-  const registeredBase = async (key: string, verifyActiveFiles: boolean): Promise<string | undefined> => {
+  const registeredBase = async (key: string, verifyActiveFiles: boolean, preparing = false): Promise<string | undefined> => {
     const info = await lstat(inventory)
     if (info.isSymbolicLink() || await privateFileState(inventory, info, info.size) !== 'private') {
       throw new Error('Document storage inventory must remain owner-private.')
@@ -130,6 +130,11 @@ export async function documentScopeStorageKey(options: ScopeStorageOptions): Pro
     if (rows.length === 0 && metadata === undefined) return undefined
     const paths = (kind: string) => rows.filter(row => row.owner === `gateway-documents/${key}/${kind}` && row.kind === 'directory')
     const public_ = paths('public'), state = paths('metadata'), files = paths('files')
+    // Only register()'s first two prefixes are resumable. select() still rejects any existing object root.
+    if (preparing && metadata === undefined && public_.length === 1 && public_[0]?.path === documentRoot
+      && (rows.length === 1 || (rows.length === 2 && state.length === 1 && state[0]?.path === join(stateBase, key)))) {
+      return undefined
+    }
     if (rows.length !== 3 || public_.length !== 1 || state.length !== 1 || files.length !== 1
       || public_[0]!.path !== documentRoot || state[0]!.path !== join(stateBase, key)
       || basename(files[0]!.path) !== key) {
@@ -144,7 +149,7 @@ export async function documentScopeStorageKey(options: ScopeStorageOptions): Pro
     }
   }
   const select = async (key: string, preparing: boolean): Promise<{ key: string; filesBase: string }> => {
-    const existing = await registeredBase(key, false)
+    const existing = await registeredBase(key, false, preparing)
     if (existing !== undefined) {
       const filesRoot = join(existing, key)
       if (preparing && await entry(join(stateBase, key, 'metadata.sqlite')) === undefined && await entry(filesRoot) === undefined) {

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-font-size-shortcut-results.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-font-size-shortcut-results.md
+document:
+  en: 3008f9f3a686d7c050bdffcf9f4b102d18cbcd89
+  zh: 6b5b944cebc0a7922f097328462f6cb78c4e9339
+/agent-note-font-size-shortcut-results:
+  en: b6ce6d04808868f3
+  zh: ff6fd1b2b581bafb
+/agent-note-font-size-shortcut-results/problem:
+  en: 5a3f335a6f837336
+  zh: df02d4c4c0d63a2e
+/agent-note-font-size-shortcut-results/decision:
+  en: 62c135bbbca16d50
+  zh: 5acc5ab2f81248b9
+/agent-note-font-size-shortcut-results/alternatives-considered:
+  en: e4b19fcf1c9a11e5
+  zh: 6772ed1017f55201
+/agent-note-font-size-shortcut-results/consequences:
+  en: 5899c5e479b0e315
+  zh: e1834bdcafee04f9

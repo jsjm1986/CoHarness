@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/timeout/README.md
 document:
-  en: 7ae2ce1d730e7d4fa6610c958a933b7ab1ba972c
-  zh: 95f31c0213cb817d32594ae015d6d927177c2ee1
+  en: 4c2ec000bf9655a6fd63b05b14d29cac5c861c97
+  zh: 37b63b3f85a14b113a70fa03b8ea628b0a7c4335
 /:
   en: bb5ef47b51141376
   zh: 12ce0db56b618d0e
@@ -30,8 +30,8 @@ document:
   en: b21d7b48571ebfba
   zh: e31188863ece408d
 /dsh-timeout/usage-shape/how-a-deadline-fuses-sources:
-  en: 940080c53d1d0dac
-  zh: b86e7f51434a3f2c
+  en: d60e8f8aa7d72ab3
+  zh: 7f8fae41b9f31b69
 /dsh-timeout/usage-shape/the-no-timeout-sentinel:
   en: ceea0b46e6b8e15f
   zh: de87dccf08764061

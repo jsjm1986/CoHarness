@@ -5,11 +5,12 @@ import z from '@deepseek-ai/schemastery'
 import { expandHomePath } from '@deepseek-ai/dsh-home-paths'
 import { readGatewayResponseBytes } from '@deepseek-ai/dsh-gateway-runtime'
 import {
+  DOCUMENT_STORE_UNAVAILABLE_CODE, USERDOC_PAGE_DEFAULT, UserDocError,
   UserDocStore, type BeginUserDocUpload, type ResolveUserDocTarget, type StoredUserDoc,
   type UserDocDirectoryId, type UserDocDirectoryListing, type UserDocDirectoryPage, type UserDocDirectoryRef, type UserDocId,
   type UserDocLimits, type UserDocListQuery, type UserDocRef, type UserDocTarget, type UserDocTrashPage, type UserDocTrashRef,
   type UserDocUploadChunk, type UserDocUploadId, type UserDocUploadOwnerId, type UserDocUploadSession,
-  type UserDocSelection, type UserDocTrashSelection,
+  type UserDocPage, type UserDocPageQuery, type UserDocReadRange, type UserDocSelection, type UserDocTrashSelection,
 } from '@deepseek-ai/dsh-userdoc'
 import { DocumentTransport, type DocumentTransportConfig } from './client.ts'
 
@@ -77,13 +78,38 @@ export class GatewayUserDocStore extends UserDocStore {
     await this.transport.call({ kind: 'cancelUpload', uploadId, ...(ownerId === undefined ? {} : { ownerId }) }, signal)
   }
   list(signal?: AbortSignal): Promise<UserDocRef[]> { return this.transport.call({ kind: 'list' }, signal) }
+  override listPage(query: UserDocPageQuery, signal?: AbortSignal): Promise<UserDocPage> {
+    return this.transport.call({ kind: 'listPage', query, maxMetadataBytes: this.transport.maxMetadataBytes }, signal)
+  }
   listDirectory(directoryId: UserDocDirectoryId, signal?: AbortSignal): Promise<UserDocDirectoryListing> {
     return this.transport.call({ kind: 'listDirectory', directoryId }, signal)
   }
-  override listDirectoryPage(
+  override async listDirectoryPage(
     directoryId: UserDocDirectoryId, query: UserDocListQuery = {}, signal?: AbortSignal,
   ): Promise<UserDocDirectoryPage> {
-    return this.transport.call({ kind: 'listDirectoryPage', directoryId, query }, signal)
+    // A transport frame can be smaller than the caller's page. Only request its unfilled remainder.
+    const limit = query.limit ?? USERDOC_PAGE_DEFAULT
+    const directories: UserDocDirectoryRef[] = [], documents: UserDocRef[] = []
+    let remaining = limit, cursor = query.cursor
+    for (;;) {
+      signal?.throwIfAborted()
+      const page = await this.transport.call<'listDirectoryPage'>({
+        kind: 'listDirectoryPage', directoryId, maxMetadataBytes: this.transport.maxMetadataBytes,
+        query: { ...query, limit: remaining, ...(cursor === undefined ? {} : { cursor }) },
+      }, signal)
+      signal?.throwIfAborted()
+      if (remaining === limit && page.totalDirectories === undefined) return page
+      const count = page.directories.length + page.documents.length
+      if (page.totalDirectories === undefined || count > remaining
+        || (page.nextCursor !== undefined && (count === 0 || page.nextCursor === cursor))) {
+        throw new UserDocError('Invalid directory page continuation.', DOCUMENT_STORE_UNAVAILABLE_CODE)
+      }
+      directories.push(...page.directories)
+      documents.push(...page.documents)
+      remaining -= count
+      if (page.nextCursor === undefined || remaining === 0) return { ...page, directories, documents }
+      cursor = page.nextCursor
+    }
   }
   listTrash(signal?: AbortSignal): Promise<UserDocTrashRef[]> { return this.transport.call({ kind: 'listTrash' }, signal) }
   override listTrashPage(query: UserDocListQuery = {}, signal?: AbortSignal): Promise<UserDocTrashPage> {
@@ -118,8 +144,8 @@ export class GatewayUserDocStore extends UserDocStore {
       ref, data: await readGatewayResponseBytes(new Response(body), Number.MAX_SAFE_INTEGER, current),
     }))
   }
-  openRead(docId: UserDocId): Promise<{ ref: UserDocRef; body: ReadableStream<Uint8Array> }> {
-    return this.transport.open({ kind: 'openRead', docId })
+  openRead(docId: UserDocId, range?: UserDocReadRange): Promise<{ ref: UserDocRef; body: ReadableStream<Uint8Array> }> {
+    return this.transport.open({ kind: 'openRead', docId, ...range === undefined ? {} : { range } })
   }
   async remove(docId: UserDocId, signal?: AbortSignal, expected?: UserDocSelection): Promise<void> {
     await this.transport.call({ kind: 'remove', docId, ...(expected === undefined ? {} : { expected }) }, signal)

@@ -3,6 +3,11 @@
   --dsw-focus-ring-width: 2px;
 }
 
+/* The accent alias is defined on body for both color schemes. */
+body {
+  --dsw-focus-ring-color: var(--dsw-alias-state-business-primary);
+}
+
 /* The fallback names the colour and the standard width, never the style: a control that
  * disables its outline keeps `none` and paints nothing. Without the width, Chromium's
  * unnamed ring stayed at `auto 1px` while every declared ring used the standard geometry.

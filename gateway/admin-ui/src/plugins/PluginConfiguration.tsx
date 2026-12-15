@@ -1,6 +1,6 @@
 /** Schema-owned profile settings with explicit defaults, revision conflicts and write-only secrets. */
 import { usePendingEdits } from '../pending-edits.tsx'
-import { useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { Context } from '@deepseek-ai/cordis'
 import { SettingsSchemaService, type SchemaNode } from '../../../../packages/client/ui-settings/src/client/schema.ts'
 import type { SettingsNamespaceView, SettingsPathOpView } from '../../../../packages/host/apiproxy/src/api/settings.ts'
@@ -66,6 +66,9 @@ function constraints(field: Field, inherited: unknown, t: Translate): string {
   return parts.join(' · ')
 }
 
+/** The expanded detail reports pending edits without sharing its field values with the plugin list. */
+export const PluginConfigurationPending = createContext<((pending: boolean) => void) | null>(null)
+
 /** Render one namespace using its authoritative schema; saving never sends an entire redacted section. */
 export function PluginConfiguration({ view, controller }: { view: SettingsNamespaceView; controller: ProfileSettingsController }) {
   const language = adminLanguage()
@@ -78,7 +81,14 @@ export function PluginConfiguration({ view, controller }: { view: SettingsNamesp
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
   const dirty = Object.keys(draft).length > 0
-  usePendingEdits(dirty || saving)
+  const pending = dirty || saving
+  usePendingEdits(pending)
+  const reportPending = useContext(PluginConfigurationPending)
+  useLayoutEffect(() => {
+    if (!pending || reportPending === null) return
+    reportPending(true)
+    return () => { reportPending(false) }
+  }, [pending, reportPending])
   const conflict = dirty && base.revision !== view.revision
   useEffect(() => { if (!dirty) setBase(view) }, [dirty, view])
   const form = useMemo(() => {

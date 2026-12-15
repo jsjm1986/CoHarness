@@ -888,17 +888,19 @@ export class SessionRuntime implements ISessions {
    * @param query - non-blank literal phrase.
    * @param signal - cancellation for a superseded search.
    * @param progress - request-local pending and completed results; cancellation suppresses late publication.
+   * @param archived - optional archive state applied before the result limit.
    * @returns bounded results or a business/transport error.
    */
   async search(
     query: string,
     signal: AbortSignal,
     progress?: (value: SessionSearchProgress) => void,
+    archived?: boolean,
   ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>> {
     signal.throwIfAborted()
     const runtime = this.runtimeTarget ?? { kind: 'personal' as const }
     progress?.({ items: [], hasMore: false, targets: [{ runtime, status: 'pending' }] })
-    const result = await this.manager.search(query, signal)
+    const result = await this.manager.search(query, signal, archived)
     signal.throwIfAborted()
     progress?.({ ...(result.ok ? result.value : { items: [], hasMore: false }), targets: [{ runtime, status: result.ok ? 'ready' : 'error' }] })
     return result
@@ -1152,13 +1154,9 @@ export class SessionRuntime implements ISessions {
    *   wire takes integers only.
    * @returns the child session id.
    * @throws {SessionForkError} with the source id.
-   * @throws {Error} when a requested child-title rename fails after creation.
+   * @throws {Error} when a requested child-title rename fails without a recovery handler.
    */
-  async fork(opts: {
-    sessionId: SessionId
-    atSeq?: number
-    increaseTitle?: boolean
-  }): Promise<SessionId> {
+  async fork(opts: Parameters<ISessions['fork']>[0]): Promise<SessionId> {
     const sourceTitle = opts.increaseTitle
       ? this.list.getSnapshot().byId[opts.sessionId]?.title
       : undefined
@@ -1173,10 +1171,16 @@ export class SessionRuntime implements ISessions {
     this.projectList()
     const childId = result.value.sessionId
     if (sourceTitle !== undefined) {
-      await this.using(childId, { source: 'controllerOperation' }, async (reference) => {
-        const renamed = await reference.binding.session.rename(increasedForkTitle(sourceTitle))
-        if (!renamed.ok) throw new Error(`fork child rename failed: ${renamed.error.code}: ${renamed.error.message}`)
-      })
+      const title = increasedForkTitle(sourceTitle)
+      try {
+        await this.using(childId, { source: 'controllerOperation' }, async (reference) => {
+          const renamed = await reference.binding.session.rename(title, { preserveForkNumber: true })
+          if (!renamed.ok) throw new Error(`fork child rename failed: ${renamed.error.code}: ${renamed.error.message}`)
+        })
+      } catch (error: unknown) {
+        if (!opts.onRenameFailure) throw error
+        opts.onRenameFailure(title)
+      }
     }
     return childId
   }

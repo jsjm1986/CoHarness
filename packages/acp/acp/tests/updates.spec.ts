@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolCallId, MessageId } from '@deepseek-ai/dsh-llm'
 import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import * as acpContent from '../src/content.ts'
 import { assistantUpdates, toolCallUpdate, toolResultUpdate } from '../src/updates.ts'
 
 /** Minimal committed assistant event for pure update projection tests. */
@@ -54,6 +55,48 @@ describe('standard ACP update projection', () => {
     expect((await assistantUpdates(withoutMeter, withCapacity, event)).map(update => update.sessionUpdate))
       .toEqual(['agent_message_chunk'])
     expect(meter.measure).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('keeps the committed status and other blocks when conversion fails (isError=%s)', async (isError) => {
+    const warn = vi.fn()
+    const callId = ToolCallId('example')
+    const convert = vi.spyOn(acpContent, 'assistantBlockToAcp')
+      .mockResolvedValueOnce({ type: 'text', text: 'before' })
+      .mockRejectedValueOnce(new Error('display failed'))
+    try {
+      const logger: Pick<Context['logger'], 'warn'> = { warn }
+      const result = await toolResultUpdate({ logger } as Context, {
+        type: 'tool/result',
+        seq: SessionSeq(1),
+        time: 0,
+        data: {
+          turn: 1,
+          step: 1,
+          message: {
+            id: MessageId('result'),
+            role: 'tool',
+            toolCallId: callId,
+            isError,
+            source: { kind: 'tool', callId },
+            content: [
+              { type: 'text', text: 'before' },
+              { type: 'text', text: 'missing' },
+              { type: 'text', text: 'after' },
+            ],
+          },
+        },
+        surfaceOp: 'append',
+      })
+      expect(result).toEqual({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: callId,
+        status: isError ? 'failed' : 'completed',
+        content: ['before', 'after'].map(text => ({ type: 'content', content: { type: 'text', text } })),
+      })
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('display failed'))
+    } finally {
+      convert.mockRestore()
+    }
   })
 
   it('preserves malformed tool input and projects a failed result without hidden content', async () => {

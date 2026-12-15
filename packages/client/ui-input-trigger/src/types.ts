@@ -166,6 +166,8 @@ export interface SubmitEnvelope {
 
 /** Candidate request passed to a source. The signal is superseded on query change / menu close. */
 export interface CandidateRequest {
+  /** True on the first request of a newly opened menu, including a prefilled query. */
+  readonly opening?: boolean
   readonly query: string
   /** Whether the active @file token is an open quoted path. */
   readonly quoted?: boolean

@@ -27,6 +27,7 @@ import {
 import { createChatStore } from '@deepseek-ai/dsh-client-ui-conversation/src/client/stores.ts'
 import { GenericToolCard, type GenericToolCardProps } from '../src/client/tool/toolviews/GenericToolCard.tsx'
 import { DetailsPanel } from '@deepseek-ai/dsh-client-ui-conversation/src/client/skeleton/DetailsPanel.tsx'
+import { bindToolCallDisclosure } from '../src/client/tool/tool-call-disclosure.ts'
 import { BashRow } from '../src/client/tool/toolviews/bash-sample.tsx'
 import { renderToolDetails, SessionProviderStub, toolChatSnapshot } from './tool-details-render.client.tsx'
 import { zh } from '@deepseek-ai/dsh-client-ui-conversation/src/client/locales.ts'
@@ -421,10 +422,20 @@ describe('BashRow terminal card', () => {
   })
 
   const rowProps = (block: RunningToolCall | ToolResultNode): BashRowProps => ({
-    callId: 'c1', toolName: 'bash', block, openFile: vi.fn(),
+    callId: 'c1', toolName: 'bash', block, openFile: vi.fn(), useDisclosure,
     sessionId: SID, useSessions: bindSnapshotSelector(list()),
     t,
-  } as unknown as BashRowProps)
+  } as BashRowProps)
+
+  it('folds the mounted output when the turn fold generation changes', () => {
+    const cell = createSnapshotStore<number | null>(0)
+    const props = rowProps(settled())
+    const view = render(<BashRow {...props} useDisclosure={bindToolCallDisclosure(cell, 0)} />)
+    const row = view.container.querySelector('[data-expandable]')!
+    expect(row.getAttribute('aria-expanded')).toBe('true')
+    view.rerender(<BashRow {...props} useDisclosure={bindToolCallDisclosure(cell, 1)} />)
+    expect(row.getAttribute('aria-expanded')).toBe('false')
+  })
 
   it('collapses to the summary row; the whole row toggles the command output', () => {
     const view = render(<BashRow {...rowProps(settled())} />)

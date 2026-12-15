@@ -29,7 +29,7 @@ kind: "package-reference"
 
 ### 检查并导航 roster
 
-Panel 通过 `useProjection('agentTeam')` 渲染模式与任务，成员行来自直接 child 目录：持久 name 与运行时 activity,Lead 固定为首行。选择 teammate 会打开普通的 `{ parentSessionId, childSessionId, mode: 'continuable' }` address。History 与后续人类提示词继续使用稳定 addressed-subagent 会话路径；本包不会添加 Team 专用 address 字段。该 action 只在根 Session 上渲染——被寻址或已列出的 child 会话返回 null。
+Panel 通过 `useProjection('agentTeam')` 渲染模式与任务，成员行仅列出可继续的直接子会话，显示名称和运行状态，Lead 固定为首行。选择 teammate 会打开普通的 `{ parentSessionId, childSessionId, mode: 'continuable' }` address。History 与后续人类提示词继续使用稳定 addressed-subagent 会话路径；本包不会添加 Team 专用 address 字段。该 action 只在根 Session 上渲染——被寻址或已列出的 child 会话返回 null。
 
 ### 启停 Team 模式
 
@@ -39,7 +39,7 @@ Panel 通过 `useProjection('agentTeam')` 渲染模式与任务，成员行来�
 
 任务板展示 task identity、owner、blocker、readiness、提示性 write scope 与重叠 warning。它是只读的；agent 通过 Team 工具修改任务，panel 渲染修改后的 view。
 
-窄屏下，成员名单与任务板使用单列。长任务名称换行，面板在可见视口内滚动，关闭操作保持可访问。分组标题的数字徽标居中显示，并与标签保持间距。不透明面板阻止背景会话文字透入阅读区域；空间不足时，模式确认说明和操作在模式标签下方换行。
+窄屏下，成员名单与任务板使用单列。长任务名称换行，面板在可见视口内滚动，关闭操作保持可访问。分组标题的数字徽标居中显示，并与标签保持间距。不透明面板阻止背景会话文字透入阅读区域；空间不足时，模式确认说明和操作在模式标签下方换行。进入确认时焦点落在取消按钮，取消后回到开关。从页头关闭面板后焦点回到触发按钮。模式保存成功只清除模式错误。
 
 -----
 

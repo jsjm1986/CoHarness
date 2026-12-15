@@ -26,7 +26,7 @@ export interface DocumentPreviewProps extends Partial<PropsRenderFactories> {
   t: (key: DocumentsKey, params?: Record<string, string>) => string
 }
 
-type PreviewState = 'loading' | 'too-large' | 'unsupported' | 'ready'
+type PreviewState = 'loading' | 'too-large' | 'unsupported' | 'read-failed' | 'ready'
 
 async function readPreviewText(response: Response, maxBytes: number): Promise<string> {
   return readApiResponseText(response, maxBytes)
@@ -60,6 +60,7 @@ export const DocumentPreview: FC<DocumentPreviewProps> = ({
   const FileTypeIcon = useFileTypeIcon(true)
   const readingPosition = useRef({ id: doc.docId, top: 0 })
   const [state, setState] = useState<PreviewState>('loading')
+  const [attempt, setAttempt] = useState(0)
   const [textContent, setTextContent] = useState('')
   const [userDocs] = useState(() => createUserDocClient())
   const contentAddress = (inline: boolean): string => {
@@ -98,15 +99,16 @@ export const DocumentPreview: FC<DocumentPreviewProps> = ({
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
-        setState(error instanceof ApiResponseTooLargeError ? 'too-large' : 'unsupported')
+        setState(error instanceof ApiResponseTooLargeError ? 'too-large' : 'read-failed')
       })
     return () => { controller.abort() }
-  }, [doc.docId, doc.bytes, doc.mediaType, maxTextBytes, scope, userDocs, privateResourceUrl])
+  }, [doc.docId, doc.bytes, doc.mediaType, maxTextBytes, scope, userDocs, privateResourceUrl, attempt])
 
   const contentUrl = scopedUrl(true)
+  const download = <a className={css.download} href={scopedUrl(false)} target="_blank" rel="noopener noreferrer">{t('preview.download')}</a>
   const downloadFallback = <>
     <p className={css.status}>{t('preview.not.supported')}</p>
-    <a className={css.download} href={scopedUrl(false)} target="_blank" rel="noopener noreferrer">{t('preview.download')}</a>
+    {download}
   </>
   const pdfFallback = navigator.pdfViewerEnabled
     ? <iframe className={css.frame} src={contentUrl} title={doc.name} />
@@ -126,7 +128,12 @@ export const DocumentPreview: FC<DocumentPreviewProps> = ({
       {state === 'loading' && <div className={css.loading} role="status" aria-label={t('modal.loading')}><span /><span /><span /></div>}
       {state === 'too-large' && <>
         <p className={css.status}>{t('preview.too.large')}</p>
-        <a className={css.download} href={scopedUrl(false)} target="_blank" rel="noopener noreferrer">{t('preview.download')}</a>
+        {download}
+      </>}
+      {state === 'read-failed' && <>
+        <p role="alert" className={css.status}>{t('preview.readFailed')}</p>
+        <Button type="button" onClick={() => { setAttempt(value => value + 1) }}>{t('preview.retry')}</Button>
+        {download}
       </>}
       {state === 'unsupported' && downloadFallback}
       {state === 'ready' && classifyMediaType(doc.mediaType) === 'image' && (

@@ -146,17 +146,18 @@ describePg('PostgreSQL plugin_states', () => {
   it('publishes the runtime composition, reports conflicts, and marks the generation applied', async () => {
     const owner = { kind: 'user' as const, id: userPublicId }
     const subject = { organizationId, target: owner, generation: 1, userInternalId }
-    await state.set(owner, desired, '0')
-    const publish = await state.publishForSubject(subject, desired, '1')
-    expect(publish).toEqual({ status: 'applied', revision: '2' })
+    const saved = await state.set(owner, desired, '0')
+    const revision = String(BigInt(saved.revision) + 1n)
+    const publish = await state.publishForSubject(subject, desired, saved.revision)
+    expect(publish).toEqual({ status: 'applied', revision })
     const applied = await pool.query<{ applied: string }>(
       `SELECT applied_policy_revision::text AS applied FROM harness.instances WHERE organization_id=$1 AND user_id=$2`,
       [organizationId, userInternalId])
-    expect(applied.rows[0]?.applied).toBe('2')
-    const conflict = await state.publishForSubject(subject, { entries: [], bundles: [] }, '1')
+    expect(applied.rows[0]?.applied).toBe(revision)
+    const conflict = await state.publishForSubject(subject, { entries: [], bundles: [] }, saved.revision)
     expect(conflict.status).toBe('conflict')
-    if (conflict.status === 'conflict') expect(conflict.current).toEqual({ revision: '2', state: desired })
-    expect(await state.readForSubject({ organizationId, userInternalId })).toEqual({ revision: '2', state: desired, appliedRevision: '2' })
+    if (conflict.status === 'conflict') expect(conflict.current).toEqual({ revision, state: desired })
+    expect(await state.readForSubject({ organizationId, userInternalId })).toEqual({ revision, state: desired, appliedRevision: revision })
   })
 
   it('projects only revisions newer than the instance applied marker', async () => {
@@ -176,6 +177,45 @@ describePg('PostgreSQL plugin_states', () => {
     const next = await state.projection(owner)
     if (next === null || next === 'current') throw new Error('expected the newer revision to project')
     expect(next.state).toEqual({ entries: [], bundles: ['next'] })
+  })
+
+  it.each(['user', 'project'] as const)('projects a fresh %s composition after clearing an applied revision', async (kind) => {
+    const owner = kind === 'user' ? { kind, id: userPublicId } : { kind, id: projectPublicId }
+    const subject = { organizationId, target: owner, generation: 1,
+      ...kind === 'user' ? { userInternalId } : { projectInternalId } }
+    const initial = await state.get(owner)
+    const saved = await state.set(owner, desired, initial.revision)
+    await state.markApplied(owner, saved.revision, 1)
+    await state.set(owner, null, saved.revision)
+    expect(await state.projection(owner)).toBeNull()
+    const changed = { entries: [], bundles: ['replacement'] }
+    const next = await state.set(owner, changed, '0')
+    const pending = await state.projection(owner)
+    expect(pending).toEqual(next)
+    expect(BigInt(next.revision)).toBeGreaterThan(BigInt(saved.revision))
+    expect(await state.publishForSubject(subject, desired, saved.revision)).toEqual({ status: 'conflict', current: next })
+    await state.markApplied(owner, next.revision, 1)
+    expect(await state.projection(owner)).toBe('current')
+    await state.set(owner, null, next.revision)
+    const published = await state.publishForSubject(subject, desired, '0')
+    expect(published.status).toBe('applied')
+    expect(BigInt(await state.applied(owner))).toBeGreaterThan(BigInt(next.revision))
+    expect(await state.projection(owner)).toBe('current')
+  })
+
+  it.each(['current', 'legacy'])('keeps a replacement pending after a late %s projection', async (mode) => {
+    const owner = { kind: 'user' as const, id: userPublicId }
+    const pending = await state.set(owner, desired, (await state.get(owner)).revision)
+    if (mode === 'legacy') {
+      await pool.query('UPDATE harness.instances SET policy_revision=0 WHERE organization_id=$1 AND user_id=$2',
+        [organizationId, userInternalId])
+    }
+    await state.set(owner, null, pending.revision)
+    const replacement = await state.set(owner, { entries: [], bundles: ['new'] }, '0')
+    await state.markApplied(owner, pending.revision, 1)
+    expect(await state.projection(owner)).toEqual(replacement)
+    expect(BigInt(replacement.revision)).toBeGreaterThan(BigInt(pending.revision))
+    await expect(state.set(owner, desired, pending.revision)).rejects.toMatchObject({ status: 409 })
   })
 
   it('keeps retired Runtime configuration separate and refuses a mismatched live publisher', async () => {

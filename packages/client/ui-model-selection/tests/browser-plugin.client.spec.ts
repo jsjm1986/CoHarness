@@ -222,12 +222,12 @@ describe('ui-model-selection dual entry', () => {
       model: 'deepseek-v4-flash',
     })).resolves.toBe(false)
     expect(face.hooks.modelDirectory.getSnapshot().error).toBe(
-      '当前对话含有图片，DeepSeek-V4-Flash 仅支持文本。请选择“支持图片”的模型，或新建纯文本对话。',
+      '无法切换模型：当前对话含有图片，DeepSeek-V4-Flash 仅支持文本。请选择“支持图片”的模型，或新建纯文本对话。',
     )
     const options = await b.contribution().ui.options(projection('s1'), new AbortController().signal)
     const flash = options.find((o: SelectOption) => o.label === 'DeepSeek-V4-Flash')!
     await expect(b.contribution().ui.onSelect(flash, projection('s1'))).rejects.toThrow(
-      '当前对话含有图片，DeepSeek-V4-Flash 仅支持文本。请选择“支持图片”的模型，或新建纯文本对话。',
+      '无法切换模型：当前对话含有图片，DeepSeek-V4-Flash 仅支持文本。请选择“支持图片”的模型，或新建纯文本对话。',
     )
   })
 

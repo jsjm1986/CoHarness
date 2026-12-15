@@ -7,7 +7,7 @@ import type { ForgeAnchor, ForgeReviewThread } from '@deepseek-ai/dsh-experiment
 import type { QuoteSummary } from './review.ts'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { ForgeCommitRange, ForgeDiffFile, ForgeDiffHunk } from '../types.ts'
-import { hunkRows } from './diff-rows.ts'
+import { hunkRows, splitRows } from './diff-rows.ts'
 
 /** The changes a view shows, which decides where a thread can sit. */
 export interface ThreadView {
@@ -97,13 +97,18 @@ export function gapOf(file: ForgeDiffFile, side: 'L' | 'R', line: number): numbe
  * by the collapsed lines that hold them.
  * @param items - threads of one file with their places.
  * @param file - the file's diff, or undefined when the shown changes lack the file.
+ * @param split - whether mixed changes use side-by-side rows.
  * @returns the threads in display order.
  */
-export function inFileOrder<Item extends { readonly place: ThreadPlace }>(items: readonly Item[], file: ForgeDiffFile | undefined): Item[] {
+export function inFileOrder<Item extends { readonly place: ThreadPlace }>(
+  items: readonly Item[],
+  file: ForgeDiffFile | undefined,
+  split = false,
+): Item[] {
   const rank = ({ place }: Item): readonly [number, number, number] => {
     switch (place.kind) {
       case 'file': return [0, 0, 0]
-      case 'line': return [1, ...rowOf(file, place.side, place.endLine)]
+      case 'line': return [1, ...rowOf(file, place.side, place.endLine, split)]
       case 'outdated': return [2, 0, 0]
       case 'elsewhere': return [3, 0, 0]
       /* v8 ignore next -- closed ThreadPlace union exhaustiveness guard */
@@ -116,13 +121,18 @@ export function inFileOrder<Item extends { readonly place: ThreadPlace }>(items:
 
 /**
  * Where a line draws: twice the index of the collapsed lines that hold it, or twice a hunk's index plus one with the
- * line's row in that hunk, so rows of one hunk keep their patch order across both sides.
+ * line's row in that hunk, in patch order or by aligned row and then column.
  */
-function rowOf(file: ForgeDiffFile | undefined, side: 'L' | 'R', line: number): readonly [number, number] {
+function rowOf(file: ForgeDiffFile | undefined, side: 'L' | 'R', line: number, split: boolean): readonly [number, number] {
   if (file === undefined) return [0, line]
   const spot = spotOf(file, side, line)
   if (spot.kind === 'gap') return [2 * spot.index, line]
-  return [2 * spot.index + 1, hunkRows(spot.hunk).findIndex(row => (side === 'L' ? row.old : row.new) === line)]
+  const rows = hunkRows(spot.hunk)
+  if (split && file.additions > 0 && file.deletions > 0) {
+    const index = splitRows(rows).findIndex(pair => (side === 'L' ? pair.left : pair.right)?.no === line)
+    return [2 * spot.index + 1, index * 2 + (side === 'L' ? 0 : 1)]
+  }
+  return [2 * spot.index + 1, rows.findIndex(row => (side === 'L' ? row.old : row.new) === line)]
 }
 
 /**

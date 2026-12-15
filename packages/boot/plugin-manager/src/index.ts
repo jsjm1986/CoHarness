@@ -901,6 +901,7 @@ export class PluginManager extends TypertRemoteService {
    * @param requestId The id the installation was started with.
    * @returns `cancelled` once the Git check or pnpm exited and the files are restored, `too-late` once the bundle is being
    * applied, `not-running` for any other id.
+   * @throws If the installation failed or its cleanup could not be confirmed.
    */
   @Remote
   async cancelInstall(requestId: PluginInstallRequestId): Promise<PluginInstallCancellation> {
@@ -910,8 +911,10 @@ export class PluginManager extends TypertRemoteService {
     if (control.phase === 'applying') return { status: 'too-late' }
     this.ownerContext.emit('plugin-manager/install-state', { requestId, phase: 'cancelling' })
     control.abort.abort()
-    /* v8 ignore next -- change() folds every failure into its result; only a lock or disposal error rejects */
-    await control.result.then(() => undefined, () => undefined)
+    const outcome = await control.result
+    if (outcome?.application !== 'cancelled') {
+      throw new Error('Installation cancellation and file restoration could not be confirmed.')
+    }
     return { status: 'cancelled' }
   }
 
@@ -1262,11 +1265,10 @@ export class PluginManager extends TypertRemoteService {
   /**
    * Publish the composition the profile files now hold to the deployment's
    * state store. A conflict means an administrator saved a newer desired
-   * state: the profile rewrites its managed files to that state and reloads,
-   * converging the live composition without a restart. Every failure degrades
-   * to a result warning; the profile files stay authoritative until the next
-   * start re-projects the store.
-   * @param result - the committed change the warnings attach to.
+   * state. Its file write and reload share the profile lock and HMR transaction.
+   * A publication failure leaves the original change in place. Once the newer
+   * files are written, the result reports their separate activation outcome.
+   * @param result - committed change and runtime outcome.
    */
   private async syncDesiredState(result: ChangeResult): Promise<void> {
     const policy = this.ownerContext.get('pluginManagementAuthorization')
@@ -1287,29 +1289,33 @@ export class PluginManager extends TypertRemoteService {
         this.stateRevision = outcome.revision
         return
       }
-      this.stateRevision = outcome.current.revision
       const desired = outcome.current.state
-      if (desired !== null) {
-        await withFileLock(join(this.profile.dir, 'package.json'), async () => {
-          await applyDesiredState(this.profile.dir, this.profile.patchPath, desired)
-        }, { waitMs: this.lockWaitMs })
+      if (desired === null) {
+        warn('the administrator saved a newer revision without a plugin state to apply')
+        return
+      }
+      await withFileLock(join(this.profile.dir, 'package.json'), () => this.configure(async () => {
+        await applyDesiredState(this.profile.dir, this.profile.patchPath, desired)
+        this.stateRevision = outcome.current.revision
+        warn('the newer administrator plugin state was written to the profile files')
         try {
           const { warnings, restartReason } = await this.reload()
-          result.warnings = [...result.warnings ?? [], ...warnings ?? []]
-          // A convergence that waits for a restart marks the change the same way a direct reload does.
-          if (restartReason !== undefined) {
-            result.restartReason = restartReason
-            if (result.application === 'applied') result.application = 'restart-required'
+          for (const warning of warnings ?? []) warn(warning)
+          const restart = this.ownerContext.get('hmr') === undefined ? 'no-hmr' : restartReason
+          if (restart !== undefined) {
+            result.restartReason = restart
+            result.application = 'restart-required'
+          } else if (result.application === 'applied') {
+            result.application = 'overridden'
           }
         } catch (error) {
-          // Converging to a composition whose rows cannot all activate reports
-          // as a reload error; the files already carry the store's state, so
-          // surface it without losing the convergence fact or the change event.
-          warn(`profile reload after convergence reported: ${messageOf(error)}`)
+          result.application = 'failed'
+          delete result.restartReason
+          result.error = managementError(error)
+          warn(`profile files updated but reload failed: ${messageOf(error)}`)
         }
         this.ownerContext.emit('plugin-manager/changed', { reason: 'desired-state' })
-      }
-      warn('the administrator saved a newer plugin state; the profile converged to it')
+      }), { waitMs: this.lockWaitMs, signal: this.abort.signal })
     } catch (error) {
       if (this.abort.signal.aborted) return
       warn(`desired-state sync failed: ${messageOf(error)}`)

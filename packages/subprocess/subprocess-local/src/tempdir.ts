@@ -4,21 +4,22 @@
 
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 /**
  * Create a private directory under the OS temporary location. `os.tmpdir()`
- * is env-derived and can name an unusable path (a regular file, a removed
- * directory); managed launches and output spill must still work, so the POSIX
- * default is the fallback on POSIX. Windows reports the original error.
+ * may be relative to the caller's working directory. Resolve it before
+ * handing the path to another process. POSIX falls back to /tmp if the
+ * configured directory is unusable. Windows reports the original error.
  * @param prefix - directory-name prefix identifying the owning feature.
  * @returns the created directory's absolute path.
  */
 export function privateTemporaryDirectory(prefix: string): string {
+  const root = resolve(tmpdir())
   try {
-    return mkdtempSync(join(tmpdir(), prefix))
+    return mkdtempSync(join(root, prefix))
   } catch (error) {
-    if (process.platform === 'win32' || tmpdir() === '/tmp') throw error
+    if (process.platform === 'win32' || root === '/tmp') throw error
     return mkdtempSync(join('/tmp', prefix))
   }
 }

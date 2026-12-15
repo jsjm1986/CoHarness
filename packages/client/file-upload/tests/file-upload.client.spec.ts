@@ -392,18 +392,19 @@ describe('Session-addressed file upload', () => {
     return { ctx, fiber, remote, service: ctx.fileUpload }
   }
 
-  it('assembles the scoped streaming request and parses progress and receipt fields', async () => {
+  it('reports Blob progress after a page-owned fetch accepts the scoped upload', async () => {
     const progress = vi.fn()
-    const fetch = vi.fn((_url: string | URL, init: RequestInit) => {
+    const fetch = vi.fn(async (_url: string | URL, init: RequestInit) => {
       expect(init.body).toBeInstanceOf(Blob)
-      progress({ loaded: 2, total: 4 })
-      return Promise.resolve(new Response(JSON.stringify({
+      expect(await (init.body as Blob).text()).toBe('data')
+      expect(progress).not.toHaveBeenCalled()
+      return Response.json({
         ok: true,
         value: {
           receiptId: 'receipt-1',
           file: { attachmentId: 'file-1', name: 'notes & refs.pdf', bytes: 4 },
         },
-      }), { status: 200 }))
+      })
     })
     ;(globalThis as UploadGlobal).__DSH_FILE_UPLOAD__ = { fetch }
     const { fiber, service } = await scopedService()
@@ -427,6 +428,77 @@ describe('Session-addressed file upload', () => {
       }),
     )
     await fiber.dispose()
+    expect(progress.mock.calls).toEqual([[{ loaded: 4, total: 4 }]])
+  })
+
+  it('reports only bytes consumed by a page-owned fetch from a stream', async () => {
+    const progress = vi.fn()
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(Uint8Array.of(1, 2))
+        controller.enqueue(Uint8Array.of(3))
+        controller.close()
+      },
+    })
+    const fetch = vi.fn(async (_url: string | URL, init: RequestInit) => {
+      expect(init).toMatchObject({ duplex: 'half' })
+      expect(progress).not.toHaveBeenCalled()
+      const bytes: number[] = []
+      for await (const chunk of init.body as ReadableStream<Uint8Array>) {
+        bytes.push(...chunk)
+        expect(progress).toHaveBeenLastCalledWith({ loaded: bytes.length })
+      }
+      expect(bytes).toEqual([1, 2, 3])
+      return Response.json({ ok: true, value: {
+        receiptId: 'receipt', file: { attachmentId: 'file', name: 'file.bin', bytes: bytes.length },
+      } })
+    })
+    ;(globalThis as UploadGlobal).__DSH_FILE_UPLOAD__ = { fetch }
+    const { fiber, service } = await scopedService()
+    try {
+      await expect(service.upload(SESSION_ID, body, 'file.bin', undefined, progress)).resolves.toMatchObject({ ok: true })
+      expect(progress.mock.calls).toEqual([[{ loaded: 2 }], [{ loaded: 3 }]])
+    } finally {
+      await fiber.dispose()
+    }
+  })
+
+  it('preserves stream cancellation and omits Blob completion on failed page-owned fetches', async () => {
+    const cancel = vi.fn()
+    const progress = vi.fn()
+    const fetch = vi.fn(async (_url: string | URL, init: RequestInit) => {
+      if (init.body instanceof ReadableStream) await init.body.cancel('upload stopped')
+      return new Response(null, { status: 503 })
+    })
+    ;(globalThis as UploadGlobal).__DSH_FILE_UPLOAD__ = { fetch }
+    const { fiber, service } = await scopedService()
+    try {
+      for (const data of [new Blob(['data']), new ReadableStream<Uint8Array>({ cancel })]) {
+        await expect(service.upload(SESSION_ID, data, undefined, undefined, progress)).rejects.toThrow('HTTP 503')
+      }
+      expect(cancel).toHaveBeenCalledWith('upload stopped')
+      expect(progress).not.toHaveBeenCalled()
+    } finally {
+      await fiber.dispose()
+    }
+  })
+
+  it('releases an unconsumed progress stream when the page-owned fetch returns early', async () => {
+    const cancel = vi.fn()
+    const progress = vi.fn()
+    const body = new ReadableStream<Uint8Array>({ cancel })
+    ;(globalThis as UploadGlobal).__DSH_FILE_UPLOAD__ = {
+      fetch: () => Promise.resolve(new Response(null, { status: 503 })),
+    }
+    const { fiber, service } = await scopedService()
+    try {
+      await expect(service.upload(SESSION_ID, body, undefined, undefined, progress)).rejects.toThrow('HTTP 503')
+      await vi.waitFor(() => { expect(body.locked).toBe(false) })
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(progress).not.toHaveBeenCalled()
+    } finally {
+      await fiber.dispose()
+    }
   })
 
   it('uses the direct Remote fallback for exact bytes', async () => {

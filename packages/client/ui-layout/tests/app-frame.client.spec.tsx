@@ -288,6 +288,8 @@ describe('AppFrame', () => {
     frameWidth = 1250 // squeeze: details renders 570 while preference stays 1000
     act(() => { fireResize?.(); vi.advanceTimersByTime(20) })
     expect(tracks(frame)).toEqual([280, 570])
+    drag(handles[1]!, 670, 670)
+    expect(instance.getSnapshot().details).toBe(1000)
     drag(handles[1]!, 670, 680) // shrink by 10 from the rendered width
     expect(instance.getSnapshot().details).toBe(560)
   })
@@ -778,11 +780,27 @@ describe('AppFrame — guard branches', () => {
     const handle = frame.querySelectorAll('[class*="handle"]')[0]!
     act(() => { handle.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX: 280, bubbles: true })) })
     act(() => {
-      handle.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 360, bubbles: true }))
+      handle.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 330, bubbles: true }))
       // No timer advance: the rAF is still pending when pointerup arrives.
       handle.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: 360, bubbles: true }))
     })
     expect(instance.getSnapshot().sidebar).toBe(360)
+  })
+
+  it.each(['lostpointercapture', 'pointercancel'])('drops a queued width when the gesture ends with %s', (kind) => {
+    const { frame, instance } = mountFrame()
+    const handle = frame.querySelector('[data-side="sidebar"]')!
+    const send = (type: string, clientX: number) => {
+      act(() => { handle.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX, bubbles: true })) })
+    }
+    send('pointerdown', 280)
+    send('pointermove', 330)
+    expect(handle.getAttribute('data-dragging')).toBe('true')
+    handle.releasePointerCapture(1)
+    send(kind, 330)
+    act(() => { vi.advanceTimersByTime(20) })
+    expect(instance.getSnapshot().sidebar).toBe(280)
+    expect(handle.hasAttribute('data-dragging')).toBe(false)
   })
 
   it('zero-width resize reports are ignored (display:none window)', () => {

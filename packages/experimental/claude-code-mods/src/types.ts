@@ -134,6 +134,12 @@ export interface SurfaceSnapshot {
   readonly tree: readonly SerializedNode[] | null
 }
 
+/** A button reply carries the current drawing even when the button is no longer available. */
+export interface SurfacePressResult extends SurfaceSnapshot {
+  /** Present only when the Host skipped the action. */
+  readonly ignored?: true
+}
+
 // ---- Event inputs and results ----
 
 /** `ui.render`: the host asks the mods to draw one surface; the first hook that returns a tree draws it. */

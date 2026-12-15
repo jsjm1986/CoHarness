@@ -146,6 +146,13 @@ describe('mapAnthropicResponse', () => {
     expect(result.sources).toEqual([{ url: 'https://a.test' }])
   })
 
+  it('reports an error item without usable sources as a provider failure', () => {
+    expect(() => mapAnthropicResponse({
+      content: [{ type: 'web_search_tool_result', content: [{ type: 'web_search_result_error', url: '' }] }],
+    })).toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
+    expect(mapAnthropicResponse({ content: [{ type: 'web_search_tool_result', content: [] }] }).sources).toEqual([])
+  })
+
   it('throws WEB_PROVIDER_ERROR (strict mode) when no result block is present', () => {
     expect(() => mapAnthropicResponse({ content: [{ type: 'text', text: 'just prose, no search' }] }))
       .toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))

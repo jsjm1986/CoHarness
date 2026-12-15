@@ -38,8 +38,9 @@ export function ScheduleCatalogAction({
   const openState = useSession(snapshot => snapshot.openState)
   const catalogState = useCatalog(value => value)
   const { records, status, deleting } = catalogState
-  const visible = openState === 'open'
-  const [open, setOpen] = useState(false)
+  const visible = openState === 'open' && (records.length > 0 || status === 'error')
+  const [expanded, setOpen] = useState(false)
+  const open = visible && expanded
   const [now, setNow] = useState(() => Date.now())
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -63,17 +64,12 @@ export function ScheduleCatalogAction({
   }, [open])
 
   useEffect(() => {
-    if (visible || !open) return
-    setOpen(false)
-  }, [visible, open])
+    if (!visible) setOpen(false)
+  }, [visible])
 
   const rows = useMemo(() => orderScheduleRecords(records, now), [records, now])
 
   if (!visible) return null
-  // Show the entry only once it has something to open, or a failed read to
-  // retry. An empty first read must not mount a chip that the authoritative
-  // answer then removes, which reads as a flash in the header.
-  if (records.length === 0 && status !== 'error') return null
 
   // The entry is icon-only, so its accessible name is the only place the
   // reminder count reaches assistive technology. A refresh republishes

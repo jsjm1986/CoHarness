@@ -99,6 +99,30 @@ export interface UserDocDirectoryListing {
   documents: UserDocRef[]
 }
 
+/** One search across the active documents in a directory and its descendants. */
+export interface UserDocPageQuery {
+  /** Empty selects the whole document tree. */
+  readonly directoryId: UserDocDirectoryId
+  /** Case-insensitive name or root-relative id substring. Empty matches every document. */
+  readonly query: string
+  /** Zero-based index in the filtered result. */
+  readonly offset: number
+  /** Maximum rows requested for this page. */
+  readonly limit: number
+}
+
+/** A recursive search page, ordered newest first, then by name and id in code-unit order. */
+export interface UserDocPage {
+  readonly documents: UserDocRef[]
+  readonly totalDocuments: number
+}
+
+/** Inclusive zero-based byte positions in a document, before any text decoding. */
+export interface UserDocReadRange {
+  readonly start: number
+  readonly end: number
+}
+
 /** Server-side listing sort order shared by browser and Gateway callers. */
 export type UserDocListSort = 'date-desc' | 'date-asc' | 'name-asc' | 'name-desc' | 'size-desc' | 'size-asc'
 
@@ -109,9 +133,11 @@ export type UserDocListType = 'all' | 'image' | 'pdf' | 'text' | 'other'
 export interface UserDocListQuery {
   /** Opaque continuation token from the previous page. */
   readonly cursor?: string
-  /** Maximum number of document rows to return. */
+  /** Maximum total rows, including matching subdirectories on active directory pages. */
   readonly limit?: number
-  /** Case-insensitive name filter. */
+  /** Omit folders when looking up documents for a transfer. */
+  readonly documentsOnly?: boolean
+  /** Case-insensitive name filter for both folders and documents. */
   readonly query?: string
   /** Presentation type filter. */
   readonly type?: UserDocListType
@@ -123,6 +149,8 @@ export interface UserDocListQuery {
 
 /** One page of document metadata; the cursor is opaque to clients. */
 export interface UserDocDirectoryPage extends UserDocDirectoryListing {
+  /** Matching subdirectories before slicing. Older providers repeat all folders and omit this count. */
+  readonly totalDirectories?: number
   /** Present when another page is available. */
   readonly nextCursor?: string
   /** Number of documents matching the query before slicing. */
@@ -385,6 +413,7 @@ export interface UserDocTransferListResponse {
   readonly directoryId?: UserDocDirectoryId
   readonly parentDirectoryId?: UserDocDirectoryId
   readonly directories?: readonly { readonly directoryId: UserDocDirectoryId; readonly name: string }[]
+  readonly totalDirectories?: number
   readonly totalDocuments?: number
   readonly nextCursor?: string
 }

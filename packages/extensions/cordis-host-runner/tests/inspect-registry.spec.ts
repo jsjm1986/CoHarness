@@ -293,6 +293,20 @@ describe('Client inspect completion', () => {
     expect(resolved).toHaveLength(2)
   })
 
+  it('defaults an omitted object but validates explicit null before dispatch', async () => {
+    const seen: unknown[] = []
+    disposers.push(registry.register({ manifest, query: async (_method, input) => {
+      seen.push(input)
+      return { name: 'local' }
+    } }))
+    const signal = new AbortController().signal
+    await registry.query('host', 'Service', 'listService', undefined, AGENT_A, signal)
+    await expect(registry.query('host', 'Service', 'listService', null, AGENT_A, signal)).rejects.toThrow('rejected input')
+    await expect(registry.query('client', 'Service', 'listService', null, AGENT_A, signal)).rejects.toThrow('rejected input')
+    expect(seen).toEqual([{}])
+    expect(requests).toEqual([])
+  })
+
   it('leaves local Host queries outside the Client response deadline', async () => {
     disposers.push(registry.register({ manifest, query: async () => ({ name: 'local' }) }))
     await expect(registry.query('host', 'Service', 'listService', {}, AGENT_A, new AbortController().signal))

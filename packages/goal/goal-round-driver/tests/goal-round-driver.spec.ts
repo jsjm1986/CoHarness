@@ -345,6 +345,20 @@ describe('same-session goal driving', () => {
     expect(test.adapter.requests).toHaveLength(1)
   })
 
+  it('leaves the active human turn running when its separate goal is paused', async () => {
+    const test = await harness(['hang'])
+    test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'ordinary conversation' }], source: { kind: 'user' } }))
+    await waitForRequests(test.adapter, 1)
+    const goal = test.ctx.goals.create(test.agent, { objective: 'later' })
+    const cancel = vi.spyOn(test.agent, 'cancel')
+    test.ctx.goals.pause(test.agent, { id: goal.id, revision: goal.revision })
+    expect(cancel).not.toHaveBeenCalled()
+    expect(test.ctx.goals.get(test.agent)?.phase).toBe('paused')
+    test.agent.cancel({ kind: 'user' })
+    await test.agent.whenIdle()
+    expect(test.adapter.requests).toHaveLength(1)
+  })
+
   it('cancels an active goal turn when the host explicitly pauses the goal', async () => {
     const test = await harness(['hang'])
     test.ctx.goals.create(test.agent, { objective: 'pause from the host' })

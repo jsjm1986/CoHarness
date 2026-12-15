@@ -108,15 +108,19 @@ export interface TerminalReadRequest {
   count?: number
 }
 
-/** Bounded scrollback page. */
+/**
+ * Bounded scrollback page covering the half-open range `[lineBegin, lineEnd)`.
+ * Offset zero is the newest retained line. Offsets increase toward older lines.
+ * Equal bounds indicate an empty page.
+ */
 export interface TerminalReadResult {
   /** Retained text in chronological order. */
   text: string
   /** Number of lines currently retained. */
   totalLines: number
-  /** Inclusive newest-relative offset of the first returned line. */
+  /** Inclusive offset at the newer end. It identifies the last line when `text` is nonempty. */
   lineBegin: number
-  /** Exclusive newest-relative offset after the returned page. */
+  /** Exclusive offset at the older end. The first line of nonempty `text` has offset `lineEnd - 1`. */
   lineEnd: number
   /** Whether older retained output or the requested result exceeded a bound. */
   truncated: boolean

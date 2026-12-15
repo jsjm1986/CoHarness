@@ -7,7 +7,7 @@ import { activeAtToken } from '@deepseek-ai/dsh-file-reference/grammar'
 import type { TriggerChar } from '../types.ts'
 import type { DetectTrigger } from './contract.ts'
 
-const WORD_CHAR = /[\p{L}\p{N}_]/u
+const WORD_END = /[\p{L}\p{N}_]$/u
 const WHITESPACE = /\s/u
 
 /**
@@ -21,7 +21,8 @@ function boundaryOk(draft: string, index: number, char: TriggerChar): boolean {
   if (index === 0) return true
   const prev = draft.charAt(index - 1)
   if (WHITESPACE.test(prev)) return true
-  if (WORD_CHAR.test(prev)) return false
+  // A Unicode letter or number can occupy two UTF-16 units before the caret.
+  if (WORD_END.test(draft.slice(Math.max(0, index - 2), index))) return false
   if (char === '/') {
     if (prev === '/') return false
     if (prev === ':' && index >= 2 && !WHITESPACE.test(draft.charAt(index - 2))) return false

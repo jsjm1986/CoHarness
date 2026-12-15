@@ -20,9 +20,8 @@ export interface DeepSeekFetchApiOptions extends DeepSeekWebAuth {
 }
 
 /**
- * Fetch page Markdown through the DeepSeek Fetch API. The API reports neither the
- * target's status nor a final URL, and it fails when the target yields no usable
- * content, so a success is the requested page retrieved with HTTP 200.
+ * Fetch Markdown through the DeepSeek Fetch API. The target's final URL and
+ * HTTP status are unknown even when the API returns content.
  */
 export class DeepSeekFetchApiProvider implements WebFetchProvider {
   readonly id = DEEPSEEK_FETCH_API_PROVIDER_ID
@@ -42,7 +41,7 @@ export class DeepSeekFetchApiProvider implements WebFetchProvider {
       body: { url: request.url },
       decode: (payload): WebFetchResult => {
         if (!isRecord(payload) || typeof payload.content !== 'string') throw invalidResponse()
-        return { url: request.url, statusCode: 200, body: { kind: 'text', content: payload.content }, truncated: false }
+        return { url: null, statusCode: null, body: { kind: 'text', content: payload.content }, truncated: false }
       },
       guidance: { subject: 'Fetch', ...DEEPSEEK_WEB_API_GUIDANCE },
     }, signal)

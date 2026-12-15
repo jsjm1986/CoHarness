@@ -85,7 +85,7 @@ export async function runWithDeadline(upstream: AbortSignal | undefined, timeout
 
 ### deadline 如何融合来源
 
-`deadline` 启动一个 timer，并通过 `AbortSignal.any` 把它与上游信号融合；`AbortSignal.any` 采纳最先中止的来源的原因，因此竞争会归结为单一原因。`TimeoutReason` 携带能力自有的 `code` 与已流逝的 `timeoutMs`；只有当超时胜出时 `timeoutOf` 才读取它，上游胜出则保留普通的中止原因。`[Symbol.dispose]` 清除 timer。
+`deadline` 启动一个 timer，并通过 `AbortSignal.any` 把它与上游信号融合；`AbortSignal.any` 采纳最先中止的来源的原因，因此竞争会归结为单一原因。`TimeoutReason` 携带能力自有的 `code` 与已流逝的 `timeoutMs`。上游信号先中止时，其原因会原样保留。对于任一来源的 `TimeoutReason`，如果未传入 `code` 或传入的 `code` 与该原因的 `code` 完全匹配，`timeoutOf` 就返回该原因。其他情况下返回 `undefined`。`[Symbol.dispose]` 清除 timer。
 
 ### 无超时哨兵值
 

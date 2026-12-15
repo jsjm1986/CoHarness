@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-paired-web-provider-selection.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-paired-web-provider-selection.md
+document:
+  en: 7518eb0fe880cb82e4a00ae0eb83a95938889221
+  zh: 023d0b684a3e46cd53793f2ce210dec5d30261bf
+/agent-note-saving-a-paired-provider-selection:
+  en: 87f94d3e5ae53338
+  zh: 74f6d24fb023cf72
+/agent-note-saving-a-paired-provider-selection/problem:
+  en: f18f39cea7c928aa
+  zh: a28394f7a8f72ecc
+/agent-note-saving-a-paired-provider-selection/decision:
+  en: 5071fdf7a60e9b9a
+  zh: d53f923623eaa101
+/agent-note-saving-a-paired-provider-selection/alternatives-considered:
+  en: 59916c01a71bd9d5
+  zh: c3c5f3b4bf4e8c21
+/agent-note-saving-a-paired-provider-selection/consequences:
+  en: ccfa3c6337cd3eec
+  zh: 6340923d0aad1be3

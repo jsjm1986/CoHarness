@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/claude-code-mods/README.md
 document:
-  en: 46517352a00744c803df2e7d90857ff647fe6d8b
-  zh: e76e3f0386a7043d040ef10ee7b256bc74770e95
+  en: 4e596be65ce7ea2c3d72b0d0e2f8d9cae4bf4d82
+  zh: a5f12284cea7c150f3744fc4069f6047a17b9662
 /:
   en: 2330eeb4e52d6577
   zh: bcd3e315c445acb6
@@ -24,8 +24,8 @@ document:
   en: d2d735b07524c08a
   zh: 6b90dc578d61ab22
 /deepseek-ai-dsh-experimental-claude-code-mods/use-this-package/the-band-above-the-prompt:
-  en: 638604b4ffe31d6f
-  zh: d4a046558e036369
+  en: a20340b612b6bde3
+  zh: 13f7d4d7041894f1
 /deepseek-ai-dsh-experimental-claude-code-mods/use-this-package/which-members-your-mod-can-call:
   en: 05031ad60c46a37c
   zh: 393f9d62373c9617

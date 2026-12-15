@@ -67,15 +67,17 @@ class StubStore extends SpillStore {
   /** Per-save hang hook: each call awaits the returned promise before completing. */
   gate: (() => Promise<void>) | undefined
 
-  async saveText(input: SaveTextSpill): Promise<SpillRef> {
+  async saveText(input: SaveTextSpill, checkRef?: (ref: SpillRef) => void): Promise<SpillRef> {
     if (this.fail) throw new Error('disk full')
     await this.gate?.()
-    this.saves.push(input)
-    return {
+    const ref = {
       locator: SpillLocator(`/spill/${input.suggestedName}`),
       bytes: Buffer.byteLength(input.content, 'utf8'),
       retrievalHint: 'Use the stub retrieval path.',
     }
+    checkRef?.(ref)
+    this.saves.push(input)
+    return ref
   }
 }
 
@@ -189,13 +191,14 @@ describe('oversized plain-text replacement', () => {
   it('keeps the inline result when the notice-only replacement would exceed the cap', async () => {
     // A body just over a tiny cap: the notice alone is larger than the cap, so
     // there is no within-cap replacement — the policy keeps the inline result.
-    const { ctx } = await setup({ maxInlineTokens: 4 })
+    const { ctx, spill } = await setup({ maxInlineTokens: 4 })
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     const body = 'xxxxx' // 5 bytes > 4, but far shorter than the notice
     ctx.tools.register(textTool('big', body))
     const result = await executeToolFixture(ctx, exec('big'))
     expect(textOf(result.content)).toBe(body)
     expect(warn).toHaveBeenCalled()
+    expect(spill?.saves).toHaveLength(0)
   })
 
   it('leaves a small plain-text result unchanged', async () => {
@@ -351,10 +354,10 @@ describe('the durable dispatch-log arm', () => {
     const smallStarted = Promise.withResolvers<undefined>()
     const store = ctx.spillStore as StubStore
     const realSave = store.saveText.bind(store)
-    store.saveText = async (input) => {
+    store.saveText = async (input, checkRef) => {
       saveStarted.resolve(undefined)
       await saveGate.promise
-      return realSave(input)
+      return realSave(input, checkRef)
     }
     const events: { type: string; data: unknown }[] = []
     const agent = observedAgent(ctx, 'dispatch-slow-spill', (type: string, data: unknown) => {
@@ -602,13 +605,14 @@ describe('cap invariant', () => {
     // A large body (so it is well over the cap) but a cap smaller than the
     // notice itself: there is no within-cap replacement, so the policy must keep
     // the inline result rather than emit content over maxInlineTokens.
-    const { ctx } = await setup({ maxInlineTokens: 8 })
+    const { ctx, spill } = await setup({ maxInlineTokens: 8 })
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     const body = 'x'.repeat(5000)
     ctx.tools.register(textTool('big', body))
     const result = await executeToolFixture(ctx, exec('big'))
     expect(textOf(result.content)).toBe(body)
     expect(warn).toHaveBeenCalled()
+    expect(spill?.saves).toHaveLength(0)
   })
 })
 

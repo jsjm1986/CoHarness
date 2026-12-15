@@ -8,7 +8,7 @@ export const zh = {
   'alert.title': '{threshold}% 用量提醒',
   'metric.tokens': '本月 Token 用量',
   'metric.companyCost': '本月公司模型成本',
-  'alert.reached': '已达到额度的 {threshold}%。',
+  'alert.reached': '{metric}已达到额度的 {threshold}%。',
 } satisfies Record<string, string>
 
 /** The usage-alert namespace key union. */
@@ -26,5 +26,5 @@ export const en = {
   'alert.title': '{threshold}% usage alert',
   'metric.tokens': 'Token usage this month',
   'metric.companyCost': 'Company model cost this month',
-  'alert.reached': 'has reached {threshold}% of the quota.',
+  'alert.reached': '{metric} has reached {threshold}% of the quota.',
 } satisfies Record<UsageAlertKey, string>

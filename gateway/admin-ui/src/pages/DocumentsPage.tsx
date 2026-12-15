@@ -249,6 +249,7 @@ export function DocumentsPage() {
     }
   }
 
+  const trashCount = metrics?.trash ?? metrics?.deleted ?? 0
   return (
     <div className="page">
       <PageHeader
@@ -260,7 +261,7 @@ export function DocumentsPage() {
       <ErrorBanner message={metricsUnavailable ? t('metricsUnavailable') : ''} />
       <div className="metricGrid" aria-label={t('metricsAria')}>
         <Metric label={t('metricActive')} value={metrics?.active.toLocaleString() ?? '—'} />
-        <Metric label={t('stateTrash')} value={metrics === null ? '—' : (metrics.trash ?? metrics.deleted ?? 0).toLocaleString()} tone={(metrics?.trash ?? 0) > 0 ? 'warning' : undefined} />
+        <Metric label={t('stateTrash')} value={metrics === null ? '—' : trashCount.toLocaleString()} tone={trashCount > 0 ? 'warning' : undefined} />
         <Metric label={t('scopePersonal')} value={metrics?.personal.toLocaleString() ?? '—'} />
         <Metric label={t('scopeProject')} value={metrics?.project.toLocaleString() ?? '—'} />
         <Metric label={t('metricFailures24h')} value={metrics?.failures24h.toLocaleString() ?? '—'} tone={metrics !== null && metrics.failures24h > 0 ? 'warning' : undefined} />

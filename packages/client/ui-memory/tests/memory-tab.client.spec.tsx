@@ -152,6 +152,35 @@ describe('Memory tab accessible controls', () => {
     expect(remove).toHaveBeenCalledTimes(1)
   })
 
+  it('distinguishes matching workspace names without changing their selection keys', () => {
+    const { source } = mount()
+    const loaded = source.getSnapshot()
+    const scopes = ['/one/reports', '/two/reports', '/one/design'].map(directory => ({
+      scope: { kind: 'workspace' as const, directory }, writable: true, entries: 1,
+    }))
+    act(() => { source.set({ ...loaded, scopes: [...loaded.scopes, ...scopes] }) })
+    expect(screen.getByRole('option', { name: /\/one\/reports/ })).toHaveProperty('value', 'workspace::/one/reports')
+    expect(screen.getByRole('option', { name: /\/two\/reports/ })).toHaveProperty('value', 'workspace::/two/reports')
+    expect(screen.getByRole('option', { name: /design/ }).textContent).not.toContain('/one/')
+  })
+
+
+  it('requires fresh confirmation when a timeline entry changes revision', () => {
+    const remove = vi.fn<MemoryTabProps['remove']>()
+    const { entry, source } = mount({ remove })
+    fireEvent.click(screen.getByRole('button', { name: /keyboard-entry/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    act(() => { source.set({ ...source.getSnapshot(), entries: [{ ...entry }] }) })
+    expect(screen.getByText(en['editor.confirmDelete'])).toBeTruthy()
+    const newer = { ...entry, revision: 'revision-2' as MemoryEntry['revision'], content: 'Revised' }
+    act(() => { source.set({ ...source.getSnapshot(), entries: [newer] }) })
+    expect(screen.queryByText(en['editor.confirmDelete'])).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(remove).not.toHaveBeenCalled()
+    expect(screen.getByText(en['editor.confirmDelete'])).toBeTruthy()
+  })
+
+
   it('clears a successful timeline deletion and focuses search after the row disappears', async () => {
     const receipt = Promise.withResolvers<Awaited<ReturnType<MemoryTabProps['remove']>>>()
     const { entry, source } = mount({ remove: () => receipt.promise })

@@ -243,11 +243,15 @@ test('invalid workflow identity fails before deleting existing pack output', (t)
 
 test('a prepack rejection cleans staging and leaves source manifests unchanged', { timeout: 180_000 }, (t) => {
   const f = fixture(t);
+  fs.mkdirSync(path.join(f.dir, 'output'));
+  fs.writeFileSync(path.join(f.dir, 'output/retained'), 'previous artifact');
   fs.rmSync(path.join(f.dir, 'packages/linux-x64/bin/landlock-run'));
   const result = f.pack({ GITHUB_REPOSITORY: 'fixture-owner/native-runtime' });
   assert.equal(result.error, undefined);
   assert.equal(result.signal, null);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /missing bin\/landlock-run/);
+  assert.equal(fs.readFileSync(path.join(f.dir, 'output/retained'), 'utf8'), 'previous artifact');
+  assert.deepEqual(fs.readdirSync(f.dir).filter(name => name.startsWith('output.pending-')), []);
   f.unchanged();
 });

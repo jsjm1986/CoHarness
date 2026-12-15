@@ -74,18 +74,9 @@ export function Tooltip({ label, shortcutKeys, side = 'right', align = 'center',
     if (typeof childRef === 'function') childRef(el)
     else if (childRef != null) childRef.current = el
   }, [childRef])
-  // The anchor's edges rather than final coordinates: a vertical flip has to
-  // re-derive the bubble's own top from the opposite edge.
-  const [pos, setPos] = useState<{ x: number; top: number; bottom: number } | null>(null)
+  const [open, setOpen] = useState(false)
   const bubble = useRef<HTMLSpanElement | null>(null)
-  const resolvedLabel = pos === null
-    ? null
-    : typeof label === 'function' ? label() : label
-  const y = pos === null
-    ? 0
-    : side === 'right' || side === 'left'
-      ? pos.top + (pos.bottom - pos.top) / 2
-      : side === 'top' ? pos.top - gap : pos.bottom + gap
+  const resolvedLabel = open ? (typeof label === 'function' ? label() : label) : null
   const showTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Hover and focus are independent triggers: the bubble hides only after
   // BOTH clear (hovering away from a focused anchor must not drop it).
@@ -99,29 +90,32 @@ export function Tooltip({ label, shortcutKeys, side = 'right', align = 'center',
   const suppressAncestors = useContext(TooltipSuppression)
   const [suppressed, setSuppressed] = useState(false)
   const announce = useCallback((active: boolean) => { suppressAncestors?.(active) }, [suppressAncestors])
-  const visible = pos !== null && !disabled
+  const visible = open && !disabled
   // ResizeObserver supplies the laid-out border box; fitting never reads
   // geometry after a position write or needs a React commit to flip sides.
   useEffect(() => {
     const el = bubble.current
-    if (pos === null || !visible || suppressed || el === null) return
+    if (!visible || suppressed || el === null) return
     const edgeMargin = 12
     let size: ResizeObserverSize | undefined
-    let placement = side
     const fit = () => {
-      if (size === undefined) return
+      const target = anchor.current
+      if (size === undefined || target === null) return
+      const pos = target.getBoundingClientRect()
+      const x = side === 'right' ? pos.right + 10 : side === 'left' ? pos.left - 10 : align === 'end' ? pos.right : pos.left + pos.width / 2
+      let placement = side
       const { inlineSize: width, blockSize: height } = size
       // Anchors inside a dialog fit to its surface, not the bare viewport: a
       // bubble escaping the modal reads as detached from its owner.
-      const hostRect = anchor.current?.closest('[role="dialog"]')?.getBoundingClientRect()
+      const hostRect = target.closest('[role="dialog"]')?.getBoundingClientRect()
       const minX = (hostRect?.left ?? 0) + edgeMargin
       const maxX = (hostRect?.right ?? window.innerWidth) - edgeMargin
       const minY = (hostRect?.top ?? 0) + edgeMargin
       const maxY = (hostRect?.bottom ?? window.innerHeight) - edgeMargin
-      if (placement === 'right' && pos.x + width > maxX) placement = 'bottom'
-      else if (placement === 'left' && pos.x - width < minX) placement = 'right'
+      if (placement === 'right' && x + width > maxX) placement = 'bottom'
+      else if (placement === 'left' && x - width < minX) placement = 'right'
       const offset = placement === 'right' ? 0 : placement === 'left' || align === 'end' ? width : width / 2
-      const left = Math.max(minX, Math.min(pos.x - offset, maxX - width))
+      const left = Math.max(minX, Math.min(x - offset, maxX - width))
       const fitsBelow = pos.bottom + gap + height <= maxY
       const fitsAbove = pos.top - gap - height >= minY
       if (placement === 'bottom' && !fitsBelow && fitsAbove) placement = 'top'
@@ -152,7 +146,7 @@ export function Tooltip({ label, shortcutKeys, side = 'right', align = 'center',
       observer.disconnect()
       window.removeEventListener('resize', fit)
     }
-  }, [align, gap, pos, side, suppressed, visible])
+  }, [align, gap, side, suppressed, visible])
   useEffect(() => {
     announce(visible)
     return () => { announce(false) }
@@ -170,7 +164,7 @@ export function Tooltip({ label, shortcutKeys, side = 'right', align = 'center',
     if (disabled) {
       cancelShow()
       triggers.current = { hover: false, focus: false, bubble: false }
-      setPos(null)
+      setOpen(false)
     }
     return cancelShow
   }, [cancelShow, disabled, openOnClick, pinned])
@@ -181,12 +175,7 @@ export function Tooltip({ label, shortcutKeys, side = 'right', align = 'center',
     /* v8 ignore next -- the ref is attached by event time: events fire on the cloned anchor. */
     if (el === null) return
     el.dispatchEvent(new Event('dsh-tooltip-open', { bubbles: true }))
-    const r = el.getBoundingClientRect()
-    setPos({
-      x: side === 'right' ? r.right + 10 : side === 'left' ? r.left - 10 : align === 'end' ? r.right : r.left + r.width / 2,
-      top: r.top,
-      bottom: r.bottom,
-    })
+    setOpen(true)
     announce(true)
   }
   const showAfterDelay = (delay: number) => {
@@ -202,7 +191,7 @@ export function Tooltip({ label, shortcutKeys, side = 'right', align = 'center',
   }
   const withdraw = useCallback(() => {
     setPinned(false)
-    setPos(null)
+    setOpen(false)
     announce(false)
   }, [announce])
   const hide = () => {
@@ -250,7 +239,7 @@ export function Tooltip({ label, shortcutKeys, side = 'right', align = 'center',
       data-pinned={pinned || undefined}
       data-align={align}
       data-has-shortcut={shortcutKeys?.length ? true : undefined}
-      style={{ left: pos.x, top: y, visibility: 'hidden', ...maxWidth === undefined ? {} : { maxWidth } }}
+      style={{ left: 0, top: 0, visibility: 'hidden', ...maxWidth === undefined ? {} : { maxWidth } }}
       role="tooltip"
       onMouseEnter={() => { triggers.current.bubble = true; cancelClose() }}
       onMouseLeave={() => { triggers.current.bubble = false; armClose() }}

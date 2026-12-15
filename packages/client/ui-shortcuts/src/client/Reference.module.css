@@ -139,6 +139,10 @@
   border-radius: 12px;
   background: var(--dsw-alias-markdown-code-block);
 }
+.searchField:has(.search:focus-visible:not([data-dsh-automatic-focus])) {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
 .searchIcon { flex: none; color: var(--dsw-alias-label-caption); }
 .search {
   width: 100%;

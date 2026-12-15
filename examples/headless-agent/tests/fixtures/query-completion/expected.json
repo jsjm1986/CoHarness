@@ -1,0 +1,6 @@
+[
+  { "input": "park", "finishReason": "blocked", "finalResponse": "" },
+  { "input": "discard", "finishReason": "aborted", "finalResponse": "" },
+  { "input": "claim", "finishReason": "completed", "finalResponse": "CLAIMED" },
+  { "input": "unload", "finishReason": "completed", "finalResponse": "CANCELLED_BEFORE_PUBLICATION" }
+]

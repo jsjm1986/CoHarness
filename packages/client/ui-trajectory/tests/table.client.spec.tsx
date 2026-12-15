@@ -449,6 +449,12 @@ describe('TrajectoryTable', () => {
 
     const request = screen.getByRole('button', { name: 'Request #1' })
     expect(request.closest('tr')?.getAttribute('aria-label')).toContain('ASSISTANT')
+    for (const key of ['Enter', ' ']) {
+      expect(fireEvent.keyDown(request, { key })).toBe(true)
+      expect(request.getAttribute('aria-pressed')).toBe('false')
+    }
+    fireEvent.click(request)
+    expect(request.getAttribute('aria-pressed')).toBe('true')
   })
 
   it('follows appended records only while the ledger is already at the bottom', () => {

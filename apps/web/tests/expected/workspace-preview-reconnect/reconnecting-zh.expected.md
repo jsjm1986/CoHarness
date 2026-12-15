@@ -1,2 +1,2 @@
 - button "重新加载"
-- alert: Workspace connection is reconnecting
+- alert: 正在重新连接工作区

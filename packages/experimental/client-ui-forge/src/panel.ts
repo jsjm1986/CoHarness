@@ -247,7 +247,9 @@ export class SessionPanel {
   /**
    * Inspect the checkout, one inspection at a time; calls during an
    * inspection share one trailing rerun.
-   * @returns resolves once an inspection that started after the call has ended.
+   * @returns A promise that resolves when the next inspection settles, even if it fails.
+   * If the lifetime ends before that inspection can start, the promise resolves
+   * without starting it.
    */
   private inspect(): Promise<void> {
     if (this.lifetime.signal.aborted) return Promise.resolve()

@@ -127,7 +127,7 @@ function TurnErrorItem({ node, t }: {
     <div className={css.turnErrorRow} role="status">
       <StateDot state="error" className={css.turnErrorDot} />
       <div className={css.turnErrorCopy}>
-        <span className={css.turnErrorTitle}>{interrupted ? t('message.taskStopped') : t('message.turnError')}</span>
+        <span className={css.turnErrorTitle}>{interrupted ? t('message.taskStopped') : t('message.turnError')}</span>{' '}
         <span className={css.turnErrorMessage}>{message}</span>
       </div>
       {code !== undefined && <code className={css.turnErrorCode}>{code}</code>}

@@ -43,12 +43,22 @@ interface Page {
 }
 
 /** Validate a page request against the tool's documented bounds. */
-function pageOf(offset: number | undefined, limit: number | undefined): Page {
+function pageOf(offset: number | undefined, limit: number | undefined, fetchedAt: number | undefined): Page {
   const page = { offset: offset ?? 0, limit: limit ?? 25 }
   if (!Number.isInteger(page.offset) || page.offset < 0 || !Number.isInteger(page.limit) || page.limit < 1 || page.limit > 100) {
     throw new Error('offset must be a non-negative integer and limit must be an integer from 1 to 100')
   }
+  if (page.offset > 0 && fetchedAt === undefined) throw new Error('Pass fetchedAt from the first page or restart at offset 0.')
+  if (fetchedAt !== undefined && (!Number.isSafeInteger(fetchedAt) || fetchedAt < 0)) {
+    throw new Error('fetchedAt must be a non-negative integer from an earlier page.')
+  }
   return page
+}
+
+function requireVersion(expected: number | undefined, actual: number): void {
+  if (expected !== undefined && expected !== actual) {
+    throw new Error('The market index changed. Discard the earlier pages and restart at offset 0 without fetchedAt.')
+  }
 }
 
 /** One page of `items` with the offset of the next page, or null after the last. */
@@ -76,6 +86,7 @@ function registerTool(ctx: Context): void {
       target: { type: 'string', description: 'For list_plugins and list_versions: an index URL from list_indexes.' },
       name: { type: 'string', description: 'For list_versions: a bundle name from list_plugins.' },
       query: { type: 'string', description: 'For list_plugins: words to match fuzzily against bundle names, titles, descriptions, authors, keywords, categories, and labels in every language; results are ordered by best match. Omit to list every bundle in index order.' },
+      fetchedAt: { type: 'number', description: 'For list_plugins and list_versions, copy fetchedAt from the first page of the same listing. Required for nonzero offsets.' },
       offset: { type: 'number', description: 'For list_plugins and list_versions: zero-based offset; defaults to 0.' },
       limit: { type: 'number', description: 'For list_plugins and list_versions: page size, from 1 to 100; defaults to 25.' },
     },
@@ -95,12 +106,14 @@ function registerTool(ctx: Context): void {
           })
         case 'list_plugins': {
           if (args.target === undefined) throw new Error('target index URL is required')
-          const page = pageOf(args.offset, args.limit)
+          const page = pageOf(args.offset, args.limit, args.fetchedAt)
           const text = args.query ?? ''
           // The read is shared with other callers, so cancelling this call stops waiting without aborting the fetch.
           const result = await untilAborted(market.search(args.target, {
+            ...args.fetchedAt === undefined ? {} : { fetchedAt: args.fetchedAt },
             text, sort: { kind: text.trim() === '' ? 'index' : 'relevance' }, offset: page.offset, limit: page.limit,
           }), exec.signal)
+          requireVersion(args.fetchedAt, result.fetchedAt)
           const entries = result.entries.map((entry) => {
             const chosen = entry.versions.find(version => version.version === entry.defaultVersion)
             return {
@@ -118,18 +131,21 @@ function registerTool(ctx: Context): void {
               versionCount: entry.versions.length,
             }
           })
-          return JSON.stringify({ index: english(result.title), entries, total: result.total, nextOffset: result.nextOffset })
+          return JSON.stringify({
+            index: english(result.title), fetchedAt: result.fetchedAt, entries, total: result.total, nextOffset: result.nextOffset,
+          })
         }
         case 'list_versions': {
           if (args.target === undefined) throw new Error('target index URL is required')
           if (args.name === undefined) throw new Error('name is required')
-          const page = pageOf(args.offset, args.limit)
-          const entry = await untilAborted(market.entry(args.target, args.name), exec.signal)
+          const page = pageOf(args.offset, args.limit, args.fetchedAt)
+          const { entry, fetchedAt } = await untilAborted(market.entryAt(args.target, args.name, args.fetchedAt), exec.signal)
+          requireVersion(args.fetchedAt, fetchedAt)
           if (entry === undefined) throw new Error(`${args.name} is not listed in ${args.target}`)
           const { slice, nextOffset } = paged(entry.versions, page)
           return JSON.stringify({
             name: entry.name, defaultVersion: entry.defaultVersion ?? null, versions: slice.map(versionResult),
-            total: entry.versions.length, nextOffset,
+            fetchedAt, total: entry.versions.length, nextOffset,
           })
         }
         /* v8 ignore next -- tool JSON validation rejects actions outside the declared enum */

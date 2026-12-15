@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-terminal-title-acknowledgements.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-terminal-title-acknowledgements.md
+document:
+  en: 5e8c32d6560dbd420cf8344fcc37e099f9c97148
+  zh: 0d03a0005b9a239b46fc49d308699f458beeeb86
+/agent-note-overlapping-title-edits:
+  en: cc3749bb16a9174a
+  zh: d7c0f3e0adb12534
+/agent-note-overlapping-title-edits/problem:
+  en: ca7508d0896f64bc
+  zh: 93bc1e995a75ad29
+/agent-note-overlapping-title-edits/decision:
+  en: fbd5c3e47ebdacae
+  zh: d4a8a4f246fc5f9b
+/agent-note-overlapping-title-edits/alternatives-considered:
+  en: e96039f16174cde5
+  zh: 08a4b38bdc35c182
+/agent-note-overlapping-title-edits/consequences:
+  en: 470c38547725e05d
+  zh: 34cc745ea6b4fc42

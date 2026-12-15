@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/README.md
 document:
-  en: 372b7abac9f3bca8b231dc2095591dfe0285a82d
-  zh: 1ad005fa4fb3eb7c322e6582f0c0c3b38ae0a7e5
+  en: 35d24ec8ad52e0791ebcaf7a058d931ac5c9fba3
+  zh: bd8ad4f62e02cc001bf2bf3f072e8630203f167a
 /harness-gateway:
   en: d06b73ef2a831bb8
   zh: 8a3e3f0d5c13677e
@@ -12,23 +12,23 @@ document:
   en: 8e1872d32b7ad4de
   zh: da7f579bb79e0a39
 /harness-gateway/configuration-environment-variables-see-src-config-ts:
-  en: 334a80130827e9a4
-  zh: 92cbdad58b102bc3
+  en: 9ac9d3dfb5c27df7
+  zh: df30777cd377ecb4
 /harness-gateway/performance-and-runtime-admission:
-  en: 447055a328e4ae75
-  zh: f1e38468e7780eb2
+  en: 8c551ce465baf7c4
+  zh: 6f8fa723d2affaf0
 /harness-gateway/public-access-tunnel:
   en: cb899eb32564dc68
   zh: c6d16f6215cb0aa8
 /harness-gateway/admin-console-and-project-grants:
-  en: cfd024d35f276037
-  zh: 30c703beacf5d773
+  en: dca7308e7a92693b
+  zh: 470d576f9ac8f78f
 /harness-gateway/admin-console-and-project-grants/project-progress:
-  en: 2311393694d0060e
-  zh: 4c45009b9338236c
+  en: 0a2585a4651ef1b9
+  zh: 57d3c29c085257a0
 /harness-gateway/plugin-management:
-  en: 1fd51e66d8b49076
-  zh: f891b7e885f63634
+  en: 71956981900d34f6
+  zh: bbd9ef1dfda9d3fe
 /harness-gateway/steward-maintenance-space:
   en: 257339f8303a8b9a
   zh: 81f711b35fc19af0
@@ -42,14 +42,14 @@ document:
   en: 2b0676a46b121499
   zh: 2ee34581b3385aa9
 /harness-gateway/model-governance-and-usage-accounting:
-  en: 0bdfc0dad343deef
-  zh: 28a8bcba29be6473
+  en: 0a56af406e653c8a
+  zh: 85ba0d894de0ccfb
 /harness-gateway/postgresql-control-plane:
-  en: d4d6b5d5acfa4e7e
-  zh: f4decf82016f97f7
+  en: ff29348f1a9500ca
+  zh: 049e38d0fd1de8b3
 /harness-gateway/deployment-maintenance-and-coordinated-restore:
-  en: 3ec2e47c7d3d6195
-  zh: 3686ec9ab40f2239
+  en: 4b79daa8dad7fa7a
+  zh: 96a6fdeccf6df399
 /harness-gateway/access-revocation-across-gateways:
   en: 067f9048133623f6
   zh: df0de2659735bdd3

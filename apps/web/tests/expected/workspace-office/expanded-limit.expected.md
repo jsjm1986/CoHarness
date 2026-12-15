@@ -1,3 +1,1 @@
-- alert:
-  - text: This workbook exceeds the preview size limit.
-  - button "Retry"
+- alert: This workbook exceeds the preview size limit. Open it in a spreadsheet app or preview a smaller copy.

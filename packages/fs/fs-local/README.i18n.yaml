@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fs/fs-local/README.md
 document:
-  en: 8934a36be65d07aae7b7c9874c96b00a9ed1fe9e
-  zh: 8cebf23e614eb9b2cd2d66eb7c879b062b91f60b
+  en: 727ec4802cb0031571c0e4c2ee31e8ea3ec225b2
+  zh: ce6e4e5faa017fe582ab3a16f2bbf3395a2ad7bc
 /:
   en: e14a66f6cc045983
   zh: 61495d48365178df
 /deepseek-ai-dsh-fs-local:
-  en: 79d9abaac3d5c589
-  zh: 7b0dfda5aaeecd47
+  en: 280e4734148afeb5
+  zh: fb0ac4a9f4887bc0
 /deepseek-ai-dsh-fs-local/summary:
   en: 97f9898c4094f4d0
   zh: c9654c611e50564e
@@ -18,8 +18,8 @@ document:
   en: 7b877235f36beffb
   zh: f68ae109dd0fb784
 /deepseek-ai-dsh-fs-local/behavior:
-  en: bfa79c51dacb09be
-  zh: 170fc9a423873651
+  en: c488c69e0e3c9005
+  zh: 946a709720b3e21c
 /deepseek-ai-dsh-fs-local/model-experience:
   en: 72536bc0452cccaa
   zh: 298f94b78e8364f4

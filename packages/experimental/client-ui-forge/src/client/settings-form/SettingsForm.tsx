@@ -1,7 +1,7 @@
 /**
  * One plugin's settings form as its page on the Plugins page shows it: the
  * read-only notice when the deployment stores settings read-only, the
- * plugin's controls, and the save that writes every staged edit. The page
+ * plugin's controls, and a Save button disabled while the document is read-only. The page
  * draws the plugin's title and one-liner itself.
  *
  * Only a save writes. Leaving the page drops every staged edit, so the form
@@ -56,7 +56,7 @@ export function SettingsForm(props: SettingsFormProps) {
   discard.current = props.onDiscard
   useEffect(() => () => { discard.current() }, [])
   if (!state.available) return <p className={css.unavailable} role="status">{labels.unavailable}</p>
-  const blocked = !state.dirty || state.invalid || state.saving
+  const blocked = !state.writable || !state.dirty || state.invalid || state.saving
   return (
     <div className={css.form}>
       {!state.writable ? <p className={css.readOnly} role="status">{labels.readOnly}</p> : null}

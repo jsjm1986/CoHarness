@@ -3,7 +3,7 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/values/README.md
 document:
-  en: 6040f2d1cfe8e691e7d9a8b40be87928819b7a7f
+  en: 16b5b9aab2562f0c49e2bfdcdccff2c517ad9992
   zh: e3874b6556ff8bbf1d5a964fe41b102376efe0bd
 /:
   en: 6b543e93639271ad
@@ -42,7 +42,7 @@ document:
   en: 350dace45e83dc0a
   zh: a493e7054d1884bd
 /deepseek-ai-dsh-util-values/known-limitations-and-deferred-work:
-  en: 4e0a577b588d673f
+  en: 9bdc7df552b9414c
   zh: f0737807f2d0ddca
 /deepseek-ai-dsh-util-values/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773

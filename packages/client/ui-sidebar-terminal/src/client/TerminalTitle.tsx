@@ -27,11 +27,15 @@ interface TerminalRenameItemProps extends PropsLocale<'sidebarTerminal'>, Termin
 export function TerminalTitle({ useTabInfo, useTerminal, view, bindRename, t }: TerminalTitleProps): ReactNode {
   const { tab } = useTabInfo()
   const title = useTerminal(tab.id, state => state?.info?.title ?? state?.title) ?? tab.title
-  const [editing, setEditing] = useState(false)
+  const [initialTitle, setInitialTitle] = useState<string | null>(null)
+  const editing = initialTitle !== null
   const input = useRef<HTMLInputElement>(null)
   const label = useRef<HTMLSpanElement>(null)
   const cancelled = useRef(false)
-  const edit = useCallback((): void => { cancelled.current = false; setEditing(true) }, [])
+  const edit = useCallback((): void => {
+    cancelled.current = false
+    setInitialTitle(previous => previous ?? title)
+  }, [title])
   useLayoutEffect(() => bindRename(tab.id, edit), [bindRename, tab.id, edit])
   useLayoutEffect(() => {
     if (editing) return
@@ -58,14 +62,14 @@ export function TerminalTitle({ useTabInfo, useTerminal, view, bindRename, t }: 
   }, [editing])
   return <>
     <TerminalIcon />
-    {editing ? <input ref={input} className={css.name} defaultValue={title} maxLength={120} aria-label={t('rename')}
+    {editing ? <input ref={input} className={css.name} defaultValue={initialTitle} maxLength={120} aria-label={t('rename')}
       onPointerDown={(event) => { event.stopPropagation() }}
       onClick={(event) => { event.stopPropagation() }}
       onDoubleClick={(event) => { event.stopPropagation() }}
       onBlur={(event) => {
-        setEditing(false)
+        setInitialTitle(null)
         const next = event.currentTarget.value.trim()
-        if (!cancelled.current && next !== '' && next !== title) void view(tab.id).rename(next)
+        if (!cancelled.current && next !== '' && next !== initialTitle.trim() && next !== title) void view(tab.id).rename(next)
       }}
       onKeyDown={(event) => {
         event.stopPropagation()

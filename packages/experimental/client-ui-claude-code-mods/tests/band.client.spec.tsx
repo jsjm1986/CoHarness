@@ -48,7 +48,7 @@ const HOLD: SurfaceSnapshot = {
 
 function fixture(initial: SurfaceSnapshot | undefined) {
   const state = createSnapshotStore<SurfaceSnapshot | undefined>(initial)
-  const press = vi.fn<(generation: number, actionId: string) => Promise<void>>(() => Promise.resolve())
+  const press = vi.fn<BandProps['press']>(() => Promise.resolve())
   const props = { t: makeTranslate(zh), press, useBand: bindSnapshotSelector(state) } as BandProps
   render(<Band {...props} />)
   return { press, publish(next: SurfaceSnapshot | undefined) { act(() => { state.set(next) }) } }
@@ -92,6 +92,11 @@ it('presses a button with the generation it was drawn in and shows the failure o
   await act(async () => { await Promise.resolve() })
   expect(screen.queryByRole('status')).toBeNull()
 
+  b.press.mockResolvedValueOnce('ignored')
+  fireEvent.click(proceed)
+  await act(async () => { await Promise.resolve() })
+  expect(screen.getByRole('status').textContent).toBe(zh['press.stale'])
+
   b.press.mockImplementationOnce(() => Promise.reject(new Error('gone')))
   fireEvent.click(screen.getByRole('button', { name: /Cancel/ }))
   await act(async () => { await Promise.resolve() })
@@ -101,6 +106,7 @@ it('presses a button with the generation it was drawn in and shows the failure o
   b.press.mockImplementationOnce(() => Promise.reject('text failure'))
   fireEvent.click(screen.getByRole('button', { name: /Cancel/ }))
   await act(async () => { await Promise.resolve() })
+  b.publish({ generation: 3, tree: null })
   expect(screen.getByRole('status').textContent).toBe('按钮操作失败：text failure')
 })
 
@@ -108,9 +114,18 @@ it('disables every button while a press is in flight', async () => {
   const b = fixture(HOLD)
   let settle: (() => void) | undefined
   b.press.mockImplementationOnce(() => new Promise<void>((resolve) => { settle = resolve }))
-  fireEvent.click(screen.getByRole('button', { name: /Proceed/ }))
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: /Cancel/ }).disabled).toBe(true)
+  const proceed = screen.getByRole('button', { name: /Proceed/ })
+  proceed.focus()
+  fireEvent.click(proceed)
+  b.publish({ ...HOLD, generation: 5 })
+  expect(screen.getByRole('button', { name: /Proceed/ })).toBe(proceed)
+  expect(document.activeElement).toBe(proceed)
+  const cancel = screen.getByRole('button', { name: /Cancel/ })
+  expect(cancel.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(cancel)
+  expect(b.press).toHaveBeenCalledTimes(1)
   expect(screen.getByRole('button', { name: /Proceed/ }).getAttribute('aria-busy')).toBe('true')
   await act(async () => { settle?.(); await Promise.resolve() })
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: /Cancel/ }).disabled).toBe(false)
+  expect(screen.getByRole('button', { name: /Cancel/ }).getAttribute('aria-disabled')).toBe('false')
+  expect(document.activeElement).toBe(proceed)
 })

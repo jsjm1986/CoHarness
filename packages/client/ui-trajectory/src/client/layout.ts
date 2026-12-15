@@ -313,10 +313,7 @@ export function deriveTrajectoryLayout(
     }
     if (entry.kind === 'system') {
       const { change, request } = entry
-      const turn = change.kind === 'initial'
-        ? firstVisibleTurn(nodes, partial)
-        : enclosingPromptTurn(nodes, change.seq, partial)
-      pushMessage(turn, {
+      pushMessage(request.turn, {
         absTime: finiteTime(change.time),
         cell: {
           index: ++index,
@@ -389,9 +386,7 @@ export function deriveTrajectoryLayout(
     }
     const { node, nodeIndex: i } = entry
     if (node.kind === 'user') {
-      // user/message has no turn on the wire; enclose it in the next assistant
-      // (or partial) turn, else open the turn after the last assistant.
-      const turn = enclosingUserTurn(followingAssistants[i], partial, lastAssistantTurn)
+      const turn = enclosingUserTurn(eventLocations?.get(node.seq), followingAssistants[i], partial, lastAssistantTurn)
       pushMessage(turn, {
         absTime: finiteTime(node.time),
         cell: {
@@ -438,7 +433,7 @@ export function deriveTrajectoryLayout(
       continue
     }
     if (node.kind === 'context') {
-      const turn = enclosingUserTurn(followingAssistants[i], partial, lastAssistantTurn)
+      const turn = enclosingUserTurn(eventLocations?.get(node.seq), followingAssistants[i], partial, lastAssistantTurn)
       pushMessage(turn, {
         absTime: finiteTime(node.time),
         cell: {
@@ -872,15 +867,14 @@ function stringifySourceValue(value: unknown): string {
   return json || String(value)
 }
 
-/**
- * Turn that encloses a user/message: next assistant turn, else the
- * in-flight partial, else the turn after the last finalized assistant (or 1).
- */
+/** Use the recorded turn for input even when that turn produced no assistant message. */
 function enclosingUserTurn(
+  location: ConversationLocation | undefined,
   followingAssistant: AssistantMessageNode | undefined,
   partial: ConversationSnapshot['partial'],
   lastAssistantTurn: number | null,
 ): number {
+  if (location?.kind === 'turn' || location?.kind === 'step') return location.turn.turn
   if (followingAssistant !== undefined) return followingAssistant.turn
   if (partial !== null) return partial.turn
   if (lastAssistantTurn !== null) return lastAssistantTurn + 1
@@ -922,31 +916,6 @@ function indexFollowingAssistants(
     if (node?.kind === 'assistant') assistant = node
   }
   return following
-}
-
-function enclosingPromptTurn(
-  nodes: ConversationSnapshot['nodes'],
-  seq: number,
-  partial: ConversationSnapshot['partial'],
-): number {
-  const next = nodes.find(node =>
-    node.seq > seq && node.kind === 'assistant' && node.step > 0)
-  if (next?.kind === 'assistant') return next.turn
-  return partial?.turn ?? 1
-}
-
-/** Earliest raw turn represented by the selected trajectory branch. */
-function firstVisibleTurn(
-  nodes: ConversationSnapshot['nodes'],
-  partial: ConversationSnapshot['partial'],
-): number {
-  const turns = nodes.flatMap(node =>
-    node.kind === 'assistant' && node.turn > 0
-      ? [node.turn]
-      : [],
-  )
-  if (partial !== null && partial.turn > 0) turns.push(partial.turn)
-  return turns.length === 0 ? 1 : Math.min(...turns)
 }
 
 /** Copy provider usage onto a Message cell when present. */

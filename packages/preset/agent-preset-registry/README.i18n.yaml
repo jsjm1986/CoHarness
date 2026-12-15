@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/preset/agent-preset-registry/README.md
 document:
-  en: a663f43e0a98aa58e3f763d9a2d7648606673df6
-  zh: 16506ef24b224d89814f041a7ae05997cacbfa00
+  en: 583944a87a1f55abf4ce866acbec9ad48d42c522
+  zh: 69cd0ee82ed44177301e7f4238f2a680e034763c
 /:
   en: d5ac01c9c587f150
   zh: 61495d48365178df
@@ -18,8 +18,8 @@ document:
   en: 2d61db45444313f1
   zh: 5feefd8b1f07dd5a
 /dsh-agent-preset-registry/service-agentpresets-ctx-key-agentpresets:
-  en: 1b5662b391403b4d
-  zh: 56354fa4a917e20b
+  en: f654722e2a94ddca
+  zh: a84d5a15cd1ba385
 /dsh-agent-preset-registry/service-agentpresets-ctx-key-agentpresets/where-to-call-mount:
   en: 6bcc049dd02a5d84
   zh: c6bb13188626f5d2
@@ -30,8 +30,8 @@ document:
   en: 74749d067b8dfe05
   zh: 3fac1e401e2ad098
 /dsh-agent-preset-registry/service-agentpresets-ctx-key-agentpresets/switching-a-blank-agent:
-  en: 7094b8f5579935c0
-  zh: d487f38fb4ab07b8
+  en: 35504f54a828d6b7
+  zh: ae3f053af248fc1d
 /dsh-agent-preset-registry/authoring:
   en: c9f723cff2a1c834
   zh: bd730f123adae597
@@ -39,8 +39,8 @@ document:
   en: 71ad2f505830aa8a
   zh: fba636a87f13274a
 /dsh-agent-preset-registry/authoring/display-metadata:
-  en: 44da4feeefc3f8aa
-  zh: 8e5469c588c4ce76
+  en: 268050fca697901e
+  zh: 6641601fc7492336
 /dsh-agent-preset-registry/config:
   en: 1c37c5acdd6c947a
   zh: 13480dcc2bbdeb68

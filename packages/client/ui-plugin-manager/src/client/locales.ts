@@ -46,6 +46,7 @@ export const zh = {
   statusBeta: '实验性',
   clientSyncing: '正在同步本页面的插件…',
   clientSyncFailed: '本页面的插件未能完成同步；服务端的启用状态保持不变。',
+  clientSyncReloadRequired: '本页面的插件未能完成同步。请先将未提交的内容复制到别处，再手动刷新页面。服务端的启用状态保持不变。',
   clientSyncRetry: '重试本页面同步',
   reasonLabel: '原因',
   metadataError: '包元信息错误：{error}',
@@ -243,6 +244,8 @@ export const zh = {
 /** Plugin manager locale key union. */
 export type PluginManagerLocaleKey = keyof typeof zh
 
+const clientSyncFailedEn = 'Some plugins could not sync on this page. Host enablement is unchanged.'
+
 /** English dictionary checked against the Chinese key set. */
 export const en = {
   panel: 'Plugins',
@@ -283,7 +286,8 @@ export const en = {
   statusProblem: 'Problem',
   statusBeta: 'Experimental',
   clientSyncing: 'Syncing plugins on this page…',
-  clientSyncFailed: 'Some plugins could not sync on this page. Host enablement is unchanged.',
+  clientSyncFailed: clientSyncFailedEn,
+  clientSyncReloadRequired: clientSyncFailedEn,
   clientSyncRetry: 'Retry this page',
   reasonLabel: 'Reason',
   metadataError: 'Package metadata error: {error}',

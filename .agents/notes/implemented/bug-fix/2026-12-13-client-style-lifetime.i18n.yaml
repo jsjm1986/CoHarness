@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-client-style-lifetime.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-client-style-lifetime.md
+document:
+  en: fe884b4dfbd818ed084aca0b30f2d4d1e19954ce
+  zh: 08b9b9cecb1b7573e82661636ad72e886f21eb67
+/agent-note-client-stylesheet-lifetime:
+  en: c01aa47d09881c18
+  zh: 6ea82c84ec494460
+/agent-note-client-stylesheet-lifetime/problem:
+  en: 7155f03c2f495b9d
+  zh: 7e4895df27c0a731
+/agent-note-client-stylesheet-lifetime/decision:
+  en: bfbeaf649f964be5
+  zh: 31663f2b11a886e1
+/agent-note-client-stylesheet-lifetime/alternatives-considered:
+  en: 143c155622b47add
+  zh: 79b33097b81f6438
+/agent-note-client-stylesheet-lifetime/consequences:
+  en: 843c061f02bb390f
+  zh: b2201a57f058dc94

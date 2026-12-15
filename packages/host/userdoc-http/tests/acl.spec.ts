@@ -156,6 +156,30 @@ describe('document request authority', () => {
     expect(ctx.userDocs.beginUpload).not.toHaveBeenCalled()
   })
 
+  it('reports a committed folder rename when the subsequent listing fails', async () => {
+    const ctx = context('rw')
+    vi.mocked(ctx.userDocs.list).mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('listing unavailable'))
+    const result = response()
+    await handleUserDocHttp(ctx, request('PATCH', `${USERDOC_HTTP_PATH}/folders?id=drafts&name=x`), result.res)
+    expect(result.status()).toBe(200)
+    expect(result.body()).toMatchObject({ name: 'x', path: '', catalogSyncPending: true })
+    expect(ctx.userDocs.renameDirectory).toHaveBeenCalledOnce()
+  })
+
+  it('reports a committed move when its catalog update fails', async () => {
+    const selection = {
+      docId: REF.docId, incarnationId: '11111111-1111-4111-8111-111111111111', revision: 1, state: 'active',
+    }
+    const ctx = context('rw', async path => path.endsWith('/authorize')
+      ? Response.json({ version: 1, allowed: true, selections: [selection] })
+      : Response.json({ error: 'DOCUMENT_CATALOG_UNAVAILABLE' }, { status: 503 }))
+    const result = response()
+    await handleUserDocHttp(ctx, request('POST', `${USERDOC_HTTP_PATH}/move?id=report.txt&directory=x`), result.res)
+    expect(result.status()).toBe(200)
+    expect(result.body()).toEqual({ ...REF, path: '', catalogSyncPending: true })
+    expect(ctx.userDocs.move).toHaveBeenCalledOnce()
+  })
+
   it.each(['authorized', 'authorization unavailable', 'sync unavailable'] as const)(
     'reports the committed restore independently of the catalog result (%s)', async (scenario) => {
       const selection = {

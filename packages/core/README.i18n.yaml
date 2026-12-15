@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/core/README.md
 document:
-  en: 13086dbbc50a7b941d13e32513fa89c71ca61b21
-  zh: 0712b331c6b1068e431d92b6230dab3e27b7be65
+  en: a7729839092068df16df64aa773ce8571754e3dd
+  zh: 35b0455f7b226f99c6688f64d136f7667a064cd2
 /:
   en: f006bdac12eac1d9
   zh: 5bd6fa8ddf4daed3
 /core-product-api-spine:
-  en: 19353e014297a868
-  zh: 27feca6deacc6b7a
+  en: 4fcc2d25a9c8e420
+  zh: 4f18eaac73868155
 /core-product-api-spine/summary:
   en: f316301077cd3111
   zh: a08dd43a6c0beeb0

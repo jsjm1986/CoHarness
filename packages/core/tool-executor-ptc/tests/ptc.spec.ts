@@ -1472,6 +1472,33 @@ describe('the run_code dispatch bridge', () => {
     }
   })
 
+  it('settles a cancelled call before its optional log preview and appends exactly once', async () => {
+    const { ctx, runtime } = await setup({ mode: 'ptc' })
+    registerEcho(ctx)
+    const { agent, events } = fakeAgent()
+    const controller = new AbortController()
+    const release = Promise.withResolvers<undefined>()
+    ctx.on('tools/ptc-dispatch-log', async () => {
+      await release.promise
+      return [{ type: 'text', text: 'late preview' }]
+    })
+    runtime.behavior = async (request) => {
+      await request.bindings[0]!.functions.echo!({ value: 'ok' })
+      controller.abort('caller cancelled')
+      return { logs: [], error: { kind: 'abort', message: 'cancelled' } }
+    }
+    const running = runCode(ctx, 'program', { agent, signal: controller.signal })
+    const early = await Promise.race([running, new Promise<void>(resolve => setImmediate(resolve))])
+    release.resolve(undefined)
+    await running
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(early).toMatchObject({ isError: true, error: { info: { code: 'ABORTED' } } })
+    expect(events.filter(event => event.type === 'tool/ptc-dispatch')).toMatchObject([
+      { data: { name: 'echo', isError: false, content: [{ type: 'text', text: 'echo:ok' }] } },
+    ])
+  })
+
+
   it('a throwing tools/ptc-dispatch-log listener is contained: the original settled content is logged', async () => {
     const { ctx, runtime } = await setup({ mode: 'ptc' })
     registerEcho(ctx)

@@ -4,7 +4,7 @@
 // The 'conversation.input.dock' SlotMap declaration lives in
 // ../contract/slots.ts beside the other input-region slots.
 import type { Context } from '@deepseek-ai/cordis'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { PendingSubmission, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
@@ -91,7 +91,8 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
   const running = useSession(s => s.running)
   const queueMutable = useSession(s => s.subagent === null || s.subagent.address.mode === 'continuable')
   const [editing, setEditing] = useState<{ id: QueueItemId; text: string } | null>(null)
-  const [busy, setBusy] = useState<QueueItemId | null>(null)
+  const [busy, setBusy] = useState(false)
+  const actionInFlight = useRef(false)
   const [collapsed, setCollapsed] = useState(true)
   const listId = useId()
 
@@ -102,7 +103,7 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
 
   if (rowCount === 0) return null
 
-  const interactionActive = queueMutable && (editing !== null || busy !== null)
+  const interactionActive = queueMutable && (editing !== null || busy)
   const expanded = !collapsed || interactionActive
   const listVisible = rowCount === 1 || expanded
 
@@ -111,7 +112,10 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
     action: QueueAction,
     failure: string,
   ): Promise<boolean> => {
-    setBusy(itemId)
+    // Another Enter can arrive before the disabled buttons have rendered.
+    if (actionInFlight.current) return false
+    actionInFlight.current = true
+    setBusy(true)
     try {
       await updateQueue(itemId, action)
       return true
@@ -119,7 +123,8 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
       notify('error', failure)
       return false
     } finally {
-      setBusy(current => current === itemId ? null : current)
+      actionInFlight.current = false
+      setBusy(false)
     }
   }
 
@@ -129,7 +134,7 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
       editing.id,
       { kind: 'edit', content: [{ type: 'text', text: editing.text }] },
       t('queue.editFailed'),
-    )) setEditing(null)
+    )) setEditing(current => current === editing ? null : current)
   }
 
   return (
@@ -194,7 +199,7 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                             type="button"
                             className={css.action}
                             aria-label={t('queue.save')}
-                            disabled={busy !== null || editing.text.trim() === ''}
+                            disabled={busy || editing.text.trim() === ''}
                             onClick={() => { void saveEdit() }}
                           >
                             <IconCheckOutline16 size={14} />
@@ -205,7 +210,7 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                             type="button"
                             className={css.action}
                             aria-label={t('queue.cancelEdit')}
-                            disabled={busy !== null}
+                            disabled={busy}
                             onClick={() => { setEditing(null) }}
                           >
                             <IconCloseOutline16 size={14} />
@@ -223,7 +228,7 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                             // Disabled buttons fire no hover events, so the
                             // unsupported hint stays a native title.
                             title={row.text === null ? t('queue.edit.unsupported') : undefined}
-                            disabled={busy !== null || row.text === null}
+                            disabled={busy || row.text === null}
                             onClick={() => {
                               if (row.text !== null) setEditing({ id: row.id, text: row.text })
                             }}
@@ -236,7 +241,7 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                             type="button"
                             className={css.action}
                             aria-label={t('queue.remove')}
-                            disabled={busy !== null}
+                            disabled={busy}
                             onClick={() => {
                               void applyAction(
                                 row.id,
@@ -254,7 +259,7 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                             className={css.action}
                             aria-label={t('queue.steer')}
                             title={running ? undefined : t('queue.steer.unavailable')}
-                            disabled={busy !== null || !running}
+                            disabled={busy || !running}
                             onClick={() => {
                               void applyAction(
                                 row.id,

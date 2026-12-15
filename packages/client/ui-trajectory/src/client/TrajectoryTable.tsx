@@ -754,6 +754,7 @@ function collapseAssistantRecords(
 
 function stateOf(record: TableRecord): RecordState {
   if (record.cell.isError) return 'error'
+  if (record.cell.kind === 'message' && record.cell.assistantMetrics?.completedTime === null) return 'running'
   if (record.cell.kind === 'compacted' && record.cell.timeSeconds === null) return 'running'
   if (
     (record.cell.kind === 'tool' || record.cell.kind === 'subtool')
@@ -867,7 +868,7 @@ function RequestUsagePanel({
         <UsageRows usage={usage} t={t} />
       </section>
       <section className={css.usageGroup}>
-        <h4 className={css.usageHeading}>{t('usage.sessionCumulative')}</h4>
+        <h4 className={css.usageHeading}>{t('usage.loadedCumulative')}</h4>
         <UsageRows usage={cumulative} t={t} />
       </section>
     </div>
@@ -2769,7 +2770,7 @@ export function TrajectoryTable({
                           onToggleTurn(record.turn)
                         }}
                         onKeyDown={(event) => {
-                          if (isRequestOnly || singleToolNotice) return
+                          if (isRequestOnly || singleToolNotice || event.target !== event.currentTarget) return
                           if (event.key !== 'Enter' && event.key !== ' ') return
                           event.preventDefault()
                           if (isCollapsedSummary) {

@@ -808,6 +808,14 @@ describe('read caps are plugin config', () => {
     expect(text(result)).toContain('1: abcd... (line truncated to 4 chars)')
   })
 
+  it('explains when the first requested line alone exceeds the configured byte budget', async () => {
+    const { ctx, fs } = await setupWith({ readMaxBytes: 4 })
+    fs.files.set('key:notes', 'a\n文字\nb')
+    const result = await call(ctx, 'read', { file_path: 'notes', offset: 2 })
+    expect(text(result)).toContain('Line 2 exceeds readMaxBytes')
+    expect(text(result)).not.toContain('Use offset=2')
+  })
+
   it('a configured readMaxBytes caps the window at the configured bytes', async () => {
     const { ctx, fs } = await setupWith({ readMaxBytes: 9 })
     fs.files.set('key:a.txt', 'aaaa\nbbbb\ncccc')

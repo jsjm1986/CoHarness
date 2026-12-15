@@ -43,7 +43,8 @@ if(bundle.assets.length){
       if(element.getAttribute(attribute)===asset.reference)element.setAttribute(attribute,url);
     }
   }
-  html='<!doctype html>'+parsed.documentElement.outerHTML;
+  const declaration=parsed.doctype===null?'':new XMLSerializer().serializeToString(parsed.doctype);
+  html=declaration+parsed.documentElement.outerHTML;
 }
 document.open();document.write(html);document.close();
 })()</script>`

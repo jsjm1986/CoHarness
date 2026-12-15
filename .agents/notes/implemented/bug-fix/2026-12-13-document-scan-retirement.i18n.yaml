@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-document-scan-retirement.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-document-scan-retirement.md
+document:
+  en: 3fd292cf82dfd2c0e327d6c0fec0ee1cb08192d2
+  zh: 72062088d2d16ad6b0b065db4deeb5240f0079db
+/agent-note-cancellation-of-shared-document-reads:
+  en: 3fd6a371be908368
+  zh: 2ba704b1efc07048
+/agent-note-cancellation-of-shared-document-reads/problem:
+  en: 96fc4872039805ab
+  zh: cb0fc0e9d3e24c11
+/agent-note-cancellation-of-shared-document-reads/decision:
+  en: eaa0e62aca1a363e
+  zh: 06c48bf6de6a83c7
+/agent-note-cancellation-of-shared-document-reads/alternatives-considered:
+  en: 161f8db9250f9c5b
+  zh: 1e0498712acdb9ae
+/agent-note-cancellation-of-shared-document-reads/consequences:
+  en: 4b0474c1633ffa51
+  zh: 016d757851ceafa9

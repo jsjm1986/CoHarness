@@ -91,7 +91,7 @@ const EXIT_DESCRIPTION
 /** The plan's first markdown heading (any level), or `undefined` when it has none. */
 function firstHeading(plan: string): string | undefined {
   for (const line of plan.split('\n')) {
-    const match = /^#{1,6}\s+(.+?)\s*$/.exec(line)
+    const match = /^ {0,3}#{1,6}\s+(.+?)\s*$/.exec(line)
     if (match) return match[1]
   }
   return undefined
@@ -149,9 +149,8 @@ export const planProjectionDefinition = {
       return { ...state, running: { commandId: event.data.commandId, wanted } }
     }
     if (event.type === 'command/done' && event.data.commandId === state.running?.commandId) {
-      const wanted = event.data.kind === 'success' && state.running.wanted !== state.active
-        ? state.running.wanted
-        : null
+      if (event.data.kind !== 'success') return { ...state, running: null }
+      const wanted = state.running.wanted !== state.active ? state.running.wanted : null
       return { ...state, wanted, running: null }
     }
     if (event.type === 'plan/mode') {

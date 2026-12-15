@@ -105,6 +105,8 @@ describe('webCardModel', () => {
     })
     expect(webCardModel(settledFetch({ resultView: resultFetch({ statusCode: 404, truncated: true }) })))
       .toEqual({ kind: 'fetch', url: 'https://example.com/page', statusCode: 404, truncated: true })
+    expect(webCardModel(settledFetch({ resultView: resultFetch({ bodyOmitted: true }) })))
+      .toMatchObject({ bodyOmitted: true, statusCode: 200, truncated: false })
   })
 
   it('returns null for a running call, since the web card is result-only', () => {

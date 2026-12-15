@@ -678,10 +678,20 @@ describe('Gateway document transfer broker', () => {
     } finally { vi.unstubAllGlobals() }
   })
 
-  it('keeps source bytes bounded when the target advertises small chunks', async () => {
+  it.each([
+    { parts: ['abcdefghij'] },
+    { parts: ['abc', 'def', 'ghi', 'j'] },
+    { parts: ['abcd', 'efgh', 'ij'] },
+  ])('uploads exact ranges across source chunks $parts', async ({ parts }) => {
     const runtime = fixture()
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const part of parts) controller.enqueue(new TextEncoder().encode(part))
+        controller.close()
+      },
+    })
     const fetch = vi.fn()
-      .mockResolvedValueOnce(new Response('abcdefghij', {
+      .mockResolvedValueOnce(new Response(body, {
         status: 200, headers: { 'content-type': 'text/plain', 'content-length': '10' },
       }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
@@ -701,7 +711,8 @@ describe('Gateway document transfer broker', () => {
       }, signal: new AbortController().signal,
     })).resolves.toMatchObject({ items: [{ status: 'copied' }] })
     const chunkCalls = fetch.mock.calls.slice(2, 5)
-    expect(chunkCalls).toHaveLength(3)
+    expect(chunkCalls.map(call => Buffer.from((call[1] as RequestInit).body as Uint8Array).toString()))
+      .toEqual(['abcd', 'efgh', 'ij'])
     expect(chunkCalls.map(call => ((call[1] as RequestInit).headers as Headers).get('content-range')))
       .toEqual(['bytes 0-3/10', 'bytes 4-7/10', 'bytes 8-9/10'])
     expect(fetch).toHaveBeenCalledTimes(6)
@@ -1121,6 +1132,34 @@ describe('Gateway document transfer broker', () => {
         expect.objectContaining({ scope: { kind: 'personal' }, canRead: true, canWrite: true }),
       ]),
     })
+  })
+
+  it('forwards mixed directory counts but requests only documents for transfer planning', async () => {
+    const runtime = fixture()
+    const requests: URL[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const url = new URL(input)
+      requests.push(url)
+      const files = url.searchParams.get('documentsOnly') === 'true'
+      return Response.json(files ? {
+        directories: [], totalDirectories: 0, totalDocuments: 1,
+        documents: [{ docId: 'report.txt', name: 'report.txt', bytes: 1, mediaType: 'text/plain', modifiedAt: 1 }],
+      } : {
+        directories: [{ directoryId: 'docs', name: 'docs' }], totalDirectories: 2, totalDocuments: 1,
+        documents: [], nextCursor: 'more',
+      })
+    }))
+    const source = { kind: 'project', projectId: 41 }
+    const result = await runtime.list({
+      subject: SUBJECT, principal: PRINCIPAL, payload: { version: 1, scope: source, directory: '', limit: 1 },
+    })
+    expect(result).toMatchObject({ totalDirectories: 2, totalDocuments: 1, documents: [], nextCursor: 'more' })
+    const plan = await runtime.plan({
+      subject: SUBJECT, principal: PRINCIPAL,
+      payload: { version: 1, source, target: { kind: 'personal' }, documents: [{ docId: 'report.txt' }] },
+    })
+    expect(plan.documents.map(document => document.docId)).toEqual(['report.txt'])
+    expect(requests.map(url => url.searchParams.get('documentsOnly'))).toEqual([null, 'true'])
   })
 
   it('lists an authorized alternate project without returning its absolute paths', async () => {
