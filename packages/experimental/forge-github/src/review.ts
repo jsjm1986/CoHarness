@@ -38,7 +38,7 @@ export async function submitGitHubReview(
     const read = await gh(['api', '--hostname', host, endpoint], signal)
     if (read.exitCode !== 0) return failed(read, false)
     const current = pull.parse(JSON.parse(read.stdout))
-    if (current.head.sha !== request.headSha) return { ok: false, code: 'stale', message: 'The pull request head has changed' }
+    if (current.head.sha.toLowerCase() !== request.headSha.toLowerCase()) return { ok: false, code: 'stale', message: 'The pull request head has changed' }
     if (current.state !== 'open') return { ok: false, code: 'failed', message: 'The pull request is not open' }
     signal.throwIfAborted()
     const body = request.kind === 'comment'

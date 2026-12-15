@@ -144,8 +144,9 @@ declare module '@deepseek-ai/cordis' {
   }
   interface Events {
     /**
-     * Theme state changed (preference switched, registry updated, or the OS
-     * color scheme changed while the preference is `system`).
+     * The theme published a new snapshot. Changes include theme preferences,
+     * font sizes and families, registry entries, token overrides and the OS
+     * color scheme when the preference is `system`.
      * @param snapshot - Current immutable theme snapshot.
      * @mode emit
      */

@@ -1,7 +1,11 @@
 /** Select the authenticated Inspector connection relative to this deployed frontend entry. */
 const entry = new URL(window.location.href)
 if (entry.searchParams.get('disableLocaleInfoBar') === 'true') {
-  window.localStorage.setItem('disable-locale-info-bar', 'true')
+  try {
+    window.localStorage.setItem('disable-locale-info-bar', 'true')
+  } catch {
+    // The optional locale preference may be unavailable in this browser.
+  }
 }
 if (!entry.searchParams.has('ws') && !entry.searchParams.has('wss')) {
   const endpoint = new URL('cdp', entry)

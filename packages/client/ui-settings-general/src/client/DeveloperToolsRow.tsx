@@ -7,7 +7,7 @@ import css from './DeveloperToolsRow.module.css'
 
 /** Accepted setting and ordered mutation supplied by the settings owner. */
 export interface DeveloperToolsRowInjected {
-  hooks: { developerTools: ObservableSnapshot<boolean> }
+  hooks: { developerTools: ObservableSnapshot<boolean>; developerToolsWritable: ObservableSnapshot<boolean> }
   setEnabled(enabled: boolean): Promise<void>
 }
 
@@ -16,9 +16,10 @@ export interface DeveloperToolsRowInjected {
  * @param props - accepted preference, writer and localized copy.
  * @returns the General Settings row.
  */
-export function DeveloperToolsRow({ useDeveloperTools, setEnabled, t }:
+export function DeveloperToolsRow({ useDeveloperTools, useDeveloperToolsWritable, setEnabled, t }:
   PropsRuntime<'settings.general.item'> & PropsLocale<'settings'> & InjectFace<DeveloperToolsRowInjected>) {
   const enabled = useDeveloperTools(value => value)
+  const writable = useDeveloperToolsWritable(value => value)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   return <div className={css.row}>
@@ -27,7 +28,7 @@ export function DeveloperToolsRow({ useDeveloperTools, setEnabled, t }:
       <div className={css.description}>{t('developerTools.description')}</div>
       {failed && <div role="alert">{t('developerTools.error')}</div>}
     </div>
-    <Switch checked={enabled} disabled={busy} label={t('developerTools.title')}
+    <Switch checked={enabled} disabled={busy || !writable} label={t('developerTools.title')}
       onChange={(next) => {
         setFailed(false)
         setBusy(true)

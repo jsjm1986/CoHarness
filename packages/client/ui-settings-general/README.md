@@ -13,6 +13,8 @@ The shell ships no onboarding copy of its own — all text arrives from registra
 
 General Settings shows the installed version when the client build supplies a nonblank version string.
 
+*Show coding view* displays the accepted preference. Its switch stays disabled while the preference is loading or read-only.
+
 A loopback browser loads the provider's `hasDocument` capability through `settings.describe` and renders **Open configuration file** only when the Host confirms that a provider-owned local document can be prepared. The action sends the pathless, loopback-only `settings.openDocument` request; the Host resolves the provider path again, materializes an absent document, and hands it to a native text editor (`open -t` on macOS, bypassing a browser file association; the desktop file association on Linux and Windows; Windows association after `wslpath -w` translation on WSL). Open failures keep the action available and render a localized error. Reopening the dialog or reconnecting refreshes availability after a transient read failure or Host topology change. Public pages never register the native action or issue `settings.openDocument`; an authenticated Gateway may still use the shared mirror's `settings.describe` read for settings rows.
 
 The Host half registers `ui-onboarding` in the user-settings seam so stored documents that still carry `welcomeNoticeVersion` remain valid. No GUI step reads or writes that field; the shell itself remains policy-free.

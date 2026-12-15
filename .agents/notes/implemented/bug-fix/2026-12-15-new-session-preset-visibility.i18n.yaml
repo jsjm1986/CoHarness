@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-15-new-session-preset-visibility.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-15-new-session-preset-visibility.md
+document:
+  en: 62f632d06315e0cef08e62cad7a4ca3ffb4a931c
+  zh: f58283c9213b770755715ad0a2aa7a8301678fac
+/agent-note-keep-new-session-presets-available-across-connections:
+  en: 7753e6f1d2abc9c5
+  zh: 576d7dd09b228756
+/agent-note-keep-new-session-presets-available-across-connections/problem:
+  en: 59e424391619f1e1
+  zh: 8f62dbe4a86b9dcd
+/agent-note-keep-new-session-presets-available-across-connections/decision:
+  en: 40fa169fe9f0f073
+  zh: 24be0f177e9dcc6b
+/agent-note-keep-new-session-presets-available-across-connections/alternatives-considered:
+  en: 631819999d6cdb52
+  zh: b6e26d92c091dfe2
+/agent-note-keep-new-session-presets-available-across-connections/consequences:
+  en: 1a2f6bcb8af25a29
+  zh: 97ee5e81961ae801

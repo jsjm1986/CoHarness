@@ -1232,9 +1232,9 @@ export interface InspectorOptions {
   readonly maxQueuedRecords?: number
   /** Maximum encoded bytes waiting in one producer queue. */
   readonly maxQueuedBytes?: number
-  /** Maximum time allowed for the Worker to become ready. */
+  /** Time for the Worker to become ready, from 1 to 2,147,483,647 milliseconds. */
   readonly startupTimeoutMs?: number
-  /** Grace period before a stopping Worker is terminated. */
+  /** Grace period before terminating a stopping Worker, from 1 to 2,147,483,647 milliseconds. */
   readonly stopTimeoutMs?: number
   /** Initial upper bound for randomized Client reconnect delay. */
   readonly clientReconnectBaseMs?: number

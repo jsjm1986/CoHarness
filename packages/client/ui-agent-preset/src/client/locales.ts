@@ -23,7 +23,7 @@ export type AgentPresetSettingsKey =
   | 'openLocation' | 'showLocation' | 'revealedPathLabel'
   | 'idRequired' | 'idInvalid' | 'idTaken'
   | 'deleteTitle' | 'deleteDescription' | 'deleteConfirm' | 'deleting'
-  | 'showPicker' | 'showPickerBeta' | 'showPickerDescription'
+  | 'showPicker' | 'showPickerBeta' | 'showPickerDescription' | 'retrySeat'
    | 'readOnly' | 'readOnlyProject' | 'readOnlyAccount' | 'readOnlyOrganization' | 'readOnlyDeployment'
 
 /** English copy. */
@@ -39,6 +39,7 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   error: 'Could not load agent presets.',
   userTrust: 'Custom',
   seatHint: 'Agent preset for the session you are about to start',
+  retrySeat: 'Retry loading Agent presets',
   headerHint: 'The agent preset this session runs, fixed when it started',
   switchRefused: 'Could not switch to {name}: {reason}',
   nav: 'Agent presets',
@@ -132,6 +133,7 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   error: '无法加载 Agent 预设。',
   userTrust: '自定义',
   seatHint: '即将开始的这个会话所用的 Agent 预设',
+  retrySeat: '重新加载 Agent 预设',
   headerHint: '本会话运行的 Agent 预设，开始时即固定',
   switchRefused: '无法切换到「{name}」：{reason}',
   nav: 'Agent 预设',

@@ -33,6 +33,12 @@ describe('review submission', () => {
       { path: comment.path, side: 'RIGHT', line: 5, body: comment.body },
     ] })
   })
+  it('compares commit IDs case-insensitively without rewriting the reviewed commit', async () => {
+    const { gh, provider, signal } = fixture()
+    const headSha = head.toUpperCase()
+    expect(await provider.submitReview(ref, { ...single, headSha }, signal)).toMatchObject({ ok: true })
+    expect(JSON.parse(gh.mock.calls[1]?.[2] ?? '')).toMatchObject({ commit_id: headSha })
+  })
   it('refuses changed heads before dispatching a write', async () => {
     const { gh, provider, signal } = fixture()
     expect(await provider.submitReview(ref, { ...single, headSha: 'b'.repeat(40) }, signal)).toMatchObject({ ok: false, code: 'stale' })

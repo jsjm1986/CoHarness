@@ -19,8 +19,8 @@ import type { AgentPresetOption } from './settings-store.ts'
 
 /** Hero-chip snapshot. */
 export interface AgentPresetSeatState {
-  /** Whether new-session surfaces expose preset selection. */
-  showPicker: boolean
+  /** Whether selection is enabled, unknown until the first successful roster read. */
+  showPicker: boolean | undefined
   /** Presets the deployment supplies; empty means the chip renders nothing. */
   options: readonly AgentPresetOption[]
   /** The staged choice, empty until the roster loads. */
@@ -37,7 +37,7 @@ export interface AgentPresetSeatState {
 }
 
 const INITIAL: AgentPresetSeatState = {
-  showPicker: false, options: [], current: '', error: null, busy: false, introduce: false,
+  showPicker: undefined, options: [], current: '', error: null, busy: false, introduce: false,
 }
 
 /** One session's identity and whether it has started. */
@@ -101,6 +101,11 @@ export class AgentPresetSeatController {
 
   private set(patch: Partial<AgentPresetSeatState>): void {
     this.store.set({ ...this.store.getSnapshot(), ...patch })
+  }
+
+  /** Refresh active readers, including those with an outstanding first read. */
+  refreshIfRequested(): void {
+    if (this.loadGeneration > 0) void this.load()
   }
 
   /**

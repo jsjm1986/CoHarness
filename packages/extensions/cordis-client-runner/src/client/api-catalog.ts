@@ -218,8 +218,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'declare readonly register: SlotCore[\'register\']',
-        description: 'The single registration API. The typed face IS the core\'s register (both overloads reused verbatim — one authority, no structural copy; see SlotCore.register for children declaration, store seat, inject face, load-time validation, and the unload cascade). This layer adds: disposal through the caller\'s ctx.effect (fiber unload = cascade), exclusive-factory minting (`store: createXxxStore` becomes a per-entry handle), the registrant diagnostics stamp, and store-instance lifecycle on the entry axis.\n\nDeclared here, implemented by prototype assignment below the class: it MUST stay a prototype method (never an instance arrow) — the cordis service proxy binds `this.ctx` to the CALLER\'s context at call time, which is what routes the effect (and the unload cascade) into the caller\'s fiber. An arrow property would freeze `this` to the service\'s own root ctx and silently break per-plugin disposal.',
-        parameters: [],
+        description: 'Register one slot entry using either overload of SlotCore.register. Use SlotRegistry.registerFactory for a reusable Component Factory. The caller\'s effect owns the entry, its child declarations and any per-entry store. Unloading the caller disposes them together.\n\nDeclared here, implemented by prototype assignment below the class: it MUST stay a prototype method (never an instance arrow) — the cordis service proxy binds `this.ctx` to the CALLER\'s context at call time, which is what routes the effect (and the unload cascade) into the caller\'s fiber. An arrow property would freeze `this` to the service\'s own root ctx and silently break per-plugin disposal.',
+        parameters: [{ name: 'options', description: 'Target slot, entry identity and optional children, store and injection settings.' }, { name: 'component', description: 'Component receiving the composed props for this entry.' }],
+        returns: 'An idempotent disposer for the entry and its child declarations.',
       },
       {
         signature: 'declare readonly registerFactory: RegisterFactory',
@@ -421,8 +422,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'theme/change',
     mode: 'emit',
     signature: '\'theme/change\'(snapshot: ThemeSnapshot): void',
-    summary: 'Theme state changed (preference switched, registry updated, or the OS color scheme changed while the preference is `system`).',
-    description: 'Theme state changed (preference switched, registry updated, or the OS color scheme changed while the preference is `system`).',
+    summary: 'The theme published a new snapshot.',
+    description: 'The theme published a new snapshot. Changes include theme preferences, font sizes and families, registry entries, token overrides and the OS color scheme when the preference is `system`.',
     parameters: [{ name: 'snapshot', description: 'Current immutable theme snapshot.' }],
   },
 ]

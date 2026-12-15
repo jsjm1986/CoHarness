@@ -165,14 +165,7 @@ export class AgentPresetSectionController {
     private readonly canOpenDocument: () => boolean,
     /** The shared mirror's describe face: the namespace's writability source. */
     private readonly describeFace: SettingsDescribeFace,
-    /**
-     * Called after this page changes the roster DIRECTORY, so the other
-     * surfaces reading the same roster re-read it. A settings field moving is
-     * already announced by the host through the forwarded
-     * `settings/document-updated`; a directory copied or deleted here is not,
-     * and the new-session chip has no other way to learn a preset it should
-     * offer now exists.
-     */
+    /** Refresh local readers after authoring or confirming a picker policy change. */
     private readonly rosterChanged: () => void = () => {},
   ) {}
 
@@ -258,6 +251,7 @@ export class AgentPresetSectionController {
     if (this.store.getSnapshot().status === 'error') await this.load()
     const roster = await readRoster(this.remote)
     if (!roster.ok || roster.value.modeSelectionEnabled !== showPicker) return undefined
+    this.rosterChanged()
     return roster.value.presets.find(preset => preset.isDefault)?.id
   }
 

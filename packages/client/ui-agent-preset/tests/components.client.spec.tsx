@@ -11,6 +11,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import type { HostDescriptionSource } from '@deepseek-ai/dsh-client-connection/client'
 import { AgentPresetLabel } from '../src/client/AgentPresetLabel.tsx'
 import type { AgentPresetLabelProps } from '../src/client/AgentPresetLabel.tsx'
 import { AgentPresetRow } from '../src/client/AgentPresetRow.tsx'
@@ -18,10 +19,13 @@ import type { AgentPresetRowProps } from '../src/client/AgentPresetRow.tsx'
 import { AgentPresetSeat } from '../src/client/AgentPresetSeat.tsx'
 import type { AgentPresetSeatProps } from '../src/client/AgentPresetSeat.tsx'
 import type { AgentPresetSettingsState } from '../src/client/settings-store.ts'
-import type { AgentPresetSeatState } from '../src/client/seat-store.ts'
+import { AgentPresetSeatController, type AgentPresetSeatState } from '../src/client/seat-store.ts'
 import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
+
+type Host = ReturnType<HostDescriptionSource['getSnapshot']>
+const connected: Host = { version: 'test', cwd: '/', home: '/', attachedSessions: 0, canOpenPath: false }
 
 const ROW_READY: AgentPresetSettingsState = {
   status: 'ready',
@@ -66,6 +70,7 @@ const t: AgentPresetSeatProps['t'] = (key, params) => {
 function renderSeat(state: Partial<AgentPresetSeatState> = {}, developerTools = true) {
   const store = createSnapshotStore<AgentPresetSeatState>({ ...SEAT_READY, ...state })
   const devTools = createSnapshotStore(developerTools)
+  const host = createSnapshotStore<Host>(connected)
   const actions = {
     load: vi.fn(() => Promise.resolve()),
     select: vi.fn(() => Promise.resolve()),
@@ -76,6 +81,7 @@ function renderSeat(state: Partial<AgentPresetSeatState> = {}, developerTools = 
     ...actions,
     useAgentPresetSeat: bindSnapshotSelector(store),
     useDeveloperTools: bindSnapshotSelector(devTools),
+    usePresetHost: bindSnapshotSelector(host),
     t,
   } as Partial<AgentPresetSeatProps> as AgentPresetSeatProps)} />)
   return { ...actions, store, devTools }
@@ -212,6 +218,87 @@ describe('the General-settings row', () => {
 })
 
 describe('the new-session chip', () => {
+  function recoveringSeat(online = true) {
+    const host = createSnapshotStore<Host>(online ? connected : undefined)
+    const devTools = createSnapshotStore(true)
+    const list = vi.fn().mockRejectedValueOnce(new Error('connection lost')).mockResolvedValue({
+      ok: true,
+      value: {
+        presets: [{ id: 'standard', trust: 'system', isDefault: true }, { id: 'minimal', trust: 'system' }],
+        modeSelectionEnabled: true,
+      },
+    })
+    const controller = new AgentPresetSeatController({ agentPresets: { list } } as never, () => undefined)
+    render(<AgentPresetSeat {...({
+      useAgentPresetSeat: bindSnapshotSelector(controller.store),
+      useDeveloperTools: bindSnapshotSelector(devTools),
+      usePresetHost: bindSnapshotSelector(host),
+      load: () => controller.load(),
+      select: (id: string) => controller.select(id),
+      t,
+    } as Partial<AgentPresetSeatProps> as AgentPresetSeatProps)} />)
+    return { host, devTools, list, controller }
+  }
+
+  it('recovers a failed first roster read on reconnect without reopening the new session', async () => {
+    const { host, list, controller } = recoveringSeat()
+    await waitFor(() => { expect(controller.store.getSnapshot().error).toBe('connection lost') })
+    act(() => { host.set(undefined) })
+    expect(list).toHaveBeenCalledTimes(1)
+    act(() => { host.set({ ...connected }) })
+    expect(await screen.findByRole('button', { name: en.presetStandardName })).toBeTruthy()
+    expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it('offers a retry for an unreadable roster and restores a working picker', async () => {
+    const { list } = recoveringSeat()
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry loading Agent presets' }))
+    fireEvent.click(await screen.findByRole('button', { name: en.presetStandardName }))
+    fireEvent.click(screen.getByText(en.presetMinimalName))
+    expect(screen.getByRole('button', { name: en.presetMinimalName })).toBeTruthy()
+    expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits for the first handshake and keeps retry gated by connectivity and coding view', async () => {
+    const { host, devTools, list } = recoveringSeat(false)
+    expect(list).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button')).toBeNull()
+    act(() => { host.set(connected) })
+    const retry = await screen.findByRole('button', { name: en.retrySeat })
+    expect(retry.title).toBe(en.error)
+    act(() => { host.set(undefined) })
+    expect(retry).toHaveProperty('disabled', true)
+    act(() => { devTools.set(false) })
+    act(() => { host.set({ ...connected }) })
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button')).toBeNull()
+    act(() => { devTools.set(true) })
+    expect(await screen.findByRole('button', { name: en.presetStandardName })).toBeTruthy()
+    expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores an earlier connection’s late response after the new host offers presets', async () => {
+    const { host, list } = recoveringSeat(false)
+    const old = Promise.withResolvers<unknown>()
+    list.mockReset().mockReturnValueOnce(old.promise).mockResolvedValueOnce({
+      ok: true, value: { presets: [{ id: 'minimal', trust: 'system', isDefault: true }], modeSelectionEnabled: true },
+    })
+    act(() => { host.set(connected) })
+    act(() => { host.set({ ...connected, version: 'next' }) })
+    expect(await screen.findByRole('button', { name: en.presetMinimalName })).toBeTruthy()
+    await act(async () => {
+      old.resolve({ ok: true, value: { presets: [], modeSelectionEnabled: false } })
+      await old.promise
+    })
+    expect(screen.getByRole('button', { name: en.presetMinimalName })).toBeTruthy()
+    expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([true, false])('does not offer retry for a previously empty roster with picker policy %s', (showPicker) => {
+    renderSeat({ showPicker, options: [], current: '', error: 'temporarily offline' })
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
   it('reads the roster once and shows the staged preset by name', async () => {
     const actions = renderSeat()
 
