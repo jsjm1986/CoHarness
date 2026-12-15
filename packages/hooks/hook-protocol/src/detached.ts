@@ -16,12 +16,9 @@ export interface DetachedRuns {
    */
   readonly signal: AbortSignal
   /**
-   * Register one detached run until it settles. Pass the FULL chain — the hook
-   * run and its continuation/error handler — so {@link drain} waits for the
-   * side effects (an inject, a warn), not just the process exit. A rejected
-   * chain is absorbed here (settlement bookkeeping only), but rejection
-   * handling is still the caller's job: an untracked `.catch` is what turns a
-   * failure into a logged warning instead of silence.
+   * Register the entire detached run, including its continuation and error
+   * handler, so {@link drain} waits for their effects. The caller logs any
+   * failure inside that chain. The tracker observes settlement only.
    * @param run - the detached run chain to hold until settled.
    */
   track(run: Promise<unknown>): void

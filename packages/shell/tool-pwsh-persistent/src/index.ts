@@ -15,8 +15,7 @@ import type { TerminalReadResult, TerminalSessionId } from '@deepseek-ai/dsh-ter
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 
-// TODO: Replace the file-search advice; arbitrary command output need not come from a searchable file.
-const TRUNCATED_MESSAGE = '<response clipped><NOTE>To save on context only part of this file has been shown to you. You should retry this tool after you have searched inside the file with Select-String in order to find the line numbers of what you are looking for.</NOTE>'
+const TRUNCATED_MESSAGE = '<response clipped><NOTE>Only part of the command output is shown. Narrow the output to the lines or fields you need.</NOTE>'
 const LOST_PREFIX_MESSAGE = '<response clipped><NOTE>The beginning of this command output was dropped by the terminal scrollback limit. The following text is the earliest retained output.</NOTE>\n'
 const SHELL_RESET_MESSAGE = 'The persistent pwsh shell was reset; the next pwsh call starts from the workspace with a fresh current directory and environment.'
 const TIMEOUT_CODE = 'PERSISTENT_PWSH_TIMEOUT'
@@ -197,13 +196,7 @@ function renderShellExitStatus(
   return appendStatusMarker(content, marker)
 }
 
-/**
- * Render the exited-session result, reset the owner's shell, and reset the
- * message that tells the model the next call starts fresh.
- * @param shells - the owner-scoped registry to reset.
- * @param status - the exited session status (exit code and signal).
- * @returns the complete model-facing result.
- */
+/** Read the exit status while the terminal is still listed for this owner. */
 function exitedSessionStatus(
   ctx: Context,
   owner: Agent,
@@ -213,6 +206,7 @@ function exitedSessionStatus(
   return status?.kind === 'exited' ? status : undefined
 }
 
+/** Reset the exited shell and report its retained output, exit status and reset notice. */
 async function respondToSessionExit(
   ctx: Context,
   shells: PersistentShells,

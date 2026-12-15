@@ -704,6 +704,34 @@ describe('SkillRegistry registry', () => {
     expect(listCalls).toBe(3)
   })
 
+  it('ignores a stale load when the same provider object is registered again', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const provider = new MemoryProvider([memorySkill('original-skill', 'Original', 10)])
+    const started = Promise.withResolvers<undefined>()
+    const pending = Promise.withResolvers<SkillDefinition>()
+    vi.spyOn(provider, 'get').mockImplementationOnce(() => {
+      started.resolve(undefined)
+      return pending.promise
+    })
+    const detach = registerProvider(ctx, provider)
+    const first = ctx.skills.get('original-skill')
+    try {
+      await started.promise
+      detach()
+      const next = memorySkill('new-skill', 'New', 10)
+      provider.replace([next])
+      registerProvider(ctx, provider)
+      const snapshot = await ctx.skills.list()
+      pending.resolve({ ...next, content: 'New body.' })
+      await expect(first).resolves.toBeUndefined()
+      expect(await ctx.skills.list()).toEqual(snapshot)
+      expect(provider.listCalls).toBe(2)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('invalidates only the exact registered provider and ignores its late callbacks', async () => {
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)

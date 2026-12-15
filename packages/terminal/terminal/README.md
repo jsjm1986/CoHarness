@@ -84,6 +84,8 @@ Each published session is a record of its id, owner, optional name, backend type
 
 ### Ownership and cleanup rules
 
+Disposal waits for every owner cleanup. If closing sessions and detaching owners both fail, the resulting aggregate reports both failures.
+
 - The registry reads the startup message, optional PID and initial status before publishing the session. If a read fails or setup is cancelled, the registry waits for backend rollback while the name stays reserved. Successful rollback allows a same-name retry. Failed rollback keeps the owner busy and reports the cleanup failure during teardown.
 - Backend withdrawal cancels unpublished setup with `NO_BACKEND` and waits for its rollback. Await the disposer returned by `registerBackend()` to observe cleanup completion or failure. Published sessions remain attached to their exact Agent across backend reloads.
 - Fencing uses the exact `Agent` object: `hasOwnerActivity(owner)` spans unpublished setup through final close with no publication gap, so lifecycle policy can fence the owner precisely.

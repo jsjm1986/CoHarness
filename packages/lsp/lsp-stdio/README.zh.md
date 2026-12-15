@@ -30,6 +30,8 @@ Namespace 插件（`name`／`inject`／`Config`／`apply`，无默认导出）�
 <a id="what-it-does"></a>
 ## 功能
 
+首次查询可以取消尚未完成的服务器分配。分配完成后，由提供方管理服务器。对已完成的查询发出取消信号，不会终止后来复用同一服务器的查询。
+
 - 在注册前解析每项服务器局部设置；无效映射或注册冲突会回滚较早配置项，因此加载失败不会留下提供方路由。
 - 每个 `(server id, canonical workspace target)` 惰性 single-flight 一个服务器进程。服务器仍存活时返回的错误不会触发重试；如果选中的池化传输在只读查询之前或期间发生故障，提供方会等待其 dispose（资源释放）完成，并在新进程上重试该查询一次。
 - 每次查询都使用兼容性优先的**临时打开**序列：通过 `ctx.fs` 流式读取源文件，同时解析并限制其字节数；随后执行 `textDocument/didOpen`（版本 1、完整文本）、所请求操作，再执行位于 `finally` 中的 `textDocument/didClose`。写入 `didOpen` 失败或取消时，会在池复用该实例前将其终止。文档在每次调用后关闭，因此第一版不需要 `didChange`、内容 cache 或文档 LRU。
@@ -54,7 +56,7 @@ Namespace 插件（`name`／`inject`／`Config`／`apply`，无默认导出）�
 | `maxMessageBytes` | `16000000` | 服务器入站消息或服务器请求应答中，单条消息的 UTF-8 字节上限。 |
 | `maxStderrBytes` | `1000000` | 为诊断保留的 stderr 尾部最大大小。 |
 | `maxDocumentBytes` | `4000000` | 该主机可打开的源文件大小上限。 |
-| `shutdownTimeoutMs` | `5000` | 升级前用于优雅 `shutdown`／`exit` 的预算。 |
+| `shutdownTimeoutMs` | `5000` | 写入 `didClose` 的时限。写入超时会停用该实例，保留本次查询结果。关闭实例时另计同样长的时限，涵盖 `shutdown`、写入 `exit` 和等待进程退出。 |
 | `killGraceMs` | `2000` | 请求取消及 SIGTERM→SIGKILL 升级的宽限期。 |
 
 `servers` 必须至少包含一个配置项，每个 id 都必须非空。定时器预算必须是正整数，且不超过 Node 的 `2_147_483_647` ms 定时器上限。所有可执行文件都会在清理 credential 后于加载时解析；后面的坏配置项会阻止所有提供方注册。进程在第一次匹配查询时惰性启动。

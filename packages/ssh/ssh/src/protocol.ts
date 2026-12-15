@@ -197,7 +197,7 @@ export class SshRpcPeer extends EventEmitter {
   private receive(frame: Frame): void {
     if (frame.type === 'result' || frame.type === 'error') {
       const pending = this.pending.get(frame.id)
-      if (pending === undefined) return // A cancelled request can still complete remotely.
+      if (pending === undefined) return // Ignore replies without an outstanding request.
       this.pending.delete(frame.id)
       if (frame.type === 'result') pending.resolve(frame.value)
       else pending.reject(new RemoteOperationError(frame.error.message, frame.error.code))

@@ -376,7 +376,7 @@ describe('profile reconciliation settlement', () => {
     onTestFinished(() => ctx.fiber.dispose())
     expect(await reconcileProfilePatches(ctx, patches, NAME)).toEqual([expect.stringContaining('candidate activation failed')])
     await expect(reconcileProfilePatches(ctx, [...patches, { id: 'candidate', config: { revision: 2 } }], NAME))
-      .rejects.toThrow('candidate activation failed')
+      .rejects.toThrow(/reload failed: 1 entry did not activate[\s\S]*candidate activation failed/u)
   })
 
   it('reports an activation failure that settles while its entry is being removed', async () => {

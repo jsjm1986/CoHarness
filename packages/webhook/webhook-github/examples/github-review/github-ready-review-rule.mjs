@@ -30,6 +30,10 @@ export function apply(ctx, config) {
       if (pr === null || typeof pr !== 'object' || Array.isArray(pr)) {
         throw new Error('ready_for_review payload carries no pull_request object')
       }
+      const headSha = pr.head?.sha
+      if (typeof headSha !== 'string' || headSha.trim().length === 0) {
+        throw new Error('ready_for_review payload carries no pull_request.head.sha')
+      }
 
       const metadata = {
         repository: payload.repository.full_name,
@@ -40,7 +44,7 @@ export function apply(ctx, config) {
         baseRef: pr.base?.ref,
         baseSha: pr.base?.sha,
         headRef: pr.head?.ref,
-        headSha: pr.head?.sha,
+        headSha,
         deliveryId: delivery.deliveryId,
       }
 
@@ -50,7 +54,7 @@ export function apply(ctx, config) {
         permissionPreset: config.permissionPreset,
         title: `Review ${payload.repository.full_name}#${payload.number}`,
         prompt: [
-          `Review GitHub PR #${payload.number} at exact head SHA ${pr.head?.sha}.`,
+          `Review GitHub PR #${payload.number} at exact head SHA ${headSha}.`,
           'Refresh the live PR metadata before relying on the webhook snapshot.',
           'Inspect the diff and relevant repository contracts.',
           'Run only focused read-only checks needed to validate findings.',

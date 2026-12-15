@@ -50,10 +50,13 @@ describe('finalExtension', () => {
     expect(finalExtension('C:\\proj\\Main.CS')).toBe('.cs')
   })
 
-  it('returns empty for no extension or a leading-dot dotfile', () => {
+  it('returns empty for missing extensions, trailing dots and single-dot dotfiles', () => {
     expect(finalExtension('Makefile')).toBe('')
     expect(finalExtension('.bashrc')).toBe('')
     expect(finalExtension('dir.d/file')).toBe('')
+    expect(finalExtension('src/file.ts.')).toBe('')
+    expect(finalExtension('..')).toBe('')
+    expect(finalExtension('.config.JSON')).toBe('.json')
   })
 })
 

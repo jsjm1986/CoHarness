@@ -32,6 +32,16 @@ export { resolveWorkspacePath } from './paths.ts'
 /** Identifies one workspace record (see `src/types.ts` for the brand rationale). */
 export type WorkspaceId = WorkspaceIdBrand
 
+/** Keep post-commit warnings reportable even when a provider rejects with an unprintable value. */
+function failureText(reason: unknown): string {
+  try {
+    return String(reason)
+  } catch {
+    // A rejected value may have no string conversion.
+    return 'unknown failure'
+  }
+}
+
 /**
  * Brand a string as a {@link WorkspaceId}.
  * @param id - Raw workspace id string.
@@ -399,9 +409,9 @@ export class WorkspaceRegistry extends Service {
 
   /**
    * Delete one workspace registration while retaining its directory and every
-   * session log. The durable order is updated before the table deletion; a
-   * failed table write restores the prior order and keeps the entity
-   * published. Unknown ids are an idempotent no-op for domain callers.
+   * session log. A failed table deletion normally restores the prior order
+   * and retains the entity. If restoration also fails, the cache drops the
+   * entity and recovery completes deletion. Unknown ids are an idempotent no-op.
    * @param id - Workspace registration to remove.
    * @returns `true` when a record was deleted, `false` when it was unknown.
    */
@@ -501,7 +511,7 @@ export class WorkspaceRegistry extends Service {
     }
     const result: ArchivedSessionEntry[] = []
     for (const sessionId of state.archivedSessionIds) {
-      const header = this.headers.get(sessionId)
+      const header = byId.get(sessionId)
       if (header === undefined) continue
       const placement = placements.get(sessionId)
       result.push({ sessionId, rootSessionId: rootOf(sessionId), header, ...(placement === undefined ? {} : { workspace: placement }) })
@@ -663,7 +673,7 @@ export class WorkspaceRegistry extends Service {
       /* v8 ignore next -- the plain arm guards a rethrowing dispatcher. */
       const failures = error instanceof AggregateError ? error.errors : [error]
       for (const failure of failures) {
-        this.ctx.logger.warn(`workspace: stopping session '${sessionId}' for archive failed: ${String(failure)}`)
+        this.ctx.logger.warn(`workspace: stopping session '${sessionId}' for archive failed: ${failureText(failure)}`)
       }
     }
   }
@@ -796,7 +806,7 @@ export class WorkspaceRegistry extends Service {
       // to Host streams. Keep the durable marker for startup recovery rather
       // than reporting failure after the requested state became true.
       this.ctx.logger.warn(
-        `workspace '${id}' was deleted but its pending marker could not be cleared: ${String(error)}`,
+        `workspace '${id}' was deleted but its pending marker could not be cleared: ${failureText(error)}`,
       )
     }
     return true

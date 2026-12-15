@@ -40,8 +40,12 @@ Every activation checks the selected model, tokens and VAD on disk. Complete ver
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+If idle cleanup fails, the worker reports a warning. The next queued job can still start and retry any necessary cleanup. You can request preparation again after the previous worker exits.
+
 <details>
 <summary>Maintainer details — click to expand</summary>
+
+The Host releases the transcript reader after success or failure. When a response exceeds `maxResponseBytes`, the Host cancels the remaining read and reports the size limit even if cancellation fails.
 
 A managed Node subprocess runs inference serially. Recordings received during wake-up enter a bounded queue; transcription does not download missing models. `threads`, `segmentSeconds`, `vadThreshold`, `minSpeechSeconds`, `minSilenceSeconds`, and `vadOnsetPaddingSeconds` control CPU inference and segmentation; the last field restores speech onset preceding delayed VAD detection. `maxPending` bounds accepted tasks. Preparation and inference have separate deadlines. Invalid language or WAV input is rejected before native inference and retains the loaded worker; inference, response and transport failures reclaim it. Managed worker startup requires infrastructure process admission. Cancellation or the preparation deadline cancels that admission before allocation; after readiness, ending the initiating recording's signal retains the shared worker. Active inference cancellation terminates the worker and awaits its managed range. Cancelled queued recordings never run. `idleTimeoutMs` releases an idle worker; zero retains it until plugin disposal. Model caches remain. Authenticated loopback requests hold audio only in memory. Electron workers run in Node mode and copy VAD buffers for V8 memory-cage compatibility. `dsh-subprocess` owns process-range observation.
 

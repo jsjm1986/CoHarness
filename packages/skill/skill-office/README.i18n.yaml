@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/skill/skill-office/README.md
 document:
-  en: b602f2b337c3fef815080ad79624a7f93b23609d
-  zh: 2915fb89eff9a4ab5de0294a81edbaca01cc21ea
+  en: f2984cf70d7d4f96476c0c94348ef9abc7fd4e9f
+  zh: 333d6f50a7ef27b1823f5928fe7dd727237cdbde
 /:
   en: b65118b967447a79
   zh: 83afe7dbc1a82c44
@@ -18,8 +18,8 @@ document:
   en: c361195a73cf5755
   zh: 745b04e7be0be369
 /deepseek-ai-dsh-skill-office/use-this-package:
-  en: bc0460f837676d8a
-  zh: be1692483d7f5daf
+  en: 19eed2338e2ef369
+  zh: e796744ce8fba384
 /deepseek-ai-dsh-skill-office/use-this-package/progressive-loading:
   en: d251c551dc229a2b
   zh: 82201ee78d37948a

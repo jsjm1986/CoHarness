@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-16-sensevoice-response-cleanup.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-16-sensevoice-response-cleanup.md
+document:
+  en: 6c9b01669aabeecd907f6f9aa3d853cbb7057f07
+  zh: d84c91028705a06ff95c35c4a430b18636e813c4
+/agent-note-preserve-transcript-errors-when-releasing-a-response-reader:
+  en: cf6cc87bcafae5d1
+  zh: 8b0b588ec8178204
+/agent-note-preserve-transcript-errors-when-releasing-a-response-reader/problem:
+  en: d68b0b12950a2e38
+  zh: 6fb0576dede66abe
+/agent-note-preserve-transcript-errors-when-releasing-a-response-reader/decision:
+  en: f4c22e8082325fa5
+  zh: a595a4a9ee4ccca0
+/agent-note-preserve-transcript-errors-when-releasing-a-response-reader/alternatives-considered:
+  en: 9399e2fa7c208264
+  zh: 6e85f37009adf378
+/agent-note-preserve-transcript-errors-when-releasing-a-response-reader/consequences:
+  en: 5f3f81d8ab994e3a
+  zh: 4c90ddf22b5f5a2b

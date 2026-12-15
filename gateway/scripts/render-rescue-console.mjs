@@ -32,9 +32,18 @@ const escape = value => value.replace(/[&<>"']/gu, char => ({'&':'&amp;','<':'&l
 const script = `const profile = document.getElementById('ssh-client');
 const commands = document.querySelectorAll('[data-standard-command]');
 const status = document.getElementById('copy-status');
-const timers = new Map();
+let revision = 0;
+let clearFeedback;
+
+function resetCopyFeedback() {
+  revision += 1;
+  status.textContent = '';
+  clearFeedback?.();
+  clearFeedback = undefined;
+}
 
 function applyProfile() {
+  resetCopyFeedback();
   for (const code of commands) {
     code.textContent = profile.value === 'mac' ? code.dataset.macCommand : code.dataset.standardCommand;
   }
@@ -49,12 +58,15 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   button.addEventListener('click', async () => {
     const code = document.getElementById(button.dataset.copy);
     const command = code.textContent;
-    clearTimeout(timers.get(button));
+    resetCopyFeedback();
+    const current = revision;
     try {
       await navigator.clipboard.writeText(command);
+      if (current !== revision) return;
       status.textContent = '已复制 SSH 命令';
       button.textContent = '已复制';
     } catch {
+      if (current !== revision) return;
       const range = document.createRange();
       range.selectNodeContents(code);
       const selection = window.getSelection();
@@ -63,7 +75,9 @@ for (const button of document.querySelectorAll('[data-copy]')) {
       status.textContent = '已选中 SSH 命令，请用系统复制快捷键';
       button.textContent = '已选中';
     }
-    timers.set(button, setTimeout(() => { button.textContent = '复制命令'; }, 1800));
+    const reset = () => { button.textContent = '复制命令'; };
+    const timer = setTimeout(reset, 1800);
+    clearFeedback = () => { clearTimeout(timer); reset(); };
   });
 }
 `

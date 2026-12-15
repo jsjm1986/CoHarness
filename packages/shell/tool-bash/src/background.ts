@@ -6,6 +6,7 @@
  * @module @deepseek-ai/dsh-tool-bash/background
  */
 
+import { errorChain } from '@deepseek-ai/dsh-llm'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { escalationHintMarker, sandboxDenialMarker } from '@deepseek-ai/dsh-sandbox'
 import type { ShellProcess, ShellSandboxInfo } from '@deepseek-ai/dsh-shell'
@@ -129,7 +130,7 @@ export function processJob(
       if (!killed) failure = { error }
       return {
         status: killed ? 'killed' : 'failed',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: error instanceof Error ? error.message : errorChain(error),
       }
     }
   })()

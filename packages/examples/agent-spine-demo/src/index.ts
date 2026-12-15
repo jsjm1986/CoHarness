@@ -1,5 +1,5 @@
 /**
- * Default executor-less, UI-less agent spine. It bundles the common services,
+ * Default agent spine without a shell executor or UI. It bundles the common services,
  * background-job registry and controls, optional persisted goals, concrete loop, local skill and
  * agent-instructions providers, and model-facing shell/skill consumers;
  * deployments still choose the LLM adapter, bash executor, and presentation.
@@ -65,12 +65,12 @@ export interface GoalConfig {
 }
 
 /**
- * Bundle config: each field forwarded verbatim to the child that owns it —
+ * The bundle routes configuration to the plugins that own it —
  * `agents` to the agent loop (an app that pre-creates no agents, like the ACP
  * bridge, simply omits it), `includeHarnessIdentity`, `includeRuntimeContext`,
  * `persona`, and `toolOrder` to the system-prompt plugin (the fixed opener,
  * dynamic-context policy, deployment persona, and explicit model-facing tool
- * order), the `tools` object to the tool registry (its presentation `mode`),
+ * order), `tools.mode` to select the executor and `tools.maxParallelSubCalls` to PTC only,
  * `dshHome` to bash environment and local skill discovery, `sessionTitle` to
  * the fallback title service, `skills` to the
  * skill registry/local provider/tool consumer, `workspaceContext` to the
@@ -211,9 +211,9 @@ export function pickSpineConfig(config: Omit<Config, 'agents'>): Omit<Config, 'a
  * Load the spine. Each `ctx.plugin(...)` mounts one child of the bundle fiber;
  * `agent-loop` receives the forwarded `agents` list and `system-prompt` the
  * forwarded `persona` and `toolOrder`. Workspace-context receives its own
- * explicitly forwarded config. Load order is irrelevant (cordis
- * pends each fiber on its `inject` until the services it needs exist), but the
- * listing mirrors the dependency layering for readability: the LLM vocabulary
+ * explicitly forwarded config. Cordis waits for injected services, while
+ * registration order still determines presentation order. The listing follows
+ * the dependency layers: the LLM vocabulary
  * and core registries first, then extension plugins that wrap request/tool
  * seams, then the loop that drives them.
  */

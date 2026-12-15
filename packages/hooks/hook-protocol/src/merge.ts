@@ -1,8 +1,7 @@
 /**
- * Merge matched hooks into one most-restrictive outcome. Permission precedence
- * is `deny > ask > allow`; the first `continue:false` stop is sticky; reasons
- * for the winning rank are joined; and context and system messages accumulate
- * in hook order.
+ * Merge matched hooks by `deny > ask > allow` and retain the first `continue:false` stop.
+ * Only a winning `deny` or `ask` contributes reasons. Context and system messages
+ * accumulate in hook order.
  * @module @deepseek-ai/dsh-hook-protocol/merge
  */
 
@@ -19,15 +18,15 @@ export interface MergedHookOutcome {
    * `deny`; `approve`/`allow` both fold to `allow`.
    */
   decision: MergedDecision
-  /** Joined (`\n\n`) reasons from every blocking/denying hook, or `undefined`. */
+  /** Join nonempty reasons for the winning `deny` or `ask` decision with `\n\n`. Omit if none qualify. */
   reason?: string
   /** `true` when any hook asked to halt (`continue:false`). */
   stop: boolean
   /** The first halting hook's `stopReason`, when one halted. */
   stopReason?: string
-  /** Every hook's `additionalContext`, in hook order (no joining — the bridge decides). */
+  /** Nonempty `additionalContext` strings in hook order. The bridge decides how to join them. */
   additionalContext: string[]
-  /** Every hook's `systemMessage`, in hook order. */
+  /** Nonempty `systemMessage` strings in hook order. */
   systemMessages: string[]
 }
 

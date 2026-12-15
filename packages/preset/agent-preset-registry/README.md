@@ -151,6 +151,8 @@ The default is read per resolution rather than snapshotted, so a hot-reloaded do
 <a id="what-a-mount-rejects"></a>
 ## What a mount rejects
 
+A row diagnostic includes members of the top-level aggregate and any aggregates in its cause chain.
+
 A disaster-recovery permission applies before imports for both file-backed and declared presets. File presets use an immutable in-memory tree while this permission is active; editing a file cannot add execution permission. Unapproved rows remain disabled, and changed approved package bytes reject mounting. The [app-boot recovery inspection](../../boot/app-boot/README.md#previewing-the-effective-configuration) owns the sealed composition rules.
 
 A directly-plugged subtree is absent from `ctx.loader.entries()`, so no boot audit covers it. `mount()` therefore proves the result usable itself, and rejects three things.

@@ -378,6 +378,25 @@ describe('FileSystemSkillProvider', () => {
     expect((await ctx.skills.get('runtime-name', { cwd: project }))?.description).toBe('Runtime wins')
   })
 
+  it('ignores whitespace-only skill descriptions and keeps spacing in valid summaries', async () => {
+    const home = await tempDir('skill-description')
+    try {
+      const root = join(home, '.dsh/skills')
+      await writeFlatSkill(root, 'blank-skill', '"   "')
+      await writeSkill(root, 'named-skill', '"  Format documents  "')
+      const ctx = await setupLocal(home)
+      try {
+        const listed = await ctx.skills.list()
+        expect(listed.map(skill => [skill.name, skill.description])).toEqual([['named-skill', '  Format documents  ']])
+        expect(await ctx.skills.get('blank-skill')).toBeUndefined()
+      } finally {
+        await ctx.fiber.dispose()
+      }
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it('parses flat skills and filters invalid skills from the invocation-neutral listing', async () => {
     const home = await tempDir('skill-flat')
     const root = join(home, '.dsh/skills')

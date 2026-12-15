@@ -477,20 +477,27 @@ export class TerminalSessionService extends Service {
     // Teardown is best-effort: a close failure still clears registries and runs
     // owner cleanups before the aggregated error propagates, so one stuck
     // session cannot orphan backends, reservations, or owner detachers.
+    const failures: unknown[] = []
     try {
       await this.abortAndClose(
         undefined,
         new TerminalError('PTY service is disposing', 'SERVICE_DISPOSING'),
         'PTY service disposed',
       )
-    } finally {
-      this.backends.clear()
-      this.reservedNames.clear()
-      this.pendingSpawns.clear()
-      const cleanups = [...this.ownerCleanups.values()]
-      this.ownerCleanups.clear()
-      await Promise.all(cleanups.map(cleanup => Promise.resolve(cleanup())))
+    } catch (error: unknown) {
+      failures.push(error)
     }
+    this.backends.clear()
+    this.reservedNames.clear()
+    this.pendingSpawns.clear()
+    const cleanups = [...this.ownerCleanups.values()]
+    this.ownerCleanups.clear()
+    const results = await Promise.allSettled(cleanups.map(async cleanup => cleanup()))
+    for (const result of results) {
+      if (result.status === 'rejected') failures.push(result.reason)
+    }
+    if (failures.length === 1) throw failures[0]
+    if (failures.length > 1) throw new AggregateError(failures, 'failed to clean up PTY lifecycle')
   }
 
   private async closeRecords(records: SessionRecord[], reason: string): Promise<void> {

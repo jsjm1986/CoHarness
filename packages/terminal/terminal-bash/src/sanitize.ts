@@ -12,7 +12,7 @@ export const CONTROLLED_PROMPT = 'dsh> '
 export interface SanitizedChunk {
   text: string
   prompt: boolean
-  /** Printable text after the latest owned marker in this chunk. */
+  /** Text after the latest owned marker in this chunk, before line and bell normalization. */
   promptTail?: string
   /** Latest PowerShell line-editor entry. Zero confirms a native prompt without an editor hook. */
   consoleRead?: number

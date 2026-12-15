@@ -40,7 +40,7 @@ function parseSkill(raw: string, path: string): { description: string; content: 
   const metadata: unknown = parseYaml(frontmatter[1])
   const description = typeof metadata === 'object' && metadata !== null && 'description' in metadata
     ? metadata.description : undefined
-  if (typeof description !== 'string' || description.length === 0) throw new Error(`skill-office: ${path} has no description`)
+  if (typeof description !== 'string' || description.trim().length === 0) throw new Error(`skill-office: ${path} has no description`)
   return { description, content: raw.slice(frontmatter[0].length).trim() }
 }
 
@@ -64,7 +64,7 @@ function officeRuntime(config: Config): string {
 /**
  * Register Office skills with resources readable by the script interpreter.
  * @param ctx - Context carrying the skill registry.
- * @param config - Optional external assets directory for packaged applications.
+ * @param config - Optional asset directory, Node executable and LibreOffice Kit CLI settings.
  */
 export function apply(ctx: Context, config: Config = {}): void {
   const assetRoot = config.assetRoot ?? fileURLToPath(new URL('../assets/', import.meta.url))

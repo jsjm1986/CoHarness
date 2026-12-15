@@ -47,7 +47,7 @@ Codex 有意重新实现了 Claude Code hook 协议的一个*子集*，包括相
 - **`selectHookGroups(groups, query, mode)`**：按配置顺序返回带有 command hook 且匹配事件主题的配置组。桥接仅在该选择非空时解析 Session 的当前工作目录，因此没有匹配命令的 hook 点不付出目录校验成本。
 - **`runHook(bash, hook, options, now)`**：要求并转发调用方拥有的 `options.signal`，将 `options.payload` 序列化到 hook stdin（当且仅当 `options.trailingNewline` 时添加尾随换行符），在执行器凭证清理后合并 `options.env`（`dsh-shell` 受信任插件接口），遵循 hook 的 `timeoutSec`（否则使用 `options.defaultTimeoutMs`；默认值属于桥接，其配置默认为 lib 的 `DEFAULT_HOOK_TIMEOUT_MS` 10 分钟参考值），再解码结果（将 `options.expectedEventName` 传递给 codec）。因此取消会到达执行器的进程组终止与 join 边界。在启用沙箱时，使用所属 Session 的策略。运行故障转换为 `HookOutput`。
 - **`parseHookOutput(exitCode, stdout, stderr, expectedEventName?)`** 解码退出状态与结构化 stdout。退出码为 2 时，会以 stderr 内容阻止执行；其他失败不阻塞。匹配的 hook 特定权限决策会覆盖遗留顶层决策；事件判别字段不匹配或缺失只会抑制事件特定字段。顶层字段仍与事件无关，成功但非 JSON 的输出会留给桥接处理。
-- **`mergeHookOutputs(outputs)`**：折叠在一个点上匹配的每个 hook 结果：权限优先级为 **deny > ask > allow**，从首个 `continue:false` 起，halt 状态保持不变，阻塞原因用 `\n\n` 连接，`additionalContext`／`systemMessages` 按顺序累积。
+- **`mergeHookOutputs(outputs)`** 按 **deny > ask > allow** 的优先级合并结果，并保留首次 `continue:false` 的停止决定。当最终决定是 `deny` 或 `ask` 时，只用 `\n\n` 连接该决定对应的非空原因。非空的 `additionalContext` 和 `systemMessage` 按 hook 顺序收集。
 - **`createDetachedRuns()`** 跟踪回合中的 Hook 命令和分离任务的后续处理。`trackHookPoints()` 将调用方取消与桥接生命周期一并传给 Hook 触发点。桥接释放时，effect 调用 `drain()` 取消并等待已登记的任务。
 
 <a id="hook-session-events"></a>

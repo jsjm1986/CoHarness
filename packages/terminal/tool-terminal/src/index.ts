@@ -195,7 +195,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     },
     presentCall: (args) => {
       const parsed = args
-      return { card: 'generic', title: `Open terminal ${parsed.name ?? parsed.type}`, kind: 'execute' }
+      const label = parsed.name?.trim() ? parsed.name : parsed.type
+      return { card: 'generic', title: `Open terminal ${label}`, kind: 'execute' }
     },
   }))
 

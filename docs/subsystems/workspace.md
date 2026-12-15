@@ -376,9 +376,9 @@ list(): Workspace[]
 
 /**
  * Delete one workspace registration while retaining its directory and every
- * session log. The durable order is updated before the table deletion; a
- * failed table write restores the prior order and keeps the entity
- * published. Unknown ids are an idempotent no-op for domain callers.
+ * session log. A failed table deletion normally restores the prior order
+ * and retains the entity. If restoration also fails, the cache drops the
+ * entity and recovery completes deletion. Unknown ids are an idempotent no-op.
  * @param id - Workspace registration to remove.
  * @returns `true` when a record was deleted, `false` when it was unknown.
  */

@@ -37,6 +37,8 @@ All fields are required. The secret reference is resolved for every request, so 
 <a id="http-contract"></a>
 ## HTTP contract
 
+The review example requires a nonblank `pull_request.head.sha` before composing the review request.
+
 Only `POST application/json` is accepted. The adapter reads a bounded UTF-8 body, requires `X-Hub-Signature-256`, `X-GitHub-Delivery`, and `X-GitHub-Event`, resolves the secret, verifies HMAC before JSON parsing, and requires a top-level lossless-JSON object. It never logs the secret, signature, or payload.
 
 | Status | Meaning |

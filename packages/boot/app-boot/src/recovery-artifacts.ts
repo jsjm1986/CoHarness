@@ -23,7 +23,7 @@ function packageRoot(filename: string): string {
 const ARTIFACT_LIMIT = 256 * 1024 * 1024
 
 /** Create one inspection's shared cache; no artifact is trusted across inspections or remounts.
- * @returns A digest function covering package files and the installed runtime dependency closure.
+ * @returns A digest function covering package files and, when requested, installed runtime dependencies.
  */
 export function recoveryArtifactHasher(): (filename: string, dependencyClosure?: boolean, gatewayPolicyProjection?: boolean) => string {
   const packages = new Map<string, PackageArtifact>(), results = new Map<string, string>()

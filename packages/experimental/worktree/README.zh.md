@@ -27,7 +27,7 @@ kind: "package-reference"
 
 工作树池及父目录应使用实体目录。创建时拒绝链接池和被重定向的分支目录。`maxCleanupResults` 默认保留最近 256 条已完成的归档清理结果。执行中的尝试和正在等待指定版本的读取者仍能取得结果。创建和恢复在检出完成后再次校验目录。活动 Session 的工作目录解析到检出目录的子目录时也会保留该工作树。移除期间进入该目录的请求会等到清理结束。自动归档清理保留含被忽略文件、未跟踪文件、已跟踪改动或 `skip-worktree`、`assume-unchanged` 标记的检出目录。即使 Git 状态为空，这些标记也可能隐藏本地修改。清理时仅允许嵌套池内只有星号和换行符的普通 `.gitignore` 文件作为忽略项。
 
-`worktree/cleanup` 监听器异常会单独记录。其他监听器仍可收到事件，调用方仍可读取清理结果或取消归档。
+`worktree/cleanup` 监听器可将 `scheduled` 事件中的修订号传给 `cleanupOf`，等待本次清理结束。传入 `null` 可立即读取当前状态。监听器异常会单独记录。其他监听器仍可收到事件，调用方仍可读取清理结果或取消归档。
 
 将服务与 `workingDirectory`、`fs`、`subprocess`、`sandbox`、`sandboxPolicy` 和 `sessionProjections` 提供方一起挂载。模型需要此操作时，再添加工具包。
 

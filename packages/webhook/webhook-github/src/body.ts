@@ -27,7 +27,7 @@ function contentLength(request: IncomingMessage): number | undefined {
 }
 
 /**
- * Read one request body as exact, bounded UTF-8 text.
+ * Decode one bounded request body as UTF-8, omitting a leading byte order mark.
  * @param request - incoming request before any parser consumes it.
  * @param maxBodyBytes - positive byte ceiling.
  * @returns the decoded body after EOF.

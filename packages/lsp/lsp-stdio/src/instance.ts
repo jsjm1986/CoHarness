@@ -35,7 +35,7 @@ export interface InstanceSpec extends ConnectionSpec {
   readonly workspaceUri: string
   /** Static `initialize` options forwarded to the server. */
   readonly initializationOptions: unknown
-  /** Graceful `shutdown`/`exit` budget before escalation (ms). */
+  /** Time limit for a document close write and, separately, graceful shutdown (ms). */
   readonly shutdownTimeoutMs: number
 }
 
@@ -185,12 +185,15 @@ export class LspInstance {
       // `$/cancelRequest`) is already tearing down; sending didClose would race that teardown and let
       // the next queued query's document lifecycle overlap the still-active request.
       if (opened && !this.dead) {
+        const closeDeadline = deadline(undefined, this.spec.shutdownTimeoutMs, 'LSP_DOCUMENT_CLOSE')
         try {
-          await this.connection.notify('textDocument/didClose', { textDocument: { uri } })
+          await abortable(this.connection.notify('textDocument/didClose', { textDocument: { uri } }), closeDeadline.signal)
         } catch (_closeFailure: unknown) {
           // A close-write failure does not replace the settled result/error, but the instance can no
           // longer be trusted. The provider re-awaits this teardown and owns failure reporting.
           await this.awaitTeardownAttempt()
+        } finally {
+          closeDeadline[Symbol.dispose]()
         }
       }
     }
@@ -301,7 +304,7 @@ export class LspInstance {
   /** Best-effort LSP `shutdown`/`exit`, including process close, bounded by `signal`. */
   private async gracefulShutdown(signal: AbortSignal): Promise<void> {
     await abortable(this.connection.request('shutdown', null), signal)
-    await this.connection.notify('exit', null)
+    await abortable(this.connection.notify('exit', null), signal)
     await abortable(this.connection.closed, signal)
   }
 

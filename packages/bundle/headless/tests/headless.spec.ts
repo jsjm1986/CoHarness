@@ -1376,7 +1376,10 @@ describe('headless runner', () => {
     await ctx.fiber.dispose()
   })
 
-  it('stringifies a non-Error Agent creation failure', async () => {
+  it.each([
+    ['factory exploded', 'factory exploded'],
+    [Object.create(null) as object, '<unrenderable value>'],
+  ] as const)('reports a non-Error Agent creation failure (%#)', async (reason, expected) => {
     const ctx = new Context()
     let err = ''
     internals.stdout = { write: () => true }
@@ -1388,13 +1391,13 @@ describe('headless runner', () => {
     ctx.provide('sessions', { flush: () => Promise.resolve(true) } as never)
     const rejected = {
       then(_resolve: (value: never) => void, reject: (reason: unknown) => void): void {
-        reject('factory exploded')
+        reject(reason)
       },
     }
     ctx.provide('agents', { create: () => rejected } as never)
     apply(ctx, { task: 't' })
     expect(await exited).toBe(1)
-    expect(err).toBe('dsh: factory exploded\n')
+    expect(err).toBe(`dsh: ${expected}\n`)
     await ctx.fiber.dispose()
   })
 

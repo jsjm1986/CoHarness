@@ -848,7 +848,7 @@ async function parseSkillFile(
   }
   const name = stringField(parsed.data, 'name')
   const description = stringField(parsed.data, 'description')
-  if (name === undefined || description === undefined) {
+  if (name === undefined || !description?.trim()) {
     ctx.logger.warn(`skill file ${path} ignored: frontmatter requires name and description`)
     return undefined
   }

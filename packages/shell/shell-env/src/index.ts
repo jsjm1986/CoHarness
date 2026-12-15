@@ -149,7 +149,7 @@ export class ShellEnvRegistry extends Service {
         this.contributors.delete(contributor.name)
         for (const [key] of variables) this.keyOwners.delete(key)
       }
-    }.bind(this), 'bashEnv.register()')
+    }.bind(this), 'shellEnv.register()')
     return () => void dispose()
   }
 

@@ -30,6 +30,8 @@ Use `dsh-lsp-stdio` to give agents definitions, references, implementations, and
 <a id="what-it-does"></a>
 ## What it does
 
+The first query may cancel a pending server allocation. Once allocated, the server belongs to the provider. Cancelling a completed query cannot terminate a later query on that server.
+
 - Resolves every server-local setting before registration; an invalid mapping or registration conflict rolls back earlier entries, so a failed load leaves no provider routes.
 - Lazily single-flights one server process per `(server id, canonical workspace target)`. A live server error is not replayed; if the selected pooled transport fails before or during a read-only query, the provider awaits its disposal and retries that query once on a fresh process.
 - Uses a compatibility-first **transient-open** sequence per query: resolve and byte-bound the source while streaming it through `ctx.fs`, `textDocument/didOpen` (version 1, full text), the requested request, then `textDocument/didClose` in `finally`. A failed or canceled `didOpen` write terminates the instance before the pool can reuse it. Documents close after each call, so the first version needs no `didChange`, content cache, or document LRU.
@@ -54,7 +56,7 @@ The `servers` record key is the stable provider id reserved on `ctx.lsp`; each v
 | `maxMessageBytes` | `16000000` | Largest single incoming framed message or response to a server request, measured in UTF-8 bytes. |
 | `maxStderrBytes` | `1000000` | Largest stderr tail retained for diagnostics. |
 | `maxDocumentBytes` | `4000000` | Largest source file this host will open. |
-| `shutdownTimeoutMs` | `5000` | Graceful `shutdown`/`exit` budget before escalation. |
+| `shutdownTimeoutMs` | `5000` | Time limit for writing `didClose`. A stalled write retires the instance and preserves the query outcome. Graceful shutdown has a separate budget of the same length covering `shutdown`, the `exit` write and process close. |
 | `killGraceMs` | `2000` | Grace for request cancellation and for SIGTERM→SIGKILL escalation. |
 
 `servers` must contain at least one entry, and every id must be non-empty. Timer budgets must be positive integers no greater than Node's `2_147_483_647` ms timer limit. All executables resolve at load after credential scrubbing; a bad later entry prevents every provider from registering. Processes launch lazily on the first matching query.

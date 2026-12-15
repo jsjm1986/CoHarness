@@ -40,8 +40,12 @@ kind: "package-reference"
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
+空闲清理失败时会记录告警。队列里的下一项任务仍可启动，并按需重试清理。上一个工作进程退出后可以重新请求准备。
+
 <details>
 <summary>维护者信息 — 点击展开</summary>
+
+无论转写结果读取成功还是失败，Host 都会释放读取器。响应超过 `maxResponseBytes` 时，Host 会取消剩余读取，即使取消失败也会报告响应超限。
 
 一个托管 Node 子进程串行执行推理。唤醒期间提交的录音进入有界队列；转写不会下载缺失模型。`threads`、`segmentSeconds`、`vadThreshold`、`minSpeechSeconds`、`minSilenceSeconds` 和 `vadOnsetPaddingSeconds` 调节 CPU 推理与分段，其中最后一项回填 VAD 迟报前的起音。`maxPending` 限制已接收任务数。准备和推理分别有截止时间。无效语言或 WAV 输入在原生推理前被拒绝，保留已加载的工作进程；推理、响应和传输失败会回收进程。托管工作进程启动需要基础设施进程准入。取消或准备超时会在分配前取消该准入；就绪后，发起录音的信号结束会保留共享工作进程。取消活跃推理会终止进程并等待其受管范围退出。已取消的排队录音不会执行。`idleTimeoutMs` 在空闲后释放进程，零表示保留至插件释放。模型继续保留在缓存中。带认证的环回请求仅在内存中保存音频。Electron 工作进程使用 Node 模式，并复制 VAD 缓冲区以兼容 V8 内存笼。`dsh-subprocess` 拥有进程范围观测。
 

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-16-async-resource-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-16-async-resource-ownership.md
+document:
+  en: ffc69ebc04ee7d415367cfef900372d93b9e5ec8
+  zh: a6e5e9f0de1da400045335520659ae347d54f6f7
+/agent-note-keep-cleanup-and-cancellation-with-the-owner-of-each-resource:
+  en: 5393fccc71094d8c
+  zh: 7d2a399caeff5ac8
+/agent-note-keep-cleanup-and-cancellation-with-the-owner-of-each-resource/problem:
+  en: 8258b99e26a8733e
+  zh: 48dd6a76228021ea
+/agent-note-keep-cleanup-and-cancellation-with-the-owner-of-each-resource/decision:
+  en: 084083ccb5a64274
+  zh: 25fcaa3eea923814
+/agent-note-keep-cleanup-and-cancellation-with-the-owner-of-each-resource/alternatives-considered:
+  en: 8ee736e634314ff1
+  zh: d641837dcf6c6a5a
+/agent-note-keep-cleanup-and-cancellation-with-the-owner-of-each-resource/consequences:
+  en: 42985c58cc27591e
+  zh: 40d1a9e2f3ecd847

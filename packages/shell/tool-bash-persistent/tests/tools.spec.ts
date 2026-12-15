@@ -456,6 +456,8 @@ describe('tool-bash-persistent', () => {
     expect(missingStart).toContain('recovered')
     expect(missingStart).toContain('beginning of this command output was dropped')
     expect(missingStart).toContain('<response clipped>')
+    expect(missingStart).toContain('Only part of the command output is shown.')
+    expect(missingStart).not.toContain('part of this file')
 
     session.mode = 'large'
     expect(text(await call(ctx, owner, 'large'))).toContain('<response clipped>')

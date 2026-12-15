@@ -42,7 +42,7 @@ kind: "package-reference"
 | `query(request, signal?)` | 按文件最终扩展名选择提供方，从该提供方的映射派生 `languageId`，并运行一次查询。没有匹配项时抛出 `LspError` `LSP_UNAVAILABLE`。 |
 
 
-选择逐查询进行且与顺序无关：一个提供方独占一组扩展名，因此注册和 HMR（热模块替换）顺序绝不会改变路由。扩展名 key 规范化为小写且以点开头；`languageId` 只用于同步临时文档，绝不参与选择。第一版没有 glob、language-id 或显式路由 selector。
+每个扩展名由一个提供方独占，因此注册和 HMR（热模块替换）的顺序不影响路由。每次查询都按文件的最后一个扩展名匹配，扩展名转为小写并保留开头的点。对于 `Makefile`、`.bashrc` 和 `file.` 这类文件名，`finalExtension` 返回空字符串。提供方仅用 `languageId` 同步临时文档。路由不支持 glob、语言标识或显式选择器。
 
 提供方注册的是**能力**而非工具。`dsh-tool-lsp` 是面向模型的名称、描述、提示词指引、schema 和呈现的唯一 owner。
 

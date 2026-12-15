@@ -91,7 +91,7 @@ const LSP_RANGE_OUTPUT_SCHEMA = {
 
 /**
  * Register the `lsp` tool and its system-prompt guidance.
- * @param ctx - the plugin context (must inject `tools`, `lsp`, `systemPrompt`).
+ * @param ctx - the plugin context providing the services listed in {@link inject}.
  * @param config - the resolved plugin configuration.
  */
 export function apply(ctx: Context, config: Config): void {

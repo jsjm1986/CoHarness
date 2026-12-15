@@ -94,6 +94,8 @@ Every terminal-owned single-text result is capped by `maxResultBytes` after norm
 
 ### UI render intents
 
+An empty or whitespace-only display name falls back to the terminal type in the card title.
+
 Foreground sends use terminal call and result cards; background sends and the other five tools use generic `execute`, `read`, or `delete` cards. None of the tools emits source locations.
 
 </details>
