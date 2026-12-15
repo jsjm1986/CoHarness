@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-10-31-browser-startup-resource-ownership.md
 document:
-  en: 2e760f89e90e3d474e413364fa560aeaf8f318bd
-  zh: 44475755a4f7a0b2b3bb81ed4bb835ab664d7389
+  en: 921255015f66cf3650cdb8093f30ec5d24e95812
+  zh: bac540765bdb62a764cfeb7e980928d1231ec77e
 /agent-note-browser-startup-retains-its-resource-owner:
   en: 119f879f8b0817d2
   zh: 9446dd81697305d6
@@ -12,8 +12,8 @@ document:
   en: e35f28e33af23e73
   zh: a6e44a8c2003f9d5
 /agent-note-browser-startup-retains-its-resource-owner/decision:
-  en: 6805f32bb3a88fcc
-  zh: ff04356e4cc11bfa
+  en: 2eaedb0accd241c7
+  zh: 3e0d297582003549
 /agent-note-browser-startup-retains-its-resource-owner/alternatives-considered:
   en: 39cde92cf1b4654f
   zh: 2daff4cc2123abf6
