@@ -18,6 +18,8 @@ const serialFiles = [
   'apps/web/tests/lossless-history-wire.e2e.ts',
   'apps/web/tests/queue-actions.e2e.ts',
   'apps/web/tests/workflow-run.e2e.ts',
+  // Keep other browser workers off the runner while sampling wall-clock latency.
+  'apps/web/tests/personal-runtime-latency.e2e.ts',
 ]
 
 interface ParsedArgs {
