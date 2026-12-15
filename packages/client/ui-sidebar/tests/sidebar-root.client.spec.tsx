@@ -123,9 +123,9 @@ describe('SidebarRoot shell', () => {
       renderSlot={((_key: string, owner: SidebarSectionOwnerProps) =>
         <div data-testid="region" data-wide={owner.wide} />) as SidebarRootComponentProps['renderSlot']}
     />)
-    const starters = screen.getAllByRole('button', { name: 'New session' })
-    for (const button of starters) fireEvent.click(button)
-    expect(exitWorkbench).toHaveBeenCalledTimes(starters.length)
+    expect(screen.queryByRole('button', { name: 'New session' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Exit workbench' }))
+    expect(exitWorkbench).toHaveBeenCalledOnce()
     expect(startSession).not.toHaveBeenCalled()
   })
 

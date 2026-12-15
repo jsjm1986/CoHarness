@@ -208,6 +208,20 @@ describe('ThemeRuntime', () => {
     expect(events.length).toBe(3)
   })
 
+  it('leaves a new registration intact when the previous disposer runs again', () => {
+    const { theme } = make()
+    const definition = { id: 'sepia', colorScheme: 'light' as const, tokens: {} }
+    const old = theme.register(definition)
+    old()
+    const current = theme.register(definition)
+    theme.setTheme('sepia')
+    const selected = theme.getTheme()
+    old()
+    expect(theme.getTheme()).toBe(selected)
+    current()
+    expect(theme.getTheme().preference).toBe('system')
+  })
+
   it('disposing an inactive theme keeps the active preference', () => {
     const { theme } = make()
     const dispose = theme.register({ id: 'sepia', colorScheme: 'light', tokens: {} })

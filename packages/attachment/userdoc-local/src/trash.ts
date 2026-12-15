@@ -59,7 +59,7 @@ function parseRecord(value: unknown): TrashRecord | undefined {
     || !Number.isSafeInteger(value.bytes) || (value.bytes as number) < 0
     || typeof value.mediaType !== 'string' || value.mediaType === '' || value.mediaType.length > 255
     || /[\u0000-\u001f\u007f]/u.test(value.mediaType)
-    || !Number.isFinite(value.modifiedAt) || (value.modifiedAt as number) < 0
+    || !Number.isFinite(value.modifiedAt)
     || typeof value.trashPath !== 'string' || value.trashPath === '') return undefined
   const docSegments = value.docId.split('/')
   if (docSegments.at(-1) !== value.name || docSegments.slice(0, -1).join('/') !== value.directoryId) return undefined

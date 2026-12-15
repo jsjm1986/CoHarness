@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-history-detail-live-assistant.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-history-detail-live-assistant.md
+document:
+  en: 476f87c8b836d4dc08088acc0d59e5596bfe0c82
+  zh: 5a4b65ee38848eb6ddce00789518c766c043422c
+/agent-note-live-answers-during-history-detail-fills:
+  en: 5ff1b9bbb7ebae74
+  zh: 3fe6e9783060b303
+/agent-note-live-answers-during-history-detail-fills/problem:
+  en: c677e200a72c1a25
+  zh: fade86916d0042a4
+/agent-note-live-answers-during-history-detail-fills/decision:
+  en: fb701d30fb7c8238
+  zh: 6cfce99fd8c39867
+/agent-note-live-answers-during-history-detail-fills/alternatives-considered:
+  en: 42af154f0b9fd5fa
+  zh: 0dbd69f88b8748fc
+/agent-note-live-answers-during-history-detail-fills/consequences:
+  en: aa0c57e8e4b6708c
+  zh: a40248ac541b13a1

@@ -198,6 +198,11 @@ export interface GitObjects {
    * @returns its committer time in Unix seconds.
    */
   committed(commit: string): Promise<number>
+  /**
+   * @param object - fetched object named by a release tag.
+   * @returns whether the object is known to be a blob or tree.
+   */
+  nonCommit(object: string): Promise<boolean>
 }
 
 /**
@@ -242,6 +247,10 @@ export async function withGitObjects<T>(
     async tree(commit, path) {
       await objects.fetch([commit])
       return listTree(commit, path)
+    },
+    async nonCommit(object) {
+      const kind = (await inRepository(['cat-file', '-t', object])).stdout.toString('utf8').trim()
+      return kind === 'blob' || kind === 'tree'
     },
     async committed(commit) {
       // The raw commit object, so no user formatting option such as signature display runs on repository data.

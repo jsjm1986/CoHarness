@@ -226,10 +226,12 @@ for (const source of [...pairAnchors].sort()) {
   }
   const missing = Object.entries(have).filter(([, ok]) => !ok).map(([k]) => (k === 'source' ? source : k === 'zh' ? zh : meta))
   if (missing.length > 0) {
+    state.set(source, 'missing')
     errors.push(`${source}: incomplete pair — missing ${missing.join(', ')} (pairs merge whole: both languages plus the .i18n.yaml record)`)
     continue
   }
 
+  const errorsBeforePair = errors.length
   const sourceContent = readRepositoryFile(source)
   const zhContent = readRepositoryFile(zh)
   const metaContent = readRepositoryFile(meta)
@@ -344,7 +346,7 @@ for (const source of [...pairAnchors].sort()) {
   )) {
     errors.push(`${source} ↔ ${zh}: ${divergence}`)
   }
-  if (!state.has(source)) state.set(source, 'ok')
+  state.set(source, errors.length === errorsBeforePair ? 'ok' : 'out-of-sync')
 }
 
 // Complete the state map for --list: any in-scope, non-excluded document with no pair is missing.

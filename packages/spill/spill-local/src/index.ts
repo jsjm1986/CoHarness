@@ -17,7 +17,7 @@ import { SpillLocator, SpillStore } from '@deepseek-ai/dsh-spill'
 import type { SaveTextSpill, SpillRef } from '@deepseek-ai/dsh-spill'
 import { gatherSweepRoots, sweepSpillRoots } from './cleanup.ts'
 import type { SweepRoot, WarnFn } from './cleanup.ts'
-import { PrivateSpillRoot, saveTextFile } from './store.ts'
+import { PrivateSpillRoot, saveTextFile, type SavedText } from './store.ts'
 
 export { discoverDefaultRoots, sweepSpillRoots } from './cleanup.ts'
 export type { SweepOptions, SweepRoot, WarnFn } from './cleanup.ts'
@@ -149,19 +149,21 @@ export class LocalSpillStore extends SpillStore {
     return tmpdir()
   }
 
-  async saveText(input: SaveTextSpill): Promise<SpillRef> {
+  async saveText(input: SaveTextSpill, checkRef?: (ref: SpillRef) => void): Promise<SpillRef> {
+    const reference = (file: SavedText): SpillRef => ({
+      locator: SpillLocator(file.path),
+      bytes: file.bytes,
+      retrievalHint: 'Use read with offset/limit, or grep this path to search within it.',
+    })
     const saved = await saveTextFile({
       root: this.root,
       privateRoot: this.ownedRoot,
       sessionId: input.owner.sessionId,
       suggestedName: input.suggestedName,
       content: input.content,
+      check: planned => checkRef?.(reference(planned)),
     })
-    return {
-      locator: SpillLocator(saved.path),
-      bytes: saved.bytes,
-      retrievalHint: 'Use read with offset/limit, or grep this path to search within it.',
-    }
+    return reference(saved)
   }
 }
 

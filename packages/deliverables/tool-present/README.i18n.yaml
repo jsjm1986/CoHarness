@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/deliverables/tool-present/README.md
 document:
-  en: 0eb6d7bc3dd8c9d3a7ee918d149ba2b24a43da04
-  zh: 9e4fe4c18c96c900a90d643a2b53574ffebf0389
+  en: 75d6f26d9f1aea8076a88753e0e359828bab4d19
+  zh: e80476af917a046fc16d439523126eaedb96d90d
 /:
   en: 77fa72665646fedb
   zh: 2d360098a76804c8
@@ -33,8 +33,8 @@ document:
   en: 695c689adf61838a
   zh: 695c689adf61838a
 /deepseek-ai-dsh-tool-present/model-experience/present/what-the-model-sees:
-  en: 68c10f79959c6509
-  zh: 20848cf97a8d1207
+  en: 4f60ead200cc83ad
+  zh: 2556fe8bc530cc3e
 /deepseek-ai-dsh-tool-present/model-experience/present/token-effect:
   en: fbe1ca0b530500a0
   zh: e198e106b85714b6
@@ -43,7 +43,7 @@ document:
   zh: 975b0369c17d8c0d
 /deepseek-ai-dsh-tool-present/known-limitations-and-deferred-work:
   en: 918d8b8f09063e68
-  zh: 48591e5324a462c4
+  zh: 1d6b41ace91e6ead
 /deepseek-ai-dsh-tool-present/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

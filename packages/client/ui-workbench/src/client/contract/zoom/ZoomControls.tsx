@@ -26,7 +26,7 @@ export const ZoomControls = forwardRef<ZoomControlsHandle, {
   readonly fitWidth: boolean
   readonly labels: ZoomLabels
   readonly visible: boolean
-  readonly onZoom: (zoom: number) => void
+  readonly onZoom: (zoom: number | ((current: number) => number)) => void
   readonly onFitWidth: () => void
   readonly onActiveChange: (active: boolean) => void
 }>(function ZoomControls({ zoom, fitWidth, labels, visible, onZoom, onFitWidth, onActiveChange }, ref): ReactNode {
@@ -37,9 +37,9 @@ export const ZoomControls = forwardRef<ZoomControlsHandle, {
   useImperativeHandle(ref, () => ({ showZoom: setDisplayZoom }), [])
   useEffect(() => { onActiveChange(open || hovered || focused) }, [focused, hovered, onActiveChange, open])
   const items: readonly MenuEntry[] = [
-    { id: 'fit-width', label: labels.fitWidth },
+    { id: 'fit-width', radio: true, label: labels.fitWidth },
     { type: 'separator', id: 'fit-scale' },
-    ...ZOOM_OPTIONS.map(value => ({ id: String(value), label: labels.value(value * 100) })),
+    ...ZOOM_OPTIONS.map(value => ({ id: String(value), radio: true, label: labels.value(value * 100) })),
   ]
   const selectedId = fitWidth ? 'fit-width'
     : ZOOM_OPTIONS.includes(displayZoom as typeof ZOOM_OPTIONS[number]) ? String(displayZoom) : undefined
@@ -50,7 +50,7 @@ export const ZoomControls = forwardRef<ZoomControlsHandle, {
     <Tooltip label={labels.out} side="top">
       <span className={css.controlAnchor}><Button size="sm" className={css.zoomButton} aria-label={labels.out}
         disabled={displayZoom <= MIN_FIXED_ZOOM} onMouseDown={(event) => { event.preventDefault() }}
-        onClick={() => { onZoom(steppedZoom(displayZoom, -1)) }}>
+        onClick={() => { onZoom(current => steppedZoom(current, -1)) }}>
         <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M2 8h12" fill="none" stroke="currentColor" strokeWidth="1.5" />
         </svg>
@@ -58,6 +58,7 @@ export const ZoomControls = forwardRef<ZoomControlsHandle, {
     </Tooltip>
     <Menu open={open} side="top" align="start" portal compact listClassName={css.zoomMenu}
       anchor={<Button size="sm" className={css.percent} aria-label={labels.menu} aria-expanded={open}
+        aria-description={labels.value(Math.round(displayZoom * 100))}
         onMouseDown={(event) => { event.preventDefault() }} onClick={() => { setOpen(value => !value) }}>
         <span>{labels.value(Math.round(displayZoom * 100))}</span>
         <IconChevronDownOutline14 size={12} />
@@ -70,7 +71,7 @@ export const ZoomControls = forwardRef<ZoomControlsHandle, {
     <Tooltip label={labels.into} side="top">
       <span className={css.controlAnchor}><Button size="sm" className={css.zoomButton} aria-label={labels.into}
         disabled={displayZoom >= MAX_FIXED_ZOOM} onMouseDown={(event) => { event.preventDefault() }}
-        onClick={() => { onZoom(steppedZoom(displayZoom, 1)) }}>
+        onClick={() => { onZoom(current => steppedZoom(current, 1)) }}>
         <IconPlusOutline16 size={14} />
       </Button></span>
     </Tooltip>

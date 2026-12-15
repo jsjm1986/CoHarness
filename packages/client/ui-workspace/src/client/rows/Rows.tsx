@@ -11,7 +11,7 @@
  * session and workspace hover cards are suppressed while a menu is open.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import type { KeyboardEvent, RefObject } from 'react'
 import clsx from 'clsx'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import {
@@ -30,6 +30,12 @@ import css from './Rows.module.css'
 
 /** The standard locale seat, prop-passed from the browser root. */
 type RowTranslate = WorkspaceBrowserProps['t']
+
+function activateRow(event: KeyboardEvent<HTMLDivElement>, activate: () => void): void {
+  if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+  event.preventDefault()
+  activate()
+}
 
 /**
  * Child-seat renderer threaded from the browser root: the row's action lists,
@@ -257,7 +263,9 @@ export function ProjectRowItem({ group, containsCurrentDescendant = false, onTog
       data-row-key={`workspace:${group.key}`}
       role="treeitem"
       aria-expanded={row.expanded}
+      tabIndex={0}
       onClick={onToggle}
+      onKeyDown={(event) => { activateRow(event, onToggle) }}
       draggable={drag !== undefined}
       onDragStart={drag === undefined
         ? undefined
@@ -493,7 +501,9 @@ export function SearchResultItem({ result, currentId, onOpen, onPrefetch, onUnar
       onPointerDown={(event) => {
         if (event.button === 0 && !selected && !result.archived) onPrefetch?.(result.id)
       }}
+      tabIndex={0}
       onClick={() => { onOpen(result.id) }}
+      onKeyDown={(event) => { activateRow(event, () => { onOpen(result.id) }) }}
     >
       <span className={css.searchResultHeading}>
         {/* Like session rows, the leading slot owns every row marker; on
@@ -617,11 +627,7 @@ export function SessionNodeItem({
         onPrefetch(node.id)
       }}
       onClick={() => { onOpen(node.id) }}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
-        event.preventDefault()
-        onOpen(node.id)
-      }}
+      onKeyDown={(event) => { activateRow(event, () => { onOpen(node.id) }) }}
       onPointerEnter={(event) => {
         marquee.enter()
         if (event.pointerType !== 'mouse' || !canPrefetch) return

@@ -5,7 +5,7 @@
  */
 import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SettingsControlState } from '@deepseek-ai/dsh-client-runtime/client'
-import { DEFAULT_FONT_SIZES, type FontFamilies, type FontSizes, type ThemePreference } from '../theme-settings.ts'
+import { DEFAULT_FONT_SIZES, type FontFamilies, type FontRole, type FontSizes, type ThemePreference } from '../theme-settings.ts'
 
 /** Standalone store default used before the settings transport is attached. */
 const LOCAL_SETTINGS: SettingsControlState = {
@@ -75,13 +75,18 @@ export interface FontRowState {
   fontFamilies: FontFamilies
   /** Service revision; -1 until first sync so revision 0 lands as a change. */
   revision: number
+  /** Shortcut roles missing from the accepted settings. */
+  unconfirmedSizes?: FontRole[]
   /** Provider availability and the latest font write outcome. */
   settings: SettingsControlState
 }
 
 /** Declared action shape giving the exported factory a stable return type. */
 type FontRowActions = {
-  sync: (draft: FontRowState, fontSizes: FontSizes, fontFamilies: FontFamilies, revision: number, settings?: SettingsControlState) => void
+  sync: (
+    draft: FontRowState, fontSizes: FontSizes, fontFamilies: FontFamilies, revision: number,
+    settings?: SettingsControlState, unconfirmedSizes?: readonly FontRole[],
+  ) => void
 }
 
 /**
@@ -93,8 +98,13 @@ export function createFontRowStore(): EngineStoreHandle<FontRowState, FontRowAct
     init: (): FontRowState => ({ fontSizes: DEFAULT_FONT_SIZES, fontFamilies: { text: '', code: '', terminal: '' }, revision: -1,
       settings: { status: 'loading', writable: false, writableReason: undefined, write: { status: 'idle' } } }),
     actions: {
-      sync: (d, fontSizes: FontSizes, fontFamilies: FontFamilies, revision: number, settings: SettingsControlState = LOCAL_SETTINGS) => {
+      sync: (
+        d, fontSizes: FontSizes, fontFamilies: FontFamilies, revision: number,
+        settings: SettingsControlState = LOCAL_SETTINGS, unconfirmedSizes?: readonly FontRole[],
+      ) => {
         if (revision > d.revision) {
+          if (unconfirmedSizes === undefined) delete d.unconfirmedSizes
+          else d.unconfirmedSizes = [...unconfirmedSizes]
           d.fontSizes = fontSizes
           d.fontFamilies = fontFamilies
           d.revision = revision

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write upgrades/README.md
 document:
-  en: 1c4c9b5148b3ce5baf44b74e6f2c8601fb812aac
-  zh: b972d2b075f3cea42708c0aa8aa29312fcaa3511
+  en: 4db4d63dfe04b52ec202167a2c8ea936a67b8bfd
+  zh: 200377697ce875697d45798d3a5718ef7040e296
 /upstream-sync-and-upgrade-records:
-  en: be03fe911f0b193a
-  zh: 0dd44ad6d53204ec
+  en: 0b641be715599ff2
+  zh: 55a9a7ee4cfb45ee

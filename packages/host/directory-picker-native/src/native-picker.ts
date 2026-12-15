@@ -82,7 +82,8 @@ function rethrowIfAborted(signal: AbortSignal, error: unknown): void {
 }
 
 /**
- * Open the platform directory picker.
+ * Open the platform directory picker. Linux tries KDialog when Zenity is
+ * missing or cannot be executed. A chooser exit never opens a second dialog.
  * @param signal - caller/connection lifetime; abort terminates the native command.
  * @param internals - Platform and runner hooks for deterministic tests.
  * @returns the selected path, or null when the user cancels.
@@ -117,7 +118,7 @@ export async function pickNativeDirectory(
     } catch (error: unknown) {
       rethrowIfAborted(signal, error)
       if (errorCode(error) === 1) return null
-      if (!isMissingCommand(error)) throw error
+      if (!isMissingCommand(error) && errorCode(error) !== 'EACCES') throw error
     }
 
     try {

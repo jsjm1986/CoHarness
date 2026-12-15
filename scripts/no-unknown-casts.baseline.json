@@ -396,7 +396,6 @@
     "ba5d89ebda891e9353e71344e3c21b4b2843c64c4871f2d0b193d3e9c1c65c7f": 1
   },
   "packages/attachment/tool-userdoc/tests/tool-userdoc.spec.ts": {
-    "1915a0bf622ebb9879062b9e8ee7768be808a67e5679429a189ac37ce993369f": 1,
     "a66cea6887fa5e33f4d504a7899fcb4b99d79958f6aed01288af1ad6ff557298": 1
   },
   "packages/attachment/userdoc-local/tests/index.spec.ts": {
@@ -756,7 +755,7 @@
   },
   "packages/client/ui-documents/src/client/DocumentsModal.tsx": {
     "46197efe57255c9d92d64476470c89d0602c7333bf98ad75509bf43c1b357a3b": 1,
-    "78bcc756d45e63d3c58a8d61437d485ec0e74ae8c27417548e39e8df6d40d346": 4
+    "78bcc756d45e63d3c58a8d61437d485ec0e74ae8c27417548e39e8df6d40d346": 3
   },
   "packages/client/ui-documents/src/client/userdoc-client.ts": {
     "46197efe57255c9d92d64476470c89d0602c7333bf98ad75509bf43c1b357a3b": 2,
@@ -858,9 +857,6 @@
   "packages/client/ui-settings/tests/schema.client.spec.ts": {
     "0584be4cde4cd33049ef7c02e9d1562a30ec48ef2176f2f22b328b5be2903407": 1
   },
-  "packages/client/ui-sidebar-browser/tests/browser-body.client.spec.tsx": {
-    "dac38a9cc792ab6f3a345802975995e35a48d5a706c26d67cb7dba1c906ee3d5": 1
-  },
   "packages/client/ui-sidebar-right/src/client/persistence.ts": {
     "51f562cee480e480e07766e0674c5654b97ac28373aa002f8a59291796ba38d0": 1,
     "58c93ff6942e5ed7b892ff2e537c4304dbf2d7366e55b5c08559452c9a25bbd8": 1
@@ -915,9 +911,6 @@
   "packages/client/ui-theme/tests/theme.client.spec.ts": {
     "6adc289cf963470891b9b4aea9e09db4c98d96d09a245bf41bf679f8f608ba49": 1
   },
-  "packages/client/ui-tool/tests/coverage-tails.client.spec.tsx": {
-    "7f912fda4081d62dbde16769dca200121033ea3b5fc93593ce6ede98cd3a4400": 1
-  },
   "packages/client/ui-tool/tests/diff-card.client.spec.tsx": {
     "0a6cf0cf77ae07f71709f2ba2e31fe3d0f3dce75a7ec20eee30ebd2b49a327c2": 1,
     "4d103936a84ac1cac7a5723f6163f204a9f2b7615ab4b8540c16d09df7daab7d": 1,
@@ -947,7 +940,6 @@
   },
   "packages/client/ui-tool/tests/terminal-card.client.spec.tsx": {
     "c8f30f10d60fadef4d4c380184b3919335631a8528e9574a1f0af237ce80f86b": 1,
-    "dbb68ed1ba48d383c92929b0478380d0b06c7caa8e07f9d19ba921a33d78c890": 1,
     "eda94790aefade6b0085a7ba772d6a36b78b8c2c57a54f590045cd6e812a8b10": 1
   },
   "packages/client/ui-tool/tests/todo-history.client.spec.ts": {
@@ -1027,9 +1019,6 @@
     "3d4437fc7ac966fea8c3aab9e8b32bd7322af3ea49ef5dc22c8633e33c3ecef5": 1,
     "9f5585ad6cebba08252165f2dcc63c1e16101e0306fab754afb641b417e7789d": 1,
     "e53f3f91912e38ac194b7debba8833c85aa5ccd198e00c70a72e472d2a200d55": 1
-  },
-  "packages/client/ui-workspace/src/client/shortcuts.ts": {
-    "fe253828aac689a136be6451c37ff9590ef8c67f7f7e9162686ec4457ff996c9": 1
   },
   "packages/client/userdoc-upload/src/index.ts": {
     "8751bf2b55d31b3f41555daebfbbfe68fef3be1f14f30dbaf887a476f693aeca": 1
@@ -1466,7 +1455,6 @@
   },
   "packages/extensions/tool-cordis/src/index.ts": {
     "18ed884b310c104b7709778201a72ae4f3dbeb2f149782634b728a8479f1c845": 1,
-    "524c78e0a8292348fd9bbbab01b4168f71d9b74712d57892a82a64425d44f952": 1,
     "5710908756c832cb9ae46df2856aaa3d145a10f1ed3fa52fe7dae1f25ea9144b": 1,
     "7c2b6250714474e76f33ffa79ee0c7dd23566b0ffd4afe1f46870759648d5a85": 1
   },
@@ -1561,8 +1549,7 @@
     "fe9e01c9d0dd6d83247ae8804fa3c6153684b8979054f3d6efcb323bef122ff7": 1
   },
   "packages/host/apiproxy/src/model-selection-projection.ts": {
-    "1b3040975594734bd26e9d3d9fbc466c727ee7254edefd02a74603b3a0eb5994": 1,
-    "e6f1bbfe015962f144ec950f09e0be7aba5990a97920ac1bdba8c463c49ce3e7": 1
+    "1b3040975594734bd26e9d3d9fbc466c727ee7254edefd02a74603b3a0eb5994": 1
   },
   "packages/host/apiproxy/tests/api-proxy-agent-preset.spec.ts": {
     "c051663ae60f381f30367e71bae4da0ea88c490453bbc1d86230b71c0fde8d6f": 1
@@ -1932,7 +1919,7 @@
     "febbe0687d7079e44a15b802235157043bad5a5f188348db89fe00f50532bee8": 1
   },
   "packages/sdk/client/tests/sdk-client.spec.ts": {
-    "63a69fcdd1764e0ba52911c311b5068815276fab9f673ee498386432f78cd6dc": 6
+    "63a69fcdd1764e0ba52911c311b5068815276fab9f673ee498386432f78cd6dc": 5
   },
   "packages/sdk/protocol/tests/transport.spec.ts": {
     "06af1b2f0b19426e1bc87d38e344c0e5675a4ab1d72b4487741f3b0b8c3eb619": 2
@@ -2154,7 +2141,6 @@
     "73bf97d3e664b4ef535639ee43dbe4770bc3fd8c3d74e05b1b2e538f8f41b9d4": 1,
     "78513aa5d7c79ad177457f8902a0d30bd6929ea63fb912944db22a2a7a538b88": 1,
     "897546c7950e09f325f6746806d905d36b644fee1ab20738ba83cb5b2859afa9": 1,
-    "8e74b913c615be7559136bd0bb062dc92b9f845be76cd9a7ca018cba6d2c1ceb": 1,
     "971ec45a1146ab52f2fb13f75b782d5d35c0fb2ddba1fb9ccab14cc54f7291d5": 2,
     "bbb5e2dd620ac57e6bd51c0efe6bebbbda785ae05c1a6c1b67bfcc354c44b04a": 1,
     "d8e3253a769c2f118b4d1eda84b6b082d543a0ce74854e8fe87907dc0075df89": 1,
@@ -2603,9 +2589,7 @@
     "774d4fc338a608271828846a2e3da1ccecc354404097026969b158fe572f35dd": 1
   },
   "packages/test-support/llm-replay/src/index.ts": {
-    "b22a9080c4eb56888f38b6d502f7ca6fb20cee7fa09075a5f9b46c63b764caab": 1,
     "c2f5d8183cb5d8d5fa31e64ed3747cc34ada55c2a41d23b0dc831cccad89f902": 1,
-    "cbbea4dbc4e871ff047f2ec021e9dc93b4fd05fed04ab75839993cd1890daf48": 1,
     "e3b3858336ae260253abe549d2b763f5087ab4e8650f4eb5b323339eff0a6ce4": 1
   },
   "packages/test-support/llm-replay/tests/llm-replay.spec.ts": {

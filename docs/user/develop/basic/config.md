@@ -97,7 +97,7 @@ Express self-contained constraints in the schema so invalid configuration fails 
 
 ## Work with HMR
 
-A configuration edit hot-replaces the plugin: the framework unloads the old instance and loads a new one. Because registrations are effects and clean themselves up, replacement does not retain the old instance's registrations.
+If you started Web with `--patch ./scratch-plugin/cordis.yml`, restart it to pick up edits to that file. The launcher reads command-line overlays at startup and reuses those values during hot reload. With HMR enabled, it watches the profile manifest and the profile and home `cordis.patch.yml` files. A change to a watched file can trigger profile reconciliation.
 
 ## Next steps
 

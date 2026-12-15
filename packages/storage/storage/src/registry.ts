@@ -21,19 +21,18 @@ export class BackendRegistry {
    * owning plugin closes it after unregistering.
    * @param name - Backend name, e.g. `json` or `sqlite`.
    * @param backend - The backend instance.
-   * @returns the disposer that unregisters the name.
+   * @returns An idempotent disposer that removes only this registration.
    */
   register(name: string, backend: StorageBackend): () => void {
     if (this.backends.has(name)) {
       throw new StorageError('duplicate-backend', `storage backend '${name}' is already registered`)
     }
     this.backends.set(name, backend)
+    let disposed = false
     return () => {
-      // Remove only this registration's contribution: after dispose + re-register,
-      // a stale disposer firing again must not remove the successor.
-      if (this.backends.get(name) === backend) {
-        this.backends.delete(name)
-      }
+      if (disposed) return
+      disposed = true
+      this.backends.delete(name)
     }
   }
 

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-attachment/README.md
 document:
-  en: 51e64372aecc416b71c95522e9f30da4761470f8
-  zh: e43e46b603caed78a8653c7da3ddbd88a9467b37
+  en: 68c0fe20b90bbe8f4bebb12c44577acbe23fddff
+  zh: 483ac7c50475cb9f587fb73da58b1073e65b32d0
 /:
   en: 2273de11cc44a9ec
   zh: 58f6b654532e5faa
@@ -18,11 +18,11 @@ document:
   en: 427875d1c59fe1d6
   zh: 7166f609c10249a5
 /deepseek-ai-dsh-client-ui-attachment/attachment-rail:
-  en: 534f36959f9f8b60
-  zh: a8a7d18f30f31407
+  en: 312a1530a7a92297
+  zh: 975dccb5f1536ae7
 /deepseek-ai-dsh-client-ui-attachment/message-images-and-the-lightbox:
-  en: 263a4db1c41055da
-  zh: 1a5bef3adef91c0f
+  en: 7d4b6dd64158e1a9
+  zh: 89fd8052408d409d
 /deepseek-ai-dsh-client-ui-attachment/drop-overlay:
   en: 8ac46f8887e781a9
   zh: 0270226e631db387
@@ -33,8 +33,8 @@ document:
   en: ca75c51c89c2c9b0
   zh: 2026c1566df4f78c
 /deepseek-ai-dsh-client-ui-attachment/known-limitations-and-deferred-work:
-  en: ec7eb6d54ecb1f5a
-  zh: 75ddfdd7e9fb17af
+  en: 62c73ec8034f8fc9
+  zh: 952b4538afbc258b
 /deepseek-ai-dsh-client-ui-attachment/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

@@ -47,13 +47,19 @@ function invalid(spec: string, reason: string): InvalidInstallSpecError {
   return new InvalidInstallSpecError(spec, reason)
 }
 
+function sourceHost(spec: string, address = spec): string {
+  const url = URL.parse(address)
+  if (url === null) throw invalid(spec, 'the package source URL is invalid')
+  return url.host
+}
+
 /** The host a git spec is cloned from: the shorthand's host, the scp-like user@host, or the URL's host with its port. */
 function gitHost(spec: string): string {
   const shorthand = /^([a-z]+):/i.exec(spec)?.[1]?.toLowerCase()
   if (shorthand !== undefined && Object.hasOwn(GIT_SHORTHAND_HOSTS, shorthand)) return GIT_SHORTHAND_HOSTS[shorthand] as string
   const scp = /^git@([^:]+):/i.exec(spec)?.[1]
   if (scp !== undefined) return scp.toLowerCase()
-  return new URL(spec.replace(/^git\+/i, '')).host
+  return sourceHost(spec, spec.replace(/^git\+/i, ''))
 }
 
 /**
@@ -63,7 +69,7 @@ function gitHost(spec: string): string {
  * @param raw - the spec as typed.
  * @returns the parsed spec.
  * @throws {InvalidInstallSpecError} for an empty spec, a relative path, a name the
- * registry would refuse, or a URL that is neither a git host nor a tarball.
+ * registry would refuse, or an invalid or unsupported source URL.
  */
 export function parseInstallSpec(raw: string): ParsedInstallSpec {
   return parseSource(raw.trim(), true)
@@ -80,7 +86,7 @@ function parseSource(spec: string, allowAlias: boolean): ParsedInstallSpec {
   const git = GIT_SHORTHAND.test(spec) || GIT_URL.test(spec) || HOSTED_REPOSITORY_URL.test(spec)
   if (git && !TARBALL_SPEC.test(spec)) return { kind: 'git', spec, host: gitHost(spec) }
   if (/^https?:\/\//i.test(spec)) {
-    if (TARBALL_SPEC.test(spec)) return { kind: 'tarball', spec, host: new URL(spec).host }
+    if (TARBALL_SPEC.test(spec)) return { kind: 'tarball', spec, host: sourceHost(spec) }
     throw invalid(spec, 'a URL must point at a git repository or a tarball')
   }
   const at = spec.indexOf('@', 1)

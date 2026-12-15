@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode } from 'react'
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render } from '@testing-library/react'
@@ -209,14 +210,16 @@ describe('directory-picker-native client half', () => {
 
   it('discards a stale pick settlement that lands after close and reopen', async () => {
     const pending: Array<(path: string | null) => void> = []
-    const pick = vi.fn(() => new Promise<string | null>((settle) => { pending.push(settle) }))
+    const pick = vi.fn((_target?: unknown, _signal?: AbortSignal) => new Promise<string | null>((settle) => { pending.push(settle) }))
     const first = owner()
     const view = render(<NativeDirectoryFlow {...first} pick={pick} />)
     expect(pick).toHaveBeenCalledOnce()
 
     // The owner withdraws the request while the chooser is still on screen,
     // then opens a fresh one — a second pick launches for the new request.
+    const firstSignal = pick.mock.calls[0]?.[1]
     view.rerender(<NativeDirectoryFlow {...first} open={false} pick={pick} />)
+    expect(firstSignal?.aborted).toBe(true)
     const second = owner()
     view.rerender(<NativeDirectoryFlow {...second} pick={pick} />)
     expect(pick).toHaveBeenCalledTimes(2)
@@ -258,4 +261,20 @@ describe('directory-picker-native node half', () => {
   it('the node apply is an inert loader seat', () => {
     expect(() => { nodeApply() }).not.toThrow()
   })
+})
+
+it('retains the same picker across Strict Mode effect replay and cancels it on unmount', async () => {
+  const props = owner()
+  const outcome = Promise.withResolvers<string | null>()
+  const pick = vi.fn((_target: unknown, _signal?: AbortSignal) => outcome.promise)
+  const view = render(<StrictMode><NativeDirectoryFlow {...props} pick={pick} /></StrictMode>)
+  await act(async () => { await Promise.resolve() })
+  expect(pick).toHaveBeenCalledOnce()
+  const signal = pick.mock.calls[0]?.[1]
+  expect(signal?.aborted).toBe(false)
+  view.unmount()
+  await act(async () => { await Promise.resolve() })
+  expect(signal?.aborted).toBe(true)
+  await act(async () => { outcome.resolve(null) })
+  expect(props.onCancel).not.toHaveBeenCalled()
 })

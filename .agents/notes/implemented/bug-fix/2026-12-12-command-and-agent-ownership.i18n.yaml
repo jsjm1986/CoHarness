@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-command-and-agent-ownership.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-command-and-agent-ownership.md
+document:
+  en: 1076131b2f740a3b245d15c55fd7f1904234c3d9
+  zh: 3e202f8428e3babeb1b0dd53b14a507e94dc57d1
+/agent-note-observe-command-input-and-agent-creation-from-admission:
+  en: 805821d4f8da3e57
+  zh: be1f2456ba71e4e2
+/agent-note-observe-command-input-and-agent-creation-from-admission/problem:
+  en: f6fdfe60aba0a2d3
+  zh: 3e744e74010ffa22
+/agent-note-observe-command-input-and-agent-creation-from-admission/decision:
+  en: 03947c1a64d23632
+  zh: 1b8e06a7216d7cdc
+/agent-note-observe-command-input-and-agent-creation-from-admission/alternatives-considered:
+  en: 5e19dc894e5c663d
+  zh: ffe383e74cabf1ad
+/agent-note-observe-command-input-and-agent-creation-from-admission/consequences:
+  en: baeed21e2ba5c697
+  zh: 804e3fd9c890e256

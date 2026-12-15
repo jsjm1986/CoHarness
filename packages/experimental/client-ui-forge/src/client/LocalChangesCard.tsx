@@ -4,7 +4,7 @@
  * and an optional action asks the Agent for a change request.
  */
 
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { Button, IconChevronDownOutline14, IconListPenOutline16 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ForgeLocalChanges } from '../types.ts'
@@ -28,12 +28,15 @@ export interface LocalChangesCardProps {
 }
 
 /**
- * Render the local changes card; the file list starts collapsed.
+ * Render the local changes card. The counts cover listed files only, with omissions shown even while folded.
  * @param props - the changes, the view and create actions, and copy.
  * @returns the card.
  */
 export function LocalChangesCard({ local, creatable, view, create, t }: LocalChangesCardProps): ReactNode {
   const [open, setOpen] = useState(false)
+  const noteId = useId()
+  const partial = local.omitted !== undefined && local.omitted > 0
+    ? t('changes.local.partial', { count: local.omitted }) : null
   let additions = 0
   let deletions = 0
   for (const file of local.files) {
@@ -55,6 +58,7 @@ export function LocalChangesCard({ local, creatable, view, create, t }: LocalCha
           type="button"
           className={css.localView}
           aria-label={t('changes.local.viewAria', { count, added: additions, deleted: deletions })}
+          aria-describedby={partial === null ? undefined : noteId}
           onClick={() => { view() }}
         >
           <IconListPenOutline16 size={15} />
@@ -66,6 +70,7 @@ export function LocalChangesCard({ local, creatable, view, create, t }: LocalCha
           <Button size="sm" variant="outline" className={css.localCreate} onClick={create}>{t('changes.local.create')}</Button>
         )}
       </div>
+      {partial !== null && <div id={noteId} className={css.notice}>{partial}</div>}
       {open && (
         <ul className={css.localFiles}>
           {local.files.map(file => (

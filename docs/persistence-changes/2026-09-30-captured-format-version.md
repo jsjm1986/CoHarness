@@ -50,13 +50,9 @@ changes:
 Each change adds one optional property to a reference element. Writers may emit the field, readers must accept its absence, and no existing payload alters meaning, so the Session format version stays unchanged.
 
 <a id="verification"></a>
-
-<a id="verification"></a>
 ## Verification
 
 The four event schemas carry the optional field in both the current inventory and this record's after snapshot; packages/context/session-reference populates it when the captured snapshot's format version is known, and its spec covers seeded and unseeded captures.
-
-<a id="dev-note"></a>
 
 <a id="dev-note"></a>
 ## Dev Note

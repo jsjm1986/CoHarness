@@ -11,7 +11,7 @@ import {
   UserDocDirectoryId, UserDocError, UserDocId, UserDocIncarnationId, UserDocRootId, UserDocTrashId,
 } from '@deepseek-ai/dsh-userdoc'
 import type {
-  StoredUserDoc, UserDocDirectoryListing, UserDocIdentity, UserDocLimits, UserDocRef,
+  StoredUserDoc, UserDocDirectoryListing, UserDocIdentity, UserDocLimits, UserDocReadRange, UserDocRef,
   UserDocSelection, UserDocTarget, UserDocTrashRef, UserDocTrashSelection, UserDocUploadOwnerId,
 } from '@deepseek-ai/dsh-userdoc'
 import { DocumentFileAnchor } from './file-object.ts'
@@ -484,9 +484,12 @@ export class DocumentIdentityFs {
   /**
    * Open the retained inode while its exact current identity is held under the root lock.
    * @param docId - current public address.
+   * @param range - inclusive byte range, or the whole body if omitted.
    * @returns its reference and caller-owned stream; cancel or consume the stream to close its descriptor.
    */
-  openRead(docId: UserDocId): Promise<{ readonly ref: IdentifiedUserDocRef; readonly body: ReadableStream<Uint8Array> }> {
+  openRead(
+    docId: UserDocId, range?: UserDocReadRange,
+  ): Promise<{ readonly ref: IdentifiedUserDocRef; readonly body: ReadableStream<Uint8Array> }> {
     return this.operate(() => this.executor.inspect(async (access) => {
       const current = await this.observe(access, docId)
       const path = join(this.storage.locations.filesRoot, 'objects', `${String(current.incarnationId)}.object`)
@@ -497,7 +500,8 @@ export class DocumentIdentityFs {
         if (!opened.isFile() || String(opened.dev) !== current.file.device || String(opened.ino) !== current.file.inode) {
           throw new DocumentIdentityConflict('The retained document object changed while it was opened.')
         }
-        const body = Readable.toWeb(handle.createReadStream({ autoClose: true })) as ReadableStream<Uint8Array>
+        const options = range === undefined ? {} : { start: range.start, end: range.end }
+        const body = Readable.toWeb(handle.createReadStream({ ...options, autoClose: true })) as ReadableStream<Uint8Array>
         return { ref: ref(this.root, current), body }
       } catch (error) {
         await handle.close()

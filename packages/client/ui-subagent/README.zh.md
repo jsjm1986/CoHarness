@@ -13,13 +13,13 @@ Web subagent 功能 owner：向 `conversation.session.header.actions` 贡献可�
 
 one-shot child 始终选用只读编辑器，并将 transcript（文本记录）说明为已完成的执行记录。可继续 child 仅在其确切 parent 不可用且 child 未在运行时选用只读编辑器，并以文案说明恢复路径；此类 child 仍在运行期间，selector 会让位给普通编辑器——其输入区与 Send 操作被禁用，但独立的 Stop 保持可用，停止后只读替代恢复。确切 parent 存活时，可继续 child 保留普通输入 chrome，其会话通过 `subagent.prompt` 路由提示词：child 运行期间输入和 Send 保持可用，因为每条后续消息都会进入 child 的 FIFO inbox，而独立的 Stop 经由 `subagent.interrupt` 路由。本包绝不接收宿主上下文，也不调用面向模型的工具。目录与编辑器行为由 [Web subagent 对话 Agent Note](../../../.agents/notes/implemented/feature/2026-07-27-web-subagent-conversations.zh.md) 与[当前轮次中断 Agent Note](../../../.agents/notes/implemented/feature/2026-08-06-continuable-subagent-interrupt.zh.md) 规定。
 
-本包注册 `dsh-resource://subagentchat/session/<child>?parent=<parent>&mode=<mode>&host=<host>` 资源地址与 builtin Sidebar tab 类型。tab 所在 Session 会在 tab occurrence 生命周期内保留 `host` Session；tab 体先刷新直接 parent 目录，再保留 child 的 `SessionReference` 直到 tab 记录关闭，并通过 `sidebar.chat.conversation` 渲染共享 `conversation.content` Factory，把局部 View 固定为 Chat，省略主 Conversation 的页头与宽度控制。
+本包注册 `dsh-resource://subagentchat/session/<child>?parent=<parent>&mode=<mode>&host=<host>` 资源地址与 builtin Sidebar tab 类型。tab 所在 Session 会在 tab occurrence 生命周期内保留 `host` Session；tab 体先刷新直接 parent 目录，再保留 child 的 `SessionReference` 直到 tab 记录关闭，并通过 `sidebar.chat.conversation` 渲染共享 `conversation.content` Factory，把局部 View 固定为 Chat，省略主 Conversation 的页头与宽度控制。同一标签重新挂载同一地址时复用未完成的刷新或已有的引用，关闭标签时释放引用。
 
 普通侧边栏会省略带 subagent origin 的会话行，因此 parent 页头目录是它们的导航入口。普通 fork 仍保留在侧边栏中。
 
 `@` source 仍然刻意保持独立且惰性。候选是从 `ctx.sessions.list` 零 RPC 得到的运行中 child；pick 会插入字面文本 `@label `，codec 投影为 `@label`。它不参与命令裁决，也不会把 label 解析成继续执行地址。
 
-目录按钮支持点击、触摸或键盘激活；祖先标题直接导航，独立箭头按钮打开其同级目录。只有支持悬停的设备才通过悬停打开和关闭目录。手机视口下，portal 的目录会变为遵守安全区的 Sheet，复用共享遮罩并把行提升到触控尺寸；树的键盘导航和关闭后的焦点返回保持不变。
+目录按钮支持点击、触摸或键盘激活；祖先标题直接导航，独立箭头按钮打开其同级目录。只有支持悬停的设备才通过悬停打开和关闭目录。手机视口下，portal 的目录会变为遵守安全区的 Sheet，复用共享遮罩并把行提升到触控尺寸；树的键盘导航和关闭后的焦点返回保持不变。同时查看同一父会话的菜单共享成员更新，最后一个菜单关闭时才结束观察。
 
 ## 概述
 

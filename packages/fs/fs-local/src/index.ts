@@ -5,7 +5,7 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
-import { applyHunks } from '@deepseek-ai/dsh-fs-patch'
+import { applyHunks, restoreEditText } from '@deepseek-ai/dsh-fs-patch'
 import type { PatchHunk } from '@deepseek-ai/dsh-fs-patch'
 import { constants as bufferConstants } from 'node:buffer'
 import { once } from 'node:events'
@@ -40,7 +40,6 @@ import {
   readByteRange,
   readWholeText,
   resolveLocalTarget,
-  restoreLineEndings,
   removeFile,
   streamWholeText,
   writeFileAtomic,
@@ -244,10 +243,9 @@ export class LocalFileSystem extends FileSystem {
         : null
       await writeFileAtomic(target.targetKey, content, existing?.mode, signal, this.internals,
         { displayPath: target.displayPath, createIfAbsent: expected?.kind === 'createIfAbsent' })
-      const after = await probe(target.targetKey)
       return {
         operation: existing ? 'update' : 'create',
-        version: this.versionAfterWrite(after, target),
+        version: await this.versionAfterWrite(target),
         before,
         // LF-normalized to share the diff basis with `before` (also LF): a CRLF
         // overwrite must not read as every line changed. Line-ending restoration
@@ -279,12 +277,11 @@ export class LocalFileSystem extends FileSystem {
 
       const original = await readForEdit(target.targetKey, target.displayPath, signal, this.editMaxBytes)
       const edited = applyLiteralEdit(original.content, edit.oldString, edit.newString, edit.replaceAll, target.displayPath)
-      const content = restoreLineEndings(edited.content, original.lineEndings)
+      const content = restoreEditText(edited.content, original)
       await writeFileAtomic(target.targetKey, content, existing.mode, signal, this.internals, { displayPath: target.displayPath })
 
-      const after = await probe(target.targetKey)
       return {
-        version: this.versionAfterWrite(after, target),
+        version: await this.versionAfterWrite(target),
         // The LF-normalized before/after text (the applied-hunk diff basis);
         // line-ending restoration is a storage detail the diff ignores.
         before: original.content,
@@ -300,9 +297,9 @@ export class LocalFileSystem extends FileSystem {
       const existing = await this.requireFile(target, expected, 'patch')
       const original = await readForEdit(target.targetKey, target.displayPath, signal, this.editMaxBytes)
       const after = this.patchContent(target, original.content, hunks)
-      await writeFileAtomic(target.targetKey, restoreLineEndings(after, original.lineEndings), existing.mode, signal, this.internals,
+      await writeFileAtomic(target.targetKey, restoreEditText(after, original), existing.mode, signal, this.internals,
         { displayPath: target.displayPath })
-      return { version: this.versionAfterWrite(await probe(target.targetKey), target), before: original.content, after }
+      return { version: await this.versionAfterWrite(target), before: original.content, after }
     })
   }
 
@@ -327,8 +324,10 @@ export class LocalFileSystem extends FileSystem {
       const sourceInfo = await this.requireFile(source, options.expectedSource, 'move')
       const existing = await this.writeTarget(destination, options.expectedDestination)
       const original = await readForEdit(source.targetKey, source.displayPath, signal, this.editMaxBytes)
-      const after = options.hunks === undefined ? original.content : this.patchContent(source, original.content, options.hunks)
-      const content = restoreLineEndings(after, original.lineEndings)
+      const { hunks } = options
+      const unchanged = hunks === undefined || hunks.length === 0
+      const after = unchanged ? original.content : this.patchContent(source, original.content, hunks)
+      const content = unchanged ? original.raw : restoreEditText(after, original)
       const before = existing && Buffer.byteLength(content, 'utf8') < this.config.diffBasisMaxBytes
         ? await readTextForDiff(destination.targetKey, this.config.diffBasisMaxBytes, signal) : null
       await this.internals.inspectBeforeMutation?.(source)
@@ -341,7 +340,7 @@ export class LocalFileSystem extends FileSystem {
       })
       const outcome: FsWriteOutcome = {
         operation: existing ? 'update' : 'create',
-        version: this.versionAfterWrite(await probe(destination.targetKey), destination), before, after,
+        version: await this.versionAfterWrite(destination), before, after,
       }
       const sourceBefore = Buffer.byteLength(original.content, 'utf8') < this.config.diffBasisMaxBytes ? original.content : null
       try {
@@ -394,10 +393,18 @@ export class LocalFileSystem extends FileSystem {
     return result.after
   }
 
-  /* v8 ignore next 5 -- the post-write probe finding the file absent requires a
-   * concurrent unlink between rename and stat; fall back to a sentinel version. */
-  private versionAfterWrite(after: { version: FsVersion } | null, target: FsTarget): FsVersion {
+  /** A version read after publication can no longer reject the mutation as a pre-write refusal. */
+  private async versionAfterWrite(target: FsTarget): Promise<FsVersion> {
+    let after: PathInfo | null
+    try {
+      after = await probe(target.targetKey)
+    } catch (error) {
+      if (!(error instanceof FsError)) throw error
+      throw new FsError(`wrote "${target.displayPath}" but could not read its new version (${error.message})`,
+        'FS_IO_ERROR', { cause: error })
+    }
     if (after) return after.version
+    /* v8 ignore next -- a concurrent unlink between publication and stat leaves no version. */
     return FsVersion(`missing:${target.targetKey}`)
   }
 }

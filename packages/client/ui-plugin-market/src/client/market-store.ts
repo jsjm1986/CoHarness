@@ -107,6 +107,7 @@ export class DiscoverController {
   private indexRead = 0
   private optionsRead = 0
   private listingRead = 0
+  private bundlesDirty = false
   /** Select the last source once the list it was added to arrives. */
   private selectAdded = false
   /** Runs the listing read that failed last. */
@@ -166,6 +167,7 @@ export class DiscoverController {
   /** Recompute installation status of every loaded plugin after the profile's bundles changed; the Host reuses its cached document. */
   bundlesChanged(): void {
     const { listing } = this.state()
+    if (listing?.status === 'loading' || listing?.status === 'more') this.bundlesDirty = true
     // A ready listing holds the results it settled with.
     if (listing?.status === 'ready') void this.load(listing.url, listing.query, Math.max((listing.value as MarketSearchResult).entries.length, PAGE_SIZE), false)
   }
@@ -209,9 +211,14 @@ export class DiscoverController {
       ? last.url
       : indexes.some(index => index.url === previous) ? previous : indexes[0]?.url ?? null
     this.selectAdded = false
-    this.patch({ status: 'ready', indexes, selected, ...indexes.length === 0 ? { editing: false } : {} })
-    if (selected === null) this.patch({ listing: null })
-    else if (selected !== this.state().listing?.url) void this.load(selected, INITIAL_QUERY, PAGE_SIZE, false)
+    if (selected === null) {
+      ++this.listingRead
+      this.failed = () => {}
+      this.patch({ status: 'ready', indexes, selected, editing: false, listing: null })
+      return
+    }
+    this.patch({ status: 'ready', indexes, selected })
+    if (selected !== this.state().listing?.url) void this.load(selected, INITIAL_QUERY, PAGE_SIZE, false)
   }
 
   /**
@@ -221,6 +228,7 @@ export class DiscoverController {
    */
   private async load(url: string, query: DiscoverQuery, count: number, refresh: boolean): Promise<void> {
     const read = ++this.listingRead
+    this.bundlesDirty = false
     const current = this.state().listing
     const [kept, answered] = current?.url === url ? [current.value, current.answered] : [null, null]
     this.patch({ listing: { url, query, status: 'loading', value: kept, answered, failure: null } })
@@ -295,6 +303,11 @@ export class DiscoverController {
     url: string, listing: ListingState,
     answer: { readonly ok: true; readonly value: MarketSearchResult } | { readonly ok: false; readonly error: RemoteFailure },
   ): void {
+    // A full read covers changes to both the latest page and earlier pages held by the client.
+    if (answer.ok && this.bundlesDirty) {
+      void this.load(url, listing.query, Math.max(answer.value.entries.length, PAGE_SIZE), false)
+      return
+    }
     const indexes = this.state().indexes.map((index): MarketIndexSummary => {
       if (index.url !== url) return index
       if (!answer.ok) return { ...index, error: answer.error.message }

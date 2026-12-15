@@ -6,8 +6,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  IconChevronDownOutline14, IconCodeOutline16, IconPanelLeftOutline16, IconRightUpOutline16, IconWrapLinesOutline16, Menu, PathLabel,
-  Tooltip,
+  Button, IconChevronDownOutline14, IconCodeOutline16, IconPanelLeftOutline16, IconRightUpOutline16, IconWrapLinesOutline16,
+  Menu, PathLabel, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
@@ -121,7 +121,7 @@ export function ReviewTab({
   const nativeTip = phase === 'error' ? t('diff.openNativeError')
     : phase === 'revealError' ? t(reveal === 'directory' ? 'presented.directoryError' : 'presented.revealError')
       : t('diff.openNative')
-  const summaryState = summary === undefined || summary === 'loading' ? 'loading' : summary === 'missing' ? 'missing' : 'ready'
+  const summaryState = typeof summary === 'object' ? 'ready' : summary ?? 'loading'
   return (
     <div className={`${diffCss.root} ${css.root}`} data-changes-review data-review-state={summaryState}>
       <div className={diffCss.header}>
@@ -184,7 +184,10 @@ export function ReviewTab({
         </span>
       </div>
       {summaryState === 'loading' && <p className={diffCss.status} role="status">{t('diff.loading')}</p>}
-      {summaryState === 'missing' && <p className={diffCss.status}>{t('diff.missing')}</p>}
+      {(summaryState === 'missing' || summaryState === 'error') && <div className={diffCss.status} role={summaryState === 'error' ? 'alert' : 'status'}>
+        <span>{t(summaryState === 'missing' ? 'diff.missing' : 'diff.error')}</span>
+        <Button size="sm" onClick={() => { void loadChangesSummary(sessionId, seq) }}>{t('presented.retry')}</Button>
+      </div>}
       {file !== undefined && <FileDiff state={diffState} split={split} wrap={wrap} t={t}
         retry={() => { void loadChangesDiff(sessionId, seq, index) }} />}
     </div>

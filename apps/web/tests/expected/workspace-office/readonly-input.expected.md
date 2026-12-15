@@ -1,4 +1,4 @@
-- region "Spreadsheet":
+- region "Spreadsheet (read-only). Navigation and copy are available. Editing shortcuts are unavailable.":
   - region "Keyboard Shortcuts":
     - heading "Keyboard Shortcuts" [level=2]
     - list:

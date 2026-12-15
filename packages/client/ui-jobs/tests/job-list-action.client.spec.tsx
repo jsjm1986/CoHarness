@@ -133,6 +133,24 @@ describe('JobListAction rows', () => {
     expect(screen.queryByRole('button', { name: zh['section.clear'] })).toBeNull()
   })
 
+  it('keeps the watched output visible on completion until the reader folds the section', () => {
+    const watched = outputJob({ label: 'A' })
+    const other = job({ id: 'bash-2' as JobView['id'], label: 'B' })
+    const release = vi.fn()
+    const observe = vi.fn(() => release)
+    const { rerender } = render(<JobListAction {...props([watched, other], observe)} />)
+    openList()
+    fireEvent.click(screen.getByRole('button', { name: zh['row.expandAria'].replace('{label}', 'A') }))
+    rerender(<JobListAction {...props([{ ...watched, status: 'completed', finishedAt: 1_700_000_012_000 }, other], observe)} />)
+    const toggle = screen.getByRole('button', { name: zh['section.settledCount'].replace('{count}', '1') })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('button', { name: zh['row.collapseAria'].replace('{label}', 'A') })).toBeDefined()
+    expect(release).not.toHaveBeenCalled()
+    fireEvent.click(toggle)
+    expect(screen.queryByText('A')).toBeNull()
+    expect(release).toHaveBeenCalledOnce()
+  })
+
   it('opens the settled tail by default when nothing is live', () => {
     render(<JobListAction {...props([
       job({ status: 'completed', finishedAt: 1_700_000_012_000 }),
@@ -260,6 +278,23 @@ describe('JobListAction rows', () => {
 })
 
 describe('JobListAction observation', () => {
+  it.each([0, 3])('leaves exit code %i on the job row without a second verdict', (code) => {
+    const view: ObservedJob = {
+      jobId: 'bash-1' as JobView['id'], text: 'sample', gapBefore: false, streaming: false,
+    }
+    const detail = `exit code: ${code}`
+    render(<JobListAction {...props(
+      [outputJob({ status: 'completed', detail, finishedAt: 1_700_000_001_000 })],
+      undefined,
+      { 'bash-1': view },
+    )} />)
+    openList()
+    fireEvent.click(screen.getByRole('button', { name: zh['row.expandAria'].replace('{label}', 'pnpm run build') }))
+    expect(screen.getByText('sample')).toBeDefined()
+    expect(screen.getByText(detail)).toBeDefined()
+    expect(screen.queryByText(zh['terminal.noExitCode'])).toBeNull()
+  })
+
   it('marks killed rows, renders every output line unfolded, and copies the command', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
@@ -459,6 +494,27 @@ describe('JobListAction human kill', () => {
     // leaving the killable set) releases the control — never the response.
     expect(stop.getAttribute('data-kill-state')).toBe('pending')
     expect(stop.hasAttribute('disabled')).toBe(true)
+  })
+
+  it('requires fresh confirmation after Escape but keeps a pending stop disabled on reopen', async () => {
+    const killJob = vi.fn(async () => true)
+    render(<JobListAction {...props([job()], undefined, {}, killJob)} />)
+    const closeList = () => {
+      fireEvent.keyDown(screen.getByRole('list', { name: zh['list.aria'] }), { key: 'Escape' })
+    }
+    openList()
+    fireEvent.click(screen.getByTitle(stopTitle('pnpm run build')))
+    closeList()
+    openList()
+    const stop = screen.getByTitle(stopTitle('pnpm run build'))
+    fireEvent.click(stop)
+    expect(killJob).not.toHaveBeenCalled()
+    expect(stop.getAttribute('data-kill-state')).toBe('armed')
+    await act(async () => { fireEvent.click(stop) })
+    closeList()
+    openList()
+    expect(screen.getByTitle(stopTitle('pnpm run build')).hasAttribute('disabled')).toBe(true)
+    expect(killJob).toHaveBeenCalledTimes(1)
   })
 
   it('an armed press disarms after the confirmation window', () => {

@@ -538,6 +538,11 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     } else {
       const pending = this.registry.pendingRequestFor(pluginId)
       if (pending !== undefined) return { ok: false, message: `dynamic plugin "${pluginId}" has pending run request ${pending}` }
+      const inFlight = this.starting.get(pluginId)
+      if (inFlight !== undefined) {
+        if (plan.plugin.latestRun?.packageId === packageId) return inFlight
+        return { ok: false, message: `plugin "${pluginId}" is already starting another package` }
+      }
       const attached = plan.plugin.run?.packageId === packageId
         && plan.plugin.latestRun?.pluginRunId === plan.plugin.run.pluginRunId
         ? plan.plugin.latestRun
@@ -1276,7 +1281,11 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
         && (requestId === undefined || run.startedForRequest === requestId)
         && resolution.startedHere !== false
       if (ownsRun) await this.retract(plugin)
-      if (attempt !== undefined && (resolution.pluginRunId === undefined || attempt.pluginRunId === resolution.pluginRunId)) {
+      // An attaching page shares the active attempt. Its local load error belongs to that page.
+      const pageOnly = requestId === undefined && resolution.reason === 'client-half-failed'
+        && resolution.startedHere === false && run !== undefined && resolution.pluginRunId === run.pluginRunId
+      if (!pageOnly && attempt !== undefined
+        && (resolution.pluginRunId === undefined || attempt.pluginRunId === resolution.pluginRunId)) {
         this.failAttempt(
           plugin,
           attempt,

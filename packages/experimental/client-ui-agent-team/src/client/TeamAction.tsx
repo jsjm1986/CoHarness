@@ -71,6 +71,7 @@ function RootTeamAction({
   const catalog = useSessions(state => state.subagentsByParent[sessionId])
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [modeError, setModeError] = useState<string | null>(null)
   const sessionRef = useRef(sessionId)
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -87,12 +88,14 @@ function RootTeamAction({
   useEffect(() => {
     setOpen(false)
     setError(null)
+    setModeError(null)
   }, [sessionId])
 
   const members: MemberRow[] = [
     { id: sessionId, name: t('lead'), activity: 'running' },
     ...(catalog?.entries ?? [])
-      .filter((entry): entry is Extract<SubagentListEntry, { kind: 'child' }> => entry.kind === 'child')
+      .filter((entry): entry is Extract<SubagentListEntry, { kind: 'child' }> =>
+        entry.kind === 'child' && entry.mode === 'continuable')
       .map(entry => ({ id: entry.id, name: entry.label ?? entry.id, activity: entry.activity })),
   ]
   const teammates = members.filter(member => member.id !== sessionId)
@@ -143,15 +146,16 @@ function RootTeamAction({
 
   useDismissOnOutsidePointer(rootRef, open, changeOpen, panelRef)
 
+  const closePanel = (): void => {
+    changeOpen(false)
+    if (panelRef.current?.contains(document.activeElement)) triggerRef.current?.focus()
+  }
   useEffect(() => {
     if (!open) return
     const dismiss = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
       event.preventDefault()
-      cancelHoverChange()
-      pinnedRef.current = false
-      setOpen(false)
-      if (panelRef.current?.contains(document.activeElement)) triggerRef.current?.focus()
+      closePanel()
     }
     document.addEventListener('keydown', dismiss)
     return () => { document.removeEventListener('keydown', dismiss) }
@@ -206,7 +210,7 @@ function RootTeamAction({
             >
               <IconRefreshOutline14 />
             </button>
-            <button type="button" className={css.iconButton} aria-label={t('close')} onClick={() => { changeOpen(false) }}>
+            <button type="button" className={css.iconButton} aria-label={t('close')} onClick={closePanel}>
               <IconCloseOutline16 size={14} />
             </button>
           </div>
@@ -214,9 +218,10 @@ function RootTeamAction({
             sessionId={sessionId}
             enabled={enabled}
             selectTeamMode={selectTeamMode}
-            onError={setError}
+            onResult={(message) => { if (sessionRef.current === sessionId) setModeError(message) }}
             t={t}
           />
+          {modeError !== null && <div className={css.error} role="alert">{modeError}</div>}
           {error !== null && <div className={css.error} role="alert">{error}</div>}
           {team.failure !== undefined && (
             <div className={css.error} role="alert">{t('failure', { message: team.failure })}</div>
@@ -270,33 +275,50 @@ function RootTeamAction({
 
 /** Saved-mode switch; disabling arms a two-step confirmation inside the row. */
 function TeamModeRow({
-  sessionId, enabled, selectTeamMode, onError, t,
+  sessionId, enabled, selectTeamMode, onResult, t,
 }: {
   sessionId: SessionId
   enabled: boolean
   selectTeamMode: TeamActionInjected['selectTeamMode']
-  onError: (message: string) => void
+  onResult: (message: string | null) => void
   t: TeamActionProps['t']
 }) {
   const [pending, setPending] = useState(false)
   const [armed, setArmed] = useState(false)
+  const rowRef = useRef<HTMLDivElement>(null)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const restoreSwitch = useRef(false)
   useEffect(() => { setArmed(false) }, [sessionId])
+  useLayoutEffect(() => {
+    const row = rowRef.current
+    if (!row) return
+    if (armed) {
+      cancelRef.current?.focus()
+    } else if (restoreSwitch.current) {
+      if (pending) row.focus()
+      else if (document.activeElement === row || document.activeElement === document.body) {
+        row.querySelector<HTMLButtonElement>('[role="switch"]')?.focus()
+      }
+      if (!pending) restoreSwitch.current = false
+    }
+  }, [armed, pending])
   const select = (next: boolean): void => {
     if (pending) return
     if (!next && !armed) {
       setArmed(true)
       return
     }
+    restoreSwitch.current = true
     setArmed(false)
     setPending(true)
     void selectTeamMode(sessionId, next).then((failure) => {
-      if (failure !== null) onError(t('mode.failed', { message: failure }))
+      onResult(failure === null ? null : t('mode.failed', { message: failure }))
     }, (reason: unknown) => {
-      onError(t('mode.failed', { message: reason instanceof Error ? reason.message : String(reason) }))
+      onResult(t('mode.failed', { message: reason instanceof Error ? reason.message : String(reason) }))
     }).finally(() => { setPending(false) })
   }
   return (
-    <div className={css.modeRow} data-team-mode>
+    <div ref={rowRef} tabIndex={-1} className={css.modeRow} data-team-mode>
       <span className={css.modeLabel}>
         <Tooltip label={t('mode.description')} side="bottom" gap={4}>
           <span>{t('mode.label')}</span>
@@ -317,9 +339,13 @@ function TeamModeRow({
           <button
             type="button"
             className={css.iconButton}
+            ref={cancelRef}
             aria-label={t('disable.cancel')}
             disabled={pending}
-            onClick={() => { setArmed(false) }}
+            onClick={() => {
+              restoreSwitch.current = true
+              setArmed(false)
+            }}
           >
             {t('disable.cancel')}
           </button>

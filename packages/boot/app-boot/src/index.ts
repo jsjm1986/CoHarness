@@ -52,8 +52,9 @@ declare module '@deepseek-ai/cordis' {
 
   interface Events {
     /**
-     * Profile patches were reconciled into the running Loader tree: every entry update settled and no new
-     * inactive entry was introduced. Carries no diff; listeners re-read Loader entries.
+     * Profile patches were reconciled into the running Loader tree and all entry updates settled.
+     * Optional entries may have started waiting for services during this reload.
+     * The event carries no diff. Listeners re-read Loader entries.
      * @mode emit
      */
     'app-boot/config-reload'(): void
@@ -300,7 +301,11 @@ export interface ProfileRecompositionOptions {
 
 /** The outcome of a {@link recomposeProfile} that applied or kept the composition. */
 export interface ProfileRecomposition {
-  /** Diagnostics for unchanged pre-existing inactive entries. */
+  /**
+   * A successful reload reports unchanged failures and optional entries waiting for services,
+   * including those that started waiting during this reload. If a restart is required,
+   * warnings report failures restoring the prior composition.
+   */
   warnings: string[]
   /** Present when the runtime resolution could not publish a moved package or a changed installation mapping. */
   restartReason?: 'package-moved'
@@ -350,6 +355,8 @@ async function recompose(
 ): Promise<ProfileRecomposition> {
   const { requiredIds = [], running = [] } = options
   let applying = false
+  // The finally block finishes restoring the current generation before the restart result resolves.
+  const restoreWarnings: string[] = []
   // The rows stopped first, which a failure before the generation applies puts back.
   let stopped: StoppedRow[] = []
   try {
@@ -400,7 +407,7 @@ async function recompose(
       } catch (error) {
         if (!(error instanceof ResolutionRestartRequired)) throw error
         // The generation waits for the mappings the rejected publication would change.
-        return { warnings: [], restartReason: 'package-moved' }
+        return { warnings: restoreWarnings, restartReason: 'package-moved' }
       }
     }
     // The recomposition judges the rows the launch judged, resolved from the file this Include read.
@@ -436,23 +443,33 @@ async function recompose(
   } finally {
     // Before the generation applies, the rows removed first and the entries the caller stopped run again.
     if (!applying && (stopped.length > 0 || running.length > 0)) {
-      try {
-        // Ascending original positions put each row back where it was.
-        for (const { group, options, index } of stopped.toSorted((left, right) => left.index - right.index)) {
-          // `create` starts the entry but leaves the group's option list as it is; that list is what the next update
-          // compares against to remove the row.
+      const reported = new Set<string>()
+      const report = (id: string, error: unknown) => {
+        reported.add(id)
+        restoreWarnings.push(`${id}: ${formatActivationError(error, false)}`)
+        ctx.logger.warn(error)
+      }
+      // Keep each original position even if one entry cannot be recreated.
+      for (const { group, options, index } of stopped.toSorted((left, right) => left.index - right.index)) {
+        try {
           group.data.splice(index, 0, options)
           await group.create(options)
+        } catch (error) {
+          report(options.id, error)
         }
-        await resume(ctx, running)
-        // A restored row is a new Loader entry with the id of the one that ran.
-        const ran = new Set(running.map(row => row.options.id))
+      }
+      try { await resume(ctx, running, report) } catch (error) { report(binName, error) }
+      const ran = new Set(running.map(row => row.options.id))
+      try {
         for (const failure of await inactiveEntries(ctx)) {
-          if (ran.has(failure.entry.options.id)) ctx.logger.warn(`${binName}: ${reloadDiagnostic(failure)}`)
+          const id = failure.entry.options.id
+          if (!ran.has(id) || reported.has(id)) continue
+          const diagnostic = reloadDiagnostic(failure)
+          restoreWarnings.push(diagnostic)
+          ctx.logger.warn(`${binName}: ${diagnostic}`)
         }
       } catch (error) {
-        // The recomposition's own failure is the outcome.
-        ctx.logger.warn(error)
+        report(binName, error)
       }
     }
   }
@@ -522,10 +539,18 @@ function enabledEntry(entry: Entry): boolean {
 }
 
 /** Start invalidated entries the Loader still holds without a running fiber, then wait until it settles. */
-async function resume(ctx: Context, invalidated: readonly Entry[]): Promise<void> {
+async function resume(
+  ctx: Context, invalidated: readonly Entry[], report?: (id: string, error: unknown) => void,
+): Promise<void> {
   const entries = new Set(ctx.loader.entries())
   // A stopped entry starts again on update even with unchanged options; an unchanged Include does not update its rows.
-  for (const row of invalidated) if (entries.has(row) && !row.fiber?.uid) await row.update({}, false, true)
+  for (const row of invalidated) {
+    if (!entries.has(row) || row.fiber?.uid) continue
+    try { await row.update({}, false, true) } catch (error) {
+      if (report === undefined) throw error
+      report(row.options.id, error)
+    }
+  }
   await ctx.loader.await()
 }
 
@@ -717,6 +742,7 @@ function groupedDump(
   composed: readonly unknown[],
   entryOrigins: readonly { origin: string; patchedBy: string[] }[],
 ): string {
+  if (composed.length === 0) return '[]\n'
   const lines: string[] = []
   let currentLabel: string | undefined
   let group: unknown[] = []
@@ -978,13 +1004,22 @@ const requiredStartupEntryIds = new Set<string>([
   'sdk-jsonrpc-server',
 ])
 
-/** Render plugin stacks, nested causes, and aggregate member failures once per error. */
+/**
+ * Render plugin stacks, nested causes, and aggregate member failures once per error.
+ * A non-Error value that cannot be converted to text gets its own placeholder.
+ */
 function formatActivationError(error: unknown, stacks = true): string {
   const details: string[] = []
   const seen = new Set<Error>()
   function visit(value: unknown): void {
     if (!(value instanceof Error)) {
-      details.push(String(value))
+      let text: string
+      try {
+        text = String(value)
+      } catch {
+        text = 'Could not display the failure reason.'
+      }
+      details.push(text)
       return
     }
     if (seen.has(value)) return

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-shortcut-editor-filtering.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-shortcut-editor-filtering.md
+document:
+  en: 18c0125d60161bf254a06c5623df9588bf217621
+  zh: f7fc4979a3a2a8ae9f7cdc03b0cdc77f10c55ca5
+/agent-note-shortcut-editing-during-search:
+  en: 40688b360006c26b
+  zh: 007652ccf2158371
+/agent-note-shortcut-editing-during-search/problem:
+  en: 00395fd218c7f031
+  zh: e224ff1b5bf77725
+/agent-note-shortcut-editing-during-search/decision:
+  en: 1fb4823860827f75
+  zh: f53a3cff82563e87
+/agent-note-shortcut-editing-during-search/alternatives-considered:
+  en: 9a4af2e437a3f307
+  zh: 0922792822fa0fd0
+/agent-note-shortcut-editing-during-search/consequences:
+  en: ba4b3f04139139a8
+  zh: e04767aad3dae765

@@ -4,10 +4,11 @@
  * and instruction injection, including user-only skills. The source has no
  * adjudication hook or reference codec; its lexicon supplies draft decoration.
  *
- * Catalog fetches are shared per session and prewarmed when its scope opens.
+ * Scope creation warms the lexicon. Each menu opening refreshes the catalog
+ * once and subsequent keystrokes filter the same results.
  * A preset switch invalidates that session; connection/reset invalidates all.
- * Shared discovery outlives one menu interaction; invalidation or disposal
- * aborts it. Source previews own separate reads cancelled on close or replacement.
+ * Reopening, invalidation and disposal abort superseded reads.
+ * Source previews own separate reads cancelled on close or replacement.
  *
  * The `skill` tool row reads only the durable call/result slice, independently
  * of the current catalog or source preview.
@@ -94,10 +95,11 @@ export function apply(ctx: ClientContext): void {
     }
   }
 
-  const fetchCatalog = (sessionId: SessionId): Promise<readonly SkillEntry[]> => {
+  const fetchCatalog = (sessionId: SessionId, opening = false): Promise<readonly SkillEntry[]> => {
     if (sessions.subagentAddress(sessionId) !== undefined) return Promise.resolve([])
     const existing = fetches.get(sessionId)
-    if (existing !== undefined) return existing.promise
+    if (existing !== undefined && !opening) return existing.promise
+    existing?.abort.abort()
     const abort = new AbortController()
     const promise = (async () => {
       const { result } = await apiFor(sessionId).skills.list({ sessionId }, abort.signal)
@@ -109,6 +111,7 @@ export function apply(ctx: ClientContext): void {
     promise.then(
       // Settled snapshot backs the synchronous lexicon reads.
       (skills) => {
+        if (fetches.get(sessionId) !== entry) return
         entry.settled = skills
         notifyLexicon(sessionId)
       },
@@ -140,8 +143,8 @@ export function apply(ctx: ClientContext): void {
     trigger: '/',
     name: 'skill',
     order: 2,
-    async candidates(session, { query, signal }) {
-      const skills = await fetchCatalog(session.sessionId)
+    async candidates(session, { query, signal, opening }) {
+      const skills = await fetchCatalog(session.sessionId, opening)
       // Superseded keystroke: the shared fetch stays warm, this caller yields.
       if (signal.aborted) return []
       // The same ranking as the command group of this menu: case-insensitive
@@ -155,9 +158,10 @@ export function apply(ctx: ClientContext): void {
         }))
     },
     warm(session) {
-      // Fire-and-forget scope-birth prewarm; the shared fetch reports
-      // through candidates.
-      fetchCatalog(session.sessionId).catch(() => {})
+      // Prewarm only decorates the draft. Opening the menu retries discovery.
+      fetchCatalog(session.sessionId).catch(() => {
+        // An unavailable prewarm leaves the optional lexicon empty.
+      })
     },
     lexicon(session) {
       return fetches.get(session.sessionId)?.settled?.map(skill => skill.name)

@@ -4,7 +4,8 @@ import { access, appendFile, mkdtemp, readFile, realpath, rename, rm, stat, trun
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DesktopDocumentCopies, sameDesktopDocument } from '../src/desktop-document-copies.ts'
+import * as recovery from '../src/desktop-copy-recovery.ts'
+import { DesktopDocumentCopies, DesktopCopyRefreshError, sameDesktopDocument } from '../src/desktop-document-copies.ts'
 
 const listing = vi.hoisted(() => vi.fn<(directory: string) => void>())
 const removing = vi.hoisted(() => vi.fn<(path: string) => void>())
@@ -53,6 +54,17 @@ async function openFile(launch: (copy: string) => Promise<void>, verify = accept
 }
 
 describe('desktop document snapshots', () => {
+  it('distinguishes a retention refresh failure after the desktop accepted the copy', async () => {
+    const failure = new Error('refresh unavailable')
+    const launch = vi.fn(async () => {
+      vi.spyOn(recovery, 'recordDesktopCopy').mockRejectedValueOnce(failure)
+    })
+    const opening = openFile(launch)
+    await expect(opening).rejects.toBeInstanceOf(DesktopCopyRefreshError)
+    await expect(opening).rejects.toMatchObject({ cause: failure })
+    expect(launch).toHaveBeenCalledOnce()
+  })
+
   it.each(['shortens', 'grows'] as const)('releases the private copy when the source %s after the first chunk', async (change) => {
     await writeFile(file, Buffer.alloc(65_537, 97))
     copies = new DesktopDocumentCopies(200_000, 1)

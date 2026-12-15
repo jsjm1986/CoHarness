@@ -19,7 +19,7 @@ import type { SpillRef } from '@deepseek-ai/dsh-spill'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { GrepMatch } from './search-core.ts'
 import { SearchError, previewLine, retainGrepMatches, runRipgrep, toWorkdirRelative, trySaveFormattedResult } from './search-core.ts'
-import { grepSearchMeta, searchViewFromMeta } from './presentation.ts'
+import { grepSearchMeta, MIN_SEARCH_META_BYTES, searchViewFromMeta, type SearchMeta } from './presentation.ts'
 import { acceptedDirectCallValue } from './direct-call.ts'
 
 /**
@@ -41,7 +41,7 @@ export interface GrepToolCaps {
   maxMatches: number
   /** Max bytes retained per matched-line preview. */
   maxLineBytes: number
-  /** Max bytes of serialized `presentationMeta`; trailing file groups drop past it. */
+  /** Max serialized metadata bytes. A budget too small for counts uses the text result alone. */
   maxMetaBytes: number
   /** Cap on the complete raw `rg` stdout the tool will parse. */
   rawOutputMaxBytes: number
@@ -318,8 +318,10 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
         type: 'text',
         text: formatRetainedGrep(retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes)),
       }],
-      presentationMeta: (_args, value) =>
-        grepSearchMeta(retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes), caps.maxMetaBytes),
+      ...caps.maxMetaBytes >= MIN_SEARCH_META_BYTES.matches ? {
+        presentationMeta: (_args: unknown, value: { matches: GrepMatch[] }) =>
+          grepSearchMeta(retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes), caps.maxMetaBytes) as SearchMeta,
+      } : {},
     },
     async execute(args, exec) {
       const input = parseGrepArgs(args)

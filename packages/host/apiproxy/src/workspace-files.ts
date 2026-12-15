@@ -65,11 +65,15 @@ function refuse(code: FileFailureCode, sessionId: SessionId, path: string): neve
   throw new FileFailure({ code, message: FILE_FAILURE_MESSAGES[code], details: { sessionId, path } })
 }
 
+function unsupportedAddress(sessionId: SessionId): never {
+  throw new FileFailure({ code: 'workspace-file/unsupported-address', message: 'Use a Workspace-relative file address.', details: { sessionId } })
+}
+
 function relativePath(input: string, sessionId: SessionId): string {
   // Both path grammars are checked because the browser and provider can run on different OSes.
   if (posix.isAbsolute(input) || win32.isAbsolute(input) || /^[A-Za-z]:|^[A-Za-z][\w+.-]*:/u.test(input)
     || input.includes('\0') || input.length > 4096) {
-    throw new FileFailure({ code: 'workspace-file/unsupported-address', message: 'Use a Workspace-relative file address.', details: { sessionId } })
+    unsupportedAddress(sessionId)
   }
   const segments = input.replaceAll('\\', '/').split('/')
   if (segments.includes('..')) refuse('workspace-file/outside-workspace', sessionId, '.')
@@ -256,7 +260,11 @@ WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
           fs = remote
           cwd = header.cwd
         }
-        const literal = fromCwd !== undefined
+        const localEntry = fromCwd === undefined && /^[A-Za-z][\w+.-]*:/u.test(path)
+        if (localEntry && (!cwd.startsWith('/') || input !== `./${path}` || !/^[A-Za-z][\w+.-]*:[^/]/u.test(path))) {
+          unsupportedAddress(sessionId)
+        }
+        const literal = fromCwd !== undefined || localEntry
         const file = await locate(ctx, fs, cwd, path, sessionId, signal, literal)
         const value = await operation(file, signal)
         const current = await locate(ctx, fs, cwd, path, sessionId, signal, literal)

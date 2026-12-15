@@ -7,7 +7,7 @@ kind: "package-library"
 
 [English](README.md) | 中文
 
-以子进程方式驱动 DeepSeek Harness 运行时、走 stdio JSON-RPC 的 TypeScript 客户端 SDK——[Python SDK](../../../python/README.zh.md)（`deepseek-harness`）的设计孪生，共享同一个运行时对端、协议与分层：`DeepSeekHarness` 是高层自有运行 API，`HarnessClient` 是低层协议客户端。包（package）根枚举消费方接口：两层客户端、面向调用方的类型和 `JsonRpcResponseError`；源模块、规范化辅助函数与订阅投递机制不供消费方导入。纯库：不在任何 Cordis 上下文注册；它所 spawn 的运行时进程是一个完整 harness，其组成由自己的 `cordis.yml` 决定。
+以子进程方式驱动 DeepSeek Harness 运行时、走 stdio JSON-RPC 的 TypeScript 客户端 SDK——[Python SDK](../../../python/README.zh.md)（`deepseek-harness-sdk`）的设计孪生，共享同一个运行时对端、协议与分层：`DeepSeekHarness` 是高层自有运行 API，`HarnessClient` 是低层协议客户端。包（package）根枚举消费方接口：两层客户端、面向调用方的类型和 `JsonRpcResponseError`；源模块、规范化辅助函数与订阅投递机制不供消费方导入。纯库：不在任何 Cordis 上下文注册；它所 spawn 的运行时进程是一个完整 harness，其组成由自己的 `cordis.yml` 决定。
 
 公开启动选项包括 `dshBin`、运行 profile（默认 `sdk`）、有序 `patches` 和 `dshHome`。省略 `dshBin` 时，客户端解析同版本的 `@deepseek-ai/dsh` 包；未构建的工作区使用其声明的源码启动器。[`dsh-subagent-dsh-sdk`](../../subagent/subagent-dsh-sdk/README.zh.md) 后端使用相同选项。Python 另外负责解析其平台可执行发行产物。
 
@@ -51,11 +51,11 @@ console.log(result.finalResponse)
 <a id="harnessclient"></a>
 ## HarnessClient
 
-自有运行 API 之下的协议客户端：显式 `start()`/`initialize()`/`prompt()`/`request()`/`close()`，外加通知订阅。`prompt()` 在运行时接受排队消息后立即返回该消息的 ID，绝不等待 agent 活动。`onRequest(handler)` 在 initialize 握手以 `approvalRequests: true` 显式 opt-in 后，应答 `approval/request` 等运行时至客户端请求——处理函数必须在 `start()` 之后安装，`close()` 之后不可再安装；处理函数抛错会使该审批按拒绝关闭。`onUserQuestion`（启动选项）应答 `user-question/ask` 批次，在 initialize 中通告 `capabilities.userQuestions`，并在取消、断连或关闭时中止未决提问。`resumeSession(sessionId)` 在运行中的运行时内恢复持久化会话，并在其 Agent 就绪后完成。`subscribe(filter?)` 返回 `NotificationSubscription`（可等待的 `next()`、非阻塞 `tryNext()`、异步迭代）；`subscribeSessionTree(id)` 把范围限定到一个会话及从 `subagent.started` 血缘边发现的后代——运行时对上下文内每个会话都发通知，范围限定在客户端完成，与 Python SDK 完全一致。已完成的血缘边会被释放。`maxSessionRelationships` 独立于 `maxNotificationQueue` 限制活跃谱系，默认 10000；超限时通过 `TransportClosedError` 明确终止通知交付，不淘汰仍活跃的祖先。过滤器关闭自身订阅时，当前帧不会交付给它。拥有完整任务的消费者可以先订阅，再调用 `prompt()`，随后调用 `request('session/wait', { sessionId })`，并通过 `tryNext()` 取完已排队的通知；这会等待受管理后代及其触发的根 Agent 摘要轮次，而 `HarnessSession.run()` 仍以首次空闲作为活动区间终点。`validatedSessionEvent()` 在事件进入输出折叠前，校验事件封装及 SDK 读取方使用的 assistant／turn 字段。本包导出有明确类型的错误：`JsonRpcResponseError`（协议错误响应，保留 code/data）、`RequestTimeoutError`（配置的时限已到）、`SdkProtocolError`（响应超出文档化协议）、`TransportClosedError`（运行时已消失——消息携带退出码与有界 stderr 尾部）。
+自有运行 API 之下的协议客户端：显式 `start()`/`initialize()`/`prompt()`/`request()`/`close()`，外加通知订阅。`prompt()` 在运行时接受排队消息后立即返回该消息的 ID，绝不等待 agent 活动。`onRequest(handler)` 在 initialize 握手以 `approvalRequests: true` 显式 opt-in 后，应答 `approval/request` 等运行时至客户端请求——处理函数必须在 `start()` 之后安装，`close()` 之后不可再安装；处理函数抛错会使该审批按拒绝关闭。`onUserQuestion`（启动选项）应答 `user-question/ask` 批次，在 initialize 中通告 `capabilities.userQuestions`，并在取消、断连或关闭时中止未决提问。`resumeSession(sessionId)` 在运行中的运行时内恢复持久化会话，并在其 Agent 就绪后完成。`subscribe(filter?)` 返回 `NotificationSubscription`（可等待的 `next()`、非阻塞 `tryNext()`、异步迭代）；`subscribeSessionTree(id)` 把范围限定到一个会话及从 `subagent.started` 血缘边发现的后代——运行时对上下文内每个会话都发通知，范围限定在客户端完成，与 Python SDK 完全一致。只有子会话仍属于通知中指定的父会话时，`subagent.finished` 才会解除这层关系。`maxSessionRelationships` 独立于 `maxNotificationQueue` 限制活跃谱系，默认 10000；超限时通过 `TransportClosedError` 明确终止通知交付，不淘汰仍活跃的祖先。过滤器关闭自身订阅时，当前帧不会交付给它。拥有完整任务的消费者可以先订阅，再调用 `prompt()`，随后调用 `request('session/wait', { sessionId })`，并通过 `tryNext()` 取完已排队的通知；这会等待受管理后代及其触发的根 Agent 摘要轮次，而 `HarnessSession.run()` 仍以首次空闲作为活动区间终点。`validatedSessionEvent()` 在事件进入输出折叠前，校验事件封装及 SDK 读取方使用的 assistant／turn 字段。本包导出有明确类型的错误：`JsonRpcResponseError`（协议错误响应，保留 code/data）、`RequestTimeoutError`（配置的时限已到）、`SdkProtocolError`（响应超出文档化协议）、`TransportClosedError`（运行时已消失——消息携带退出码与有界 stderr 尾部）。
 
 `close()` 先请求协议 `shutdown`（受 `shutdownTimeoutMs` 约束，默认 1000 毫秒），然后走 stdin-EOF → SIGTERM → SIGKILL 阶梯（`disposeEofGraceMs` 默认 6000，`disposeGraceMs` 默认 3000）直到进程真正退出。该阶梯为本客户端私有：它运行在任何 harness 上下文之外，无法搭乘 [`dsh-subprocess`](../../subprocess/README.zh.md) 服务——即该 seam 所记录的 SDK 托管传输例外。首次调用后永久拒绝新工作。未完成或已成功的调用共享清理；失败的尝试仍保留其子进程，可再次重试。只有确认进程退出才算完成释放。
 
-活动订阅接收标准输出的尾部帧直至 stdio 关闭，包括子进程退出后才读到的完成事件。显式调用 `close()` 时，进程退出后最多等待 `disposeGraceMs` 读完剩余输出。
+活动订阅接收标准输出的尾部帧直至 stdio 关闭，包括子进程退出后才读到的完成事件。显式调用 `close()` 时，进程退出后最多等待 `disposeGraceMs` 读完剩余输出。传输结束后，订阅者仍可读完已送达的通知。尚未收到结束结果的运行会以 `TransportClosedError` 拒绝，即使子进程仍在运行。
 
 `HarnessClientOptions.env` 给定时整体替换子进程环境（`undefined` 继承父进程环境）；凭据策略归调用方——`dsh-subprocess` 的 `scrubbedParentEnv` 是面向隔离启动的共享擦除基底。选择不同的 `dshHome` 会移除继承的 `DSH_MANAGED_DATA_MANIFEST`，避免独立子进程把文件登记到父进程的备份清单。同目录启动会保留该变量；显式完整 `env` 可以指定子进程自己的清单。
 

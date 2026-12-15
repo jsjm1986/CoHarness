@@ -13,7 +13,7 @@ type EditorInjected = ReferenceInjected
 type EditorProps = InjectFace<EditorInjected> & PropsLocale<'shortcuts'> & {
   target: ShortcutCatalogEntry
   onClose(this: void): void
-  onSaved(this: void): void
+  onSaved(this: void, catalogError?: boolean): void
   onError(this: void, message: string): void
 }
 
@@ -49,11 +49,16 @@ EditorProps) {
     if (writing.current) return
     writing.current = true
     setBusy(true)
-    const result = await edit(operation, reviewedRevision)
+    let result
+    try { result = await edit(operation, reviewedRevision) } catch {
+      if (mounted.current) report(t('save-unknown'))
+      return
+    } finally {
+      writing.current = false
+      if (mounted.current) setBusy(false)
+    }
     if (!mounted.current) return
-    writing.current = false
-    setBusy(false)
-    if (result.status === 'saved') onSaved()
+    if (result.status === 'saved') onSaved(result.catalogError)
     else { setRetry(operation.type === 'set' ? operation.binding : null); report(shortcutFailure(result, [...catalog, ...fixed], t, runtime)) }
   }
   const capture = (binding: ShortcutBinding, id: ShortcutCommandId): void => {
@@ -88,7 +93,8 @@ EditorProps) {
     restart.current = reset
     const down = (event: KeyboardEvent): void => {
       if (composition.guards(event) || event.getModifierState('AltGraph')) { if (desktopChords) reset(); return }
-      if ((!desktopChords || document.activeElement !== recorder.current) && event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+      if (event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+        && held.size === 0) {
         event.preventDefault(); event.stopPropagation()
         if (!event.repeat && !writing.current) handlers.current.onClose()
         return
@@ -172,7 +178,7 @@ EditorProps) {
         {captured && message === '' ? <ShortcutKeys keys={describeBinding(candidate).keys} className={css.recorded} /> : t('record')}
       </button>
     </div>
-    <span id={descriptionId} className={message ? css.errorMessage : css.srOnly}>{message || (desktopChords ? '' : t(runtime === 'web'
+    <span id={descriptionId} className={message || desktopChords ? css.errorMessage : css.srOnly}>{message || (desktopChords ? t('desktop-record-help') : t(runtime === 'web'
       ? platform === 'windows' ? 'windows-web-help' : platform === 'macos' ? 'macos-web-help' : 'web-help' : 'record-help'))}</span>
     {review}
     {retry !== null && !stale && <button type="button" className={css.inlineAction} disabled={readonly}

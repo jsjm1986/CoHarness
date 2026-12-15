@@ -36,12 +36,13 @@ export const DEFAULT_EDIT_MAX_BYTES = 16 * 1024 * 1024
  * Decode exactly the bytes eligible for a text mutation, with no line-ending conversion.
  * @param bytes - bounded file content from the filesystem provider.
  * @param displayPath - the path used in diagnostics.
- * @returns the original UTF-8 text, excluding a UTF-8 BOM.
+ * @param options - preserve the leading UTF-8 BOM for callers tracking the stored bytes.
+ * @returns the decoded text, excluding one leading BOM by default.
  */
-export function decodeEditText(bytes: Uint8Array, displayPath: string): string {
+export function decodeEditText(bytes: Uint8Array, displayPath: string, options?: { preserveBom?: boolean }): string {
   if (bytes.includes(0)) throw new FsError(`cannot edit "${displayPath}": binary file`, 'FS_NOT_TEXT')
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: options?.preserveBom === true }).decode(bytes)
   } catch (error) {
     throw new FsError(`cannot edit "${displayPath}": invalid UTF-8 text`, 'FS_NOT_TEXT', { cause: error })
   }
@@ -282,11 +283,14 @@ export abstract class FileSystem extends Service {
    * @param target - the selected regular file.
    * @param signal - cancels the provider's read.
    * @param maxBytes - additional caller budget for a multi-file patch, when applicable.
-   * @returns the text before line-ending normalization.
+   * @param options - preserve a leading BOM to track the stored bytes across edits.
+   * @returns the text before line-ending normalization, excluding one leading BOM by default.
    */
-  async readEditText(target: FsTarget, signal?: AbortSignal, maxBytes: number = this.editMaxBytes): Promise<string> {
+  async readEditText(
+    target: FsTarget, signal?: AbortSignal, maxBytes: number = this.editMaxBytes, options?: { preserveBom?: boolean },
+  ): Promise<string> {
     const bytes = await this.readBytes(target, signal, Math.min(maxBytes, this.editMaxBytes))
-    return decodeEditText(bytes, target.displayPath)
+    return decodeEditText(bytes, target.displayPath, options)
   }
 
   /**
@@ -359,7 +363,8 @@ export abstract class FileSystem extends Service {
   ): Promise<FsWriteOutcome>
 
   /**
-   * Atomically edit literal text. When supplied, the version guard is checked
+   * Atomically edit literal text, keeping the source BOM outside the matching
+   * view and restoring it on write. When supplied, the version guard is checked
    * before matching so stale content reports `FS_STALE_VERSION`; omission edits
    * the current content without a freshness precondition.
    * @param target - the resolved target to edit.
@@ -381,7 +386,7 @@ export abstract class FileSystem extends Service {
 
   /**
    * Atomically apply parsed hunks to the LF-normalized text and restore the
-   * stored line-ending style. A missing or stale target reports
+   * stored line-ending style and UTF-8 BOM. A missing or stale target reports
    * `FS_STALE_VERSION`; an unmatched hunk reports `FS_PATCH_MISMATCH`.
    * @param target - the resolved regular file to patch.
    * @param hunks - ordered hunks from `parsePatch`.
@@ -426,9 +431,10 @@ export abstract class FileSystem extends Service {
    * destination guard follows `writeText`. The two effects are separate: a
    * published destination with a retained source is a final outcome reported
    * through `sourceDeleted: false`.
-   * @param source - the resolved regular source; its line-ending style and mode carry over.
+   * @param source - the resolved regular source. Its UTF-8 BOM, line-ending style and mode carry over.
    * @param destination - the resolved destination within the same provider.
-   * @param options - optional hunks and the source/destination guards; an omitted guard is unconditional.
+   * @param options - optional hunks and guards. Without hunks the destination retains the original bytes.
+   *   An omitted guard leaves the corresponding target unguarded.
    * @param signal - checked before destination staging; the commit then completes both effects.
    * @param sandboxPolicy - the per-call mode and workspace root both paths run
    *   under; a sandboxing backend fences them, the bare backend ignores it.

@@ -70,7 +70,7 @@ A registered component receives inputs assembled at its binding site. Components
 | localized `t` function | the registration's `locale` namespace | `PropsLocale<N>` |
 | selected chain value | the registration's `select` result | `matched` through `ComposedProps` |
 
-`SessionProvider` is also present in `PropsRenderSlots` when an entry declares a `session` or `session-maybe` child. With no `session` prop it inherits the surrounding binding; an explicit `SessionReference` or `undefined` overrides only that subtree. The Provider does not key its whole body. A strict `session` entry remounts when its binding generation changes. A blank `session-maybe` entry adopts its first binding without remounting, then remounts for a later generation or a return to absence.
+`PropsRenderSlots` exposes `SessionProvider` when the declared children include a `session` slot. The renderer also injects it for `session-maybe` children, but declaring only those children does not expose it in the type. Pass `sessionId` to select a specific Session. An omitted or `undefined` value follows the current selection. If the Session cannot be resolved, the provider renders `empty?.()` or nothing. Otherwise it calls `children(id)` under a binding provider with `key={id}`, so changing the resolved id remounts the subtree.
 
 Components never receive `ctx`. Parent-owned point-in-time values enter through the owner argument to `renderSlot`; shared view state uses a declared store; services and model objects stay in the `apply` closure and are projected into callbacks or observable sources.
 
@@ -106,7 +106,7 @@ Use owner props for values already known at one render occurrence, registration 
 
 ## Current hierarchy
 
-The hierarchy below is the shipped declaration tree. A child exists only while the named parent entry is mounted; optional feature entries can therefore make a subtree appear or disappear as one lifecycle unit.
+This diagram shows selected slots in the shipped Web Client. Under `main`, `[key=conversation]` marks the entry that renders the conversation. The `conversation.session` and `conversation.session.header` slots exist while the `conversation.content` factory is registered. Slots declared by an entry exist only while that entry is mounted.
 
 ```text
 root
@@ -131,7 +131,7 @@ root
 │  ├─ plugins.item
 │  ├─ plugins.bundle.config
 │  ├─ plugins.row.config
-│  └─ main.conversation
+│  └─ [key=conversation]
 │     ├─ conversation.session
 │     │  └─ conversation.view
 │     │     ├─ conversation.chat.node
@@ -139,13 +139,11 @@ root
 │     │     │  ├─ conversation.chat.commandview
 │     │     │  ├─ conversation.chat.turnTail
 │     │     │  └─ tool.call.toolview
-│     │     │     ├─ tool.call.images
 │     │     │     └─ tool.view.cordis
 │     │     ├─ conversation.message.images
 │     │     └─ conversation.trajectory.images
 │     ├─ conversation.session.header
 │     │  ├─ conversation.session.header.lineage
-│     │  ├─ conversation.session.header.leading
 │     │  ├─ conversation.session.header.actions
 │     │  ├─ conversation.session.header.utilities
 │     │  └─ conversation.session.header.corner

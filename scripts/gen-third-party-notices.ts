@@ -419,7 +419,7 @@ function normalizeRepo(raw: string | undefined): string | undefined {
 
 /**
  * Direct npm dependencies distributed through installed runtime libraries or
- * browser builds. Tooling declarations alone do not imply distribution.
+ * browser and Host bundles. Tooling declarations alone do not imply distribution.
  */
 function collectNpmDeps(manifests: Map<string, Manifest>, names: Set<string>, browser: ReadonlySet<string>): ExternalDep[] {
   return [...tierExternalDeps(manifests, names, browser)]
@@ -446,7 +446,9 @@ export function tierExternalDeps(
     for (const kind of ALL_KINDS) {
       for (const [dep, range] of Object.entries(manifest[kind] ?? {})) {
         if (names.has(dep) || range.startsWith('workspace:')) continue
-        const runtime = browser.has(dep) || !devOnly && (RUNTIME_KINDS as readonly string[]).includes(kind)
+        // subagent-oar/tsdown.config.ts embeds the patched implementation into the published Host entry.
+        const embeddedByHost = path === 'packages/experimental/subagent-oar/package.json' && dep === '@botiverse/oar'
+        const runtime = embeddedByHost || browser.has(dep) || !devOnly && (RUNTIME_KINDS as readonly string[]).includes(kind)
         tiers.set(dep, (tiers.get(dep) ?? false) || runtime)
       }
     }
@@ -717,7 +719,7 @@ export function isPermissive(license: string): boolean {
 }
 
 /**
- * Reject unapproved non-permissive licenses on installed or browser-bundled code.
+ * Reject unapproved non-permissive licenses on installed or bundled code.
  * @param dependencies - Disclosed runtime package identities and declared licenses.
  * @throws When a runtime package has no permissive license or exact owner authorization.
  */
@@ -823,7 +825,7 @@ ${vendored.map(row => `| \`${row.npmName}\` | \`${row.upstreamName}\` | [${row.s
 
 ## Runtime npm dependencies
 
-External packages installed for runtime use or distributed inside the prebuilt browser artifacts. Browser inputs are resolved through the shipping tsdown and Vite configurations, independently of npm dependency sections. The tier covers every plugin a user can mount from \`cordis.yml\` — not only what the \`dsh\` CLI, Web UI, and Python SDK runtime load by default.
+External packages installed for runtime use or embedded in browser or Host bundles. The optional OAR Host provider bundles \`@botiverse/oar\` from its development dependencies. Browser inputs are resolved through the shipping tsdown and Vite configurations, independently of npm dependency sections. The tier covers every plugin a user can mount from \`cordis.yml\` — not only what the \`dsh\` CLI, Web UI, and Python SDK runtime load by default.
 
 ${renderNpmTable(runtimeDeps)}
 
@@ -853,7 +855,7 @@ The [upstream repository](https://github.com/novnc/noVNC) supplies the correspon
 
 ## Development-only npm dependencies
 
-External packages **directly declared** for development, tests, types, or tooling, without a runtime installation or browser-build relationship. A package here may still be pulled in transitively by a runtime dependency — \`pnpm-lock.yaml\` is the authority on that full closure.
+External packages **directly declared** for development, tests, types, or tooling, without a runtime installation or a browser or Host bundle entry. A package here may still be pulled in transitively by a runtime dependency — \`pnpm-lock.yaml\` is the authority on that full closure.
 
 ${renderNpmTable(devDeps)}
 ${renderNonPermissiveNote(nonPermissiveDev)}

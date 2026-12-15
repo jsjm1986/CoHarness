@@ -43,7 +43,7 @@ The foreground call enters the original engine’s `withForeground()` before sta
 
 The job registry retains the creating tool call and its root in the owning Session, including nested workflow calls.
 
-Unconfirmed cleanup keeps the Job live with a cleanup notice. Request termination again to retry; confirmed recovery settles the Job as failed and withholds the script value.
+Unconfirmed cleanup keeps the Job live with a cleanup notice. A termination request received during cleanup triggers one retry if that attempt fails. Further failures wait for another request. Confirmed recovery settles the Job as failed and withholds the script value.
 
 ### Config
 

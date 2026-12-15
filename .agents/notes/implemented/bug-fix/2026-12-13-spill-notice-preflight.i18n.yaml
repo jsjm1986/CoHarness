@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-spill-notice-preflight.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-spill-notice-preflight.md
+document:
+  en: 457404f3a52effd162694ea095cad9915b5ded68
+  zh: 5d9626cf8aa57973d3304299c784ffefa0d99f8b
+/agent-note-checking-spill-notices-before-saving:
+  en: daa178de086ca75e
+  zh: 072b5bb965981bcf
+/agent-note-checking-spill-notices-before-saving/problem:
+  en: ebfd1137dcebf454
+  zh: 0e9cdf41c9431812
+/agent-note-checking-spill-notices-before-saving/decision:
+  en: 24c36816213d5b1e
+  zh: 7c5901b143da7950
+/agent-note-checking-spill-notices-before-saving/alternatives-considered:
+  en: 251edc3a5fefb86b
+  zh: fee6a5f274773c29
+/agent-note-checking-spill-notices-before-saving/consequences:
+  en: 7ca3e01954063f68
+  zh: 460cdcb3eeecb369

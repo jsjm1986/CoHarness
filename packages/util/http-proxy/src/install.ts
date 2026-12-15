@@ -247,7 +247,7 @@ async function installGlobalProxy(policy: ProxyPolicy): Promise<() => Promise<vo
  * their separators and IPv4-range support. Non-Node children (curl, git, pnpm) ignore the flag and
  * read the variables themselves.
  *
- * The flag is withheld when a proxy value the child receives is one this package refused. Node
+ * The overlay removes even an inherited flag when the child receives a proxy value this package refused. Node
  * parses `HTTP_PROXY` and `HTTPS_PROXY` under that flag before running the program, and exits on a
  * scheme other than `http:` or `https:` — so a SOCKS value kept for `curl` would stop every Node
  * child from starting. Without the flag such a child connects directly, as this process already
@@ -260,9 +260,20 @@ async function installGlobalProxy(policy: ProxyPolicy): Promise<() => Promise<vo
  *   object when no proxy is active.
  */
 export function proxyEnvironmentForChild(): Readonly<Record<string, string | undefined>> {
-  const policy = active
-  const inherited = inheritedProxyEnv
-  if (policy === undefined || policy.source === 'none' || inherited === undefined) return {}
+  if (active === undefined || active.source === 'none' || inheritedProxyEnv === undefined) return {}
+  return childProxyOverlay(active, inheritedProxyEnv)
+}
+
+/**
+ * Resolve child overrides for an active proxy policy.
+ * @param policy - proxy settings for schemes without their own exported value.
+ * @param inherited - original proxy variables before normalization.
+ * @returns Overrides to merge, including explicit removals.
+ */
+export function childProxyOverlay(
+  policy: ProxyPolicy,
+  inherited: Readonly<Record<string, string | undefined>>,
+): Readonly<Record<string, string | undefined>> {
   const overlay: Record<string, string | undefined> = { NODE_USE_ENV_PROXY: '1' }
   for (const [field, names] of Object.entries(POLICY_ENV_NAMES)) {
     const resolved = policy[field as keyof typeof POLICY_ENV_NAMES]
@@ -273,7 +284,7 @@ export function proxyEnvironmentForChild(): Readonly<Record<string, string | und
   }
   const parsedByNode = [...POLICY_ENV_NAMES.httpProxy, ...POLICY_ENV_NAMES.httpsProxy]
   if (parsedByNode.some(name => overlay[name] !== undefined && !isSupportedProxyUrl(overlay[name]))) {
-    delete overlay.NODE_USE_ENV_PROXY
+    overlay.NODE_USE_ENV_PROXY = undefined
   }
   return overlay
 }

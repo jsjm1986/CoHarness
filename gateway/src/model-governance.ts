@@ -1,5 +1,6 @@
 import { GatewayInputError } from './input-error.ts'
 import { createHash, randomBytes } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type Database from 'better-sqlite3'
 import type { UserRow } from './auth.ts'
 import { CollaborationDeniedError } from './collaboration.ts'
@@ -213,6 +214,13 @@ export interface ModelRow {
   cacheWriteMicrosPerMillion: number
 }
 
+/** A catalog upsert. Supplying the row read at edit time requires it to match inside the write transaction. */
+export type ModelWrite = Omit<ModelRow, 'adminAllowed' | 'userAllowed'> & {
+  adminAllowed?: boolean
+  userAllowed?: boolean
+  expected?: ModelRow
+}
+
 export interface UsageEvent {
   eventId: string
   occurredAt: number
@@ -230,6 +238,20 @@ export interface UsageEvent {
   credentialClass: CredentialClass
   status: UsageStatus
   usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number }
+}
+
+/**
+ * Scope deterministic startup receipts to the account resolved by the intake.
+ * @param user - internal account identity.
+ * @param event - validated registration record.
+ * @returns the storage key and whether the event only seeds missing history.
+ */
+export function registrationReceipt(user: string | number, event: ModelRegistrationEvent): { key: string; baseline: boolean } {
+  const baseline = (event.action === 'provider-created' || event.action === 'model-created')
+    && /^registration-baseline-[a-f0-9]{64}$/u.test(event.eventId)
+  if (!baseline) return { key: event.eventId, baseline }
+  const key = createHash('sha256').update(JSON.stringify([user, event.provider, event.model ?? null])).digest('hex')
+  return { key: `registration-baseline-${key}`, baseline }
 }
 
 /** A personal Provider/model configuration change reported by a user runtime. */
@@ -535,6 +557,10 @@ export class ModelGovernanceService {
   }
 
   listModels(): ModelRow[] {
+    return this.catalogRows()
+  }
+
+  private catalogRows(target?: Pick<ModelRow, 'provider' | 'model'>): ModelRow[] {
     const rows = this.db.prepare(`
       SELECT m.*,
         COALESCE(a.allowed, 1) AS admin_allowed,
@@ -550,8 +576,9 @@ export class ModelGovernanceService {
         SELECT id FROM model_prices px WHERE px.provider=m.provider AND px.model=m.model
         ORDER BY effective_at DESC, id DESC LIMIT 1
       )
+      ${target === undefined ? '' : 'WHERE m.provider=? AND m.model=?'}
       ORDER BY m.provider, m.model
-    `).all() as Array<Record<string, unknown>>
+    `).all(...target === undefined ? [] : [target.provider, target.model]) as Array<Record<string, unknown>>
     return rows.map(row => ({
       provider: String(row.provider), model: String(row.model), displayName: String(row.display_name),
       enabled: row.enabled === 1, adminAllowed: row.admin_allowed === 1, userAllowed: row.user_allowed === 1,
@@ -560,11 +587,14 @@ export class ModelGovernanceService {
     }))
   }
 
-  upsertModel(input: Omit<ModelRow, 'adminAllowed' | 'userAllowed'> & { adminAllowed?: boolean; userAllowed?: boolean }, actorUserId?: number): void {
+  upsertModel(input: ModelWrite, actorUserId?: number): void {
     const provider = nonEmpty(input.provider, 'provider')
     const model = nonEmpty(input.model, 'model')
     const now = Date.now()
     this.administration(actorUserId, () => {
+      if (input.expected !== undefined && !isDeepStrictEqual(this.catalogRows({ provider, model })[0], input.expected)) {
+        throw new Error('settings-conflict')
+      }
       this.db.prepare(`INSERT INTO model_catalog(provider, model, display_name, enabled, created_at, updated_at)
         VALUES(?,?,?,?,?,?) ON CONFLICT(provider,model) DO UPDATE SET display_name=excluded.display_name,
         enabled=excluded.enabled, updated_at=excluded.updated_at`)
@@ -825,10 +855,14 @@ export class ModelGovernanceService {
     const modelAction = event.action.startsWith('model-')
     const model = modelAction ? usageText(event.model ?? '', 'model') : null
     if (!modelAction && event.model !== undefined) throw new ModelUsageRejection('provider registration events cannot name a model')
+    const receipt = registrationReceipt(userId, event)
     const result = this.db.prepare(`INSERT OR IGNORE INTO model_registration_events(
       event_id,user_id,occurred_at,received_at,provider,model,action,scope
-    ) VALUES(?,?,?,?,?,?,?,?)`).run(
-      event.eventId, userId, event.occurredAt, Date.now(), provider, model, event.action, event.scope,
+    ) SELECT ?,?,?,?,?,?,?,? WHERE ? = 0 OR NOT EXISTS (
+      SELECT 1 FROM model_registration_events WHERE user_id=? AND provider=? AND model IS ?
+    )`).run(
+      receipt.key, userId, event.occurredAt, Date.now(), provider, model, event.action, event.scope,
+      Number(receipt.baseline), userId, provider, model,
     )
     return { inserted: result.changes !== 0 }
   }

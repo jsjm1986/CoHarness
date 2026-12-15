@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import {
-  appendHookInvoked, appendHookResult, HookMatcherTimeoutError, selectHookPoint, summarizeStderr, type HookOutput,
+  appendHookInvoked, appendHookResult, capModelFeedback, HookMatcherTimeoutError, selectHookPoint, summarizeStderr, type HookOutput,
 } from '@deepseek-ai/dsh-hook-protocol'
 
 /** A {@link HookOutput} with the required stream fields defaulted. */
@@ -143,6 +143,15 @@ describe('hook point selection failures', () => {
     expect(() => selectHookPoint(() => { throw deadline }, { ...attempt, signal: AbortSignal.abort(cancelled) }))
       .toThrow(cancelled)
   })
+})
+
+it('keeps whole code points within the prefix budget for diagnostics and feedback', () => {
+  expect(summarizeStderr('  A🌱B  ', 2)).toBe('A…')
+  expect(summarizeStderr('A🌱B', 3)).toBe('A🌱…')
+  expect(capModelFeedback(' A🌱B', 3)).toBe(' A…')
+  expect(capModelFeedback('🌱', 1)).toBe('…')
+  expect(capModelFeedback('A🌱', 3)).toBe('A🌱')
+  expect(capModelFeedback('abc', 0)).toBe('…')
 })
 
 describe('summarizeStderr', () => {

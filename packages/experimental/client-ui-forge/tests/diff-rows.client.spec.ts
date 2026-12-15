@@ -74,6 +74,15 @@ describe('matchesHunks', () => {
     expect(matchesHunks(['a\r', 'b\r'], [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: [' a\r', '+b\r', '\\ No newline at end of file'] }])).toBe(true)
   })
 
+  it('compares LF and CRLF as equal for local context without ignoring spaces', () => {
+    const hunk = { oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: [' a', '+b'] }
+    const lines = textLines('a\r\nb\r\n')
+    expect(matchesHunks(lines, [hunk], true)).toBe(true)
+    expect(matchesHunks(lines, [hunk])).toBe(false)
+    expect(matchesHunks(['a', 'b '], [hunk], true)).toBe(false)
+    expect(matchesHunks(lines, [{ ...hunk, lines: [...hunk.lines, '\\ No newline at end of file'] }], true)).toBe(false)
+  })
+
   it('rejects text that changed after the diff was read', () => {
     expect(matchesHunks(NEW_SIDE.with(4, 'Z'), HUNKS)).toBe(false)
     expect(matchesHunks(NEW_SIDE.slice(0, 5), HUNKS)).toBe(false)

@@ -345,6 +345,14 @@ describe('HttpFetchProvider caps', () => {
     expect(result.truncated).toBe(false)
   })
 
+  it.each([{ maxBodyChars: 2 }, { maxResponseBytes: 3 }])('keeps only a complete text prefix with %j', async (limits) => {
+    handler = (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('A🍎')
+    }
+    expect((await provider(limits).fetch({ url: base })).body.content).toBe('A')
+  })
+
   it('truncates a decoded body past the character cap', async () => {
     handler = (_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('abcdefghij') }
     const result = await provider({ maxBodyChars: 3 }).fetch({ url: base })

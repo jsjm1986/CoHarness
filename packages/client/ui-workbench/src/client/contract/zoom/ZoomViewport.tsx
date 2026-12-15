@@ -11,6 +11,7 @@ const CONTROLS_REVEAL_HEIGHT_PX = 72
 
 interface PointerAnchor {
   readonly surface: HTMLElement
+  readonly width: number
   readonly x: number
   readonly y: number
   readonly clientX: number
@@ -27,7 +28,7 @@ function pointerAnchor(scrollport: HTMLElement, clientX: number, clientY: number
     ?? hit.closest('[data-document-zoom-row]')?.querySelector<HTMLElement>('[data-document-zoom-surface]:not([hidden])')
   if (surface == null) return undefined
   const bounds = surface.getBoundingClientRect()
-  return { surface, x: clientX - bounds.left, y: clientY - bounds.top, clientX, clientY }
+  return { surface, width: bounds.width, x: clientX - bounds.left, y: clientY - bounds.top, clientX, clientY }
 }
 
 /** @returns an actual-size scale that only shrinks content wider than the viewport. */
@@ -110,15 +111,19 @@ export function ZoomViewport(props: ZoomViewportProps): ReactNode {
     scrollport.current = node
     props.scrollportRef?.(node)
   }, [props.scrollportRef])
-  const showZoom = useCallback((next: number, clientX?: number, clientY?: number): number => {
+  const showZoom = useCallback((target: number | ((current: number) => number), clientX?: number, clientY?: number): number => {
     const node = scrollport.current as HTMLDivElement
     const previous = zoomRef.current
-    next = Math.min(MAX_FIXED_ZOOM, Math.max(MIN_FIXED_ZOOM, next))
-    if (next === previous) return previous
     const bounds = node.getBoundingClientRect()
     const x = clientX === undefined ? node.clientWidth / 2 : clientX - bounds.left
     const y = clientY === undefined ? node.clientHeight / 2 : clientY - bounds.top
     const anchor = pointerAnchor(node, bounds.left + x, bounds.top + y)
+    const intrinsic = anchor && modeRef.current === 'fit-width'
+      ? Number.parseFloat(anchor.surface.style.getPropertyValue('--document-zoom-width')) : 0
+    const current = anchor && intrinsic > 0 && anchor.width > 0 ? anchor.width / intrinsic : previous
+    const requested = typeof target === 'number' ? target : target(current)
+    const next = Math.min(MAX_FIXED_ZOOM, Math.max(MIN_FIXED_ZOOM, requested))
+    if (next === previous && modeRef.current === 'fixed') return previous
     const previousScrollLeft = node.scrollLeft
     const previousScrollTop = node.scrollTop
     const ratio = next / previous
@@ -132,12 +137,14 @@ export function ZoomViewport(props: ZoomViewportProps): ReactNode {
       node.scrollTop = (previousScrollTop + y) * ratio - y
     } else {
       const nextBounds = anchor.surface.getBoundingClientRect()
-      node.scrollLeft += nextBounds.left + anchor.x * ratio - anchor.clientX
-      node.scrollTop += nextBounds.top + anchor.y * ratio - anchor.clientY
+      // Fitted pages can start at different scales within the same document.
+      const pageRatio = anchor.width > 0 && nextBounds.width > 0 ? nextBounds.width / anchor.width : ratio
+      node.scrollLeft += nextBounds.left + anchor.x * pageRatio - anchor.clientX
+      node.scrollTop += nextBounds.top + anchor.y * pageRatio - anchor.clientY
     }
     return next
   }, [])
-  const setZoom = useCallback((next: number): void => {
+  const setZoom = useCallback((next: number | ((current: number) => number)): void => {
     clearTimeout(pinchTimer.current)
     pinchTimer.current = undefined
     props.onPreference({ kind: 'fixed', scale: showZoom(next) })
@@ -186,7 +193,12 @@ export function ZoomViewport(props: ZoomViewportProps): ReactNode {
       const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
         : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? node.clientHeight : 1
       const delta = Math.max(-40, Math.min(40, event.deltaY * unit))
-      showZoom(zoomRef.current * Math.exp(-delta * 0.01), event.clientX, event.clientY)
+      // A wide page can fit below the fixed range. Keep that fit on zoom-out.
+      if (delta === 0 || (delta > 0 && zoomRef.current <= MIN_FIXED_ZOOM)) {
+        scheduleControlsHide()
+        return
+      }
+      showZoom(current => current * Math.exp(-delta * 0.01), event.clientX, event.clientY)
       clearTimeout(pinchTimer.current)
       pinchTimer.current = setTimeout(() => {
         pinchTimer.current = undefined

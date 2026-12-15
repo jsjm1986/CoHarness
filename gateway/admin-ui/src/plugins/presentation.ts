@@ -34,12 +34,12 @@ const OFFICIAL_NPM_HOST = 'registry.npmjs.org'
  * @param registry - the registry, null for the one pnpm's own configuration names.
  * @param t - the manager's translate seat.
  * @param resolved - the URL pnpm's own configuration names, null while the Host could not read it.
- * @returns the name and the host.
+ * @returns the name and the host, empty when the default is unknown.
  */
 export function registryText(registry: Registry, t: Translate, resolved: string | null): { name: string; host: string } {
   const url = registry ?? resolved
   // A configuration the Host could not read names no registry: the entry keeps the neutral default name.
-  if (url === null) return { name: t('registryDefault'), host: OFFICIAL_NPM_HOST }
+  if (url === null) return { name: t('registryDefault'), host: '' }
   const host = registryHost(url)
   const key = host === OFFICIAL_NPM_HOST ? 'registryOfficial' : REGISTRY_COPY.get(host)
   return { name: key === undefined ? host : t(key), host }
@@ -180,7 +180,7 @@ export function noticeText(notice: ManagerNotice, t: Translate): string {
     case 'restart': return t('restartNotice')
     case 'overridden': return t('overriddenNotice', { name: notice.packageName })
     case 'cancelled': return t('installCancelled')
-    case 'refresh-failed': return t('refreshError')
+    case 'refresh-failed': return t('cachedRefreshError')
     case 'install': return t(({
       done: 'installBackgroundDone', failed: 'installBackgroundFailed',
       unconfirmed: 'installBackgroundUnconfirmed', applying: 'installBackgroundApplying', unknown: 'installBackgroundUnknown',

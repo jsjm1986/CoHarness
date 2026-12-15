@@ -472,11 +472,14 @@ describe('createUserDocClient', () => {
           version: 1,
           scope: { kind: 'project', label: 'Compiler' },
           totalDocuments,
+          totalDirectories: 4,
+          directories: [{ directoryId: 'docs', name: 'docs' }],
           documents: totalDocuments === 0 ? [] : [ref, { ...ref, docId: '2026-08-17/b.txt', name: 'b.txt' }],
         }),
       }
     }))
     const result = await createUserDocClient().browseScope({ kind: 'project', projectId: 41 }, rootDirectoryId)
+    expect(result.totalDirectories).toBe(4)
     expect(result.totalDocuments).toBe(totalDocuments)
     expect(Object.hasOwn(result, 'totalDocuments')).toBe(totalDocuments !== undefined)
     expect(result.nextCursor).toBeUndefined()

@@ -749,13 +749,14 @@ export class Session implements SessionFace {
    * so the list row and any useProjection('title') reader update without
    * waiting for the mux frame.
    * @param title - raw title text (the host normalizes acceptance).
+   * @param options - reserve space for a generated fork number during normalization.
    * @returns the rename result (normalized accepted title + title event seq).
    */
-  async rename(title: string): Promise<RpcResult<{ title: string; seq: number }>> {
+  async rename(title: string, options?: { preserveForkNumber?: boolean }): Promise<RpcResult<{ title: string; seq: number }>> {
     const preview = title.trim().replace(/\s+/g, ' ')
     const rollback = preview === '' ? undefined : this.projections.setOptimistic('title', preview)
     try {
-      const { result } = await this.api.sessions.rename({ sessionId: this.sessionId, title })
+      const { result } = await this.api.sessions.rename({ ...options, sessionId: this.sessionId, title })
       if (result.ok) this.projections.apply('title', result.value.title, result.value.seq)
       return result
     } catch (error) {
@@ -2424,7 +2425,8 @@ export class Session implements SessionFace {
 
   /**
    * Walk `detail: 'full'` pages from the tail until every omitted span in the
-   * current window is present as an event. Existing seqs win on merge.
+   * current window is present as an event. The live stream owns new arrivals
+   * and the release of staged messages throughout the fill.
    */
   private async fillHistoryDetail(signal: AbortSignal): Promise<void> {
     if (this.openState !== 'open') return
@@ -2433,7 +2435,8 @@ export class Session implements SessionFace {
     const generation = this.openGeneration
     const windowBase = this.baseSeq
     try {
-      if (this.omittedSpans.length === 0) {
+      const windowTail = this.windowTailSeq()
+      if (windowTail === null || this.omittedSpans.length === 0) {
         if (generation === this.openGeneration) this.historyDetail = 'full'
         return
       }
@@ -2454,9 +2457,18 @@ export class Session implements SessionFace {
           (min, entry) => Math.min(min, entry.event.seq),
           Number.POSITIVE_INFINITY,
         )
-        this.mergeHistoryEntries(result.value.events)
+        this.mergeHistoryEntries(result.value.events.filter(({ event }) => event.seq >= windowBase && event.seq <= windowTail))
         this.dropCoveredSpans()
-        const detailInputs = this.events.map((event, index) => ({ event, view: this.views[index] }))
+        const detailInputs: ConversationEventInput[] = []
+        for (const [index, event] of this.events.entries()) {
+          if (!this.stagedViews.has(event.seq)) detailInputs.push({ event, view: this.views[index] })
+        }
+        // A full page has no live chunks. Keep those still visible at response
+        // time, including a committed answer awaiting the end of its step.
+        for (const entry of this.eventSource.getSnapshot().entries) {
+          if (entry.type === 'transient') detailInputs.push({ event: entry.event, view: undefined })
+        }
+        detailInputs.sort((left, right) => left.event.seq - right.event.seq)
         this.conversation.replaceWindow(detailInputs, this.hasMore)
         this.eventSource.replace(detailInputs.map(input => sessionEventLikeEntry(input.event)), this.hasMore)
         this.notifier.markDirty()

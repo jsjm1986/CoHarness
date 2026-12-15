@@ -15,7 +15,7 @@ import {
   type AnnotatedLogEventEntry, type EventEnvelopeTypeEntry,
 } from './persistence-catalog-source.ts'
 import { extractPersistenceSchema } from './persistence-schema.ts'
-import { persistenceCatalogText, type PersistenceCatalogLocale } from './persistence-catalog-text.ts'
+import { chinesePluginRecordPurposes, persistenceCatalogText, type PersistenceCatalogLocale } from './persistence-catalog-text.ts'
 import { renderPersistencePair, type PersistenceArtifact } from './persistence-artifacts.ts'
 import { collectPluginRecords, type PluginRecordEntry } from './plugin-record-catalog.ts'
 
@@ -119,7 +119,8 @@ export function renderPluginRecordCatalog(records: readonly PluginRecordEntry[],
   if (records.length === 0) return [...lines, text.pluginRecordsEmpty, ''].join('\n')
   lines.push(text.pluginRecordColumns, '|---|---|---|---|')
   for (const record of [...records].sort((left, right) => left.owner.localeCompare(right.owner) || left.name.localeCompare(right.name))) {
-    const doc = record.doc.replaceAll('|', '\\|').replace(/\s*\n\s*/gu, ' ')
+    const purpose = locale === 'zh' ? chinesePluginRecordPurposes.get(record.doc) ?? record.doc : record.doc
+    const doc = purpose.replaceAll('|', '\\|').replace(/\s*\n\s*/gu, ' ')
     lines.push(`| \`${record.name}\` | \`${record.owner}\` | ${doc} | ${recordCode(record.payload)} · [\`${record.source}\`](../${record.source}) |`)
   }
   return [...lines, ''].join('\n')

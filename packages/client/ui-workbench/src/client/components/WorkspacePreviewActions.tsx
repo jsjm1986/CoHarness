@@ -24,7 +24,9 @@ export function WorkspacePreviewActions({ close, reload, disabled, denied, hasCo
   const reconnecting = hasContent && !denied && failure?.code === 'connection-unavailable'
   const requestFailed = failure?.code === 'request-unavailable'
   const compactFailure = hasContent && !denied && (reconnecting || requestFailed)
-  const report = requestFailed ? (hasContent && !denied ? labels.requestFailedRetained : labels.requestFailed) : message
+  const report = reconnecting ? labels.reconnectingNotice
+    : requestFailed ? (hasContent && !denied ? labels.requestFailedRetained : labels.requestFailed)
+      : message
   return <>
     <div className={css.filePreviewActions}>
       <Button size="sm" onClick={close}>{labels.close}</Button>

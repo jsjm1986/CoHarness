@@ -67,7 +67,7 @@ function ObjectBranch({ value, name, path, ancestors, root, accessor, absent, na
   const field = fieldNameLabel(name, () => { setReadingName(true) }, css.objectField)
   if (readingName) return <li>
     <button type="button" className={css.objectReference} onClick={() => { setReadingName(false) }}>{t('object.parent')}</button>
-    <PagedJson value={name} name={t('object.fieldName')} t={t} />
+    <PagedJson value={name} name={null} t={t} />
   </li>
   if (content.error !== undefined) return <li role="alert">{field}{content.error}</li>
   if (absent) return <li>{field}<span className={css.objectMuted}>{t('object.absent')}</span></li>

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-projection-absence-sequence.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-projection-absence-sequence.md
+document:
+  en: 79eeb8082cb4e619704e80ff8969900bb14d998d
+  zh: 79020fb23f09125d3403371fc9b0888daa20c838
+/agent-note-ordering-missing-projection-keys:
+  en: c665b97d9f53c188
+  zh: 875f9ac388a433ed
+/agent-note-ordering-missing-projection-keys/problem:
+  en: 2d3f3c4aa5d2dc9f
+  zh: 0481431ab4716e61
+/agent-note-ordering-missing-projection-keys/decision:
+  en: d9a16232bf0d0e1f
+  zh: b374d8015db00af3
+/agent-note-ordering-missing-projection-keys/alternatives-considered:
+  en: 19b3373d6dff146d
+  zh: c26b8013cf1ede2e
+/agent-note-ordering-missing-projection-keys/consequences:
+  en: d638718bda9cdcd5
+  zh: 99995d35d7ebdcec

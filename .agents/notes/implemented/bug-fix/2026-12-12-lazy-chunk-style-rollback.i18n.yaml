@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-lazy-chunk-style-rollback.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-lazy-chunk-style-rollback.md
+document:
+  en: e67490d2a8405369b098f48ad2723237321c731d
+  zh: de1e2051f4b239f6c9b8f99c18ba15ca6764d078
+/agent-note-preserve-existing-styles-after-an-optional-chunk-fails:
+  en: f4eccb78459020d6
+  zh: 6fbc0329254925f0
+/agent-note-preserve-existing-styles-after-an-optional-chunk-fails/problem:
+  en: b532b0e68d7fa941
+  zh: 96651ed535bf443b
+/agent-note-preserve-existing-styles-after-an-optional-chunk-fails/decision:
+  en: 536a760dcc0b3895
+  zh: 2e2c05835837a663
+/agent-note-preserve-existing-styles-after-an-optional-chunk-fails/alternatives-considered:
+  en: 5349cc32bb43f911
+  zh: 0d01472276fd938f
+/agent-note-preserve-existing-styles-after-an-optional-chunk-fails/consequences:
+  en: 96a39cbe57b3c5f0
+  zh: 92b7fe500c3b1281

@@ -139,7 +139,11 @@ export function apply(ctx: Context): void {
             )
           case 'scope-unavailable':
             return new MemoryToolError(
-              'This conversation has no working directory, so the workspace scope is unavailable.',
+              !ctx.memory.switches().enabled
+                ? 'Saved memories are disabled.'
+                : scope.kind === 'workspace'
+                  ? 'This conversation has no working directory, so the workspace scope is unavailable.'
+                  : 'Saved memories are unavailable to this conversation.',
               'memory_invalid',
             )
           case 'workspace-mismatch':

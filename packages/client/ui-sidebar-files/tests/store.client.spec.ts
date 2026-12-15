@@ -162,9 +162,12 @@ describe('createFilesStore', () => {
       actions.toggled(TAB, path)
       actions.loaded(TAB, path, LEVEL)
     }
+    actions.loaded(TAB, ROOT, { entries: [], truncated: true })
+    expect(store.getSnapshot().byTab[TAB]!.expanded).toEqual([ROOT, child, grandchild, sibling])
+    expect(Object.keys(store.getSnapshot().byTab[TAB]!.levels)).toEqual([ROOT, child, grandchild, sibling])
     actions.loaded(TAB, ROOT, { entries: replacement === 'file'
       ? [{ name: 'src', type: 'file', path: 'src', version: 'v1' }, { name: 'src-other', type: 'directory', path: 'src-other', version: 'v1' }]
-      : [{ name: 'src-other', type: 'directory', path: 'src-other', version: 'v1' }], truncated: false })
+      : [{ name: 'src-other', type: 'directory', path: 'src-other', version: 'v1' }], truncated: replacement === 'file' })
     const state = store.getSnapshot().byTab[TAB]!
     expect(state.expanded).toEqual([ROOT, sibling])
     expect(Object.keys(state.levels)).toEqual([ROOT, sibling])

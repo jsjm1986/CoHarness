@@ -87,7 +87,7 @@ changes:
 <a id="compatibility"></a>
 ## Compatibility
 
-Every change is reader-compatible at the same Session format version. The `team/task` payload widening from the version-1 object to the v1|v2 union keeps the released v1 member shape identical; released logs decode through the v1 variant and the current writer emits only v2. `team/member`, `team/message/queued`, `team/message/delivered`, and `subagent/catalog` payload-version additions follow the same decode-only-v1 contract. `team/mode` is a new root read only by builds that know it. `ownerName`, `incomplete`, and `stopReason` are optional properties absent on historical records. No committed generation is rewritten.
+The Session format version is unchanged. Current readers can still decode previously released records. This does not guarantee that older readers can decode new records. The `team/task` payload widening from the version-1 object to the v1|v2 union keeps the released v1 member shape identical; released logs decode through the v1 variant and the current writer emits only v2. `team/member`, `team/message/queued`, `team/message/delivered`, and `subagent/catalog` payload-version additions follow the same decode-only-v1 contract. `team/mode` is a new root read only by builds that know it. `ownerName`, `incomplete`, and `stopReason` are optional properties absent on historical records. No committed generation is rewritten.
 
 <a id="verification"></a>
 ## Verification

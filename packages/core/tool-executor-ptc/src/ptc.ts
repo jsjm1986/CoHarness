@@ -285,15 +285,22 @@ export function createRunCodeTool(
   const logger = ctx.logger
 
   /** A failed log-content listener preserves the settled content and cannot fail the dispatch. */
-  async function shapeDispatchLog(dispatch: PtcDispatchLog): Promise<ContentBlock[]> {
+  async function shapeDispatchLog(dispatch: PtcDispatchLog, signal: AbortSignal): Promise<ContentBlock[]> {
+    if (signal.aborted) return dispatch.content
+    const cancelled = Promise.withResolvers<ContentBlock[]>()
+    const onCancel = (): void => { cancelled.resolve(dispatch.content) }
+    signal.addEventListener('abort', onCancel, { once: true })
     try {
-      return await ctx.waterfall(
+      const preview = ctx.waterfall(
         scopeTarget(tools, dispatch.agent), 'tools/ptc-dispatch-log', dispatch,
         () => Promise.resolve(dispatch.content),
       )
+      return await Promise.race([preview, cancelled.promise])
     } catch (error: unknown) {
       logger.warn(`tools: ptc-dispatch-log listener failed for ${dispatch.name}: ${toolErrorMessage(error)}; logging the original settled content`)
       return dispatch.content
+    } finally {
+      signal.removeEventListener('abort', onCancel)
     }
   }
 
@@ -574,7 +581,7 @@ export function createRunCodeTool(
                   // finalization; append snapshots the final copy again, so
                   // the log stays detached.
                   content: result.content,
-                })
+                }, callSignal)
                 agent.session.append('tool/ptc-dispatch', {
                   rootCallId: exec.rootCallId,
                   parentCallId: exec.callId,

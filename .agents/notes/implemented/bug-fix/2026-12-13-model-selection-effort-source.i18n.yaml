@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-model-selection-effort-source.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-model-selection-effort-source.md
+document:
+  en: 74a9fdf14965eaa97f0c2bb3522a2294488b6a86
+  zh: 9ba43cfd2b7d985a952322e4ebd74533cbb7f1c5
+/agent-note-reasoning-effort-in-the-next-selection:
+  en: 93ed0535ecea2a86
+  zh: 01012f3845303f44
+/agent-note-reasoning-effort-in-the-next-selection/problem:
+  en: 56da4c2fe3339e08
+  zh: 2bbbf9926e2d5be8
+/agent-note-reasoning-effort-in-the-next-selection/decision:
+  en: 60b323c6d2af2f7e
+  zh: dc80486aa06442e5
+/agent-note-reasoning-effort-in-the-next-selection/alternatives-considered:
+  en: b22e24ec2b853962
+  zh: 9a84908c1dcf9c1e
+/agent-note-reasoning-effort-in-the-next-selection/consequences:
+  en: ba139b97e2b7ce8d
+  zh: d58bc5d9345a8a71

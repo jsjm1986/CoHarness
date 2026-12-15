@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-partial-directory-listings.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-partial-directory-listings.md
+document:
+  en: 7772577257c9e9a2791fae0da534256c27c4ecef
+  zh: 954638d25571affe351ebacfa5fd21155b1c73c7
+/agent-note-expansion-after-a-partial-directory-listing:
+  en: 6084fc017b260c2b
+  zh: 6e48242d4f31835c
+/agent-note-expansion-after-a-partial-directory-listing/problem:
+  en: d6eb0efb420e02d4
+  zh: 8eecbaadf681a290
+/agent-note-expansion-after-a-partial-directory-listing/decision:
+  en: b56ae1c3bf4fe9da
+  zh: c964e4f51802d311
+/agent-note-expansion-after-a-partial-directory-listing/alternatives-considered:
+  en: e9a911720bb211cf
+  zh: cc01456d5c302fcf
+/agent-note-expansion-after-a-partial-directory-listing/consequences:
+  en: d6519ccd81043227
+  zh: b4e1c885e6d34728

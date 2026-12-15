@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/storage.md
 document:
-  en: e99aff1413818572fde60e7ae2ef7e364a9e6a2d
-  zh: b5c98759f7b891bd2851a3dc406db1fcce188920
+  en: aa64dd9892b893c37b307e144534ead5cd63630a
+  zh: 95960a436fdc68ecae4b01669af6179271bd87f2
 /storage:
   en: ca316310c10348c3
   zh: 066885a031d283cc
@@ -12,8 +12,8 @@ document:
   en: b11e06e7c0e0fd13
   zh: 4585f26ff416cb41
 /storage/the-backend-contract:
-  en: e79ec8c94c7e8641
-  zh: f4ff6185f41fb7dd
+  en: a1b85cba6308623e
+  zh: 2bca788049fb2ce0
 /storage/declaring-a-domain:
   en: 775cce941500f01f
   zh: 78acbc67f48574cb
@@ -21,8 +21,8 @@ document:
   en: 2468b5df66c49b51
   zh: 1587f460e9769db2
 /storage/the-domain-facility-ctx-storagedomain:
-  en: deed74fcd4506ef4
-  zh: 8e3e6e5d2dc2e989
+  en: e0ef35ee4aab8730
+  zh: 3161740ba30f2c42
 /storage/the-change-event-domain-changed:
   en: 2488ccd675624561
   zh: 6db32b6c7715e428

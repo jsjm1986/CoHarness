@@ -21,7 +21,7 @@ kind: "package-reference"
 
 已停用的页面等待浏览器返回 IndexedDB 删除结果后再重载，仍有连接阻塞删除时继续等待。浏览器报告终止性的存储错误时，页面记录错误后重载。页面只从重新验证的账号范围恢复本地缓存。
 
-已认证的 Gateway HTML 提供带版本的账号 ID 与 Runtime 目标，在网络初始化之前固定页面。两条事件 socket 与 `host.describe` 可以并行建立，但描述校验与两条物理连接全部成功后，业务帧和连接基线才会可见。账号或描述中的 Runtime 不一致会撤下页面。存在但畸形的输入会使插件加载失败；输入缺省时保留先描述、后建连的握手。fixture 与显式载体忽略这份 HTTP 输入。未显式指定 runtime 的请求使用该固定目标，包括项目活动分页；其他标签页更改作用域 cookie 不会重定向它们。应用生成的私有预览及下载 URL 使用 `privateResourceUrl`，让浏览器原生导航携带同样的账号与 runtime 核验；公共链接保持不变。
+已认证的 Gateway HTML 提供带版本的账号 ID 与 Runtime 目标，在网络初始化之前固定页面。两条事件 socket 与 `host.describe` 可以并行建立，但描述校验与两条物理连接全部成功后，业务帧和连接基线才会可见。账号或描述中的 Runtime 不一致会撤下页面。存在但畸形的输入会使插件加载失败；输入缺省时保留先描述、后建连的握手。fixture 与显式载体忽略这份 HTTP 输入。未显式指定 runtime 的请求使用该固定目标，包括项目活动分页；其他标签页更改作用域 cookie 不会重定向它们。应用生成的私有预览及下载 URL 使用 `privateResourceUrl`，让浏览器原生导航携带同样的账号与 runtime 核验；公共链接保持不变。账号偏好请求明确要求 JSON。成功响应返回其他媒体类型时报告格式错误，保留账号作用域。
 
 `ConnectionHandle.documentIdentity` 提供已校验的账号与初始 Runtime，用于划分浏览器状态的存储命名空间。独立页面、fixture 与显式载体不提供该值。派生目标 handle 共享原始页面的身份，该值不授予目标访问权限。
 
@@ -31,7 +31,7 @@ fetch 包装把原生请求拒绝标识为 `ApiTransportError`，状态为 `0`�
 
 ## 概述
 
-本包承载浏览器到 Host 的 Remote 调用、精确 Fetch 响应与 connection generation。Client 插件挂载 `ctx.connection`，其中包含当前页面的 loopback 状态、通用 RPC、当前 generation 及其 Host 信息、可观察的恢复状态、立即重连命令，以及单一 generation source 的注册点。source 报告 ready 后 generation 才可见；source 结束、失败、被撤回或显式 stop 都会清空它，再由 `ConnectionController` 执行重试策略。
+`ctx.connection` 提供浏览器到 Host 的 Remote 调用、原样 Fetch 响应、页面回环状态、Host 信息、恢复状态和手动重连。唯一的数据源就绪后才发布当前连接代次。结束、失败、撤回或停止时先清空代次，再由 `ConnectionController` 判断是否重试。启动参数有误可在同一句柄上修正。每个运行中的循环仅允许一个消费者。
 
 受管标签页在连接前固定初始 `dshRuntime`，Host 必须确认该身份。明确的文档位置保持独立。参见[浏览器环境](../../../gateway/docs/node-agent/browser/README.zh.md)。
 

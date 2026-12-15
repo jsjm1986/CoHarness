@@ -58,6 +58,25 @@ async function listReady(node: DirectoryNode, script: ScriptedList, level: DirLe
 }
 
 describe('DirectoryNode', () => {
+  it('allows one coalesced reread after failure and waits for a new refresh after a second failure', async () => {
+    const first = Promise.withResolvers<DirLevel | undefined>()
+    const second = Promise.withResolvers<DirLevel | undefined>()
+    const load = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockResolvedValue(EMPTY)
+    const node = new DirectoryNode(ROOT, load, async function* () {}, vi.fn(), new AbortController().signal)
+    onTestFinished(() => node.close())
+    const reading = node.refresh()
+    void node.refresh()
+    first.resolve(undefined)
+    await Promise.resolve()
+    expect(load).toHaveBeenCalledTimes(2)
+    void node.refresh()
+    second.resolve(undefined)
+    await reading
+    expect(load).toHaveBeenCalledTimes(2)
+    await node.refresh()
+    expect(load).toHaveBeenCalledTimes(3)
+  })
+
   it('rereads an invalidation arriving between read completion and refresh cleanup', async () => {
     const pending = Promise.withResolvers<DirLevel>()
     const load = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(EMPTY)
@@ -137,6 +156,28 @@ describe('DirectoryNode', () => {
     expect(script.watches.opened.some(stream => stream.path === descendant)).toBe(false)
   })
 
+  it('keeps an omitted expanded subtree through truncated listings and restores deferred expansion', async () => {
+    const { node, script } = mount(ROOT, [ROOT, SRC])
+    await listReady(node, script, { entries: [], truncated: true })
+    expect(node.find(SRC)).toBeUndefined()
+    const refresh = async (level: DirLevel): Promise<void> => {
+      const read = await watchedRead(node, script, 'change')
+      await script.settle({ ok: true, value: level })
+      await read.finished
+    }
+    await refresh(ROOT_LEVEL)
+    const child = node.find(SRC)!
+    expect(child).toBeDefined()
+    const watch = await listReady(child, script, SRC_LEVEL)
+    await refresh({ entries: [], truncated: true })
+    expect(watch.signal.aborted).toBe(false)
+    await refresh(ROOT_LEVEL)
+    expect(node.find(SRC)).toBe(child)
+    expect(script.watches.opened).toHaveLength(2)
+    await refresh(EMPTY)
+    expect(watch.signal.aborted).toBe(true)
+  })
+
   it.each(['removed', 'file'] as const)('closes a child subtree when its parent lists it as %s', async (replacement) => {
     const { node, script } = mount()
     const rootStream = await listReady(node, script, ROOT_LEVEL)
@@ -146,7 +187,7 @@ describe('DirectoryNode', () => {
     const read = await watchedRead(node, script, 'change')
     await script.settle({ ok: true, value: {
       entries: replacement === 'file' ? [{ name: 'src', type: 'file', path: 'src', version: 'v1' }] : [],
-      truncated: false,
+      truncated: replacement === 'file',
     } })
     await read.finished
     expect(node.children.size).toBe(0)

@@ -37,7 +37,7 @@ kind: "package-bundle"
 <details>
 <summary>实现细节 — 点击展开</summary>
 
-[`cordis.patch.yml`](cordis.patch.yml) 启用出厂组合已声明为停用驻留的 `skill-badge` 提供者行；取消选择恢复驻留状态。后续根级补丁可以禁用该行；单独的覆盖不会选中组合包。[配置组合器](../../boot/app-boot/README.zh.md) 负责补丁顺序和错误处理。
+[`cordis.patch.yml`](cordis.patch.yml) 仅在选中本组合包时插入 `skill-badge` 提供者。取消选择后，该组合包不再提供这一项。[配置组合器](../../boot/app-boot/README.zh.md) 负责补丁顺序和错误处理。
 
 </details>
 
@@ -64,7 +64,7 @@ kind: "package-bundle"
 <a id="known-limitations-and-deferred-work"></a>
 
 - 预设必须支持技能发现和加载才能使用徽章。此 bundle 不会为 minimal 预设添加技能工具。
-- 以 `skill-badge` 为 id 的配置补丁或 `--patch` 覆盖无论是否选中此组合包都能命中出厂驻留行；组合包自身的开关才是用户可见的切换。
+- 后续补丁按 id 定位 `skill-badge` 时，该项必须已经存在。单独的覆盖不会选中组合包。
 
 -----
 

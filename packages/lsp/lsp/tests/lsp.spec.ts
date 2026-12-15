@@ -142,7 +142,7 @@ describe('Lsp registration', () => {
     expect(() => lsp.registerProvider(makeProvider('multi', { '.ts': 'typescript' }))).not.toThrow()
   })
 
-  it('selection is order-independent across two providers', async () => {
+  it('selects between two providers by file extension', async () => {
     const { lsp } = await mountLsp()
     const ts = makeProvider('ts', { '.ts': 'typescript' }, hover)
     const py = makeProvider('py', { '.py': 'python' })

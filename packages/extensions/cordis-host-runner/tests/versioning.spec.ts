@@ -89,6 +89,8 @@ describe('dynamic Plugin versions', () => {
       pluginRunId: first.pluginRunId,
     })).resolves.toMatchObject({ ok: true })
 
+    const healthy = (await runner.inventory())[0]?.latestRun
+    expect(healthy?.status).toBe('running')
     const attached = await runner.runHostHalf(AGENT_A, defined.pluginId, defined.packageId, 'run', null, false)
     expect(attached).toMatchObject({ ok: true, startedHere: false })
     if (!attached.ok) throw new Error(attached.message)
@@ -100,6 +102,7 @@ describe('dynamic Plugin versions', () => {
       message: 'this page cannot load it',
     })).resolves.toMatchObject({ ok: false, reason: 'client-half-failed' })
 
+    expect((await runner.inventory())[0]?.latestRun).toEqual(healthy)
     expect((await runner.inventory())[0]?.activeRun).toEqual({
       packageId: defined.packageId,
       pluginRunId: first.pluginRunId,

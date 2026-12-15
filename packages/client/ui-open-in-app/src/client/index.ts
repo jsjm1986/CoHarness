@@ -45,6 +45,7 @@ export function apply(ctx: ClientContext): void {
         openInAppApps: controller.apps,
         openInAppChoice: controller.choice,
       },
+      retryLoad: () => { void controller.load() },
       launch: (appId, path) => controller.launch(appId, path),
       choose: (appId) => { controller.choose(appId) },
       iconUrl: appId => `${OPEN_IN_APP_ICON_PREFIX}/${appId}`,

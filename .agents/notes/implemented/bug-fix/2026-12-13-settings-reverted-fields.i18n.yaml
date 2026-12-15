@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-settings-reverted-fields.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-settings-reverted-fields.md
+document:
+  en: c527d20c4f4163dab0fb187ec00ad249772903c8
+  zh: 0645b2c76bf1afd5b659bcd47bf144a03c94e21e
+/agent-note-reverted-settings-fields:
+  en: beed68ecca7f2e9e
+  zh: 219b1f98139aa013
+/agent-note-reverted-settings-fields/problem:
+  en: e5b4c89d25d0f9b4
+  zh: ab0b60dcd161e557
+/agent-note-reverted-settings-fields/decision:
+  en: f86163c543a50fa4
+  zh: 6303209e9c61eff9
+/agent-note-reverted-settings-fields/alternatives-considered:
+  en: 3050a06644e85129
+  zh: 92a7591e36d5b9f5
+/agent-note-reverted-settings-fields/consequences:
+  en: a8ff1f905627eec1
+  zh: fde20c849f61b1a0

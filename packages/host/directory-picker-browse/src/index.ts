@@ -371,6 +371,7 @@ export default class BrowseDirectoryPicker extends DirectoryPicker {
       return {
         path: first.path,
         home: first.path,
+        ...classify(roots, first.path)?.mode === 'ro' ? { readOnly: true } : {},
         crumbs: [],
         entries: roots.map(root => ({ name: root.name, path: root.path, hidden: false })),
         truncated: false,
@@ -432,7 +433,10 @@ export default class BrowseDirectoryPicker extends DirectoryPicker {
         }
         await raceAbort(level.verify(), signal)
         const crumbs = selected === undefined ? ancestryCrumbs(target) : crumbsFromGrantRoot(canonical, selected.path)
-        return { path: target, home, crumbs, entries, truncated }
+        return {
+          path: target, home, crumbs, entries, truncated,
+          ...selected?.mode === 'ro' ? { readOnly: true } : {},
+        }
       } finally {
         // Manual read() never auto-closes; close on every exit. The aborted
         // exit must not await it — Node queues close behind any in-flight

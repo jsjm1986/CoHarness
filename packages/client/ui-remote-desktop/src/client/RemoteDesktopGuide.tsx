@@ -68,13 +68,6 @@ export function RemoteDesktopGuide({ title, description, kind, useTabInfo, t, li
     }))
     : []
   return <div className={css.entry} data-sidebar-right-guide-entry={kind}>
-    <Button variant="ghost" className={css.main} aria-haspopup="menu" aria-expanded={menu.open} onClick={toggle}>
-      <RemoteDesktopGuideIcon size={description === undefined ? 22 : 26} className={css.icon} />
-      <span className={css.text}>
-        <span className={css.title}>{title}</span>
-        {description !== undefined && <span className={css.description}>{description}</span>}
-      </span>
-    </Button>
     <Menu
       open={menu.open} portal autoFocus align="end" className={css.menu}
       items={items}
@@ -88,10 +81,19 @@ export function RemoteDesktopGuide({ title, description, kind, useTabInfo, t, li
           params: { nodeId: chosen.target.nodeId, ...(chosen.target.desktop === undefined ? {} : { desktop: chosen.target.desktop }) },
         })
       }}
-      anchor={<Button variant="ghost" className={css.trigger} aria-label={t('connectDescription')} aria-haspopup="menu" aria-expanded={menu.open}
-        onClick={toggle}>
-        <IconChevronDownOutline14 />
-      </Button>}
+      anchor={<>
+        <Button variant="ghost" className={css.main} aria-haspopup="menu" aria-expanded={menu.open} onClick={toggle}>
+          <RemoteDesktopGuideIcon size={description === undefined ? 22 : 26} className={css.icon} />
+          <span className={css.text}>
+            <span className={css.title}>{title}</span>
+            {description !== undefined && <span className={css.description}>{description}</span>}
+          </span>
+        </Button>
+        <Button variant="ghost" className={css.trigger} aria-label={t('connectDescription')} aria-haspopup="menu" aria-expanded={menu.open}
+          onClick={toggle}>
+          <IconChevronDownOutline14 />
+        </Button>
+      </>}
     >
       {feedback !== undefined && <p className={css.feedback} role={list.phase === 'failed' ? 'status' : undefined}>{feedback}</p>}
       {list.phase === 'failed' && <MenuItemButton onSelect={retry}>{t('retry')}</MenuItemButton>}

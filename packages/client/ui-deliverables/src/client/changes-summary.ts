@@ -3,26 +3,27 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { changesSummaryUrl, isChangesSummary, type ChangesSummary } from '../changes.ts'
 import { HostReadStore } from './host-read-store.ts'
 
-/** A summary, `'missing'` once the Host no longer serves it, or `'loading'` while the request runs. */
-export type ChangesSummaryState = ChangesSummary | 'missing' | 'loading'
+/** Missing records are distinct from failed reads that the review tab can retry. */
+export type ChangesSummaryState = ChangesSummary | 'missing' | 'error' | 'loading'
 
 /** One browser plugin's summary reads; unavailable records can be explicitly retried. */
 export class ChangesSummaryStore extends HostReadStore<ChangesSummaryState> {
   constructor(fetchRecord: (url: string, signal: AbortSignal) => Promise<Response>) {
     super({
       loading: 'loading',
-      failed: 'missing',
-      retryable: state => state === 'missing',
+      failed: 'error',
+      retryable: state => state === 'missing' || state === 'error',
       decode: async (response) => {
-        if (!response.ok) return 'missing'
+        if (response.status === 404 || response.status === 403) return 'missing'
+        if (!response.ok) return 'error'
         const value: unknown = await response.json()
-        return isChangesSummary(value) ? value : 'missing'
+        return isChangesSummary(value) ? value : 'error'
       },
     }, fetchRecord)
   }
 
   /**
-   * Read one summary once; a later read of the same coordinates returns the cached state.
+   * Reuse a cached summary or retry an unavailable read at the same coordinates.
    * @param sessionId - viewed Session.
    * @param seq - the announcing event's sequence.
    * @returns after the state is published.

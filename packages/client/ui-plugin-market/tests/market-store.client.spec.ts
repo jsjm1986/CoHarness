@@ -140,6 +140,24 @@ describe('DiscoverController', () => {
     await vi.waitFor(() => { expect(snapshot().status).toBe('ready') })
   })
 
+  it('retires pending results and retries when the last source disappears', async () => {
+    const { face, market, snapshot } = setup([{ url: A }])
+    market.search.mockImplementationOnce(() => fail('plugin-market/fetch-failed', 'offline', { url: A, reason: 'offline' }))
+    face.ensure()
+    await vi.waitFor(() => { expect(snapshot().listing?.status).toBe('error') })
+    const pending = Promise.withResolvers<Answer<MarketSearchResult>>()
+    market.search.mockImplementationOnce(() => pending.promise)
+    face.retry()
+    face.removeSource(A)
+    await vi.waitFor(() => { expect(snapshot()).toMatchObject({ indexes: [], selected: null, listing: null }) })
+    pending.resolve({ ok: true, value: listing(A, 'late') })
+    await pending.promise
+    expect(snapshot().listing).toBeNull()
+    face.retry()
+    expect(market.search).toHaveBeenCalledTimes(2)
+  })
+
+
   it('adds a source and selects it, and removes one', async () => {
     const { face, market, snapshot } = setup([{ url: A }])
     face.ensure()
@@ -281,6 +299,31 @@ describe('DiscoverController', () => {
     face.more()
     expect(snapshot().listing?.status).toBe('ready')
   })
+
+  it.each(['search', 'more'])('coalesces bundle changes during %s and refreshes the entire result window', async (action) => {
+    const { controller, face, market, snapshot } = setup([{ url: A }])
+    market.search.mockImplementation(catalog(150))
+    face.ensure()
+    await vi.waitFor(() => { expect(snapshot().listing?.status).toBe('ready') })
+    const pending = Promise.withResolvers<Answer<MarketSearchResult>>()
+    market.search.mockImplementationOnce(() => pending.promise)
+    if (action === 'more') face.more()
+    else face.search({ ...INITIAL_QUERY, text: 'p' })
+    controller.bundlesChanged()
+    controller.bundlesChanged()
+    const query = market.search.mock.calls[1]![1]
+    const count = action === 'more' ? 2 * PAGE_SIZE : PAGE_SIZE
+    const updated = Array.from({ length: count }, (_, i) => ({
+      ...plugin('p' + String(i)), installation: { status: 'installed', installedVersion: '1.0.0' } as const,
+    }))
+    market.search.mockImplementationOnce(() => ok(listing(A, 'A', undefined, { entries: updated, total: count })))
+    pending.resolve(await catalog(150)(A, query))
+    await vi.waitFor(() => { expect(snapshot().listing?.status).toBe('ready') })
+    expect(market.search).toHaveBeenCalledTimes(3)
+    expect(market.search).toHaveBeenLastCalledWith(A, { ...FIRST_PAGE, limit: count, ...action === 'search' ? { text: 'p' } : {} })
+    expect(snapshot().listing?.value?.entries).toEqual(updated)
+  })
+
 
   it('reloads every loaded plugin after bundles change, restarting once on a replaced document', async () => {
     const { controller, face, market, snapshot } = setup([{ url: A }])

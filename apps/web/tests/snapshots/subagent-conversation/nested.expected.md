@@ -24,4 +24,3 @@
   - strong: This subagent is read-only for now
   - text: The parent session is offline; reopen it to continue sending messages.
 - separator "Adjust transcript content width"
-- separator "Adjust transcript content width"

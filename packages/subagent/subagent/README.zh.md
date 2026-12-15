@@ -49,7 +49,7 @@ subagent seam 允许一个 agent（智能体）通过具名提供方把工作委
 | `list()` | 按插入顺序返回提供方名称。 |
 | `start(name, request)` | 校验普通调用方请求，解析其已分离的 `one-shot` 描述符，然后等待提供方发布真正的一次性子 agent。兑现时返回由持有方拥有的 `SubagentRun`；提供方负责拒绝发布时的启动回滚，发布后的轮次故障或基础设施故障则通过该 run 结算。可继续子 agent 绝不通过此操作进入。 |
 | `retainFailedCleanup(parent, run)` | 把前台失败清理移交给原服务与确切父级。后续准入与服务释放会等待它；持有者拥有的后台 run 保留原控制。拒绝其他运行时或父级的句柄。异步观察返回的释放确认。 |
-| `startContinuable(spec)` | 建立一个持久化的可继续子 agent，并投递其初始提示词。子 agent 的 inbox 一接受该提示词，调用就会兑现为 `{ childId, name, messageId }`，无需等待轮次开始，也无需等待消息写入会话日志。在此之前发生的任何失败都会使调用被拒绝，不返回任何 id，并完全回滚该子 agent，包括其同级名称预留。`spec.name` 申请一个在创建者的子级中唯一的持久化名称——以字母开头的 1–32 个小写字母、数字或连字符，且不得为 `lead`——省略时选择第一个空闲的 `agent-N`；兑现的 `name` 是面向模型的、相对树 root 的路径，当 root 之下任一环节未命名时则为子级会话 id。如果在线注册表或已配置的持久化已经占用调用方预留的 `childId`，则拒绝该身份。要求 `ctx.agents`、会话持久化以及具备 `prepareContinuable` 能力的提供方。 |
+| `startContinuable(spec)` | 建立一个持久化的可继续子 agent，并投递其初始提示词。子 agent 的 inbox 一接受该提示词，调用就会兑现为 `{ childId, name, messageId }`，无需等待轮次开始，也无需等待消息写入会话日志。在此之前发生的任何失败都会使调用被拒绝，不返回任何 id，并完全回滚该子 agent，包括其同级名称预留。`spec.name` 申请一个在创建者的子级中唯一的持久化名称——以字母开头的 1–32 个小写字母、数字或连字符，且不得为 `lead`——省略时选择第一个空闲的 `agent-N`；兑现的 `name` 是面向模型的、相对树 root 的路径，当 root 之下任一环节未命名时则为子级会话 id。如果在线注册表或已配置的持久化已经占用调用方预留的 `childId`，则拒绝该身份。要求 `ctx.agents`、会话持久化以及具备 `prepareContinuable` 能力的提供方。准备期间更换注册会使启动以 `PROVIDER_CHANGED` 失败。 |
 | `sendMessage(sender, targetId, content, { signal })` | 把一条模型撰写的消息从确切在线的 `sender` steer 到其 subagent 树中的另一个成员——root、同级、更深的后代或发送方自己的父级——并返回被接受的 `MessageId`。发送方必须是在线的树 root 或驻留的可继续成员；目标必须属于同一棵树且不能是发送方自身。运行中的目标在最近的 step 边界准入该消息；空闲目标开启新轮次；不驻留的成员在共享树 root 之下冷恢复，而不要求其自身创建者在线。服务从发送方推导持久化的 `{ kind: 'agent-message', form: 'relay', senderSessionId }` 归属，绝不把它当作权限。宿主协议（浏览器 prompt、Teams）通过 `src/internal.ts` 中符号键的内部适配器（`queueHostSubagentPrompt`）把消息排成独立的直接子级轮次，而不是伪装成 Agent 发送方；该路径在投递前准入上传形态的图片，已解析为纯文本的子级模型会在不创建部分用户消息的情况下拒绝图片。要求 `ctx.agents`；冷恢复还要求会话持久化。 |
 | `rootOf(caller)` | 解析调用方 subagent 树根部的确切在线 Agent。从未成为 subagent 成员的调用方自身就是 root；成员的 root 只在该确切 root Agent 在线时保持可达。调用方陈旧、或成员的树 root 不在线时以 `UNAUTHORIZED` 拒绝。 |
 | `namesOf(agent)` | 报告一个在线成员及其直接创建者的面向模型名称：root 报告 `lead` 且无父级；成员报告其以斜杠分隔的路径——历史目录环节未命名时为其原始会话 id——其创建者的名称按同一规则报告。 |
@@ -203,7 +203,7 @@ Agent 消息的权限是共享的树成员关系：发送方必须是确切在�
 <a id="agent-names"></a>
 ## Agent 名称
 
-每个已编目的子级都携带持久化的 `name`，随子级记录一并提交到创建者的目录中，并在该创建者的子级中唯一：以字母开头的 1–32 个小写字母、数字或连字符，且不得为 `lead`——`lead` 是 root 的名称。`startContinuable()` 在启动流程首个 await 之前同步申领 `spec.name`，因此并发创建的同级不可能共用同一名称；非法名称以 `INVALID_AGENT_NAME` 拒绝，已占用名称以 `DUPLICATE_AGENT_NAME` 拒绝，省略时选择第一个空闲的 `agent-N`。回滚释放申领；目录提交使其持久化。成员的完整面向模型名称是从 root 起的同级名称以斜杠连接的路径——`reviewer/checker`——而位于历史未命名环节或之下的成员则报告其会话 id。会话 id 仍是路由、持久化与鉴权所用的执行身份；名称只是成员相互寻址的方式，因此 `resolveName()` 从在线 root 读取已提交目录，且不授予权限。
+第 3 版目录条目随子级记录保存 `name`。第 0 至 2 版条目可以没有该字段。名称在同级中唯一，由 1–32 个小写字母、数字或连字符组成，以字母开头。`lead` 为根节点保留。`startContinuable()` 在启动流程首个 await 之前同步申领 `spec.name`，因此并发创建的同级不可能共用同一名称；非法名称以 `INVALID_AGENT_NAME` 拒绝，已占用名称以 `DUPLICATE_AGENT_NAME` 拒绝，省略时选择第一个空闲的 `agent-N`。回滚释放申领；目录提交使其持久化。成员的完整面向模型名称是从 root 起的同级名称以斜杠连接的路径——`reviewer/checker`——而位于历史未命名环节或之下的成员则报告其会话 id。会话 id 仍是路由、持久化与鉴权所用的执行身份；名称只是成员相互寻址的方式，因此 `resolveName()` 从在线 root 读取已提交目录，且不授予权限。
 
 <a id="lifecycle-events"></a>
 ## 生命周期事件

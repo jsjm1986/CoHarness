@@ -73,6 +73,11 @@ it('inspects long field names, cycles, accessors and sparse slots without readin
   fireEvent.click(ui.getByRole('button', { name: 'n'.repeat(512) + '…:' }))
   fireEvent.click(ui.getByRole('button', { name: 'Show more' }))
   expect(ui.getByText('"field-tail"', { exact: false })).toBeTruthy()
+  expect(ui.getByText(en['object.fieldName'] + ':')).toBeTruthy()
+  ui.rerender(<InspectorJsonTree value={values} t={makeTranslate(zh)} />)
+  expect(ui.getByText(zh['object.fieldName'] + ':')).toBeTruthy()
+  expect(ui.getByText('"field-tail"', { exact: false })).toBeTruthy()
+  ui.rerender(<InspectorJsonTree value={values} t={makeTranslate(en)} />)
   fireEvent.click(ui.getByRole('button', { name: 'Back to parent' }))
   fireEvent.click(ui.getByRole('button', { name: 'Inspect nested' }))
   expect(ui.getByText('[Circular]', { exact: false })).toBeTruthy()
@@ -101,6 +106,24 @@ it('pages the selected map or set and reads the remaining text of a live Chat fi
   expect(ui.getByText('"chat-tail"', { exact: false })).toBeTruthy()
 })
 
+it('moves keyboard focus to the page label only when the paging button disappears', () => {
+  const first = 'a'.repeat(512)
+  const value = first + 'b'.repeat(512) + 'end'
+  const ui = render(<InspectorJsonTree value={value} t={makeTranslate(en)} />)
+  const more = ui.getByRole('button', { name: 'Show more' })
+  more.focus()
+  fireEvent.click(more, { detail: 0 })
+  expect(document.activeElement).toBe(more)
+  fireEvent.click(more, { detail: 0 })
+  expect(document.activeElement).toBe(ui.getByText('"end"'))
+  const previous = ui.getByRole('button', { name: 'Previous page' })
+  previous.focus()
+  fireEvent.click(previous, { detail: 0 })
+  expect(document.activeElement).toBe(previous)
+  fireEvent.click(previous, { detail: 0 })
+  expect(document.activeElement).toBe(ui.getByText(JSON.stringify(first)))
+})
+
 it('continues forward through a wide record without enumerating the earlier fields again', () => {
   const original = Object.fromEntries(Array.from({ length: 111 }, (_, index) => [`field-${index}`, index]))
   const keys = vi.fn(Reflect.ownKeys)
@@ -121,7 +144,9 @@ it('pages long live Chat field names and abbreviates their circular-reference pa
   const key = 'x'.repeat(511) + '💡' + 'key-tail'
   const child: { self?: object } = {}
   child.self = child
-  const ui = render(<InspectorObjectTree {...fixture()} value={{ [key]: child }} />)
+  const props = fixture()
+  const value = { [key]: child }
+  const ui = render(<InspectorObjectTree {...props} value={value} />)
   expect(ui.container.textContent).not.toContain('key-tail')
   const field = ui.getByRole('button', { name: 'x'.repeat(511) + '💡…:' })
   const branch = field.closest('details')!
@@ -132,7 +157,11 @@ it('pages long live Chat field names and abbreviates their circular-reference pa
   fireEvent.click(field)
   fireEvent.click(ui.getByRole('button', { name: 'Show more' }))
   expect(ui.getByText('"key-tail"', { exact: false })).toBeTruthy()
-  fireEvent.click(ui.getByRole('button', { name: 'Back to parent' }))
+  expect(ui.getByText(en['object.fieldName'] + ':')).toBeTruthy()
+  ui.rerender(<InspectorObjectTree {...props} value={value} t={makeTranslate(zh)} />)
+  expect(ui.getByText(zh['object.fieldName'] + ':')).toBeTruthy()
+  expect(ui.getByText('"key-tail"', { exact: false })).toBeTruthy()
+  fireEvent.click(ui.getByRole('button', { name: zh['object.parent'] }))
   expect(ui.container.textContent).not.toContain('key-tail')
 })
 

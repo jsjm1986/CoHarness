@@ -96,7 +96,7 @@ export class ViewedFiles {
   }
 
   /**
-   * Mark one file viewed at its current change or clear its mark, dropping the marks of paths the diff no longer has.
+   * Mark one file viewed at its current change or clear its mark, preserving other paths even when this tab has an older diff.
    * @param key - identity of the diff source.
    * @param files - every file of the diff with the digest of its change.
    * @param path - the file to mark.
@@ -108,8 +108,7 @@ export class ViewedFiles {
     // Another tab of the Session may have saved marks since this one last read them; the write keeps theirs.
     const current = this.load()
     if (current === undefined || file === undefined) return false
-    const present = new Set(files.map(item => item.path))
-    const kept = Object.entries(current[key]?.files ?? {}).filter(([marked]) => marked !== path && present.has(marked))
+    const kept = Object.entries(current[key]?.files ?? {}).filter(([marked]) => marked !== path)
     const sources = {
       ...current,
       [key]: { at: this.now(), files: Object.fromEntries(viewed ? [...kept, [path, file.digest]] : kept) },

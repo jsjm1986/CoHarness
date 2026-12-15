@@ -101,19 +101,23 @@ export function apply(ctx: Context, config: Config): void {
       if (owner === undefined) throw new Error(`no session owner for ${toolName} ${label}`)
       const spillStore = ctx.get('spillStore')
       if (spillStore === undefined) throw new Error('no ctx.spillStore backend loaded')
-      const ref: SpillRef = await spillStore.saveText({
-        owner: { sessionId: owner }, source: { kind: 'tool', toolName, callId, label },
-        suggestedName: `${toolName}.txt`, content: fullText(content),
-      })
       const totalBytes = content.reduce((total, block) => total + (block.type === 'text' ? Buffer.byteLength(block.text, 'utf8') : 0), 0)
-      const notice = (bytes: number, count: number): Extract<RetainableBlock, { type: 'text' }> => ({
+      const notice = (ref: SpillRef, bytes: number, count: number): Extract<RetainableBlock, { type: 'text' }> => ({
         type: 'text', text: formatSpillNotice({ kind: 'exact', count: bytes }, ref, count),
       })
-      const worstNotice = notice(totalBytes, images.length)
+      const checkRef = (planned: SpillRef): void => {
+        if (price(notice(planned, totalBytes, images.length)) > maxTokens) {
+          throw new Error(`spill notice for ${toolName} exceeds maxInlineTokens`)
+        }
+      }
+      const ref = await spillStore.saveText({
+        owner: { sessionId: owner }, source: { kind: 'tool', toolName, callId, label },
+        suggestedName: `${toolName}.txt`, content: fullText(content),
+      }, checkRef)
+      const worstNotice = notice(ref, totalBytes, images.length)
       const reserved = price(GAP) + price({ type: 'text', text: `\n\n${worstNotice.text}` })
-      if (price(worstNotice) > maxTokens) throw new Error(`spill notice for ${toolName} exceeds maxInlineTokens`)
       const retained = retainContent(content, Math.max(0, maxTokens - reserved), price)
-      const footer = notice(retained.omittedBytes, retained.omittedImages)
+      const footer = notice(ref, retained.omittedBytes, retained.omittedImages)
       const result = retained.head.length + retained.tail.length === 0
         ? [footer]
         : [...retained.head, GAP, ...retained.tail, { type: 'text' as const, text: `\n\n${footer.text}` }]

@@ -317,7 +317,8 @@ export interface ForgeDiffFile {
   readonly layer: ForgeFileLayer
   /**
    * Digest of the file's change: its paths, status, and hunks, plus the blob names of a binary change, or the content
-   * of an untracked binary file. Equal digests describe the same change; reading the same comparison again keeps it.
+   * of an untracked binary file. Untracked text includes the presence of a leading UTF-8 BOM in its digest.
+   * Unread oversized untracked files get a fresh identity on each read.
    */
   readonly digest: string
 }
@@ -375,6 +376,8 @@ export interface ForgeLocalChanges {
   readonly base: string
   /** Changed files in Git's path order, untracked files last, at most `maxUntrackedFiles` of those. */
   readonly files: readonly ForgeChangedFile[]
+  /** Number of untracked files excluded from the file and line counts when the listing exceeds its limit. */
+  readonly omitted?: number
 }
 
 /** Host settings of the forge panel Remote. */

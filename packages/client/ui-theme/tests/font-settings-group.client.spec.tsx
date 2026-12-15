@@ -63,6 +63,15 @@ function mount() {
 }
 
 describe('FontSettingsGroup', () => {
+  it('identifies a missing size even with the extra controls collapsed', () => {
+    const { store } = mount()
+    const { fontSizes, fontFamilies } = store.getSnapshot()
+    act(() => { store.actions.sync(fontSizes, fontFamilies, 1, undefined, ['code']) })
+    expect(screen.getByRole('alert').textContent).toBe('fontSize.code.unconfirmed')
+    act(() => { store.actions.sync(fontSizes, fontFamilies, 2) })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('starts collapsed and toggles the font rows from the font-size row', () => {
     const g = mount()
     expect(screen.getByText('Font size')).toBeDefined()

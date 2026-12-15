@@ -93,7 +93,7 @@ export default class PluginMarket extends TypertRemoteService {
   private readonly pending = new Map<string, Promise<IndexDocument>>()
   private readonly errors = new Map<string, string>()
   private readonly ownerContext: Context
-  private scope: SettingsScope<{ indexes: string[] }> | undefined
+  private scope: SettingsScope<{ indexes?: string[] }> | undefined
 
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'pluginMarket')
@@ -206,8 +206,23 @@ export default class PluginMarket extends TypertRemoteService {
    *   or `plugin-market/invalid-index`.
    */
   async entry(url: string, name: string): Promise<MarketListingEntry | undefined> {
-    const plugin = (await this.document(url, false)).index.plugins.find(candidate => candidate.name === name)
-    return plugin === undefined ? undefined : (await this.annotator())(plugin)
+    return (await this.entryAt(url, name)).entry
+  }
+
+  /**
+   * Read one listing and its index version from the same document.
+   * @param url - configured market index.
+   * @param name - bundle name to locate.
+   * @param fetchedAt - previous page's document timestamp, reused while cached.
+   * @returns Actual timestamp and listing, including the timestamp when the bundle is absent.
+   */
+  async entryAt(url: string, name: string, fetchedAt?: number): Promise<{
+    fetchedAt: number
+    entry: MarketListingEntry | undefined
+  }> {
+    const document = await this.document(url, false, fetchedAt)
+    const plugin = document.index.plugins.find(candidate => candidate.name === name)
+    return { fetchedAt: document.fetchedAt, entry: plugin === undefined ? undefined : (await this.annotator())(plugin) }
   }
 
   private async document(url: string, refresh: boolean, fetchedAt?: number): Promise<IndexDocument> {
@@ -229,24 +244,24 @@ export default class PluginMarket extends TypertRemoteService {
   }
 
   /**
-   * The `plugin-market` settings namespace seeded from the composition's `indexes`; registered on first use because
-   * the Settings provider's fiber may still be starting while this service mounts. Its watcher purges removed sources
-   * and announces every committed list.
+   * Register only the user override on first use. Without one, reads follow the current volatile
+   * profile. The Settings provider may still be starting while this service mounts.
    * @returns the bound namespace scope, or `undefined` when the composition carries no Settings service.
    */
-  private indexScope(): SettingsScope<{ indexes: string[] }> | undefined {
+  private indexScope(): SettingsScope<{ indexes?: string[] }> | undefined {
     if (this.scope !== undefined || this.lifetime.signal.aborted) return this.scope
     const ctx = this.ownerContext
     const settings = ctx.get('settings')
     if (settings === undefined) return undefined
-    const scope = settings.register('plugin-market', z.object({ indexes: z.array(z.string()).default([]) }), {
-      base: { indexes: [...this.config.indexes.get()] },
+    // An array schema defaults to []. The optional union preserves absence separately from an explicit empty list.
+    const schema: z<{ indexes?: string[] }> = z.object({ indexes: z.union([z.array(z.string())]) })
+    const scope = settings.register('plugin-market', schema, {
       owner: 'project',
       authorizeWrite: async ({ indexes }) => {
         const approved = await this.authorizeIndexChoice()
         if (approved === undefined) return
-        const previous = scope.get().indexes
-        const rejected = indexes.find(url => !approved.includes(url) && !previous.includes(url))
+        const previous = scope.get().indexes ?? this.config.indexes.get()
+        const rejected = indexes?.find(url => !approved.includes(url) && !previous.includes(url))
         if (rejected !== undefined) {
           throw new RemoteError('plugin-market/invalid-index-url', 'Choose an index approved by the operator.', {
             url: rejected, reason: 'not-approved',

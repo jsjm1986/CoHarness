@@ -321,20 +321,25 @@ function terminalFailure(
   }
 }
 
+function cancelledStartup(): Error {
+  return new Error('subagent request was aborted before the ACP child started')
+}
+
 /**
  * Start and publish one ACP child after initialization and session creation.
  * Child failures resolve through the run result. Startup rejects with fixed
  * safe facts after provider-owned cleanup; successful cleanup proves managed
  * range quiescence. Cleanup failure preserves startup plus teardown facts for an ordinary
  * failure, or teardown alone after cancellation, without claiming quiescence.
- * Disposal cancels, terminates, and settles the child's managed range.
+ * Cancellation covers pending admission. A late allocation closes without
+ * sending initialize. Disposal cancels and settles the child's managed range.
  * @param request - the start request; its signal is the cancellation channel.
  * @param spec - the resolved spawn spec: command/args/cwd, env, permission
  * policy, dispose graces, and the optional error sink.
  * @returns the ready run handle for the child subprocess.
  */
 export async function startAcpRun(request: SubagentStartRequest, spec: AcpRunSpec): Promise<SubagentRun> {
-  if (request.signal.aborted) throw new Error('subagent request was aborted before the ACP child started')
+  if (request.signal.aborted) throw cancelledStartup()
   // ACP session ids are unique only within the child server. The lifecycle id
   // is minted in the parent namespace so fresh processes cannot collide with
   // each other or with a local agent that happens to use the same session id.
@@ -343,6 +348,10 @@ export async function startAcpRun(request: SubagentStartRequest, spec: AcpRunSpe
   // Keep diagnostics on parent stderr ('inherit'); only ACP output contributes
   // to the result. The seam's scrub drops ambient credentials and DSH_* names
   // while spec.env (the child's own key, its deployment facts) merges after it.
+  // After admission, ACP owns cooperative cancellation and EOF teardown.
+  const allocation = new AbortController()
+  const abortAllocation = () => { allocation.abort(request.signal.reason) }
+  request.signal.addEventListener('abort', abortAllocation, { once: true })
   let child: SubprocessHandle
   try {
     child = await spec.spawn({
@@ -351,10 +360,14 @@ export async function startAcpRun(request: SubagentStartRequest, spec: AcpRunSpe
       stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
       graceMs: spec.disposeGraceMs,
       env: spec.env,
+      signal: allocation.signal,
     })
   } catch (error: unknown) {
+    if (allocation.signal.aborted && error === allocation.signal.reason) throw cancelledStartup()
     reportFailure(spec, error)
     throw new AcpRunFailure({ stage: 'process', category: 'process-start' }, error)
+  } finally {
+    request.signal.removeEventListener('abort', abortAllocation)
   }
   /* v8 ignore start -- 'pipe' dispositions expose both streams by the seam contract; defensive. */
   if (child.stdin === undefined || child.stdout === undefined) {
@@ -480,6 +493,10 @@ export async function startAcpRun(request: SubagentStartRequest, spec: AcpRunSpe
   // Establish the remote session before publishing a handle. Any failure owns
   // the still-private process and therefore reaps it before rejecting.
   try {
+    if (allocation.signal.aborted) {
+      requestCancel()
+      throw allocation.signal.reason
+    }
     await Promise.race([
       (async (): Promise<void> => {
         await agent.request(methods.agent.initialize, {
@@ -546,9 +563,7 @@ export async function startAcpRun(request: SubagentStartRequest, spec: AcpRunSpe
         `${startup.failure.message}; ${cleanupFailure.message}`,
       )
     }
-    if (startup.kind === 'cancelled') {
-      throw new Error('subagent request was aborted before the ACP child started')
-    }
+    if (startup.kind === 'cancelled') throw cancelledStartup()
     throw startup.failure
   }
   // The startup transaction validates the returned id before it can fulfill.

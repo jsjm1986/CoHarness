@@ -86,7 +86,7 @@ interface WebFetchRequest {
 }
 ```
 
-HTTP 状态码是被抓取资源状态的一部分，不自动视为失败：即使一次成功的网络抓取收到 `404` 或 `500` 响应，也仍会产出一个 `WebFetchResult`，其中包含状态码和长度受限的已解码正文。`url` 是经过允许的重定向后的最终 URL。`WebError` 仅用于无法安全获取或表示资源的情况。
+即使目标返回 `404` 或 `500`，抓取成功时仍可得到长度受限的已解码正文。提供方未报告最终 `url` 或目标 `statusCode` 时，对应字段为 `null`。无法安全获取或表示资源时使用 `WebError`。
 
 ```ts type-equiv
 /**
@@ -96,10 +96,10 @@ HTTP 状态码是被抓取资源状态的一部分，不自动视为失败：即
  * represent the resource.
  */
 interface WebFetchResult {
-  /** The final URL after allowed redirects (the request URL is in the request). */
-  readonly url: string
-  /** HTTP status code of the fetched response. */
-  readonly statusCode: number
+  /** Final URL after redirects, or null when the provider reports only the requested URL. */
+  readonly url: string | null
+  /** Target HTTP status, or null when only the provider's response is known. */
+  readonly statusCode: number | null
   /** Decoded body, classified by content kind. */
   readonly body: WebFetchBody
   /** True when the provider capped the decoded body. */

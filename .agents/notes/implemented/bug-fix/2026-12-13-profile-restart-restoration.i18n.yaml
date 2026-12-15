@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-profile-restart-restoration.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-profile-restart-restoration.md
+document:
+  en: 2839aa9f8ee65d89686c8bd0b38a84a14de29b42
+  zh: 9e997bf3a03b4abefba85801c9ec83eb32a3e36e
+/agent-note-restart-diagnostics-for-the-current-plugin-set:
+  en: 2d63748263c5c425
+  zh: 2f10c50ccce5458a
+/agent-note-restart-diagnostics-for-the-current-plugin-set/problem:
+  en: a946376dbb20a987
+  zh: 453868a803ac44ec
+/agent-note-restart-diagnostics-for-the-current-plugin-set/decision:
+  en: a75d20ab0c9b440d
+  zh: 6b4b22d7e6fe1fa2
+/agent-note-restart-diagnostics-for-the-current-plugin-set/alternatives-considered:
+  en: 5f685dd49d860e33
+  zh: b608ea821ab42412
+/agent-note-restart-diagnostics-for-the-current-plugin-set/consequences:
+  en: ebc2522ea43be450
+  zh: a0a22213777baafc

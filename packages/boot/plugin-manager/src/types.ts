@@ -262,7 +262,7 @@ export interface ChangeResult {
   target: string
   enabled?: boolean
   error?: ManagementError
-  /** Pre-existing inactive entries the operation left as they were. */
+  /** Diagnostics for inactive entries, including any that could not resume before a required restart. */
   warnings?: string[]
   packageResult?: PackageResult
   /** The bundle an installation added, once pnpm and the bundle check accepted it. */

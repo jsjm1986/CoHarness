@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session-query/tool-session-query/README.md
 document:
-  en: 1b8f263faa88017c8b0548e678daad03e285ef5e
-  zh: fae3929d4a138d0dede678a3ead092e816bfdf77
+  en: efe671d16e272475700249d2405cf2cb45022677
+  zh: 0ced008efcdac85558861dc5b033c67557db3070
 /:
   en: fa5100de1316e6e4
   zh: 61495d48365178df
 /deepseek-ai-dsh-tool-session-query:
-  en: 8a9c5a95bca0719e
-  zh: dbee2c19ad87e915
+  en: a93afdba4a7ac65a
+  zh: 742bca3ceaa3682d
 /deepseek-ai-dsh-tool-session-query/summary:
-  en: a56430f9f04f585a
-  zh: 7058fa67517290bb
+  en: c36be31bebd67bdf
+  zh: 63656c986a5f4bd1
 /deepseek-ai-dsh-tool-session-query/table-of-contents:
   en: f655f2e399ab5001
   zh: 34ac0e01b970b5d8
 /deepseek-ai-dsh-tool-session-query/configuration:
-  en: e41ac51bedf052be
-  zh: 259be696a8673daf
+  en: 9024c05d8ceb8f3b
+  zh: 704cf0a39a3779bc
 /deepseek-ai-dsh-tool-session-query/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

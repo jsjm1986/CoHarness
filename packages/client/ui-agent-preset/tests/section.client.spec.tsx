@@ -333,18 +333,22 @@ describe('the preset list', () => {
 
     expect(actions.load).toHaveBeenCalledTimes(2)
   })
-  it('keeps selection controls enabled while the picker preference is off', () => {
-    renderSection({
+  it('disables default and creator actions without closing settings when switching is off', () => {
+    const actions = renderSection({
       showPicker: false,
       rows: [...READY.rows, { id: 'cordis', trust: 'system', isDefault: false, name: '创造模式' }],
     })
 
-    // Neither the creator entry nor the default picks are gated by the
-    // preference, which only controls the new-session chip.
-    expect(screen.getByRole('button', { name: en.creatorDraft })).toHaveProperty('disabled', false)
+    const create = screen.getByRole('button', { name: en.creatorDraft })
+    fireEvent.click(create)
+    expect(actions.close).not.toHaveBeenCalled()
+    expect(actions.startCreatorDraft).not.toHaveBeenCalled()
+    expect(create).toHaveProperty('disabled', true)
     expect(within(rowFor('standard')).getByTitle(en.inUse)).toBeTruthy()
     const minePick = within(rowFor('mine')).getByTitle(en.setDefault)
-    expect(minePick).toHaveProperty('disabled', false)
+    fireEvent.click(minePick)
+    expect(actions.makeDefault).not.toHaveBeenCalled()
+    expect(minePick).toHaveProperty('disabled', true)
   })
 
   it('flips the picker preference through the switch', () => {

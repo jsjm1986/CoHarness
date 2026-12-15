@@ -824,8 +824,12 @@ class SchemaEmitter {
       }
       case 'array': return `z.array(${this.typeSchema(node.element, substitutions)})`
       case 'tuple': {
-        const fixed = node.elements.filter(element => !element.rest)
-        const rest = node.elements.find(element => element.rest)
+        const restIndex = node.elements.findIndex(element => element.rest)
+        if (restIndex !== -1 && restIndex !== node.elements.length - 1) {
+          this.fail(id, 'tuple rest element must be last')
+        }
+        const fixed = restIndex === -1 ? node.elements : node.elements.slice(0, restIndex)
+        const rest = node.elements[restIndex]
         let schema = `z.tuple([${fixed.map(element => this.optional(this.typeSchema(element.type, substitutions), element.optional)).join(', ')}])`
         if (rest !== undefined) schema += `.rest(${this.tupleRestSchema(rest.type, substitutions)})`
         return schema

@@ -39,6 +39,19 @@ function renderNodes(nodes: Md.RootContent[], context = makeContext()): HTMLElem
 const text = (value: string): Md.Text => ({ type: 'text', value })
 
 describe('renderBlocks over hand-built trees', () => {
+  it('keeps URL-shaped code inside the authored link without adding another target', () => {
+    const context = makeContext()
+    const url = 'https://example.invalid/guide'
+    const code: Md.InlineCode = { type: 'inlineCode', value: 'https://example.invalid/sample' }
+    collectReferenceTargets([{ type: 'definition', identifier: 'guide', url }], context.targets)
+    const container = renderNodes([
+      { type: 'link', url, children: [code] },
+      { type: 'linkReference', identifier: 'guide', referenceType: 'full', children: [{ type: 'emphasis', children: [code] }] },
+    ], context)
+    expect([...container.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual([url, url])
+    expect([...container.querySelectorAll('code')].map(token => token.textContent)).toEqual([code.value, code.value])
+  })
+
   it('reverts unresolved references to their bracketed source', () => {
     const container = renderNodes([
       {

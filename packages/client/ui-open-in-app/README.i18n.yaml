@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-open-in-app/README.md
 document:
-  en: 9b44c63a6f550e67e343450eda67c83107c4c0c2
-  zh: 52de6930b9e60c06366891d29efb00a256c063a6
+  en: c381a1a34749a0e094695bb78dd096949c7bc3ed
+  zh: 22d729710b38299db10a299a4fd2a4d554b3c266
 /:
   en: acee3dcc57aa9cfd
   zh: 210b62ff5e5e77d6
@@ -21,11 +21,11 @@ document:
   en: e0f5f41210d6d0bb
   zh: 8c0746db39a00934
 /deepseek-ai-dsh-client-ui-open-in-app/use-this-package/what-to-expect:
-  en: e82dc8828839fb70
-  zh: be2bc571705b92ff
+  en: aa796384d65cafc1
+  zh: ac31d109b46f7ad1
 /deepseek-ai-dsh-client-ui-open-in-app/understand-the-implementation:
-  en: 75e5a93f452b1f22
-  zh: 8b262399a1a2077b
+  en: b22317849dea418b
+  zh: 408d263d8eb7602e
 /deepseek-ai-dsh-client-ui-open-in-app/further-exploration:
   en: 9eaca2772246d44b
   zh: cea26505de66c0a5
@@ -36,8 +36,8 @@ document:
   en: ca75c51c89c2c9b0
   zh: daf3a81cd11c17fe
 /deepseek-ai-dsh-client-ui-open-in-app/known-limitations-and-deferred-work:
-  en: 757d423da0cc20fb
-  zh: 60f4e1deef0ea159
+  en: fdf4220b73c76cc1
+  zh: 91fade93bf2823c4
 /deepseek-ai-dsh-client-ui-open-in-app/known-limitations-and-deferred-work/dev-note:
   en: b058bd8fc929b662
   zh: 0cf2593f630b8630

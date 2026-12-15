@@ -126,10 +126,10 @@ The bridge service: loaded mods, their hooks, and the harness listeners that rai
  * @param agent - the session's agent, resolved by the Gateway.
  * @param generation - the drawing the Client saw.
  * @param actionId - the button's action id in that drawing.
- * @returns the snapshot after the press.
+ * @returns the current drawing, marked ignored when no action ran.
  * @throws the callback's failure after redrawing any state it changed; its effects are not rolled back.
  */
-@Remote pressBand(agent: Agent, generation: number, actionId: string): Promise<SurfaceSnapshot>
+@Remote pressBand(agent: Agent, generation: number, actionId: string): Promise<SurfacePressResult>
 
 /**
  * Load one mod beneath every mod loaded before it: run its `register`,

@@ -22,7 +22,7 @@ declare module '@deepseek-ai/cordis' {
 
 /** Watchers of one Session and the change request watches they share. */
 interface SessionWatch {
-  readonly listeners: Set<SessionChangeRequestsListener>
+  readonly listeners: Map<SessionChangeRequestsListener, { count: number }>
   /** Projection bindings that `forgeWatches` and the last notification reflect. */
   bindings: readonly BindingState[]
   readonly forgeWatches: Map<ChangeRequestKey, () => void>
@@ -126,6 +126,8 @@ export class ForgeSessionService extends Service {
    * complete list after each later binding or provider change, or polling result; read the
    * current list with {@link changeRequests}. Listeners must not throw; a
    * thrown error is logged and skipped.
+   * Each watch has its own disposer. A shared listener receives one call per update
+   * until its last watch ends.
    * @param session - Session to watch.
    * @param listener - receives the complete visible list.
    * @returns the disposer that stops this watch.
@@ -134,13 +136,17 @@ export class ForgeSessionService extends Service {
     const dispose = this.ctx.effect(() => {
       let watch = this.watches.get(session)
       if (watch === undefined) {
-        watch = { listeners: new Set(), bindings: this.state(session).bindings, forgeWatches: new Map() }
+        watch = { listeners: new Map(), bindings: this.state(session).bindings, forgeWatches: new Map() }
         this.watches.set(session, watch)
         this.sync(watch)
       }
       const owned = watch
-      owned.listeners.add(listener)
+      const subscriptions = owned.listeners.get(listener) ?? { count: 0 }
+      subscriptions.count++
+      owned.listeners.set(listener, subscriptions)
       return () => {
+        subscriptions.count--
+        if (subscriptions.count > 0) return
         owned.listeners.delete(listener)
         if (owned.listeners.size > 0) return
         this.watches.delete(session)
@@ -222,7 +228,7 @@ export class ForgeSessionService extends Service {
 
   private notify(watch: SessionWatch): void {
     const changeRequests = this.entries(watch.bindings)
-    for (const listener of [...watch.listeners]) {
+    for (const listener of [...watch.listeners.keys()]) {
       try {
         listener(changeRequests)
       } catch (error) {

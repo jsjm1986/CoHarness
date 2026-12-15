@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import { testConfig, testEnvironment } from './test-config.ts'
-import { NodeConfigurationStore, readNodeConfiguration, writeNodeConfiguration } from '../src/node-config-store.ts'
+import { NodeConfigurationError, NodeConfigurationStore, readNodeConfiguration, writeNodeConfiguration } from '../src/node-config-store.ts'
 import { applyNodeConfiguration, recoverNodeConfiguration, type NodeConfigurationApplyHost } from '../src/node-config-applier.ts'
 
 const roots: string[] = []
@@ -21,7 +21,7 @@ async function fixture() {
   await store.requestApply(identity, 1, 7)
   const host: NodeConfigurationApplyHost = {
     signal: new AbortController().signal,
-    preflight: vi.fn(async () => {}), restartAndVerify: vi.fn(async () => {}), isHealthy: vi.fn(async () => false),
+    assertAuthority: vi.fn(async () => {}), preflight: vi.fn(async () => {}), restartAndVerify: vi.fn(async () => {}), isHealthy: vi.fn(async () => false),
   }
   return { cfg, env, store, host, apply: () => applyNodeConfiguration(cfg.nodeConfigFile, env, host) }
 }
@@ -89,12 +89,46 @@ it('stops writing when the database lease is lost and lets a new owner resolve t
   expect(await f.apply()).toMatchObject({ appliedRevision: 1, operation: { status: 'completed' } })
 })
 
+it.each(['candidate', 'previous', 'unhealthy'])('resolves interrupted %s service state independently of candidate preflight', async (state) => {
+  const f = await fixture(), record = (await readNodeConfiguration(f.cfg.nodeConfigFile, f.env))!
+  record.previous = { revision: 0, values: structuredClone(record.applied) }
+  if (state !== 'previous') {
+    record.applied = structuredClone(record.desired)
+    record.appliedRevision = 1
+  }
+  record.operation!.status = 'applying'
+  await writeNodeConfiguration(f.cfg.nodeConfigFile, record)
+  vi.mocked(f.host.preflight).mockRejectedValue(new Error('candidate-file-unavailable'))
+  vi.mocked(f.host.isHealthy).mockResolvedValue(state !== 'unhealthy')
+  expect(await f.apply()).toMatchObject(state === 'candidate'
+    ? { appliedRevision: 1, operation: { status: 'completed' } }
+    : { appliedRevision: 0, applied: { HGW_PORT: '8899' }, operation: { status: 'failed', error: expect.stringContaining('previous-configuration-restored') } })
+  expect(f.host.assertAuthority).toHaveBeenCalledOnce()
+  expect(f.host.isHealthy).toHaveBeenCalledOnce()
+  expect(f.host.restartAndVerify).toHaveBeenCalledTimes(state === 'unhealthy' ? 1 : 0)
+  expect(f.host.preflight).not.toHaveBeenCalled()
+})
+
+it('keeps the interrupted revision recoverable when maintenance is temporarily unavailable', async () => {
+  const f = await fixture(), lifetime = new AbortController()
+  const lost = new Error('lease ended')
+  vi.mocked(f.host.restartAndVerify).mockImplementationOnce(async () => { lifetime.abort(lost); throw lost })
+  await expect(applyNodeConfiguration(f.cfg.nodeConfigFile, f.env, { ...f.host, signal: lifetime.signal })).rejects.toBe(lost)
+  const unavailable = new NodeConfigurationError(409, 'configuration-requires-quiesced-maintenance')
+  vi.mocked(f.host.assertAuthority).mockRejectedValueOnce(unavailable)
+  await expect(f.apply()).rejects.toBe(unavailable)
+  expect(f.host.isHealthy).not.toHaveBeenCalled()
+  expect(await readNodeConfiguration(f.cfg.nodeConfigFile, f.env)).toMatchObject({ appliedRevision: 1, operation: { status: 'applying' } })
+  vi.mocked(f.host.isHealthy).mockResolvedValue(true)
+  expect(await f.apply()).toMatchObject({ appliedRevision: 1, operation: { status: 'completed' } })
+})
+
 it('invalidates an interrupted request before a health acknowledgment when its generation is obsolete', async () => {
   const f = await fixture(), record = (await readNodeConfiguration(f.cfg.nodeConfigFile, f.env))!
   record.previous = { revision: 0, values: structuredClone(record.applied) }
   record.applied = structuredClone(record.desired); record.appliedRevision = 1; record.operation!.status = 'applying'
   await writeNodeConfiguration(f.cfg.nodeConfigFile, record)
-  vi.mocked(f.host.preflight).mockRejectedValue(new Error('node-configuration-request-predates-restored-data'))
+  vi.mocked(f.host.assertAuthority).mockRejectedValue(new NodeConfigurationError(409, 'node-configuration-request-predates-restored-data'))
   expect(await f.apply()).toMatchObject({ appliedRevision: 1, operation: { status: 'failed', error: 'node-configuration-request-predates-restored-data' } })
   expect(f.host.isHealthy).not.toHaveBeenCalled()
   expect(f.host.restartAndVerify).not.toHaveBeenCalled()

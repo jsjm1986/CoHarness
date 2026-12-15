@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-market-manifest-precedence.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-market-manifest-precedence.md
+document:
+  en: 7e94a5cc1bad259bc4bea06bf428f5644bac732f
+  zh: c7f307981f5d7f3677a46cf411dca6f8326cdd92
+/agent-note-manifest-fields-used-by-the-market-index:
+  en: 446786b5a8e5b571
+  zh: 17d33799b972597a
+/agent-note-manifest-fields-used-by-the-market-index/problem:
+  en: 4745a792a78b6aa7
+  zh: 7b892883d0258a39
+/agent-note-manifest-fields-used-by-the-market-index/decision:
+  en: 9cd47d05f81b2db1
+  zh: 396fb813d8fe357f
+/agent-note-manifest-fields-used-by-the-market-index/alternatives-considered:
+  en: 88baa1e55fe330f1
+  zh: 2325f41fb4cfbcfb
+/agent-note-manifest-fields-used-by-the-market-index/consequences:
+  en: 15ecdd1d6d253bda
+  zh: fbf3b9994ecf7c78

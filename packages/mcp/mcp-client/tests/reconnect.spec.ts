@@ -387,7 +387,7 @@ describe('reconnect supervisor', () => {
     instances[0]!.transport?.onclose?.()
 
     await vi.waitFor(() => {
-      expect(errors.some(line => line.includes('giving up after 2 consecutive failed reconnect attempts'))).toBe(true)
+      expect(errors.some(line => line.includes('stopped reconnecting after 2 attempts. Tool cleanup is queued.'))).toBe(true)
     })
     // Stale tools do not leak past final failure.
     expect(ctx.tools.get('mcp__srv__remote')).toBeUndefined()
@@ -415,7 +415,7 @@ describe('reconnect supervisor', () => {
     expect(mockConnect).toHaveBeenCalledTimes(1)
     gate.resolve(listing('late'))
     await vi.waitFor(() => {
-      expect(errors.some(line => line.includes('giving up after 1 consecutive failed reconnect attempts'))).toBe(true)
+      expect(errors.some(line => line.includes('stopped reconnecting after 1 attempt. Tool cleanup is queued.'))).toBe(true)
     })
     await vi.waitFor(() => {
       expect(ctx.tools.get('mcp__srv__remote')).toBeUndefined()
@@ -670,7 +670,7 @@ describe('reconnect supervisor', () => {
     instances[1]!.transport?.onclose?.()
 
     await vi.waitFor(() => {
-      expect(errors.some(line => line.includes('giving up after 1 consecutive failed reconnect attempts'))).toBe(true)
+      expect(errors.some(line => line.includes('stopped reconnecting after 1 attempt. Tool cleanup is queued.'))).toBe(true)
     })
     expect(instances).toHaveLength(2)
     expect(ctx.tools.get('mcp__srv__remote')).toBeUndefined()
@@ -690,12 +690,12 @@ describe('reconnect supervisor', () => {
     instances[0]!.transport?.onclose?.()
 
     await vi.waitFor(() => {
-      expect(errors.some(line => line.includes('giving up after 3 consecutive failed reconnect attempts'))).toBe(true)
+      expect(errors.some(line => line.includes('stopped reconnecting after 3 attempts. Tool cleanup is queued.'))).toBe(true)
     })
     // Initial generation + exactly one generation per budgeted attempt: a
     // double-scheduled retry would create more.
     expect(instances).toHaveLength(4)
-    expect(errors.filter(line => line.includes('giving up')).length).toBe(1)
+    expect(errors.filter(line => line.includes('stopped reconnecting after')).length).toBe(1)
   })
 
   it('a transport that closes during a resolving connect registers nothing from the dead generation', async () => {

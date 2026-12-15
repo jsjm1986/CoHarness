@@ -49,9 +49,14 @@ export class PosixRecorderExecution implements GitStorage {
     return (await this.run('if [ "$(uname -s)" = Darwin ] && [ "$1" = /usr/bin/git ] && ! /usr/bin/xcode-select -p >/dev/null 2>&1; then printf unavailable; else printf available; fi', [executable], signal)) === 'available'
   }
 
-  /** @param path - target path. @param signal - cancellation. @returns its target-canonical process path. */
-  async canonical(path: string, signal?: AbortSignal): Promise<string> {
-    return this.fs.processPath(await this.fs.resolve(path, { cwd: this.cwd, ...signal === undefined ? {} : { signal } }))
+  /**
+   * @param path - target path.
+   * @param signal - cancellation.
+   * @param cwd - directory for this file operation, defaulting to the original workspace.
+   * @returns the canonical path on the target.
+   */
+  async canonical(path: string, signal?: AbortSignal, cwd = this.cwd): Promise<string> {
+    return this.fs.processPath(await this.fs.resolve(path, { cwd, ...signal === undefined ? {} : { signal } }))
   }
 
   async userConfigRoot(signal: AbortSignal): Promise<string> {

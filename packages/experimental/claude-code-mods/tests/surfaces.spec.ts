@@ -37,16 +37,34 @@ describe('SurfaceTable', () => {
     const after = await surfaces.press('s1', 1, 'a0')
     expect(pressed).toEqual(['more'])
     expect(after.generation).toBe(2)
+    expect(after.ignored).toBeUndefined()
     expect(JSON.stringify(after.tree)).toContain('count 1')
   })
 
   it('ignores a press from an earlier generation or an unknown action and reports it', async () => {
     const { surfaces, report } = table(() => Promise.resolve(Button({ label: 'Go', onPress: () => {} })))
     await surfaces.current('s1')
-    expect((await surfaces.press('s1', 0, 'a0')).generation).toBe(1)
+    expect(await surfaces.press('s1', 0, 'a0')).toMatchObject({ generation: 1, ignored: true })
     expect((await surfaces.press('s1', 1, 'a9')).generation).toBe(1)
     expect(report).toHaveBeenCalledWith('band press ignored: a0 of generation 0 is not on the current drawing (1)')
     expect(report).toHaveBeenCalledWith('band press ignored: a9 of generation 1 is not on the current drawing (1)')
+  })
+
+  it.each(['abort', 'forget'] as const)('ends without a snapshot on %s during the first draw', async (stop) => {
+    const started = Promise.withResolvers<undefined>()
+    const finish = Promise.withResolvers<undefined>()
+    const { surfaces } = table(async () => {
+      started.resolve(undefined)
+      await finish.promise
+      return Text({ children: 'drawn' })
+    })
+    const controller = new AbortController()
+    const first = surfaces.watch('s1', controller.signal)[Symbol.asyncIterator]().next()
+    await started.promise
+    if (stop === 'abort') controller.abort()
+    else surfaces.forget('s1')
+    finish.resolve(undefined)
+    expect((await first).done).toBe(true)
   })
 
   it('ends a watch when its band is forgotten, and renders no further pass for it', async () => {

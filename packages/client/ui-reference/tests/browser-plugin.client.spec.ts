@@ -691,6 +691,15 @@ describe('pick and codec', () => {
     span: { start: 0, end: 1, draftRev: 1 },
   })
 
+  it('closes a quoted directory on pick and keeps it open for descent', async () => {
+    const { source } = await bench(async () => ({ ok: true as const, value: [{ path: 'my dir', kind: 'directory' as const }] }))
+    const [directory] = await source.candidates(session, request('my'))
+    expect(pick(source, directory!, 'drill')).toEqual({ text: '@"my dir/', continue: true })
+    expect(pick(source, directory!)).toMatchObject({ insert: {
+      ref: '@"my dir/"', clipboardText: '@"my dir/"', appearance: 'folder',
+    } })
+  })
+
   it('settles folders as atomic references and drills them explicitly', async () => {
     const { source } = await bench()
     const [directory, file] = await source.candidates(session, request(''))

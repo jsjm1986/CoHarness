@@ -51,7 +51,11 @@ async function fixture(beforeWatch?: (profile: ProfileContext) => void) {
   onTestFinished(async () => { await ctx.fiber.dispose(); rmSync(home, { recursive: true, force: true }) })
   const configWatches = watchers.slice(start, start + 3)
   const emit = (index: number, filename: string) => { configWatches[index]!.emit('change', filename) }
-  const drain = () => ctx.hmr.runExclusive(async () => {})
+  const drain = async () => {
+    // The watcher schedules its refresh in a microtask before joining the HMR queue.
+    await Promise.resolve()
+    await ctx.hmr.runExclusive(async () => {})
+  }
   return { ctx, profile, dir, home, emit, drain, commit: () => commit?.() }
 }
 

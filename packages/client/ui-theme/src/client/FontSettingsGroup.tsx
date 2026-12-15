@@ -36,6 +36,7 @@ export function FontSettingsGroup({ setFontFamily, setFontSize, ...shared }: Fon
   const [open, setOpen] = useState(false)
   const regionId = useId()
   const { notice, role: noticeRole } = settingsFeedback(shared.useStore(state => state.settings))
+  const unconfirmed = shared.useStore(state => state.unconfirmedSizes)
   const family = (role: FontRole) => (
     <FontFamilyRow {...shared} role={role} setFontFamily={(value) => { setFontFamily(role, value) }} />
   )
@@ -46,6 +47,9 @@ export function FontSettingsGroup({ setFontFamily, setFontSize, ...shared }: Fon
     <div className={css.group} role="group" aria-label={shared.t('fontSize.more')}>
       {size('text', { open, controls: regionId, onToggle: () => { setOpen(value => !value) } })}
       {notice !== undefined && <p className={css.notice} role={noticeRole}>{shared.t(notice)}</p>}
+      {unconfirmed?.map(role => (
+        <p className={css.notice} role="alert" key={role}>{shared.t(`fontSize.${role}.unconfirmed`)}</p>
+      ))}
       {open && (
         <div id={regionId}>
           {family('text')}

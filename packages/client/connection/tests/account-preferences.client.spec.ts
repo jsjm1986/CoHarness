@@ -113,7 +113,7 @@ describe('account preference browser transport', () => {
       await expect(transport.describe()).rejects.toMatchObject({ status: 500, code })
     }
     const transport = createBrowserAccountPreferencesTransport(async () => new Response(null))
-    await expect(transport.describe()).rejects.toMatchObject({ status: 501, code: 'account-preferences-unsupported' })
+    await expect(transport.describe()).rejects.toMatchObject({ status: 200, code: 'invalid-account-preferences-response' })
   })
 
   it('decodes a redacted response and sends a revisioned mutation', async () => {
@@ -189,15 +189,18 @@ describe('account preference browser transport', () => {
     } satisfies Partial<AccountPreferencesRequestError>)
   })
 
-  it('rejects a non-JSON successful response as unsupported', async () => {
+  it('keeps non-JSON responses distinct from an unsupported endpoint', async () => {
     const fetcher = vi.fn().mockResolvedValue(new Response('<html />', {
       status: 200, headers: { 'content-type': 'text/html' },
     }))
     const transport = createBrowserAccountPreferencesTransport(fetcher)
     await expect(transport.describe()).rejects.toMatchObject({
-      status: 501,
-      code: 'account-preferences-unsupported',
+      status: 200,
+      code: 'invalid-account-preferences-response',
     })
+    expect(fetcher).toHaveBeenCalledWith('/account/api/preferences', expect.objectContaining({
+      headers: { accept: 'application/json' },
+    }))
   })
 
   it('uses display defaults for an older account response and rejects invalid display values', async () => {

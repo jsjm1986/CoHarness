@@ -182,7 +182,8 @@ export class CordisDomSession {
         return { searchId, resultCount: nodes.length }
       }
       case 'DOM.getSearchResults': {
-        const ids = this.searches.get(stringParam(params.searchId, 'searchId')) ?? []
+        const ids = this.searches.get(stringParam(params.searchId, 'searchId'))
+        if (ids === undefined) throw new Error('Search results expired. Run the search again.')
         const nodeIds = ids.slice(nonNegativeInteger(params.fromIndex, 'fromIndex'), nonNegativeInteger(params.toIndex, 'toIndex'))
         for (const nodeId of nodeIds) {
           const backendId = this.backendByNodeId.get(nodeId)
@@ -472,10 +473,10 @@ export class CordisDomSession {
       }
     }
     for (const [searchId, nodeIds] of this.searches) {
-      this.searches.set(searchId, nodeIds.filter((nodeId) => {
+      if (nodeIds.some((nodeId) => {
         const backendNodeId = this.backendByNodeId.get(nodeId)
-        return backendNodeId !== undefined && document.byBackendId.has(backendNodeId)
-      }))
+        return backendNodeId === undefined || !document.byBackendId.has(backendNodeId)
+      })) this.searches.delete(searchId)
     }
   }
 

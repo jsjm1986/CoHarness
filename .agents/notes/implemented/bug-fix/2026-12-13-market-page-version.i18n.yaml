@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-market-page-version.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-market-page-version.md
+document:
+  en: 96a31f24010d84f8562cfd940ceb5066d6ad6c5f
+  zh: ffdff699b673ab92da6db1570aa6ee1a3a2c08a3
+/agent-note-market-list-versions:
+  en: 61787f8d65e51594
+  zh: 9b92cc489585298a
+/agent-note-market-list-versions/problem:
+  en: 1e61bc34cf775aff
+  zh: d1a251eab74abd71
+/agent-note-market-list-versions/decision:
+  en: 28c07fdd5f3e2b47
+  zh: 0c0656c4e8427925
+/agent-note-market-list-versions/alternatives-considered:
+  en: 2c55f14c329e5e52
+  zh: 5a0229e9f406126e
+/agent-note-market-list-versions/consequences:
+  en: 51eaf94144b735ac
+  zh: 5f5dde401a1ae150

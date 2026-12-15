@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-catalog-retry-controls.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-catalog-retry-controls.md
+document:
+  en: 3b3a65abcb1bfa6f54a91ae62c115fd338e6ab85
+  zh: fbe0d0b5ce85906d34428a3d8422137222d089b4
+/agent-note-catalog-retry-controls:
+  en: c64189bb0aa068df
+  zh: d382a563bb1c2029
+/agent-note-catalog-retry-controls/problem:
+  en: 7ea92150b8d0a6de
+  zh: 66a575970fc69520
+/agent-note-catalog-retry-controls/decision:
+  en: 5cf92d73a84e3a6a
+  zh: 92ee05bde5afb3df
+/agent-note-catalog-retry-controls/alternatives-considered:
+  en: 2ee9154e5bef8390
+  zh: 759e8e3984d4725d
+/agent-note-catalog-retry-controls/consequences:
+  en: 38bb331d342bc4a3
+  zh: f53e218f739bfb1a

@@ -108,8 +108,8 @@ Paid queries are independent of the main conversation. They repeat the fixed ins
 
 - These unofficial browser endpoints have no supported third-party API guarantee. They may rate-limit requests, become unavailable or change response formats. Availability from mainland China depends on the user's network; the service guarantees no region-wide connectivity.
 - Paid translation incurs that native route's inference charges only on a cache miss. Saved results have experimental plugin-record retention and may be lost in a future Session-format migration. No route falls back to another provider.
-- Unsupported language tags fail through the selected provider. Consumers own Session activation, paragraph scheduling, input splitting and display fallback. The service reuses matching durable successful results; an admitted cache miss performs one request and never retries or switches providers.
-- Failed or interrupted attempts remain as append-only request records; a retry appends a new request sequence before dispatch rather than reusing an unfinished attempt.
+- Unsupported language tags fail through the selected provider. Consumers own Session activation, paragraph scheduling, input splitting and display fallback. The service reuses matching saved results. On a cache miss, the translation service does not retry a failed translation or switch providers. The native provider may retry a network request within the same translation call.
+- For Session-bound translations, failed or interrupted requests remain in the log. Retries within a native call share its request sequence. If a later translation call requires a new request, the service appends a new request record before dispatch.
 - A malformed translation record or a result referencing a missing request rejects all Session-bound translation lookups with `TRANSLATION_STORAGE_ERROR`; the service does not skip or repair those records. Calls without `sessionId` do not read them.
 
 -----

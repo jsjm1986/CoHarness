@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-schedule-readback.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-schedule-readback.md
+document:
+  en: cb40dc0d3e8d7188a890a920886a0cfab979133f
+  zh: bec6eba400fab492917b6e2ce88f1ad2bc902661
+/agent-note-confirming-a-task-edit:
+  en: e75a7bc009f45962
+  zh: 0afaa141249cb1f5
+/agent-note-confirming-a-task-edit/problem:
+  en: fd550c96b31c4647
+  zh: ad9f1452ca6ab477
+/agent-note-confirming-a-task-edit/decision:
+  en: 0f2dc82186049687
+  zh: 8700571a48c16e17
+/agent-note-confirming-a-task-edit/alternatives-considered:
+  en: f17a60d0c4946eb5
+  zh: 954dfe2a1254ac5c
+/agent-note-confirming-a-task-edit/consequences:
+  en: 062a0a6acf0cf1d6
+  zh: 7193d75b3854836c

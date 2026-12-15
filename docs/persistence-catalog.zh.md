@@ -11,7 +11,7 @@
 
 运行 `pnpm run gen-persistence-catalog` 可重新生成目录的两种语言、配对记录、已知事件模块和机器 schema 目录。`pnpm run verify-persistence-catalog` 检查所有生成文件。声明围栏保留源码 JSDoc 和类型引用；解析后的定义展开其传递引用结构。
 
-信封包含 `type`、`seq`、`time`、`data`、可选的 `ignorable` 以及条件字段 `surfaceOp` / `sourceEventSeqs`。**surface** 事件产生模型历史，**log-only** 事件不产生模型历史。目录覆盖本仓库；外部插件类型需要独立声明，不属于本目录。
+信封包含 `type`、`seq`、`time`、`data`、可选的 `ignorable` 以及条件字段 `surfaceOp` / `sourceEventSeqs`。**surface** 事件改变历史节点。**log-only** 事件不新增节点，其中标有 `@messageProjection` 的事件（如 `image/offload`）仍可改变已有节点送给模型的消息内容。目录覆盖本仓库；外部插件类型需要独立声明，不属于本目录。
 
 ## 持久化类型指纹
 
@@ -2538,7 +2538,7 @@ SHA-256: `2d0824a21ab540965bb50739bd53ead76c452e42a4ce9c4d31f94459a1e18223`
 
 SHA-256: `1e788d9e90f320b51cba113f9dbed35cae28a903fec07a9cd4c52605d2a0c0dd`
 
-来源：[`packages/attachment/userdoc/src/types.ts:472`](../packages/attachment/userdoc/src/types.ts)
+来源：[`packages/attachment/userdoc/src/types.ts:501`](../packages/attachment/userdoc/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -2551,7 +2551,7 @@ SHA-256: `1e788d9e90f320b51cba113f9dbed35cae28a903fec07a9cd4c52605d2a0c0dd`
 
 SHA-256: `275a4fcdb1adac21ee846fc5b6dcd16c6808a3969c53ca22008c6b076f729dfe`
 
-来源：[`packages/attachment/userdoc/src/types.ts:473`](../packages/attachment/userdoc/src/types.ts)
+来源：[`packages/attachment/userdoc/src/types.ts:502`](../packages/attachment/userdoc/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -7298,7 +7298,7 @@ SHA-256: `a18793d20069aede5679021249b2f1adf2e8a52bbf90f4195ee78fbfd9dc2200`
 
 SHA-256: `6ac1c7d714001a06351d7d757961ef80283e57dcb27943feff64563ba5793716`
 
-来源：[`packages/attachment/userdoc/src/types.ts:476`](../packages/attachment/userdoc/src/types.ts)
+来源：[`packages/attachment/userdoc/src/types.ts:505`](../packages/attachment/userdoc/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -7311,7 +7311,7 @@ SHA-256: `6ac1c7d714001a06351d7d757961ef80283e57dcb27943feff64563ba5793716`
 
 SHA-256: `c26f1a79f347ec7b53d88296f7f94ab1cdb173556ee93db6c57734e171839491`
 
-来源：[`packages/attachment/userdoc/src/types.ts:471`](../packages/attachment/userdoc/src/types.ts)
+来源：[`packages/attachment/userdoc/src/types.ts:500`](../packages/attachment/userdoc/src/types.ts)
 
 以下类型之一：
 
@@ -9453,7 +9453,7 @@ SHA-256: `a6da9ad5d42ae83a6833a8288b076688e8e0801633ea36cbdd8a30a6d9f3160c`
 
 SHA-256: `c2deb7c9183735d4e0fffddf5c623f4e34daa1c8e96b111982e957dfcbbcf896`
 
-来源：[`packages/workflow/workflow/src/types.ts:110`](../packages/workflow/workflow/src/types.ts)
+来源：[`packages/workflow/workflow/src/types.ts:112`](../packages/workflow/workflow/src/types.ts)
 
 以下类型之一：
 

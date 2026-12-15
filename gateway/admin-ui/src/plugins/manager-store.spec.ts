@@ -337,6 +337,19 @@ describe('PluginManagerController', () => {
     expect(state()).toMatchObject({ status: 'error', packages: [], notice: null })
   })
 
+  it('clears a cached refresh notice when a background read supplies a new catalog', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const { plugins, face, state, controller } = bench()
+    await controller.load()
+    plugins.catalog.mockResolvedValueOnce(refused('gateway/internal', 'offline'))
+    face.refresh()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(state().notice?.kind).toBe('refresh-failed')
+    await controller.load()
+    expect(state()).toMatchObject({ status: 'ready', notice: null })
+  })
+
   it('treats an empty successful inventory as cached for refresh failures', async () => {
     vi.useFakeTimers()
     onTestFinished(() => { vi.useRealTimers() })

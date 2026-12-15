@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/token-meter/README.md
 document:
-  en: 47f38c30c9fd93f9cf1e4c0ffe5e8be83d256c64
-  zh: 7d56bcfbaf1f71bcc1c3fbea77dfbe5f620fcf92
+  en: 7b4703d5e92fc82ac7fb58b8265b57779ad482a3
+  zh: 109357644173b1da1151953940cbc5c42d43ddd7
 /:
   en: e339c8f5a31bd544
   zh: 61495d48365178df
@@ -24,8 +24,8 @@ document:
   en: 36e3ade7f278ed50
   zh: 5b1128e6bb382ee2
 /deepseek-ai-dsh-token-meter/session-projections:
-  en: ec71d7c9d503da52
-  zh: 59ed09f5164c16bf
+  en: 426373daec538164
+  zh: c45ff595d43eb027
 /deepseek-ai-dsh-token-meter/session-projections/context-occupancy-is-an-approximation-by-design:
   en: 14946aeb300c1ca4
   zh: 928fc43a508cc62d

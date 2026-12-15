@@ -55,7 +55,7 @@ kind: "package-reference"
 | `session/close` | 取消并释放一个活动会话，同时保留其持久历史，供后续 `session/resume` 使用。 |
 | `session/prompt` | 保留文本与受支持内联图片块的顺序，将资源链接渲染为带方括号的文本引用，并拒绝音频、嵌入资源、格式错误／空输入，或在未公布能力时提交图片。它会先校验完整图片批次并重新检查会话的最新确切路由，再保存任一成员；在用户事件前提交全部图片；每个会话只允许一个正在处理的请求，并等待准入，以及消息入队后的整个 Agent 空闲和有序输出交付全部停稳。正常停稳时报告 `end_turn`。关联轮次达到 token 上限时报告 `max_tokens`。显式 ACP 取消、资源释放或丢弃准入时报告 `cancelled`。 |
 | `session/cancel` | 标记并中止正在进行的准入，但不会取消或等待同一 Agent 上无关的既有工作；该提示词进入 Agent inbox 后，才会取消指定的 Agent 并等待自有区间停稳。不发布迟到的用户消息，提示词以 `cancelled` 结算。没有进行中的提示词时会取消自主工作；未知 id 为空操作。 |
-| `session/update` | 按顺序将已提交的内容块投影为 `agent_message_chunk` 与 `agent_thought_chunk`。已提交的工具调用和结果产生 `tool_call` 与 `tool_call_update`。可用的上下文用量产生 `usage_update`。模型目录变化时产生 `config_option_update`。图片在内联交付前会重新读取并校验。 |
+| `session/update` | 按顺序将已提交的内容块投影为 `agent_message_chunk` 与 `agent_thought_chunk`。已提交的工具调用和结果产生 `tool_call` 与 `tool_call_update`。工具结果中的某一块转换失败时，桥接层记录错误并跳过该块，仍会报告工具的最终状态。可用的上下文用量产生 `usage_update`。模型目录变化时产生 `config_option_update`。图片在内联交付前会重新读取并校验。 |
 | `session/request_permission` | 为携带工具调用 id、由桥接层拥有的批准请求提供一次性允许／拒绝选项。客户端可以自动回答。 |
 
 恢复会话时按 ID 查询会话头。每次列表请求读取当前已保存的会话头，同一页中重复的目录路径只解析一次。

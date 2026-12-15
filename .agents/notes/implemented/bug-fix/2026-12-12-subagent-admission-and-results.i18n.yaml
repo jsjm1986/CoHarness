@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-subagent-admission-and-results.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-subagent-admission-and-results.md
+document:
+  en: 03a6d19a130e83277661574233e4947fb3dc267d
+  zh: ad5038ba5aedad9a445c9dfa4baab2c458974c28
+/agent-note-cancel-pending-acp-admission-and-retain-failed-claude-prompts:
+  en: 108f7cb05580f8e6
+  zh: 060042563fd64e4f
+/agent-note-cancel-pending-acp-admission-and-retain-failed-claude-prompts/problem:
+  en: 5f9f5c69903b96c4
+  zh: 8ea3a5d48401ed92
+/agent-note-cancel-pending-acp-admission-and-retain-failed-claude-prompts/decision:
+  en: 1c8702ce6b4d940e
+  zh: 1c1fb7cb71e9626c
+/agent-note-cancel-pending-acp-admission-and-retain-failed-claude-prompts/alternatives-considered:
+  en: 200a26981266c206
+  zh: eca0aa70163e2802
+/agent-note-cancel-pending-acp-admission-and-retain-failed-claude-prompts/consequences:
+  en: 2b1df61d1fd4890f
+  zh: 67ef0a99118600fa

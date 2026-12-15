@@ -82,6 +82,7 @@ export function ArchivesPage() {
   const [pendingAction, setPendingAction] = useState<ArchiveAction | null>(null)
   const [confirmIntent, setConfirmIntent] = useState<{ action: ArchiveAction; ids: ConversationArchiveId[] } | null>(null)
   const [actionError, setActionError] = useState('')
+  const [listActionError, setListActionError] = useState('')
   const [emptyDialogOpen, setEmptyDialogOpen] = useState(false)
   const [emptyCandidates, setEmptyCandidates] = useState<EmptyDraftCandidate[]>([])
   const [emptyScanned, setEmptyScanned] = useState(false)
@@ -122,7 +123,10 @@ export function ArchivesPage() {
       if (generation !== rowsGeneration.current || viewKey.current !== key) return
       setRows(current)
       setOffset(nextOffset)
-      if (showLoading) setSelected(new Set())
+      if (showLoading) {
+        setListActionError('')
+        setSelected(new Set())
+      }
       else setSelected(previous => new Set([...previous].filter(id => current.some(row => row.archiveId === id))))
       setError('')
     } catch (cause) {
@@ -266,11 +270,12 @@ export function ArchivesPage() {
   async function runAction(action: ArchiveAction, ids: ConversationArchiveId[]) {
     if (ids.length === 0) return
     setPendingAction(action)
-    setActionError('')
+    const reportActionError = detail === null ? setListActionError : setActionError
+    reportActionError('')
     try {
       const result = await applyArchiveAction(action, ids)
       const failed = result.results.filter(item => !item.ok)
-      if (failed.length > 0) setActionError(t('actionPartialFailure', { count: String(failed.length), details: failed.map(item => item.error ?? item.archiveId).join(t('detailSeparator')) }))
+      if (failed.length > 0) reportActionError(t('actionPartialFailure', { count: String(failed.length), details: failed.map(item => item.error ?? item.archiveId).join(t('detailSeparator')) }))
       else if (detail !== null && ids.includes(detail.record.archiveId)) {
         const generation = detailGeneration.current
         const record = await getArchiveStatus(detail.record.archiveId)
@@ -280,7 +285,7 @@ export function ArchivesPage() {
       }
       await fetchRows(active, offset, false)
     } catch (cause) {
-      setActionError(messageFrom(cause))
+      reportActionError(messageFrom(cause))
     } finally {
       setPendingAction(null)
     }
@@ -321,6 +326,7 @@ export function ArchivesPage() {
         actions={<Button icon={Eraser} variant="secondary" onClick={openEmptyDrafts}>{t('emptyToolButton')}</Button>}
       />
       <ErrorBanner message={error} />
+      <ErrorBanner message={listActionError} />
       <div className="archiveToolbar">
         <div className="segmented archiveTabs" role="group" aria-label={t('tabsAria')}>
           {TABS.map(tab => <button key={tab} type="button" aria-pressed={active.tab === tab} onClick={() => onTab(tab)}>{tabLabels[tab]}</button>)}

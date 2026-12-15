@@ -84,7 +84,12 @@ it('holds configuration handlers behind configuration mutations', async () => {
   release.resolve(undefined)
   await change
   await refreshed.promise
+  const pending = watchers.at(-1)!.listeners('change')
+  expect(pending.length).toBeGreaterThan(0)
   await dispose()
+  for (const notify of pending) notify(filename)
+  await Promise.resolve()
+  await hmr.runExclusive(async () => {})
   expect(order).toEqual(['write', 'refresh'])
 })
 

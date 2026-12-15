@@ -613,6 +613,20 @@ describe('auditStartupEntries', () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
+  it('retains sibling diagnostics when a failure reason cannot be displayed', async () => {
+    const warn = vi.fn()
+    await auditStartupEntries(ctxWith([
+      { fiber: fiber(3, Object.create(null)), options: { id: 'optional', name: './optional.mjs' } },
+      { fiber: fiber(3, 'not ready'), options: { id: 'another', name: './another.mjs' } },
+    ]), NAME, warn)
+    expect(warn).toHaveBeenCalledExactlyOnceWith([
+      `${NAME}: warning: 2 entries did not activate`,
+      'optional (./optional.mjs): Could not display the failure reason.',
+      'another (./another.mjs): not ready',
+      '',
+    ].join('\n'))
+  })
+
   it('warns once for optional import, apply, and dependency failures', async () => {
     const warn = vi.fn()
     const original = new Error('todo apply failure')

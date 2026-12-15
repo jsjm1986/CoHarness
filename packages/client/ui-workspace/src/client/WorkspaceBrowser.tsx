@@ -427,6 +427,9 @@ function SessionTree({
   // Transient drag marker state; the selected mode owns the resulting order.
   const [drag, setDrag] = useState<DragState | null>(null)
   const sessionDropCommitted = useRef(false)
+  const pendingByAccount = useRef(new Map<string, readonly SessionId[]>())
+  const [pendingOrders, setPendingOrders] = useState<ReadonlyMap<string, readonly SessionId[]>>(new Map())
+  const [orderFailed, setOrderFailed] = useState(false)
   const [workspaceDrag, setWorkspaceDrag] = useState<WorkspaceDragState | null>(null)
   const workspaceDropCommitted = useRef(false)
   const previousOrderBy = useRef(orderBy)
@@ -507,14 +510,15 @@ function SessionTree({
   const orderedWorkspaces = useMemo(() => {
     const summaries = sessionSummaries(list)
     return workspaces.map((workspace) => {
-      const stored = sessionOrderByAccount[workspace.workspaceId as string]
+      const preview = orderBy === 'manual' ? pendingOrders.get(workspace.workspaceId) : undefined
+      const stored = preview ?? sessionOrderByAccount[workspace.workspaceId as string]
       const sessionIds = pinCurrentBlank(
         reconcileManualOrder(workspace.sessionIds, stored, summaries, rowState),
         currentBlank !== undefined && workspace.sessionIds.includes(currentBlank) ? currentBlank : undefined,
       )
       return { ...workspace, sessionIds }
     })
-  }, [currentBlank, list, rowState, sessionOrderByAccount, workspaces])
+  }, [currentBlank, list, orderBy, pendingOrders, rowState, sessionOrderByAccount, workspaces])
   const orderedUngroupedSessionIds = useMemo(
     () => pinCurrentBlank(
       reconcileManualOrder(ungroupedSessionIds, sessionOrderByAccount[UNGROUPED_KEY], sessionSummaries(list), rowState),
@@ -597,12 +601,27 @@ function SessionTree({
       const dragged = requiredWatermark(nextSectioned, activeDrag.sessionId, activeDrag.sessionId)
       if (dragged > (sessionWatermarks[group.key] ?? SESSION_WATERMARK_BASE)) return
     }
-    setSessionOrder(activeDrag.accountKey, nextOrder.map(id => id as string))
-    if (orderBy === 'updated' || activeDrag.accountKey === UNGROUPED_KEY) return
-    const anchor = nextOrder[nextOrder.indexOf(activeDrag.sessionId) + 1]
-    insertSessionBefore(activeDrag.accountKey as WorkspaceId, activeDrag.sessionId, anchor).catch((reason: unknown) => {
-      console.warn('session reorder rejected:', reason)
-    })
+    const { accountKey, sessionId } = activeDrag
+    setOrderFailed(false)
+    if (orderBy === 'updated' || accountKey === UNGROUPED_KEY) {
+      pendingByAccount.current.delete(accountKey)
+      setPendingOrders(new Map(pendingByAccount.current))
+      setSessionOrder(accountKey, nextOrder)
+      return
+    }
+    // Keep the drag preview out of the persistent view store until the Host confirms it.
+    const pending = pendingByAccount.current
+    pending.set(accountKey, nextOrder)
+    setPendingOrders(new Map(pending))
+    const settle = (saved: boolean): void => {
+      if (pending.get(accountKey) !== nextOrder) return
+      pending.delete(accountKey)
+      if (saved) setSessionOrder(accountKey, nextOrder)
+      else setOrderFailed(true)
+      setPendingOrders(new Map(pending))
+    }
+    const anchor = nextOrder[nextOrder.indexOf(sessionId) + 1]
+    void insertSessionBefore(accountKey as WorkspaceId, sessionId, anchor).then(() => { settle(true) }, () => { settle(false) })
   }
   const commitWorkspaceDrag = (
     activeDrag: WorkspaceDragState,
@@ -852,6 +871,7 @@ function SessionTree({
   }
   return (
     <div ref={treeBodyRef} className={clsx(css.treeBody, css.wide)}>
+      {orderFailed && <div role="alert" className={css.renameError}>{t('orderBy.saveFailed')}</div>}
       {workspaceDropAtListStart && <span className={css.listTopDropIndicator} aria-hidden="true" />}
       <AnimatedRows
         className={clsx(css.list, workspaceDropAtListStart && css.listTopDropActive)}
@@ -1033,6 +1053,7 @@ function FlatList({
 }
 
 interface RemoteSearchState {
+  archivedFilter?: ArchivedFilter
   query: string
   status: 'idle' | 'loading' | 'ready' | 'error'
   items: readonly SessionSearchResultItem[]
@@ -1072,7 +1093,7 @@ function SearchResults({
   const list = useSessions(s => s)
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const current = panelActive ? undefined : list.current
-  const currentRemote = remote.query === query
+  const currentRemote = remote.query === query && remote.archivedFilter === archivedFilter
     ? remote
     : { query, status: 'loading' as const, items: [], hasMore: false }
   const results = useMemo(
@@ -1115,12 +1136,12 @@ function SearchResults({
             {multipleTargets && failedNames ? t('search.computersFailed', { names: failedNames }) : t('search.unavailable')}
           </div>
         )}
-        {!pending && results.items.length === 0 && computerMatches.length === 0 && (
+        {!pending && !failed && failedNames === '' && !results.hasMore && results.items.length === 0 && computerMatches.length === 0 && (
           <div className={css.empty}>{t('search.noMatches')}</div>
         )}
         {results.hasMore && (
           <div className={css.searchStatus}>
-            {t('search.hasMore', { n: results.items.length })}
+            {results.items.length === 0 ? t('search.incomplete') : t('search.hasMore', { n: results.items.length })}
           </div>
         )}
       </div>
@@ -1217,15 +1238,15 @@ export function WorkspaceBrowser({
   const computerRegionId = useId()
   const computerList = useRef<HTMLDivElement>(null)
   const pageRequests = useRef(new Map<string, AbortController>())
-  const [failedPages, setFailedPages] = useState<ReadonlySet<string>>(new Set())
+  const [failedPages, setFailedPages] = useState<ReadonlyMap<string, boolean>>(new Map())
   const loadPage = (target: SessionRuntimeTarget, more = false): void => {
     const key = target.runtimeId
     if (loadComputerRows === undefined || key === undefined || pageRequests.current.has(key)) return
     const guard = new AbortController()
     pageRequests.current.set(key, guard)
     void loadComputerRows(target, more, guard.signal).then(() => {
-      if (!guard.signal.aborted) setFailedPages((old) => { const next = new Set(old); next.delete(key); return next })
-    }, () => { if (!guard.signal.aborted) setFailedPages(old => new Set([...old, key])) }).finally(() => {
+      if (!guard.signal.aborted) setFailedPages((old) => { const next = new Map(old); next.delete(key); return next })
+    }, () => { if (!guard.signal.aborted) setFailedPages(old => new Map(old).set(key, more)) }).finally(() => {
       if (pageRequests.current.get(key) === guard) pageRequests.current.delete(key)
     })
   }
@@ -1412,6 +1433,7 @@ export function WorkspaceBrowser({
   })
   const searchRoot = useRef<HTMLDivElement | null>(null)
   const searchInput = useRef<HTMLInputElement | null>(null)
+  const searchComposing = useRef(false)
   const searchButton = useRef<HTMLButtonElement | null>(null)
   // Workspace commands own the picker's opening state: the ＋ button and the
   // `workspace.add` command publish into one request, and the flow consumes
@@ -1484,7 +1506,7 @@ export function WorkspaceBrowser({
     if (workbenchMode) return
     const controller = new AbortController()
     setRemoteSearch({
-      query: normalizedQuery,
+      query: normalizedQuery, archivedFilter,
       status: 'loading',
       items: [],
       hasMore: false,
@@ -1494,13 +1516,13 @@ export function WorkspaceBrowser({
       searchSessions(normalizedQuery, controller.signal, (result) => {
         if (controller.signal.aborted) return
         progressive = true
-        setRemoteSearch({ ...result, query: normalizedQuery,
+        setRemoteSearch({ ...result, query: normalizedQuery, archivedFilter,
           status: result.targets.some(target => target.status === 'pending') ? 'loading' : 'ready' })
-      }).then((result) => {
+      }, archivedFilter === 'show' ? undefined : archivedFilter === 'only').then((result) => {
         if (controller.signal.aborted) return
         if (progressive) return
         setRemoteSearch({
-          query: normalizedQuery,
+          query: normalizedQuery, archivedFilter,
           status: 'ready',
           items: result.items,
           hasMore: result.hasMore,
@@ -1509,7 +1531,7 @@ export function WorkspaceBrowser({
         if (controller.signal.aborted) return
         if (progressive) { setRemoteSearch(previous => ({ ...previous, status: 'error' })); return }
         setRemoteSearch({
-          query: normalizedQuery,
+          query: normalizedQuery, archivedFilter,
           status: 'error',
           items: [],
           hasMore: false,
@@ -1520,7 +1542,7 @@ export function WorkspaceBrowser({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [normalizedQuery, searchSessions, workbenchMode])
+  }, [archivedFilter, normalizedQuery, searchSessions, workbenchMode])
 
   // Rename dialog (browser-owned so it outlives row unmounts during collapse).
   const [renameTarget, setRenameTarget] = useState<{ workspaceId: WorkspaceId; currentTitle: string } | null>(null)
@@ -1529,7 +1551,8 @@ export function WorkspaceBrowser({
   const [renameError, setRenameError] = useState<string | null>(null)
   const renameTrimmed = renameDraft.trim()
   const renameDuplicate = renameTarget !== null && renameTrimmed !== '' && renameTrimmed !== renameTarget.currentTitle
-    && workspaces.some(w => w.title === renameTrimmed)
+    && workspaces.some(w => w.workspaceId !== renameTarget.workspaceId && w.title === renameTrimmed
+      && workspaceRuntimeIds?.[w.workspaceId] === workspaceRuntimeIds?.[renameTarget.workspaceId])
   const renameBlocked = renaming || renameTrimmed === ''
     || renameTarget === null || renameTrimmed === renameTarget.currentTitle || renameDuplicate
   const closeRename = () => {
@@ -1702,7 +1725,7 @@ export function WorkspaceBrowser({
           </div>}
           {renderRuntime(group.runtime.runtimeId, group.syncedAt === null && group.items.length === 0)}
           {failedPages.has(group.runtime.runtimeId) && <button type="button" className={css.moreComputers}
-            onClick={() => { loadPage(group.runtime) }}>{t('computers.retry')}</button>}
+            onClick={() => { loadPage(group.runtime, failedPages.get(group.runtime.runtimeId)) }}>{t('computers.retry')}</button>}
           {(group.conversationsCursor || group.workspacesCursor) && <button type="button" className={css.moreComputers}
             onClick={() => { loadPage(group.runtime, true) }}>{t('computers.moreRows')}</button>}
         </div>)}</div>}
@@ -1770,8 +1793,12 @@ export function WorkspaceBrowser({
                 tabIndex={searchExpanded ? 0 : -1}
                 aria-hidden={!searchExpanded}
                 onChange={(e) => { setQuery(sanitizeSearchQuery(e.target.value)) }}
+                onCompositionStart={() => { searchComposing.current = true }}
+                onCompositionEnd={() => { searchComposing.current = false }}
+                onBlur={() => { searchComposing.current = false }}
                 onKeyDown={(e) => {
-                  if (e.key !== 'Escape') return
+                  if (e.key !== 'Escape' || searchComposing.current || e.nativeEvent.isComposing
+                    || Reflect.get(e.nativeEvent, 'keyCode') === 229) return
                   setQuery('')
                   setSearchExpanded(false)
                   searchButton.current?.focus({ preventScroll: true })

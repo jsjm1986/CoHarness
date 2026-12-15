@@ -8,7 +8,7 @@
 
 ## flush 检查点
 
-`session/event` 是一个*同步*通知；持久化插件会将事件复制到逐会话控制器，而不阻塞生产方。第一个待处理事件会开启固定批处理窗口，后续事件会加入但不会重置截止时间。窗口到期后会启动一个持久化批次；该次写入期间接纳的事件会获得自己的截止时间，并形成后续批次。`session/flush` 会取消等待并排空至完全停稳，因此循环仍将其用作在领取下一个普通轮次之前的顺序与错误观察检查点。后台写入被拒绝时会保留对应事件并暂停自动重试；新事件会开启新的固定窗口，而显式 flush 会立即重试，并通过 `agent/error` 和 logger 报告失败，绝不会把失败记录成已关闭轮次之后的会话事件。dispose（资源释放）会执行同样的最终排空。配置的最大值只限制有意的批处理等待，不限制事件循环调度或后端完成持久化的延迟（[决策](../../.agents/notes/implemented/architecture/2026-08-08-bounded-session-persistence-write-batching.zh.md)）。
+`session/event` 是一个*同步*通知；持久化插件会将事件复制到逐会话控制器，而不阻塞生产方。第一个待处理事件会开启固定批处理窗口，后续事件会加入但不会重置截止时间。窗口到期后会启动一个持久化批次；该次写入期间接纳的事件会获得自己的截止时间，并形成后续批次。`session/flush` 会取消等待并排空待写事件。`dsh-session-checkpoint-policy` 负责请求检查点。循环在轮次结束时不等待刷盘。在 `whenIdle()` 后读取存储的调用方须先显式刷盘。后台写入被拒绝时会保留对应事件并暂停自动重试；新事件会开启新的固定窗口，而显式 flush 会立即重试，并通过 `agent/error` 和 logger 报告失败，绝不会把失败记录成已关闭轮次之后的会话事件。dispose（资源释放）会执行同样的最终排空。配置的最大值只限制有意的批处理等待，不限制事件循环调度或后端完成持久化的延迟（[决策](../../.agents/notes/implemented/architecture/2026-08-08-bounded-session-persistence-write-batching.zh.md)）。
 
 ## 崩溃恢复保留被中断的轮次
 
@@ -345,6 +345,8 @@ interface SessionInspection extends SessionStorageMetadata {
 ```ts type-equiv
 /** Detached logical suffix returned by one explicit stored-log offset read. */
 interface SessionEventSuffix extends SessionStorageMetadata {
+  /** Exact source and successor when this read committed a format migration. */
+  readonly publishedMigration?: { readonly source: SessionPersistenceRevision; readonly successor: SessionPersistenceRevision }
   /** First requested log offset; {@link events} contains only seqs at or after it. */
   readonly fromSeq: SessionLogOffset
   /** Valid contiguous stored events at or after {@link fromSeq}; not a complete Session log when the offset is nonzero. */
@@ -405,10 +407,11 @@ interface ReservedProjectDraft {
 
 ## 后端
 
-两者都实现同一个抽象 `SessionPersistence`（在 `SessionEvent` 上执行 locate/create/append/prepare/load/inspect/readFrom/list/listSnapshots，观察方法可选支持取消），并通过共享的 `runPersistenceContract` 套件：
+三个后端都实现 `SessionPersistence` 并使用共享的 `runPersistenceContract` 套件。按会话读取原始产物等可选能力取决于后端。
 
 - **[dsh-session-persistence-jsonl](../../packages/session/session-persistence-jsonl)**——逐会话仅追加的逻辑 JSONL 日志，默认存储为带 checksum 的连续 Zstandard frame，也可配置为原始行；支持崩溃安全的原子写入、被中断轮次的恢复以及读取/回放路径。
-- **[dsh-session-persistence-sqlite](../../packages/session/session-persistence-sqlite)**：一个可选启用的 `node:sqlite` 后端，使用 schema 17 把同一分片块中字段完全匹配的 delta 连续段存为有界物理 `text-chunks`、`reasoning-chunks` 与 `tool-call-chunks` 行。它在返回前重建完整逻辑事件流，只打包新增的持久批次，并拒绝旧 schema，而不是执行迁移。
+- **[dsh-session-persistence-sqlite](../../packages/session/session-persistence-sqlite)** 使用 `node:sqlite` 和 schema 21，将同一块的连续增量打包成有界物理行，读取时重建逻辑事件。数据库如果已有不同的非零版本号，打开会失败。手动修改版本号无法转换数据。
+- **[dsh-session-persistence-gateway](../../packages/session/session-persistence-gateway)** 通过 Gateway 持久化共享项目的会话头与事件。个人运行时保留配置的本地后端。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -761,7 +764,9 @@ readAccessRevision?(id: SessionId, signal?: AbortSignal): Promise<SessionPersist
 /**
  * Read a bounded event-log page. Third-party providers inherit a safe
  * compatibility fallback through {@link readFrom}; seek-capable providers
- * override this method so source acquisition remains bounded.
+ * override this method so source acquisition remains bounded. A cursorless
+ * read may adopt its own committed migration after verifying both revisions.
+ * A continuation stays bound to the cursor's original revision.
  * @param id - persisted session to read.
  * @param request - revision-aware page request.
  * @param signal - optional cancellation for backend read work.

@@ -81,7 +81,7 @@ kind: "package-reference"
 
 未确认的批次按原顺序重试同一组事件。随后接收的事件排在该批次之后。SQLite 和 Gateway 保持事件及 flush 路由，待注入持久化服务的消费者清理完成后，再写完已接收的事件并关闭后端。
 
-冷读取可以使用提交返回的精确后继修订号保留迁移后的 preparation。活动会话接管历史前缀时会核对归一化的 seed，取得精确迁移回执后才追加新事件。
+冷读取可以使用提交返回的精确后继修订号保留迁移后的 preparation。活动会话接管历史前缀时会核对归一化的 seed，取得精确迁移回执后才追加新事件。无游标分页仅在本次读取迁移了起始修订且后继修订仍为当前版本时，才能使用该后继修订。续页始终要求游标绑定的确切修订号。
 
 `PersistenceCoordinator` 负责每 id 状态和串行化、每个活动会话各自的有界写入 controller、延迟实体化、崩溃尾部修复、会话接管和完全停稳的 dispose。浏览器草稿在内存中缓冲策略和边界事件。首次收到非空消息、带回执的入队事件或命令、目标、计划状态时，以原子方式实体化完整前缀。出现可见内容才提升草稿状态。未实体化草稿在释放时丢弃缓冲。SQLite 和 Gateway 通过各自的 `PersistenceBackend` 钩子接入协调器。JSONL 自行管理句柄、写租约和文件代次。详见[协调器 Agent Note](../../../.agents/notes/implemented/architecture/2026-06-18-shared-persistence-write-coordinator.zh.md)、[flush controller 简化](../../../.agents/notes/implemented/simplification/2026-07-23-collapse-persistence-flush-state.zh.md)和[有界批处理决策](../../../.agents/notes/implemented/architecture/2026-08-08-bounded-session-persistence-write-batching.zh.md)。
 
@@ -89,7 +89,7 @@ kind: "package-reference"
 
 崩溃修复只适用于冷状态。对于已有活动会话的 id，`load(id)` 为权威内存日志制作快照，等待该快照持久，并只在平衡时返回；活动会话中开放的轮次会被拒绝，而不会收到合成中断 closer。对于冷 id，检查只读取、验证、冻结并构造一次未发布 Session；只有来源修订值仍然是当前值时，重复检查才会复用该对象图。`prepare(id)` 在修复前执行相同校验，预留该 Session 本身，提交任何待处理的撕裂尾部或中断轮次修复，并将其返回用于发布。HMR（热模块替换）接管通过 `loadStored` 读取，应用协调器 cwd 检查，并绝不关闭活动轮次。
 
-后端按照[会话格式目录](../session-format/README.zh.md)逐版本迁移受支持的历史数据，直至 `SESSION_FORMAT_VERSION`（当前为 7）。缺少任何一步迁移都会停止读取。缺少 identity 的消息会获得确定性的 id `legacy-message:<session-id>:<event-seq>`；工具结果的内容替换会继承其目标导入后的 id。react-loop 引入前的 `turn/start` 会移除过时的 trigger，已移除的 steering（中途引导）事件 `steering/message` 会转换为同一条带标识的 `user/message`；旧版 `turn/end` 会映射终止原因，但不会虚构旧记录中没有记载的调用方。协调器对 `load`、`inspect`、`readFrom`、无所有者状态的认领和 HMR 前缀接管使用转换视图。存储仍然仅追加：源 generation 会保留，后续写入指向当前 generation。
+后端按照[会话格式目录](../session-format/README.zh.md)逐版本迁移受支持的历史数据，直至 `SESSION_FORMAT_VERSION`（当前为 7）。缺少任何一步迁移都会停止读取。历史预设名仅由对应版本的迁移解释。当前版本头部与选择事件保留存储的预设标识。缺少 identity 的消息会获得确定性的 id `legacy-message:<session-id>:<event-seq>`；工具结果的内容替换会继承其目标导入后的 id。react-loop 引入前的 `turn/start` 会移除过时的 trigger，已移除的 steering（中途引导）事件 `steering/message` 会转换为同一条带标识的 `user/message`；旧版 `turn/end` 会映射终止原因，但不会虚构旧记录中没有记载的调用方。协调器对 `load`、`inspect`、`readFrom`、无所有者状态的认领和 HMR 前缀接管使用转换视图。存储仍然仅追加：源 generation 会保留，后续写入指向当前 generation。
 
 活动会话发出 `session/disposed` 时，协调器等待其 controller，以串行方式执行最终 drain，然后释放该精确 `Session` 对象拥有的状态。失败退役会将 controller 保留在活动会话 map 中，使后端拆卸可重试。后端拆卸先停止事件接纳，flush 每个剩余 controller，等待每 id 操作，最后才关闭存储句柄。
 

@@ -2,14 +2,16 @@
 // concurrency/approval coverage and measured pane layouts. Workspaces and Sessions are created through
 // their production actions; the workbench receives no fixture-only UI state.
 import { nativeTabKey, responsiveBrowser, responsiveBrowserName } from './responsive-browser.ts'
-import { mkdir, readFile, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Page, Locator, Request } from 'playwright'
 
-import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { afterEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { deriveReplayScript, parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import type {} from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
@@ -487,7 +489,7 @@ describe('web: Cordis Workspace workbench', () => {
             await preview.getByRole('button', { name: 'Close preview', exact: true }).click()
             await preview.waitFor({ state: 'hidden' })
           } else if (scenario.mode === 'collapsed') {
-            await panes.last().getByRole('button', { name: 'Expand pane', exact: true }).click()
+            await panes.last().getByRole('button', { name: /^Expand pane .+/ }).click()
             await expect.poll(() => panes.last().getAttribute('data-collapsed')).toBeNull()
           } else {
             await page.setViewportSize({ width: scenario.width, height: 1000 })
@@ -1276,7 +1278,7 @@ describe('web: Cordis Workspace workbench', () => {
       await panes.last().getByRole('button', { name: 'Collapse pane', exact: true }).focus()
       await page.keyboard.press('Space')
       await menu.waitFor({ state: 'hidden' })
-      await panes.last().getByRole('button', { name: 'Expand pane', exact: true }).click()
+      await panes.last().getByRole('button', { name: /^Expand pane .+/ }).click()
       await panes.last().locator('[data-workbench-pane-header]').click()
       await trigger.click()
       await menu.waitFor()
@@ -1310,11 +1312,29 @@ describe('web: Cordis Workspace workbench', () => {
   }, 180_000)
 
   it.skipIf(MODE === 'record')('isolates four panes, concurrent streams, approval, draft recovery, and background completion', async () => {
+    // Keep each stream active until the browser observes its pane or closes it.
+    const scratch = await mkdtemp(join(tmpdir(), 'dsh-workbench-replay-'))
+    onTestFinished(() => rm(scratch, { recursive: true, force: true }))
+    async function heldReply(name: string, fixture: string) {
+      const recorded = await readFile(fixture, 'utf8')
+      const [first] = deriveReplayScript(parseSessionLog(recorded))
+      if (first?.kind !== 'chunks' || first.chunks.length < 2) throw new Error(`Missing streaming reply for ${name}`)
+      const releaseFile = join(scratch, `${name}.release`)
+      const override = join(scratch, `${name}.json`)
+      const entry = { ...first, hold: { after: 1, releaseFile } }
+      await writeFile(override, JSON.stringify({ patches: [{ at: 0, entry }] }))
+      return { override, prompt: fixtureUserPrompts(recorded)[0]!, release: () => writeFile(releaseFile, '') }
+    }
+    const alpha = await heldReply('alpha', APPROVAL)
+    const beta = await heldReply('beta', REPLY)
+    const gamma = await heldReply('gamma', REPLY)
     scaffold = await launchWebScaffold({
       workbench: true,
       openInApp: false,
       replayFixture: APPROVAL,
+      replayOverride: alpha.override,
       replayChildFixtures: [REPLY, REPLY],
+      replayChildOverrideFiles: [beta.override, gamma.override],
       paceMs: 15,
     })
     const runtime = scaffold
@@ -1440,14 +1460,16 @@ describe('web: Cordis Workspace workbench', () => {
     await d.locator('textarea').first().fill('Delta draft survives pane changes')
     await a.locator('[aria-label^="Access mode"]').click()
     await page.getByRole('menuitem', { name: 'Read only', exact: true }).click()
-    const approvalPrompt = fixtureUserPrompts(await readFile(APPROVAL, 'utf8'))[0]!
-    const replyPrompt = fixtureUserPrompts(await readFile(REPLY, 'utf8'))[0]!
-    await prompt(a, approvalPrompt)
-    await expect.poll(() => (assistantFrames.get(hostIds[0]!) ?? 0) > 0, { timeout: 30_000 }).toBe(true)
-    await prompt(b, replyPrompt)
-    await expect.poll(() => (assistantFrames.get(hostIds[1]!) ?? 0) > 0, { timeout: 30_000 }).toBe(true)
-    await a.locator('[data-state="ongoing"]').first().waitFor({ timeout: 30_000 })
-    await b.locator('[data-state="ongoing"]').first().waitFor({ timeout: 30_000 })
+    try {
+      await prompt(a, alpha.prompt)
+      await expect.poll(() => (assistantFrames.get(hostIds[0]!) ?? 0) > 0, { timeout: 30_000 }).toBe(true)
+      await prompt(b, beta.prompt)
+      await expect.poll(() => (assistantFrames.get(hostIds[1]!) ?? 0) > 0, { timeout: 30_000 }).toBe(true)
+      await a.locator('[data-state="ongoing"]').first().waitFor({ timeout: 30_000 })
+      await b.locator('[data-state="ongoing"]').first().waitFor({ timeout: 30_000 })
+    } finally {
+      await Promise.all([alpha.release(), beta.release()])
+    }
     const approval = a.locator('[data-approval-key]')
     try {
       await approval.waitFor({ timeout: 60_000 })
@@ -1459,9 +1481,14 @@ describe('web: Cordis Workspace workbench', () => {
       console.error(`[workbench evidence] ongoing=${ongoing} panes=${paneCount} frames=${JSON.stringify(frameFacts)} tailEvents=${JSON.stringify(eventFacts)}`)
       throw error
     }
-    await prompt(c, replyPrompt)
-    await expect.poll(() => (assistantFrames.get(hostIds[2]!) ?? 0) > 0, { timeout: 30_000 }).toBe(true)
-    await c.getByRole('button', { name: 'Close pane', exact: true }).click()
+    try {
+      await prompt(c, gamma.prompt)
+      await expect.poll(() => (assistantFrames.get(hostIds[2]!) ?? 0) > 0, { timeout: 30_000 }).toBe(true)
+      await c.getByRole('button', { name: 'Close pane', exact: true }).click()
+      await c.waitFor({ state: 'detached', timeout: 30_000 })
+    } finally {
+      await gamma.release()
+    }
     await expect.poll(() => events.get(hostIds[2]!)?.some(event => event.type === 'turn/end'), { timeout: 60_000 }).toBe(true)
     expect(await panes.count()).toBe(3)
     expect(await approval.count()).toBe(1)

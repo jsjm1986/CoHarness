@@ -72,6 +72,33 @@ describe('ProjectionValueStore semantics', () => {
     expect(store.get('test/marks')).toBeUndefined()
   })
 
+  it('keeps absent keys absent through late frames and older baselines', () => {
+    const store = new ProjectionValueStore()
+    store.apply('test/marks', { marks: ['before'] }, 7)
+    store.seed({ asOfSeq: 10, values: {} })
+    const snapshot = store.values()
+    store.apply('test/marks', { marks: ['late'] }, 9)
+    store.apply('other', 'replay', 10)
+    store.seed({ asOfSeq: 8, values: { 'test/marks': { marks: ['old'] } } })
+    expect(store.values()).toBe(snapshot)
+    expect(store.values()).toEqual({})
+    expect(store.confirmed('test/marks')).toBeUndefined()
+    expect(store.seqOf('test/marks')).toBeUndefined()
+    store.apply('test/marks', { marks: ['new'] }, 11)
+    expect(store.confirmed('test/marks')).toEqual({ marks: ['new'] })
+  })
+
+  it('forgets an absence past the durable cut but keeps it across a later cut', () => {
+    const store = new ProjectionValueStore()
+    store.seed({ asOfSeq: 10, values: {} })
+    store.truncate(12)
+    store.apply('other', 'late', 9)
+    expect(store.get('other')).toBeUndefined()
+    store.truncate(5)
+    store.seed({ asOfSeq: 5, values: { 'test/marks': { marks: ['survived'] } } })
+    expect(store.seqOf('test/marks')).toBe(5)
+  })
+
   it('truncate drops rows past the durable baseline and keeps the rest', () => {
     const store = new ProjectionValueStore()
     store.apply('test/marks', { marks: ['durable'] }, 5)

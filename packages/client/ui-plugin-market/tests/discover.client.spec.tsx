@@ -128,6 +128,19 @@ describe('DiscoverSection', () => {
     expect(actions.toggleSources).toHaveBeenCalledOnce()
   })
 
+  it('returns focus to the invoking Install button after cancellation', () => {
+    const { install } = renderTab()
+    const opener = card('dsh-a').getByRole('button', { name: 'Install Alpha' })
+    opener.focus()
+    fireEvent.click(opener)
+    const dialog = within(screen.getByRole('dialog'))
+    expect(document.activeElement).toBe(dialog.getByRole('button', { name: en.install }))
+    fireEvent.click(dialog.getByRole('button', { name: en.cancel }))
+    expect(document.activeElement).toBe(opener)
+    expect(install).not.toHaveBeenCalled()
+  })
+
+
   it('lists entries with one action each: install after confirmation, or open the installed bundle', () => {
     const { install, openPackage } = renderTab()
     expect(names()).toEqual(['dsh-a', 'dsh-b', 'dsh-c', 'dsh-f', 'dsh-g', 'dsh-h'])
@@ -317,7 +330,7 @@ describe('DiscoverSection', () => {
     expect(detail.getByRole('link', { name: 'https://git.example/o/c' }).closest('dd')?.querySelector('code')).toBeNull()
   })
 
-  it('lists every version on the entry page and installs the one chosen', () => {
+  it.each([true, false])('lists all versions and offers installation only for absent packages (installed %s)', (installed) => {
     const name = 'dsh-v'
     const versions = [
       release(name, '3.0.0-rc.1'),
@@ -326,7 +339,8 @@ describe('DiscoverSection', () => {
       release(name, '1.0.0+build.1', { publishTimestamp: 1780000000 }),
     ]
     const multi: MarketListingEntry = {
-      name, versions, defaultVersion: '1.1.0', installation: { status: 'different-version', installedVersion: '1.0.0+build.1' },
+      name, versions, defaultVersion: '1.1.0',
+      installation: installed ? { status: 'different-version', installedVersion: '1.0.0+build.1' } : { status: 'not-installed' },
       metadata: { keywords: [], labels: [], sortKeys: {} },
     }
     const { install } = renderTab({ listing: { url: A, query: INITIAL_QUERY, status: 'ready', value: { ...LISTING, entries: [multi] }, answered: INITIAL_QUERY, failure: null } })
@@ -340,9 +354,14 @@ describe('DiscoverSection', () => {
     expect(row('2.0.0').getByText(en.versionIncompatible)).toBeTruthy()
     expect(row('2.0.0').queryByRole('button')).toBeNull()
     expect(row('1.1.0').getByText(en.versionDefault)).toBeTruthy()
-    expect(row('1.0.0+build.1').getByText(en.versionInstalled)).toBeTruthy()
     expect(row('1.0.0+build.1').queryByText(en.versionPrerelease)).toBeNull()
-    expect(row('1.0.0+build.1').queryByRole('button')).toBeNull()
+    if (installed) {
+      expect(row('1.0.0+build.1').getByText(en.versionInstalled)).toBeTruthy()
+      expect(list.queryByRole('button')).toBeNull()
+      expect(screen.getByText(en.versionManageInstalled)).toBeTruthy()
+      expect(install).not.toHaveBeenCalled()
+      return
+    }
     fireEvent.click(list.getByRole('button', { name: `Install ${name} 3.0.0-rc.1` }))
     const dialog = within(screen.getByRole('dialog'))
     expect(dialog.getByText('dsh-v@3.0.0-rc.1')).toBeTruthy()

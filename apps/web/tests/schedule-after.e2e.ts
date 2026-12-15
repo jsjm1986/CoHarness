@@ -1426,7 +1426,7 @@ describe.skipIf(MODE === 'record')('web e2e: active Schedule catalog', () => {
       expect(await name.isDisabled()).toBe(true)
       await auditWorkflowState(current, 'schedule', 'rule-save-pending', details)
       saveReady.resolve(undefined)
-      await details.getByText('Could not confirm the rule update. The row shows the saved rule.', { exact: true }).waitFor()
+      await details.getByText('Your changes may already be saved. Refresh the task when available before saving again.', { exact: true }).waitFor()
       expect(await name.inputValue()).toBe(draft)
       expect((await scaffold.ctx.schedule.catalog()).find(task => task.id === original.id)?.title).toBe(original.title)
       await auditWorkflowState(current, 'schedule', 'rule-save-refused-draft-retained', details)

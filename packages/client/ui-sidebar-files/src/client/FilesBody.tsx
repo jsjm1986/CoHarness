@@ -18,9 +18,10 @@ import {
   FileTypeIcon, IconFolderClose16, IconFolderOpen16, IconRefreshOutline16, Tooltip, classifyFileType,
   IconPauseOutline16, IconPlayOutline16, PathLabel,
 } from '@deepseek-ai/dsh-client-ui-primitives'
+import { workspaceEntryPath, workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
 import type { WorkspaceFileEntry } from '@deepseek-ai/dsh-client-connection/client'
-import { childPath } from './face.ts'
+import { childPath, directoryRelative } from './face.ts'
 import type { FilesInjected } from './face.ts'
 import type {} from './locales.ts'
 import type { FilesTabState, createFilesStore } from './store.ts'
@@ -174,8 +175,14 @@ export function FilesBody({
   const tree: TreeContext = {
     state,
     onToggle: (parent, path) => { toggle(tab.id, parent, path, state.expanded, signal) },
-    // Every row is under the tree's root, so its address is session-relative.
-    onOpen: (path) => { tabActions.openResource(fileAddressFor(sessionId, state.root, path)) },
+    onOpen: (path) => {
+      const relative = directoryRelative(path, state.root)
+      if (relative === undefined) return
+      const entry = workspaceEntryPath(relative)
+      tabActions.openResource(entry === relative
+        ? fileAddressFor(sessionId, state.root, path)
+        : workspaceResourceAddress(sessionId, entry))
+    },
     t,
   }
   const reload = (): void => {

@@ -548,10 +548,12 @@ it('renames an existing terminal, skips unchanged names, and exposes rename fail
   expect(model.state.getSnapshot()).toMatchObject({ title: 'Build', info: { title: 'Build' } })
   vi.mocked(remote.rename).mockRejectedValueOnce('rename connection lost')
   await model.rename('Other')
-  expect(model.state.getSnapshot()).toMatchObject({ phase: 'failed', error: 'rename connection lost', title: 'Build' })
+  expect(model.state.getSnapshot()).toMatchObject({ phase: 'connected', writable: true, renameFailed: true, title: 'Build' })
+  await model.rename('Other')
+  expect(model.state.getSnapshot()).toMatchObject({ writable: true, renameFailed: false, title: 'Other' })
   await model.dispose()
   await model.rename('Ignored')
-  expect(remote.rename).toHaveBeenCalledTimes(2)
+  expect(remote.rename).toHaveBeenCalledTimes(3)
 })
 
 it('classifies a discovery carrier failure as disconnected and supports explicit retry', async () => {
@@ -586,6 +588,20 @@ it('retains state when disposal overtakes successful allocation or a failed disc
     expect(model.state.getSnapshot()).toBe(before)
     expect(remote.follow).not.toHaveBeenCalled()
   }
+})
+
+it.each(['success', 'failure'])('keeps the newest title after an older rename settles with %s', async (outcome) => {
+  const { model, remote } = fixture()
+  await connected(model)
+  const earlier = Promise.withResolvers<RemoteResult<void>>()
+  vi.mocked(remote.rename).mockReturnValueOnce(earlier.promise)
+  const pending = model.rename('First')
+  await model.rename('Second')
+  if (outcome === 'success') earlier.resolve(success(undefined))
+  else earlier.reject(new Error('temporary'))
+  await pending
+  expect(model.state.getSnapshot()).toMatchObject({ title: 'Second', info: { title: 'Second' }, renameFailed: false })
+  await model.dispose()
 })
 
 it('ignores a successful rename after the view is disposed', async () => {
@@ -701,4 +717,29 @@ it('exposes a localized permission denial and clears the retained view', async (
     phase: 'failed', writable: false, error: 'User terminal access requires current user qualification and writable project authorization.',
     render: undefined, info: undefined, title: undefined, environment: undefined,
   })
+})
+
+it('stops allocation when the pending marker disappears during shell discovery', async () => {
+  const { remote, gateway } = fixture()
+  let pending = true
+  const allocation = { automatic: false, pending: () => pending, confirm: vi.fn() }
+  const model = new TerminalView(sessionId, remote, gateway, info.id, allocation)
+  cleanups.push(() => model.dispose())
+  const shells = Promise.withResolvers<Awaited<ReturnType<TerminalRemote['shells']>>>()
+  vi.mocked(remote.shells).mockReturnValueOnce(shells.promise)
+  const started = model.refresh(true)
+  await expect.poll(() => vi.mocked(remote.shells).mock.calls.length).toBe(1)
+  pending = false
+  shells.resolve(success([info.shell]))
+  await started
+  expect(model.state.getSnapshot()).toMatchObject({ phase: 'failed', issue: 'missingTerminal' })
+  expect(remote.create).not.toHaveBeenCalled()
+  expect(allocation.confirm).not.toHaveBeenCalled()
+})
+
+it('exposes a plain rejection from discovery as failed terminal text', async () => {
+  const { remote, model } = fixture()
+  vi.mocked(remote.environment).mockRejectedValueOnce('discovery unavailable')
+  await model.refresh()
+  expect(model.state.getSnapshot()).toMatchObject({ phase: 'failed', error: 'discovery unavailable' })
 })

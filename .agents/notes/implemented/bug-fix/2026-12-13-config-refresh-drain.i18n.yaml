@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-config-refresh-drain.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-config-refresh-drain.md
+document:
+  en: 622466ffb97740c3a36f039e6be820663b51727b
+  zh: d5020a2d2f28e89a592155a90574f636d4762e2f
+/agent-note-configuration-refresh-completion:
+  en: 0ac1ebfa4eac1ffb
+  zh: 740093726d19a26d
+/agent-note-configuration-refresh-completion/problem:
+  en: 6f97185a4cde531f
+  zh: cccffc557aa16528
+/agent-note-configuration-refresh-completion/decision:
+  en: 51d526742bf59e70
+  zh: 74512bb853efd296
+/agent-note-configuration-refresh-completion/alternatives-considered:
+  en: e261660d1b896c20
+  zh: b62dbdfa40010d0e
+/agent-note-configuration-refresh-completion/consequences:
+  en: a4ec25ac86e8c924
+  zh: 7f4314f20430e9e3

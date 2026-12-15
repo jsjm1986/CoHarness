@@ -2,11 +2,11 @@
 
 English | [中文](agent-team.zh.md)
 
-Types shared by the experimental implicit-root Team domain, model tools, and host adapters. The [Agent Teams Agent Note](../../.agents/notes/implemented/feature/2026-08-05-agent-teams.md) owns identity, mailbox, task, and shared-checkout decisions; this page records the literal durable forms from [`packages/experimental/agent-team/src/types.ts`](../../packages/experimental/agent-team/src/types.ts).
+The `agentTeam` projection tracks Team mode and the shared task board. The [type declarations](../../packages/experimental/agent-team/src/types.ts) also include historical records so existing logs remain readable. See the [migration note](../../.agents/notes/implemented/architecture/2026-11-15-agent-teams-v2-migration.md) for the event versions.
 
 ## Identity and roster
 
-`TeamId` is the root `SessionId` under a distinct [brand](core.md#branded-ids). `TeamTaskId` is Team-local and monotonically allocated as `task-<n>`; `TeamMessageId` is globally random. A teammate's Session id remains its persistent identity, while `name` is an immutable model/UI label.
+`TeamId` is the root `SessionId` under a distinct [brand](core.md#branded-ids). Each Team allocates `TeamTaskId` values in increasing `task-<n>` order. The Lead’s subagent catalog identifies teammates by Session ID and name. `TeamMemberSnapshot` below describes historical `team/member` events.
 
 ```ts type-equiv
 /** Historical roster value written by earlier Team builds on every teammate lifecycle change. */
@@ -21,11 +21,11 @@ interface TeamMemberSnapshot {
 }
 ```
 
-Every member starts in `provisioning` and reaches exactly one terminal roster phase, `active` or `failed`. Roster `running`/`inactive` status is derived separately and never rewrites this record.
+Named continuable subagents are `active` members. The phases `provisioning` and `failed` occur only in historical roster records. A member’s running status is separate from this phase.
 
 ## Durable mailbox
 
-The Lead Session first stores the complete queued message. A target receipt is acknowledged only after its pending inbox item or recorded user message is durable, leaving queued-minus-delivered as the recovery mailbox.
+`send_message` resolves the recipient and calls `ctx.subagents.sendMessage` to deliver to the target Agent’s inbox. The historical `team/message/queued` and `team/message/delivered` events describe the earlier mailbox. Current sends do not write these events.
 
 ```ts type-equiv
 /** One peer message recorded by the historical Team mailbox. */
@@ -38,7 +38,7 @@ interface TeamMessageSnapshot {
 }
 ```
 
-The target Session keeps message identity and sender attribution on both the pending inbox item and the eventual user message. Folding that source across inbox and history is the target-side de-duplication key; the model-visible framing repeats the id and sender.
+`TeamMessageSource` records sender attribution and the `TeamMessageId` of a historical mailbox delivery.
 
 ```ts type-equiv
 /** Source recorded by a target Session for one historical Team mailbox delivery. */
@@ -77,7 +77,7 @@ interface TeamTaskSnapshot {
 
 ## Replay
 
-`foldTeam()` replays one root Session into the roster, task board, and queued-minus-delivered mailbox that every Team operation reads. It selects records by `TeamId`, so events inherited by an ordinary fork retain the ancestor id and never enter the new root's state. Session event `seq` and `time` remain the ordering and timing record; Team snapshots do not duplicate them. Roster and task reads reach callers as views that add owner name, readiness, and write-scope warnings, while pending mail stays internal to delivery and recovery. The package [README](../../packages/experimental/agent-team/README.md) owns operation, authorization, recovery, and limit behavior.
+The `agentTeam` projection reads `team/mode` and `team/task` from the Lead Session. It ignores inherited mode selections and tasks belonging to a different `TeamId`. It reads task versions 1 and 2. Current writers emit version 2. The [package reference](../../packages/experimental/agent-team/README.md) describes task operations and limits.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 

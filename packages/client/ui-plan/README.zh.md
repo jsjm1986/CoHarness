@@ -29,6 +29,7 @@ chip 携带无障碍描述 "Plan mode on, press to turn off"。准入失败（`m
 
 -----
 
+<a id="model-experience"></a>
 ## 模型体验
 
 间接地，通过 chip 派发的 `/plan off` 命令行：`dsh-plan-mode` 拥有该命令行驱动的模型可见 policy 段、退出工具 schema 与已记录状态。
@@ -53,5 +54,3 @@ chip 携带无障碍描述 "Plan mode on, press to turn off"。准入失败（`m
 无。
 
 </details>
-
-<a id="model-experience"></a>

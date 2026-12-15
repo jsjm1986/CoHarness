@@ -403,15 +403,28 @@ it.each(['macos', 'windows'] as const)('records %s overlapping keys in either or
   expect(f.registry.catalog.getSnapshot()[0]?.binding).toEqual({ code: 'KeyA', secondCode: 'KeyJ', modifiers: ['control', 'alt', 'shift', 'meta'] })
 })
 
+it.each(['macos', 'windows'] as const)('exits %s recording with bare Escape without saving', async (platform) => {
+  const f = await mount({ platform })
+  const recorder = screen.getByRole('button', { name: en.record })
+  await waitFor(() => { expect(document.activeElement).toBe(recorder) })
+  const key = { code: 'Escape', key: 'Escape' }
+  expect(fireEvent.keyDown(recorder, key)).toBe(false)
+  fireEvent.keyUp(recorder, key)
+  expect(f.onClose).toHaveBeenCalledOnce()
+  expect(f.storage.write).not.toHaveBeenCalled()
+  expect(f.onError).not.toHaveBeenCalled()
+  expect(f.onSaved).not.toHaveBeenCalled()
+})
+
 it.each(['macos', 'windows'] as const)('rejects %s fixed-action keys and their overlapping chords without replacing the current binding', async (platform) => {
   const f = await mount({ platform })
   const recorder = screen.getByRole('button', { name: en.record })
   await waitFor(() => { expect(document.activeElement).toBe(recorder) })
   expect(screen.queryByRole('button', { name: 'Cancel recording' })).toBeNull()
   expect(recorder.getAttribute('aria-describedby')).toBeTruthy()
-  expect(document.getElementById(recorder.getAttribute('aria-describedby')!)?.textContent).toBe('')
+  expect(document.getElementById(recorder.getAttribute('aria-describedby')!)?.textContent).toBe(en['desktop-record-help'])
   for (const input of [
-    { code: 'Escape', key: 'Escape' }, { code: 'Enter', key: 'Enter' },
+    { code: 'Enter', key: 'Enter' },
     { code: 'Enter', key: 'Enter', shiftKey: true }, { code: 'Enter', key: 'Enter', ctrlKey: true },
     { code: 'Enter', key: 'Enter', metaKey: true }, { code: 'ArrowUp', key: 'ArrowUp' },
     { code: 'ArrowDown', key: 'ArrowDown' }, { code: 'Slash', key: '/' }, { code: 'Digit2', key: '@', shiftKey: true },
@@ -565,4 +578,20 @@ it.each(['macos', 'windows'] as const)('retains %s Web Escape cancellation, Tab 
   expect(f.onClose).toHaveBeenCalledOnce()
   expect(f.storage.write).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: 'Cancel recording' })).toBeNull()
+})
+
+it.each([true, false])('reports an unconfirmed shortcut edit only while mounted (mounted=%s)', async (mounted) => {
+  const change = Promise.withResolvers<ShortcutSaveResult>()
+  const result = vi.fn(() => change.promise)
+  const f = await mount({ result })
+  const recorder = screen.getByRole('button', { name: 'Press a shortcut' })
+  recorder.focus()
+  fireEvent.keyDown(recorder, { code: 'KeyJ', key: 'j', metaKey: true })
+  fireEvent.keyUp(recorder, { code: 'KeyJ' })
+  expect(result).toHaveBeenCalledOnce()
+  if (!mounted) f.view.unmount()
+  await act(async () => { change.reject(new Error('reply unavailable')) })
+  if (mounted) expect(f.onError).toHaveBeenCalledWith(en['save-unknown'])
+  else expect(f.onError).not.toHaveBeenCalled()
+  expect(f.onSaved).not.toHaveBeenCalled()
 })

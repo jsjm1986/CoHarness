@@ -119,6 +119,8 @@ export class FileSettingsProvider extends SettingsProvider {
    * this cache are no-ops, which is also the self-write suppression.
    */
   private text: string | undefined
+  /** Only the serialized persist phase advances this counter, including same-value saves. */
+  private writes = 0
   /**
    * Single exclusive operation chain: watcher reloads and document writes run
    * one at a time in queue order (settled tail), so a write can never render
@@ -182,10 +184,20 @@ export class FileSettingsProvider extends SettingsProvider {
   protected override withWriteTransaction<T>(operation: () => T | Promise<T>): Promise<T> {
     return this.enqueue(async () => {
       await mkdir(dirname(this.spec.filename), { recursive: true, mode: 0o700 })
-      return withFileLock(this.spec.filename, async () => {
-        await this.reconcileFromDisk()
-        return operation()
-      })
+      const before = this.writes
+      let committed: { result: T } | undefined
+      try {
+        return await withFileLock(this.spec.filename, async () => {
+          await this.reconcileFromDisk()
+          const result = await operation()
+          if (this.writes !== before) committed = { result }
+          return result
+        })
+      } catch (error) {
+        if (committed === undefined) throw error
+        this.ctx.logger.warn('settings-file: settings saved but the writer lock could not be released. Further writes may be blocked. %s', error)
+        return committed.result
+      }
     })
   }
 
@@ -195,6 +207,7 @@ export class FileSettingsProvider extends SettingsProvider {
       : this.renderJson(ns, section)
     await writeFileAtomic(this.spec.filename, output, { mode: 0o600, dirMode: 0o700 })
     this.text = output
+    this.writes++
   }
 
   /** Queue one exclusive document operation behind every earlier one. */

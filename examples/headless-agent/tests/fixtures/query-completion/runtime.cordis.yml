@@ -1,0 +1,7 @@
+- id: llm-deepseek
+  disabled: true
+- id: sdk-jsonrpc-server
+  inject: [sdkAppStartup, loader, queryCompletionReady]
+- insert:
+    - id: query-completion
+      name: './plugin.mjs'

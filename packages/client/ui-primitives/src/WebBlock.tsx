@@ -52,6 +52,8 @@ export interface WebBlockLabels {
   http: string
   /** Fetch-content truncation label. */
   contentTruncated: string
+  /** Shown when a successful transfer yielded no usable body conversion. */
+  bodyOmitted: string
   /** Labels forwarded to an answer's Markdown renderer. */
   markdown: MarkdownLabels
 }
@@ -78,6 +80,8 @@ export interface WebFetchBlockProps {
   url: string
   /** HTTP status code of the fetched response. */
   statusCode: number
+  /** True when the body was omitted because text conversion was unavailable. */
+  bodyOmitted?: boolean
   /** True when the provider or the output cap cut the fetched content. */
   truncated: boolean
   /** Extra class merged onto the wrapper (callers position; this component draws). */
@@ -208,12 +212,13 @@ function WebSearchBlock({ answer, sources, truncated, className, labels: copy }:
  * @param props - see {@link WebFetchBlockProps}.
  * @returns the fetch card element.
  */
-function WebFetchBlock({ url, statusCode, truncated, className, labels: copy }: WebFetchBlockProps) {
+function WebFetchBlock({ url, statusCode, bodyOmitted, truncated, className, labels: copy }: WebFetchBlockProps) {
   return (
     <div className={clsx(css.block, css.fetch, className)} data-web="fetch">
       <SafeLink url={url} label={url} className={css.fetchUrl} />
       <div className={css.fetchMeta}>
         <span className={css.status}>{copy.http} {statusCode}</span>
+        {bodyOmitted && <span className={css.truncated}>{copy.bodyOmitted}</span>}
         {truncated && <span className={css.truncated}>{copy.contentTruncated}</span>}
       </div>
     </div>

@@ -62,7 +62,7 @@ export async function planPatch(
       }
     } catch (error) {
       if (!(error instanceof FsError)) throw error
-      result.refusals.push({ operation: record, failure: patchFailure(sandbox, request.sandboxPolicy, error, failurePath) })
+      result.refusals.push({ operation: record, failure: patchFailure(sandbox, exec, request.sandboxPolicy, error, failurePath) })
     }
   }
   return result
@@ -96,15 +96,16 @@ export function destinationIntent(ctx: Context, exec: ToolExecution, target: FsT
 /**
  * Preserve filesystem codes while applying the existing model-facing error policy.
  * @param sandbox - shared denial mapper.
+ * @param exec - context for the denial message.
  * @param policy - policy supplied by the request.
  * @param error - expected filesystem failure.
  * @param path - display path whose operation failed.
  * @returns the remediated code and message; unexpected mapper defects reject.
  */
 export function patchFailure(
-  sandbox: FsSandboxController, policy: SandboxExecutionPolicy | undefined, error: FsError, path: string,
+  sandbox: FsSandboxController, exec: ToolExecution, policy: SandboxExecutionPolicy | undefined, error: FsError, path: string,
 ): PatchFailure {
-  const mapped = remediateFsError(sandbox.mapError(error, policy), path)
+  const mapped = remediateFsError(sandbox.mapError(error, policy, exec), path)
   return { code: mapped.code, message: mapped.message }
 }
 

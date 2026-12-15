@@ -29,11 +29,11 @@ export function desktopEntryFields(text: string): Readonly<Record<string, string
 /**
  * Resolve XDG application and icon roots in desktop precedence order.
  * @param home - user's home directory.
- * @param env - desktop environment values.
+ * @param env - desktop environment values. An unset or empty `XDG_DATA_HOME` uses `.local/share` under `home`.
  * @returns data-home followed by system data directories.
  */
 export function desktopDataDirectories(home: string, env: Readonly<Record<string, string | undefined>>): readonly string[] {
-  return [env.XDG_DATA_HOME ?? join(home, '.local', 'share'),
+  return [env.XDG_DATA_HOME || join(home, '.local', 'share'),
     ...(env.XDG_DATA_DIRS ?? '/usr/local/share:/usr/share').split(':').filter(Boolean)]
 }
 

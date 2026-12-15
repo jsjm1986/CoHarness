@@ -59,6 +59,21 @@ it('flushes final recording bytes, bounds timer overshoot and closes audio resou
   expect(b.close).toHaveBeenCalledOnce()
 })
 
+it.each([false, true])('preserves the conversion outcome when closing fails (conversion error=%s)', async (failed) => {
+  const b = captureFixture()
+  const conversion = new Error('conversion failed')
+  const closing = new Error('close failed')
+  b.close.mockRejectedValueOnce(closing)
+  if (failed) b.decoding.mockRejectedValueOnce(conversion)
+  await b.recording.start()
+  const result = b.recording.stop(1)
+  if (failed) await expect(result).rejects.toBe(conversion)
+  else await expect(result).resolves.toEqual(encodeWave(new Float32Array([0.5, -0.5])))
+  expect(b.disposed).toHaveBeenCalledOnce()
+  await expect(b.recording.dispose()).rejects.toBe(closing)
+  expect(b.close).toHaveBeenCalledOnce()
+})
+
 it.each([{ empty: true }, { recorderError: true }, { constructError: true }])('releases failed capture resources: %j', async (options) => {
   const b = captureFixture(options)
   if (options.constructError) await expect(b.recording.start()).rejects.toThrow('recorder unavailable')

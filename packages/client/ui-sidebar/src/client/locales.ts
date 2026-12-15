@@ -2,7 +2,8 @@
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
-  'session.new': '新会话',
+  'workbench.exit': '退出工作台',
+  'session.new': '新建会话',
   'session.new.label': '新建会话',
   'panels.label': '面板',
   'toggle.open': '打开侧边栏',
@@ -14,6 +15,7 @@ export type SidebarKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  'workbench.exit': 'Exit workbench',
   'session.new': 'New Session',
   'session.new.label': 'New session',
   'panels.label': 'Panels',

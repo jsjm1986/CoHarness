@@ -188,11 +188,28 @@ describePg('Gateway maintenance control', () => {
     await expect(maintenance.beginRestore(null)).rejects.toMatchObject({ status: 409, message: 'writers-not-quiesced' })
   })
 
-  it('excludes offline nodes from quiesce and resurrects a heartbeating one', async () => {
+  it.each([
+    [0n, 0, false],
+    [1n, 2, false],
+    [1n, -1, false],
+    [1n, 0, true],
+  ] as const)('checks a fresh heartbeat through an offline declaration (epoch %s, writes %s)', async (epoch, writes, ready) => {
+    const f = await fixture()
+    const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
+    await maintenance.enterMaintenance(null)
+    await maintenance.heartbeat(epoch, writes)
+    const node = await maintenance.setNodeStatus(null, f.context.nodeId, 'offline')
+    expect(node).toMatchObject({ status: 'offline', quiesced: ready })
+    expect((await maintenance.state()).writersQuiesced).toBe(ready)
+    await maintenance.heartbeat(1n, 0)
+    expect((await maintenance.state()).nodes).toMatchObject([{ status: 'active', quiesced: true }])
+  })
+
+  it('accepts an offline node with a stale zero count until it rejoins', async () => {
     const f = await fixture()
     const maintenance = new PostgresMaintenanceService(f.context, STALE_MS)
     const otherNode = (await pool.query<{ id: string }>(
-      'INSERT INTO harness.compute_nodes(organization_id,name,last_heartbeat_at) VALUES($1,$2,now()) RETURNING id',
+      "INSERT INTO harness.compute_nodes(organization_id,name,last_heartbeat_at,inflight_writes) VALUES($1,$2,now()-interval '2 minutes',0) RETURNING id",
       [f.organizationId, randomUUID()],
     )).rows[0]!.id
     await maintenance.enterMaintenance(null)
@@ -201,8 +218,10 @@ describePg('Gateway maintenance control', () => {
     const drained = await maintenance.setNodeStatus(f.admin.id, otherNode, 'offline')
     expect(drained.status).toBe('offline')
     expect((await maintenance.state()).writersQuiesced).toBe(true)
-    // A node that keeps heartbeating was declared offline prematurely; it
-    // rejoins writer accounting instead of silently corrupting the quiesce.
+    for (const count of [1, -1]) {
+      await pool.query('UPDATE harness.compute_nodes SET inflight_writes=$2 WHERE id=$1', [otherNode, count])
+      expect((await maintenance.state()).writersQuiesced).toBe(false)
+    }
     await pool.query(`UPDATE harness.compute_nodes SET status='active', last_heartbeat_at=now() WHERE id=$1`, [otherNode])
     expect((await maintenance.state()).writersQuiesced).toBe(false)
   })

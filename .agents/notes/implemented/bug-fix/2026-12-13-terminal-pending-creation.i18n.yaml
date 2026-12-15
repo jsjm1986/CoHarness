@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-terminal-pending-creation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-terminal-pending-creation.md
+document:
+  en: 161295358e2fb278d74922ddc1cdfdb9c440def9
+  zh: e188a1209753c4b5721bddc1f33c8d50a349c33c
+/agent-note-pending-terminal-creation:
+  en: 883fb30d3a8ded8d
+  zh: 8cfc69410878b25e
+/agent-note-pending-terminal-creation/problem:
+  en: 4af9ecaa7244195b
+  zh: 667d433ca06310a6
+/agent-note-pending-terminal-creation/decision:
+  en: 68b66af4c4fe43c7
+  zh: 336be1c1ae7ddc18
+/agent-note-pending-terminal-creation/alternatives-considered:
+  en: 6c31adfc83e5874f
+  zh: 86714cef64e88e88
+/agent-note-pending-terminal-creation/consequences:
+  en: 23e8a30608fa6bdd
+  zh: 770e7f123546f797

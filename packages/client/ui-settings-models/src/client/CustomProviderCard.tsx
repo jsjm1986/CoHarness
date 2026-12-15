@@ -128,18 +128,18 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
     && (routeId.startsWith('org-') || routeId.startsWith('project-'))
   const localId = props.scoped ? route.replace(/^rescue-/, '') : route
   const routeInvalid = route.length > 0 && (invalidRoute(localId, props.routePattern) || routeReserved)
-  const routeTaken = taken.includes(routeId)
+  const routeTaken = !committed && taken.includes(routeId)
   const normalizedBaseURL = baseURL.trim()
   const baseUrlInvalid = baseURL.length > 0 && !isHttpUrl(normalizedBaseURL)
   // Rows are checked by the same per-row validator the editor cards use, so a
   // bad row is named by its position here too. Capacities have route-level
   // fallbacks; what a route cannot default is at least one model.
   const modelFailure = validatePiAiModels(models)
-  const keyFailure = apiKeyFailure(keyDraft)
   // The typed key with paste whitespace removed. A blank field yields an empty
   // string, which the create path reads as "no key supplied" — a route may
   // legitimately authenticate through the provider's own ambient discovery.
   const keyValue = keyDraft.trim()
+  const keyFailure = committed && !keyValue ? 'keyRequired' : apiKeyFailure(keyDraft)
   const ready = routeId.length > 0 && !routeInvalid && !routeTaken
     && normalizedBaseURL.length > 0 && !baseUrlInvalid && models.length > 0 && modelFailure === undefined
     && keyFailure === undefined && (!props.scoped || keyValue.length > 0)
@@ -331,6 +331,7 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
         t={t}
         disabled={profileDisabled}
       />
+      {committed && !busy ? <p role="status" className={styles['advancedHint']}>{t('customKeyPending')}</p> : null}
       {failure !== undefined ? <p className={styles['error']}>{failure}</p> : null}
       {/* Only the gates with something to say render; the route-id gate has its
           own field-level hint, so its blocked state would print an empty line. */}
@@ -339,8 +340,8 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
         t={t}
         busy={busy}
         submitDisabled={disabled || !ready}
-        submitLabelKey="create"
-        submitBusyLabelKey="creating"
+        submitLabelKey={committed ? 'retry' : 'create'}
+        submitBusyLabelKey={committed ? 'onboardingSaving' : 'creating'}
         onCancel={() => { props.onClose(committed) }}
         onSubmit={() => { void create() }}
       />

@@ -14,7 +14,8 @@ try {
   if (args[0] === '--probe') {
     if (args.length !== 1) throw new Error('--probe takes no other arguments')
   } else {
-    const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
+    const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' })
+      .replace(process.platform === 'win32' ? /\r?\n$/ : /\n$/, '')
     if (args[0] === '--resolve') {
       if (args.length !== 1) throw new Error('--resolve takes no paths; it inspects the unmerged index')
       const resolved = resolveTranslationPairingConflicts(root, repositoryTranslationPairSource(root))

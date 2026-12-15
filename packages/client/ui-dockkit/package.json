@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-client-ui-dockkit",
-  "description": "Docking layout kit: split-tree engine with invertible operations, and the React components that render and drive it (zero cordis)",
+  "description": "A split-tree docking layout engine with invertible operations and React components. The package requires @deepseek-ai/cordis as a peer dependency.",
   "version": "0.2.1-rc.1.coharness.1",
   "publishConfig": {
     "access": "public"

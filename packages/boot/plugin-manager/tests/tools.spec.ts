@@ -279,7 +279,8 @@ it('tells the agent the next step for each change outcome it can act on', async 
     return (JSON.parse(resultText(await call({ action: 'set_bundle', target: 'bundle', enabled: true }))) as { nextStep?: string }).nextStep
   }
   expect(await outcome({ changed: true, application: 'applied' })).toBeUndefined()
-  expect(await outcome({ changed: false, application: 'cancelled' })).toContain('nothing changed')
+  expect(await outcome({ changed: false, application: 'cancelled', stage: 'install' })).toContain('no change to the profile')
+  expect(await outcome({ changed: true, application: 'cancelled', stage: 'enable' })).toContain('Profile changes remain')
   expect(await outcome({ changed: true, application: 'overridden' })).toContain('higher-priority layer')
   expect(await outcome({ changed: true, application: 'restart-required', restartReason: 'host-module' }))
     .toBe('Tell the user to restart DSH to apply this change: the change reaches modules DSH itself loaded.')

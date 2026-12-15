@@ -21,7 +21,7 @@ One document pins its verified Gateway account. The optional `onPrincipalChange`
 
 The withdrawn document waits for the browser's IndexedDB deletion result before reloading, including while an open connection blocks deletion. A terminal browser storage error is logged and the document reloads. Hydration remains scoped to the newly verified account.
 
-Authenticated Gateway HTML supplies a versioned account ID and Runtime target to pin this document before network initialization. Both event sockets and `host.describe` can open in parallel, but the description and both physical connections must succeed before business frames or connected baselines become visible. A different account or described Runtime withdraws the document. Present malformed input fails plugin load; absent input keeps the describe-first handshake. Fixture and explicit carriers ignore this HTTP input. Requests without an explicit runtime use that fixed target, including project activity pages, so another tab’s scope cookie cannot redirect them. Application-generated private preview and download URLs use `privateResourceUrl` to carry the same account and runtime checks through native navigation; public links remain unchanged.
+Authenticated Gateway HTML supplies a versioned account ID and Runtime target to pin this document before network initialization. Both event sockets and `host.describe` can open in parallel, but the description and both physical connections must succeed before business frames or connected baselines become visible. A different account or described Runtime withdraws the document. Present malformed input fails plugin load; absent input keeps the describe-first handshake. Fixture and explicit carriers ignore this HTTP input. Requests without an explicit runtime use that fixed target, including project activity pages, so another tab’s scope cookie cannot redirect them. Application-generated private preview and download URLs use `privateResourceUrl` to carry the same account and runtime checks through native navigation; public links remain unchanged. The preferences client requests JSON. A successful response with another media type reports an invalid response and keeps the account scope.
 
 `ConnectionHandle.documentIdentity` exposes the validated account and initial Runtime for namespacing browser state. It is absent for standalone pages, fixtures and explicit transports. Derived target handles share the originating document identity; it grants no target access.
 
@@ -31,9 +31,9 @@ The fetch wrapper identifies a native request rejection as `ApiTransportError` w
 
 ## Summary
 
-The package carries browser-to-Host Remote calls, exact Fetch responses, and connection generations. The Client plugin mounts `ctx.connection` with current-page loopback state, generic RPC, the active generation and its Host facts, observable recovery state, an immediate reconnect command, and the registration point for one generation source. A generation becomes visible when its source reports ready; source completion, failure, withdrawal, or an explicit stop clears it before `ConnectionController` applies its retry policy.
+`ctx.connection` provides browser–Host Remote calls, exact Fetch responses, page loopback state, Host details, recovery status and manual reconnect. One source publishes a generation when ready. Completion, failure, withdrawal or stop clears it before `ConnectionController` evaluates retries. Invalid start options can be corrected on the same handle. Each running loop has one consumer.
 
-A managed tab pins its initial `dshRuntime` before connecting; the Host must confirm it. Explicit document locations remain independent. See [browser environments](../../../gateway/docs/node-agent/browser/README.md).
+A managed tab pins its initial `dshRuntime` before connecting. The Host must confirm it. Explicit document locations remain independent. See [browser environments](../../../gateway/docs/node-agent/browser/README.md).
 
 ## Table of Contents
 

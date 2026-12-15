@@ -45,6 +45,18 @@ it('lists the caller\'s authorized targets in the menu and opens the chosen one'
   })
 })
 
+it('closes the open menu on a pointer press and click on the main card', async () => {
+  const { props } = fixture([])
+  render(<RemoteDesktopGuide {...props} />)
+  const card = screen.getByRole('button', { name: 'Remote desktop' })
+  fireEvent.click(card)
+  await screen.findByText(en.targetsEmpty)
+  fireEvent.pointerDown(card)
+  fireEvent.click(card)
+  expect(card.getAttribute('aria-expanded')).toBe('false')
+  expect(props.listTargets).toHaveBeenCalledOnce()
+})
+
 it('shows an empty-state explanation without an unavailable menu action', async () => {
   const { props } = fixture([])
   render(<RemoteDesktopGuide {...props} />)

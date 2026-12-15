@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 /** Host review thread cards, the outdated section, and the thread list rendered on their own. */
+import { createPortal } from 'react-dom'
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
@@ -329,6 +330,21 @@ describe('ThreadCard', () => {
 })
 
 describe('OutdatedThreads', () => {
+  it('keeps an unsent reply across a group fold until the reader cancels it', () => {
+    const thread = outdated({ viewerCanReply: true })
+    const view = render(<OutdatedThreads threads={[thread]} actions={actions({ writes: writes() })} t={t} />)
+    const reply = () => fireEvent.click(view.getByRole('button', { name: en['thread.replyPlaceholder'] }))
+    reply()
+    fireEvent.change(view.getByRole('textbox'), { target: { value: 'Unsent reply' } })
+    fireEvent.click(view.getByRole('button', { name: en['thread.collapse'] }))
+    expect(view.queryByRole('textbox')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: en['thread.expand'] }))
+    expect(view.getByRole('textbox')).toHaveProperty('value', 'Unsent reply')
+    fireEvent.click(view.getByRole('button', { name: en['review.cancel'] }))
+    reply()
+    expect(view.getByRole('textbox')).toHaveProperty('value', '')
+  })
+
   it('renders nothing without threads, folds on request, and opens again for a later jump to one of its threads', () => {
     const empty = render(<OutdatedThreads threads={[]} actions={actions()} t={t} />)
     expect(empty.container.textContent).toBe('')
@@ -349,6 +365,64 @@ describe('OutdatedThreads', () => {
 })
 
 describe('ThreadList', () => {
+  it('sets the initial file state even without a resize observer', () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    try {
+      const content = document.createElement('div')
+      content.setAttribute('inert', '')
+      const { view } = list({ background: { current: content } })
+      expect(content.hasAttribute('inert')).toBe(false)
+      view.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('observes the list itself when it is mounted directly in a shadow root', () => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = host.attachShadow({ mode: 'open' })
+    const observe = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      observe = observe
+      disconnect() {}
+    })
+    try {
+      const { props, view } = list()
+      view.rerender(createPortal(<ThreadList {...props} background={{ current: host }} />, root))
+      expect(observe).toHaveBeenCalledWith(root.querySelector('aside'))
+    } finally {
+      host.remove()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('moves focus out of the files when a resize changes the list into an overlay', () => {
+    const content = document.body.appendChild(document.createElement('div'))
+    const button = content.appendChild(document.createElement('button'))
+    const observed = new Map<Element, () => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: () => void) {}
+      observe(target: Element) { observed.set(target, this.callback) }
+      disconnect() { observed.clear() }
+    })
+    try {
+      const { view } = list({ background: { current: content } })
+      const pane = view.getByRole('complementary')
+      button.focus()
+      expect(content.hasAttribute('inert')).toBe(false)
+      pane.style.position = 'absolute'
+      observed.get(view.container)!()
+      expect(document.activeElement).toBe(pane)
+      expect(content.hasAttribute('inert')).toBe(true)
+      view.unmount()
+      expect(content.hasAttribute('inert')).toBe(false)
+      expect(observed.size).toBe(0)
+    } finally {
+      content.remove()
+      vi.unstubAllGlobals()
+    }
+  })
+
   function list(overrides: Partial<ThreadListProps> = {}) {
     const props: ThreadListProps = {
       entries: [], files: [], truncated: false, url: 'https://github.com/octo/demo/pull/7', filter: 'all', claim: false,
@@ -356,6 +430,16 @@ describe('ThreadList', () => {
     }
     return { props, view: render(<ThreadList {...props} />) }
   }
+
+  it.each([
+    ['Use `Map<K, V>` with `Promise<T>`', 'Use Map<K, V> with Promise<T>'],
+    ['Check left < middle and right > middle', 'Check left < middle and right > middle'],
+    ['```ts\nconst row: Item<T> = next()\n```', 'const row: Item<T> = next()'],
+  ])('preserves angle brackets in a plain excerpt of %s', (body, expected) => {
+    const thread = reviewThread({ comments: [reviewComment({ body })] })
+    const { view } = list({ entries: [{ thread, place: { kind: 'file' } }] })
+    expect(view.container.querySelector('[class*="excerpt"]')?.textContent).toBe(expected)
+  })
 
   it('says when there are no threads and when none pass the filter, with only the host link below them', () => {
     expect(list().view.getByText(en['thread.empty'])).toBeDefined()
@@ -372,7 +456,7 @@ describe('ThreadList', () => {
       { thread: reviewThread({ id: 'away' as ForgeThreadId, current: null, original: null }), place: { kind: 'elsewhere' } as const },
       { thread: reviewThread({ id: 'whole' as ForgeThreadId, subject: 'file', current: null, original: null }), place: { kind: 'file' } as const },
       { thread: reviewThread({ id: 'early' as ForgeThreadId, comments: [reviewComment({
-        body: '# Title\n> **Note** `code` [link](https://example.test) <sub>x</sub>', author: { login: 'ci', avatarUrl: null, bot: true } })] }),
+        body: '# Title\n> **Note** `code` [link](https://example.test) [note](docs/(v2)/details) ![chart](img(a(b)).png) <sub>x</sub>', author: { login: 'ci', avatarUrl: null, bot: true } })] }),
       place: { kind: 'line', side: 'L', startLine: 2, endLine: 4 } as const },
     ]
     const { view, props } = list({ entries })
@@ -381,7 +465,7 @@ describe('ThreadList', () => {
     expect(items.map(item => item.querySelector('[class*="meta"]')?.textContent)).toEqual([
       en['thread.fileLevel'], 'L2–4', 'R9', `Originally R2–3 · on ${OLD.slice(0, 7)} · 1 replies`, '',
     ])
-    expect(items[1]?.querySelector('[class*="excerpt"]')?.textContent).toBe('Title Note code link x')
+    expect(items[1]?.querySelector('[class*="excerpt"]')?.textContent).toBe('Title Note code link note chart x')
     expect(items[1]?.textContent).toContain(en['thread.bot'])
     expect(items[3]?.textContent).toContain(en['thread.outdatedTag'])
     expect(items[4]?.textContent).toContain(en['thread.elsewhereTag'])

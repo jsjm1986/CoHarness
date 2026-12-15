@@ -78,9 +78,9 @@ export interface KvUnitDescriptor {
  * events, no domain meaning. The unit does NOT serialize concurrent writes —
  * write ordering is the caller's responsibility (the domain layer runs one
  * write chain per unit); the unit only guarantees that each single call is
- * atomic on the medium and durable once resolved (a crash after resolution
- * followed by a re-open observes the write). Any call after {@link close}
- * rejects with `closed`.
+ * atomic on the medium and visible on reopen after a process restart.
+ * Persistence across an OS crash or power loss depends on the backend and
+ * filesystem sync guarantees. Any call after {@link close} rejects with `closed`.
  */
 export interface KvUnit {
   /**

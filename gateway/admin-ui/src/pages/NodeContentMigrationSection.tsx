@@ -92,7 +92,9 @@ function MigrationControls({target}: {target: string | undefined}) {
   }
 
   const label = choices?.items.find(row => row.id === Number(selected))?.name ?? `#${selected}`
-  const status = view?.sourceRetirement === 'retiring' ? t('项目已在本机内容库运行。旧数据库仍保留历史副本，或其处置仍待核验。','The project now uses local storage. The original database still retains a historical copy or its removal awaits verification.')
+  const canFinish = view?.storage === 'node' && view.canPublish && view.snapshot !== null
+  const status = canFinish ? t('项目存储已切换。请完成本机发布。','Storage has switched. Finish publication on this computer.')
+    : view?.sourceRetirement === 'retiring' ? t('项目已在本机内容库运行。旧数据库仍保留历史副本，或其处置仍待核验。','The project now uses local storage. The original database still retains a historical copy or its removal awaits verification.')
     : view?.storage === 'node' ? t('项目使用本机内容库。','This project uses local storage.')
     : view?.snapshot ? t('已准备副本。当前项目仍使用原存储。','A copy is prepared. The project still uses its original storage.')
     : t('项目使用原存储。','This project uses its original storage.')
@@ -111,10 +113,11 @@ function MigrationControls({target}: {target: string | undefined}) {
     </>}
     {view && <><p role="status">{status}</p>
       {view.blockers.length > 0 && <ul>{view.blockers.map(key => <li key={key}>{blockers[key][language]}</li>)}</ul>}
-      {view.storage==='node' && (view.sourceRetirement==='retiring' || view.sourceRetirement==='retired') &&
+      {!canFinish && view.storage==='node' && (view.sourceRetirement==='retiring' || view.sourceRetirement==='retired') &&
         <ProjectSourceReview key={view.nodeId+'/'+view.projectId+'/'+view.runtimeId} project={view} />}
       <div className="formActions">
         <Button type="button" disabled={busy} loading={actionInFlight==='check'} onClick={() => void run('check')}>{t('重新检查','Recheck')}</Button>
+        {canFinish && <Button type="button" variant="primary" disabled={busy} loading={actionInFlight==='publish'} onClick={() => void run('publish')}>{t('完成本机发布','Finish local publication')}</Button>}
         {view.storage==='shared' && <><Button type="button" disabled={busy || !view.canPrepare} loading={actionInFlight==='prepare'} onClick={() => void run('prepare')}>{view.snapshot ? t('重新准备副本','Prepare a fresh copy') : t('准备副本','Prepare copy')}</Button>
         {view.snapshot && <Button type="button" variant="primary" disabled={busy || !view.canPublish} onClick={() => setConfirm(true)}>{t('切换项目存储','Switch project storage')}</Button>}
         </>}

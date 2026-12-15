@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/todo.md
 document:
-  en: 2d0b55137016dbe6654775c29949b4793f0ecb62
-  zh: a251da854c870ca3a24e8fca3ff0c9b284a2a833
+  en: 5757f011afb91b2d99b16c41a808a2f1ad60e694
+  zh: dba696895ef353c9c43175ce0b58640049210f77
 /todo:
   en: 171edd35c5357625
   zh: 2e00e734d78df545
 /todo/todoitem-one-list-entry:
-  en: b82b516e9ffe9bcc
-  zh: 6f384159e179daf6
+  en: d669fb7ad3aa227d
+  zh: 38477530b11c3693
 /todo/durable-event:
   en: c5f2a4c1a5f3be8b
   zh: c028b47d5d77b882

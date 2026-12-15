@@ -132,6 +132,20 @@ it('asks the panel for fullscreen once the stream is live and visible', async ()
   expect(f.setPanelMode).toHaveBeenCalledExactlyOnceWith('fullscreen')
 })
 
+it('honors an exit after the tab first becomes live in an already fullscreen panel', async () => {
+  const f = fixture(true)
+  const info = f.props.useTabInfo()
+  let fullscreen = true
+  f.props.useTabInfo = () => ({ ...info, sidebar: { ...info.sidebar, fullscreen } })
+  const view = renderBody(f)
+  await waitFor(() => { expect(f.openScreen).toHaveBeenCalled() })
+  expect(f.setPanelMode).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: en.exitFullscreen }))
+  fullscreen = false
+  view.rerender(<RemoteDesktopBody {...(f.props as ComponentProps<typeof RemoteDesktopBody>)} />)
+  expect(f.setPanelMode).toHaveBeenCalledExactlyOnceWith('push')
+})
+
 it('retunes the live screen from the zoom and quality chrome', async () => {
   const f = fixture(true)
   renderBody(f)

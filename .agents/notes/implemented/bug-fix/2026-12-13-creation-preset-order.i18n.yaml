@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-creation-preset-order.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-creation-preset-order.md
+document:
+  en: 07498d1a8f8f3f179725994f85d54b0b7e6de053
+  zh: f52657e4f84af47058d83ed02099fc86d9bc6ae0
+/agent-note-ordering-preset-selections-and-session-creation:
+  en: 1b6648e7f05c6f9c
+  zh: 7368eb1e61cc7984
+/agent-note-ordering-preset-selections-and-session-creation/problem:
+  en: 29803160ddfadc7e
+  zh: 3804713eea999b4c
+/agent-note-ordering-preset-selections-and-session-creation/decision:
+  en: 15f39e1d1f3ce4ea
+  zh: 035c19292b578643
+/agent-note-ordering-preset-selections-and-session-creation/alternatives-considered:
+  en: 0e6145fa777b1bb9
+  zh: 2c8232938eb5af61
+/agent-note-ordering-preset-selections-and-session-creation/consequences:
+  en: 3c2918b689908e23
+  zh: 1fc399bea479a4b5

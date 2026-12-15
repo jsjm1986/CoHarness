@@ -1561,6 +1561,7 @@ export class SessionRuntimePool implements ISessions {
   }
   async search(
     query: string, signal: AbortSignal, progress?: (value: SessionSearchProgress) => void,
+    archived?: boolean,
   ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>> {
     const active = AbortSignal.any([signal, this.lifetimeController.signal])
     active.throwIfAborted()
@@ -1579,7 +1580,7 @@ export class SessionRuntimePool implements ISessions {
     }
     progress?.(snapshot())
     await Promise.all(entries.map(async (entry) => {
-      const result = await entry.runtime.search(query, active)
+      const result = await entry.runtime.search(query, active, undefined, archived)
       active.throwIfAborted()
       results.set(entry, result)
       progress?.(snapshot())
@@ -1590,7 +1591,7 @@ export class SessionRuntimePool implements ISessions {
     if (items.length === 0 && !hasMore && failure !== undefined) return failure
     return { ok: true, value: { items: [...items], hasMore } }
   }
-  fork(opts: { sessionId: SessionId; atSeq?: number; increaseTitle?: boolean }): Promise<SessionId> {
+  fork(opts: Parameters<ISessions['fork']>[0]): Promise<SessionId> {
     const owner = this.ownerFor(opts.sessionId)
     if (owner === undefined) return Promise.reject(new Error(`unknown session ${opts.sessionId}`))
     return owner.runtime.fork({ ...opts, sessionId: this.originalId(opts.sessionId, owner) }).then(id => clientSessionKey(owner.target, id))

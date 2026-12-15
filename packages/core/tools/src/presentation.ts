@@ -386,4 +386,6 @@ export interface WebFetchResultView {
    * truncation the model-facing text also reflects).
    */
   truncated: boolean
+  /** True when the body was omitted because text conversion was unavailable. */
+  bodyOmitted?: boolean
 }

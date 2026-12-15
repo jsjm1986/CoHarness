@@ -399,7 +399,9 @@ function cronTimeText(
   parsed: ParsedCron,
   t: CronDescriptionTranslator,
 ): { interval: boolean; text: string; joined: string } {
-  const step = parsed.minutes.unrestricted ? undefined : cronFullRangeStep(parsed.minutes.values, 0, 59)
+  // A cron field starts again at zero, so a non-divisor leaves a shorter final gap.
+  const minuteStep = parsed.minutes.unrestricted ? undefined : cronFullRangeStep(parsed.minutes.values, 0, 59)
+  const step = minuteStep !== undefined && 60 % minuteStep === 0 ? minuteStep : undefined
   if (parsed.hours.unrestricted) {
     if (parsed.minutes.unrestricted) {
       return { interval: true, text: t('cron.time.everyMinute'), joined: t('cron.time.joinedEveryMinute') }
@@ -440,7 +442,7 @@ function cronTimeText(
   // reads as `Every 2 hours` rather than naming its zero minute.
   const hourStep = cronFullRangeStep(parsed.hours.values, 0, 23)
   if (parsed.minutes.values.length === 1 && cronElementAt(parsed.minutes.values, 0) === 0
-    && hourStep !== undefined && hourStep >= 2) {
+    && hourStep !== undefined && hourStep >= 2 && 24 % hourStep === 0) {
     return {
       interval: true,
       text: t('cron.time.everyNHours', { count: hourStep }),

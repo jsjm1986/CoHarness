@@ -98,6 +98,7 @@ async function exists(path: string): Promise<boolean> {
 
 /**
  * Install the application-owned payload locally, retaining a complete previous tree on copy failure.
+ * A matching installation with a missing component requires repair to preserve user-added packages.
  * @param source - Payload carried by the current CoHarness installation.
  * @param root - Fixed primary runtime directory under the Harness home.
  * @returns Paths into the installed payload; no PATH or package-manager configuration is changed.
@@ -128,7 +129,19 @@ async function installPayload(source: string, root: string): Promise<WorkspaceDe
   if (!await exists(root) && await exists(previous)) await rename(previous, root)
   if (await exists(join(root, 'runtime.json')) && JSON.stringify(await readPrimaryRuntime(root)) === JSON.stringify(manifest)) {
     const paths = workspaceDependencyPaths(root, manifest)
-    for (const path of [paths.python, paths.node, paths.pnpm, paths.pythonPackages, paths.nodePackages]) await stat(path)
+    for (const path of [paths.python, paths.node, paths.pnpm, paths.pythonPackages, paths.nodePackages]) {
+      try {
+        await stat(path)
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
+        throw new Error(
+          `primary runtime: incomplete installation at ${root}. Missing component: ${path}. `
+          + 'Ask the operator to restore the component or move the installation aside to preserve added packages, then retry.',
+          { cause: error },
+        )
+      }
+    }
     return paths
   }
   const staging = await mkdtemp(join(dirname(root), '.primary-runtime-'))

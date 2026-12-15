@@ -78,11 +78,11 @@ with DeepSeekHarness(
 
 `provider` 选择指定 Cordis 组合所注册的提供方路由；`model` 是该适配器解析出的模型 ID。`reasoning_effort` 是该确切路由可选的非空适配器自有标识符；省略时保留模型自身的默认值。`max_tokens` 是一个可选的正整数，用于限制根 agent 及其进程内后代在每次请求中输出的 token 数量；省略该参数时，由提供方的默认行为决定输出上限。缺少适配器、模型不可用或推理强度不受支持时，初始化会在提示词运行前拒绝。压缩（compaction）摘要继续使用压缩插件单独配置的上限。内置默认组合注册 `deepseek-official`。自定义组合可以挂载 `llm-pi-ai`，在其中配置各提供方专属的凭据和端点，并选择 pi-ai 已安装 catalog 中存在的任意提供方／模型组合。
 
-随附的 `sdk-minimal` profile 是独立显式配置树，而不是 `dsh-base` 上的 overlay。使用 `profile="sdk-minimal"` 选择它；普通 `model` 参数是唯一运行时模型选择，也适用于不在适配器建议目录中的模型 ID。它只提供按平台选择的持久 shell、本地执行与 JSONL 会话；文件系统工具、设置、托管凭据、遥测、Web 工具与完整默认工具清单仍由独立的完整 `sdk` 与 `web` profile 提供。
+使用 `profile="sdk-minimal"` 选择独立的精简配置。由 `model` 参数指定运行时模型，也可以使用适配器建议目录之外的模型 ID。该配置包含按平台选择的持久 shell、本地执行、JSONL 会话、本地文件系统服务与工作目录控制。文件工具启用图片读取，关闭文本读取、写入和编辑。完整的 `sdk` 和 `web` 配置另提供更多工具、设置、托管凭据及遥测。
 
 ## 结果与通知
 
-同一会话的运行请求跨线程串行执行。同步通知回调若对本线程正在运行的会话再次调用 `run()`，会引发 `RuntimeError`。回调可以运行其他会话。SDK 会替换子进程标准错误中的无效 UTF-8 并继续读取诊断信息。标准输出仍要求有效的 UTF-8。
+同一会话的运行请求跨线程串行执行。同步通知回调若对本线程正在运行的会话再次调用 `run()`，会引发 `RuntimeError`。回调可以运行其他会话，但目标会话忙碌时会等待。请求超时从获得会话锁后才开始计时，无法限制等待锁的时长。为避免回调相互等待，先将跨会话工作排队，等回调返回后再等待结果。SDK 会替换子进程标准错误中的无效 UTF-8 并继续读取诊断信息。标准输出仍要求有效的 UTF-8。
 
 `Session.run()` 的活动区间从收到提示词已入队的 `agent/inbox/spliced` 通知时开始，到整个 agent 下一次进入空闲状态时结束，并返回 `RunResult(session_id, final_response, finish_reason, events, notifications)`。会话检查点策略决定已入队提示词何时落盘。`final_response` 是该区间内根会话最后提交的助手文本。`finish_reason` 是最后一个根会话 `turn/end` 的 `kind`，例如 `completed`、`max-tokens` 或 `error`；没有轮次结束时为 `None`。缺少字符串 `data.reason.kind` 的 `turn/end` 违反协议，并会抛出 `SdkProtocolError`。
 

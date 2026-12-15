@@ -168,3 +168,9 @@ it('keeps reads bounded if an inventory grows after its initial size check', () 
   syncBuiltinESMExports()
   expect(() => readManagedDataPaths(file)).toThrow('exceeds its readable size')
 })
+
+it('rejects an empty owner before creating an inventory directory', () => {
+  const { root, file } = fixture()
+  expect(() => { registerManagedDataPath({ owner: '', kind: 'file', path: join(root, 'data') }, file) }).toThrow(/owner must not be empty/)
+  expect(fs.existsSync(join(root, 'private'))).toBe(false)
+})

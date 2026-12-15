@@ -1,9 +1,11 @@
-import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { UserDocId } from '@deepseek-ai/dsh-userdoc'
-import { listTrash, purgeDocument, purgeDueDocuments, restoreDocument, trashDocument } from '../src/trash.ts'
+import {
+  listTrash, purgeDocument, purgeDueDocuments, readLegacyTrashRecords, restoreDocument, trashDocument,
+} from '../src/trash.ts'
 
 interface Manifest {
   version: number
@@ -24,6 +26,25 @@ async function recoverableDocument() {
   if (typeof hidden !== 'string') throw new Error('The seeded document has no hidden file.')
   return { root, original, incoming, path, hidden, manifest }
 }
+
+it('reads signed file times without relaxing the trash retention clock', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-trash-times-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const directory = join(root, '.dsh-trash')
+  await mkdir(directory)
+  const record = {
+    docId: 'old.txt', directoryId: '', name: 'old.txt', modifiedAt: -1250.5, bytes: 2, mediaType: 'text/plain',
+    trashedAt: 1, purgeAfter: 100, trashPath: join(directory, '00000000-0000-4000-8000-000000000001.bin'),
+  }
+  const save = (values: Partial<typeof record>) =>
+    writeFile(join(directory, 'manifest.json'), JSON.stringify({ version: 1, records: [{ ...record, ...values }] }))
+  await save({})
+  await expect(readLegacyTrashRecords(root)).resolves.toEqual([record])
+  for (const invalid of [{ trashedAt: -1 }, { purgeAfter: 0 }, { modifiedAt: Number.NaN }]) {
+    await save(invalid)
+    await expect(readLegacyTrashRecords(root)).rejects.toMatchObject({ code: 'DOCUMENT_TRASH_NOT_FOUND' })
+  }
+})
 
 const corruptions: Array<{ name: string; corrupt: (manifest: Manifest) => unknown }> = [
   { name: 'unknown version', corrupt: manifest => ({ ...manifest, version: 2 }) },

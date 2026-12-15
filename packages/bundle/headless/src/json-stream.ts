@@ -51,8 +51,8 @@ interface BoundState {
 /** Truncate one UTF-8 string to `maxBytes`, dropping a split trailing character. */
 function truncateUtf8(text: string, maxBytes: number): string {
   const buffer = Buffer.from(text, 'utf8').subarray(0, maxBytes)
-  const decoded = buffer.toString('utf8')
-  return decoded.endsWith('\uFFFD') ? decoded.slice(0, -1) : decoded
+  // Leave an incomplete tail buffered. A literal replacement character or leading BOM belongs to the text.
+  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(buffer, { stream: true })
 }
 
 /** Cap one object key, flagging the payload when it was cut. */

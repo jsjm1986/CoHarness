@@ -512,11 +512,6 @@ function QuestionFlow({ pending, active, t, useStore, useQuestionCard, actions }
                       aria-label={display.label}
                       disabled={locked}
                       onClick={() => { choose(option.label) }}
-                      onKeyDown={(event) => {
-                        if (event.key !== 'Enter') return
-                        event.preventDefault()
-                        submitDrafts(drafts)
-                      }}
                     >
                       {question.multiSelect === true
                         ? (

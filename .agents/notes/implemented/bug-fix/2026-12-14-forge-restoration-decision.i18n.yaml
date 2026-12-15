@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-14-forge-restoration-decision.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-14-forge-restoration-decision.md
+document:
+  en: 16084c12ba2dd4db285342704a779a4a8d3af567
+  zh: 34028b6c41ad10ea57f8886ee3ba7e55bb1ef94a
+/agent-note-one-decision-per-forge-restoration-wait:
+  en: 20c712fdd2622128
+  zh: 8b59926bfdc4d251
+/agent-note-one-decision-per-forge-restoration-wait/problem:
+  en: 88a8a2c850f3b3f2
+  zh: a266427116b1a5b4
+/agent-note-one-decision-per-forge-restoration-wait/decision:
+  en: 332fcdd1883be536
+  zh: 1d443ddc71694bd0
+/agent-note-one-decision-per-forge-restoration-wait/alternatives-considered:
+  en: 05a95b4d91a3d00b
+  zh: cc3f368b0b04bd98
+/agent-note-one-decision-per-forge-restoration-wait/consequences:
+  en: 8d47c72775e57398
+  zh: 58d5de1f057b7ca5

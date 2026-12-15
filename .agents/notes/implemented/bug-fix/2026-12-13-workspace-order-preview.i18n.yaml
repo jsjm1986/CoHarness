@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-workspace-order-preview.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-workspace-order-preview.md
+document:
+  en: 404e1a8cd843d50461a4d88b58af8f2feee10b58
+  zh: a1564c16dcb791780da88d75f5a7954bf3f3754a
+/agent-note-workspace-session-order-during-a-save:
+  en: f07aa4d1c33028c4
+  zh: 75925ddbc38517d2
+/agent-note-workspace-session-order-during-a-save/problem:
+  en: 371dd6cd46709f81
+  zh: 005e3e49cac95d0c
+/agent-note-workspace-session-order-during-a-save/decision:
+  en: 0684a61ef35db8c1
+  zh: b3574e1ee8ea4f98
+/agent-note-workspace-session-order-during-a-save/alternatives-considered:
+  en: 43e99cbcb9e0dd2e
+  zh: 8ec25f03181da475
+/agent-note-workspace-session-order-during-a-save/consequences:
+  en: 715b36d0d64249c0
+  zh: 28a29028997cbe9c

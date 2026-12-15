@@ -251,6 +251,18 @@ describe('PostgresProgressService.generateNow', () => {
 })
 
 describe('PostgresProgressService.sweep', () => {
+  it('stops before candidate discovery when the journal cannot verify its data generation', async () => {
+    const pool = scriptedPool([])
+    const error = new Error('data generation changed')
+    const service = serviceFor(pool, { usage: {
+      prepare: async () => { throw new Error('unexpected preparation') },
+      complete: async () => { throw new Error('unexpected completion') },
+      flush: async () => { throw error },
+    } })
+    await expect(service.sweep()).rejects.toBe(error)
+    expect(pool.query).not.toHaveBeenCalled()
+  })
+
   it('runs one pass for an eligible project and commits entries with the watermark', async () => {
     const writes: string[] = []
     const digest = JSON.stringify({

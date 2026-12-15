@@ -58,6 +58,19 @@ export function createWorkspaceShortcutControls(): WorkspaceShortcutControls {
 }
 
 /**
+ * Show the same fork failure from a row menu or the keyboard shortcut.
+ * @param controls - workspace notice callbacks.
+ * @param error - rejection from the navigation service.
+ */
+export function reportForkFailure(controls: WorkspaceShortcutControls, error: unknown): void {
+  // Client plugin bundles do not share error-class identity.
+  const unavailable = error instanceof Error && error.name === 'SessionForkError'
+    && (error as Error & { rpcError?: { code: string } }).rpcError?.code === 'fork-unavailable'
+  controls.forkFailed(unavailable ? 'unavailable' : 'failed')
+  if (!unavailable) console.warn('session fork rejected:', error)
+}
+
+/**
  * Register navigation commands against the existing workspace owner.
  * @param ctx - plugin context with the shortcut, slot, session, and locale services.
  * @param navigation - session creation and forking from the pointer controls' navigation path.
@@ -108,13 +121,7 @@ export function installWorkspaceShortcuts(
     if (target === undefined) return { status: 'blocked', reason: t('shortcut.noSession') }
     if (target.blank) return { status: 'blocked', reason: t('shortcut.noCompletedTurn') }
     return { status: 'handled', run: () => {
-      void navigation.forkSession(target.id).catch((error: unknown) => {
-        // Client plugin bundles do not share error-class identity.
-        const unavailable = error instanceof Error && error.name === 'SessionForkError'
-          && (error as unknown as { rpcError: { code: string } }).rpcError.code === 'fork-unavailable'
-        controls.forkFailed(unavailable ? 'unavailable' : 'failed')
-        if (!unavailable) console.warn('session fork rejected:', error)
-      })
+      void navigation.forkSession(target.id).catch((error: unknown) => { reportForkFailure(controls, error) })
     } }
   })
   register('session.archive', () => t('menu.archiveSession'), ['archive session'], 'KeyA', ['primary', 'shift'], ['primary', 'alt'], () => {

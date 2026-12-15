@@ -142,7 +142,8 @@ export function renderSendRead(read: RenderedSendRead): string {
 }
 
 /**
- * Render one bounded historical page.
+ * Render a historical page oldest first. The `lines` marker lists the inclusive
+ * newer offset and the exclusive older offset, counted from the newest retained line.
  * @param result - retained scrollback page.
  * @param maxBytes - complete UTF-8 result cap.
  * @returns Page text plus pagination and truncation markers.

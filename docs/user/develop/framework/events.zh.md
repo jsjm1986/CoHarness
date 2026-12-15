@@ -26,7 +26,7 @@ Cordis 提供多种事件模式，适用于不同的交互契约：
 
 ### emit — 广播
 
-所有监听器同步执行，返回值会被忽略：
+`emit` 按顺序同步调用监听器。某个监听器同步抛出异常时，异常会传给调用方，后续监听器不再执行。`emit` 忽略返回值，也不等待返回的 Promise。
 
 ```ts ignore-check
 // Emit
@@ -55,7 +55,7 @@ ctx.on('some-check', (input) => {
 
 ### serial — 顺序执行
 
-监听器按注册顺序依次执行，并等待异步结果；第一个不是 `null`、`false` 或 `undefined` 的返回值会终止后续执行：
+`serial` 按队列顺序逐个调用监听器，等待每个监听器返回结果。注册时设置 `prepend: true` 可将后注册的监听器放在队首。一旦监听器返回 `null`、`false`、`undefined` 以外的值，`serial` 就返回该值，跳过其余监听器。
 
 ```ts ignore-check
 await ctx.serial('setup-phase', context)

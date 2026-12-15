@@ -19,6 +19,12 @@ The session log, system-prompt assembly, tool registry, agent vocabulary, deploy
 | [`agent-default-model/`](agent-default-model/README.md) | Default model selection shared by Agent entry points | `ctx.agentDefaultModel` |
 | [`agent-loop/`](agent-loop/README.md) | Default concrete agent driver | `ctx.agentLoop` |
 
+| Tool execution package | Role |
+|---|---|
+| [`agent-tool-presentation/`](agent-tool-presentation/README.md) | Compatibility layer for selecting an executor in an Agent preset |
+| [`tool-executor-native/`](tool-executor-native/README.md) | Native function calls and batch execution |
+| [`tool-executor-ptc/`](tool-executor-ptc/README.md) | Programmatic tool calling (PTC) and SDK generation |
+
 `scope` supplies the shared scoping primitive. `agent` owns the public contract, while `agent-loop` is its default implementation; extension plugins depend on the seam so the driver remains swappable. `agent-default-model` owns the deployment selection an Agent entry point uses only when a session has no selection of its own.
 
 Runnable compositions belong to [`examples/agent-spine-demo`](../examples/agent-spine-demo/README.md); this group owns only the swappable spine pieces.

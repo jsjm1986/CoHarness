@@ -50,7 +50,6 @@
     - img
     - text: 1 turn · 2 steps
 - separator "Adjust transcript content width"
-- separator "Adjust transcript content width"
 
 ## Expanded
 
@@ -113,7 +112,6 @@
   - button "1 turn · 2 steps":
     - img
     - text: 1 turn · 2 steps
-- separator "Adjust transcript content width"
 - separator "Adjust transcript content width"
 
 ## Trajectory

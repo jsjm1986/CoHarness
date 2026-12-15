@@ -2,6 +2,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionUpdate, ToolCallContent } from '@agentclientprotocol/sdk'
+import { errorChain } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-token-meter'
 import { assistantBlockToAcp } from './content.ts'
@@ -62,7 +63,8 @@ export function toolCallUpdate(event: SessionEvent<'tool/call'>): SessionUpdate 
 
 /**
  * Finish one generic ACP tool lifecycle from its committed model-facing result.
- * @param ctx - bridge context carrying the attachment store.
+ * A conversion error skips only that display block and leaves the result status intact.
+ * @param ctx - bridge context carrying the attachment store and logger.
  * @param event - committed DSH tool-result event.
  * @returns the standard completed or failed tool-call update.
  */
@@ -73,7 +75,10 @@ export async function toolResultUpdate(
   const message = event.data.message
   const content: ToolCallContent[] = []
   for (const block of message.content) {
-    const converted = await assistantBlockToAcp(ctx, block)
+    const converted = await assistantBlockToAcp(ctx, block).catch((error: unknown) => {
+      ctx.logger.warn(`acp: tool-result content conversion failed: ${errorChain(error)}`)
+      return undefined
+    })
     if (converted !== undefined) content.push({ type: 'content' as const, content: converted })
   }
   return {

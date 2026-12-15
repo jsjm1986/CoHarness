@@ -388,7 +388,8 @@ export class PostgresPluginState {
 
   /**
    * Atomically replace or delete one desired state under its observed
-   * revision. A null state deletes the row: absent state means no override.
+   * revision. A null state deletes the override. A central instance retains
+   * the last allocated revision even if the override was never applied.
    * @param owner - account or project within this organization.
    * @param state - the complete desired composition, or null to clear it.
    * @param revision - decimal revision the editor read; '0' requires an absent row.
@@ -415,22 +416,32 @@ export class PostgresPluginState {
       if (currentRevision !== revision) throw new PluginStateError(409, 'plugin state changed; reload before saving')
       if (state === null) {
         if (current.rows.length === 0) return { revision: '0', state: null }
-        await client.query(`DELETE FROM harness.plugin_states WHERE organization_id=$1 AND runtime_id=$2`,
-          [internal.organizationId, internal.runtimeId])
+        // Older installations may have allocated revisions only on the override row.
+        await client.query(`WITH cleared AS (
+          DELETE FROM harness.plugin_states WHERE organization_id=$1 AND runtime_id=$2 RETURNING revision
+        )
+        UPDATE harness.instances SET policy_revision=GREATEST(policy_revision,cleared.revision)
+          FROM cleared WHERE organization_id=$1 AND runtime_id=$2`, [internal.organizationId, internal.runtimeId])
         return { revision: '0', state: null }
       }
-      const entries = JSON.stringify(state.entries), bundles = JSON.stringify(state.bundles)
-      const result = current.rows.length === 0
-        ? await client.query<{ revision: string }>(
-          `INSERT INTO harness.plugin_states(organization_id,runtime_id,entries,bundles,revision,${ownerColumn(internal)})
-            VALUES($1,$2,$3::jsonb,$4::jsonb,1,$5) RETURNING revision::text`,
-          [internal.organizationId, internal.runtimeId, entries, bundles, ownerId(internal)])
-        : await client.query<{ revision: string }>(
-          `UPDATE harness.plugin_states SET entries=$3::jsonb,bundles=$4::jsonb,revision=revision+1,updated_at=now()
-            WHERE organization_id=$1 AND runtime_id=$2 RETURNING revision::text`,
-          [internal.organizationId, internal.runtimeId, entries, bundles])
-      return { revision: result.rows[0]!.revision, state }
+      return { revision: await this.writeCentral(client, internal, state, currentRevision), state }
     })
+  }
+
+  /** Central revisions must outlive a cleared override and any outstanding projection. */
+  private async writeCentral(client: Querier, owner: InternalOwner, state: PluginDesiredState, previous: string): Promise<string> {
+    const result = await client.query<{ revision: string }>(
+      `WITH allocated AS (
+        UPDATE harness.instances SET policy_revision=GREATEST(policy_revision,applied_policy_revision,$5::bigint)+1
+        WHERE organization_id=$1 AND runtime_id=$2 RETURNING policy_revision
+      )
+      INSERT INTO harness.plugin_states(organization_id,runtime_id,entries,bundles,revision,${ownerColumn(owner)})
+        SELECT $1,$2,$3::jsonb,$4::jsonb,policy_revision,$6 FROM allocated
+        ON CONFLICT(organization_id,runtime_id) DO UPDATE SET entries=excluded.entries,bundles=excluded.bundles,
+          revision=excluded.revision,updated_at=now()
+        RETURNING revision::text`,
+      [owner.organizationId, owner.runtimeId, JSON.stringify(state.entries), JSON.stringify(state.bundles), previous, ownerId(owner)])
+    return result.rows[0]!.revision
   }
 
   private subjectOwner(
@@ -520,17 +531,7 @@ export class PostgresPluginState {
           current: row === undefined ? { revision: '0', state: null } : { revision: row.revision, state: parseState(row) },
         }
       }
-      const entries = JSON.stringify(desired.entries), bundles = JSON.stringify(desired.bundles)
-      const result = row === undefined
-        ? await client.query<{ revision: string }>(
-          `INSERT INTO harness.plugin_states(organization_id,runtime_id,entries,bundles,revision,${ownerColumn(internal)})
-            VALUES($1,$2,$3::jsonb,$4::jsonb,1,$5) RETURNING revision::text`,
-          [internal.organizationId, internal.runtimeId, entries, bundles, ownerId(internal)])
-        : await client.query<{ revision: string }>(
-          `UPDATE harness.plugin_states SET entries=$3::jsonb,bundles=$4::jsonb,revision=revision+1,updated_at=now()
-            WHERE organization_id=$1 AND runtime_id=$2 RETURNING revision::text`,
-          [internal.organizationId, internal.runtimeId, entries, bundles])
-      const revision = result.rows[0]!.revision
+      const revision = await this.writeCentral(client, internal, desired, baseRevision)
       // The publisher's files are exactly what this revision stores: mark the
       // running generation so its next start skips re-projecting what it wrote.
       await client.query(

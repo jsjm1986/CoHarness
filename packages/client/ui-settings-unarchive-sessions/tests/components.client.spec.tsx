@@ -90,6 +90,17 @@ function twoRows(): ArchivedSessionsSectionProps {
 }
 
 describe('ArchivedSessionsSection', () => {
+  it('orders by the archive registry when summaries arrive in the opposite order', () => {
+    render(<ArchivedSessionsSection {...props({
+      sessions: sessionState([], 'ready', [
+        summary('newer', 'Newer', 1), summary('older', 'Older', 2), summary('extra', 'Extra', 3),
+      ]),
+      workspaces: workspaceState(['older', 'newer']),
+    })} />)
+    expect(screen.getAllByRole('button').map(row => row.getAttribute('aria-label')))
+      .toEqual(['Unarchive Newer', 'Unarchive Older', 'Unarchive Extra'])
+  })
+
   it('lists the newest archive first with its Workspace and last activity', () => {
     render(<ArchivedSessionsSection {...twoRows()} />)
 
@@ -165,7 +176,7 @@ describe('ArchivedSessionsSection', () => {
     expect(screen.queryByText(en.empty)).toBeNull()
   })
 
-  it('unarchives the clicked row and keeps a rejection as a console diagnostic', async () => {
+  it('unarchives the clicked row and offers a visible retry on rejection', async () => {
     const unarchive = vi.fn(async () => {})
     render(<ArchivedSessionsSection {...twoRows()} unarchive={unarchive} />)
     fireEvent.click(screen.getByRole('button', { name: 'Unarchive Newer session' }))
@@ -174,13 +185,18 @@ describe('ArchivedSessionsSection', () => {
     cleanup()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const failure = new Error('transport down')
+    const retry = vi.fn(async () => {}).mockRejectedValueOnce(failure)
     render(<ArchivedSessionsSection {...props({
       sessions: sessionState([summary('older', 'Older session', Date.now())]),
       workspaces: workspaceState(['older']),
-      unarchive: async () => { throw failure },
+      unarchive: retry,
     })} />)
     fireEvent.click(screen.getByRole('button', { name: 'Unarchive Older session' }))
     await waitFor(() => { expect(warn).toHaveBeenCalledWith('session unarchive rejected:', failure) })
     warn.mockRestore()
+    expect(screen.getByRole('alert').textContent).toContain('Older session')
+    fireEvent.click(screen.getByRole('button', { name: 'Unarchive Older session' }))
+    expect(retry).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

@@ -338,6 +338,23 @@ describe('ui-theme apply', () => {
     ])
   })
 
+  it('keeps the missing role visible after another font size was accepted', async () => {
+    const host = stubSettingsScope<ThemeSettings>()
+    const section: ThemeSettings = {
+      preference: 'system', fontSize: 14, codeFontSize: 11, terminalFontSize: 13,
+      textFontFamily: '', codeFontFamily: '', terminalFontFamily: '',
+    }
+    host.publish({ status: 'ready', value: section, revision: 1, writable: true })
+    const { theme, keyboard } = await keyboardTheme(host)
+    keyboard.press()
+    const accepted = { ...section, fontSize: 15, terminalFontSize: 14 }
+    host.publish({ value: accepted, revision: 2, write: { status: 'idle' } })
+    await vi.waitFor(() => { expect(theme.getTheme().unconfirmedSizes).toEqual(['code']) })
+    expect(theme.getTheme().fontSizes).toEqual({ text: 15, code: 11, terminal: 14 })
+    host.publish({ value: { ...accepted, codeFontSize: 12 }, revision: 3 })
+    expect(theme.getTheme().unconfirmedSizes).toBeUndefined()
+  })
+
   it('adopts all durable font sizes together after a refused batch settles', async () => {
     const host = stubSettingsScope<ThemeSettings>()
     const section: ThemeSettings = { preference: 'system', fontSize: 14, codeFontSize: 11, terminalFontSize: 13,

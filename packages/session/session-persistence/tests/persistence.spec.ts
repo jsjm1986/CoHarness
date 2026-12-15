@@ -768,7 +768,36 @@ describe('PersistenceCoordinator session preparations', () => {
     }
   })
 
-  it('normalizes pre-PTC dispatch events, preset ids, and plugin attributions on read without rewriting storage', async () => {
+  it.each([2, 3, SESSION_FORMAT_VERSION])('resolves the code preset on inspection and load of v%i', async (version) => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const backend = new ControlledBackend()
+    const id = SessionId('stored-preset')
+    backend.store.set(id, {
+      meta: { ...meta(id), version: version as SessionHeader['version'], agentPreset: 'code' },
+      events: [
+        { type: 'agent-preset/selected', seq: SessionSeq(0), time: 1, data: { agentPreset: 'code' } },
+      ],
+    })
+    let coordinator!: PersistenceCoordinator<never>
+    const fiber = await ctx.plugin(Object.assign((inner: Context) => {
+      coordinator = new PersistenceCoordinator(inner, backend)
+    }, { inject: ['sessions'] }))
+    try {
+      const agentPreset = version === 2 ? 'ptc' : 'code'
+      for (const result of [await coordinator.inspect(id), await coordinator.load(id)]) {
+        expect(result.meta.agentPreset).toBe(agentPreset)
+        expect(result.events[0]?.data).toEqual({ agentPreset })
+      }
+      expect(backend.store.get(id)?.meta.agentPreset).toBe('code')
+      expect(backend.store.get(id)?.events[0]?.data).toEqual({ agentPreset: 'code' })
+    } finally {
+      await fiber.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('normalizes old dispatch and plugin names independently of the current preset id', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     const backend = new ControlledBackend()
@@ -811,7 +840,7 @@ describe('PersistenceCoordinator session preparations', () => {
     }, { inject: ['sessions'] }))
     try {
       const loaded = await coordinator.load(id)
-      expect(loaded.meta.agentPreset).toBe('ptc')
+      expect(loaded.meta.agentPreset).toBe('code')
       expect(loaded.events.map(event => event.type)).toEqual([
         'turn/start',
         'agent-preset/selected',
@@ -823,7 +852,7 @@ describe('PersistenceCoordinator session preparations', () => {
         // The open turn is torn-tail repaired during preparation.
         'turn/end',
       ])
-      expect(loaded.events.at(1)?.data).toEqual({ agentPreset: 'ptc' })
+      expect(loaded.events.at(1)?.data).toEqual({ agentPreset: 'code' })
       // Opaque call ids keep their recorded segment; only the vocabulary moves.
       expect((loaded.events.at(2)?.data as { subCallId: string }).subCallId).toBe('call-1:code:1')
       const pluginOf = (message: unknown) => (message as { source: { plugin?: string } }).source.plugin

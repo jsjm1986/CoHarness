@@ -571,10 +571,10 @@ export class TestSessions implements ISessions {
 
   /** Apply a confirmed preset switch into the fixture list, as production does. */
   noteAgentPreset(sessionId: SessionId, agentPreset: string): void {
-    this.list.update((draft) => {
-      const summary = draft.byId[sessionId]
-      if (summary !== undefined) draft.byId[sessionId] = { ...summary, agentPreset }
-    })
+    const record = this.records.get(sessionId)
+    if (record === undefined) return
+    record.summary = { ...record.summary, agentPreset }
+    this.list.update((draft) => { draft.byId[sessionId] = record.summary })
   }
 
   /** Clear the current selection (recorded; the production no-session flow). */

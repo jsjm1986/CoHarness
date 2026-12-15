@@ -72,6 +72,7 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
   const { onNewTask,onRetry }=selectedActions
   const activeEnvironment=environments.choices.find(item=>item.key===environmentKey)
   const shownEnvironment=activeEnvironment??chosenEnvironment
+  const canChooseEnvironment = environments.choices.some(item => item.key !== environmentKey)
   const unavailable=activeEnvironment===undefined||!activeEnvironment.available
   const answer=useTaskCatalog(environmentKey,snapshot=>snapshot)??UNAVAILABLE_CATALOG
   const catalog=unavailable?{ ...answer,status:'error' as const }:answer
@@ -183,8 +184,8 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
                   onClick={createTask}>{t(creating?'new.pending':'new.action')}</Button>
               </div>
             </div>
-            {(environments.showComputer||environments.choices.length>1)&&shownEnvironment!==undefined&&<div className={css.environmentRow}>
-              {environments.choices.length>1?<Menu open={environmentMenu} onClose={()=>{setEnvironmentMenu(false);setEnvironmentSearch('')}}
+            {(environments.showComputer || canChooseEnvironment)&&shownEnvironment!==undefined&&<div className={css.environmentRow}>
+              {canChooseEnvironment?<Menu open={environmentMenu} onClose={()=>{setEnvironmentMenu(false);setEnvironmentSearch('')}}
                 selectedId={environmentKey} portal
                 header={<Input type="search" aria-label={t(environments.showComputer?'environment.search':'environment.searchRuntime')} placeholder={t(environments.showComputer?'environment.search':'environment.searchRuntime')}
                   value={environmentSearch} onChange={(event)=>{setEnvironmentSearch(event.target.value)}}/>}

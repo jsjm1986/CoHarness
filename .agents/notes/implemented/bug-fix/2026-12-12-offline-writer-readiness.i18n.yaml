@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-offline-writer-readiness.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-offline-writer-readiness.md
+document:
+  en: 754453512c7b87cd9e002fe8d27b247db1e9608f
+  zh: 5d5e973d7b855752a9d85477857458e28f9a3f82
+/agent-note-maintenance-readiness-for-offline-gateways:
+  en: 9cc0a8aeecc7ae24
+  zh: 01adaad3f6df704d
+/agent-note-maintenance-readiness-for-offline-gateways/problem:
+  en: 96c561858a85cbc0
+  zh: 9e6e1077a984cc94
+/agent-note-maintenance-readiness-for-offline-gateways/decision:
+  en: 3312eef6e385fd2f
+  zh: 0217a2fe5507f27b
+/agent-note-maintenance-readiness-for-offline-gateways/alternatives-considered:
+  en: 5cdf93057a25c6b7
+  zh: a3ddfaad1968bba1
+/agent-note-maintenance-readiness-for-offline-gateways/consequences:
+  en: 76b70d521fe09604
+  zh: f3a26080f2ea9e66

@@ -240,5 +240,11 @@
   .copyButton { width: var(--dsw-touch-target); height: var(--dsw-touch-target); }
   .row { box-sizing: border-box; min-height: var(--dsw-touch-target); padding-block: 14px; }
   .row.topLevelBracket[data-json-root-row] { min-width: var(--dsw-touch-target); min-height: var(--dsw-touch-target); }
-  .expander { top: 14px; }
+  .row:has(> .expander) { padding-left: var(--dsw-touch-target); }
+  .row:has(> .expander) > .children { margin-left: calc(10px - var(--dsw-touch-target)); }
+  .expander {
+    width: var(--dsw-touch-target);
+    height: var(--dsw-touch-target);
+    justify-content: center;
+  }
 }

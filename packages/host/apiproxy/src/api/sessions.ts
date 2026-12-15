@@ -210,6 +210,8 @@ export interface ModelSelection {
 export interface ModelSelectionProjectionState {
   /** Selection consumed by the latest recorded model request. */
   readonly lastUsed: ModelSelection | null
+  /** Whether the adapter supplied the latest request's reasoning effort. */
+  readonly lastEffortDefaulted: boolean
   /** Later user selection not yet consumed by a matching model request. */
   readonly pending: ModelSelection | null
 }
@@ -218,7 +220,7 @@ export interface ModelSelectionProjectionState {
 export interface ModelSelectionProjection {
   /** Selection consumed by the latest recorded model request. */
   readonly lastUsed: ModelSelection | null
-  /** Selection the next request should use, falling back to {@link lastUsed}. */
+  /** Pending choice or the last request's selection with any adapter-defaulted effort omitted. */
   readonly next: ModelSelection | null
 }
 
@@ -381,11 +383,12 @@ export interface SessionsApi {
 
   /**
    * Searches the current user/assistant/steering message surface across
-   * sessions visible to `list`. Results contain at most 20 sessions and carry
+   * sessions visible to `list`. The optional archived flag selects one archive
+   * state before the limit applies. Results contain at most 20 sessions and carry
    * no continuation cursor; `hasMore` asks the client to refine the query.
    */
   search(
-    request: RpcRequest<{ query: string }>,
+    request: RpcRequest<{ query: string; archived?: boolean }>,
     signal: AbortSignal,
   ): Promise<RpcResponse<{ items: SessionSearchItem[]; hasMore: boolean }>>
 
@@ -520,10 +523,11 @@ export interface SessionsApi {
    * source, which pins the title against automatic regeneration. The
    * normalized accepted title and the title event's seq return so the caller
    * can settle its projection cell without waiting for the push frame. A
-   * title that normalizes to empty fails with `title-invalid`.
+   * title that normalizes to empty fails with `title-invalid`. With
+   * `preserveForkNumber`, a trailing fork number must fit in full.
    * Session-backed subagents reject with `agent-busy`.
    */
-  rename(request: RpcRequest<{ sessionId: SessionId; title: string }>):
+  rename(request: RpcRequest<{ sessionId: SessionId; title: string; preserveForkNumber?: boolean }>):
   Promise<RpcResponse<{ title: string; seq: number }>>
 
   /**

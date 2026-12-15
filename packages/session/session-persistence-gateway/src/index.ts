@@ -783,10 +783,15 @@ export class GatewaySessionPersistence extends SessionPersistence implements Per
         throw new SessionPersistenceReadError('dependency', 'legacy page cursor must restart after migration')
       }
       try {
-        return await this.migratedPage(id, request, signal)
+        const page = await this.migratedPage(id, request, signal)
+        // A published successor needs the Gateway's indexed cursor, even when the
+        // fallback reader accepts the revision change caused by its own migration.
+        if (page.revision !== value.revision) {
+          throw new SessionPersistenceReadError('dependency', 'session revision changed during legacy page read')
+        }
+        return page
       } catch (error: unknown) {
         if (!(error instanceof SessionPersistenceReadError) || error.code !== 'dependency') throw error
-        // Publishing a migrated generation changes the source revision read by super.readPage.
         return this.readIndexedPage(id, request, signal, error)
       }
     }

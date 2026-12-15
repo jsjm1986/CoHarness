@@ -64,8 +64,9 @@
 .record, .preview { padding: 0; text-align: left; }
 .preview { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .details { display: flex; flex: 0 0 40%; flex-direction: column; min-height: 0; max-height: 80%; overflow: hidden; }
-.detailsResize { flex: none; height: 5px; cursor: row-resize; touch-action: none; user-select: none; background: var(--dsw-alias-border-l2); }
-.detailsResize:hover, .detailsResize:active, .detailsResize:focus-visible { background: var(--dsw-alias-state-business-primary); }
+.detailsResize { flex: none; display: grid; align-items: center; cursor: row-resize; touch-action: none; user-select: none; }
+.detailsResize::before { content: ''; height: 5px; background: var(--dsw-alias-border-l2); }
+.detailsResize:hover::before, .detailsResize:active::before, .detailsResize:focus-visible::before { background: var(--dsw-alias-state-business-primary); }
 .details pre { flex: 1; min-height: 0; margin: 0; padding: 8px; font-size: inherit; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .modeSelector { border: none; background: var(--dsw-alias-bg-module-platform); color: inherit; font: inherit; padding: 2px 4px; }
 .modeControls { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
@@ -104,7 +105,7 @@
   .table .sticky { position: static; }
   .record, .preview, .disclosure, .typeFilterButton { min-height: 44px; }
   .record, .disclosure, .typeFilterButton { min-width: var(--dsw-touch-target); }
-  .toolbar button, .modeSelector, .typeFilterInput, .typeFilterOptions button, .typeFilterActions button {
+  .detailsResize, .toolbar button, .modeSelector, .typeFilterInput, .typeFilterOptions button, .typeFilterActions button {
     min-height: var(--dsw-touch-target, 44px);
   }
   .toolbar button, .typeFilterActions button { min-width: var(--dsw-touch-target); }
@@ -123,6 +124,10 @@
     scroll-padding-top: 0;
   }
   .table th { position: static; }
-  .details { min-height: calc(3 * var(--inspector-row-height) + 24px); }
   .objectBreadcrumbs { position: static; }
+}
+
+@media (pointer: coarse), (max-width: 767px), (max-height: 480px) {
+  /* Reserve space for the separator, toolbar and a line of detail. */
+  .details { min-height: calc(3 * var(--inspector-row-height) + 24px); }
 }

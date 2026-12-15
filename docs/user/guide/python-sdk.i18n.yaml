@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/python-sdk.md
 document:
-  en: 587785716aca8f5fb9e2ce8316af00d7005bda73
-  zh: c595c058fc59e07bf92c98a0101ad7fc19e108cc
+  en: 1568176f72a8cb0ac9cee2386cc5a470c371b05a
+  zh: 4bfde57d0bc44e4733b44ff5105bd36c3835f33a
 /get-started-with-the-python-sdk:
   en: 642df010cef95360
   zh: 32f4a77ecf414d2d
@@ -15,17 +15,17 @@ document:
   en: 93d1ad825e003de6
   zh: 729ec83785f6b2f1
 /get-started-with-the-python-sdk/run-the-checked-in-example:
-  en: 25b1a4e7adea38a3
-  zh: eeb22bceab274a65
+  en: 4628f9be4c86c0de
+  zh: c387f54517f2d398
 /get-started-with-the-python-sdk/use-the-sdk-in-your-own-program:
   en: aeaa6229a3f34eb9
   zh: 36ec8d9eeaad286e
 /get-started-with-the-python-sdk/understand-the-example-composition:
-  en: 1af86e30845be8a4
-  zh: d090c0be2a4c2c80
+  en: 54dfacae4901bce3
+  zh: d368ab4b36fc0ff6
 /get-started-with-the-python-sdk/choose-workspace-and-session-ids:
-  en: dd77323935b38a3d
-  zh: 3010d2573e7ff592
+  en: 9a14e902593dec46
+  zh: 34895d0ce48fe79c
 /get-started-with-the-python-sdk/opt-in-to-str-replace-editor:
-  en: 871826c1a6c64beb
-  zh: 12728f963800a690
+  en: bdd8207d5d97769c
+  zh: 7128c85e4417368d

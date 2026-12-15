@@ -502,4 +502,3 @@
     - img
     - text: 28 turns · 28 steps
 - separator "Adjust transcript content width"
-- separator "Adjust transcript content width"

@@ -1128,6 +1128,43 @@ describe('DirectoryBrowser', () => {
     expect(document.activeElement?.getAttribute('aria-current')).toBe('true')
   })
 
+  it.each(['team\\docs', 'team\\'])('keeps a literal backslash in POSIX home and child names under %s', async (name) => {
+    const home = '/home/' + name
+    const project = { name: 'work\\notes', path: home + '/work\\notes', hidden: false }
+    const listing: DirectoryListing = {
+      path: home, home,
+      crumbs: [{ name, path: home, hidden: false }],
+      entries: [project, { name: 'workspace', path: home + '/workspace', hidden: false }],
+      truncated: false,
+    }
+    const listDirectory = vi.fn(async (path?: string) => path === project.path
+      ? { ...listing, path, crumbs: [...listing.crumbs, project], entries: [] }
+      : listing)
+    const b = mount({ listDirectory })
+    await waitFor(() => { expect(screen.getAllByRole('listitem')).toHaveLength(2) })
+    fireEvent.click(screen.getByRole('button', { name: 'browser.editPath' }))
+    const input = screen.getByLabelText<HTMLInputElement>('browser.editPath')
+    expect(input.value).toBe(home + '/')
+    fireEvent.change(input, { target: { value: home + '/work\\n' } })
+    expect(screen.getByRole('listitem').textContent).toBe(project.name)
+    fireEvent.click(rowButton(screen.getByRole('listitem')))
+    await waitFor(() => { expect(columns()).toHaveLength(2) })
+    fireEvent.click(screen.getByRole('button', { name: 'browser.open' }))
+    expect(b.onOpen).toHaveBeenCalledExactlyOnceWith(project.path)
+    fireEvent.click(screen.getByRole('button', { name: 'browser.editPath' }))
+    expect(screen.getByLabelText<HTMLInputElement>('browser.editPath').value).toBe(project.path + '/')
+  })
+
+  it('seeds a Windows UNC path with a backslash', async () => {
+    const home = '\\\\server\\share\\team'
+    mount({ listDirectory: async () => ({
+      path: home, home, crumbs: [{ name: 'team', path: home, hidden: false }], entries: [], truncated: false,
+    }) })
+    await waitFor(() => { expect(columns()).toHaveLength(1) })
+    fireEvent.click(screen.getByRole('button', { name: 'browser.editPath' }))
+    expect(screen.getByLabelText<HTMLInputElement>('browser.editPath').value).toBe(home + '\\')
+  })
+
   it('seeds and filters with backslashes on a Windows-rooted listing', async () => {
     const ROOT = 'C:\\'
     const windowsListing: DirectoryListing = {
@@ -1247,6 +1284,16 @@ describe('DirectoryBrowser', () => {
     await waitFor(() => { expect(screen.getByRole('button', { name: 'data' })).toBeTruthy() })
     expect(screen.getByRole('button', { name: '/' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'browser.home' })).toBeNull()
+  })
+
+  it('keeps a read-only selection openable without offering folder creation', async () => {
+    mount({ listDirectory: async path => ({ ...listingFor(path), readOnly: path === DOCS }) })
+    const create = () => screen.getByRole<HTMLButtonElement>('button', { name: 'browser.newFolder' })
+    await waitFor(() => { expect(create().disabled).toBe(false) })
+    fireEvent.click(screen.getByText('Documents'))
+    await screen.findByText('browser.readOnly')
+    expect(create().disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'browser.open' }).disabled).toBe(false)
   })
 
   it('scopes Escape to the topmost dialog: the nested create closes first, the browser only after', async () => {
@@ -1567,6 +1614,36 @@ describe('DirectoryBrowser', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     // A trailing space may be the wanted spelling; trimming would create a sibling.
     await waitFor(() => { expect(b.createDirectory).toHaveBeenCalledWith(HOME, 'project ') })
+  })
+
+  it.each([false, true])('shows one selected new folder when a truncated relist includes it: %s', async (included) => {
+    const b = mount()
+    await waitFor(() => { expect(screen.getByRole('listitem')).toBeTruthy() })
+    const fresh = { name: 'zz-fresh', path: `${HOME}/zz-fresh`, hidden: false }
+    const level = listingFor(HOME)
+    const relisted = { ...level, entries: included ? [...level.entries, fresh] : level.entries, truncated: true }
+    b.listDirectory.mockImplementation(async (path?: string) => {
+      if (path === HOME) return relisted
+      if (path === fresh.path) return {
+        home: HOME, path, crumbs: [...level.crumbs, fresh], entries: [], truncated: false,
+      }
+      return listingFor(path)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'browser.newFolder' }))
+    fireEvent.change(screen.getByLabelText('browser.folderName'), { target: { value: fresh.name } })
+    fireEvent.click(screen.getByRole('button', { name: 'browser.create' }))
+    await waitFor(() => { expect(columns()).toHaveLength(2) })
+    expect(b.createDirectory).toHaveBeenCalledExactlyOnceWith(HOME, fresh.name)
+    expect(screen.getByText('browser.truncated')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'browser.open' }))
+    expect(b.onOpen).toHaveBeenCalledExactlyOnceWith(fresh.path)
+    const left = within(columns()[0]!)
+    const row = left.getByRole('button', { name: fresh.name })
+    expect(row.getAttribute('aria-current')).toBe('true')
+    expect(relisted.entries.some(entry => entry.path === fresh.path)).toBe(included)
+    fireEvent.click(left.getByRole('button', { name: 'Documents' }))
+    await waitFor(() => { expect(within(columns()[1]!).getByText('harness')).toBeTruthy() })
+    expect(within(columns()[0]!).queryAllByRole('button', { name: fresh.name })).toHaveLength(included ? 1 : 0)
   })
 
   it('creates a folder through the nested dialog and lands with it selected', async () => {

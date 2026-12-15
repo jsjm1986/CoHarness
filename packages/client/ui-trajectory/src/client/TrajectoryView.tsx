@@ -20,7 +20,8 @@ import {
   type TrajectoryTurnModel,
 } from './layout.ts'
 import {
-  trajectoryTimelineFocusIndexes,
+  captureTimelineSelection, projectTimelineSelection,
+  type TrajectoryTimelineSelection,
   type TrajectoryTimelineMode,
   type TrajectoryTimeRange,
 } from './timeline.ts'
@@ -135,7 +136,7 @@ export function TrajectoryView({
   const [collapsedTurns, setCollapsedTurns] = useState<ReadonlySet<number>>(EMPTY_TURN_IDS)
   const [collapsedAssistants, setCollapsedAssistants] =
     useState<ReadonlySet<string>>(EMPTY_RECORD_IDS)
-  const [timelineSelection, setTimelineSelection] = useState<TrajectoryTimeRange | null>(null)
+  const [timelineSelection, setTimelineSelection] = useState<TrajectoryTimelineSelection | null>(null)
   const actualDuration = useDuration(value => value)
   const wrapLines = useWrap(value => value)
   const [actualTime, setActualTime] = useState(false)
@@ -316,7 +317,9 @@ export function TrajectoryView({
   )
   const searchTerms = useMemo(() => searchQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean), [searchQuery])
   const searching = searchTerms.length > 0
-  const indexes = useMemo(() => searching ? { history: new TrajectorySearchIndex(), live: new TrajectorySearchIndex() } : null, [searching])
+  const indexes = useMemo(() => searching
+    ? { history: new TrajectorySearchIndex(t), live: new TrajectorySearchIndex(t) }
+    : null, [searching, t])
   const historyMatches = useMemo(
     () => indexes?.history.search(finalized.turns, searchTerms) ?? null,
     [indexes, finalized.turns, searchTerms],
@@ -326,13 +329,12 @@ export function TrajectoryView({
     const liveMatches = indexes.live.search(partialSearchTurns, searchTerms)
     return liveMatches.size === 0 ? historyMatches : new Set([...historyMatches, ...liveMatches])
   }, [historyMatches, indexes, partialSearchTurns, searchTerms])
-  const timelineRange = timelineSelection
-  const timelineFocusIndexes = useMemo(
-    () => timelineRange === null
-      ? null
-      : trajectoryTimelineFocusIndexes(timelineTurns, timelineRange, timelineMode),
-    [timelineMode, timelineRange, timelineTurns],
+  const projectedSelection = useMemo(
+    () => timelineSelection?.mode === timelineMode ? projectTimelineSelection(timelineTurns, timelineSelection) : null,
+    [timelineMode, timelineSelection, timelineTurns],
   )
+  const timelineRange = projectedSelection?.range ?? null
+  const timelineFocusIndexes = projectedSelection?.indexes ?? null
   const handleRecordSelect = useCallback((index: number) => {
     if (
       timelineFocusIndexes !== null
@@ -342,8 +344,8 @@ export function TrajectoryView({
     }
   }, [timelineFocusIndexes])
   const handleTimelineRangeChange = useCallback((range: TrajectoryTimeRange | null) => {
-    setTimelineSelection(range)
-  }, [])
+    setTimelineSelection(range === null ? null : captureTimelineSelection(timelineTurns, range, timelineMode))
+  }, [timelineMode, timelineTurns])
   const handleTimelineRecordSelect = useCallback((index: number) => {
     setTimelineSelection(null)
     setTimelineRecordSelection({ index })

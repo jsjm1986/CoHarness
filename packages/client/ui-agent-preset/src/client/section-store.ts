@@ -186,21 +186,28 @@ export class AgentPresetSectionController {
     this.set({ copy: { ...copy, ...patch } })
   }
 
+  private loadGeneration = 0
+
   /**
    * Load the roster. An empty roster means the deployment composes no
    * presets, which is a valid deployment rather than a failure — the section
    * reports `unavailable` and renders nothing.
+   * @param afterChange - supersede a read that could predate a confirmed roster change.
    * @returns once the snapshot reflects the host.
    */
-  async load(): Promise<void> {
-    const roster = await beginRosterRead(this.remote, this.store)
-    if (roster === undefined) return
+  async load(afterChange = false): Promise<void> {
+    if (!afterChange && this.store.getSnapshot().status === 'loading') return
+    const generation = ++this.loadGeneration
+    const current = () => this.loadGeneration === generation
+    const roster = await beginRosterRead(this.remote, this.store, current)
+    if (roster === undefined || !current()) return
     const { presets, authorable, modeSelectionEnabled: showPicker } = roster
     const hasDocument = this.canOpenDocument()
     // The roster says what may be shown; the shared mirror says whether this
     // browser may write the namespace's fields (selection policy and saved
     // default alike — both live under `agent-presets`).
     await this.describeFace.ensure()
+    if (!current()) return
     const authority = this.describeFace.getSnapshot().view
     const namespace = authority?.namespaces.find(view => view.ns === 'agent-presets')
     const policyWritable = namespace?.writable ?? authority?.writable ?? false
@@ -373,7 +380,7 @@ export class AgentPresetSectionController {
         return
       }
       this.set({ copy: null })
-      await this.load()
+      await this.load(true)
       this.rosterChanged()
       // A preset is its files from here on (the dialog collected nothing
       // else), so landing in them is the completion, not a follow-up.
@@ -433,7 +440,7 @@ export class AgentPresetSectionController {
         return
       }
       this.set({ deleting: false, pendingDelete: null })
-      await this.load()
+      await this.load(true)
       this.rosterChanged()
     } catch (error) {
       this.set({ deleting: false, pendingDelete: null, error: messageOf(error) })

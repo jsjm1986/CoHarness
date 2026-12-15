@@ -94,7 +94,8 @@ it('pages plugins with the default version\'s install target and registry plugin
     total: 3,
     nextOffset: 2,
   })
-  const rest = await call({ action: 'list_plugins', target: URL_A, offset: 2 })
+  expect(first.json?.fetchedAt).toEqual(expect.any(Number))
+  const rest = await call({ action: 'list_plugins', target: URL_A, offset: 2, fetchedAt: first.json?.fetchedAt })
   expect(rest.json).toMatchObject({ entries: [{ name: 'dsh-c', title: 'dsh-c', description: `${'x'.repeat(300)}…` }], total: 3, nextOffset: null })
 })
 
@@ -113,6 +114,8 @@ it('pages one plugin\'s versions with their compatibility and install targets', 
     name: 'dsh-a', defaultVersion: '1.0.0', total: 2, nextOffset: 1,
     versions: [{ version: '2.0.0', compatibility: { compatible: false, requirements: { 'engines.dsh': '0.0.1' } }, install: { target: 'dsh-a@2.0.0' } }],
   })
+  const last = await call({ action: 'list_versions', target: URL_A, name: 'dsh-a', offset: 1, fetchedAt: first.json?.fetchedAt })
+  expect(last.json).toMatchObject({ fetchedAt: first.json?.fetchedAt, nextOffset: null })
   const git = await call({ action: 'list_versions', target: URL_A, name: 'dsh-b' })
   expect(git.json).toMatchObject({ defaultVersion: null, nextOffset: null, versions: [{ install: { target: `git+https://github.com/o/r.git#${'a'.repeat(40)}` } }] })
 })
@@ -120,6 +123,8 @@ it('pages one plugin\'s versions with their compatibility and install targets', 
 it.each([
   { action: 'list_plugins' },
   { action: 'list_plugins', target: URL_A, offset: -1 },
+  { action: 'list_plugins', target: URL_A, offset: 1 },
+  { action: 'list_plugins', target: URL_A, fetchedAt: 1.5 },
   { action: 'list_plugins', target: URL_A, limit: 0 },
   { action: 'list_plugins', target: URL_A, limit: 101 },
   { action: 'list_plugins', target: URL_A, offset: 1.5 },
@@ -132,6 +137,17 @@ it.each([
   serve(document)
   const { call } = await fixture()
   expect((await call(args)).isError).toBe(true)
+})
+
+it.each(['list_plugins', 'list_versions'])('asks %s to restart when another read replaces the index', async (action) => {
+  serve(document)
+  const { ctx, call } = await fixture()
+  const args = { action, target: URL_A, name: 'dsh-a', limit: 1 }
+  const first = await call(args)
+  await ctx.pluginMarket.search(URL_A, { sort: { kind: 'index' }, offset: 0, limit: 1, refresh: true })
+  const next = await call({ ...args, offset: 1, fetchedAt: first.json?.fetchedAt })
+  expect(next.isError).toBe(true)
+  expect(JSON.stringify(next.content)).toContain('restart at offset 0')
 })
 
 it('presents a read and disposes its registration', async () => {

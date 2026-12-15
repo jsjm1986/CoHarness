@@ -153,8 +153,6 @@ describe('AskQuestionRow', () => {
   })
 
   it('keyboard activation of the pill leaves the row disclosure closed', () => {
-    // The pill is a button inside the row's own button: without the keydown
-    // guard, one Enter would both reopen the panel and expand the record.
     const revealPanel = vi.fn(() => true)
     render(<AskQuestionRow {...rowProps(
       resultNode(READABLE_ARGS, PENDING_RESULT),
@@ -220,7 +218,12 @@ describe('AskQuestionRow', () => {
     expect(screen.queryByText('已结束')).toBeNull()
     expect(screen.queryByRole('button', { name: PILL.reopen })).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    const disclosure = screen.getByRole('button', { name: '提问 2/3 已回答', expanded: false })
+    const review = screen.getByRole('button', { name: PILL.review })
+    expect(disclosure.nextElementSibling).toBe(review)
+    expect(disclosure.tabIndex).toBe(0)
+    expect(review.tabIndex).toBe(0)
+    fireEvent.click(disclosure)
     expect(screen.getByText('What do you want to accomplish?')).toBeTruthy()
     expect(screen.getByText('the web app')).toBeTruthy()
     expect(screen.getByText('未回答')).toBeTruthy()

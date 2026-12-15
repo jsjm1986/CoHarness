@@ -1,4 +1,5 @@
 /** Bounded output tails and private spill files shared by process providers. */
+import { isUtf8 } from 'node:buffer'
 import { randomBytes } from 'node:crypto'
 import { closeSync, openSync, rmdirSync, unlinkSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
@@ -176,6 +177,30 @@ function pendingUtf8Bytes(bytes: Buffer): number {
     return count
   }
   return 0
+}
+
+/** Retain an unfinished codepage character if the final line cannot be UTF-8. */
+function pendingOutputBytes(bytes: Buffer, fallbackEncoding?: string): number {
+  const utf8 = pendingUtf8Bytes(bytes)
+  if (fallbackEncoding === undefined) return utf8
+  const line = bytes.subarray(bytes.lastIndexOf(0x0a) + 1)
+  if (isUtf8(line.subarray(0, line.length - utf8))) return utf8
+
+  // GB18030 can buffer three bytes. Feed only that suffix one byte at a time.
+  const decoder = new TextDecoder(fallbackEncoding, { fatal: true })
+  const start = Math.max(0, line.length - 3)
+  let pending = 0
+  try {
+    decoder.decode(line.subarray(0, start), { stream: true })
+    for (let i = start; i < line.length; i++) {
+      const text = decoder.decode(line.subarray(i, i + 1), { stream: true })
+      pending = text.length === 0 ? pending + 1 : 0
+    }
+  } catch {
+    // Invalid in both encodings. Leave the lossy UTF-8 decoder in charge.
+    return utf8
+  }
+  return pending
 }
 
 /**
@@ -403,8 +428,8 @@ export class OutputCollector {
 
   /**
    * Incremental read in whole-stream byte coordinates: returns everything
-   * pushed since `fromByte`. Until EOF, an incomplete UTF-8 character remains
-   * at the next read offset. When `fromByte` has already slid out of the
+   * pushed since `fromByte`. Until EOF, an incomplete UTF-8 or fallback character
+   * stays at the next read offset. When `fromByte` has already slid out of the
    * in-memory tail window, the read is `lossy` — it returns the whole
    * retained tail and the gap is only recoverable from the spill file.
    * @param fromByte - whole-stream offset to resume from (a prior read's `nextOffset`; 0 for the first read).
@@ -414,11 +439,16 @@ export class OutputCollector {
     const windowStart = this.total - this.bytes
     const buffer = Buffer.concat(this.chunks)
     const lossy = fromByte < windowStart
-    const slice = lossy ? buffer : buffer.subarray(fromByte - windowStart)
-    const pending = this.sealed ? 0 : pendingUtf8Bytes(slice)
+    const start = lossy ? 0 : fromByte - windowStart
+    const slice = buffer.subarray(start)
+    const pending = this.sealed ? 0 : pendingOutputBytes(slice, this.fallbackEncoding)
+    const prefix = buffer.subarray(0, start)
+    const splitStart = start === 0
+      ? windowStart > 0
+      : pendingUtf8Bytes(prefix) > 0 && pendingOutputBytes(prefix, this.fallbackEncoding) > 0
     return {
       text: decodeCollectedOutput(slice.subarray(0, slice.length - pending), this.fallbackEncoding, {
-        splitStart: lossy || fromByte > 0,
+        splitStart,
       }),
       nextOffset: this.total - pending,
       lossy,

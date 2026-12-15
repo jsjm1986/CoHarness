@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session-query/session-log-export/README.md
 document:
-  en: 48c59dfbf39bf48f93e9e2cf547d2b13e20d9bec
-  zh: 6f1369aeeaa416101aede81a411c1fdd0b09eb6a
+  en: 53d3724952aa4f8f5ddd75c312ce8cb95eba403c
+  zh: 33828a7faa686a64fba32d037faa11c481663021
 /:
   en: 3b67077a6dfacd19
   zh: e5b78d039d310dc2
@@ -12,8 +12,8 @@ document:
   en: eea87f5da57ff494
   zh: db388203522b840f
 /deepseek-ai-dsh-session-log-export/summary:
-  en: 77c49b2a5cdc0dba
-  zh: 5aa878d119ab82df
+  en: 1fa943660456f76e
+  zh: 69847bd32acac0fc
 /deepseek-ai-dsh-session-log-export/table-of-contents:
   en: b5cf97709d330964
   zh: 8ef4439c2b4b2f7f
@@ -21,14 +21,14 @@ document:
   en: 7f34c017d38d4453
   zh: fed51b015218eca5
 /deepseek-ai-dsh-session-log-export/use-this-package/when-to-choose-it:
-  en: 2b9dbec4877d332e
-  zh: dcf6638938eedb01
+  en: eadbcc07a5df2fc7
+  zh: 4195c2e53af4ecbf
 /deepseek-ai-dsh-session-log-export/use-this-package/composition:
   en: 716c5d0d9673a8ce
   zh: cce9ca12be8a1be1
 /deepseek-ai-dsh-session-log-export/use-this-package/configuration:
-  en: 377a0d8860c46f63
-  zh: 9eb7698f813b2fa3
+  en: efdf7201bbabb16d
+  zh: 4b5895fcbecf4999
 /deepseek-ai-dsh-session-log-export/use-this-package/command-contract:
   en: 26329688b9a924a7
   zh: 94e21c10fdcfc1ac
@@ -45,8 +45,8 @@ document:
   en: db2acb4e72ed130e
   zh: 3ed5f836d2063b97
 /deepseek-ai-dsh-session-log-export/understand-the-implementation/download-flow:
-  en: 028ea3bff05250ba
-  zh: 63250c4d3369ebbd
+  en: 973262764b842af9
+  zh: c6bda8f7152900de
 /deepseek-ai-dsh-session-log-export/further-exploration:
   en: 8eef7e6c58c9f962
   zh: 6c720c91c7f26299

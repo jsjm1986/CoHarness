@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-ptc-cancelled-log-preview.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-ptc-cancelled-log-preview.md
+document:
+  en: e120b63c291c9dd0398caf68ccd8c8ea692de635
+  zh: e360b3e71228f969842522475825b48157b693dd
+/agent-note-ptc-log-previews-during-cancellation:
+  en: 182d5b0e5d8a23d3
+  zh: d6da8f325da4e568
+/agent-note-ptc-log-previews-during-cancellation/problem:
+  en: ff7f0b2f7d8de71b
+  zh: e15c2c8547a9b5aa
+/agent-note-ptc-log-previews-during-cancellation/decision:
+  en: be4927d12c8abcac
+  zh: df4c51f7c230440c
+/agent-note-ptc-log-previews-during-cancellation/alternatives-considered:
+  en: debcf89c2bd35957
+  zh: 6d89fa9cee7153a5
+/agent-note-ptc-log-previews-during-cancellation/consequences:
+  en: 276cff6601266ca4
+  zh: f8b4cd9a43d4eb6f

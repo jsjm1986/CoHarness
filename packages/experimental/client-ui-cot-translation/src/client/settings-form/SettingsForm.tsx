@@ -5,7 +5,8 @@
  * draws the plugin's title and one-liner itself.
  *
  * Only a save writes. Leaving the page drops every staged edit, so the form
- * discards on unmount and offers no discard control. A form whose namespace
+ * discards on unmount. A version change also offers explicit draft recovery.
+ * A form whose namespace
  * the Host stopped serving says so in place of its controls rather than
  * showing fields nothing would accept.
  */
@@ -22,6 +23,12 @@ export interface SettingsFormLabels {
   readOnly: string
   /** Shown beside the save after a save the Host did not accept. */
   saveFailed: string
+  /** Preferences changed since editing began. */
+  conflict: string
+  /** Keep the draft pending a separate save. */
+  keepDraft: string
+  /** Restore accepted values. */
+  discard: string
   /** The save control. */
   save: string
   /** The save control while a save is crossing the wire. */
@@ -36,6 +43,8 @@ export interface SettingsFormProps {
   state: SettingsFormShell
   /** Write every staged edit. */
   onSave: () => void
+  /** Apply local edits to the displayed revision for review. */
+  onKeepDraft: (revision: number) => void
   /** Drop every staged edit; the form calls it when it leaves the page. */
   onDiscard: () => void
   /** The plugin's controls. */
@@ -53,13 +62,23 @@ export function SettingsForm(props: SettingsFormProps) {
   discard.current = props.onDiscard
   useEffect(() => () => { discard.current() }, [])
   if (!state.available) return <p className={css.unavailable} role="status">{labels.unavailable}</p>
-  const blocked = !state.dirty || state.invalid || state.saving
+  const { conflictRevision } = state
+  const blocked = !state.writable
+    || conflictRevision !== undefined
+    || !state.dirty
+    || state.invalid
+    || state.saving
   return (
     <div className={css.form}>
       {!state.writable ? <p className={css.readOnly} role="status">{labels.readOnly}</p> : null}
       {props.children}
       <div className={css.footer}>
-        {state.failed ? <p className={css.failed} role="status">{labels.saveFailed}</p> : null}
+        {conflictRevision !== undefined ? <>
+          <p className={css.failed} role="status">{labels.conflict}</p>
+          <button type="button" className={css.save} disabled={!state.writable}
+            onClick={() => { props.onKeepDraft(conflictRevision) }}>{labels.keepDraft}</button>
+          <button type="button" className={css.save} onClick={props.onDiscard}>{labels.discard}</button>
+        </> : state.failed ? <p className={css.failed} role="status">{labels.saveFailed}</p> : null}
         <button
           type="button"
           className={css.save}

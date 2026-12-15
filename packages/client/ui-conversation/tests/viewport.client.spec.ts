@@ -296,6 +296,29 @@ describe('ConversationViewportController', () => {
     viewport.dispose()
   })
 
+  it('restores the saved focus and shortcut target when deleting the active workbench', () => {
+    const h = harness()
+    const viewport = new ConversationViewportController(h.sessions, createConversationViewportStore().create())
+    try {
+      viewport.setPersistenceScope('local')
+      viewport.setEnabled(true)
+      viewport.add(id('a'))
+      viewport.add(id('b'))
+      viewport.setPaneRatios([1, 2])
+      viewport.focus(id('b'))
+      const fallback = viewport.currentWorkbench().id
+      const other = viewport.createWorkbench('Other')
+      viewport.add(id('c'))
+      expect(h.list.getSnapshot().current).toBe(id('c'))
+      viewport.deleteWorkbench(other)
+      expect(viewport.currentWorkbench()).toMatchObject({ id: fallback, activePaneId: id('b') })
+      expect(viewport.snapshot.getSnapshot()).toMatchObject({
+        paneIds: [id('a'), id('b')], activePaneId: id('b'), paneRatios: [1 / 3, 2 / 3],
+      })
+      expect(h.list.getSnapshot().current).toBe(id('b'))
+    } finally { viewport.dispose() }
+  })
+
   it('duplicates the selected pane and ratios without moving focus to the first pane', () => {
     const h = harness()
     const viewport = new ConversationViewportController(h.sessions, createConversationViewportStore().create())
@@ -502,6 +525,58 @@ describe('ConversationViewportController', () => {
     viewport.remove(id('b'))
     expect(viewport.snapshot.getSnapshot().collapsedIds).toEqual([])
     viewport.dispose()
+  })
+
+  it('keeps the collapsed neighbor folded when another pane is already open', () => {
+    const h = harness()
+    const viewport = new ConversationViewportController(h.sessions, createConversationViewportStore().create())
+    try {
+      viewport.setPersistenceScope('local')
+      viewport.setEnabled(true)
+      viewport.add(id('a'))
+      viewport.add(id('b'))
+      viewport.add(id('c'))
+      viewport.setCollapsed(id('c'), true)
+      viewport.focus(id('b'))
+      viewport.remove(id('b'))
+      expect(viewport.snapshot.getSnapshot()).toMatchObject({
+        paneIds: [id('a'), id('c')], activePaneId: id('a'), collapsedIds: [id('c')],
+      })
+      expect(h.opened.at(-1)).toBe(id('a'))
+    } finally {
+      viewport.dispose()
+    }
+  })
+
+  it.each(['close', 'list update'])('expands only the new active pane after a solo pane disappears by %s', (action) => {
+    const h = harness()
+    const viewport = new ConversationViewportController(h.sessions, createConversationViewportStore().create())
+    try {
+      viewport.setPersistenceScope('local')
+      viewport.setEnabled(true)
+      viewport.add(id('a'))
+      viewport.add(id('b'))
+      viewport.add(id('c'))
+      viewport.soloPane(id('b'))
+      if (action === 'close') {
+        viewport.remove(id('b'))
+        expect(h.opened.at(-1)).toBe(id('c'))
+      } else {
+        viewport.markCatalogReady()
+        const list = h.list.getSnapshot()
+        h.list.set({
+          ...list, ids: [id('a'), id('c')], current: id('a'),
+          byId: { [id('a')]: list.byId[id('a')]!, [id('c')]: list.byId[id('c')]! },
+        })
+      }
+      expect(viewport.snapshot.getSnapshot()).toMatchObject({
+        paneIds: [id('a'), id('c')],
+        activePaneId: action === 'close' ? id('c') : id('a'),
+        collapsedIds: [action === 'close' ? id('a') : id('c')],
+      })
+    } finally {
+      viewport.dispose()
+    }
   })
 
   it('solos one pane by collapsing the rest and restores them on repeat', () => {

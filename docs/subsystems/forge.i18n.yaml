@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/forge.md
 document:
-  en: ca9e254beb346f9217fb2cf816421146aa96c5a8
-  zh: 10047b0241e248676219bd2928d608a72298557d
+  en: 365a99c3ea61c5f23bd743cb82c1973bb9955a33
+  zh: cb10275d79fb9f7713bd64a4e8761c8be9c51077
 /forges:
   en: 559829c398bfe705
   zh: d96b90d87e2e0c9a

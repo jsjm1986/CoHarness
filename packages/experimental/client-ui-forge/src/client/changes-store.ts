@@ -79,13 +79,14 @@ export function createChangesStore(): EngineStoreHandle<ChangesState, ChangesAct
         } else tab.navigated = revision
       },
       /**
-       * Show another scope of local changes, with all of its commits.
+       * Keep the selected commits when reselecting the current scope. A different scope starts with all commits.
        * @param d - draft state.
        * @param tabId - the tab being drawn.
        * @param scope - the scope to show.
        */
       scoped: (d, tabId: string, scope: ForgeLocalScope['kind']) => {
         const tab = bucket(d, tabId)
+        if (tab.scope === scope) return
         tab.scope = scope
         tab.commits = null
       },

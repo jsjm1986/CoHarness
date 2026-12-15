@@ -28,7 +28,7 @@ function registeredProvider(
 
 /** Render one advertised or resolved model. */
 function modelLine(provider: string, model: { id: string; name: string; description?: string }): string {
-  return `${provider}/${model.id} — ${model.name}${model.description === undefined ? '' : `: ${model.description}`}`
+  return `${provider}/${model.id} — ${model.name}${model.description?.trim() ? `: ${model.description}` : ''}`
 }
 
 /** Read the requested provider, advertised models, or exact-model efforts. */

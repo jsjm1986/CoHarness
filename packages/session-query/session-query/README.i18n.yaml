@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session-query/session-query/README.md
 document:
-  en: bd3807aba2cde75cd3700e47c8ae8ce908921360
-  zh: a02aca1e9b197851cf8a7a97f08e2400e5e88f3a
+  en: 0813a3d1a7dc2dadbffbf2f192e44c5d2c93d304
+  zh: 468676f22111bddf49321c931bb66fc0dff72075
 /:
   en: 3d1caf01d90c7f34
   zh: 4fa615b905574d83
@@ -18,11 +18,11 @@ document:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-session-query/use-this-package:
-  en: cc9eb8f214c57137
-  zh: 76723633d0faee5d
+  en: 1f5926e87a95bf5f
+  zh: 0989afce30391d51
 /deepseek-ai-dsh-session-query/use-this-package/what-you-can-do:
-  en: 742b1358d97e56cc
-  zh: 00d75ce6e5769559
+  en: eec5d28e739c48a7
+  zh: ff4ee7e9f2d2db09
 /deepseek-ai-dsh-session-query/use-this-package/filters:
   en: 1b95403461947ca1
   zh: cffa21b03df9f0ad
@@ -45,8 +45,8 @@ document:
   en: efa560c55a869c71
   zh: 451eb107825856ac
 /deepseek-ai-dsh-session-query/understand-the-implementation/observation-cache:
-  en: abe122deb81566e5
-  zh: 4c4f327f2ee1144e
+  en: 21d130665ecdfcf6
+  zh: 9d40105f023c18bb
 /deepseek-ai-dsh-session-query/understand-the-implementation/reads-and-traces:
   en: b8d8a73f27dbcc96
   zh: 82323cf8f5c9da41

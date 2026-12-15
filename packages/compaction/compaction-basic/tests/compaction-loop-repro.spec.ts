@@ -105,6 +105,7 @@ class OverflowRecoveryAdapter extends LlmAdapter {
       this.summaryRequests.push(options)
       yield { type: 'block-start', index: 0, blockType: 'text' }
       yield { type: 'block-end', index: 0, block: { type: 'text', text: 'RECOVERY CHECKPOINT' } }
+      yield { type: 'usage', usage: { inputTokens: 80, outputTokens: 8 } }
       yield { type: 'finish', reason: { kind: 'stop' } }
       return
     }
@@ -114,6 +115,7 @@ class OverflowRecoveryAdapter extends LlmAdapter {
       if (this.delivery === 'thrown') {
         throw new LlmError('request too large for model context', CONTEXT_WINDOW_EXCEEDED_CODE)
       }
+      yield { type: 'usage', usage: { inputTokens: 25, outputTokens: 0, cacheReadTokens: 3 } }
       yield {
         type: 'finish',
         reason: {
@@ -131,6 +133,7 @@ class OverflowRecoveryAdapter extends LlmAdapter {
     }
     yield { type: 'block-start', index: 0, blockType: 'text' }
     yield { type: 'block-end', index: 0, block: { type: 'text', text: 'recovered' } }
+    yield { type: 'usage', usage: { inputTokens: 12, outputTokens: 5, cacheReadTokens: 3, cacheWriteTokens: 1 } }
     yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
@@ -441,6 +444,12 @@ describe('context-overflow recovery across the real loop and compaction-basic', 
           .toEqual([3])
         expect(events.filter(event => event.type === 'step/start' && event.data.turn === 3))
           .toHaveLength(1)
+        expect(ctx.sessionProjections.snapshot(agent.session).values.tokenUsage).toEqual({
+          uncachedInputTokens: delivery === 'in-band' ? 37 : 12,
+          outputTokens: 5,
+          cacheReadTokens: delivery === 'in-band' ? 6 : 3,
+          cacheWriteTokens: 1,
+        })
         expect(events.at(-1)).toMatchObject({
           type: 'turn/end',
           data: { reason: { kind: 'completed' } },

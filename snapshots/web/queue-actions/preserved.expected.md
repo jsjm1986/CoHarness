@@ -56,6 +56,6 @@
   - text: DeepSeek-V4-Flash
   - img
 - button "Send message" [disabled]
-- button "1 turns 1 steps":
+- button "1 turn · 1 step":
   - img
-  - text: 1 turns 1 steps
+  - text: 1 turn · 1 step

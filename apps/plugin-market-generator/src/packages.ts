@@ -77,14 +77,24 @@ const MAX_RANGE_ALTERNATIVES = 256
  * remaining range is listed as written. Several ranges are combined: the conjunction combines one `||` alternative of
  * each range, keeps each comparator once, and drops combinations that no version satisfies, prereleases included.
  * @param manifest - the version's manifest.
- * @returns the range, undefined for any DSH version, or an error when installation finds the version incompatible
- *   with every DSH version: an empty, `workspace:`, or invalid range, or ranges that no version satisfies together.
+ * @returns the range, undefined for any DSH version, or an error for malformed compatibility fields
+ *   or ranges that no version satisfies together.
  */
 export function dshRange(manifest: Manifest): string | undefined | Error {
-  const declared = isObject(manifest.engines) ? manifest.engines.dsh : undefined
-  const ranges = typeof declared === 'string' ? [declared]
-    : Object.entries(isObject(manifest.peerDependencies) ? manifest.peerDependencies : {})
-      .flatMap(([name, range]) => DSH_PEER.test(name) && typeof range === 'string' && !CURRENT_DSH.has(range) ? [range] : [])
+  const engines = Object.hasOwn(manifest, 'engines') ? manifest.engines : {}
+  if (!isObject(engines)) return new Error('Plugin manifest engines must be an object')
+  const ranges: string[] = []
+  if (Object.hasOwn(engines, 'dsh')) {
+    if (typeof engines.dsh !== 'string') return new Error('Plugin manifest engines.dsh must be a string')
+    ranges.push(engines.dsh)
+  } else if (Object.hasOwn(manifest, 'peerDependencies')) {
+    const peers = manifest.peerDependencies
+    if (!isObject(peers)) return new Error('Plugin manifest peerDependencies must be an object')
+    for (const [name, range] of Object.entries(peers)) {
+      if (typeof range !== 'string') return new Error(`Plugin manifest peerDependencies[${JSON.stringify(name)}] must be a string`)
+      if (DSH_PEER.test(name) && !CURRENT_DSH.has(range)) ranges.push(range)
+    }
+  }
   const used = [...new Set(ranges.map(range => range.trim()))].filter(range => range !== '*')
   if (used.length === 0) return undefined
   let combinations: string[][] = [[]]

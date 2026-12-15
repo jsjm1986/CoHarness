@@ -8,7 +8,7 @@
 
 ## `TodoItem`：一条列表项
 
-本包通过 `./types` 和 `./client/types` 入口重导出 Session 库的 [`TodoItem`](session.zh.md#todoitem--one-todo-list-entry)。
+本包重导出 Session 库的 [`TodoItem`](session.zh.md#todoitem--one-todo-list-entry)。Host 从 `@deepseek-ai/dsh-tool-todo` 导入该类型，Client 从 `@deepseek-ai/dsh-tool-todo/client` 导入。`@deepseek-ai/dsh-tool-todo/types` 仅是仓库内的源码别名。
 
 ## 持久事件
 

@@ -41,7 +41,7 @@ export class InspectorSourceBuffer {
   }
 
   /**
-   * Validate and enqueue one observation, dropping the oldest prefix as needed.
+   * Validate, copy and enqueue one observation, dropping the oldest prefix as needed.
    * A record larger than one transport frame is dropped after consuming its sequence number.
    * @param topic - Declared domain topic.
    * @param payload - Lossless JSON payload.
@@ -137,7 +137,7 @@ export class InspectorSourceBuffer {
     }
     if (!isJsonValue(payload)) throw new Error('inspector: source payload must be lossless JSON data')
     if (!Number.isFinite(monotonicMs)) throw new Error('inspector: monotonicMs must be finite')
-    return { monotonicMs, topic, payload }
+    return { monotonicMs, topic, payload: structuredClone(payload) }
   }
 
   private enqueue(record: InspectorRecordInput): void {

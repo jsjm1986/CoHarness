@@ -49,7 +49,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-`/` source 通过 Session 的连接读取 `skill.list`。Host 选择其当前工作目录和 preset 作用域，不激活冷 Agent。目录按 Session 共享一次拉取；`warm` 在作用域打开时启动它，候选查询等待它完成，`agent-preset/selected` 使该 Session 的缓存失效，`connection/reset` 使全部 Session 的缓存失效。菜单调用方的取消不终止共享发现；失效与插件释放会将其终止。列表失败由 slash 壳层记录，并从该菜单移除技能分组。
+`/` 来源通过会话连接读取 `skill.list`。Host 按当前工作目录和预设选择范围，无需激活冷 Agent。`warm` 预热词表。每次打开菜单时都会刷新目录，包括已填好查询词的情况。菜单内的后续输入共享本次读取，在本地筛选。重新打开会取消上一次读取。`agent-preset/selected` 使单个会话的缓存失效，`connection/reset` 使全部失效。释放插件会中止未完成的读取。目录读取失败时，菜单记录错误并在本次查询中移除技能分组。
 
 source 插入字面文本 `/name `，没有裁决钩子或引用 codec。Host 的 [`dsh-tool-skill`](../../skill/tool-skill/README.zh.md) 识别提示词任意位置、以空白为界且允许用户调用的名称，并在模型步骤前注入 `<skill_content>`。因此 Web、TUI 和 ACP 使用相同的调用文本。lexicon 为草稿 token 添加视觉标记；`rankByName` 对不区分大小写的子序列匹配排序，前缀优先，同分保留 Host 顺序（[排名决策](../../../.agents/notes/implemented/feature/2026-08-04-web-slash-command-fuzzy-discovery.zh.md)、[纯文本决策](../../../.agents/notes/implemented/architecture/2026-07-25-web-input-machine-and-slash-pipeline.zh.md)）。
 

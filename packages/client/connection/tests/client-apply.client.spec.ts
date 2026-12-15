@@ -476,6 +476,21 @@ describe('connection client apply', () => {
     expect((await mount()).isLoopback).toBe(false)
   })
 
+  it('allows the same handle to start after rejecting an invalid connection option', async () => {
+    ;(globalThis as Win).location = { hostname: 'localhost', search: '?fixture' }
+    const handle = await mount()
+    expect(() => handle.start({}, { maxConcurrentEntryRequests: 0 })).toThrow(RangeError)
+    expect(handle.hostDescription.getSnapshot()).toBeUndefined()
+    const loop = handle.start({}, { maxConcurrentEntryRequests: 1 })
+    try {
+      expect(() => handle.start({})).toThrow(/already owned/)
+      await vi.waitFor(() => { expect(handle.hostDescription.getSnapshot()).toBeDefined() })
+    } finally {
+      loop.stop()
+    }
+    handle.start({}).stop()
+  })
+
   it('start() hands out one loop, rejects a second consumer, and stop() aborts the streams', async () => {
     ;(globalThis as Win).location = { hostname: 'localhost', search: '?fixture' }
     const handle = await mount()

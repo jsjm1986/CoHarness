@@ -42,7 +42,7 @@ None; this package neither assembles nor sends a provider request.
 
 ## Known Limitations and Deferred Work
 
-- The General section has no built-in rows; each row appears only when its owning feature plugin is mounted.
+- This plugin shows the installed version in General when the client build provides a nonblank version string. Feature-specific rows appear only while their plugins are mounted.
 
 <a id="dev-note"></a>
 ### Dev Note

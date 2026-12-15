@@ -18,6 +18,7 @@ import type {
   UserDocDirectoryListing,
   UserDocDirectoryRef,
   UserDocLimits,
+  UserDocReadRange,
   UserDocRef,
   UserDocTrashRef,
   UserDocTarget,
@@ -127,13 +128,13 @@ class MemoryUserDocStore extends UserDocStore {
     return { ref: ref(docId), data }
   }
 
-  async openRead(docId: string): Promise<{ ref: UserDocRef; body: ReadableStream<Uint8Array> }> {
+  async openRead(docId: string, range?: UserDocReadRange): Promise<{ ref: UserDocRef; body: ReadableStream<Uint8Array> }> {
     const { ref: reference, data } = await this.read(docId)
     return {
       ref: reference,
       body: new ReadableStream({
         start(controller) {
-          controller.enqueue(data)
+          controller.enqueue(range === undefined ? data : data.slice(range.start, range.end + 1))
           controller.close()
         },
       }),
@@ -242,6 +243,35 @@ describe('user-document seam', () => {
     const reader = body.getReader()
     const first = await reader.read()
     expect(first.value).toEqual(new TextEncoder().encode('xy'))
+    const range = await store.openRead(String(target.docId), { start: 1, end: 1 })
+    expect(await new Response(range.body).text()).toBe('y')
+  })
+
+  it('pages recursive inventory matches by date, name and document id', async () => {
+    const store = new MemoryUserDocStore(new Context())
+    const row = (path: string, name: string, modifiedAt: number) => ({ ...ref(path), name, modifiedAt })
+    const annual = row('reports/B/annual.txt', 'annual.txt', 1)
+    const other = row('reports/A/annual.txt', 'annual.txt', 1)
+    const newest = row('reports/daily.txt', 'daily.txt', 2)
+    const budget = row('reports/budget.txt', 'budget.txt', 1)
+    const unknown = row('reports/draft.txt', 'draft.txt', Number.NaN)
+    store.list = async () => [annual, budget, unknown, newest, other, ref('reports-2/annual.txt')]
+    const query = { directoryId: UserDocDirectoryId('reports'), query: '', offset: 0, limit: 10 }
+    expect((await store.listPage(query)).documents).toEqual([newest, other, annual, budget, unknown])
+    expect(await store.listPage({ ...query, query: ' ANNUAL ', offset: 1, limit: 1 }))
+      .toEqual({ documents: [annual], totalDocuments: 2 })
+    expect((await store.listPage({ ...query, query: 'reports/a/' })).documents).toEqual([other])
+    expect((await store.listPage({ ...query, directoryId: UserDocDirectoryId('') })).totalDocuments).toBe(6)
+    expect((await store.listPage({ ...query, directoryId: UserDocDirectoryId('missing') })).totalDocuments).toBe(0)
+    const missingTime = row('reports/again.txt', 'again.txt', Number.NaN)
+    store.list = async () => [unknown, missingTime, other, annual, budget]
+    expect((await store.listPage(query)).documents).toEqual([other, annual, budget, missingTime, unknown])
+    await expect(store.listPage({ ...query, offset: -1 })).rejects.toMatchObject({ code: 'DOCUMENT_LIST_QUERY' })
+    await expect(store.listPage({ ...query, limit: 101 })).rejects.toMatchObject({ code: 'DOCUMENT_LIST_QUERY' })
+    await expect(store.listPage(query, AbortSignal.abort(new Error('cancelled')))).rejects.toThrow('cancelled')
+    const abort = new AbortController()
+    store.list = async () => { abort.abort(new Error('stopped')); return [annual] }
+    await expect(store.listPage(query, abort.signal)).rejects.toThrow('stopped')
   })
 
   it('tolerates a repeated delete', async () => {

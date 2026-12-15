@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/session-persistence-sqlite/README.md
 document:
-  en: fc8db9e2c836097a85d76010161b18f2c183733e
-  zh: 13ccf5f642dcb462c4e2edceb571ef6d643b0e47
+  en: c5c9d71b9cc2956b1e5cfd4b0cc077fde789986d
+  zh: 782e47398243064e52e9c3fca9b68c50655ac69d
 /:
   en: 74e698e0a8cd1e5d
   zh: a2bacda8598a2118
@@ -21,8 +21,8 @@ document:
   en: b4aad394cda686c1
   zh: 2124c10da49981c4
 /deepseek-ai-dsh-session-persistence-sqlite/schema-compatibility:
-  en: 9019ecbfba5a0529
-  zh: 1e2a4109cc54528e
+  en: 3b1833b7c8513f48
+  zh: ad2cdbbd5cc43713
 /deepseek-ai-dsh-session-persistence-sqlite/configuration-schemastery:
   en: 0e24e7a0b0a52948
   zh: cde9cdfa6288ab7e
@@ -42,8 +42,8 @@ document:
   en: 588a2bd4a780ca70
   zh: 9c352a1a71ee994c
 /deepseek-ai-dsh-session-persistence-sqlite/known-limitations-and-deferred-work:
-  en: e4f2bace397dd660
-  zh: c6785a1e6b4937c4
+  en: 9ec99e032d112c0d
+  zh: 17ce57c22266588b
 /deepseek-ai-dsh-session-persistence-sqlite/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

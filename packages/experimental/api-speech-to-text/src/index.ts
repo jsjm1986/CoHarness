@@ -92,11 +92,18 @@ export default class SpeechController extends TypertRemoteService {
     if (encoded.length > Math.ceil(this.config.maxAudioBytes / 3) * 4) {
       throw new RemoteError('speech/invalid-audio', 'Audio is invalid or exceeds the configured byte limit', { reason: 'encoding-or-size' })
     }
-    const audio = Buffer.from(encoded, 'base64')
+    let audio: Buffer
     try {
+      audio = Buffer.from(encoded, 'base64')
       if (audio.toString('base64') !== encoded) throw new Error('Audio must use canonical base64 encoding')
       if (audio.length > this.config.maxAudioBytes) throw new Error('Audio exceeds the configured byte limit')
       validateWave(audio, this.config.maxDurationSeconds)
+    } catch (error) {
+      signal.throwIfAborted()
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new RemoteError('speech/invalid-audio', reason, { reason })
+    }
+    try {
       const spec = this.ctx.speechToText.resolve({ audio,
         ...request.providerId === undefined ? {} : { providerId: request.providerId },
         ...request.language === undefined ? {} : { language: request.language },

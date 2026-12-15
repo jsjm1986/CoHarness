@@ -1,5 +1,5 @@
 ---
-description: "These zero-dependency packages provide small primitives shared by multiple capability families. Business semantics remain with each consuming capability."
+description: "Small shared utilities with runtime dependencies that vary by package."
 kind: "package-group"
 ---
 
@@ -7,7 +7,7 @@ kind: "package-group"
 
 English | [中文](README.zh.md)
 
-These zero-dependency packages provide small primitives shared by multiple capability families. Business semantics remain with each consuming capability.
+These packages provide small primitives shared across capabilities. Some have no runtime dependencies. Others, including `chunked-list` and `plugin-market-index`, declare runtime dependencies in their package manifests. Each consumer defines its own business rules.
 
 | Package | Role |
 |---|---|

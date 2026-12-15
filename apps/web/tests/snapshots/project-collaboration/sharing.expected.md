@@ -12,6 +12,6 @@
   - menuitem "Lin 3 contributions" [disabled]:
     - img
     - text: Lin 3 contributions
-  - menuitem "Zhou 1 contributions" [disabled]:
+  - menuitem "Zhou 1 contribution" [disabled]:
     - img
-    - text: Zhou 1 contributions
+    - text: Zhou 1 contribution

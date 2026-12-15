@@ -1,6 +1,6 @@
 import {
-  createSnapshotStore, settingsControlState,
-  type SettingsControlState, type SettingsScope, type SettingsScopeSnapshot, type SnapshotStore,
+  createSnapshotStore, settingsFieldControlState,
+  type SettingsControlState, type SettingsScope, type SnapshotStore,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ConversationSettings } from '../submission-settings.ts'
 import { CHAT_CONTENT_WIDTH_RANGE, DEFAULT_CHAT_CONTENT_WIDTH } from '../submission-settings.ts'
@@ -22,16 +22,16 @@ export class ConversationDisplaySettings {
 
   /** @param scope - settings scope for the conversation namespace. */
   constructor(private readonly scope?: SettingsScope<ConversationSettings>) {
-    this.store = createSnapshotStore(this.snapshot(scope?.getSnapshot()))
+    this.store = createSnapshotStore(this.snapshot(scope))
     if (scope !== undefined) {
-      this.unsubscribe = scope.subscribe(() => { this.adopt(scope.getSnapshot()) })
-      this.adopt(scope.getSnapshot())
+      this.unsubscribe = scope.subscribe(() => { this.adopt(scope) })
+      this.adopt(scope)
     }
   }
 
   /**
    * Read the current display preference snapshot.
-   * @returns the current width, font size, and settings write state.
+   * @returns the current width, fill preference, and settings write state.
    */
   getSnapshot(): ConversationDisplaySettingsSnapshot { return this.store.getSnapshot() }
 
@@ -50,7 +50,9 @@ export class ConversationDisplaySettings {
 
   /**
    * Persist a transcript width after clamping it to the supported range.
-   * An explicit pixel choice also ends fill mode.
+   * Preview the pixel choice immediately. Leave fill mode in storage only
+   * after the latest width is accepted. A failed second write retains the
+   * accepted width and restores the saved fill preference for retry.
    * @param value - requested width in pixels.
    */
   setWidth(value: number): void {
@@ -66,7 +68,6 @@ export class ConversationDisplaySettings {
       return
     }
     void this.scope.set('chatContentWidth', width)
-    if (filling) void this.scope.set('chatFullWidth', false)
   }
 
   /**
@@ -92,40 +93,58 @@ export class ConversationDisplaySettings {
     this.unsubscribe?.()
   }
 
-  private adopt(snapshot: SettingsScopeSnapshot<ConversationSettings>): void {
+  private adopt(scope: SettingsScope<ConversationSettings>): void {
     if (this.disposed) return
-    const value = snapshot.value
+    const value = scope.getSnapshot().value
+    let settings = settingsFieldControlState(scope, 'chatContentWidth')
     const remoteWidth = clamp(
       value?.chatContentWidth ?? DEFAULT_CHAT_CONTENT_WIDTH,
       CHAT_CONTENT_WIDTH_RANGE.min,
       CHAT_CONTENT_WIDTH_RANGE.max,
     )
     const remoteFullWidth = value?.chatFullWidth ?? false
-    if (snapshot.write.status === 'idle') {
-      if (this.pendingWidth === remoteWidth) this.pendingWidth = undefined
+    if (settings.write.status === 'idle') {
+      if (this.pendingWidth === remoteWidth) {
+        this.pendingWidth = undefined
+        // Only the last queued write publishes its outcome. Queue the dependent
+        // edit after acceptance and keep the preview until both writes settle.
+        if (this.pendingFullWidth === false && remoteFullWidth) {
+          void scope.set('chatFullWidth', false)
+          return
+        }
+      }
       if (this.pendingFullWidth === remoteFullWidth) this.pendingFullWidth = undefined
-    } else if (snapshot.write.status === 'error' || snapshot.write.status === 'blocked') {
+      // A different preference can publish the final settlement for this source.
+      if (this.getSnapshot().settings.write.status === 'saving'
+        && (this.pendingWidth !== undefined || this.pendingFullWidth !== undefined)) {
+        settings = {
+          ...settings,
+          write: { status: 'error', code: 'display-settings-mismatch', message: 'Saved display settings differ from the selection.' },
+        }
+      }
+    }
+    if (settings.write.status === 'error' || settings.write.status === 'blocked') {
       this.pendingWidth = undefined
       this.pendingFullWidth = undefined
     }
     this.store.set({
-      chatContentWidth: snapshot.write.status === 'saving' && this.pendingWidth !== undefined
+      chatContentWidth: settings.write.status === 'saving' && this.pendingWidth !== undefined
         ? this.pendingWidth
         : remoteWidth,
-      chatFullWidth: snapshot.write.status === 'saving' && this.pendingFullWidth !== undefined
+      chatFullWidth: settings.write.status === 'saving' && this.pendingFullWidth !== undefined
         ? this.pendingFullWidth
         : remoteFullWidth,
-      settings: settingsControlState(snapshot),
+      settings,
     })
   }
 
-  private snapshot(snapshot?: SettingsScopeSnapshot<ConversationSettings>): ConversationDisplaySettingsSnapshot {
+  private snapshot(scope?: SettingsScope<ConversationSettings>): ConversationDisplaySettingsSnapshot {
     return {
       chatContentWidth: DEFAULT_CHAT_CONTENT_WIDTH,
       chatFullWidth: false,
-      settings: snapshot === undefined
+      settings: scope === undefined
         ? { status: 'ready', writable: true, writableReason: undefined, write: { status: 'idle' } }
-        : settingsControlState(snapshot),
+        : settingsFieldControlState(scope, 'chatContentWidth'),
     }
   }
 }

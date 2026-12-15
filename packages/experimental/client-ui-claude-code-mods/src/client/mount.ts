@@ -101,6 +101,7 @@ function registerUi(ctx: Context): void {
         const result = await ctx.remote.claudeCodeMods.pressBand(sessionId, generation, actionId)
         if (!result.ok) throw result.error
         watchOf(sessionId).store.set(result.value)
+        return result.value.ignored ? 'ignored' as const : undefined
       },
     }),
   }, Band))

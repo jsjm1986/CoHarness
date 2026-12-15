@@ -191,6 +191,22 @@ describe('useSheetSwipeDismiss', () => {
     expect(onDismiss).not.toHaveBeenCalled()
   })
 
+  it('resets a cancelled drag beyond the threshold and accepts the next gesture', () => {
+    const onDismiss = vi.fn()
+    const { sheet, scrim } = mount({ onDismiss })
+    down(sheet)
+    move(sheet, 0, 240)
+    up(sheet, 'touchcancel')
+    expect(onDismiss).not.toHaveBeenCalled()
+    expect(sheet.style.transform).toBe('')
+    expect(scrim?.style.opacity).toBe('')
+    down(sheet)
+    move(sheet, 0, 240)
+    up(sheet)
+    expect(onDismiss).toHaveBeenCalledOnce()
+  })
+
+
   it('cancels an engaged drag without dismissing when the release is small', () => {
     const onDismiss = vi.fn()
     const { sheet } = mount({ onDismiss })

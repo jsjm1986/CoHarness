@@ -2,7 +2,7 @@
   - heading "重命名项目" [level=2]
   - paragraph: 项目路径和成员权限不会改变。
   - button "关闭"
-  - alert: "duplicate project name: Taken"
+  - alert: 项目名称“Taken”已存在，请换一个名称。
   - text: 项目名称
   - textbox "项目名称": Taken
   - button "取消"

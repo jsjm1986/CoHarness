@@ -4,6 +4,7 @@
 // use — the Host's own opener, on the Host machine.
 
 import type { HostDescriptionSource } from '@deepseek-ai/dsh-client-connection/client'
+import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
 import { LinkIcon, classifyLinkPath } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -14,13 +15,15 @@ import css from './ProducedFiles.module.css'
 /** Maximum number of file chips rendered before the remainder counter. */
 const SHOWN_LIMIT = 6
 
-/** Registration-side Host capability facts. */
+/** Host capabilities and visibility of the changed-files card. */
 export interface ProducedFilesInjected {
   /** Whether the browser itself is connected over loopback. */
   isLoopback: boolean
   hooks: {
     /** Current generation's Host description, bound by the slot renderer. */
     hostDescription: HostDescriptionSource
+    /** Shared developer-tool preference for code comparisons. */
+    showCodeDiff: ObservableSnapshot<boolean>
   }
 }
 
@@ -33,14 +36,13 @@ function moreLabel(t: ProducedFilesProps['t'], count: number): string {
 
 /**
  * Render one turn's produced files as openable chips.
- * @param props - selector-matched paths, the chat view's file opener, and the locale seat.
- * @returns The produced-files row.
+ * @param owner - closing turn, file opener, display preferences, and locale.
+ * @returns File chips unless explicit deliveries or an enabled comparison take precedence.
  */
 export function ProducedFiles(owner: ProducedFilesProps) {
-  const { openFile, isLoopback, useHostDescription, t } = owner
-  // Self-gate on the same claim test the file-mention vocabulary runs: with no
-  // produced paths, changed files, or presented deliverable the row is absent.
-  const paths = changesForClosing(owner) === null && presentedForClosing(owner).length === 0
+  const { openFile, isLoopback, useHostDescription, useShowCodeDiff, t } = owner
+  const showCodeDiff = useShowCodeDiff(value => value)
+  const paths = (!showCodeDiff || changesForClosing(owner) === null) && presentedForClosing(owner).length === 0
     ? selectProducedFiles(owner)
     : null
   const hostCanOpenPath = useHostDescription(description => description?.canOpenPath === true)

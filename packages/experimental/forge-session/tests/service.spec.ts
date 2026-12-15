@@ -329,6 +329,22 @@ describe('forgeSession watch', () => {
     expect(listener).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps a shared listener active until its last independent watch ends', async () => {
+    const { ctx, session } = await open()
+    const listener = vi.fn<SessionChangeRequestsListener>()
+    const first = ctx.forgeSession.watch(session, listener)
+    const second = ctx.forgeSession.watch(session, listener)
+    ctx.emit('forge/providers-changed', 'fake')
+    expect(listener).toHaveBeenCalledTimes(1)
+    first()
+    first()
+    ctx.emit('forge/providers-changed', 'fake')
+    expect(listener).toHaveBeenCalledTimes(2)
+    second()
+    ctx.emit('forge/providers-changed', 'fake')
+    expect(listener).toHaveBeenCalledTimes(2)
+  })
+
   it('stops polling when the last watcher leaves, including through fiber disposal', async () => {
     const { ctx, session } = await open()
     create(session, 'create', pullUrl(1))

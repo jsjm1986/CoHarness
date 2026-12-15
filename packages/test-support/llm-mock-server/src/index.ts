@@ -677,7 +677,11 @@ export async function startMockLlmServer(options: MockLlmServerOptions): Promise
     }
   }
 
-  const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+  const handle = async (
+    request: IncomingMessage,
+    response: ServerResponse,
+    current: { record?: MockLlmRequestRecord },
+  ): Promise<void> => {
     /* v8 ignore next -- node:http server requests always carry a URL despite the shared optional type */
     const path = new URL(request.url ?? '/', 'http://mock.invalid').pathname
     if (request.method !== 'POST') {
@@ -719,6 +723,7 @@ export async function startMockLlmServer(options: MockLlmServerOptions): Promise
       body,
       chunksSent: 0,
     }
+    current.record = record
     requests.push(record)
     response.once('close', () => {
       if (!response.writableFinished && record.outcome === undefined) {
@@ -736,9 +741,10 @@ export async function startMockLlmServer(options: MockLlmServerOptions): Promise
   }
 
   const server = createServer((request, response) => {
+    const current: { record?: MockLlmRequestRecord } = {}
     /* v8 ignore start -- last-resort containment for Node response failures after validated test inputs */
-    handle(request, response).catch((error: unknown) => {
-      const record = requests.at(-1)
+    handle(request, response, current).catch((error: unknown) => {
+      const record = current.record
       if (record !== undefined) finishRecord(resolved, record, 'server_error')
       if (response.headersSent) {
         response.destroy(error instanceof Error ? error : new Error(String(error)))

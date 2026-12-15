@@ -23,11 +23,12 @@ interface InspectorPanelInjected {
   readonly frontendUrl: string
   readonly hostOnly: boolean
   readonly close: () => void
+  readonly panelRef: (element: HTMLElement | null) => void
   readonly bindFrame: (frame: HTMLIFrameElement) => () => void
   readonly hooks: { readonly panel: HostObservable<PanelState> }
 }
 
-function InspectorPage({ t, frontendUrl, hostOnly, close, bindFrame, usePanel }:
+function InspectorPage({ t, frontendUrl, hostOnly, close, panelRef, bindFrame, usePanel }:
   PropsRuntime<'shell.bottom'> & PropsLocale<'inspectorPanel'> & InjectFace<InspectorPanelInjected>) {
   const state = usePanel(value => value)
   const title = t(hostOnly ? 'hostOnlyTitle' : 'title')
@@ -38,7 +39,7 @@ function InspectorPage({ t, frontendUrl, hostOnly, close, bindFrame, usePanel }:
     release.current?.()
     release.current = frame === null ? undefined : bindFrame(frame)
   }, [bindFrame])
-  return <section id={panelId} className={css.panel} style={{ '--inspector-height': `${height}dvh` } as CSSProperties}
+  return <section ref={panelRef} id={panelId} className={css.panel} style={{ '--inspector-height': `${height}dvh` } as CSSProperties}
     hidden={state !== 'visible'} aria-label={title} data-inspector-panel>
     {state === 'visible' && <InspectorResizeHandle height={height} onResize={setHeight} label={t('resize')} panelId={panelId} />}
     <header className={css.header}>
@@ -55,6 +56,7 @@ function InspectorPage({ t, frontendUrl, hostOnly, close, bindFrame, usePanel }:
 
 /**
  * Register bottom content and its window-local toggle command for the page's inspection scope.
+ * Closing restores the opener only if this panel still owns focus.
  * @param ctx - Inspector context owning the registrations.
  * @param sourceId - Claimed Client identity, or null for Host-only inspection.
  */
@@ -68,10 +70,13 @@ export function registerInspectorPage(ctx: Context, sourceId: InspectorSourceId 
   ctx.slots.inject('shell.bottom', function* () {
     const panel = createSnapshotStore<PanelState>('unopened')
     let opener: HTMLElement | undefined
+    let panelElement: HTMLElement | null = null
     const close = (): void => {
       if (panel.getSnapshot() !== 'visible') return
+      const restore = panelElement?.contains(panelElement.ownerDocument.activeElement) ? opener : undefined
+      opener = undefined
       panel.set('hidden')
-      if (opener?.isConnected) opener.focus()
+      if (restore?.isConnected) restore.focus()
     }
     yield ctx.shortcuts.register({
       id: ID, label: () => t(sourceId === null ? 'hostOnlyToggle' : 'toggle'), aliases: ['inspector', 'nodejs', 'devtools'],
@@ -96,6 +101,7 @@ export function registerInspectorPage(ctx: Context, sourceId: InspectorSourceId 
       name: 'shell.bottom', locale: 'inspectorPanel',
       inject: (): InspectorPanelInjected => ({
         frontendUrl, hostOnly: sourceId === null, close, hooks: { panel },
+        panelRef: (node) => { panelElement = node },
         bindFrame: frame => bindInspectorKeyboard(frame, () => ctx.shortcuts.catalog.getSnapshot().find(row => row.id === ID)?.binding),
       }),
     }, InspectorPage)

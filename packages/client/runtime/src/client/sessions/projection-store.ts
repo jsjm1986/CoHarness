@@ -76,6 +76,8 @@ interface Channel {
  */
 export class ProjectionValueStore {
   private readonly rows = new Map<string, Row>()
+  /** A complete snapshot also confirms absence for every omitted key. */
+  private baselineSeq = -Infinity
   /** Token-fenced optimistic overlays superseded by durable updates or explicit rollback. */
   private readonly optimistic = new Map<string, { token: symbol; value: unknown }>()
   private readonly channels = new Map<string, Channel>()
@@ -174,8 +176,9 @@ export class ProjectionValueStore {
    * @param seq - the unit's watermark at emission.
    */
   apply(key: string, value: unknown, seq: number): void {
+    if (seq <= this.baselineSeq) return
     const row = this.rows.get(key)
-    if (row !== undefined && seq <= row.seq) return // higher seq wins; replays and stale frames drop
+    if (row !== undefined && seq <= row.seq) return
     this.optimistic.delete(key)
     this.rows.set(key, { value, seq })
     this.changed(key)
@@ -190,10 +193,12 @@ export class ProjectionValueStore {
    * @param baseline - the response's projections block.
    */
   seed(baseline: ProjectionsBaseline): void {
+    if (baseline.asOfSeq <= this.baselineSeq) return
     // Erased walk: the framework crosses the open key space; per-key typing
     // is re-established at the consumer (useProjection's map lookup).
     const values = baseline.values as Record<string, unknown>
     for (const key of Object.keys(values)) this.apply(key, values[key], baseline.asOfSeq)
+    this.baselineSeq = baseline.asOfSeq
     for (const [key, row] of this.rows) {
       if (Object.hasOwn(values, key)) continue
       if (row.seq > baseline.asOfSeq) continue
@@ -212,6 +217,7 @@ export class ProjectionValueStore {
    * @param lastSeq - the subscribed frame's durable baseline seq.
    */
   truncate(lastSeq: number): void {
+    if (this.baselineSeq > lastSeq) this.baselineSeq = -Infinity
     for (const [key, row] of this.rows) {
       if (row.seq <= lastSeq) continue
       this.rows.delete(key)

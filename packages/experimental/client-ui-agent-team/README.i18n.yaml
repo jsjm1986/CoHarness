@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/client-ui-agent-team/README.md
 document:
-  en: 8576f400d11d27c9a8ee0f06cd19326bd7e99f17
-  zh: 444297074ca493f4c5e128233ce5c97176500690
+  en: f9694a8f666e63f251f795cf527dc1e70a125ae5
+  zh: f4ad0e80dd9f6d1f774c2bd2370506aa9f35f5cb
 /:
   en: 6563257f023ac6b5
   zh: c0600d9e5bf62310
@@ -21,14 +21,14 @@ document:
   en: ba021754d3ae6d9e
   zh: 18017b40f13e6ffd
 /deepseek-ai-dsh-experimental-client-ui-agent-team/use-this-package/inspect-and-navigate-the-roster:
-  en: 45129f1dde87fafb
-  zh: 9a89aae952aabf7b
+  en: ba1007b5c9663538
+  zh: cacadca318bc6c01
 /deepseek-ai-dsh-experimental-client-ui-agent-team/use-this-package/toggle-team-mode:
   en: 75e6eddb7dd7fc0f
   zh: 5baeba4259baf15b
 /deepseek-ai-dsh-experimental-client-ui-agent-team/use-this-package/inspect-the-task-board:
-  en: 38251812a253d4d5
-  zh: 6d0781e5c0961064
+  en: 260da69beacf893e
+  zh: 9f6a6a18b0932e8d
 /deepseek-ai-dsh-experimental-client-ui-agent-team/understand-the-implementation:
   en: f4628885b46184ea
   zh: b29908e8bff800b3

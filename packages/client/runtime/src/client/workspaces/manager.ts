@@ -546,7 +546,7 @@ export class WorkspaceManager {
   /** Upsert one Host view, optionally retaining the local object that materialized it. */
   private upsert(view: WorkspaceView, identity?: Workspace, location = false): void {
     if (this.removedIds.has(view.workspaceId)) return
-    this.refreshFrames?.push({ type: location ? 'location' : 'upsert', workspace: view })
+    const delta: WorkspaceDelta = { type: location ? 'location' : 'upsert', workspace: view }
     const index = this.items.findIndex(item => item.getSnapshot().view?.workspaceId === view.workspaceId)
     // Mutation responses and changed frames race (two carriers, no ordering):
     // reject a snapshot strictly older than the installed projection so a
@@ -554,6 +554,7 @@ export class WorkspaceManager {
     const installed = index === -1 ? undefined : this.items[index]?.getSnapshot().view
     if (location && installed !== undefined) view = mergeWorkspaceLocation(installed, view)
     if (installed !== undefined && Date.parse(view.updatedAt) < Date.parse(installed.updatedAt)) return
+    this.refreshFrames?.push(delta)
     if (identity !== undefined) {
       this.items = index === -1
         ? [identity, ...this.items]
@@ -622,7 +623,10 @@ function upsertWorkspace(items: readonly WorkspaceView[], workspace: WorkspaceVi
   const index = items.findIndex(item => item.workspaceId === workspace.workspaceId)
   return index === -1
     ? [workspace, ...items]
-    : items.map((item, position) => position === index ? workspace : item)
+    : items.map((item, position) => {
+      if (position !== index || Date.parse(workspace.updatedAt) < Date.parse(item.updatedAt)) return item
+      return workspace
+    })
 }
 
 /** Preserve complete Workspace membership when applying a single-session location.

@@ -294,6 +294,15 @@ describe('createList', () => {
     expect(result).toEqual({ ok: true, value: { entries: listing.entries, truncated: true } })
   })
 
+  it('lists a POSIX directory with a colon as an explicit relative path', async () => {
+    const list = vi.fn<WorkspaceFilesListApi['list']>()
+      .mockResolvedValue({ result: { ok: true, value: { entries: [], truncated: false } } } as never)
+    const signal = new AbortController().signal
+    await createList(() => ({ list }), () => 'week:01')(SESSION, `${ROOT}/week:01`, signal)
+    expect(list).toHaveBeenCalledWith({ sessionId: SESSION, path: './week:01' }, signal)
+  })
+
+
   it('omits the path for the workspace root', async () => {
     const list = vi.fn<WorkspaceFilesListApi['list']>()
       .mockResolvedValue({ result: { ok: true, value: { path: '', entries: [], truncated: false } } } as never)

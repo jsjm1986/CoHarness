@@ -209,8 +209,9 @@ describe('WebBlock fetch card', () => {
     const on = render(<WebBlock kind="fetch" url="https://example.com" statusCode={200} truncated />)
     expect(on.getByText('内容已截断')).toBeTruthy()
     cleanup()
-    const off = render(<WebBlock kind="fetch" url="https://example.com" statusCode={200} truncated={false} />)
+    const off = render(<WebBlock kind="fetch" url="https://example.com" statusCode={200} truncated={false} bodyOmitted />)
     expect(off.queryByText('内容已截断')).toBeNull()
+    expect(off.getByText('正文转换未完成，无法显示正文。')).toBeTruthy()
   })
 
   it('carries a non-200 status verbatim', () => {

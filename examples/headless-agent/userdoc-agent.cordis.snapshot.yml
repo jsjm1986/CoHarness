@@ -17,8 +17,8 @@
           - id: tool-userdoc
             name: '@deepseek-ai/dsh-tool-userdoc'
             config:
-              maxListResults: 10
-              maxReadBytes: 4096
+              maxListResults: 1
+              maxReadBytes: 13
               maxReadLines: 100
               maxOutputBytes: 16384
           - id: llm-replay

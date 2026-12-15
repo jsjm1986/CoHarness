@@ -20,6 +20,8 @@ export interface ShortcutConfigSnapshot {
 /** Save failures never replace effective preferences. */
 export interface ShortcutSaveResult {
   readonly status: 'saved' | 'stale' | 'unreadable' | 'write-failed' | 'not-ready' | 'conflict'
+  /** The local catalog could not display the snapshot. The save status remains authoritative. */
+  readonly catalogError?: boolean
   readonly snapshot: ShortcutConfigSnapshot
   readonly issue?: BindingIssue
   readonly conflicts?: readonly ShortcutCommandId[]
@@ -27,7 +29,8 @@ export interface ShortcutSaveResult {
 /** Storage adapter owns path/origin isolation and complete replacement on successful writes. */
 export interface ShortcutStorage {
   read(): string | null | Promise<string | null>
-  write(raw: string): void | Promise<void>
+  /** Return 'stale' if a competing writer replaced the last observed document. */
+  write(raw: string, expected: string | null | undefined): void | 'stale' | Promise<void | 'stale'>
 }
 /** Restricted Desktop preload API; file paths and accelerators never cross from Renderer. */
 export interface DesktopShortcutsApi {
@@ -103,7 +106,10 @@ export class ShortcutPersistence {
         conflicts: invalid?.conflicts.length ? invalid.conflicts : displaced === undefined ? [] : [displaced.id] }
       try {
         const raw = `${JSON.stringify(document, null, 2)}\n`
-        await this.storage.write(raw)
+        if (await this.storage.write(raw, this.raw) === 'stale') {
+          await this.read()
+          return result('stale')
+        }
         this.raw = raw
         this.accept({ ...this.snapshot, document, status: 'ready', error: null, usingDefaults: false })
         return result('saved')

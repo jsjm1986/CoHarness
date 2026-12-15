@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-document-publication-recovery.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-document-publication-recovery.md
+document:
+  en: 4efcd797ab7384e7ab48fd5e86bb509efb7bfc94
+  zh: 792f8b186eb463c0aa5ef27d3a4160325db1521a
+/agent-note-recovering-a-linked-document:
+  en: 7509804cb5ec8a36
+  zh: c021654975d51b9f
+/agent-note-recovering-a-linked-document/problem:
+  en: 44e2fef5a3bec723
+  zh: 342b7b2e09536ccb
+/agent-note-recovering-a-linked-document/decision:
+  en: c5787235d1400a95
+  zh: 19db080fa9a1deab
+/agent-note-recovering-a-linked-document/alternatives-considered:
+  en: 6d04f654194a3e5d
+  zh: d3e45e9047f63626
+/agent-note-recovering-a-linked-document/consequences:
+  en: 3624d654832685d3
+  zh: cc588f74e3f9be8d

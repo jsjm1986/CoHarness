@@ -11,7 +11,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ActivityItem, ActivityMode, ActivitySection, ProgressEntry, ProgressItem, ProgressPage } from './feed.ts'
-import { agoLabel, convTone, dayLabel, groupItems, hasReadableProgress, relativeDayLabel, timeLabel } from './feed.ts'
+import { agoLabel, convTone, dayLabel, groupItems, hasReadableProgress, keyedActivityRows, relativeDayLabel, timeLabel } from './feed.ts'
 import type { ActivityStore, ProgressObservation } from './store.ts'
 import css from './ActivityBody.module.css'
 
@@ -179,8 +179,8 @@ function DaySection({ section, reveal, t }: {
         <span className={css.dayWho}>{section.actors.map(actor => actor.label).join(' · ')}</span>
         <span className={css.dayCnt}>{t('stats.entries', { count: section.rows.length })}</span>
       </div>
-      {open && section.rows.map((item, index) => (
-        <TimeEntry key={`${item.sessionId}:${String(item.seq ?? item.occurredAt)}:${String(index)}`}
+      {open && keyedActivityRows(section.rows).map(({ item, key }) => (
+        <TimeEntry key={key}
           item={item} reveal={reveal} t={t} />
       ))}
     </div>
@@ -236,8 +236,8 @@ function ConvBlock({ section, reveal, t }: {
       </div>
       {open && (
         <div className={css.rows}>
-          {section.rows.map((item, index) => (
-            <ItemRow key={`${item.sessionId}:${String(item.seq ?? item.occurredAt)}:${String(index)}`}
+          {keyedActivityRows(section.rows).map(({ item, key }) => (
+            <ItemRow key={key}
               item={item} showConv={false} reveal={reveal} t={t} />
           ))}
         </div>
@@ -292,8 +292,8 @@ function MemberBlock({ section, reveal, t }: {
       </div>
       {open && (
         <div className={css.rows}>
-          {section.rows.map((item, index) => (
-            <ItemRow key={`${item.sessionId}:${String(item.seq ?? item.occurredAt)}:${String(index)}`}
+          {keyedActivityRows(section.rows).map(({ item, key }) => (
+            <ItemRow key={key}
               item={item} showConv reveal={reveal} t={t} />
           ))}
         </div>

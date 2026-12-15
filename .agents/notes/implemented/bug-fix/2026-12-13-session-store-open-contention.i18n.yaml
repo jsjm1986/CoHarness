@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-session-store-open-contention.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-session-store-open-contention.md
+document:
+  en: c47286ec34004d7156ff94c56fe60d028c15a914
+  zh: 5d15621f99f4604d8378f4b12519a1c0c4c9b74b
+/agent-note-sqlite-session-store-opening-after-contention:
+  en: bfd6283c352168e8
+  zh: 02ca394cbda7bb11
+/agent-note-sqlite-session-store-opening-after-contention/problem:
+  en: 3f1e8f544bee49bd
+  zh: 8499016052cecc39
+/agent-note-sqlite-session-store-opening-after-contention/decision:
+  en: bfe54b2098c23848
+  zh: aa0d305aa76fcc74
+/agent-note-sqlite-session-store-opening-after-contention/alternatives-considered:
+  en: 2f46a205bc666fb4
+  zh: 35ed53f97bc25ba5
+/agent-note-sqlite-session-store-opening-after-contention/consequences:
+  en: bdb4b7276f2e88fd
+  zh: 600231b928487a05

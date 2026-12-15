@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "语音输入",
-    "description": "在本机使用 SenseVoice 转写录音，首次使用需安装依赖。"
+    "description": "使用 SenseVoice 在本机转写录音。原生运行时随包提供。模型尚未就绪时，可在语音设置中选择“下载并准备”。"
   }
 }

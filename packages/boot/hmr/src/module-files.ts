@@ -59,8 +59,15 @@ export class ModuleFiles {
       const marker = join(directory, 'now')
       writeFileSync(marker, '')
       return statSync(marker).mtimeMs
+    } catch (_error) {
+      // A failed marker write or stat leaves the same fallback as a failed mkdir.
+      return Date.now()
     } finally {
-      rmSync(directory, { recursive: true, force: true })
+      try {
+        rmSync(directory, { recursive: true, force: true })
+      } catch (_error) {
+        // Temporary marker cleanup is best effort and cannot invalidate a clock reading.
+      }
     }
   }
 

@@ -194,13 +194,6 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Projects profile availability, bundles and optional Runtime entry metadata for Web management without a second cache or mutation owner.',
   },
   {
-    key: 'resourceBudget',
-    pkg: 'resource-budget',
-    title: 'Execution reservation interface',
-    mode: 'service',
-    note: 'Declares acquisition and quiescent-release obligations; the abstract definition requires a concrete provider before it can admit execution.',
-  },
-  {
     key: 'pluginMarket',
     pkg: 'plugin-market',
     title: 'Plugin market index reader',
@@ -1091,9 +1084,18 @@ function tableCell(value: string): string {
   return value.replace(/\|/g, '\\|').replace(/\n/g, '<br>')
 }
 
-function assertServiceRolesComplete(services: readonly ServiceEntry[]): void {
+/**
+ * Require one role per declared service before rendering the graph and table.
+ * @param services - services discovered from Cordis declarations.
+ * @param roles - classifications shared by both views.
+ */
+export function assertServiceRolesComplete(services: readonly Pick<ServiceEntry, 'key'>[], roles: readonly Pick<ServiceRole, 'key'>[]): void {
   const discovered = new Set(services.map(service => service.key))
-  const classified = new Set(SERVICE_ROLES.map(role => role.key))
+  const classified = new Set<string>()
+  for (const { key } of roles) {
+    if (classified.has(key)) throw new Error(`duplicate service role classification: ${key}`)
+    classified.add(key)
+  }
   const missing = [...discovered].filter(key => !classified.has(key)).sort()
   const stale = [...classified].filter(key => !discovered.has(key)).sort()
   if (missing.length || stale.length) {
@@ -1105,7 +1107,7 @@ function assertServiceRolesComplete(services: readonly ServiceEntry[]): void {
 }
 
 function renderCapabilitySeams(pkgs: Pkg[], services: readonly ServiceEntry[]): string {
-  assertServiceRolesComplete(services)
+  assertServiceRolesComplete(services, SERVICE_ROLES)
   const pkgsByShort = new Map(pkgs.map(pkg => [pkg.short, pkg]))
   const maintenance = 'hybrid: services are discovered from Cordis declarations; interface/implementation/consumer roles are classified in `scripts/gen-doc-graphs.ts` with a completeness guard'
   const nodes = new Map<string, string>()

@@ -18,6 +18,7 @@ export type TestSqlName =
   | 'insert-corrupt-event'
   | 'measure-write-traffic'
   | 'migrate-update-session-version'
+  | 'migrate-session-v6'
   | 'replace-events-with-nonstrict-table'
   | 'select-last-event'
   | 'select-event-rowids'

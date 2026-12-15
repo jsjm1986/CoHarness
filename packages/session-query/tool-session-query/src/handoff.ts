@@ -112,25 +112,37 @@ function projectConversation(snapshot: SessionSurfaceSnapshot): ProjectedConvers
 }
 
 /**
- * Render the local tail briefing: whole items from the end until the char budget.
- *
+ * Keep the longest recent sequence that fits, including labels and separators.
  * @param projected - projected conversation items and serialized text.
- * @param chars - inclusive character budget for picked items.
- * @returns the rendered briefing, prefixed with an omitted-item count when truncated.
+ * @param chars - positive UTF-16 code unit budget for the entire local briefing.
+ * @returns complete recent messages or a marked suffix of the newest one.
  */
 export function formatLocalHandoff(projected: ProjectedConversation, chars: number): string {
-  const picked: HandoffItem[] = []
+  const { items } = projected
+  const last = items.at(-1)
+  if (last === undefined) return ''
+  const omitted = (count: number) => count === 0 ? '' : `[${count} earlier message(s) omitted]\n`
+  let start = items.length
   let used = 0
-  for (const item of [...projected.items].reverse()) {
-    const size = item.text.length + item.role.length + 3
-    if (picked.length > 0 && used + size > chars) break
-    used += size
-    picked.unshift(item)
+  let remaining = items.length
+  for (const item of items.toReversed()) {
+    remaining--
+    used += item.role.length + 3 + item.text.length + (used === 0 ? 0 : 1)
+    if (used > chars) break
+    // Adding all remaining items can cost less than the omission notice.
+    if (used + omitted(remaining).length <= chars) start = remaining
   }
-  const omitted = projected.items.length - picked.length
-  const lines = picked.map(item => `[${item.role}] ${item.text}`)
-  if (omitted > 0) lines.unshift(`[${omitted} earlier message(s) omitted]`)
-  return lines.join('\n')
+  if (start < items.length) {
+    return omitted(start) + items.slice(start).map(item => `[${item.role}] ${item.text}`).join('\n')
+  }
+
+  const label = `[${last.role}] `
+  const notice = omitted(items.length - 1)
+  const prefix = [notice + label, label].find(value => value.length + 1 < chars) ?? ''
+  const offset = Math.max(0, last.text.length - (chars - prefix.length - 1))
+  const unit = last.text.charCodeAt(offset)
+  const safeOffset = unit >= 0xdc00 && unit <= 0xdfff ? offset + 1 : offset
+  return prefix + '…' + last.text.slice(safeOffset)
 }
 
 /** The extraction request's provider/model: the routed request header wins, else the agent's own options. */

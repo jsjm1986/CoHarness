@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-compact-request-rows.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-compact-request-rows.md
+document:
+  en: f648a8dc56f01ac44cbc60fdfc7f72d5b4871e9e
+  zh: 313c165e66bb245ad2fe91a55701b390bd9d9d2a
+/agent-note-standalone-requests-in-the-compact-trajectory-feed:
+  en: d5f67d61f26e6b5e
+  zh: 373d6339a9a2ac88
+/agent-note-standalone-requests-in-the-compact-trajectory-feed/problem:
+  en: 816232d6fd4430ae
+  zh: f974af098addc231
+/agent-note-standalone-requests-in-the-compact-trajectory-feed/decision:
+  en: e28ca9842b104b03
+  zh: 9f77cccb9038e74f
+/agent-note-standalone-requests-in-the-compact-trajectory-feed/alternatives-considered:
+  en: 1cf7512692ce4358
+  zh: 5f69d90d5ff99953
+/agent-note-standalone-requests-in-the-compact-trajectory-feed/consequences:
+  en: e6a09ef3b2b90c57
+  zh: e14e5a8c4f77bb9b

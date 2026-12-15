@@ -15,6 +15,22 @@ export interface ActivityItem {
   readonly outcome?: unknown
 }
 
+/**
+ * Pair activity rows with keys for the current section.
+ * @param rows - visible rows in display order.
+ * @returns keyed rows for the feed views.
+ */
+export function keyedActivityRows(rows: readonly ActivityItem[]): { key: string; item: ActivityItem }[] {
+  const counts = new Map<string, number>()
+  return rows.map((item) => {
+    const identity = JSON.stringify([item.sessionId, item.kind, item.seq, item.actorUserId,
+      ...item.seq === null ? [item.occurredAt, item.questionText, item.text] : []])
+    const occurrence = counts.get(identity) ?? 0
+    counts.set(identity, occurrence + 1)
+    return { item, key: `${identity}:${String(occurrence)}` }
+  })
+}
+
 /** Page of feed rows; `nextBefore` resumes after the last row when present. */
 export interface ActivityPage {
   readonly items: readonly ActivityItem[]

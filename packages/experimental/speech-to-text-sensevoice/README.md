@@ -71,6 +71,7 @@ No direct effect; ordinary submission owns the message content.
 
 <a id="known-limitations-and-deferred-work"></a>
 
+- SenseVoice checks the entire WAV file, including its header, against `maxAudioBytes` (default 4 MiB, or 4,194,304 bytes). Requests through the `speech` Remote must also meet its own `maxAudioBytes` and `maxDurationSeconds` limits, which default to 4 MiB and 120 seconds. Only after these checks does `segmentSeconds` (default 30 seconds) limit speech segments for inference. Changing it leaves the input limits unchanged.
 - CPU only. Native packages target macOS arm64/x64, Linux glibc arm64/x64 and Windows x64; Windows ARM64 and Linux musl are not verified deployment targets. INT8 weights occupy about 239 MB, FP32 about 938 MB, plus the runtime and VAD. Model memory exceeds file size and grows with recording length; installation hints are estimates. Language hints are auto, Chinese, English, Cantonese, Japanese and Korean. Disabling the plugin retains model caches. Packaged Desktop releases still require platform signing and microphone-permission acceptance; Linux Desktop distribution is outside this provider.
 
 -----

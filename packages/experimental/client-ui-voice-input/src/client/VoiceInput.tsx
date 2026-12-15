@@ -56,12 +56,13 @@ async function disposeRecording(capture: Recording): Promise<void> {
   }
 }
 
-/** Render a compact microphone or an expanded capture, transcription, or retry row. */
+/** Keep pending transcripts available to discard while the composer temporarily refuses insertion. */
 export function VoiceInput({ sessionId, inputActions, session, input,
   createRecording, transcribe, openSettings, useSpeechReadiness, t }: VoiceInputProps) {
   // The composer has no expansion affordance here: the tool row keeps its
   // siblings while the capture row renders inline.
   const locked = session.removed || input.phase !== 'plain'
+  const insertionLocked = session.removed || input.phase === 'adjudicating' || input.phase === 'submitting'
   const readiness = useSpeechReadiness(value => value), catalog = readiness.catalog
   const provider = catalog?.providers.find(item => item.id === catalog.selection.providerId)
   const usable = readiness.connected && (provider?.preparation.phase === 'ready' || provider?.preparation.phase === 'standby'
@@ -161,14 +162,14 @@ export function VoiceInput({ sessionId, inputActions, session, input,
     <Button type="button" className={css.roundButton} size="sm" aria-label={t(pending ? 'discard' : 'cancel')}
       onClick={cancel}><IconCloseOutline16 size={14} /></Button>
     {phase === 'recording' ? <Waveform recording={current.current?.capture} label={t('recording')} />
-      : <span className={css.activityMessage} role="status" title={pending || message}>
+      : <span className={css.activityMessage} role="status" tabIndex={phase === 'feedback' ? 0 : undefined} title={pending || message}>
         {(phase === 'requesting' || phase === 'transcribing') && <StateDot state="ongoing" />}
         {phase === 'feedback' ? message : t(phase === 'requesting' ? 'requesting'
           : provider?.preparation.phase === 'waking' ? 'wakingShort' : 'transcribingShort')}</span>}
     {phase === 'recording' && <Button type="button" className={css.roundButton} size="sm" aria-label={t('stop')}
       onClick={() => { void finish() }}><IconStopFill16 size={14} /></Button>}
     {phase === 'feedback' && (pending
-      ? <Button className={css.inlineAction} size="sm" type="button" onClick={() => {
+      ? <Button className={css.inlineAction} size="sm" type="button" disabled={insertionLocked} onClick={() => {
         if (inputActions.insertText(pending, inputActions.captureInsertion())) { setPending(''); setPhase('idle') }
       }}>{t('insert')}</Button>
       : <Button className={css.roundButton} size="sm" type="button" aria-label={t('retryRecording')} disabled={!usable || locked}

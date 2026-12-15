@@ -98,7 +98,7 @@ export function MemoryTab(props: MemoryTabProps) {
   const [expanded, setExpanded] = useState<string | undefined>(undefined)
   const [editor, setEditor] = useState<(Editor & { requestId: number }) | undefined>(undefined)
   const nextEditor = useRef(0)
-  const [confirmKey, setConfirmKey] = useState<string | undefined>(undefined)
+  const [confirmation, setConfirmation] = useState<{ rowKey: string; revision: MemoryEntry['revision'] }>()
   const [deletingEntry, setDeletingEntry] = useState<MemoryEntry | undefined>(undefined)
   const pendingDelete = useRef<MemoryEntry | undefined>(undefined)
   const [deleteFailure, setDeleteFailure] = useState<{ key: string; message: string } | undefined>(undefined)
@@ -116,7 +116,7 @@ export function MemoryTab(props: MemoryTabProps) {
 
   const openEditor = (next: Editor | undefined): void => {
     setEditor(next === undefined ? undefined : { ...next, requestId: ++nextEditor.current })
-    setConfirmKey(undefined)
+    setConfirmation(undefined)
     setDeleteFailure(undefined)
   }
 
@@ -130,7 +130,7 @@ export function MemoryTab(props: MemoryTabProps) {
       if (pendingDelete.current !== entry) return
       if (!result.ok) { setDeleteFailure({ key: rowKey, message: t('editor.deleteFailed') }); return }
       if (!result.value.ok) { setDeleteFailure({ key: rowKey, message: t(REFUSAL_KEYS[result.value.code]) }); return }
-      setConfirmKey(current => current === rowKey ? undefined : current)
+      setConfirmation(current => current === confirmation ? undefined : current)
       setExpanded(current => current === rowKey ? undefined : current)
       const doc = trigger.ownerDocument
       if (doc.activeElement === trigger || doc.activeElement === doc.body) searchInput.current?.focus()
@@ -144,11 +144,27 @@ export function MemoryTab(props: MemoryTabProps) {
     }
   }
 
+  const duplicateCaptions = useMemo(() => {
+    const seen = new Set<string>()
+    const duplicates = new Set<string>()
+    for (const { scope } of snapshot.scopes) {
+      const caption = scopeCaption(scope)
+      if (caption === undefined) continue
+      if (seen.has(caption)) duplicates.add(caption)
+      seen.add(caption)
+    }
+    return duplicates
+  }, [snapshot.scopes])
   const scopeName = (item: (typeof snapshot.scopes)[number]): string => {
     const labelKey = scopeLabelKey(item.scope)
     if (labelKey !== undefined) return t(labelKey)
     const caption = scopeCaption(item.scope)
-    return caption === undefined ? item.scope.kind : `${t('scope.workspace')} · ${caption}`
+    if (caption === undefined || item.scope.kind !== 'workspace') return item.scope.kind
+    const { directory, sshTarget } = item.scope
+    const name = duplicateCaptions.has(caption)
+      ? (sshTarget === undefined ? directory : `${sshTarget} · ${directory}`)
+      : caption
+    return `${t('scope.workspace')} · ${name}`
   }
 
   let body: ReactNode
@@ -182,6 +198,7 @@ export function MemoryTab(props: MemoryTabProps) {
             {section.rows.map((entry) => {
               const key = String(entry.key)
               const rowKey = `${scopeKeyOf(entry.scope)}/${key}`
+              const confirming = confirmation?.rowKey === rowKey && confirmation.revision === entry.revision
               const open = expanded === rowKey
               const sourceId = entry.updated.sessionId
               const link = !open || sourceId === undefined ? 'unavailable' : sourceState(sourceKey(sourceId), sessions, workspaces)
@@ -197,7 +214,7 @@ export function MemoryTab(props: MemoryTabProps) {
                       ref={open ? expandedToggle : undefined}
                       onClick={() => {
                         setExpanded(open ? undefined : rowKey)
-                        setConfirmKey(undefined)
+                        setConfirmation(undefined)
                         setDeleteFailure(undefined)
                       }}>
                       <span className={css.itemHead}>
@@ -220,7 +237,7 @@ export function MemoryTab(props: MemoryTabProps) {
                     ) : null}
                     {open ? <pre className={css.detail}>{entry.content}</pre> : null}
                     {open ? (
-                      <div className={css.actions} data-memory-delete-confirmation={confirmKey === rowKey || undefined}>
+                      <div className={css.actions} data-memory-delete-confirmation={confirming || undefined}>
                         {sourceId === undefined ? null : (
                           <button
                             type="button"
@@ -236,7 +253,7 @@ export function MemoryTab(props: MemoryTabProps) {
                             <button type="button" className={css.linkButton} disabled={deleting} onClick={() => { openEditor({ mode: 'edit', entry }) }}>
                               {t('editor.edit')}
                             </button>
-                            {confirmKey === rowKey ? (
+                            {confirming ? (
                               <>
                                 <span className={css.confirmText}>{t('editor.confirmDelete')}</span>
                                 <span className={css.confirmActions}>
@@ -254,7 +271,7 @@ export function MemoryTab(props: MemoryTabProps) {
                                     className={css.linkButton}
                                     disabled={deleting}
                                     onClick={() => {
-                                      setConfirmKey(undefined)
+                                      setConfirmation(undefined)
                                       setDeleteFailure(undefined)
                                       expandedToggle.current?.focus()
                                     }}
@@ -268,7 +285,7 @@ export function MemoryTab(props: MemoryTabProps) {
                                 type="button"
                                 className={clsx(css.linkButton, css.danger)}
                                 disabled={deleting}
-                                onClick={() => { setConfirmKey(rowKey); setDeleteFailure(undefined) }}
+                                onClick={() => { setConfirmation({ rowKey, revision: entry.revision }); setDeleteFailure(undefined) }}
                               >
                                 {t('editor.delete')}
                               </button>
@@ -277,7 +294,7 @@ export function MemoryTab(props: MemoryTabProps) {
                         ) : null}
                       </div>
                     ) : null}
-                    {confirmKey === rowKey && deleteFailure?.key === rowKey ? <div className={css.editorError} role="alert">{deleteFailure.message}</div> : null}
+                    {confirming && deleteFailure?.key === rowKey ? <div className={css.editorError} role="alert">{deleteFailure.message}</div> : null}
                   </div>
                 </article>
               )

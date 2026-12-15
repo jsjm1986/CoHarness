@@ -227,13 +227,13 @@ export function SidebarRoot({
       onPointerLeave={() => { armLinger() }}
     >
       <div className={css.logoRow}>
-        {/* Expanded, the brand doubles as a New Session shortcut; the
+        {/* The expanded brand exits the workbench or starts a session. The
             collapsed rail's logo is the expand toggle below instead. */}
         {wide && (
           <button
             type="button"
             className={clsx(css.brand, css.wide)}
-            aria-label={t('session.new.label')}
+            aria-label={t(workbenchMode ? 'workbench.exit' : 'session.new.label')}
             onClick={() => { if (workbenchMode) exitWorkbench?.(); else startSession() }}
           >
             <span className={css.brandIdentity} aria-hidden="true">

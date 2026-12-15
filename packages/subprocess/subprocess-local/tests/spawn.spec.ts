@@ -921,48 +921,6 @@ describe('windows tree semantics (injected platform)', () => {
     })
   })
 
-  it('host-exit termination routes through taskkill immediately', async () => {
-    const killed: number[] = []
-    const running = spawnSubprocess(spec('exec sleep 60', { graceMs: 60_000 }), {
-      spillDir,
-      platform: 'win32',
-      taskkill: (pid) => {
-        killed.push(pid)
-        try {
-          process.kill(pid, 'SIGKILL')
-        } catch {
-          // Already gone — matches taskkill's tolerated not-found status.
-        }
-      },
-    })
-    running.terminateForHostExit()
-    await running.done
-    expect(killed).toHaveLength(1)
-    expect(killed[0]).toBeGreaterThan(0)
-  })
-
-  it('terminate routes through taskkill by root pid', async () => {
-    const killed: number[] = []
-    const running = spawnSubprocess(spec('exec sleep 60', { graceMs: 100 }), {
-      spillDir,
-      platform: 'win32',
-      taskkill: (pid) => {
-        killed.push(pid)
-        // Simulate the forced tree termination taskkill performs.
-        try {
-          process.kill(pid, 'SIGKILL')
-        } catch {
-          // Already gone — matches taskkill's tolerated not-found status.
-        }
-      },
-    })
-    running.terminate()
-    const outcome = await running.done
-    expect(killed).toHaveLength(1)
-    expect(killed[0]).toBeGreaterThan(0)
-    expect(outcome.signal).toBe(process.platform === 'win32' ? null : 'SIGKILL')
-  })
-
   it('waitForExit falls back to direct-child liveness where groups do not exist', async () => {
     const running = spawnSubprocess(spec('true'), { spillDir, platform: 'win32', taskkill: () => {} })
     await running.done

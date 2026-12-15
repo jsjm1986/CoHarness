@@ -270,21 +270,22 @@ function MergeMenu({ snapshot, name, usual, busy, onMerge, t }: {
 }
 
 /** The footer with the action of an open change request: mark a draft ready, or merge one the host would merge now. */
-function Primary({ entry, snapshot, name, actions, t }: {
+function Primary({ entry, snapshot, name, actions, expanded, t }: {
+  readonly expanded: boolean
   readonly entry: ForgePanelChangeRequest
   readonly snapshot: ChangeRequestSnapshot
   readonly name: string
   readonly actions: ChangeRequestActions
   readonly t: Translate
 }): ReactNode {
-  // One request at a time: the action stays disabled until the previous one settles.
+  // The pending action belongs to the card even when its footer is folded.
   const [busy, setBusy] = useState(false)
   const run = (action: () => Promise<void>): void => {
     setBusy(true)
     void action().finally(() => { setBusy(false) })
   }
   const { markReady, merge } = actions
-  if (snapshot.state !== 'open') return null
+  if (!expanded || snapshot.state !== 'open') return null
   if (snapshot.draft) {
     if (markReady === undefined) return null
     return (
@@ -435,7 +436,7 @@ export function ChangeRequestCard({ entry, expanded, onToggle, now, actions, loc
       {expanded && snapshot !== null && (
         <Details entry={entry} snapshot={snapshot} name={name} now={now} actions={actions} locale={locale} t={t} />
       )}
-      {expanded && snapshot !== null && <Primary entry={entry} snapshot={snapshot} name={name} actions={actions} t={t} />}
+      {snapshot !== null && <Primary entry={entry} snapshot={snapshot} name={name} actions={actions} expanded={expanded} t={t} />}
     </li>
   )
 }

@@ -31,12 +31,12 @@ if (!bump) {
 run('node', ['./scripts/bump-release.mjs', bump]);
 
 const version = readJson(path.join(root, packageDirs()[0], 'package.json')).version;
-run('git', [
-  'add',
+const releaseFiles = [
   'package.json',
-  'packages/*/package.json',
+  ...packageDirs().map((dir) => path.join(dir, 'package.json')),
   '../../pnpm-lock.yaml',
-]);
-run('git', ['commit', '-m', `release(node-addon-system): ${version}`]);
+];
+run('git', ['add', '--', ...releaseFiles]);
+run('git', ['commit', '--only', '-m', `release(node-addon-system): ${version}`, '--', ...releaseFiles]);
 
 console.log(`Committed release ${version}. Create the tag manually: git tag node-addon-system-v${version}`);

@@ -60,25 +60,24 @@ export function ArchivedSessionsSection(props: ArchivedSessionsSectionProps): Re
   const workspaces = useWorkspaces(state => state.items)
   const workspaceArchivedIds = useWorkspaces(state => state.archivedSessionIds)
   const [query, setQuery] = useState('')
+  const [failed, setFailed] = useState<ReadonlySet<SessionId>>(new Set())
   const ungrouped = t('ungrouped')
   const summaries = sessions.byId
   const archivedSummaries = sessions.archivedById
 
-  // The Session list's archived partition merges every pooled runtime's set;
-  // the Workspace mirror covers a non-pooled runtime.
+  // The registry appends new archive entries. Pooled summaries can also
+  // include sessions outside that registry, with no comparable archive time.
   const archivedSessionIds = useMemo<SessionId[]>(() => [...new Set([
-    ...(Object.keys(archivedSummaries) as SessionId[]),
-    ...workspaceArchivedIds,
+    ...[...workspaceArchivedIds].reverse(),
+    ...(Object.keys(archivedSummaries) as SessionId[]).reverse(),
   ])], [archivedSummaries, workspaceArchivedIds])
 
-  // Archive order is oldest first; the page lists the most recently archived
-  // Session first. A member with no loaded summary is not addressable here.
   const rows = useMemo<ArchivedRow[]>(() => {
     const owners = new Map<string, string>()
     for (const workspace of workspaces) {
       for (const id of workspace.sessionIds) owners.set(id, workspace.title)
     }
-    return [...archivedSessionIds].reverse().flatMap((id) => {
+    return archivedSessionIds.flatMap((id) => {
       const summary = summaries[id] ?? archivedSummaries[id]
       if (summary === undefined) return []
       return [{
@@ -120,13 +119,22 @@ export function ArchivedSessionsSection(props: ArchivedSessionsSectionProps): Re
                 <span className={css.meta}>
                   {[row.workspace, timeLabel(row.updatedAt, now, t)].join(' · ')}
                 </span>
+                {failed.has(row.id) && (
+                  <span role="alert">{t('unarchiveFailed', { title: row.title })}</span>
+                )}
               </span>
               <Button
                 variant="outline"
                 size="sm"
                 aria-label={t('unarchiveNamed', { title: row.title })}
                 onClick={() => {
+                  setFailed((previous) => {
+                    const next = new Set(previous)
+                    next.delete(row.id)
+                    return next
+                  })
                   unarchive(row.id).catch((reason: unknown) => {
+                    setFailed(previous => new Set(previous).add(row.id))
                     console.warn('session unarchive rejected:', reason)
                   })
                 }}

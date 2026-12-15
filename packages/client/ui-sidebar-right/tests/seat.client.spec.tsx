@@ -592,6 +592,26 @@ describe('slot-owned useTabInfo', () => {
     expect(splitButtons()[0]?.disabled).toBe(false)
   })
 
+  it.each(['cancel', 'withdraw', 'release'])('limits a phone swipe to its presentation on %s', async (kind) => {
+    const h = await mountSeat(390)
+    h.open()
+    const panel = element(h.view.container, '[data-sidebar-right-panel]')
+    const host = element(panel, '[data-dockkit-host="dock"]')
+    vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 700))
+    vi.useFakeTimers()
+    try {
+      fireEvent.touchStart(panel, { touches: [{ clientX: 5, clientY: 10 }] })
+      fireEvent.touchMove(panel, { touches: [{ clientX: 240, clientY: 10 }] })
+      if (kind === 'cancel') fireEvent.touchCancel(panel)
+      else fireEvent.touchEnd(panel)
+      if (kind === 'withdraw') h.view.update({ width: 420, viewportWidth: 1440, canShow: true })
+      fireEvent.transitionEnd(host)
+      act(() => { vi.advanceTimersByTime(900) })
+      expect(h.layout().expanded).toBe(kind !== 'release')
+      expect(host.style.transform).toBe('')
+    } finally { vi.useRealTimers() }
+  })
+
   it('leaves a blocked split control out of the strip entirely on a phone', async () => {
     const h = await mountSeat(390)
     act(() => { h.controller.toggleExpanded() })

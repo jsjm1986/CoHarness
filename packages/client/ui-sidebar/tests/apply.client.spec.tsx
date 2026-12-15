@@ -74,14 +74,16 @@ describe('ui-sidebar apply', () => {
   })
 
   it.each(['workbench', 'single'] as const)(
-    'explicit Conversation navigation preserves the global New action in %s mode', async (mode) => {
+    'the sidebar offers the appropriate conversation action in %s mode', async (mode) => {
       const b = await bench()
       let mounted: ReturnType<typeof mountSidebar> | undefined
       try {
         await b.ctx.plugin({ inject: [...inject], apply }).await()
         b.viewport.snapshot.set({ mode, paneIds: [], paneRatios: [], collapsedIds: [] })
         mounted = mountSidebar(b)
-        fireEvent.click(mounted.getAllByRole('button', { name: 'New session' })[0]!)
+        const name = mode === 'workbench' ? 'Exit workbench' : 'New session'
+        expect(mounted.queryByRole('button', { name: mode === 'workbench' ? 'New session' : 'Exit workbench' })).toBeNull()
+        fireEvent.click(mounted.getAllByRole('button', { name })[0]!)
         expect(b.layout.selectPanel).toHaveBeenCalledExactlyOnceWith(null)
         if (mode === 'workbench') {
           expect(b.viewport.setMode).toHaveBeenCalledExactlyOnceWith('single')

@@ -89,7 +89,7 @@ export function readManagedDataPaths(file: string, approved?: Stats): ManagedDat
 
 /**
  * Record storage ownership before the provider writes application data.
- * @param entry - actual resolved storage path and its package owner.
+ * @param entry - resolved storage path and a nonempty owner label.
  * @param inventory - explicit inventory destination, or absence for an unmanaged deployment.
  * @returns after the claim is durable; an unset destination leaves standalone deployments unchanged.
  */
@@ -98,6 +98,7 @@ export function registerManagedDataPath(entry: ManagedDataPath, inventory: strin
   if (!isAbsolute(inventory)) throw new Error('DSH_MANAGED_DATA_MANIFEST must be an absolute path')
   const file = resolve(inventory)
   const record = { owner: entry.owner, kind: entry.kind, path: resolve(entry.path) }
+  if (record.owner === '') throw new Error('Managed-data inventory owner must not be empty')
   const firstCreated = mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
   let existing = lstatSync(file, { throwIfNoEntry: false })
   const append = constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW

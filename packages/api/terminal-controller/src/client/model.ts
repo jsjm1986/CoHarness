@@ -23,7 +23,7 @@ export type { TerminalInputChannel, TerminalInputChannelFactory, TerminalInputCh
 export type TerminalRemote = Pick<ClientRemote['terminal'], 'environment' | 'shells' | 'list' | 'create' | 'retain' | 'follow' | 'write' | 'resize' | 'rename' | 'close'>
 
 /** Product error identifiers translated by the terminal UI. */
-export type TerminalViewIssue = 'missingTerminal' | 'inputFull' | 'attachmentEnded' | 'invalidOutput' | 'terminalLimit' | 'forbidden'
+export type TerminalViewIssue = 'pendingCreation' | 'missingTerminal' | 'inputFull' | 'attachmentEnded' | 'invalidOutput' | 'terminalLimit' | 'forbidden'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
@@ -63,6 +63,10 @@ export interface TerminalViewState {
   readonly phase: 'idle' | 'loading' | 'creating' | 'connecting' | 'connected' | 'disconnected' | 'closing' | 'closed' | 'failed'
   readonly environment?: TerminalEnvironment | undefined
   readonly title?: string | undefined
+  /** The last title change failed independently of the terminal connection. */
+  readonly renameFailed?: boolean
+  /** A submitted batch lost its acknowledgement. Its contents are never exposed or retried. */
+  readonly inputUnconfirmed?: boolean
   readonly info?: WebTerminalInfo | undefined
   readonly writable: boolean
   readonly render?: TerminalRenderFrame | undefined
@@ -84,6 +88,7 @@ export class TerminalView {
   private attachmentId: TerminalAttachmentId | undefined
   private pendingRender: { revision: number; resolve: () => void } | undefined
   private revision = 0
+  private renameRevision = 0
   private creation: Promise<void> | undefined
   private loading: Promise<void> | undefined
   private closing: Promise<void> | undefined
@@ -101,7 +106,7 @@ export class TerminalView {
    * @param remote - typed terminal Remote operations.
    * @param gateway - reconnecting stream factory.
    * @param id - Host terminal identity, reused when recovering an item from its Session list.
-   * @param createWhenMissing - allow allocation only for a new tab, never a listed terminal.
+   * @param createWhenMissing - new tabs may allocate automatically. Restored pending tabs require explicit continuation.
    * @param shellPath - explicit shell chosen at the guide; omission uses the remembered available shell.
    * @param retain - window hold acknowledgement required before output attachment.
    * @param preferenceKey - verified persistence identity; omission disables saved shell preferences.
@@ -113,7 +118,7 @@ export class TerminalView {
     private readonly remote: TerminalRemote,
     private readonly gateway: Pick<ClientRemote, '$stream'>,
     readonly id: WebTerminalId,
-    private readonly createWhenMissing = true,
+    private readonly createWhenMissing: boolean | { automatic: boolean; pending(): boolean; confirm(): void } = true,
     private readonly shellPath?: string,
     private readonly retain?: (signal: AbortSignal) => Promise<void>,
     private readonly preferenceKey?: string,
@@ -137,17 +142,20 @@ export class TerminalView {
 
   /**
    * Start or recover this tab, deduplicating mounts and retries during allocation.
-   * Only a new tab may allocate a shell; listed terminals cannot be silently replaced.
+   * @param continueCreation - user explicitly chose to continue a previously unconfirmed creation.
    * @returns after environment lookup and creation or recovery settle.
    */
-  refresh(): Promise<void> {
+  refresh(continueCreation: boolean = false): Promise<void> {
     if (this.creation !== undefined) return this.creation
     if (this.loading !== undefined) return this.loading
     if (this.closing !== undefined || this.lifetime.signal.aborted) return Promise.resolve()
     this.patch({ phase: 'loading', error: undefined, issue: undefined })
     this.loading = (async () => {
       // Overlap default shell discovery with environment/list lookup so opening a new tab saves one round trip.
-      const shellDiscovery = this.createWhenMissing && this.shellPath === undefined
+      const allocation = this.createWhenMissing
+      const canCreate = () => this.state.getSnapshot().info === undefined
+        && (typeof allocation === 'boolean' ? allocation : allocation.automatic || (continueCreation && allocation.pending()))
+      const shellDiscovery = canCreate() && this.shellPath === undefined
         ? new AbortController()
         : undefined
       const speculativeShells = shellDiscovery === undefined
@@ -169,7 +177,7 @@ export class TerminalView {
         if (info !== undefined) {
           shellDiscovery?.abort()
           this.adopt(info)
-        } else if (this.createWhenMissing) {
+        } else if (canCreate()) {
           let path = this.shellPath
           if (path === undefined && speculativeShells !== undefined) {
             const settled = await speculativeShells
@@ -179,10 +187,12 @@ export class TerminalView {
             path = shells.find(shell => shell.path === previous)?.path ?? shells[0]?.path
           }
           if (this.stopped()) return
+          if (!canCreate()) throw new TerminalViewError('missingTerminal')
           if (path !== undefined) rememberShell(this.preferenceKey, path)
           await this.create(valueOf(environment), path)
-        }
-        else throw new TerminalViewError('missingTerminal')
+        } else if (typeof allocation !== 'boolean' && allocation.pending()) {
+          throw new TerminalViewError('pendingCreation')
+        } else throw new TerminalViewError('missingTerminal')
       } finally {
         shellDiscovery?.abort()
       }
@@ -207,6 +217,7 @@ export class TerminalView {
   }
 
   private adopt(info: WebTerminalInfo): void {
+    if (typeof this.createWhenMissing !== 'boolean') this.createWhenMissing.confirm()
     this.patch({ info, title: info.title })
     if (this.retain === undefined) { if (this.mounted && this.closing === undefined) this.connect(); return }
     void this.retain(this.lifetime.signal).then(() => {
@@ -289,12 +300,20 @@ export class TerminalView {
             this.dropInputChannel()
             this.scheduleInputChannelReconnect(id, attachmentId)
           }
-          if (sent) return
+          if (sent) {
+            if (this.attachmentId === attachmentId) this.patch({ inputUnconfirmed: true })
+            return
+          }
         }
       }
       valueOf(await this.remote.write(this.sessionId, id, attachmentId, input.data))
     }).catch((error: unknown) => { if (this.attachmentId === attachmentId) this.fail(error) })
       .finally(() => { this.queuedInput -= input.bytes })
+  }
+
+  /** Dismiss the notice without sending input or changing control of the terminal. */
+  dismissInputNotice(): void {
+    this.patch({ inputUnconfirmed: false })
   }
 
   /**
@@ -347,15 +366,25 @@ export class TerminalView {
   /**
    * Update the Host terminal's display name.
    * @param title - user-entered terminal title.
-   * @returns after the rename settles and its result is reflected in view state.
+   * @returns after the request settles. Only the latest edit publishes a title or ordinary failure.
    */
   async rename(title: string): Promise<void> {
     if (title.trim() === this.state.getSnapshot().title || this.lifetime.signal.aborted) return
+    const revision = ++this.renameRevision
     try {
       valueOf(await this.remote.rename(this.sessionId, this.id, title))
+      if (revision !== this.renameRevision) return
       const current = this.state.getSnapshot().info
-      this.patch({ ...(current === undefined ? {} : { info: { ...current, title: title.trim() } }), title: title.trim() })
-    } catch (error) { this.fail(error) }
+      this.patch({
+        ...(current === undefined ? {} : { info: { ...current, title: title.trim() } }),
+        title: title.trim(),
+        renameFailed: false,
+      })
+    } catch (error) {
+      const code = remoteErrorOf(error)?.code
+      if (code === 'terminal/forbidden' || code === 'terminal/unavailable' || code === 'terminal/control-unavailable') this.fail(error)
+      else if (revision === this.renameRevision) this.patch({ renameFailed: true })
+    }
   }
 
   /**

@@ -1,5 +1,5 @@
 ---
-description: "English | 中文"
+description: "定义 ctx.lsp 语言服务器接口，支持跳转到定义、查找引用和实现、查看悬停信息。"
 kind: "package-reference"
 ---
 

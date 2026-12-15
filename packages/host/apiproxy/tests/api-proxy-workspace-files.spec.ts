@@ -461,6 +461,8 @@ describe('workspaceFiles RPC', () => {
     const absolute = await api.workspaceFiles.stat(request({ sessionId: session.id, path: join(outside, 'secret.txt') }))
     expect(absolute.result).toMatchObject({ ok: false, error: { code: 'workspace-file/unsupported-address' } })
     expect(JSON.stringify(absolute)).not.toContain(outside)
+    const missingName = await api.workspaceFiles.stat(request({ sessionId: session.id, path: './notes:' }))
+    expect(missingName.result).toMatchObject({ ok: false, error: { code: 'workspace-file/unsupported-address' } })
     const link = await api.workspaceFiles.stat(request({ sessionId: session.id, path: 'link.txt' }))
     expect(link.result).toMatchObject({ ok: false, error: { code: 'workspace-file/outside-workspace' } })
   })

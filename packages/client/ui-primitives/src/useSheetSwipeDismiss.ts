@@ -77,12 +77,12 @@ export function useSheetSwipeDismiss(
         scrim.style.opacity = String(drop)
       }
     }
-    const finish = () => {
+    const finish = (event: TouchEvent) => {
       const d = drag
       drag = null
       if (d === null || !d.engaged) return
       const velocity = d.lastDy / Math.max(1, performance.now() - d.t0)
-      if (d.lastDy > 96 || velocity > 0.35) {
+      if (event.type === 'touchend' && (d.lastDy > 96 || velocity > 0.35)) {
         onDismiss()
         return
       }

@@ -121,6 +121,32 @@ describe('Chat turn navigation invalidation', () => {
     expect(replaced.navigation.items()[0]).not.toBe(firstMarker)
   })
 
+  it.each([
+    { count: 158, token: '😊', included: '😊', suffix: '' },
+    { count: 159, token: '🙂', included: '' },
+    { count: 158, token: '🙂', included: '🙂' },
+    { count: 158, token: '👩‍💻', included: '' },
+    { count: 159, token: 'e\u0301', included: '' },
+    { count: 158, token: ' 🙂', included: '' },
+  ])('ends navigation previews at complete graphemes for "$token" after $count characters', ({
+    count, token, included, suffix = 'tail',
+  }) => {
+    const first = turn(1)
+    const prefix = 'x'.repeat(count)
+    const text = prefix + token + suffix
+    const snapshot = new ChatSnapshotBuilder().replace({
+      nodes: [
+        input('question', first, text),
+        assistantStep('answer', first, 12, [{ kind: 'text', text }]),
+      ],
+      timeline: timeline([first]),
+    })
+    const expected = prefix + included
+    expect(snapshot.navigation.items()).toMatchObject([{ prompt: expected, response: expected }])
+    expect(snapshot.nodes.get('question')?.data).toMatchObject({ content: [{ type: 'text', text }] })
+    expect(snapshot.nodes.get('answer')?.data).toMatchObject({ blocks: [{ kind: 'text', text }] })
+  })
+
   it('bounds navigation previews to 160 normalized characters and picks the last non-empty assistant step', () => {
     const builder = new ChatSnapshotBuilder()
     const first = turn(1)

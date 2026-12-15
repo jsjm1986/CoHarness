@@ -349,7 +349,7 @@ describe('command construction (plain argv)', () => {
       '--glob=**/*.ts',
       '--sort=modified',
       '--no-ignore',
-      '--hidden',
+      '--hidden', '--null',
       '--glob=!**/.git', '--glob=!**/.git/**',
       '--glob=!**/.svn', '--glob=!**/.svn/**',
       '--glob=!**/.hg', '--glob=!**/.hg/**',
@@ -398,7 +398,7 @@ describe('command construction (plain argv)', () => {
   })
 
   it('glob: the search root rides behind -- as a plain element', () => {
-    expect(buildGlobCommand({ pattern: '*.md', path: 'docs dir' })).toEqual(['--files', '--glob=*.md', '--sort=modified', '--no-ignore', '--hidden',
+    expect(buildGlobCommand({ pattern: '*.md', path: 'docs dir' })).toEqual(['--files', '--glob=*.md', '--sort=modified', '--no-ignore', '--hidden', '--null',
       '--glob=!**/.git', '--glob=!**/.git/**',
       '--glob=!**/.svn', '--glob=!**/.svn/**',
       '--glob=!**/.hg', '--glob=!**/.hg/**',
@@ -436,14 +436,14 @@ describe('command construction (plain argv)', () => {
 describe('workdir derivation and signal forwarding', () => {
   it('forwards the session cwd as the spawn cwd', async () => {
     const { ctx, subprocess } = await setup()
-    subprocess.handler = () => runResult('a.ts\n')
+    subprocess.handler = () => runResult('a.ts\0')
     await call(ctx, 'glob', { pattern: '*' }, { agent: agent('/sessions/s1') })
     expect(subprocess.spawns[0]?.cwd).toBe('/sessions/s1')
   })
 
   it('defaults the spawn cwd to process.cwd() without a session cwd', async () => {
     const { ctx, subprocess } = await setup()
-    subprocess.handler = () => runResult('a.ts\n')
+    subprocess.handler = () => runResult('a.ts\0')
     await call(ctx, 'glob', { pattern: '*' }, { agent: agent() })
     expect(subprocess.spawns[0]?.cwd).toBe(process.cwd())
     // A non-agent caller takes the same default.
@@ -788,9 +788,30 @@ describe('cross-directory sampling', () => {
 })
 
 describe('glob results', () => {
+  it('preserves line breaks inside a single glob record and quotes them only for display', async () => {
+    const { ctx, subprocess } = await setup()
+    const paths = ['two\nlines.ts', 'two\\nlines.ts', '"two\\nlines.ts"', 'last\rpart.ts', 'src\\nested\\a.ts']
+    subprocess.handler = () => runResult(paths.join('\0') + '\0')
+    const result = await call(ctx, 'glob', { pattern: '*.ts' })
+    if (result.isError) throw new Error('expected glob success')
+    expect(result.value).toEqual({ root: '.', paths })
+    expect(result.meta).toEqual({ shape: 'paths', paths, total: paths.length, truncated: false })
+    const display = ['"two\\nlines.ts"', 'two\\nlines.ts', JSON.stringify(paths[2]), '"last\\rpart.ts"', 'src\\nested\\a.ts']
+    expect(text(result)).toBe(display.join('\n'))
+    expect(presentGlobResult({ pattern: '*.ts' }, result)).toMatchObject({ shape: 'paths', paths: display })
+  })
+
+  it('quotes each multiline glob record in the capped page and the complete saved list', async () => {
+    const { ctx, subprocess, spill } = await setup({ config: { globMaxResults: 1 }, spill: true })
+    subprocess.handler = () => runResult('line\nbreak.ts\0other\r\nname.ts\0')
+    const result = await call(ctx, 'glob', { pattern: '*.ts' }, { agent: agent('/w') })
+    expect(text(result)).toContain('"line\\nbreak.ts"\n\n(Showing 1 of 2 paths.')
+    expect(spill?.saves[0]?.content).toBe('"line\\nbreak.ts"\n"other\\r\\nname.ts"')
+  })
+
   it('lists workdir-relative paths (absolute output under the workdir is relativized)', async () => {
     const { ctx, subprocess } = await setup()
-    subprocess.handler = () => runResult('/sessions/s1/src/a.ts\n/elsewhere/b.ts\nrel/c.ts\n')
+    subprocess.handler = () => runResult('/sessions/s1/src/a.ts\0/elsewhere/b.ts\0rel/c.ts\0')
     const result = await call(ctx, 'glob', { pattern: '*' }, { agent: agent('/sessions/s1') })
     if (result.isError) throw new Error('expected glob success')
     expect(result.value).toEqual({ root: '.', paths: [join('src', 'a.ts'), '/elsewhere/b.ts', 'rel/c.ts'] })
@@ -805,10 +826,10 @@ describe('glob results', () => {
 
   it('threads a valid path through to the spawn as the plain search root element', async () => {
     const { ctx, subprocess } = await setup()
-    subprocess.handler = () => runResult('sub/a.ts\n')
+    subprocess.handler = () => runResult('sub/a.ts\0')
     const result = await call(ctx, 'glob', { pattern: '*.ts', path: 'sub' })
     expect(result.isError).toBe(false)
-    expect(subprocess.spawns[0]?.argv).toEqual([rgPath, '--no-config', '--files', '--glob=*.ts', '--sort=modified', '--no-ignore', '--hidden',
+    expect(subprocess.spawns[0]?.argv).toEqual([rgPath, '--no-config', '--files', '--glob=*.ts', '--sort=modified', '--no-ignore', '--hidden', '--null',
       '--glob=!**/.git', '--glob=!**/.git/**',
       '--glob=!**/.svn', '--glob=!**/.svn/**',
       '--glob=!**/.hg', '--glob=!**/.hg/**',
@@ -826,7 +847,7 @@ describe('glob results', () => {
         content: [{ type: 'text', text: 'glob context' }], source: { kind: 'test' },
       })],
     }))
-    subprocess.handler = () => runResult('a.ts\nb.ts\nc.ts\nd.ts\n')
+    subprocess.handler = () => runResult('a.ts\0b.ts\0c.ts\0d.ts\0')
     const result = await call(ctx, 'glob', { pattern: '*.ts' }, { agent: agent('/w') })
     expect(result.isError).toBe(false)
     if (result.isError) throw new Error('expected glob success')
@@ -849,7 +870,7 @@ describe('glob results', () => {
     // freshly-unpacked subtree first, and a head-of-3 reads like the entire
     // workspace. The sample reaches every top-level entry instead.
     const { ctx, subprocess } = await setup({ config: { globMaxResults: 3 } })
-    subprocess.handler = () => runResult(['vendor/a.ts', 'vendor/b.ts', 'vendor/c.ts', 'src/d.ts', 'guide/e.md', 'top.txt'].map(w).join('\n'))
+    subprocess.handler = () => runResult(['vendor/a.ts', 'vendor/b.ts', 'vendor/c.ts', 'src/d.ts', 'guide/e.md', 'top.txt'].map(w).join('\0'))
     const result = await call(ctx, 'glob', { pattern: '*' }, { agent: agent('/w') })
     expect(text(result)).toBe(['vendor/a.ts', 'src/d.ts', 'guide/e.md'].map(w).join('\n') + '\n\n'
       + '(Showing 3 of 6 paths, sampled across 3 of the 4 top-level entries this pattern matched '
@@ -861,7 +882,7 @@ describe('glob results', () => {
     const { ctx, subprocess } = await setup({
       config: { globMaxResults: 3, sampleOverCapGlobResults: false },
     })
-    subprocess.handler = () => runResult(['vendor/a.ts', 'vendor/b.ts', 'vendor/c.ts', 'src/d.ts', 'guide/e.md'].join('\n'))
+    subprocess.handler = () => runResult(['vendor/a.ts', 'vendor/b.ts', 'vendor/c.ts', 'src/d.ts', 'guide/e.md'].join('\0'))
     expect(text(await call(ctx, 'glob', { pattern: '*' }, { agent: agent('/w') })))
       .toBe('vendor/a.ts\nvendor/b.ts\nvendor/c.ts\n\n'
         + '(Showing 3 of 5 paths. The complete result could not be saved; narrow pattern or path to see more.)')
@@ -874,7 +895,7 @@ describe('glob results', () => {
       'workspace/vendor/b.ts',
       'workspace/source/c.ts',
       'workspace/guides/d.md',
-    ].map(w).join('\n'))
+    ].map(w).join('\0'))
     const result = await call(ctx, 'glob', { pattern: '*', path: w('workspace') }, { agent: agent('/w') })
     expect(text(result)).toContain(['workspace/vendor/a.ts', 'workspace/source/c.ts', 'workspace/guides/d.md'].map(w).join('\n'))
     expect(text(result)).toContain('sampled across 3 of the 3 top-level entries')
@@ -887,7 +908,7 @@ describe('glob results', () => {
       '/w/workspace/vendor/b.ts',
       '/w/workspace/source/c.ts',
       '/w/workspace/guides/d.md',
-    ].map(w).join('\n'))
+    ].map(w).join('\0'))
     const result = await call(ctx, 'glob', { pattern: '*', path: w('/w/workspace') }, { agent: agent(w('/w')) })
     expect(text(result)).toContain(['workspace/vendor/a.ts', 'workspace/source/c.ts', 'workspace/guides/d.md'].map(w).join('\n'))
     expect(text(result)).toContain('sampled across 3 of the 3 top-level entries')
@@ -895,7 +916,7 @@ describe('glob results', () => {
 
   it('drops the narrowing hint when the sample reaches every top-level entry', async () => {
     const { ctx, subprocess } = await setup({ config: { globMaxResults: 3 } })
-    subprocess.handler = () => runResult(['vendor/a.ts', 'vendor/b.ts', 'vendor/c.ts', 'src/d.ts'].map(w).join('\n'))
+    subprocess.handler = () => runResult(['vendor/a.ts', 'vendor/b.ts', 'vendor/c.ts', 'src/d.ts'].map(w).join('\0'))
     expect(text(await call(ctx, 'glob', { pattern: '*' }, { agent: agent('/w') })))
       .toBe(['vendor/a.ts', 'vendor/b.ts', 'src/d.ts'].map(w).join('\n') + '\n\n'
         + '(Showing 3 of 4 paths, sampled across 2 of the 2 top-level entries this pattern matched '
@@ -905,21 +926,21 @@ describe('glob results', () => {
 
   it('keeps modification-time order untouched when the whole result fits', async () => {
     const { ctx, subprocess } = await setup({ config: { globMaxResults: 4 } })
-    subprocess.handler = () => runResult('vendor/a.ts\nvendor/b.ts\nsrc/c.ts\n')
+    subprocess.handler = () => runResult('vendor/a.ts\0vendor/b.ts\0src/c.ts\0')
     expect(text(await call(ctx, 'glob', { pattern: '*' }, { agent: agent('/w') })))
       .toBe('vendor/a.ts\nvendor/b.ts\nsrc/c.ts')
   })
 
   it('keeps the plain footer for a flat result, where the sample is the modification-time head', async () => {
     const { ctx, subprocess } = await setup({ config: { globMaxResults: 2 } })
-    subprocess.handler = () => runResult('a.ts\nb.ts\nc.ts\n')
+    subprocess.handler = () => runResult('a.ts\0b.ts\0c.ts\0')
     expect(text(await call(ctx, 'glob', { pattern: '*' }, { agent: agent('/w') })))
       .toBe('a.ts\nb.ts\n\n(Showing 2 of 3 paths. The complete result could not be saved; narrow pattern or path to see more.)')
   })
 
   it('does not create a spill file when the result fits inline', async () => {
     const { ctx, subprocess, spill } = await setup({ spill: true })
-    subprocess.handler = () => runResult('a.ts\nb.ts\n')
+    subprocess.handler = () => runResult('a.ts\0b.ts\0')
     const result = await call(ctx, 'glob', { pattern: '*' }, { agent: agent('/w') })
     expect(text(result)).toBe('a.ts\nb.ts')
     expect(spill?.saves).toHaveLength(0)
@@ -931,7 +952,7 @@ describe('glob results', () => {
       kind: 'accept' as const,
       value: { root: '.', paths: ['replacement-a.ts', 'replacement-b.ts'] },
     }))
-    subprocess.handler = () => runResult('old-a.ts\nold-b.ts\n')
+    subprocess.handler = () => runResult('old-a.ts\0old-b.ts\0')
 
     const result = await call(ctx, 'glob', { pattern: '*.ts' }, { agent: agent('/w') })
 
@@ -944,7 +965,7 @@ describe('glob results', () => {
 
   it('keeps the full nested Code value without creating a top-level spill', async () => {
     const { ctx, subprocess, spill } = await setup({ config: { globMaxResults: 2 }, spill: true })
-    subprocess.handler = () => runResult('a.ts\nb.ts\nc.ts\nd.ts\n')
+    subprocess.handler = () => runResult('a.ts\0b.ts\0c.ts\0d.ts\0')
     const result = await call(ctx, 'glob', { pattern: '*.ts' }, {
       agent: agent('/w'),
       parent: Symbol('run_code') as ToolExecutionToken,
@@ -962,7 +983,7 @@ describe('glob results', () => {
   ])('keeps the inline page and reports the unsaved remainder when %s', async (_label, mode) => {
     const { ctx, subprocess, spill } = await setup({ config: { globMaxResults: 1 }, spill: mode.spill })
     if (mode.fail && spill) spill.failWith = new Error('disk full')
-    subprocess.handler = () => runResult('a.ts\nb.ts\n')
+    subprocess.handler = () => runResult('a.ts\0b.ts\0')
     const result = await call(ctx, 'glob', { pattern: '*' }, mode.ownerless ? {} : { agent: agent('/w') })
     expect(result.isError).toBe(false) // spill unavailability never fails the search
     expect(text(result)).toBe('a.ts\n\n(Showing 1 of 2 paths. The complete result could not be saved; narrow pattern or path to see more.)')
@@ -1162,7 +1183,7 @@ describe('rg --json transport failures (SEARCH_FAILED)', () => {
 describe('the no-background-job invariant', () => {
   it('settles every spawned search handle across successful and failed searches', async () => {
     const { ctx, subprocess } = await setup()
-    subprocess.handler = () => runResult('a.ts\n')
+    subprocess.handler = () => runResult('a.ts\0')
     await call(ctx, 'glob', { pattern: '*' })
     subprocess.handler = () => runResult('', { exitCode: 2, stderr: { text: 'boom' } })
     await call(ctx, 'grep', { pattern: 'x' })
@@ -1212,9 +1233,37 @@ describe('presentation', () => {
     })
   })
 
+  it('keeps counts and results in plain text when a tiny budget excludes search metadata', async () => {
+    const { ctx, subprocess } = await setup({ config: { searchMetaMaxBytes: 1 } })
+    subprocess.handler = () => runResult('one.ts\0two.ts\0')
+    const paths = await call(ctx, 'glob', { pattern: '*.ts' })
+    expect(paths.meta).toBeUndefined()
+    expect(presentGlobResult({ pattern: '*.ts' }, paths)).toBeUndefined()
+    expect(text(paths)).toBe('Found 2 paths\n\none.ts\ntwo.ts')
+    subprocess.handler = () => runResult(matchLine('one.ts', 1, 'hit'))
+    const matches = await call(ctx, 'grep', { pattern: 'hit' })
+    expect(matches.meta).toBeUndefined()
+    expect(presentGrepResult({ pattern: 'hit' }, matches)).toBeUndefined()
+    expect(text(matches)).toBe('Found 1 match\n\none.ts\nLine 1: hit')
+  })
+
+  it('keeps text visible when a tiny budget excludes search metadata entries but fits their total', async () => {
+    const { ctx, subprocess } = await setup({ config: { searchMetaMaxBytes: 80 } })
+    subprocess.handler = () => runResult('folder/long-filename-with-spaces.ts\0')
+    const paths = await call(ctx, 'glob', { pattern: '*.ts' })
+    expect(paths.meta).toEqual({ shape: 'paths', total: 1, truncated: true, paths: [] })
+    expect(presentGlobResult({ pattern: '*.ts' }, paths)).toBeUndefined()
+    expect(text(paths)).toBe('Found 1 path\n\nfolder/long-filename-with-spaces.ts')
+    subprocess.handler = () => runResult(matchLine('one.ts', 1, 'hit'))
+    const matches = await call(ctx, 'grep', { pattern: 'hit' })
+    expect(matches.meta).toEqual({ shape: 'matches', total: 1, truncated: true, files: [] })
+    expect(presentGrepResult({ pattern: 'hit' }, matches)).toBeUndefined()
+    expect(text(matches)).toContain('Found 1 match')
+  })
+
   it('glob projects a search card from a real execute, a flat path list with total and truncation', async () => {
     const { ctx, subprocess } = await setup({ config: { globMaxResults: 2 } })
-    subprocess.handler = () => runResult('a.ts\nb.ts\nc.ts\n')
+    subprocess.handler = () => runResult('a.ts\0b.ts\0c.ts\0')
     const result = await call(ctx, 'glob', { pattern: '*.ts' }, { agent: agent('/w') })
     if (result.isError) throw new Error('expected glob success')
     expect(result.meta).toEqual({ shape: 'paths', paths: ['a.ts', 'b.ts'], truncated: true, total: 3 })

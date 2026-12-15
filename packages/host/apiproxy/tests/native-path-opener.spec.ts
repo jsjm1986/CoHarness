@@ -245,6 +245,25 @@ describe('browser-renderable documents', () => {
     expect(bare[1]).toEqual(['open', '/w/page.html'])
   })
 
+  it('uses the Linux association only when the preferred browser could not be found', async () => {
+    const attempts: string[] = []
+    const open = (code: string | number) => openNativePath('/w/page.svg', new AbortController().signal, {
+      platform: 'linux',
+      osRelease: 'desktop',
+      env: { BROWSER: 'preferred' },
+      run: async (command) => {
+        attempts.push(command)
+        if (command === 'preferred') throw Object.assign(new Error('unavailable'), { code })
+        return { stdout: '', stderr: '' }
+      },
+    })
+    await open('ENOENT')
+    expect(attempts).toEqual(['preferred', 'xdg-open'])
+    attempts.length = 0
+    await expect(open(1)).rejects.toMatchObject({ code: 1 })
+    expect(attempts).toEqual(['preferred'])
+  })
+
   it('honors $BROWSER on linux and leaves windows to its association', async () => {
     const linux: string[][] = []
     await openNativePath('/w/page.html', new AbortController().signal, {

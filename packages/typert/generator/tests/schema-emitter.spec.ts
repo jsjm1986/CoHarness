@@ -614,6 +614,18 @@ describe('SchemaEmitter unsupported projection matrix', () => {
     }], undefined, [enumeration])).toThrow('enum declarations have no Zod projection')
   })
 
+  it('rejects a fixed tuple suffix after a variadic segment', () => {
+    expect(() => emit([
+      { id: 'root', kind: 'tuple', elements: [
+        { type: 'rest', optional: false, rest: true },
+        { type: 'tail', optional: false, rest: false },
+      ] },
+      { id: 'rest', kind: 'array', element: 'item' },
+      keyword('item', 'string'),
+      keyword('tail', 'number'),
+    ])).toThrow('tuple rest element must be last')
+  })
+
   it('rejects incomplete collection references and invalid tuple rest types', () => {
     expect(() => emit([{
       id: 'root',

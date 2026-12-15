@@ -12,9 +12,12 @@ import { basename, type PresentedPath } from './turn-deliverables.ts'
 import type { NS } from './locales.ts'
 import css from './Deliverables.module.css'
 
-function cardDescription(description: string | undefined, fallback: string): string {
-  const trimmed = description?.replace(/\s*(?:\([^()]*\)|（[^（）]*）)\s*$/u, '').trim()
-  return trimmed === undefined || trimmed === '' ? fallback : trimmed
+function cardDescription(description: string | undefined, extension: string, fallback: string): string {
+  const text = description?.trim() ?? ''
+  const suffix = /(?:\(([^()]*)\)|（([^（）]*)）)$/u.exec(text)
+  const label = (suffix?.[1] ?? suffix?.[2] ?? '').trim().replace(/^\./u, '').toUpperCase()
+  const title = suffix && extension && label === extension ? text.slice(0, suffix.index).trimEnd() : text
+  return title || extension || fallback
 }
 
 /**
@@ -44,9 +47,9 @@ export function PresentedFileCard({ file, cwd, phase, apps, host, onPreview, onL
     onAction(action, application)
   }
   const name = basename(file.path)
-  const metadata = fileExtension(name).toUpperCase() || t('presented.file')
+  const extension = fileExtension(name).toUpperCase()
   const status = phase === undefined
-    ? cardDescription(file.description, metadata)
+    ? cardDescription(file.description, extension, t('presented.file'))
     : t(reveal === 'directory' && phase === 'revealed' ? 'presented.directoryOpened'
       : reveal === 'directory' && phase === 'revealing' ? 'presented.directoryOpening'
         : reveal === 'directory' && phase === 'revealError' ? 'presented.directoryError' : `presented.${phase}`)

@@ -43,11 +43,11 @@ pnpm run build:workspace-runtime --target mac-arm64 --output .artifacts/workspac
 pnpm exec tsx scripts/workspace-runtime/verify-installed.ts --source .artifacts/workspace-runtime/mac-arm64
 ```
 
-固定目标包括 `mac-arm64`、`mac-x64`、`win-x64`、`linux-x64` 和 `linux-arm64`。下载内容必须符合 SHA-256，Python 分发版本必须与完整 wheel 清单一致。本机目标构建会执行解释器、包管理器和 Office 文档读写验证。异平台目标必须显式指定 `--cross`，并报告 `executionVerified: false`；复制文件不构成平台执行证据。构建器拒绝已有输出目录。Linux wheel 要求其固定标签声明的 glibc 版本。
+固定目标包括 `mac-arm64`、`mac-x64`、`win-x64`、`linux-x64` 和 `linux-arm64`。下载内容必须符合 SHA-256，Python 分发版本必须与完整 wheel 清单一致。本机目标构建会执行解释器、包管理器和 Office 文档读写验证。异平台目标必须显式指定 `--cross`，并报告 `executionVerified: false`；复制文件不构成平台执行证据。构建器拒绝已有输出目录。Linux wheel 要求其固定标签声明的 glibc 版本。构建器在暂存目录验证本机产物，通过后才发布到输出目录。验证失败不会占用目标路径。
 
 [CLI 补丁](../../../apps/cli/config/workspace-dependencies.cordis.patch.yml)在所选 profile 中启用工具。将 `DSH_WORKSPACE_RUNTIME_SOURCE` 设置为部署方持有的载荷绝对路径，并向 `dsh --profile sdk`、`web` 或 `headless` 传入此补丁。私有安装位置是所选 Harness home 下的 `workspace-runtime`。可以使用 `--dump-config` 检查解析后的组合。部署打包必须在应用旁携带载荷；npm 插件本身不包含解释器。
 
-安装器检查清单版本与平台身份，暂存完整副本，再在共享跨进程写入锁下替换安装树。替换中断后可以恢复前一棵树。复用同一清单会保留用户额外安装的包；返回的发行版本仅描述内置载荷。
+安装器检查清单版本与平台身份，暂存完整副本，再在共享跨进程写入锁下替换安装树。替换中断后可以恢复前一棵树。复用同一清单会保留用户额外安装的包；返回的发行版本仅描述内置载荷。清单匹配但组件缺失时，工具会指出缺失项并保留安装目录。运维人员可补全组件，或先移走安装目录以保留额外添加的包，再重试。
 
 <a id="dev-note"></a>
 ## 开发备注

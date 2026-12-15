@@ -51,6 +51,18 @@ export function WebSearchCard(props: WebSearchCardProps) {
             {t('webSearchUseSearchApiHint')}
             <a className={styles.link} href={t('webSearchSearchGuideUrl')} target="_blank" rel="noopener noreferrer">{t('webSearchSearchGuide')}</a>
           </p>
+          {searchApi ? (
+            <>
+              <label className={styles.toggleRow}>
+                <span>{t('webSearchQuestion')}</span>
+                <Switch checked={state.sendOriginalQuestion} label={t('webSearchQuestion')} disabled={disabled}
+                  onChange={(checked) => { props.edit('sendOriginalQuestion', String(checked)) }} />
+              </label>
+              <p className={styles.hint}>{t('webSearchQuestionHint')}</p>
+            </>
+          ) : (
+            <p className={styles.hint}>{t('webSearchQuestionInactive')}</p>
+          )}
         </div>
       )}
       <SecretField

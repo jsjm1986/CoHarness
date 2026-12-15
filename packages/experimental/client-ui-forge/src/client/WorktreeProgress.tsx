@@ -70,7 +70,8 @@ function Steps({ steps, phase, failed, t }: {
   return (
     <ul className={css.steps}>
       {steps.map(step => (
-        <li key={step.phase} className={css.step} data-state={stepState(phase, failed, step.phase)}>
+        <li key={step.phase} className={css.step} data-state={stepState(phase, failed, step.phase)}
+          aria-current={step.phase === phase && !failed ? 'step' : undefined}>
           <StepIcon state={stepState(phase, failed, step.phase)} />
           <span>{t(step.label)}</span>
         </li>
@@ -152,6 +153,9 @@ function CreationCard({ creation, stop, retry, withdraw, t }: {
   const title = t(CREATION_TITLE[creation.state])
   return (
     <div className={css.dock} data-forge-creation={running ? creation.phase : creation.state}>
+      <span role="status" className={css.progressStatus}>
+        {creation.state === 'stopped' ? title : `${title} · ${t(creation.phase === 'prepare' ? 'creation.prepare' : 'creation.checkout')}`}
+      </span>
       <section className={css.card} aria-label={title} aria-busy={running}>
         <div className={css.header}>
           <IconBranchOutline16 size={14} className={css.glyph} />
@@ -217,6 +221,9 @@ function MissingCard({ created, missing, restoration, waiting, restore, leave, t
   if (phase !== null) {
     return (
       <div className={css.dock} data-forge-missing="" data-forge-restoration={phase}>
+        <span role="status" className={css.progressStatus}>
+          {t('restoration.title')} · {t(phase === 'prepare' ? 'restoration.prepare' : 'creation.checkout')}
+        </span>
         <section className={css.card} aria-label={t('restoration.title')} aria-busy={true}>
           <div className={css.header}>
             <IconBranchOutline16 size={14} className={css.glyph} />

@@ -9,7 +9,7 @@
 import { serializeTree, treeProblem } from './elements.ts'
 import type { UiNode } from './elements.ts'
 import { messageOf } from './values.ts'
-import type { SerializedNode, SurfaceSnapshot, UiRenderInput } from './types.ts'
+import type { SerializedNode, SurfacePressResult, SurfaceSnapshot, UiRenderInput } from './types.ts'
 
 export type { SurfaceSnapshot } from './types.ts'
 
@@ -85,15 +85,17 @@ export class SurfaceTable {
       wake?.()
     }
     band.watchers.add(watcher)
+    const active = (): boolean => !signal.aborted && !band.closed
     const onAbort = (): void => { wake?.() }
     const waker = (): void => { wake?.() }
     band.wakers.add(waker)
     signal.addEventListener('abort', onAbort, { once: true })
     try {
       const first = await this.current(sessionId)
+      if (!active()) return
       let delivered = first.generation
       yield first
-      while (!signal.aborted && !band.closed) {
+      while (active()) {
         const next = queue.shift()
         if (next !== undefined) {
           // The first drawing may arrive both as the current snapshot and as a watcher notification.
@@ -137,15 +139,15 @@ export class SurfaceTable {
    * @param sessionId - the session.
    * @param generation - the generation the client saw.
    * @param actionId - the id the serialized Button carried.
-   * @returns the snapshot after the press.
+   * @returns the current drawing, marked ignored when no action ran.
    * @throws the callback's failure after redrawing any state it changed.
    */
-  async press(sessionId: string, generation: number, actionId: string): Promise<SurfaceSnapshot> {
+  async press(sessionId: string, generation: number, actionId: string): Promise<SurfacePressResult> {
     const band = this.bandOf(sessionId)
     const action = generation === band.generation ? band.actions.get(actionId) : undefined
     if (action === undefined) {
       this.host.report(`band press ignored: ${actionId} of generation ${generation} is not on the current drawing (${band.generation})`)
-      return band.snapshot()
+      return { ...band.snapshot(), ignored: true }
     }
     try {
       await this.host.runAction(sessionId, action)

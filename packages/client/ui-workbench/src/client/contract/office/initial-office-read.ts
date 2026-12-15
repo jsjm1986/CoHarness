@@ -1,5 +1,5 @@
 /** One cancellable Office conversion prepared before metadata permits publication. */
-import { isWorkspaceAccessFailure } from '@deepseek-ai/dsh-client-runtime/client'
+import { isWorkspaceAccessFailure, WorkspaceResourceError } from '@deepseek-ai/dsh-client-runtime/client'
 
 interface PreparedRead<R> {
   state: 'prepared' | 'claimed'
@@ -51,7 +51,8 @@ export class InitialOfficeRead<R extends { readonly version: string }> {
   }
 
   /**
-   * Claim the initial result once, accepting only the published metadata version.
+   * Claim the initial result once. A stale result or a source change during
+   * preparation permits one read pinned to the published metadata version.
    * @param version - current live metadata's opaque source version.
    * @param bytes - current metadata's source byte estimate for a fresh read.
    * @param signal - this read's cancellation; it also stops a claimed conversion.
@@ -77,6 +78,9 @@ export class InitialOfficeRead<R extends { readonly version: string }> {
       const result = await Promise.race([pending.result, cancelled.promise])
       stopped.throwIfAborted()
       if (result.version === version) return result
+    } catch (cause) {
+      stopped.throwIfAborted()
+      if (!(cause instanceof WorkspaceResourceError && cause.code === 'office/source-changed')) throw cause
     } finally {
       stopped.removeEventListener('abort', abort)
       pending.release()

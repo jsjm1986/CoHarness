@@ -327,7 +327,12 @@ export async function createModTestKit(options: ModTestKitOptions = {}): Promise
           if (mounted.has(key)) throw new Error(`surface ${key} is already mounted`)
           mounted.add(key)
           const redraw = (): Promise<UiNode> => render(args)
-          await redraw()
+          try {
+            await redraw()
+          } catch (error) {
+            mounted.delete(key)
+            throw error
+          }
           return {
             tree: redraw,
             text: async () => renderText(await redraw()),

@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { languageForPath } from '@deepseek-ai/dsh-util-code-language'
-import { buildWindow, langFromPath, readMetaFromMeta, READ_MAX_BYTES, READ_MAX_LINE_LENGTH } from '../src/read-render.ts'
+import { buildWindow, formatReadOutput, langFromPath, readMetaFromMeta, READ_MAX_BYTES, READ_MAX_LINE_LENGTH } from '../src/read-render.ts'
 import type { ReadWindow } from '../src/read-render.ts'
 
 const DEFAULT_CAPS = { maxLineLength: READ_MAX_LINE_LENGTH, maxBytes: READ_MAX_BYTES }
@@ -55,6 +55,20 @@ describe('buildWindow', () => {
     const big = Array.from({ length: 2000 }, () => 'y'.repeat(100)).join('\n')
     const result = await buildWindow(whole(big), READ_ALL, 'f')
     expect(result.truncatedByBytes).toBe(true)
+  })
+
+  it('reports a blocked byte budget instead of recommending the same offset', async () => {
+    const result = await buildWindow(whole('a\n文字\nc'), { ...READ_ALL, offset: 2, maxBytes: 4 }, 'f')
+    expect(result.lines).toEqual([])
+    const output = formatReadOutput('f', { ...result, offset: 2, truncatedByBytes: true })
+    expect(output).toContain('Line 2 exceeds readMaxBytes')
+    expect(output).not.toContain('Use offset=')
+    expect(output).not.toContain('2-1')
+  })
+
+  it('advances the offset after a nonempty capped page', async () => {
+    const result = await buildWindow(whole('a\n文字\nc'), { ...READ_ALL, maxBytes: 4 }, 'f')
+    expect(formatReadOutput('f', { ...result, offset: 1, truncatedByBytes: true })).toContain('Use offset=2')
   })
 
   it('reads an empty file at offset 1 as zero lines', async () => {

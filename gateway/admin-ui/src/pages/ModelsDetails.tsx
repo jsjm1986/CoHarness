@@ -3,7 +3,7 @@ import { ClipboardList, Filter, Pencil, RefreshCw, RotateCcw, Sparkles } from 'l
 import { useMemo, useState, type FormEvent } from 'react'
 import { decimalToMicros, microsToDecimal } from '../../../src/money.ts'
 import {
-  saveModel, setDigestModel,
+  AdminRequestError, saveModel, setDigestModel,
   type AdminUser, type DigestModelSettings, type ModelGovernanceRow, type ModelRegistrationAction, type ModelRegistrationReport,
 } from '../api.ts'
 import { ModelIdentity, modelKey, OverrideSelect, RoleDefaults } from '../components/models.tsx'
@@ -41,9 +41,7 @@ function microsToYuan(value: number): string {
 }
 
 type GovernanceDetailsProps = Omit<Parameters<typeof ModelDirectory>[0], 'onEdit'> & {
-  error: string
-  onError: (message: string) => void
-  reload: () => Promise<void>
+  reload: () => Promise<boolean>
   digestRead: DigestModelRead | undefined
 }
 
@@ -52,16 +50,17 @@ type GovernanceDetailsProps = Omit<Parameters<typeof ModelDirectory>[0], 'onEdit
  * @param props - directory data, the current digest read outcome, edit actions and the parent model-list refresh.
  * @returns the governance content and its draft-protected edit dialog.
  */
-export function ModelsGovernanceDetails({ error, onError: setError, reload, digestRead, ...directory }: GovernanceDetailsProps) {
+export function ModelsGovernanceDetails({ reload, digestRead, ...directory }: GovernanceDetailsProps) {
   const t = useMemo(() => modelsPageT(), [])
-  const [modelDraft, setModelDraft] = useState<ModelGovernanceRow | null>(null)
+  const [modelDraft, setModelDraft] = useState<Parameters<typeof saveModel>[0] | null>(null)
+  const [error, setError] = useState('')
   const [prices, setPrices] = useState(['0', '0', '0', '0'])
   const [modelSaving, setModelSaving] = useState(false)
   usePendingEdits(modelSaving || modelDraft !== null)
 
   function openGovernanceEditor(model: ModelGovernanceRow) {
     setError('')
-    setModelDraft({ ...model })
+    setModelDraft({ ...model, expected: model })
     setPrices([
       microsToYuan(model.inputMicrosPerMillion),
       microsToYuan(model.outputMicrosPerMillion),
@@ -85,7 +84,11 @@ export function ModelsGovernanceDetails({ error, onError: setError, reload, dige
       setModelDraft(null)
       await reload()
     } catch (cause) {
-      setError(messageFrom(cause))
+      if (cause instanceof AdminRequestError && cause.status === 409 && cause.code === 'settings-conflict') {
+        setError(t(await reload() ? 'governanceConflict' : 'governanceConflictReloadFailed'))
+      } else {
+        setError(messageFrom(cause))
+      }
     } finally {
       setModelSaving(false)
     }
@@ -293,7 +296,6 @@ function ModelDirectory({
   usersLoaded,
   selectedUser,
   selected,
-  accessLoading,
   overrides,
   overridePending,
   onSelectUser,
@@ -307,14 +309,25 @@ function ModelDirectory({
   usersLoaded: boolean
   selectedUser: string
   selected: AdminUser | undefined
-  accessLoading: boolean
-  overrides: Map<string, boolean>
-  overridePending: string
+  overrides: ReadonlyMap<string, boolean> | undefined
+  overridePending: boolean
   onSelectUser: (userId: string) => void
   onEdit: (model: ModelGovernanceRow) => void
   onOverride: (model: ModelGovernanceRow, value: string) => Promise<void>
 }) {
   const t = useMemo(() => modelsPageT(), [])
+  const overrideLabel = selected === undefined ? t('userException') : t('userExceptionFor', { name: selected.username })
+  function overrideField(row: ModelGovernanceRow) {
+    if (overrides === undefined) return '—'
+    return (
+      <OverrideSelect
+        label={overrideLabel}
+        disabled={overridePending}
+        value={overrides.get(modelKey(row))}
+        onChange={value => { void onOverride(row, value) }}
+      />
+    )
+  }
   return (
     <Section
       flush
@@ -346,7 +359,7 @@ function ModelDirectory({
                   <th>{t('columnModel')}</th>
                   <th>{t('columnStatus')}</th>
                   <th>{t('columnRoleDefaults')}</th>
-                  <th>{selected === undefined ? t('userException') : t('userExceptionFor', { name: selected.username })}</th>
+                  <th>{overrideLabel}</th>
                   <th>{t('columnPrice')}</th>
                   <th aria-label={t('columnActionsAria')} />
                 </tr>
@@ -354,20 +367,12 @@ function ModelDirectory({
               <tbody>
                 {models.map(row => {
                   const key = modelKey(row)
-                  const override = overrides.get(key)
                   return (
                     <tr key={key}>
                       <td><ModelIdentity row={row} /></td>
                       <td><StatusBadge tone={row.enabled ? 'success' : 'danger'}>{row.enabled ? t('statusEnabled') : t('statusDisabled')}</StatusBadge></td>
                       <td><RoleDefaults row={row} /></td>
-                      <td>
-                        <OverrideSelect
-                          label={selected === undefined ? t('userException') : t('userExceptionFor', { name: selected.username })}
-                          disabled={selectedUser === '' || accessLoading || overridePending === key}
-                          value={override}
-                          onChange={value => { void onOverride(row, value) }}
-                        />
-                      </td>
+                      <td>{overrideField(row)}</td>
                       <td><PriceSummary row={row} /></td>
                       <td><div className="rowActions"><IconButton label={t('editGovernance')} icon={Pencil} onClick={() => onEdit(row)} /></div></td>
                     </tr>
@@ -379,7 +384,6 @@ function ModelDirectory({
           <div className="mobileList">
             {models.map(row => {
               const key = modelKey(row)
-              const override = overrides.get(key)
               return (
                 <article className="mobileItem" key={key}>
                   <div className="mobileItemHeader">
@@ -392,13 +396,8 @@ function ModelDirectory({
                       <RoleDefaults row={row} />
                     </div>
                     <div>
-                      <span className="fieldLabel">{selected === undefined ? t('userException') : t('userExceptionFor', { name: selected.username })}</span>
-                      <OverrideSelect
-                        label={selected === undefined ? t('userException') : t('userExceptionFor', { name: selected.username })}
-                        disabled={selectedUser === '' || accessLoading || overridePending === key}
-                        value={override}
-                        onChange={value => { void onOverride(row, value) }}
-                      />
+                      <span className="fieldLabel">{overrideLabel}</span>
+                      {overrideField(row)}
                     </div>
                     <div><span className="fieldLabel">{t('columnPrice')}</span><PriceSummary row={row} /></div>
                   </div>

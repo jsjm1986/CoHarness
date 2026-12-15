@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/session-title.md
 document:
-  en: 414d7d3eee6a4102d4f50d6618b41afdce034c0b
-  zh: b33f422ddb520cc748da263191dba779ea858e6f
+  en: eec67a151fcff80729df4ddad0ddf2a962903f69
+  zh: 33b2297339fbf8f1bdb728c84fb4bcc31b3455c2
 /session-titles:
   en: 40ede027d4f62b35
   zh: 0efd7cb0710a0ed9
 /session-titles/durable-title-state:
-  en: c6be2d86647daa6f
-  zh: fb259d9fb4738f39
+  en: b3527d33a6f83903
+  zh: d67b7d0cbb83cafe
 /session-titles/auxiliary-request-record:
   en: e5d5045ddfa7e771
   zh: 8c989ef59853cce4

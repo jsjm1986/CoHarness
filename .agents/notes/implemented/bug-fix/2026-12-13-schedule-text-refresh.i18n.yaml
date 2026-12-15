@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-schedule-text-refresh.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-schedule-text-refresh.md
+document:
+  en: 5b82c1dfeeb8a1010b9462cc08cf4032699ed035
+  zh: 895b3e05fed7608cfb0f3ba2479d5209606bfeaf
+/agent-note-task-edits-during-catalog-refresh:
+  en: 48dc6dded1090773
+  zh: 0e2c5c701ee7560b
+/agent-note-task-edits-during-catalog-refresh/problem:
+  en: bb2f3ab63df72047
+  zh: 69c75cdc488d53bb
+/agent-note-task-edits-during-catalog-refresh/decision:
+  en: b56560309cd9c109
+  zh: c1bc7b27300fcd0a
+/agent-note-task-edits-during-catalog-refresh/alternatives-considered:
+  en: 12e27631415493e0
+  zh: 39d167264132d972
+/agent-note-task-edits-during-catalog-refresh/consequences:
+  en: 71e0309d0dc029aa
+  zh: 9ddfa1724fcc7f72

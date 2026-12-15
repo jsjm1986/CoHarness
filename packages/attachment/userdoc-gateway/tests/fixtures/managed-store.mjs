@@ -175,6 +175,7 @@ export function apply(ctx) {
   assert.equal(await new Response(opened.body).text(), 'ordinary file bytes')
   assert.equal((await store.stat(saved.docId)).bytes, 19)
   assert.equal((await store.list()).length, 1)
+  assert.equal((await store.listPage({ directoryId: UserDocDirectoryId(''), query: 'payload', offset: 0, limit: 1 })).documents[0].docId, saved.docId)
   assert.equal((await store.listDirectory(UserDocDirectoryId(''))).documents.length, 1)
   assert.equal((await store.listDirectoryPage(UserDocDirectoryId(''), { limit: 1 })).totalDocuments, 1)
   assert.equal((await store.listDirectories()).length, 1)

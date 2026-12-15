@@ -375,7 +375,7 @@ type SessionStartSource = 'startup' | 'resume' | 'clear' | 'compact'
 
 A `Session` is an **append-only log** of typed `SessionEvent`s — the single source of truth. The LLM message history is *derived* from the log (`deriveMessages()`), not stored separately. Every entry carries a monotonic `seq`, a `time`, and a `type`-discriminated `data` payload; surface variants may also list cited earlier events in `sourceEventSeqs` and carry a `surfaceOp`.
 
-The `SessionEvent` envelope's exact conditional fields, the twelve event variants (`turn/start`, `turn/end`, `step/start`, `step/end`, `user/message`, `assistant/chunk`, `assistant/message`, `tool/call`, `tool/result`, `steering/message`, `todo/write`, `request/header`), the `deriveMessages()` projection rules, the `TurnTrigger`/`TurnEndReason` reasons, and the execution-enclosure and standalone-event rules are on **[session.md](session.md)**. How the log is made durable — the `SessionPersistence` interface, JSONL/SQLite backends, the `session/flush` checkpoint, crash recovery, and `SessionHeader` — is on **[persistence.md](persistence.md)**.
+[Session](session.md) describes the extensible `SessionEventMap`, the conditional fields of `SessionEvent`, `deriveMessages()`, `TurnTrigger`, `TurnEndReason`, and the rules for events inside and outside an execution. [Persistence](persistence.md) covers `SessionPersistence`, JSONL and SQLite storage, the `session/flush` checkpoint, crash recovery, and `SessionHeader`.
 
 ## `ToolDefinition`
 
@@ -425,7 +425,7 @@ Two large discriminated unions are the ones consumers `switch` over most: **`Str
 
 ### Branded IDs
 
-IDs passed between packages are **branded** — structurally strings, but non-interchangeable at the type level (a `SessionId` cannot be passed where a `CallId` is expected). Construction goes through a per-type factory; comparison, logging, and JSON behave as ordinary strings.
+Packages distinguish IDs by their brands. For example, TypeScript rejects a `SessionId` where a `ToolCallId` is expected. Each type has its own factory. IDs compare, log and serialize as strings.
 
 The `Branded<B>` primitive lives in its own type-only package, [dsh-brand](../../packages/util/brand) (no runtime code, no harness-package dependency), so any package can brand the ids it owns without depending on an unrelated capability package.
 
@@ -436,7 +436,7 @@ Source: [`packages/util/brand/src/index.ts`](../../packages/util/brand/src/index
 type Branded<B extends string> = string & { readonly [BRAND]: B }
 ```
 
-The two core IDs are `CallId` (correlates a tool call with its result; dsh-llm) and `SessionId` (the shared live agent and durable session identity; dsh-session). Capability packages brand their own ids too, such as `JobId` in [jobs.md](jobs.md).
+`ToolCallId` in dsh-llm associates a tool call with its result. `SessionId` in dsh-session identifies the live agent and its durable session. Capability packages also define their own branded IDs, such as `JobId` in [Jobs](jobs.md).
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -506,8 +506,8 @@ stopForShutdown(): Promise<void>
 
 /**
  * Create an agent and session under one caller-supplied identity, owned by
- * the accessing fiber. Constructor-driven config calls mint a fresh combined
- * id before entering this boundary. When a persistence backend is mounted,
+ * the accessing fiber from the initial write request. Unloading that fiber
+ * cancels acquisition and closes any late writer. With persistence mounted,
  * the session's durable identity and any seed are stored before publication.
  * @param id - shared agent/session identity.
  * @param options - concrete loop options.
@@ -551,7 +551,7 @@ File discovery is unmemoized: `list()` and `resolve()` re-read the roots on ever
  *
  * Declared presets are deliberate composition and read as the first root: a
  * file preset id one declares is shadowed, not duplicated.
- * @returns the presets, declared first then first-root-wins per id.
+ * @returns presets sorted by order and id after resolving duplicate ids.
  */
 async list(): Promise<AgentPreset[]>
 
@@ -681,6 +681,13 @@ composedPreset(agentCtx: Context): string | undefined
 @Remote('deletePreset') async remoteExportDelete(id: string): Promise<void>
 
 /**
+ * Input writers must recheck this reservation after every wait and append synchronously once clear.
+ * @param sessionId - session receiving input.
+ * @returns the latest queued switch's settlement, or undefined when no switch owns the session.
+ */
+selectionBarrier(sessionId: SessionId): Promise<void> | undefined
+
+/**
  * Switch one agent's preset through the Remote API.
  *
  * Recomposing is limited to a session with no visible conversation content
@@ -688,7 +695,8 @@ composedPreset(agentCtx: Context): string | undefined
  * the session survive, only the composition is swapped. A Session whose log
  * records the preset and whose Agent runs its current generation keeps its
  * composition; nothing is logged or announced. Switches on one session queue
- * so a stale blankness read cannot interleave two swaps.
+ * so a stale blankness read cannot interleave two swaps. Running turns and
+ * pending input also lock the composition before the first message is visible.
  * @param agent - exact live agent whose composition is swapped.
  * @param agentPreset - the preset to compose instead.
  * @returns the preset id that was recorded.

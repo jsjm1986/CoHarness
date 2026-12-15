@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-directory-invalidation-on-failure.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-directory-invalidation-on-failure.md
+document:
+  en: b75b150709511e0de4c2aef419a40c0e69e6d556
+  zh: 64b9989cef973479e9064bbaa1117ae1d999bb14
+/agent-note-directory-changes-during-a-failed-read:
+  en: 56709df58826ceda
+  zh: 6262b0271d54ff33
+/agent-note-directory-changes-during-a-failed-read/problem:
+  en: 8b4bddfa6ce223cd
+  zh: b84dab8bf0592094
+/agent-note-directory-changes-during-a-failed-read/decision:
+  en: 4c0a195cd70fc232
+  zh: 2dbadb58ffbd3424
+/agent-note-directory-changes-during-a-failed-read/alternatives-considered:
+  en: 9903ec89215ea841
+  zh: 03f3e8fa203cc234
+/agent-note-directory-changes-during-a-failed-read/consequences:
+  en: e09a62b806bad09c
+  zh: 7f4a6ed587888ab1

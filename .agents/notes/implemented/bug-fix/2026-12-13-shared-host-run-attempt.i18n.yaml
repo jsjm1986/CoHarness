@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-shared-host-run-attempt.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-shared-host-run-attempt.md
+document:
+  en: 62a389d93e462dedb9452c8572f4a9decb4d79ec
+  zh: 25b2d9bec3342625b86d88dfcf5d3b5bd4dc2f4e
+/agent-note-share-the-host-run-record-across-pages:
+  en: 372b76c9e87a9a14
+  zh: c0c391c23b6d3c9c
+/agent-note-share-the-host-run-record-across-pages/problem:
+  en: ae4e109612847eb8
+  zh: 3c89480d1852a776
+/agent-note-share-the-host-run-record-across-pages/decision:
+  en: 172c800d21df584b
+  zh: 11b795338949a8e4
+/agent-note-share-the-host-run-record-across-pages/alternatives-considered:
+  en: 28c1480e9322e30c
+  zh: 4afd9cb4dd03197c
+/agent-note-share-the-host-run-record-across-pages/consequences:
+  en: 6840cd59fbeeb810
+  zh: 8f67d1ede5b31015

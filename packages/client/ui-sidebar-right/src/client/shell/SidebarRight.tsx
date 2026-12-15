@@ -363,47 +363,41 @@ function useLeadingEdgeDismiss(
         host.style.transform = ''
       }
     }
-    const finish = (): void => {
+    let cancelTransition: (() => void) | undefined
+    const finish = (event: TouchEvent): void => {
       const s = swipe
       swipe = null
       if (s === null || !s.engaged) return
       const velocity = s.lastDx / Math.max(1, performance.now() - s.t0)
-      const closing = s.lastDx > s.width * 0.3 || velocity > 0.35
-      let done = false
-      const settle = (): void => {
-        if (done) return
-        done = true
-        if (closing) {
-          closeRef.current()
-          /* The stylesheet's own close slide now owns these hosts; the inline
-             values equal its end state, so clearing them paints no jump. The
-             cleanup pass on the `expanded` flip clears whatever is left. */
-          window.setTimeout(() => { clearInline(s.hosts) }, 400)
-          return
-        }
+      const closing = event.type === 'touchend' && (s.lastDx > s.width * 0.3 || velocity > 0.35)
+      for (const host of s.hosts) {
+        host.style.transition = closing ? 'transform 160ms ease-out' : 'transform var(--ds-transition-duration-slow) var(--ds-ease-in-out)'
+        host.style.transform = closing ? `translateX(${s.width}px)` : 'translateX(0)'
+      }
+      const clear = (): void => {
+        window.clearTimeout(timer)
+        s.hosts[0]?.removeEventListener('transitionend', settle)
+        cancelTransition = undefined
         clearInline(s.hosts)
       }
-      if (!closing) {
-        for (const host of s.hosts) {
-          host.style.transition = 'transform var(--ds-transition-duration-slow) var(--ds-ease-in-out)'
-          host.style.transform = 'translateX(0)'
-        }
-        s.hosts[0]?.addEventListener('transitionend', settle, { once: true })
-        window.setTimeout(settle, 400)
-        return
+      const settle = (): void => {
+        window.clearTimeout(timer)
+        s.hosts[0]?.removeEventListener('transitionend', settle)
+        if (!closing) { clear(); return }
+        // Keep the final transform until the collapsed panel's stylesheet takes over.
+        timer = window.setTimeout(clear, 400)
+        closeRef.current()
       }
-      for (const host of s.hosts) {
-        host.style.transition = 'transform 160ms ease-out'
-        host.style.transform = `translateX(${s.width}px)`
-      }
-      s.hosts[0]?.addEventListener('transitionend', settle, { once: true })
-      window.setTimeout(settle, 400)
+      cancelTransition = clear
+      s.hosts[0]?.addEventListener('transitionend', settle)
+      let timer = window.setTimeout(settle, 400)
     }
     const onStart = (event: TouchEvent): void => {
       const touch = event.touches[0]
       if (touch === undefined || event.touches.length !== 1) return
       const box = panel.getBoundingClientRect()
       if (touch.clientX - box.left > EDGE) return
+      cancelTransition?.()
       swipe = { x0: touch.clientX, y0: touch.clientY, t0: performance.now(), width: box.width, lastDx: 0, engaged: false, hosts: [] }
     }
     const onMove = (event: TouchEvent): void => {
@@ -434,6 +428,7 @@ function useLeadingEdgeDismiss(
       panel.removeEventListener('touchmove', onMove)
       panel.removeEventListener('touchend', finish)
       panel.removeEventListener('touchcancel', finish)
+      cancelTransition?.()
       clearInline(hosts())
       swipe = null
     }

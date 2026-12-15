@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-goal-draft-revisions.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-goal-draft-revisions.md
+document:
+  en: 8cb2c10ee0753355fc22e05b474355a2611a55e1
+  zh: 29f75809f71c1fe3e6c2ee67f46a75135aaca974
+/agent-note-goal-draft-revisions:
+  en: ecd3deaffc8ed6a3
+  zh: 210b4aac79c49540
+/agent-note-goal-draft-revisions/problem:
+  en: b17eaded29fa5d43
+  zh: 3aa7150a98806b8c
+/agent-note-goal-draft-revisions/decision:
+  en: 84f9fd8b3513ef8f
+  zh: 355b10757c8a7ba2
+/agent-note-goal-draft-revisions/alternatives-considered:
+  en: 418b361183f1d516
+  zh: 1be6f3daad3da2a3
+/agent-note-goal-draft-revisions/consequences:
+  en: e5de01ad344b3227
+  zh: db21e861363617cf

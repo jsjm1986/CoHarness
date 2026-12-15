@@ -26,7 +26,7 @@ interface TokenMeasurement {
 }
 ```
 
-`baseline.kind === 'usage'` 表示最近一次成功的提供方调用具有相同的规范请求 envelope，且该调用的总量不低于其完整启发式锚点。`estimated` 表示不存在可复用的保守 usage 锚点，因此服务使用固定启发式规则对完整信封和表层定价。后续成功请求会替换早先的锚点；有符号的 `surfaceDeltaTokens` 会保留相对于匹配锚点的增长与缩减。`totalTokens` 仍表示请求与响应压力，`surfaceTokens` 则是仅针对表层的路由计价总量，等于所有节点价格之和。
+最近一次成功的提供方调用与当前请求头匹配，且报告的总量不低于该调用的完整启发式估算值时，`baseline.kind` 为 `usage`。没有匹配的锚点、没有请求头且 `surfaceTokens` 为零时，基准为 `none`，此时 `baseline.tokens`、`surfaceDeltaTokens` 和 `totalTokens` 均为零。其余情况使用 `estimated`。有匹配锚点时采用该次调用的启发式估算值，否则按当前请求和表层估算。每次成功调用都会替换上一个锚点。有符号的 `surfaceDeltaTokens` 表示相对匹配锚点的增减量。`totalTokens` 表示请求与响应的总压力，`surfaceTokens` 是当前路由下各表层节点的计量值之和。
 
 ## `TokenSurfaceNode`
 

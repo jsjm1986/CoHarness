@@ -7,8 +7,8 @@ import css from './Band.module.css'
 /** What the browser plugin injects: the session's band snapshots and the press that goes back to the Host. */
 export interface BandInjected {
   hooks: { band: HostObservable<SurfaceSnapshot | undefined> }
-  /** Run a button of the current drawing on the Host; resolves to the drawing after the press. */
-  press: (generation: number, actionId: string) => Promise<void>
+  /** Apply the returned drawing and report a press the Host ignored. */
+  press: (generation: number, actionId: string) => Promise<'ignored' | void>
 }
 
 /** Full props of the band entry in the input dock. */
@@ -78,14 +78,16 @@ function Node({ node, path, generation, pending, onPress, hotkeyLabel }: NodePro
     const hotkey = typeof node.props['hotkey'] === 'string' ? node.props['hotkey'] : undefined
     // A Button without an action id has no onPress: drawn, never pressable.
     const actionId = node.actionId ?? ''
-    const disabled = node.props['disabled'] === true || actionId === '' || pending !== undefined
+    const disabled = node.props['disabled'] === true || actionId === ''
     return (
       <button
         type="button"
         className={css.button}
+        key={actionId}
         disabled={disabled}
+        aria-disabled={disabled || pending !== undefined}
         aria-busy={pending === actionId}
-        onClick={() => { onPress(actionId) }}
+        onClick={() => { if (pending === undefined) onPress(actionId) }}
       >
         {label}
         {hotkey === undefined ? null : <span className={css.hotkey}>{hotkeyLabel(hotkey)}</span>}
@@ -105,12 +107,16 @@ export function Band({ press, useBand, t }: BandProps) {
   const snapshot = useBand(value => value)
   const [pending, setPending] = useState<string | undefined>(undefined)
   const [notice, setNotice] = useState<string | undefined>(undefined)
-  if (snapshot === undefined || snapshot.tree === null) return null
+  if (snapshot === undefined) return null
+  if (snapshot.tree === null) return notice === undefined ? null : <div className={css.notice} role="status">{notice}</div>
   const onPress = (actionId: string): void => {
     setPending(actionId)
     setNotice(undefined)
     press(snapshot.generation, actionId).then(
-      () => { setPending(undefined) },
+      (result) => {
+        setPending(undefined)
+        if (result === 'ignored') setNotice(t('press.stale'))
+      },
       (error: unknown) => {
         setPending(undefined)
         setNotice(t('press.failed', { message: error instanceof Error ? error.message : String(error) }))
@@ -120,7 +126,7 @@ export function Band({ press, useBand, t }: BandProps) {
   return (
     <div className={css.band} role="group" aria-label={t('band')} data-generation={snapshot.generation}>
       {snapshot.tree.map((node, index) => (
-        <span key={`${snapshot.generation}.${index}`} className={css.text}>
+        <span key={index} className={css.text}>
           <Node node={node} path={String(index)} generation={snapshot.generation} pending={pending} onPress={onPress} hotkeyLabel={hotkey => `[${hotkey}]`} />
         </span>
       ))}

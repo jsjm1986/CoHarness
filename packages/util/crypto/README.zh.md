@@ -35,6 +35,7 @@ import { bytesToBase64, randomUUID, type Uuid } from '@deepseek-ai/dsh-util-cryp
 | `bytesToBase64(data)` | 以有界分片编码标准 base64。 |
 | `Uuid` | 五段式 UUID 字符串类型。 |
 
+<a id="model-experience"></a>
 ## 模型体验
 
 间接地，经由用它铸造请求、会话与附件标识符的消费方，这些标识符均不作为语义内容进入提示词。
@@ -58,5 +59,3 @@ import { bytesToBase64, randomUUID, type Uuid } from '@deepseek-ai/dsh-util-cryp
 无。
 
 </details>
-
-<a id="model-experience"></a>

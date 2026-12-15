@@ -35,4 +35,3 @@
   - img
 - button "Stop generating"
 - separator "Adjust transcript content width"
-- separator "Adjust transcript content width"

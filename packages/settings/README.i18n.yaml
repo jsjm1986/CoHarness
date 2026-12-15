@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/settings/README.md
 document:
-  en: 78ef84e2224cb6fe49966da117d4a63be5cad3f3
-  zh: b5e3308c8048df5f5c61434c4ae52d8ec918ecab
+  en: 7e4664dc316f8e50d1968938656ae8e852f9fb6e
+  zh: 5cd59aca148b0a8aa1c186930f8af0239189e238
 /:
   en: dad5df9feaa91c6e
   zh: 5bd6fa8ddf4daed3
@@ -12,5 +12,5 @@ document:
   en: f395ebbb69e9b1f6
   zh: 4a309c6893ceec0c
 /settings-user-settings-capability-family/summary:
-  en: ce1ebcdf412672ea
-  zh: 5f63ec806f19aa5c
+  en: 7008245d2906e2d7
+  zh: 0540988d17824e50

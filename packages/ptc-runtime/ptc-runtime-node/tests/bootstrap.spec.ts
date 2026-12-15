@@ -59,6 +59,21 @@ describe('captureStreamWrites', () => {
     expect(underlying).toBe('after')
   })
 
+  it('decodes split UTF-8 byte views independently on each stream', () => {
+    const seen: string[] = []
+    const logs = new LogBuffer(100, text => seen.push(text))
+    const first: PatchableStream = { write: () => true }
+    const second: PatchableStream = { write: () => true }
+    const bytes = new TextEncoder().encode('字')
+    logs.pushChunk(first, bytes.subarray(0, 2))
+    logs.pushChunk(second, new Uint8Array([65]))
+    logs.pushChunk(first, bytes.subarray(2))
+    expect(seen).toEqual(['A', '字'])
+    logs.pushChunk(first, bytes.subarray(0, 1))
+    logs.remainingOutputBytes()
+    expect(seen.at(-1)).toBe('�')
+  })
+
   it('invokes the write callback asynchronously, in both optional-encoding shapes', async () => {
     const buffer = new LogBuffer(1_000, () => {})
     const stream: PatchableStream = { write: () => true }

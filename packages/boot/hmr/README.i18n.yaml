@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/boot/hmr/README.md
 document:
-  en: f6523285d107254c95bdc4fcf0c8b8952e2540a4
-  zh: 922673c8ac391330f0d172c06b324a4c805212c9
+  en: 182590ba7a9c7e10234b155fb0832659b392575d
+  zh: 868cc97404fac48ee979e9668bc8540f57e4e069
 /:
   en: 0d369858959a42ab
   zh: aed78464c165f6bd
@@ -24,8 +24,8 @@ document:
   en: 11ef18c6d08f39f3
   zh: 2911cdd03ff3747d
 /deepseek-ai-dsh-hmr/understand-the-implementation:
-  en: e7c734b85c1a628a
-  zh: 21dd5b189cd65f4e
+  en: bd4bdd2b51066d7a
+  zh: ba23ab3bdd4de8f2
 /deepseek-ai-dsh-hmr/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -42,8 +42,8 @@ document:
   en: 89e0624fafd701fb
   zh: 19d36a33c1d9af9d
 /deepseek-ai-dsh-hmr/known-limitations-and-deferred-work:
-  en: 1199d05f31489afe
-  zh: 1d8d20db146c58b4
+  en: fbbe5afce3074e71
+  zh: b238c0a3420db253
 /deepseek-ai-dsh-hmr/known-limitations-and-deferred-work/dev-note:
   en: d5225fffef39f4ce
   zh: b6ecbd8ffd518f45

@@ -321,6 +321,24 @@ describe('initProfile', () => {
 })
 
 describe('manifest round-trip', () => {
+  it('retains a syntax error cause and adds the manifest path and command name', () => {
+    const dir = tmp()
+    const path = join(dir, 'package.json')
+    writeFileSync(path, '{')
+    const cause: unknown = expect.any(SyntaxError)
+    expect(() => readProfileManifest('demo', dir)).toThrow(expect.objectContaining({
+      name: 'SyntaxError',
+      message: `demo: profile manifest ${path} contains invalid JSON`,
+      cause,
+    }))
+  })
+
+  it.each([{ bundles: 'bundle' }, { bundles: ['valid', 0] }])('identifies malformed profile bundle lists (%j)', ({ bundles }) => {
+    const dir = tmp()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dsh: { profile: { bundles } } }))
+    expect(() => readProfileManifest('demo', dir)).toThrow('dsh.profile.bundles must be an array of strings')
+  })
+
   it('writes and reads back, and fails loud on a broken manifest', () => {
     const dir = tmp()
     writeProfileManifest(dir, { name: 'p', dsh: { profile: { bundles: ['a'] } } })
@@ -450,6 +468,18 @@ describe('loadProfile', () => {
     loadProfile('t', 'web', anchor, home)
     expect(readProfileManifest('t', resolveProfileDir('web', home)).dsh?.profile?.bundles)
       .toEqual([...PROFILE_TEMPLATES.web?.bundles ?? []])
+  })
+
+  it('treats a null bundle list as empty for both named and directory profiles', () => {
+    const anchor = stageInstallation({})
+    const home = tmp()
+    const dir = resolveProfileDir('headless', home)
+    initProfile(dir, [])
+    const manifest = JSON.stringify({ name: 'headless', dsh: { profile: { bundles: null } } })
+    writeFileSync(join(dir, 'package.json'), manifest)
+    expect(loadProfile('t', 'headless', anchor, home).layers).toEqual([])
+    expect(loadProfileDirectory('t', dir, anchor).layers).toEqual([])
+    expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(manifest)
   })
 
   it('normalizes only the exact installation-owned headless bundle tuple', () => {

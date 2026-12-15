@@ -392,7 +392,7 @@ export function CordisPanel({
                   agentId: listed.agentId,
                   pluginId,
                   packageId: activePackage.packageId,
-                  mode: 'run',
+                  mode: runMode,
                   hasClientHalf: true,
                 })) }}
               >

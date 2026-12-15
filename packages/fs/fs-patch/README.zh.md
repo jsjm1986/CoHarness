@@ -9,7 +9,7 @@ kind: "package-library"
 
 ## 概述
 
-使用 `parsePatch` 将完整的 Codex 风格补丁解析为有序文件操作，再用 `applyHunks` 将更新 hunk 应用于 LF 规范化文本。两个函数只处理调用方传入的字符串，不访问文件系统。语法错误抛出并标明原始输入行号；匹配返回新文本或结构化失败。
+使用 `parsePatch` 将完整的 Codex 风格补丁解析为有序文件操作，再用 `applyHunks` 将更新 hunk 应用于 LF 规范化文本。两个函数只处理调用方传入的字符串，不访问文件系统。语法错误抛出并标明原始输入行号；匹配返回新文本或结构化失败。本地编辑器和预检模拟共用换行识别与恢复逻辑。
 
 ## 目录
 
@@ -94,13 +94,13 @@ if (operation?.kind === 'update') {
 - [文件系统包组](../README.zh.md)——提供方、策略和文件工具。
 
 <a id="model-experience"></a>
-## Model Experience
+## 模型体验
 
-None, as the pure parser and text updater construct no model input; the apply_patch tool that consumes it owns model-facing schemas.
+纯函数 `parsePatch` 和 `applyHunks` 不构造模型输入。调用它们的 `apply_patch` 工具负责定义模型可见的参数结构。
 
-#### KV Cache effect
+#### KV 缓存影响
 
-No direct effect.
+没有直接影响。
 
 ## 已知限制与后续工作
 

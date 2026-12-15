@@ -23,7 +23,7 @@
   - img
   - text: Context injection runtime-context
 - status:
-  - text: This turn failedAPI key is invalid
+  - text: This turn failed API key is invalid
   - code: AUTH
 - textbox "Message COHARNESS"
 - button "Add images or documents":
@@ -40,5 +40,4 @@
 - group "Session statistics":
   - img
   - text: 1 turn · 1 step
-- separator "Adjust transcript content width"
 - separator "Adjust transcript content width"

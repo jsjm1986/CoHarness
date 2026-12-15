@@ -381,15 +381,14 @@ export function ModelSelect(
         return
       }
       if (focused !== triggerRef.current) return
+      const search = pane === 'model' && showSearch ? searchRef.current : null
+      const target = search
+        ?? menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled])')
+        ?? rows.find(item => !item.disabled)
+        ?? menuRef.current?.querySelector<HTMLButtonElement>('[data-catalog-retry]')
+      if (!target) return
       event.preventDefault()
-      if (pane === 'model' && showSearch) {
-        setHighlightedIndex(null)
-        searchRef.current?.focus()
-        return
-      }
-      const checked = menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled])')
-      const target = checked ?? rows.find(item => !item.disabled)
-      if (target === undefined) return
+      if (search) setHighlightedIndex(null)
       target.focus()
       return
     }
@@ -413,7 +412,7 @@ export function ModelSelect(
     const message = selectionError()
     if (message !== null) {
       toastSeq.current += 1
-      setToast({ seq: toastSeq.current, text: t('error.action', { message }) })
+      setToast({ seq: toastSeq.current, text: message })
     }
   }
 
@@ -470,14 +469,14 @@ export function ModelSelect(
       {state.status === 'loading' && <div className={css.status}>{t('status.loading')}</div>}
       {state.error !== null && lastActionRef.current === 'load' && (
         <div className={css.error}>
-          <span>{t('error.action', { message: state.error })}</span>
-          <button type="button" className={css.retry} onClick={reload}>{t('retry')}</button>
+          <span>{state.error}</span>
+          <button type="button" className={css.retry} data-catalog-retry="" onClick={reload}>{t('retry')}</button>
         </div>
       )}
       {state.failures.map(failure => (
         <div className={css.warning} key={failure.id}>
           <span>{t('warning.groupLoad', { name: failure.name, message: failure.message })}</span>
-          <button type="button" className={css.retry} onClick={reload}>{t('retry')}</button>
+          <button type="button" className={css.retry} data-catalog-retry="" onClick={reload}>{t('retry')}</button>
         </div>
       ))}
     </>

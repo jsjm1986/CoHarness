@@ -1041,6 +1041,8 @@ function healProfileModuleFallback(
  * @param binName - the diagnostic prefix on the thrown error.
  * @param dir - the profile directory.
  * @returns the parsed manifest.
+ * @throws {SyntaxError} when the manifest contains invalid JSON.
+ * @throws {Error} when a non-null `dsh.profile.bundles` field is not an array of strings.
  */
 export function readProfileManifest(binName: string, dir: string): ProfileManifest {
   const path = join(dir, 'package.json')
@@ -1051,9 +1053,19 @@ export function readProfileManifest(binName: string, dir: string): ProfileManife
     throw new Error(`${binName}: failed to read profile manifest ${path}: ${String(error)}`)
   }
   // The field checks below validate the file data before trusting the parse type.
-  const parsed = JSON.parse(raw) as ProfileManifest | null
+  let parsed: ProfileManifest | null
+  try {
+    parsed = JSON.parse(raw) as ProfileManifest | null
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    throw new SyntaxError(`${binName}: profile manifest ${path} contains invalid JSON`, { cause: error })
+  }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`${binName}: profile manifest ${path} must hold a JSON object`)
+  }
+  const bundles = parsed.dsh?.profile?.bundles ?? []
+  if (!Array.isArray(bundles) || !bundles.every(name => typeof name === 'string')) {
+    throw new Error(`${binName}: profile manifest ${path}: dsh.profile.bundles must be an array of strings`)
   }
   return parsed
 }
@@ -1088,7 +1100,7 @@ function normalizeShippedProfile(name: string, dir: string, manifest: ProfileMan
   const installationOwned = INSTALLATION_OWNED_PROFILE_TUPLES[name]
   const template = PROFILE_TEMPLATES[name]
   const bundles = manifest.dsh?.profile?.bundles
-  if (template === undefined || bundles === undefined) return manifest
+  if (template === undefined || !bundles) return manifest
   const isRetiredTuple = installationOwned !== undefined && sameBundles(bundles, installationOwned)
   if (!isRetiredTuple) return manifest
   const normalized: ProfileManifest = {

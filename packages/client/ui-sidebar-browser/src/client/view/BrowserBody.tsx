@@ -66,6 +66,7 @@ function BrowserOccurrence(props: BrowserBodyProps): ReactNode {
   } = props
   const { tab } = useTabInfo()
   const state = useStore(snapshot => snapshot.byTab[tab.id]) ?? emptyBrowserState()
+  const loadedFrame = useRef<HTMLIFrameElement | null>(null)
   const initialState = useRef(state)
   const initialUrl = useRef(tab.navigation.params?.url)
   const current = currentBrowserEntry(state)
@@ -86,6 +87,11 @@ function BrowserOccurrence(props: BrowserBodyProps): ReactNode {
   const failure = state.failure === undefined ? undefined : failureText(state.failure.reason, t)
   /* A restored checkpoint is offered, never loaded: the user restores it explicitly. */
   const restoreTarget = document === undefined ? current : undefined
+
+  useEffect(() => {
+    if (current === undefined) return
+    return tab.actions.bindCommands({ refresh: () => { reload(tab.id) } })
+  }, [current, reload, tab.actions, tab.id])
 
   return (
     <div className={css.root}>
@@ -141,7 +147,11 @@ function BrowserOccurrence(props: BrowserBodyProps): ReactNode {
           sandbox={sandboxed ? WEB_BROWSER_SANDBOX : undefined}
           referrerPolicy="no-referrer"
           title={document.target.title}
-          onLoad={(event) => { reportLoaded(tab.id, document.revision, event.currentTarget.contentDocument?.location.origin) }}
+          onLoad={({ currentTarget }) => {
+            const firstLoad = loadedFrame.current !== currentTarget
+            loadedFrame.current = currentTarget
+            reportLoaded(tab.id, document.revision, currentTarget.contentDocument?.location.origin, firstLoad)
+          }}
           /* v8 ignore next -- jsdom does not dispatch React iframe error events; BrowserFrame owns the tested behavior. */
           onError={() => { reportLoadFailed(tab.id, document.revision) }}
           data-sidebar-browser-frame

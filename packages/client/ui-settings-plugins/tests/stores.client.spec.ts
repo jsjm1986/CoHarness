@@ -5,7 +5,7 @@ import { SubagentLimitsCardController, type SubagentLimitsSettings } from '../sr
  */
 
 import { describe, expect, it, vi } from 'vitest'
-import { stubSettingsScope, type StubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
+import { stubMutationScope, stubSettingsScope, type StubMutationScope, type StubSettingsScope } from '@deepseek-ai/dsh-client-test-runtime'
 import { CardForm, numberField, textField } from '../src/client/card-form.ts'
 import { AgentLoopCardController, type AgentLoopSettings } from '../src/client/agent-loop-card-controller.ts'
 import { BashCardController, type BashSettings } from '../src/client/bash-card-controller.ts'
@@ -92,6 +92,21 @@ describe('CardForm', () => {
     await subject.save()
 
     expect(host.set).not.toHaveBeenCalled()
+  })
+
+  it.each(['edit', 'reset'])('forgets a reverted %s before another field is saved', async (action) => {
+    const { host, subject } = form()
+    acceptWrites(host)
+    subject.actions().edit('timeoutMs', '9000')
+    if (action === 'edit') subject.actions().edit('timeoutMs', '60000')
+    else subject.actions().resetField('timeoutMs')
+    expect(subject.shell().dirty).toBe(false)
+    host.publish({ value: { timeoutMs: 15_000 }, user: { timeoutMs: 15_000 } })
+    subject.actions().edit('baseURL', 'new')
+    await subject.save()
+    expect(host.unset).not.toHaveBeenCalled()
+    expect(host.set.mock.calls).toEqual([['baseURL', 'new']])
+    expect(subject.field('timeoutMs')).toMatchObject({ text: '15000', overridden: true })
   })
 
   it('refuses to save while a draft is not a value the field accepts', async () => {
@@ -469,10 +484,24 @@ function acceptScopeWrites<T>(host: StubSettingsScope<T>): void {
   })
 }
 
+function acceptSelection(web: StubMutationScope<{ searchProvider?: string; fetchProvider?: string }>, onWrite?: () => void): void {
+  web.mutate.mockImplementation((ops) => {
+    onWrite?.()
+    const { base, user } = web.scope.getSnapshot()
+    const next: Record<string, unknown> = { ...user as Record<string, unknown> | undefined }
+    for (const op of ops) {
+      if (op.op === 'set') next[op.path[0]!] = op.value
+      else Reflect.deleteProperty(next, op.path[0]!)
+    }
+    web.publish({ user: next, value: { ...base as { searchProvider?: string; fetchProvider?: string }, ...next } })
+    return Promise.resolve()
+  })
+}
+
 function webSearchScopes(host: StubSettingsScope<WebSearchSettings>) {
   // The shipped composition always serves `web` and mounts `web-deepseek-api`
   // beside the Messages provider, so both scopes start ready and writable.
-  const web = stubSettingsScope<{ searchProvider?: string; fetchProvider?: string }>()
+  const web = stubMutationScope<{ searchProvider?: string; fetchProvider?: string }>()
   web.publish({ status: 'ready', writable: true, value: {}, base: { searchProvider: 'deepseek-official', fetchProvider: 'http' }, user: {} })
   const api = stubSettingsScope<{ apiKeyEnv?: string; baseURL?: string; count?: number }>()
   api.publish({ status: 'ready', writable: true, value: {}, user: {} })
@@ -684,11 +713,30 @@ describe('WebSearchCardController', () => {
   })
 
   describe('API switch', () => {
+    it('retains the explicit question choice across provider changes', async () => {
+      const host = stubSettingsScope<WebSearchSettings>()
+      host.publish({ status: 'ready', writable: true, value: {}, user: {} })
+      const { scopes, api, web } = webSearchScopes(host)
+      acceptWrites(api)
+      acceptSelection(web)
+      const controller = new WebSearchCardController(scopes, credentialsApi(false).api)
+      const face = controller.inject()
+      face.setSearchApi(true)
+      expect(face.hooks.webSearchCard.getSnapshot().sendOriginalQuestion).toBe(true)
+      face.edit('sendOriginalQuestion', 'false')
+      face.setSearchApi(false)
+      face.setSearchApi(true)
+      expect(face.hooks.webSearchCard.getSnapshot().sendOriginalQuestion).toBe(false)
+      face.save()
+      await vi.waitFor(() => { expect(api.set).toHaveBeenCalledWith('sendOriginalQuestion', false) })
+      await controller.dispose()
+    })
+
     it('stages both provider selections, discards them, and clears them back to the shipped defaults', async () => {
       const host = stubSettingsScope<WebSearchSettings>()
       const credentials = credentialsApi(false)
       const { scopes, web } = webSearchScopes(host)
-      acceptScopeWrites(web)
+      acceptSelection(web)
       const controller = new WebSearchCardController(scopes, credentials.api)
       host.publish({ status: 'ready', writable: true, value: { baseURL: 'https://messages.test/v1', maxUses: 5 }, user: { baseURL: 'https://messages.test/v1' } })
       const state = () => controller.inject().hooks.webSearchCard.getSnapshot()
@@ -696,34 +744,38 @@ describe('WebSearchCardController', () => {
       const face = controller.inject()
       face.setSearchApi(true)
       expect(state()).toMatchObject({ useSearchApi: true, dirty: true, baseURL: { text: '' } })
-      expect(web.set).not.toHaveBeenCalled()
+      expect(web.mutate).not.toHaveBeenCalled()
       face.discard()
       expect(state().useSearchApi).toBe(false)
       face.setSearchApi(true)
       face.save()
-      await vi.waitFor(() => { expect(state().dirty).toBe(false) })
-      expect(web.set).toHaveBeenCalledWith('searchProvider', 'deepseek-search-api')
-      expect(web.set).toHaveBeenCalledWith('fetchProvider', 'deepseek-fetch-api')
+      await vi.waitFor(() => { expect(state()).toMatchObject({ dirty: false, saving: false, failed: false }) })
+      expect(web.mutate.mock.calls).toEqual([[[
+        { op: 'set', path: ['searchProvider'], value: 'deepseek-search-api' },
+        { op: 'set', path: ['fetchProvider'], value: 'deepseek-fetch-api' },
+      ]]])
       web.publish({ status: 'ready', writable: true, value: { searchProvider: 'deepseek-search-api', fetchProvider: 'deepseek-fetch-api' }, user: { searchProvider: 'deepseek-search-api', fetchProvider: 'deepseek-fetch-api' } })
       expect(state().useSearchApi).toBe(true)
       face.setSearchApi(false)
       face.save()
-      await vi.waitFor(() => { expect(state().dirty).toBe(false) })
-      expect(web.unset).toHaveBeenCalledWith('searchProvider')
-      expect(web.unset).toHaveBeenCalledWith('fetchProvider')
+      await vi.waitFor(() => { expect(state()).toMatchObject({ dirty: false, saving: false, failed: false }) })
+      expect(web.mutate).toHaveBeenLastCalledWith([
+        { op: 'unset', path: ['searchProvider'] },
+        { op: 'unset', path: ['fetchProvider'] },
+      ])
       await controller.dispose()
     })
 
     it('writes explicit Messages selections when the deployment composes the APIs', async () => {
       const host = stubSettingsScope<WebSearchSettings>()
       const credentials = credentialsApi(false)
-      const web = stubSettingsScope<{ searchProvider?: string; fetchProvider?: string }>()
+      const web = stubMutationScope<{ searchProvider?: string; fetchProvider?: string }>()
       const composed = { searchProvider: 'deepseek-search-api', fetchProvider: 'deepseek-fetch-api' }
       web.publish({ status: 'ready', writable: true, value: composed, base: composed, user: {} })
       const api = stubSettingsScope<{ apiKeyEnv?: string; baseURL?: string; count?: number }>()
       api.publish({ status: 'ready', writable: true, value: {}, user: {} })
       host.publish({ status: 'ready', writable: true, value: {}, user: {} })
-      acceptScopeWrites(web)
+      acceptSelection(web)
       acceptScopeWrites(api)
       acceptScopeWrites(host)
       const controller = new WebSearchCardController(
@@ -733,13 +785,37 @@ describe('WebSearchCardController', () => {
       expect(state().useSearchApi).toBe(true)
       face.setSearchApi(false)
       face.save()
-      await vi.waitFor(() => { expect(state().dirty).toBe(false) })
-      expect(web.set).toHaveBeenCalledWith('searchProvider', 'deepseek-official')
-      expect(web.set).toHaveBeenCalledWith('fetchProvider', 'http')
+      await vi.waitFor(() => { expect(state()).toMatchObject({ dirty: false, saving: false, failed: false }) })
+      expect(web.mutate.mock.calls).toEqual([[[
+        { op: 'set', path: ['searchProvider'], value: 'deepseek-official' },
+        { op: 'set', path: ['fetchProvider'], value: 'http' },
+      ]]])
       face.setSearchApi(true)
       face.save()
-      await vi.waitFor(() => { expect(state().dirty).toBe(false) })
-      expect(web.unset).toHaveBeenCalledWith('searchProvider')
+      await vi.waitFor(() => { expect(state()).toMatchObject({ dirty: false, saving: false, failed: false }) })
+      expect(web.mutate).toHaveBeenLastCalledWith([
+        { op: 'unset', path: ['searchProvider'] },
+        { op: 'unset', path: ['fetchProvider'] },
+      ])
+      await controller.dispose()
+    })
+
+    it('keeps both provider drafts after a refused switch and retries them together', async () => {
+      const host = stubSettingsScope<WebSearchSettings>()
+      host.publish({ status: 'ready', writable: true, value: {}, user: {} })
+      const { scopes, web } = webSearchScopes(host)
+      const controller = new WebSearchCardController(scopes, credentialsApi(false).api)
+      const face = controller.inject()
+      const state = () => face.hooks.webSearchCard.getSnapshot()
+      face.setSearchApi(true)
+      face.save()
+      await vi.waitFor(() => { expect(state()).toMatchObject({ failed: true, dirty: true }) })
+      expect(web.scope.getSnapshot().user).toEqual({})
+      expect(web.mutate.mock.calls[0]?.[0]).toHaveLength(2)
+      acceptSelection(web)
+      face.save()
+      await vi.waitFor(() => { expect(state()).toMatchObject({ failed: false, dirty: false }) })
+      expect(web.mutate.mock.calls[1]).toEqual(web.mutate.mock.calls[0])
       await controller.dispose()
     })
 
@@ -751,14 +827,13 @@ describe('WebSearchCardController', () => {
       const order: string[] = []
       api.set.mockImplementation((field: string, value: unknown) => { order.push('api'); api.publish({ user: { [field]: value } }); return Promise.resolve() })
       api.unset.mockImplementation(() => { api.publish({ user: {} }); return Promise.resolve() })
-      web.set.mockImplementation((field: string, value: unknown) => { order.push('web'); web.publish({ user: { [field]: value } }); return Promise.resolve() })
-      web.unset.mockImplementation(() => { web.publish({ user: {} }); return Promise.resolve() })
+      acceptSelection(web, () => { order.push('web') })
       const controller = new WebSearchCardController(scopes, credentials.api)
       const face = controller.inject()
       face.setSearchApi(true)
       face.edit('baseURL', 'https://search-api.test/v1/tools')
       face.save()
-      await vi.waitFor(() => { expect(order).toEqual(['api', 'web', 'web']) })
+      await vi.waitFor(() => { expect(order).toEqual(['api', 'web']) })
       await controller.dispose()
     })
 
@@ -776,7 +851,7 @@ describe('WebSearchCardController', () => {
       face.edit('count', '20')
       face.save()
       await vi.waitFor(() => { expect(state().failed).toBe(true) })
-      expect(web.set).not.toHaveBeenCalled()
+      expect(web.mutate).not.toHaveBeenCalled()
       expect(state()).toMatchObject({ useSearchApi: true, dirty: true, apiSwitchBlocked: true })
       await controller.dispose()
     })
@@ -803,13 +878,13 @@ describe('WebSearchCardController', () => {
       const host = stubSettingsScope<WebSearchSettings>()
       host.publish({ status: 'ready', writable: true, value: {}, user: {} })
       const credentials = credentialsApi(false)
-      const web = stubSettingsScope<{ searchProvider?: string }>()
+      const web = stubMutationScope<{ searchProvider?: string }>()
       const api = stubSettingsScope<{ apiKeyEnv?: string; baseURL?: string; count?: number }>()
       web.publish({ status: 'ready', writable: true, value: { searchProvider: 'deepseek-search-api' }, user: {} })
       api.publish({ status: 'ready', writable: true, value: {}, user: {} })
       const { [missing]: _missing, ...served } = { web, api }
       const scopes = {
-        web: (missing === 'web' ? stubSettingsScope<{ searchProvider?: string }>() : web).scope,
+        web: (missing === 'web' ? stubMutationScope<{ searchProvider?: string }>() : web).scope,
         messages: host.scope,
         api: (missing === 'api' ? stubSettingsScope<{ apiKeyEnv?: string; baseURL?: string; count?: number }>() : api).scope,
       }

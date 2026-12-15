@@ -25,7 +25,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Use `ctx.sessionQuery` from application code when you need to read or search session history without touching the session service or a storage backend directly. The service is provided by a concrete backend plugin — the shipped composition mounts `@deepseek-ai/dsh-session-query-sqlite` ([README](../session-query-sqlite/README.md)) — so this package is never mounted alone. Everything below is available on `ctx.sessionQuery` once a backend is composed.
+Use `ctx.sessionQuery` from application code when you need to read or search session history without touching the session service or a storage backend directly. The service is provided by a concrete backend plugin — the shipped composition mounts `@deepseek-ai/dsh-session-query-sqlite` ([README](../session-query-sqlite/README.md)) — so this package is never mounted alone. The base and Web profiles set `openAt: never` on `session-query-sqlite`. Exact reads and lineage traces remain available. Full-text search returns `SESSION_QUERY_SEARCH_DISABLED` until a later configuration layer sets `openAt` to `first-search` or `startup`.
 
 ### What you can do
 
@@ -40,7 +40,7 @@ Use `ctx.sessionQuery` from application code when you need to read or search ses
 | `readEvent(request)` | One full event plus a bounded raw-log window around it |
 | `traceSession(id)` | The known ancestor chain and recursive descendant trees |
 | `traceEvent(request)` | One event's positional replacements and cited source-event relationships |
-| `searchSessions(request)` / `searchEvents(request)` | Full-text search pages, implemented by the mounted backend |
+| `searchSessions(request)` / `searchEvents(request)` | Full-text search pages when indexing is enabled |
 
 Body-free records expose only `SessionHeader.isSeeded`. Reads that return event bodies (`readSession`, `readSurface`, `readEvent`) and retained `SessionObservation` values also carry the exact `inheritedEventCount`, so callers can distinguish inherited and owned events without inferring a cut from the log.
 
@@ -107,7 +107,7 @@ The decision history lives in the [unified service decision](../../../.agents/no
 
 ### Observation cache
 
-`observeSession` builds point observations without a listing preflight. A live observation fixes its cut as the current log length and materializes `events` on first read, so header-, cursor-, or projection-only consumers never copy the log; the log only appends, so a late first read still yields exactly that prefix. The cold path stats the stored session first and consults its own bounded cache keyed by the persistence instance and the `stat` revision: an unchanged revision reuses the restored unpublished Session without re-reading the log; a changed revision, or a replaced persistence instance, reloads through the handle seam and replaces the entry. The cache holds `preparedSessionCacheSize` entries with least-recently-used eviction, entries pinned by active observation leases are never evicted, and a session that goes live mid-read retries the live path.
+`observeSession` prefers a live Session and fixes the event prefix at its current log length. It copies events only when a caller reads them. A cold observation reuses a prepared Session when the persistence instance and stored revision match. On a cache miss, the read handle supplies the revision for the returned events. If it omits that revision, `stat` must report the same revision before and after the read. A mismatch raises `SESSION_QUERY_SOURCE_CONFLICT` and leaves the read uncached. The cache evicts the least recently used unpinned entries above `preparedSessionCacheSize`. Active leases retain their original events.
 
 ### Reads and traces
 

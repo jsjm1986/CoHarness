@@ -6,7 +6,7 @@ Cordis is the vendored plugin framework underneath DeepSeek Harness. This primer
 
 ## Cordis In Five Ideas
 
-- **A plugin is a object that implements Service.** It can be a function with optional `inject` and `apply(ctx)` fields, or a `Service` subclass whose lifecycle Cordis mounts into the current context.
+- **A plugin can be a function, a constructor, or an object with an `apply` method.** Cordis passes `(ctx, config)` to the function, constructor, or `apply` method. Extending `Service` is optional.
 - **A context is a repository of services.** A service claims a stable `ctx.<key>` such as `ctx.tools`, `ctx.llm`, or `ctx.sessions` from a context; other plugins find services via key instead of importing a concrete implementation.
 - **Declare service dependency via `inject`.** A plugin that names required services waits until those services exist, so load order is expressed through service requirements rather than manual boot sequencing.
 - **Typed Events for communication.** Services declare event names through TypeScript declaration merging, then dispatch them as `emit`, `waterfall`, `parallel`, or `serial` depending on whether listeners observe, wrap, fan out, or run in order.
@@ -27,9 +27,9 @@ The dispatch mode is part of the event's public contract. New harness events doc
 
 ## Cordis Waterfall Semantics
 
-`ctx.waterfall` is around-middleware. A listener receives `(...args, next)`. Call `next()` to delegate the possibly wrapped result to the next service; return without `next()` to short-circuit. Values propagate through `next()`'s return value.
+`ctx.waterfall` composes listeners as middleware. Each listener receives `(...args, next)`. Calling `next()` runs the next listener or, at the end of the chain, the built-in callback. Its result returns to the listener that called `next()`. Returning without calling `next()` skips the rest of the chain.
 
-Cooperative listeners usually mutate a shared request or decision object and then delegate. A listener can also choose to replace the result entirely and downstream listeners will only see the result after replacement. Use `prepend: true` only when the listener must run before ordinary registrations.
+A listener can update a shared request or decision object before calling `next()`. It can then return the result unchanged or replace it for its caller. The outermost listener supplies the return value of `ctx.waterfall`. Use `prepend: true` only when the listener must run before ordinary registrations.
 
 For single-decision events, short-circuiting is the design. A policy listener can return without `next()` when it owns the decision, while a listener that only annotates or observes must delegate.
 

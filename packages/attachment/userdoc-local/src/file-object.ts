@@ -238,9 +238,10 @@ export class DocumentFileAnchor {
   /**
    * Publish the retained object exclusively; repeating the same hard-link publication is harmless.
    * @param path - available ordinary target or hidden trash file below the root.
+   * @param onLinked - records the link before subsequent verification or descriptor cleanup can fail.
    * @returns after the target is linked and its public parent remains current; refusal retains recovery evidence.
    */
-  async publish(path: string): Promise<void> {
+  async publish(path: string, onLinked?: () => void): Promise<void> {
     if (!await this.owns(this.path)) throw new DocumentIdentityConflict('The retained document anchor has changed.')
     const root = this.storage.fileRoot(path)
     assertInside(root, path)
@@ -253,6 +254,7 @@ export class DocumentFileAnchor {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
         if (!await this.ownsPinned(target)) throw new DocumentIdentityConflict('Publication target belongs to another file object.')
       }
+      onLinked?.()
       await rooted.verify()
     })
   }

@@ -41,7 +41,7 @@
         - text: 复制
     - listitem:
       - 'button "设为默认: PTC 模式"':
-        - text: PTC 模式 内置 功能完整的编码 Agent，但默认不提供 workflow 工具；其他工具通过 PTC 模式 SDK 呈现，让模型用一个 TypeScript 程序组合多步操作。
+        - text: PTC 模式 内置 通过 PTC SDK 将本预设提供的工具组合成多步 TypeScript 程序。默认不提供 workflow 和会话历史查询工具。
         - code: ptc
       - 'button "模式说明: PTC 模式"': 模式说明
       - 'button "如何使用: PTC 模式"': 如何使用
@@ -65,7 +65,7 @@
         - text: 复制
     - listitem:
       - 'button "设为默认: 创造模式"':
-        - text: 创造模式 内置 用于创建自定义 Agent preset：具备标准模式的全部能力，并提供运行时检查、插件实验和 preset 创作指导。
+        - text: 创造模式 内置 支持创建自定义 Agent 预设、只读运行时检查和持久插件安装。默认不提供会话历史查询工具。
         - code: cordis
       - 'button "模式说明: 创造模式"': 模式说明
       - 'button "如何使用: 创造模式"': 如何使用
@@ -80,7 +80,7 @@
     - listitem:
       - 'button "加载失败: broken-yaml" [disabled]':
         - text: broken-yaml 加载失败 自定义 暂无描述。
-        - alert: "the composition is not valid YAML: deficient indentation (3:1)"
+        - alert: 预设文件的 YAML 格式有误。 deficient indentation (3:1)
         - code: broken-yaml
       - 'button "查看路径: broken-yaml"':
         - img
@@ -94,7 +94,7 @@
     - listitem:
       - 'button "加载失败: 幽灵预设" [disabled]':
         - text: 幽灵预设 加载失败 自定义 composition 已被手动删除。
-        - alert: the composition file agent.cordis.yml is missing — the directory still occupies the id; delete it or restore the file
+        - alert: 缺少预设文件 agent.cordis.yml。目录仍占用此预设 ID，请恢复该文件。
         - code: ghost
       - 'button "查看路径: 幽灵预设"':
         - img

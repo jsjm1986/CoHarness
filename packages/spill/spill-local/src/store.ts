@@ -111,6 +111,8 @@ export interface SaveTextOptions {
   suggestedName: string
   /** The full text to persist. */
   content: string
+  /** Check the final name and byte count before creating the directory or file. */
+  check?: (planned: SavedText) => void
 }
 
 /** A written spill file. */
@@ -135,6 +137,8 @@ export async function saveTextFile(options: SaveTextOptions): Promise<SavedText>
   const safeName = encodeSegment(options.suggestedName)
   const path = join(dir, `${randomBytes(6).toString('hex')}-${safeName}`)
   const bytes = Buffer.byteLength(options.content, 'utf8')
+  const planned = { path, bytes }
+  options.check?.(planned)
   let handle
   for (;;) {
     await options.privateRoot?.verify()
@@ -156,5 +160,5 @@ export async function saveTextFile(options: SaveTextOptions): Promise<SavedText>
   } finally {
     await handle.close()
   }
-  return { path, bytes }
+  return planned
 }

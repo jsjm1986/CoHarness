@@ -24,6 +24,7 @@ import {
 } from './config.ts'
 import {
   assertNoActiveCompaction,
+  type CompactionEntryIndex,
   compactSurfaceRegion,
   selectCompactableRange,
 } from './region.ts'
@@ -133,6 +134,7 @@ export class BasicCompactionEngine extends CompactionEngine {
   private readonly overflowRetries = new WeakMap<Agent, number>()
   private readonly overflowAgents = new WeakMap<Session, Agent>()
   private readonly pairing = new ToolPairingIndex()
+  private readonly entries: CompactionEntryIndex = new WeakMap()
   private readonly lifetime = new AbortController()
   private readonly operations = new Set<Promise<void>>()
 
@@ -347,7 +349,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     const prune = this.ctx.get('toolResultPruner')
     const info = await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)
     signal.throwIfAborted()
-    assertNoActiveCompaction(agent.session, 'automatic pressure compaction')
+    assertNoActiveCompaction(agent.session, 'automatic pressure compaction', this.entries)
     const targetKey = `${target.provider}/${target.model}`
     if (info.context === undefined) {
       throw new TargetPressureConfigError(
@@ -381,7 +383,9 @@ export class BasicCompactionEngine extends CompactionEngine {
           + `(${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`,
         )
       }
-      result = await this.compactRegion(range.start, range.end, agent, signal)
+      result = requireFit
+        ? await this.compactCurrentTurn(range.start, range.end, agent, signal, header)
+        : await this.compactRegion(range.start, range.end, agent, signal)
       signal.throwIfAborted()
       measurement = meter.measure(agent.session, header)
       if (measurement.totalTokens < spec.thresholdTokens) return result
@@ -408,15 +412,25 @@ export class BasicCompactionEngine extends CompactionEngine {
     agent: Agent,
     signal?: AbortSignal,
   ): Promise<CompactionResult> {
-    return this.runOwned(signal, active => compactSurfaceRegion(
-      this.regionDependencies(),
+    return this.runOwned(signal, active => this.compactCurrentTurn(start, end, agent, active))
+  }
+
+  private compactCurrentTurn(
+    start: SessionSeq,
+    end: SessionSeq,
+    agent: Agent,
+    signal: AbortSignal,
+    pricingHeader?: EpochHeader,
+  ): Promise<CompactionResult> {
+    return compactSurfaceRegion(
+      this.regionDependencies(pricingHeader),
       agent.session,
       start,
       end,
       agent,
       { owner: 'current-turn', stability: 'whole-surface' },
-      active,
-    ))
+      signal,
+    )
   }
 
   /**
@@ -487,10 +501,12 @@ export class BasicCompactionEngine extends CompactionEngine {
   }
 
   /** Bind the effective token meter and dynamically dispatched summarizer hook. */
-  private regionDependencies(): Parameters<typeof compactSurfaceRegion>[0] {
+  private regionDependencies(pricingHeader?: EpochHeader): Parameters<typeof compactSurfaceRegion>[0] {
     return {
       meter: this.ctx.tokenMeter,
+      pricingHeader,
       pairing: this.pairing,
+      entries: this.entries,
       summarize: (input, owner, abort) => this.summarize(input, owner, abort),
       recover: (error, agent, sourceEventSeqs, signal) => this.ctx.waterfall('compaction/summary-error', {
         session: agent.session,

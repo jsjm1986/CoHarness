@@ -25,7 +25,7 @@ Add the experimental Ralph tool to every Agent as a global tool for human-reques
 <a id="use-this-package"></a>
 ## Use this package
 
-In Web or Desktop, open Plugins and enable **Ralph loops** in Official. Switch it off to remove its profile layer.
+In Web or Desktop, open **Plugins → Optional plugins → More**. If **Ralph loops** is installed but disabled, switch it on there. Enabled bundles appear in the main list. Switching Ralph loops off removes its profile layer.
 
 Enabling or disabling the bundle registers or removes its global tools in the running Host, so every Agent sees the change on its next request, in every preset including minimal.
 

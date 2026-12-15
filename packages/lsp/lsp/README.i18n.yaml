@@ -4,10 +4,10 @@
 #   pnpm run verify-translation-pairing --write packages/lsp/lsp/README.md
 document:
   en: 30c5f36b2c250c1c1b29dd4b6345d0fcedaaa898
-  zh: efbdb7896d3729a7949fc6cc34e9e5f70bafaf16
+  zh: 38746d00d8280068fa2a06e6d2c4a1dc47a3ee71
 /:
   en: d99d1b09a65136ee
-  zh: 61495d48365178df
+  zh: c140c0ff2fa9e3d2
 /deepseek-ai-dsh-lsp:
   en: f19a1ac859975118
   zh: 74da4aa2c8ac772f

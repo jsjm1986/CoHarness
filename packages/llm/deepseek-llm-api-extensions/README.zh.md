@@ -32,8 +32,6 @@ kind: "package-reference"
 注册表拥有字段添加与生命周期，不拥有字段语义。`@deepseek-ai/dsh-session-log-deepseek` 拥有 `dsh_session_log`；`@deepseek-ai/dsh-plugin-package-inventory-deepseek` 拥有 `dsh_plugin_packages`。提供方无关的 LLM seam 与 `llm-pi-ai` 都不消费该注册表。
 
 <a id="model-experience"></a>
-
-<a id="model-experience"></a>
 ## 模型体验
 
 通过 `@deepseek-ai/dsh-llm-deepseek` 间接生效；该包在模型的 `messages`、系统提示词与工具 schema 之外发送已注册字段。
@@ -44,8 +42,6 @@ kind: "package-reference"
 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与暂缓事项
-
-<a id="known-limitations-and-deferred-work"></a>
 
 - **仅限 DeepSeek 官方请求**——该注册表刻意不提供提供方无关的路由，也不集成 pi-ai 适配器。
 - **不约定字段顺序**——JSON 对象成员顺序取决于注册准备顺序，但接收方按名称寻址字段。

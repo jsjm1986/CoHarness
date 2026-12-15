@@ -106,8 +106,8 @@ export function durablePathOf(absolute: string, cwd: string, dialect: PathDialec
 }
 
 /**
- * Code-unit order of display paths, which places `../` and absolute paths
- * before letters and matches git's own listing order for relative paths.
+ * Compare display paths by UTF-16 code unit. Leading `../` and `/` sort
+ * before ASCII letters. Windows drive paths sort by their drive letter.
  * @param a - first file.
  * @param b - second file.
  * @returns negative, zero, or positive as `Array.prototype.sort` expects.

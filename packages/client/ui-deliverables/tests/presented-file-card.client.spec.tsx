@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** Explicit file actions preserve their destination, availability, and independent failure state. */
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { PresentedFileCard } from '../src/client/PresentedFileCard.tsx'
@@ -75,6 +75,16 @@ it('opens the right sidebar from either the card or its primary button', () => {
   expect(p.onAction).not.toHaveBeenCalled()
 })
 
+it('points to the existing action menu after a native open failure in both languages', () => {
+  const p = props()
+  const view = render(<PresentedFileCard {...p} phase="error" />)
+  expect(within(view.getByRole('status')).getByText('Open failed. Retry in More file actions.')).toBeTruthy()
+  expect(view.getByRole('button', { name: 'More file actions for out/report.pdf' })).toBeTruthy()
+  view.rerender(<PresentedFileCard {...p} phase="error" t={makeTranslate(zh)} />)
+  expect(within(view.getByRole('status')).getByText('打开失败，请从“更多文件操作”重试')).toBeTruthy()
+  expect(p.onAction).not.toHaveBeenCalled()
+})
+
 it('localizes reveal failures and accurately reports a directory-only action', () => {
   const p = props()
   const view = render(<PresentedFileCard {...p} phase="revealError" t={makeTranslate(zh)} />)
@@ -119,6 +129,12 @@ it('shows the basename while retaining the full location for hover and actions',
   view.rerender(<PresentedFileCard {...p} cwd="/work" />)
   expect(view.getByTitle('/work/out/report.pdf')).toBeTruthy()
   expect(view.getByText('report.pdf')).toBeTruthy()
+})
+
+it.each(['Summary (draft)', '季度总结（初稿）', '(revision 2)', 'Notes (.txt)'])('keeps the qualifier in %s', (description) => {
+  const p = props()
+  const view = render(<PresentedFileCard {...p} file={{ ...p.file, description }} />)
+  expect(view.getByText(description)).toBeTruthy()
 })
 
 it.each([

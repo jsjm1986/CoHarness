@@ -126,7 +126,11 @@ describe('Sidebar chat registration', () => {
     const face = inject()
 
     const controller = new AbortController()
-    await face.pinSubagentChat(subagentChatAddress(ADDRESS, HOST), controller.signal)
+    const address = subagentChatAddress(ADDRESS, HOST)
+    await Promise.all([face.pinSubagentChat(address, controller.signal), inject().pinSubagentChat(address, controller.signal)])
+    await inject().pinSubagentChat(address, controller.signal)
+    expect(retain).toHaveBeenCalledOnce()
+    expect(refreshSubagents).toHaveBeenCalledOnce()
     expect(refreshSubagents).toHaveBeenCalledWith(PARENT)
     expect(retain).toHaveBeenCalledWith(ADDRESS, { source: 'sidebarChat', signal: controller.signal })
     controller.abort()
@@ -135,12 +139,30 @@ describe('Sidebar chat registration', () => {
     const alreadyAborted = new AbortController()
     alreadyAborted.abort()
     await face.pinSubagentChat(subagentChatAddress(ADDRESS, HOST), alreadyAborted.signal)
-    expect(refreshSubagents).toHaveBeenCalledTimes(2)
+    expect(refreshSubagents).toHaveBeenCalledTimes(1)
     expect(retain).toHaveBeenCalledTimes(1)
     expect(release).toHaveBeenCalledTimes(1)
 
     await face.pinSubagentChat('dsh-resource://other/x', new AbortController().signal)
     expect(retain).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries a failed pin and keeps a separate reference for each open tab', async () => {
+    const { ctx, registrations, retain, refreshSubagents, release } = makeContext()
+    registerSidebarChat(ctx, (key: string) => key)
+    const inject = registrations[0]?.options.inject as () => SidebarChatTabInjected
+    const open = (controller: AbortController) => inject().pinSubagentChat(subagentChatAddress(ADDRESS, HOST), controller.signal)
+    const a = new AbortController()
+    const b = new AbortController()
+    refreshSubagents.mockRejectedValueOnce(new Error('temporary'))
+    await expect(open(a)).rejects.toThrow('temporary')
+    await open(a)
+    await open(b)
+    expect(retain).toHaveBeenCalledTimes(2)
+    a.abort()
+    expect(release).toHaveBeenCalledOnce()
+    b.abort()
+    expect(release).toHaveBeenCalledTimes(2)
   })
 
   it('does not retain when the tab closes during catalog refresh', async () => {

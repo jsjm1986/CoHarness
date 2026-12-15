@@ -34,7 +34,7 @@ import { messageOf, record, stringify } from './values.ts'
 import type {
   ModDefinition, PromptSubmitInput, PromptSubmitResult, SessionEndInput, SessionEndResult, SessionStartInput,
   SessionStartResult, ToolCallInput, ToolCallResult, TurnCompleteInput, TurnCompleteResult, TurnStartInput,
-  SurfaceSnapshot, TurnStartResult, TurnUsage, UiRenderInput, UiRenderResult,
+  SurfacePressResult, SurfaceSnapshot, TurnStartResult, TurnUsage, UiRenderInput, UiRenderResult,
 } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -518,11 +518,11 @@ export class ClaudeCodeMods extends TypertRemoteService {
    * @param agent - the session's agent, resolved by the Gateway.
    * @param generation - the drawing the Client saw.
    * @param actionId - the button's action id in that drawing.
-   * @returns the snapshot after the press.
+   * @returns the current drawing, marked ignored when no action ran.
    * @throws the callback's failure after redrawing any state it changed; its effects are not rolled back.
    */
   @Remote
-  pressBand(agent: Agent, generation: number, actionId: string): Promise<SurfaceSnapshot> {
+  pressBand(agent: Agent, generation: number, actionId: string): Promise<SurfacePressResult> {
     return this.surfaces.press(agent.session.id, generation, actionId)
   }
 

@@ -13,7 +13,7 @@
 // full output (maxLines Infinity — no middle collapse). An error row's
 // collapsed summary is the failure's first line in the error color.
 
-import { useState, type KeyboardEvent } from 'react'
+import type { KeyboardEvent } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import clsx from 'clsx'
 import {
@@ -78,7 +78,7 @@ export function BashRow(props: BashRowProps) {
   return <StartedBashRow {...props} />
 }
 
-function StartedBashRow({ toolName, block, sessionId, useSessions, inspect, openDetails, t }: Exclude<BashRowProps, { phase: 'preparing' }>) {
+function StartedBashRow({ toolName, block, sessionId, useSessions, useDisclosure, inspect, openDetails, t }: Exclude<BashRowProps, { phase: 'preparing' }>) {
   const model = toolRowModel(toolName, block)
   // Session workspace root: the terminal view's cwd resolves against it (an
   // omitted workdir IS the workspace), which the pure presenter cannot do.
@@ -90,7 +90,7 @@ function StartedBashRow({ toolName, block, sessionId, useSessions, inspect, open
     ? 'error'
     : model.state
   const status = stateStatus(state, t)
-  const [expanded, setExpanded] = useState(false)
+  const { expanded, toggle: toggleExpand } = useDisclosure()
   const background = isBackgroundShellCall(block)
   // Background launches expose their acknowledgement without assigning the
   // job an exit status. Execution failures (for example cancellation before
@@ -103,9 +103,6 @@ function StartedBashRow({ toolName, block, sessionId, useSessions, inspect, open
   const expandable = terminal !== null || genericError || openDetails !== undefined
   const open = expanded && expandable
   const failureLine = model.state === 'error' ? model.errorSummary : null
-  const toggleExpand = () => {
-    setExpanded(v => !v)
-  }
   const toggleFromKeyboard = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!expandable || (event.key !== 'Enter' && event.key !== ' ')) return
     event.preventDefault()

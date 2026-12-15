@@ -82,7 +82,7 @@ function own<T>(record: Record<string, T>, key: string, value: T): void {
 function declarations<T>(value: unknown, path: string, read: (object: Json, path: string) => T): Record<string, T> {
   const result: Record<string, T> = {}
   for (const [id, member] of Object.entries(objectAt(value, path))) {
-    if (id === '') fail(path, 'must not declare an empty id')
+    if (id.trim() === '') fail(path, 'must not declare an empty id')
     own(result, id, read(objectAt(member, `${path}.${id}`), `${path}.${id}`))
   }
   return result
@@ -164,6 +164,7 @@ function homepageUrl(value: unknown, path: string): string {
   if (!URL.canParse(text)) fail(path, 'must be an absolute URL')
   const url = new URL(text)
   if (url.protocol !== 'https:' && url.protocol !== 'http:') fail(path, 'must use https: or http:')
+  if (url.username !== '' || url.password !== '') fail(path, 'must not contain credentials')
   return url.href
 }
 

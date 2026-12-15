@@ -640,10 +640,9 @@ describe.skipIf(MODE === 'record')('web e2e: late-answered question transcript',
     // of the row has to reason about.
     await expandTurnProcesses(latePage)
     await reply.waitFor({ state: 'visible', timeout: 15_000 })
-    const row = latePage.getByRole('button', { name: 'Ask question 1/1 answered View answers', exact: true })
+    const row = latePage.getByRole('button', { name: 'Ask question 1/1 answered', exact: true })
     await row.waitFor({ timeout: 15_000 })
-    // The pill owns its own clicks — press near the leading glyph so this stays
-    // the row's disclosure.
+    // Exercise the leading edge of the disclosure beside the separate answer button.
     await row.click({ position: { x: 5, y: 5 } })
     await latePage.getByText('Which color do you prefer?', { exact: true }).waitFor({ timeout: 10_000 })
     expect(await latePage.getByText('Green', { exact: true }).count()).toBeGreaterThanOrEqual(1)

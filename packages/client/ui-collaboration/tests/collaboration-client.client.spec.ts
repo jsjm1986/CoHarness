@@ -75,6 +75,34 @@ describe('response parsing', () => {
     }
     expect(() => parseCollaborationContext({ ...context, projects: [{ ...context.projects[0], kind: 'standard' }] })).toThrow()
   })
+  it.each(['rejected', 'resolved'] as const)('ignores a late %s owner read only for overlapping projects', async (outcome) => {
+    const nodeId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' as NonNullable<SessionRuntimeTarget['nodeId']>
+    const context = parseCollaborationContext({ ...projectContext, projects: projectContext.projects.map(row => ({
+      ...row, nodeId, metadataOnNode: true,
+    })) })
+    const item = { nodeId, projectId: 9, runtimeId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' as NonNullable<SessionRuntimeTarget['runtimeId']>,
+      name: 'Current', rootPath: '/current' }
+    const pending = deferred<typeof item[]>()
+    const read = vi.fn<NonNullable<CollaborationTransport['loadProjectMetadata']>>()
+      .mockReturnValueOnce(pending.promise).mockResolvedValue([item])
+    const client = new CollaborationClient(transport({ loadContext: vi.fn().mockResolvedValue(context), loadProjectMetadata: read }))
+    await client.load()
+    const signal = new AbortController().signal
+    const slow = client.loadProjectNames(nodeId, [9, 10], signal)
+    await client.loadProjectNames(nodeId, [9], signal)
+    if (outcome === 'rejected') {
+      pending.reject(new Error('offline'))
+      await expect(slow).rejects.toThrow('offline')
+    } else {
+      pending.resolve([{ ...item, name: 'Old', rootPath: '/old' }, { ...item, projectId: 10, name: 'Other' }])
+      await slow
+      expect(client.getSnapshot().context?.projects[1]?.name).toBe('Other')
+    }
+    expect(client.getSnapshot().context?.projects[0]).toMatchObject({ name: 'Current', path: '/current' })
+    expect(client.getSnapshot().context?.scope).toMatchObject({ projectName: 'Current' })
+    client.dispose()
+  })
+
   it('reveals only selected owner names, redacts rejected reads, and drops results after grants change', async () => {
     const node = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' as NonNullable<SessionRuntimeTarget['nodeId']>
     const elsewhere = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' as NonNullable<SessionRuntimeTarget['nodeId']>
@@ -1218,6 +1246,24 @@ describe('CollaborationClient', () => {
     failurePending.reject(new Error('offline'))
     await failure
     expect(failureClient.getSnapshot().conversations).toEqual({})
+  })
+
+  it('rechecks a confirmed project after a temporary context read failure without repeating creation', async () => {
+    const loadContext = vi.fn().mockResolvedValueOnce(projectContext).mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(projectContext).mockResolvedValueOnce({
+        ...projectContext, projects: [...projectContext.projects, { ...projectContext.projects[0], projectId: 11 }],
+      })
+    const createProject = vi.fn(async () => ({ projectId: 11 }))
+    const client = new CollaborationClient(transport({ loadContext, createProject }))
+    await client.load()
+    const id = await client.createProject('示例')
+    expect(id).toBe(11)
+    expect(await client.checkCreatedProject(id, false)).toBe(false)
+    expect(loadContext).toHaveBeenCalledTimes(2)
+    expect(await client.checkCreatedProject(id, true)).toBe(false)
+    expect(await client.checkCreatedProject(id, true)).toBe(true)
+    expect(createProject).toHaveBeenCalledOnce()
+    client.dispose()
   })
 
   it('re-reads the account context after a project mutation instead of joining the pending read', async () => {

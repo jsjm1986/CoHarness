@@ -123,6 +123,9 @@ interface UploadBatchFeedback {
 }
 
 function uploadErrorKey(error: unknown): DocumentsKey {
+  if (error instanceof Error && 'code' in error && error.code === 'DOCUMENT_UPLOAD_VERIFY_TIMEOUT') {
+    return 'modal.upload.error.unconfirmed'
+  }
   if (!(error instanceof UserDocHttpError)) return 'modal.upload.error'
   if (error.code === 'DOCUMENT_CATALOG_RECOVERY_REQUIRED') return 'modal.upload.error.catalog'
   if (error.code === 'DOCUMENT_UPLOAD_STORAGE') return 'modal.upload.error.storage'
@@ -220,14 +223,19 @@ interface FailedCopyItem {
   readonly attachGeneration?: number
 }
 
-interface ServerPageRecord {
+interface ServerPageInfo {
+  readonly totalDocuments?: number | null
+  readonly totalDirectories?: number
+  readonly nextCursor?: string
+}
+
+interface ServerPageRecord extends ServerPageInfo {
   readonly documents: readonly UserDocRef[]
   readonly directories: readonly UserDocDirectoryRef[]
   readonly directoryId: UserDocDirectoryIdType
   readonly parentDirectoryId?: UserDocDirectoryIdType
   readonly limits: UserDocLimits | null
   readonly totalDocuments: number | null
-  readonly nextCursor?: string
   /** Timestamp when this metadata page entered the mounted manager's cache. */
   readonly cachedAt?: number
 }
@@ -243,6 +251,7 @@ function serverPageRecordFrom(
     readonly parentDirectoryId?: UserDocDirectoryIdType
     readonly limits?: UserDocLimits
     readonly totalDocuments?: number
+    readonly totalDirectories?: number
     readonly nextCursor?: string
   },
   body: Pick<ServerPageRecord, 'documents' | 'directories' | 'directoryId'>,
@@ -252,6 +261,7 @@ function serverPageRecordFrom(
     ...(response.parentDirectoryId === undefined ? {} : { parentDirectoryId: response.parentDirectoryId }),
     limits: response.limits ?? null,
     totalDocuments: typeof response.totalDocuments === 'number' ? response.totalDocuments : null,
+    ...(response.totalDirectories === undefined ? {} : { totalDirectories: response.totalDirectories }),
     ...(response.nextCursor === undefined ? {} : { nextCursor: response.nextCursor }),
   }
 }
@@ -272,6 +282,7 @@ interface ScopeListingResponse {
   readonly parentDirectoryId?: UserDocDirectoryIdType
   readonly limits?: UserDocLimits
   readonly totalDocuments?: number
+  readonly totalDirectories?: number
   readonly nextCursor?: string
 }
 
@@ -484,7 +495,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   const [allLocations, setLocations] = useState<UserDocLocationPage | undefined>()
   const locations = useMemo(() => allLocations === undefined ? undefined : allowedNodeId === undefined ? allLocations
     : { ...allLocations, items: allLocations.items.filter(item => item.scope.nodeId === allowedNodeId) }, [allLocations, allowedNodeId])
-  const [locationsCursor, setLocationsCursor] = useState<string | undefined>()
+  const [locationsPage, setLocationsPage] = useState<{ cursor: string }>()
   const [locationsError, setLocationsError] = useState(false)
   const [locationsLoading, setLocationsLoading] = useState(false)
   const [deniedScopes, setDeniedScopes] = useState<ReadonlySet<string>>(() => new Set())
@@ -500,10 +511,11 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       owner.requests.clear()
     }
   }, [open, scope.nodeId, scope.accountId, allowedNodeId])
-  useEffect(() => { setLocationsCursor(undefined) }, [allowedNodeId])
+  useEffect(() => { setLocationsPage(undefined) }, [allowedNodeId])
   useEffect(() => {
     if (!open || scope.nodeId === undefined) return
     const controller = new AbortController()
+    const locationsCursor = locationsPage?.cursor
     setLocationsLoading(true)
     const authorizedAt = permissionVersion.current
     void readDocumentLocations(controller.signal, locationsCursor).then((page) => {
@@ -551,7 +563,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       if (!controller.signal.aborted) setLocationsLoading(false)
     })
     return () => { controller.abort() }
-  }, [open, locationsCursor, scope.nodeId, scope.accountId, allowedNodeId])
+  }, [open, locationsPage, scope.nodeId, scope.accountId, allowedNodeId])
   const [scopeStatus, setScopeStatus] = useState<'loading' | 'ready' | 'stale'>('loading')
   const displayedScope = useRef<UserDocScope>({ kind: 'personal' })
   const [scopeView, setScopeView] = useState<ScopeView | null>(null)
@@ -606,7 +618,8 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   const [copyLoading, setCopyLoading] = useState(false)
   const [copyDirectories, setCopyDirectories] = useState<Array<{ directoryId: UserDocDirectoryIdType; name: string }>>([])
   const [copyDirectory, setCopyDirectory] = useState<UserDocDirectoryIdType>(ROOT_DIRECTORY_ID)
-  const [copyDirectoryLoading, setCopyDirectoryLoading] = useState(false)
+  const [copyDirectoryStatus, setCopyDirectoryStatus] = useState<'loading' | 'failed' | 'ready'>('loading')
+  const [copyDirectoryAttempt, setCopyDirectoryAttempt] = useState(0)
   const [copyFolderName, setCopyFolderName] = useState('')
   const [copyFolderCreating, setCopyFolderCreating] = useState(false)
   const [failedCopyItems, setFailedCopyItems] = useState<FailedCopyItem[]>([])
@@ -664,8 +677,12 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   const [purgeTarget, setPurgeTarget] = useState<UserDocTrashRef | null>(null)
   /** Whether the current provider answered with the cursor-based listing contract. */
   const [serverPaging, setServerPaging] = useState(false)
-  const [serverTotalDocuments, setServerTotalDocuments] = useState<number | null>(null)
-  const [serverNextCursor, setServerNextCursor] = useState<string | undefined>()
+  const [serverPageInfo, setServerPageInfo] = useState<ServerPageInfo | null>(null)
+  const serverNextCursor = serverPageInfo?.nextCursor
+  const serverTotalDirectories = serverPageInfo?.totalDirectories
+  const serverTotalEntries = typeof serverPageInfo?.totalDocuments === 'number'
+    ? serverPageInfo.totalDocuments + (serverTotalDirectories ?? 0)
+    : null
   const serverPagingRef = useRef(false)
   const listingReadyRef = useRef(false)
   const serverPages = useRef(new Map<string, Map<number, ServerPageRecord>>())
@@ -978,8 +995,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     setHistoryItems([])
     setHistoryOpen(false)
     setTotalDocuments(null)
-    setServerTotalDocuments(null)
-    setServerNextCursor(undefined)
+    setServerPageInfo(null)
     setTrashNextCursor(undefined)
     serverLoadedKey.current = null
   }
@@ -1064,12 +1080,13 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     readonly parentDirectoryId?: UserDocDirectoryIdType
     readonly limits?: UserDocLimits
     readonly totalDocuments?: number
+    readonly totalDirectories?: number
     readonly nextCursor?: string
   } => {
     if (value === null || typeof value !== 'object') return false
     const candidate = value as Record<string, unknown>
     return Array.isArray(candidate.documents)
-      && (Object.hasOwn(candidate, 'totalDocuments') || Object.hasOwn(candidate, 'nextCursor'))
+      && (Object.hasOwn(candidate, 'totalDocuments') || Object.hasOwn(candidate, 'totalDirectories') || Object.hasOwn(candidate, 'nextCursor'))
   }
 
   const fetchListingPage = async (
@@ -1089,8 +1106,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     setCurrentDirectoryId(pageRecord.directoryId)
     setLimits(pageRecord.limits)
     setTotalDocuments(pageRecord.totalDocuments)
-    setServerTotalDocuments(pageRecord.totalDocuments)
-    setServerNextCursor(pageRecord.nextCursor)
+    setServerPageInfo(pageRecord)
   }
 
   const applyScopeListingResponse = (
@@ -1116,8 +1132,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       rememberServerPage(key, 1, pageRecord)
       serverLoadedKey.current = key
       setServerPaging(true)
-      setServerTotalDocuments(pageRecord.totalDocuments)
-      setServerNextCursor(pageRecord.nextCursor)
+      setServerPageInfo(pageRecord)
       serverPagingRef.current = true
     } else {
       rememberLegacyListing(key, {
@@ -1127,8 +1142,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
         limits: response.limits ?? null,
       })
       setServerPaging(false)
-      setServerTotalDocuments(null)
-      setServerNextCursor(undefined)
+      setServerPageInfo(null)
       serverPagingRef.current = false
     }
   }
@@ -1136,8 +1150,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   const applyCachedListing = (cached: CachedListing<ServerPageRecord>): void => {
     applyServerPage(cached.value)
     setServerPaging(cached.paged)
-    setServerTotalDocuments(cached.paged ? cached.value.totalDocuments : null)
-    setServerNextCursor(cached.paged ? cached.value.nextCursor : undefined)
+    setServerPageInfo(cached.paged ? cached.value : null)
     serverPagingRef.current = cached.paged
     listingReadyRef.current = true
     setLoading(false)
@@ -1230,6 +1243,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
           readonly parentDirectoryId?: UserDocDirectoryIdType
           readonly limits?: UserDocLimits
           readonly totalDocuments?: number
+          readonly totalDirectories?: number
           readonly nextCursor?: string
         }
         if (generation !== serverRequestGeneration.current) return false
@@ -1237,15 +1251,14 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
           if (serverLoadedKey.current === key) serverLoadedKey.current = null
           return false
         }
-        const existingDirectories = pagesForKey.get(1)?.directories ?? []
+        const existingDirectories = response.totalDirectories === undefined ? pagesForKey.get(1)?.directories : undefined
         pageRecord = {
-          documents: response.documents,
-          directories: response.directories ?? existingDirectories,
-          directoryId: response.directoryId ?? directoryId,
-          ...(response.parentDirectoryId === undefined ? {} : { parentDirectoryId: response.parentDirectoryId }),
+          ...serverPageRecordFrom(response, {
+            documents: response.documents,
+            directories: response.directories ?? existingDirectories ?? [],
+            directoryId: response.directoryId ?? directoryId,
+          }),
           limits: response.limits ?? (scopeView === null && alternateSource === null ? limits : null),
-          totalDocuments: typeof response.totalDocuments === 'number' ? response.totalDocuments : null,
-          ...(response.nextCursor === undefined ? {} : { nextCursor: response.nextCursor }),
         }
         if (runtimeListingScopePending()) {
           const activePending = pendingRuntimePages.current
@@ -1331,8 +1344,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     if (!keepVisibleListing) {
       serverPagingRef.current = false
       setServerPaging(false)
-      setServerTotalDocuments(null)
-      setServerNextCursor(undefined)
+      setServerPageInfo(null)
     }
     if (scopeStatus !== 'ready') setScopeStatus('loading')
     if (scopeCache.current !== null) {
@@ -1392,6 +1404,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
         readonly parentDirectoryId?: UserDocDirectoryIdType
         readonly limits?: UserDocLimits
         readonly totalDocuments?: number
+        readonly totalDirectories?: number
         readonly nextCursor?: string
       }
       if (requestSignal.aborted || generation !== loadGeneration.current) return
@@ -1427,8 +1440,6 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
         applyServerPage(pageRecord)
         setPage(1)
         setServerPaging(true)
-        setServerTotalDocuments(pageRecord.totalDocuments)
-        setServerNextCursor(pageRecord.nextCursor)
         serverPagingRef.current = true
       } else {
         const legacyResponse = response as unknown as {
@@ -1558,8 +1569,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       setTrashPage(1)
       serverPagingRef.current = false
       setServerPaging(false)
-      setServerTotalDocuments(null)
-      setServerNextCursor(undefined)
+      setServerPageInfo(null)
       setScopeView(null)
       setAlternateSource(null)
       setUploadScopePickerOpen(false)
@@ -1698,8 +1708,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       setOverviewMode(false)
       serverPagingRef.current = false
       setServerPaging(false)
-      setServerTotalDocuments(null)
-      setServerNextCursor(undefined)
+      setServerPageInfo(null)
       clearSelection()
       setMobileSheet(null)
       return true
@@ -1785,6 +1794,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
         readonly parentDirectoryId?: UserDocDirectoryIdType
         readonly limits?: UserDocLimits
         readonly totalDocuments?: number
+        readonly totalDirectories?: number
         readonly nextCursor?: string
       }
       const nextDocuments: UserDocRef[] = listed.documents.map((document: UserDocTransferListedDocument | UserDocRef) => ({ ...document, path: '' }))
@@ -1795,27 +1805,21 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       setTotalDocuments(typeof listed.totalDocuments === 'number' ? listed.totalDocuments : nextDocuments.length)
       if (isServerPage(listed)) {
         setServerPaging(true)
-        setServerTotalDocuments(typeof listed.totalDocuments === 'number' ? listed.totalDocuments : null)
-        setServerNextCursor(listed.nextCursor)
+        setServerPageInfo(listed)
         serverPagingRef.current = true
       } else {
         setServerPaging(false)
-        setServerTotalDocuments(null)
-        setServerNextCursor(undefined)
+        setServerPageInfo(null)
         serverPagingRef.current = false
       }
       setCurrentDirectoryId(ROOT_DIRECTORY_ID)
       setScopeView(nextScopeView)
       if (isServerPage(listed)) {
-        const pageRecord: ServerPageRecord = {
+        const pageRecord = serverPageRecordFrom(listed, {
           documents: nextDocuments,
           directories: listedDirectories,
           directoryId: listed.directoryId ?? ROOT_DIRECTORY_ID,
-          ...(listed.parentDirectoryId === undefined ? {} : { parentDirectoryId: listed.parentDirectoryId }),
-          limits: listed.limits ?? null,
-          totalDocuments: typeof listed.totalDocuments === 'number' ? listed.totalDocuments : null,
-          ...(listed.nextCursor === undefined ? {} : { nextCursor: listed.nextCursor }),
-        }
+        })
         const key = emptyListingKey(target, ROOT_DIRECTORY_ID)
         rememberServerPage(key, 1, pageRecord)
         serverLoadedKey.current = key
@@ -1891,7 +1895,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
             setOverviewRows([])
             setTrashDocuments([])
             setLocations(undefined)
-            setLocationsCursor(undefined)
+            setLocationsPage(undefined)
             setQuery('')
             await load(ROOT_DIRECTORY_ID, controller.signal)
           } else if (overviewMode) {
@@ -1950,37 +1954,26 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     const option = copyTargets.find(candidate => candidate.value === copyTarget)
     if (option === undefined
       || allowedNodeId !== undefined && option.target.nodeId !== undefined && option.target.nodeId !== allowedNodeId) {
-      setCopyDirectoryLoading(false)
+      setCopyDirectoryStatus('ready')
       return
     }
-    const clientRecord = userDocs.current as unknown as Record<string, unknown>
-    const listDirectories = typeof clientRecord.listScopeDirectories === 'function'
-      ? (target: UserDocScope) => (clientRecord.listScopeDirectories as (scope: UserDocScope) => Promise<{
-        readonly directories: readonly { readonly directoryId: string; readonly name: string }[]
-      }>)(target)
-      : undefined
-    if (typeof listDirectories !== 'function') {
-      setCopyDirectories([])
-      setCopyDirectory(ROOT_DIRECTORY_ID)
-      return
-    }
-    let cancelled = false
-    setCopyDirectoryLoading(true)
+    setCopyDirectories([])
     setCopyDirectory(ROOT_DIRECTORY_ID)
-    void listDirectories(option.target).then((response) => {
-      if (cancelled) return
-      setCopyDirectories(response.directories.map(directory => ({
-        directoryId: directory.directoryId as UserDocDirectoryIdType,
-        name: directory.name,
-      })))
-      setCopyDirectory(ROOT_DIRECTORY_ID)
-    }).catch(() => {
-      if (!cancelled) setCopyDirectories([])
-    }).finally(() => {
-      if (!cancelled) setCopyDirectoryLoading(false)
+    if (typeof userDocs.current.listScopeDirectories !== 'function') {
+      setCopyDirectoryStatus('ready')
+      return
+    }
+    const controller = new AbortController()
+    setCopyDirectoryStatus('loading')
+    void userDocs.current.listScopeDirectories(option.target, controller.signal).then((response) => {
+      if (controller.signal.aborted) return
+      setCopyDirectories([...response.directories])
+      setCopyDirectoryStatus('ready')
+    }, () => {
+      if (!controller.signal.aborted) setCopyDirectoryStatus('failed')
     })
-    return () => { cancelled = true }
-  }, [copyTarget, copyTargets, allowedNodeId])
+    return () => { controller.abort() }
+  }, [copyTarget, copyTargets, allowedNodeId, copyDirectoryAttempt])
 
   useEffect(() => {
     setPage(1)
@@ -2070,13 +2063,13 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   }, [filtered])
 
   const pages = serverPaging
-    ? serverTotalDocuments === null
+    ? serverTotalEntries === null
       ? Math.max(page, serverNextCursor === undefined ? page : page + 1)
-      : pageCount(serverTotalDocuments)
+      : pageCount(serverTotalEntries)
     : pageCount(filtered.length)
-  const currentPage = serverPaging && serverTotalDocuments === null
+  const currentPage = serverPaging && serverTotalEntries === null
     ? Math.max(1, page)
-    : clampPage(page, serverPaging ? serverTotalDocuments ?? documents.length : filtered.length)
+    : clampPage(page, serverPaging ? serverTotalEntries ?? documents.length : filtered.length)
   const pageDocs = serverPaging ? documents : pageSlice(filtered, currentPage)
   const pageIds = pageDocs.map(doc => doc.docId)
   const headerState = pageSelectionState(pageIds, selected)
@@ -2186,8 +2179,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                 setServerPaging(paged)
                 serverPagingRef.current = paged
                 if (!paged) {
-                  setServerTotalDocuments(null)
-                  setServerNextCursor(undefined)
+                  setServerPageInfo(null)
                 }
                 serverLoadedKey.current = key
                 listingReadyRef.current = true
@@ -2411,6 +2403,8 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     event.preventDefault()
     if (writeLocked) return
     if (folderEditor === null || folderName.trim() === '') return
+    let catalogSyncPending = false
+    setNotice('')
     setUploading(true)
     setModalError('')
     try {
@@ -2422,11 +2416,14 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
           await userDocs.current.renameDirectoryInScope(
             selectedScope, folderEditor.directory.directoryId, folderName.trim(),
           )
+        } else {
+          const renamed = await userDocs.current.renameDirectory(folderEditor.directory.directoryId, folderName.trim())
+          catalogSyncPending = renamed.catalogSyncPending === true
         }
-        else await userDocs.current.renameDirectory(folderEditor.directory.directoryId, folderName.trim())
       }
       setFolderEditor(null)
       await refreshDisplayed()
+      if (catalogSyncPending) setNotice(t('folder.rename.pending'))
     } catch {
       setModalError(t(folderEditor.mode === 'create' ? 'folder.create.error' : 'folder.rename.error'))
     } finally {
@@ -2596,13 +2593,18 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     if (writeLocked) return
     if (moveTargets === null || moveTargets.length === 0 || moveDirectoryId === currentDirectoryId) return
     const targets = moveTargets
+    let catalogSyncPending = false
+    setNotice('')
     setUploading(true)
     setModalError('')
     setProgress({ current: 0, total: targets.length, percent: 0 })
     try {
       for (const [index, doc] of targets.entries()) {
         if (remoteScopeView) await userDocs.current.moveInScope(selectedScope, doc.docId, moveDirectoryId)
-        else await userDocs.current.move(doc.docId, moveDirectoryId)
+        else {
+          const moved = await userDocs.current.move(doc.docId, moveDirectoryId)
+          if (moved.catalogSyncPending === true) catalogSyncPending = true
+        }
         dropSelection(doc.docId)
         const remaining = targets.slice(index + 1)
         setMoveTargets(remaining.length === 0 ? null : remaining)
@@ -2617,8 +2619,9 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       await refreshDisplayed()
     } catch {
       await refreshDisplayed()
-      setModalError(t('move.error'))
+      setModalError(catalogSyncPending ? [t('move.pending'), t('move.error')].join(' ') : t('move.error'))
     } finally {
+      if (catalogSyncPending) setNotice(t('move.pending'))
       setUploading(false)
       setProgress(null)
     }
@@ -2828,6 +2831,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
         readonly directoryId?: UserDocDirectoryIdType
         readonly limits?: UserDocLimits
         readonly totalDocuments?: number
+        readonly totalDirectories?: number
         readonly nextCursor?: string
       }
       const documents: UserDocRef[] = listed.documents.map((document: UserDocTransferListedDocument | UserDocRef) => ({
@@ -2840,20 +2844,16 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
       setLimits(listed.limits ?? null)
       setTotalDocuments(typeof listed.totalDocuments === 'number' ? listed.totalDocuments : documents.length)
       if (isServerPage(listed)) {
-        const pageRecord: ServerPageRecord = {
+        const pageRecord = serverPageRecordFrom(listed, {
           documents,
           directories: listedDirectories,
           directoryId: listed.directoryId ?? ROOT_DIRECTORY_ID,
-          limits: listed.limits ?? null,
-          totalDocuments: typeof listed.totalDocuments === 'number' ? listed.totalDocuments : null,
-          ...(listed.nextCursor === undefined ? {} : { nextCursor: listed.nextCursor }),
-        }
+        })
         const key = emptyListingKey(option.scope, ROOT_DIRECTORY_ID)
         rememberServerPage(key, 1, pageRecord)
         serverLoadedKey.current = key
         setServerPaging(true)
-        setServerTotalDocuments(pageRecord.totalDocuments)
-        setServerNextCursor(pageRecord.nextCursor)
+        setServerPageInfo(pageRecord)
         serverPagingRef.current = true
       } else {
         rememberLegacyListing(emptyListingKey(option.scope, ROOT_DIRECTORY_ID), {
@@ -2863,8 +2863,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
           limits: listed.limits ?? null,
         })
         setServerPaging(false)
-        setServerTotalDocuments(null)
-        setServerNextCursor(undefined)
+        setServerPageInfo(null)
         serverPagingRef.current = false
       }
       setCurrentDirectoryId(ROOT_DIRECTORY_ID)
@@ -3394,7 +3393,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     : t('delete.confirm.message', { projectExtra })
 
   const showPager = serverPaging
-    ? serverTotalDocuments === null ? serverNextCursor !== undefined || currentPage > 1 : pages > 1
+    ? serverTotalEntries === null ? serverNextCursor !== undefined || currentPage > 1 : pages > 1
     : filtered.length > PAGE_SIZE
   const hasEntries = directories.length > 0 || documents.length > 0
   const hasActiveFilters = query.trim() !== '' || typeFilter !== 'all'
@@ -3402,11 +3401,11 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
   const moreLabel = showFilterIndicator ? `${t('action.more')} · ${t('modal.filters.active')}` : t('action.more')
   const showCaption = hasEntries || hasActiveFilters
   const showFilters = hasEntries || hasActiveFilters
-    || (serverPaging && (serverTotalDocuments ?? 0) > 0)
+    || (serverPaging && (serverTotalEntries ?? 0) > 0)
   const emptyReadPending = !hasEntries && (loading || refreshing)
   const emptyUploadPending = !hasEntries && visibleUploadFeedback !== null && !visibleUploadFeedback.reconciled
   const hasVisibleEntries = filteredDirectories.length > 0 || filtered.length > 0
-    || (serverPaging && (serverTotalDocuments ?? 0) > 0)
+    || (serverPaging && (serverTotalEntries ?? 0) > 0)
   const moveOptions = [
     { directoryId: ROOT_DIRECTORY_ID, name: t('breadcrumb.root') },
     ...moveDirectories.map(directory => ({
@@ -3429,6 +3428,10 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
     ?? (scopeViewLabel || alternateSourceLabel || mobileScopeLabel)
   const crossScopeAttachment = !sameDocumentScope(listingScope(), currentScopeDescriptor())
   const nextLocationCursor = locations?.nextCursor
+  const moreLocations = nextLocationCursor !== null && nextLocationCursor !== undefined && (
+    <Button type="button" size="toolbar" variant="ghost" disabled={locationsLoading}
+      onClick={() => { setLocationsPage({ cursor: nextLocationCursor }) }}>{t('computer.more')}</Button>
+  )
   const displayedDocumentScope = listingScope()
   const displayedComputerName = displayedDocumentScope.nodeName
     ?? locations?.items.find(item => item.scope.nodeId === displayedDocumentScope.nodeId)?.nodeName
@@ -3623,6 +3626,8 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
           )
         })}
       </div>
+      {locationsError && <div className={css.sheetError} role="status">{t('computer.locationsFailed')}</div>}
+      {moreLocations}
     </DocumentsMobileSheet>
   ) : mobileSheet?.kind === 'more' ? (
     <DocumentsMobileSheet
@@ -3657,7 +3662,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
           <DocumentSortControl sort={sort} onChange={setSortValue} t={t} inline disabled={busy} />
         </section>
         {shortViewport && !overviewMode && showCaption && <div className={css.sheetSection}>
-          <p>{t('listing.entries', { folders: String(filteredDirectories.length), documents: String(totalDocuments ?? filtered.length) })}</p>
+          <p>{t('listing.entries', { folders: String(serverTotalDirectories ?? filteredDirectories.length), documents: String(totalDocuments ?? filtered.length) })}</p>
           {pageDocs.length > 0 && <label className={css.sheetPageSelection}>
             <input ref={setPageCheckbox} type="checkbox" checked={headerState === 'all'} onChange={togglePage} />
             <span>{t('selection.selectPage')}</span>
@@ -3678,9 +3683,13 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
             className={css.sheetAction}
             type="button"
             variant="ghost"
-            disabled={busy}
+            disabled={busy || (overviewMode && overviewLoading)}
             icon={<IconRefreshOutline16 size={18} />}
-            onClick={() => { closeMobileSheet(); void refreshDisplayed() }}
+            onClick={() => {
+              closeMobileSheet()
+              if (overviewMode) void openOverview(true)
+              else void refreshDisplayed()
+            }}
           >
             {t('modal.refresh')}
           </Button>
@@ -3820,7 +3829,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
           {phone ? <IconChevronLeftOutline14 size={18} aria-hidden="true" /> : t('pager.prev')}
         </Button>
         <span>{t('pager.status', {
-          page: String(currentPage), pages: serverPaging && serverTotalDocuments === null ? '…' : String(pages),
+          page: String(currentPage), pages: serverPaging && serverTotalEntries === null ? '…' : String(pages),
         })}</span>
         <Button
           type="button"
@@ -3936,8 +3945,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                     <span><strong>{project.name}</strong><small>{t('scope.project.meta', { mode: projectModeLabel(project.mode, t), description: t('scope.project.description') })}</small></span>
                   </button>
                 })}
-              {nextLocationCursor !== null && nextLocationCursor !== undefined && <Button type="button" size="toolbar" variant="ghost" disabled={locationsLoading}
-                onClick={() => { setLocationsCursor(nextLocationCursor) }}>{t('computer.more')}</Button>}
+              {moreLocations}
               <div className={css.railBottom}>
                 <Button type="button" size="toolbar" variant="ghost" data-documents-trash-toggle="" disabled={busy || trashLoading || overviewMode} icon={<IconTrashOutline16 size={16} />} onClick={() => { if (trashMode) returnFromTrash(); else void openTrash() }}>{trashMode ? t('trash.back') : t('trash.button')}</Button>
                 <Button type="button" size="toolbar" variant="ghost" disabled={busy || historyLoading || overviewMode} onClick={() => { void openHistory() }}>{t('history.button')}</Button>
@@ -4006,7 +4014,9 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                       : unavailableDocumentComputers > 0 && <div className={css.notice} role="status">{t('overview.unavailable', { count: String(unavailableDocumentComputers) })}</div>}
                     {overviewError !== '' && <div className={css.error} role="alert">{overviewError}</div>}
                     {overviewLoading ? <p className={css.status}>{t('scope.all.loading')}</p> : overviewFiltered.length === 0 ? (
-                      !overviewCompleting && overviewError === '' && unavailableDocumentComputers === 0 && <p className={css.empty}>{t('scope.all.empty')}</p>
+                      !overviewCompleting && overviewError === '' && unavailableDocumentComputers === 0 && (
+                        <p className={css.empty}>{t(overviewVisibleRows.length > 0 ? 'modal.noResults' : 'scope.all.empty')}</p>
+                      )
                     ) : (
                       <div className={css.overviewList} role="list" data-documents-scrollport="overview">
                         {overviewPageRows.map(row => <div key={row.catalogId} className={css.overviewRow} role="listitem">
@@ -4244,7 +4254,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                       <span className={css.visibilityCaption}>{visibleScope}</span>
                       {refreshing && !emptyReadPending && visibleUploadFeedback === null && <span className={css.refreshingStatus} role="status" aria-live="polite">{pendingScopeLabel === '' ? t('modal.refreshing') : t('scope.switch.loading', { name: pendingScopeLabel })}</span>}
                     </span>
-                    {!scopeDenied && !loading && !emptyReadPending && !emptyUploadPending && <span>{t('listing.entries', { folders: String(filteredDirectories.length), documents: String(totalDocuments ?? filtered.length) })}</span>}
+                    {!scopeDenied && !loading && !emptyReadPending && !emptyUploadPending && <span>{t('listing.entries', { folders: String(serverTotalDirectories ?? filteredDirectories.length), documents: String(totalDocuments ?? filtered.length) })}</span>}
                   </div>}
 
                 </div>
@@ -4305,7 +4315,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                     </div>
                   ) : (
                     <div className={css.list} role="list" aria-label={t('modal.title')} data-documents-list="" data-documents-scrollport="list">
-                      {currentPage === 1 && filteredDirectories.map(renderDirectory)}
+                      {(serverTotalDirectories !== undefined || currentPage === 1) && filteredDirectories.map(renderDirectory)}
                       {groups === null
                         ? pageDocs.map(renderRow)
                         : groups.map(group => (
@@ -4635,7 +4645,7 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                 }}>
                   {t('modal.cancel')}
                 </Button>
-                <Button type="button" variant="soft" disabled={busy || copyUnavailable || copyDirectoryLoading || copyFolderCreating || retryingCopyId !== null || copyTarget === '' || (overviewCopyRow === null && singleCopyDocument === null && selected.size === 0)} onClick={() => { void handleCopy() }}>
+                <Button type="button" variant="soft" disabled={busy || copyUnavailable || copyDirectoryStatus !== 'ready' || copyFolderCreating || retryingCopyId !== null || copyTarget === '' || (overviewCopyRow === null && singleCopyDocument === null && selected.size === 0)} onClick={() => { void handleCopy() }}>
                   {t('copy.confirm')}
                 </Button>
               </>
@@ -4656,7 +4666,12 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                   options={copyTargets.map(option => ({ value: option.value, label: displayLocationLabel(option.target, option.label), kind: 'scope' as const }))}
                   value={copyTarget} onChange={setCopyTarget} disabled={busy || copyFolderCreating || retryingCopyId !== null} searchPlaceholder={t('scope.switch.search')}
                   emptyLabel={t('destination.empty')} selectedLabel={name => t('destination.selected', { name })} />
-                {copyDirectoryLoading ? <p className={css.operationStatus} role="status">{t('copy.directory.loading')}</p> : (
+                {copyDirectoryStatus === 'failed' ? (
+                  <div className={css.error} role="alert">
+                    <p>{t('copy.directory.failed')}</p>
+                    <Button type="button" variant="outline" onClick={() => { setCopyDirectoryAttempt(value => value + 1) }}>{t('scope.retry')}</Button>
+                  </div>
+                ) : copyDirectoryStatus === 'loading' ? <p className={css.operationStatus} role="status">{t('copy.directory.loading')}</p> : (
                   <DocumentDestinationPicker key={copyTarget} label={t('copy.directory')}
                     options={[{ value: '', label: t('breadcrumb.root') }, ...copyDirectories.map(directory => ({
                       value: directory.directoryId, label: directory.name,
@@ -4667,10 +4682,10 @@ export const DocumentsModal: FC<DocumentsModalProps> = ({
                     selectedLabel={name => t('destination.selected', { name })} />
                 )}
               </div>
-              {typeof userDocs.current.createScopeDirectory === 'function' && (
+              {copyDirectoryStatus === 'ready' && typeof userDocs.current.createScopeDirectory === 'function' && (
                 <div className={css.inlineForm}>
-                  <Input className={css.operationInput as string} aria-label={t('copy.directory.new')} value={copyFolderName} placeholder={t('copy.directory.new')} onChange={(event) => { setCopyFolderName(event.target.value) }} disabled={copyDirectoryLoading || copyFolderCreating || busy || retryingCopyId !== null} />
-                  <Button type="button" variant="outline" disabled={copyDirectoryLoading || copyFolderCreating || busy || retryingCopyId !== null || copyFolderName.trim() === ''} onClick={() => { void createCopyFolder() }}>{t('folder.create')}</Button>
+                  <Input className={css.operationInput as string} aria-label={t('copy.directory.new')} value={copyFolderName} placeholder={t('copy.directory.new')} onChange={(event) => { setCopyFolderName(event.target.value) }} disabled={copyFolderCreating || busy || retryingCopyId !== null} />
+                  <Button type="button" variant="outline" disabled={copyFolderCreating || busy || retryingCopyId !== null || copyFolderName.trim() === ''} onClick={() => { void createCopyFolder() }}>{t('folder.create')}</Button>
                 </div>
               )}
               {copyLoading && <p className={css.operationStatus} role="status">{t('copy.loading')}</p>}

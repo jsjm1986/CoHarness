@@ -192,6 +192,7 @@ export function apply(ctx: ClientContext): void {
     openEnvironmentPickerTab: () => { window.open('/?environments=1', '_blank', 'noopener,noreferrer') },
     stageVisibility: (visibility: CollaborationVisibility) => { collaboration.stageVisibility(visibility) },
     createProject: (name, nodeId) => collaboration.createProject(name, nodeId),
+    checkCreatedProject: (id, refresh) => collaboration.checkCreatedProject(id, refresh),
     listComputers: () => collaboration.listComputers(),
     listInvitations: projectId => collaboration.listInvitations(projectId),
     inviteMember: (projectId, username, mode) => collaboration.inviteMember(projectId, username, mode),

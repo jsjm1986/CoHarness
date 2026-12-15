@@ -187,7 +187,7 @@ it('publishes fixed reservations to Desktop and reports their conflicts while th
   expect(f.api.get).toHaveBeenLastCalledWith([])
 })
 
-it('propagates catalog publication failures after a successful preference save', async () => {
+it('reports a saved preference separately from a failed catalog update', async () => {
   const f = desktop()
   const { service } = mount()
   const label = vi.fn(() => 'Toggle')
@@ -195,6 +195,6 @@ it('propagates catalog publication failures after a successful preference save',
   await vi.waitFor(() => { expect(service.config.getSnapshot().status).toBe('ready') })
   label.mockImplementationOnce(() => { throw new Error('Command label unavailable') })
   await expect(service.edit({ type: 'reset-all' }, service.config.getSnapshot().revision))
-    .rejects.toThrow('Command label unavailable')
+    .resolves.toMatchObject({ status: 'saved', catalogError: true })
   expect(f.api.edit).toHaveBeenCalledOnce()
 })

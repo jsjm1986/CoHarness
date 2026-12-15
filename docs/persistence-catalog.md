@@ -9,7 +9,7 @@ Experimental records appear in the separate [experimental plugin record catalog]
 
 Run `pnpm run gen-persistence-catalog` to regenerate both catalog languages, their pairing record, the known-event module, and the machine schema inventory. `pnpm run verify-persistence-catalog` checks all generated files. Declaration fences preserve source JSDoc and type references; resolved definitions expose their transitive structure.
 
-The envelope carries `type`, `seq`, `time`, `data`, optional `ignorable`, and conditional `surfaceOp` / `sourceEventSeqs`. A **surface** event produces model history; a **log-only** event does not. The inventory covers this repository; external plugin types require their own declarations and are outside this catalog.
+The envelope carries `type`, `seq`, `time`, `data`, optional `ignorable`, and conditional `surfaceOp` / `sourceEventSeqs`. A **surface** event changes the history nodes. A **log-only** event adds no node. Events marked `@messageProjection`, such as `image/offload`, can still change the content sent to the model for existing nodes. The inventory covers this repository; external plugin types require their own declarations and are outside this catalog.
 
 ## Persistence type fingerprints
 
@@ -2536,7 +2536,7 @@ One of:
 
 SHA-256: `1e788d9e90f320b51cba113f9dbed35cae28a903fec07a9cd4c52605d2a0c0dd`
 
-Sources: [`packages/attachment/userdoc/src/types.ts:472`](../packages/attachment/userdoc/src/types.ts)
+Sources: [`packages/attachment/userdoc/src/types.ts:501`](../packages/attachment/userdoc/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -2549,7 +2549,7 @@ Sources: [`packages/attachment/userdoc/src/types.ts:472`](../packages/attachment
 
 SHA-256: `275a4fcdb1adac21ee846fc5b6dcd16c6808a3969c53ca22008c6b076f729dfe`
 
-Sources: [`packages/attachment/userdoc/src/types.ts:473`](../packages/attachment/userdoc/src/types.ts)
+Sources: [`packages/attachment/userdoc/src/types.ts:502`](../packages/attachment/userdoc/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -7296,7 +7296,7 @@ Sources: [`packages/attachment/userdoc/src/types.ts:12`](../packages/attachment/
 
 SHA-256: `6ac1c7d714001a06351d7d757961ef80283e57dcb27943feff64563ba5793716`
 
-Sources: [`packages/attachment/userdoc/src/types.ts:476`](../packages/attachment/userdoc/src/types.ts)
+Sources: [`packages/attachment/userdoc/src/types.ts:505`](../packages/attachment/userdoc/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -7309,7 +7309,7 @@ Sources: [`packages/attachment/userdoc/src/types.ts:476`](../packages/attachment
 
 SHA-256: `c26f1a79f347ec7b53d88296f7f94ab1cdb173556ee93db6c57734e171839491`
 
-Sources: [`packages/attachment/userdoc/src/types.ts:471`](../packages/attachment/userdoc/src/types.ts)
+Sources: [`packages/attachment/userdoc/src/types.ts:500`](../packages/attachment/userdoc/src/types.ts)
 
 One of:
 
@@ -9451,7 +9451,7 @@ Sources: [`packages/workflow/tool-workflow/src/types.ts:14`](../packages/workflo
 
 SHA-256: `c2deb7c9183735d4e0fffddf5c623f4e34daa1c8e96b111982e957dfcbbcf896`
 
-Sources: [`packages/workflow/workflow/src/types.ts:110`](../packages/workflow/workflow/src/types.ts)
+Sources: [`packages/workflow/workflow/src/types.ts:112`](../packages/workflow/workflow/src/types.ts)
 
 One of:
 

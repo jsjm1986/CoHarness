@@ -1,5 +1,5 @@
 ---
-description: "供需要不含共享 base bundle 的极简跨平台 coding agent（编程智能体）的用户使用的独立 SDK profile，提供小型只读工具面。"
+description: "独立的 SDK profile，为跨平台编程智能体提供精简工具集，不依赖共享的 base 组合包。"
 kind: "package-bundle"
 ---
 

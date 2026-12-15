@@ -2,21 +2,19 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
-import { DOCUMENT_NOT_FOUND_CODE, UserDocError, UserDocId } from '@deepseek-ai/dsh-userdoc'
+import { DOCUMENT_NOT_FOUND_CODE, USERDOC_PAGE_LIMIT, UserDocDirectoryId, UserDocError, UserDocId } from '@deepseek-ai/dsh-userdoc'
 import type { UserDocErrorCode, UserDocRef } from '@deepseek-ai/dsh-userdoc'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import {
   formatList,
   formatRead,
-  inDirectory,
-  matchesQuery,
   MAX_PAGE_OFFSET,
   nonNegativeInteger,
   normalizeDirectory,
   normalizeDocumentId,
   normalizeQuery,
-  orderRows,
   positiveInteger,
+  readPosition,
   rowFor,
 } from './format.ts'
 import { decodeDocumentText, readBoundedBytes, USERDOC_NOT_TEXT_CODE } from './read.ts'
@@ -32,6 +30,7 @@ export interface ListToolArgs {
 /** Arguments accepted by `userdoc_read`. */
 export interface ReadToolArgs {
   readonly doc_id: string
+  readonly cursor?: string
   readonly offset?: number
   readonly limit?: number
 }
@@ -70,7 +69,8 @@ export interface ResolvedListRequest {
 /** Fully resolved request used by the document reader. */
 export interface ResolvedReadRequest {
   readonly docId: string
-  readonly offset: number
+  readonly cursor?: string
+  readonly offset: number | undefined
   readonly limit: number
 }
 
@@ -106,9 +106,9 @@ export function resolveListRequest(args: ListToolArgs, limits: OperationLimits):
  */
 export function resolveReadRequest(args: ReadToolArgs, limits: OperationLimits): ResolvedReadRequest {
   const docId = normalizeDocumentId(args.doc_id)
-  const offset = positiveInteger(args.offset, 'offset', MAX_PAGE_OFFSET) ?? 1
+  const offset = positiveInteger(args.offset, 'offset', MAX_PAGE_OFFSET)
   const requestedLimit = positiveInteger(args.limit, 'limit', limits.maxReadLines)
-  return { docId, offset, limit: requestedLimit ?? limits.maxReadLines }
+  return { docId, offset, limit: requestedLimit ?? limits.maxReadLines, ...(args.cursor === undefined ? {} : { cursor: args.cursor }) }
 }
 
 /** Ensure the call has a real Agent owner and is not running in a project runtime. */
@@ -168,10 +168,13 @@ export async function listDocuments(
 ): Promise<string> {
   assertPersonalScope(ctx, exec)
   const request = resolveListRequest(args, limits)
-  const refs = await storeCall(exec.signal, () => ctx.userDocs.list(exec.signal))
-  const rows = orderRows(refs.map(rowFor).filter(row => inDirectory(row, request.directory) && matchesQuery(row, request.query)))
-  const page = rows.slice(request.offset, request.offset + request.limit)
-  return formatList(page, rows.length, request.offset, request.query, request.directory, limits.maxOutputBytes)
+  const page = await storeCall(exec.signal, () => ctx.userDocs.listPage({
+    directoryId: UserDocDirectoryId(request.directory), query: request.query,
+    offset: request.offset, limit: Math.min(request.limit, USERDOC_PAGE_LIMIT),
+  }, exec.signal))
+  return formatList(
+    page.documents.map(rowFor), page.totalDocuments, request.offset, request.query, request.directory, limits.maxOutputBytes,
+  )
 }
 
 /**
@@ -190,12 +193,18 @@ export async function readDocument(
 ): Promise<string> {
   assertPersonalScope(ctx, exec)
   const request = resolveReadRequest(args, limits)
-  await storeCall(exec.signal, () => ctx.userDocs.stat(UserDocId(request.docId), exec.signal))
+  const id = UserDocId(request.docId)
+  const metadata = await storeCall(exec.signal, () => ctx.userDocs.stat(id, exec.signal))
+  const position = readPosition(metadata, request.cursor)
+  const offset = request.offset ?? position.line
+  if (offset < position.line) throw new Error('offset precedes this cursor. Start a new read without cursor.')
   let ref: UserDocRef
   let bytes: Awaited<ReturnType<typeof readBoundedBytes>>
   try {
     exec.signal.throwIfAborted()
-    const opened = await ctx.userDocs.openRead(UserDocId(request.docId))
+    const start = position.byte
+    const end = start + Math.min(limits.maxReadBytes - 1, Number.MAX_SAFE_INTEGER - start)
+    const opened = await ctx.userDocs.openRead(id, { start, end })
     ref = opened.ref
     bytes = await readBoundedBytes(opened.body, limits.maxReadBytes, exec.signal)
   } catch (error: unknown) {
@@ -203,8 +212,10 @@ export async function readDocument(
     throw translateStoreError(error)
   }
   exec.signal.throwIfAborted()
-  const decoded = decodeDocumentText(bytes, ref)
-  return formatRead(ref, decoded, request.offset, request.limit, limits.maxOutputBytes)
+  if (request.cursor !== undefined) readPosition(ref, request.cursor)
+  const truncated = bytes.truncated || position.byte + bytes.bytes.length < ref.bytes
+  const decoded = decodeDocumentText({ bytes: bytes.bytes, truncated }, ref)
+  return formatRead(ref, decoded, offset, request.limit, limits.maxOutputBytes, position)
 }
 
 /**
@@ -228,10 +239,11 @@ export function presentListCall(args: ListToolArgs): { card: 'generic'; kind: 's
  * @returns generic read presentation intent.
  */
 export function presentReadCall(args: ReadToolArgs): { card: 'generic'; kind: 'read'; title: string; locations: [{ path: string; line: number }] } {
+  const line = Number(typeof args.cursor === 'string' ? args.cursor.split(':', 2)[1] : undefined)
   return {
     card: 'generic',
     kind: 'read',
     title: `Read personal document ${args.doc_id}`,
-    locations: [{ path: args.doc_id, line: args.offset ?? 1 }],
+    locations: [{ path: args.doc_id, line: args.offset ?? (Number.isSafeInteger(line) && line > 0 ? line : 1) }],
   }
 }

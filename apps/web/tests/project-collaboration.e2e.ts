@@ -601,7 +601,7 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
     await page.getByText('Created by Lin', { exact: true }).waitFor()
     expect(await page.getByText('Participants (2)', { exact: true }).count()).toBe(1)
     expect(await page.getByText('3 contributions', { exact: true }).count()).toBe(1)
-    expect(await page.getByText('1 contributions', { exact: true }).count()).toBe(1)
+    expect(await page.getByText('1 contribution', { exact: true }).count()).toBe(1)
     const snapshot = await captureStableAria(page, '[role="menu"]', scaffold.workspaceCwd)
     await compareWorkflowGolden(SHARING_EXPECTED, snapshot, MODE)
     await auditWorkflowState(page, 'collaboration', 'sharing-members', page.getByRole('menu'))
@@ -743,7 +743,9 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
           members: true, sshTargets: true, filesystem: false } } })
     })
     await page.route(/\/account\/api\/projects\/9\/ssh-targets$/, route => route.fulfill({ json: [] }))
-    await page.route(/\/account\/api\/users$/, route => route.fulfill({ json: [incoming.invitee, outgoing.invitee] }))
+    await page.route(/\/account\/api\/projects\/9\/invitable-users$/, route => route.fulfill({
+      json: { items: [outgoing.invitee], nextCursor: null },
+    }))
     await page.route(/\/account\/api\/invitations\/count$/, route => route.fulfill({ json: { pending: accepted ? 0 : 1 } }))
     await page.route(/\/account\/api\/(?:projects\/9\/)?invitations$/, async (route) => {
       if (route.request().method() === 'POST') {

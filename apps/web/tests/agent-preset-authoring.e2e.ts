@@ -217,8 +217,8 @@ describe('web e2e: agent-preset authoring is a host-side copy', () => {
     // that still carry their metadata and the discovery-reported reason.
     expect(snapshot).toContain('加载失败: broken-yaml')
     expect(snapshot).toContain('加载失败: 幽灵预设')
-    expect(snapshot).toContain('not valid YAML')
-    expect(snapshot).toContain('agent.cordis.yml is missing')
+    expect(snapshot).toContain('预设文件的 YAML 格式有误。')
+    expect(snapshot).toContain('缺少预设文件 agent.cordis.yml。')
     expect(await dialog.getByRole('button', { name: '加载失败: broken-yaml' }).isDisabled()).toBe(true)
     expect(await dialog.getByRole('button', { name: '复制: 幽灵预设' }).isDisabled()).toBe(true)
     // A broken card offers no "set default" affordance at all — the aria name

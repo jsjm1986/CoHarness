@@ -283,7 +283,7 @@ describe.each(causes)('openTurnClosers (cause %o)', (cause) => {
     expect(result.type === 'tool/result' && result.data.message.source.callId).toBe('new-call')
   })
 
-  it('synthesizes a result for each of multiple unanswered calls, in log order', () => {
+  it('synthesizes a result only for the unanswered call', () => {
     const events: SessionEvent[] = [
       userTurnStart(1, 0),
       { type: 'step/start', seq: 1, time: 1, data: { turn: 1, step: 1 } },

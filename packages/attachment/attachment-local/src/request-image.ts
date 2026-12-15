@@ -18,7 +18,7 @@ import {
   encodingLadder,
   isExhaustedEncoding,
 } from './encoding.ts'
-import { detectImage, encodedAlphaIsCompatible, probeImage } from './image.ts'
+import { detectImage, encodedAlphaIsCompatible, probeImage, type DetectedImage } from './image.ts'
 import { requireSharp } from './sharp.ts'
 import { RequestImageCache } from './request-cache.ts'
 
@@ -120,15 +120,18 @@ async function createRequestImage(
 async function readCached(
   path: string,
   target: ImageRequestTarget,
-  expectedAlpha: boolean,
+  source: DetectedImage,
   signal?: AbortSignal,
 ): Promise<VerifiedRequestImage | undefined> {
   try {
     const data = new Uint8Array(await readFile(path, { signal }))
-    const detected = await probeImage(data)
+    // The variant id identifies the transform inputs. Only the durable source has a verified content digest.
+    const width = Math.min(source.width, target.width)
+    const height = Math.min(source.height, target.height)
+    const detected = await detectImage(data, { maxPixels: width * height, maxDimension: Math.max(width, height) })
     if (detected.depth !== 'uchar' || detected.space !== 'srgb'
-      || detected.width > target.width || detected.height > target.height
-      || !encodedAlphaIsCompatible(expectedAlpha, detected)) return undefined
+      || detected.width > width || detected.height > height
+      || !encodedAlphaIsCompatible(source.hasAlpha, detected)) return undefined
     return { data, mediaType: detected.mediaType, width: detected.width, height: detected.height, hasAlpha: detected.hasAlpha }
   } catch (error: unknown) {
     if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return undefined
@@ -159,7 +162,7 @@ async function verifyRequestImage(
  * @param attachment - verified normalized attachment bytes and reference.
  * @param target - exact route-chosen dimensions and byte target; a target above the source keeps the source size.
  * @param signal - optional cancellation for cache I/O and image transformation.
- * @returns verified request bytes and deterministic variant identity.
+ * @returns verified request bytes and deterministic variant identity. An undecodable cached variant is rebuilt from the source.
  */
 export async function readRequestImageFile(
   cacheRoot: string | RequestImageCache,
@@ -174,7 +177,7 @@ export async function readRequestImageFile(
   const hash = String(variantId).slice('sha256:'.length)
   const cache = typeof cacheRoot === 'string' ? new RequestImageCache(cacheRoot) : cacheRoot
   const path = cache.path(hash)
-  const cached = await cache.usable(path) ? await readCached(path, target, source.hasAlpha, signal) : undefined
+  const cached = await cache.usable(path) ? await readCached(path, target, source, signal) : undefined
   const created = cached ?? await createRequestImage(attachment, target, source.hasAlpha)
   const version = cached ?? (created.data === attachment.data
     ? { ...created, hasAlpha: source.hasAlpha }

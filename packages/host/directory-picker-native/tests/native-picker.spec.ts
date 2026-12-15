@@ -165,9 +165,9 @@ describe('native directory picker', () => {
     await expect(pickNativeDirectory(signal(), { platform: 'linux', run })).resolves.toBeNull()
   })
 
-  it('uses Zenity on Linux and falls back to KDialog only when Zenity is missing', async () => {
+  it.each(['ENOENT', 'EACCES'])('falls back to KDialog when Zenity cannot start (%s)', async (code) => {
     const run = vi.fn<DirectoryPickerRunner>()
-      .mockRejectedValueOnce(failure('ENOENT'))
+      .mockRejectedValueOnce(failure(code))
       .mockResolvedValueOnce({ stdout: '/home/test/project\n', stderr: '' })
     await expect(pickNativeDirectory(signal(), { platform: 'linux', run })).resolves.toBe('/home/test/project')
     expect(run.mock.calls.map(call => call[0])).toEqual(['zenity', 'kdialog'])
@@ -182,6 +182,8 @@ describe('native directory picker', () => {
     const cancelled = vi.fn<DirectoryPickerRunner>(async () => { throw failure(1) })
     await expect(pickNativeDirectory(signal(), { platform: 'linux', run: cancelled })).resolves.toBeNull()
 
+    expect(cancelled).toHaveBeenCalledOnce()
+
     const missing = vi.fn<DirectoryPickerRunner>(async () => { throw failure('ENOENT') })
     await expect(pickNativeDirectory(signal(), { platform: 'linux', run: missing }))
       .rejects.toThrow('install zenity or kdialog')
@@ -195,6 +197,8 @@ describe('native directory picker', () => {
     const zenityFailed = vi.fn<DirectoryPickerRunner>(async () => { throw failure(2) })
     await expect(pickNativeDirectory(signal(), { platform: 'linux', run: zenityFailed }))
       .rejects.toThrow('command failed')
+
+    expect(zenityFailed).toHaveBeenCalledOnce()
 
     const kdialogFailed = vi.fn<DirectoryPickerRunner>()
       .mockRejectedValueOnce(failure('ENOENT'))

@@ -217,6 +217,9 @@ describe('createModTestKit: surfaces, clocks, and kit defaults', () => {
       await band.unmount()
       const broken = kit.$.ui.mount({ component: 'AbovePrompt', props: { broken: true } })
       await expect(broken).rejects.toThrow(/ui.render returned a tree that does not validate: a tree node is object/)
+      const retry = await kit.$.ui.mount({ component: 'AbovePrompt' })
+      expect(await retry.text()).toBe('count 1More')
+      await retry.unmount()
       // The kit's own defaults answer ui.open (unplaced) and ui.close.
       const pane = await kit.$.ui.mount({ component: 'Pane', requestId: 'p' })
       expect(await pane.text()).toBe('pane p p')

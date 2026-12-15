@@ -33,6 +33,17 @@ describe('DocumentsPage', () => {
     expect(api.getAdminDocument).toHaveBeenCalledExactlyOnceWith(document.catalogId)
   })
 
+  it.each([undefined, 0])('uses the same count and warning for legacy deletions with trash=%s', async (trash) => {
+    vi.mocked(api.listDocumentMetrics).mockResolvedValueOnce({
+      total: 7, active: 0, deleted: 7, ...trash === undefined ? {} : { trash },
+      personal: 7, project: 0, bytes: 0, operations24h: 0, failures24h: 0,
+    })
+    render(<DocumentsPage />)
+    const metric = (await screen.findByText('回收站', { selector: '.metric > span' })).parentElement
+    await waitFor(() => { expect(metric?.querySelector('strong')?.textContent).toBe(String(trash ?? 7)) })
+    expect(metric?.classList.contains('metric-warning')).toBe(trash === undefined)
+  })
+
   it('does not describe an unread document catalog as empty', async () => {
     vi.mocked(api.listAdminDocuments).mockRejectedValueOnce(new Error('documents-unavailable'))
     render(<DocumentsPage />)

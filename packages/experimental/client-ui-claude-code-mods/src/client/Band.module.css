@@ -95,7 +95,8 @@
   .button { min-height: var(--dsw-touch-target, 44px); min-width: var(--dsw-touch-target, 44px); }
 }
 
-.button:disabled {
+.button:disabled,
+.button[aria-disabled="true"] {
   cursor: default;
   opacity: 0.6;
 }

@@ -1,4 +1,5 @@
-# Replay counterpart to advanced.cordis.yml; only the live model is replaced.
+# Replay replaces the live model and omits the Host inspect providers.
+# The ACP JSDoc case covers missing providers. The Session fixture registers both.
 - id: base
   name: '@deepseek-ai/cordis-plugin-include'
   config:

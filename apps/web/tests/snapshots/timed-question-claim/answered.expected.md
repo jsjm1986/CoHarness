@@ -69,4 +69,3 @@
     - img
     - text: 2 turns · 3 steps
 - separator "Adjust transcript content width"
-- separator "Adjust transcript content width"

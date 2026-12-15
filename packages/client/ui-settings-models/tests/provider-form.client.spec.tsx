@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 /** Model-list editing, endpoint interrogation, and hand-declared provider creation. */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import Schema from '@deepseek-ai/schemastery'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 import type { RpcResponse, SettingsNamespaceView } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ProjectModelSettingsTransport, ProjectModelSettingsView } from '@deepseek-ai/dsh-client-connection/client'
+import { ProjectModelsBridge } from '../src/client/project-store.ts'
 import { ModelsSection, providerCopy } from '../src/client/ModelsSection.tsx'
 import type { ModelsSectionInjected, ModelsSectionProps } from '../src/client/ModelsSection.tsx'
 import { CustomProviderCard } from '../src/client/CustomProviderCard.tsx'
@@ -19,6 +21,75 @@ import { settingsSchema } from './settings-schema.client.ts'
 afterEach(cleanup)
 
 const t: ModelsSectionInjected['t'] = key => en[key]
+
+describe('project model changes followed by a failed directory read', () => {
+  it.each(['save', 'delete'] as const)('retries only the read after a confirmed %s', async (action) => {
+    const ref = deriveKeyRef('relay', 'project', 7)
+    const initial: ProjectModelSettingsView = {
+      projectId: 7, revision: 3, writable: true, hasDocument: false,
+      namespaces: [piAiNamespace({ relay: { apiKeyEnv: ref } })],
+      providers: [{
+        provider: 'relay', runtimeProvider: 'project-relay', displayName: 'Relay', protocol: null, baseURL: null,
+        authMode: 'api-key', status: 'enabled', credentialRef: ref, credentialConfigured: true, revision: 3, modelCount: 0,
+      }],
+      models: { groups: [], failures: [] },
+    }
+    const next = action === 'save' ? initial : { ...initial, revision: 4, providers: [], namespaces: [piAiNamespace({})] }
+    const get = vi.fn<ProjectModelSettingsTransport['get']>()
+      .mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new Error('temporary read failure'))
+      .mockRejectedValueOnce(new Error('retry temporarily failed'))
+      .mockResolvedValue(next)
+    const setCredential = vi.fn(async () => {})
+    const unsetCredential = vi.fn(async () => {})
+    const mutate = vi.fn(async () => next)
+    const bridge = new ProjectModelsBridge(7, {
+      get, setCredential, unsetCredential, mutate,
+      describeCredentials: async () => ({ credentials: { [ref]: { configured: true, source: 'project', writable: true } } }),
+      discover: async () => ({ models: [] }),
+    })
+    const controller = new ModelsSettingsStore(bridge.api, settingsSchema, bridge.describe())
+    try {
+      await controller.load()
+      const discoverModels = vi.fn()
+      render(<ModelsSection
+        controller={controller} useSnapshot={bindSnapshotSelector(controller.store)} api={bridge.api}
+        projectBinding={() => ({ controller, api: bridge.api, discoverModels })} settingsScope="project" projectId={7}
+        discoverModels={discoverModels} schema={settingsSchema} t={t} renderSlot={() => null}
+      />)
+      if (action === 'save') {
+        fireEvent.click(screen.getByText(en.edit))
+        fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'synthetic-value' } })
+        fireEvent.click(screen.getByText(en.apply))
+      } else {
+        fireEvent.click(screen.getByText(en.remove))
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete Relay (relay)' }))
+      }
+      await waitFor(() => { expect(get).toHaveBeenCalledTimes(2) })
+      expect(action === 'save' ? setCredential : unsetCredential).toHaveBeenCalledOnce()
+      const notice = action === 'save'
+        ? 'Project model settings were saved, but the provider list could not be refreshed.'
+        : 'The project provider was deleted, but the provider list could not be refreshed.'
+      expect(await screen.findByText(notice)).toBeTruthy()
+      expect(screen.queryByLabelText(en.keyInput)).toBeNull()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh list' }))
+      expect(await screen.findByText(notice)).toBeTruthy()
+      expect(get).toHaveBeenCalledTimes(3)
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh list' }))
+      await screen.findByText(en.projectTitle)
+      await waitFor(() => { expect(controller.store.getSnapshot().status).toBe('ready') })
+      expect(get).toHaveBeenCalledTimes(4)
+      expect(controller.store.getSnapshot().projectChange).toBeUndefined()
+      expect(setCredential).toHaveBeenCalledTimes(action === 'save' ? 1 : 0)
+      expect(unsetCredential).toHaveBeenCalledTimes(action === 'delete' ? 1 : 0)
+      expect(mutate).toHaveBeenCalledTimes(action === 'delete' ? 1 : 0)
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.queryByLabelText(en.keyInput)).toBeNull()
+      expect(Boolean(screen.queryByText('Relay'))).toBe(action === 'save')
+    } finally { await bridge.dispose() }
+  })
+})
 
 const PROTOCOLS = ['openai-completions', 'openai-responses', 'anthropic-messages']
 
@@ -467,13 +538,20 @@ describe('model list editing', () => {
   it('separates emptying the list from restoring the adapter defaults', async () => {
     const { mutate } = await mountSection({
       providers: { openai: { baseURL: 'https://proxy.example/v1', models: [{ id: 'kept' }] } },
+      baseProviders: { openai: { models: [{ id: 'base', contextWindow: 512 }] } },
     })
     openEditor('openai')
+    expandModel(1)
+    const capacity = `${en.modelContextWindow} 1`
+    fireEvent.change(screen.getByLabelText(capacity), { target: { value: '777' } })
 
     // An empty override is a route that serves no models — a different intent
     // from handing the catalog back, which is what the reset affordance does.
     expect(screen.getByText(en.modelsCustomized)).toBeTruthy()
     fireEvent.click(screen.getByText(en.resetModels))
+    expect(screen.queryByLabelText(capacity)).toBeNull()
+    expandModel(1)
+    expect(screen.getByLabelText<HTMLInputElement>(capacity).value).toBe('512')
     fireEvent.click(screen.getByText(en.apply))
     await waitFor(() => { expect(mutate).toHaveBeenCalled() })
     expect(firstMutate(mutate).ops)
@@ -808,9 +886,9 @@ describe('hand-declared providers', () => {
   ) {
     const scripted = scriptedFace(wire)
     const onClose = vi.fn()
-    render(
+    const card = (taken: string[]) => (
       <CustomProviderCard
-        taken={['openai']}
+        taken={taken}
         protocols={PROTOCOLS}
         reasoningLevels={[]}
         revision={7}
@@ -820,10 +898,20 @@ describe('hand-declared providers', () => {
         readOnly={false}
         onClose={onClose}
         {...overrides}
-      />,
+      />
     )
-    return { ...scripted, onClose }
+    const view = render(card(['openai']))
+    return { ...scripted, onClose, refresh: (taken: string[]) => { view.rerender(card(taken)) } }
   }
+
+  it('keeps creation disabled until the new provider is ready', () => {
+    const { mutate, onClose } = mountCard()
+    const create = screen.getByRole('button', { name: en.create })
+    expect(create.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(create)
+    expect(mutate).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
 
   it('writes the whole profile and the key under the derived reference', async () => {
     const { mutate, set, onClose } = mountCard()
@@ -1026,7 +1114,7 @@ describe('hand-declared providers', () => {
     const set = vi.fn()
       .mockResolvedValueOnce(fail('credential store is read-only', 'credential-rejected'))
       .mockResolvedValueOnce(ok({}))
-    const { mutate, onClose } = mountCard({}, { set })
+    const { mutate, onClose, refresh } = mountCard({}, { set })
 
     fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
     fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
@@ -1048,8 +1136,14 @@ describe('hand-declared providers', () => {
     expect(screen.getByLabelText<HTMLInputElement>(en.baseUrl).disabled).toBe(true)
     expect(screen.getByLabelText<HTMLInputElement>(en.keyInput).disabled).toBe(false)
 
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: '' } })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /Create provider|Retry/ }).disabled).toBe(true)
+    expect(screen.getByRole('status').textContent).toBe(en.customKeyPending)
+    expect(onClose).not.toHaveBeenCalled()
+    refresh(['openai', 'acme'])
+    expect(screen.queryByText(en.customRouteTaken)).toBeNull()
     fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'gw-key-2' } })
-    fireEvent.click(screen.getByText(en.create))
+    fireEvent.click(screen.getByText(en.retry))
     await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
     // Re-running the profile write would carry the revision this card's own
     // first write superseded, so the Host would answer settings-conflict and
@@ -1188,6 +1282,47 @@ describe('hand-declared providers', () => {
     fireEvent.click(screen.getByText(en.create))
     await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
     expect(firstMutate(mutate).ops[0]?.value).toMatchObject({ baseURL: 'https://gateway.acme.example/v1' })
+  })
+
+  it.each([true, false])('preserves distinct unfinished rows when adopting a list (picked=%s)', async (picked) => {
+    const discover = vi.fn(async () => ({ ok: true as const, value: [{ id: 'new' }] }))
+    mountCard({}, { discover })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://models.example/v1' } })
+    for (const i of [1, 2]) {
+      fireEvent.click(screen.getByText(en.addModel))
+      fireEvent.change(screen.getByLabelText(`${en.modelName} ${i}`), { target: { value: `draft ${i}` } })
+    }
+    fireEvent.click(screen.getByText(en.fetchModels))
+    const dialog = await screen.findByRole('dialog')
+    if (!picked) fireEvent.click(dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!)
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    for (const i of [1, 2]) {
+      expect(screen.getByLabelText<HTMLInputElement>(`${en.modelName} ${i}`).value).toBe(`draft ${i}`)
+      expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} ${i}`).value).toBe('')
+    }
+    expect(screen.queryByLabelText<HTMLInputElement>(`${en.modelId} 3`)?.value).toBe(picked ? 'new' : undefined)
+  })
+
+  it.each(['success', 'failure'])('discards late discovery %s after the draft endpoint changes', async (outcome) => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<ModelDiscoveryProbe>>>()
+    const discover = vi.fn<ModelDiscoveryProbe>()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ ok: true, value: [{ id: 'current' }] })
+    mountCard({}, { discover })
+    const address = screen.getByLabelText(en.baseUrl)
+    fireEvent.change(address, { target: { value: 'https://first.example' } })
+    fireEvent.click(screen.getByText(en.fetchModels))
+    fireEvent.change(address, { target: { value: 'https://second.example' } })
+    await act(async () => {
+      if (outcome === 'failure') pending.reject(new Error('old discovery failed'))
+      else pending.resolve({ ok: true, value: [{ id: 'old' }] })
+      await Promise.resolve()
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByText('old discovery failed')).toBeNull()
+    fireEvent.click(screen.getByText(en.fetchModels))
+    fireEvent.click(await screen.findByText(en.fetchAdopt))
+    expect(screen.getByLabelText<HTMLInputElement>(`${en.modelId} 1`).value).toBe('current')
   })
 
   it('keeps a network failure distinct from base URL syntax', async () => {

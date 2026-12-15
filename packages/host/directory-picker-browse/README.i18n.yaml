@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/host/directory-picker-browse/README.md
 document:
-  en: 8677ef3822c0489e5488bde16851c4907c644b9a
-  zh: 7a8ad65f31125ca8d02492b4b8bb5f2a3b9641de
+  en: 80ed62f730bf28916180c90a34b2f13c914719a4
+  zh: 17409243514f3ce74b57dc2851918dd4b09304d4
 /:
   en: 3fde7a02f329ca1e
   zh: 61495d48365178df
 /deepseek-ai-dsh-host-directory-picker-browse:
-  en: fb18e8d867d7cad7
-  zh: 835418c07489e841
+  en: baa0b38b04df7eba
+  zh: 3b01252787031150
 /deepseek-ai-dsh-host-directory-picker-browse/summary:
   en: d0f0315fb6c77e7e
   zh: 15955b505310295a

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-local-handoff-text-budget.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-local-handoff-text-budget.md
+document:
+  en: f5f54956c8fdd2d67b7f7c0417fe76015ccc5c97
+  zh: e021c4abe2c2f7f4370169661c273743cb137b56
+/agent-note-bound-the-full-local-handoff-text:
+  en: 3497ca2f3ce2a50c
+  zh: 92988e6c3b2ee37a
+/agent-note-bound-the-full-local-handoff-text/problem:
+  en: a91efe1300f18acb
+  zh: 0d688b0b53929c43
+/agent-note-bound-the-full-local-handoff-text/decision:
+  en: f0feed92e3e87330
+  zh: 25469fce00621644
+/agent-note-bound-the-full-local-handoff-text/alternatives-considered:
+  en: 7a13d80f683cf548
+  zh: c5117fa00aaac467
+/agent-note-bound-the-full-local-handoff-text/consequences:
+  en: 7ed91b50b71ea51b
+  zh: 5dea52ed640159b7

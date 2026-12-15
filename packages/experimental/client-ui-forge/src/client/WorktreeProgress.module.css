@@ -1,5 +1,14 @@
 /* Worktree creation card in the composer context stack: the dock column and
    panel surface of the Goal, Todo, and Queue cards. */
+.progressStatus {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .dock {
   box-sizing: border-box;
   width: calc(

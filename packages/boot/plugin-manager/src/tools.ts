@@ -59,7 +59,12 @@ function withNextStep(result: ChangeResult): ChangeResult & { nextStep?: string 
     case 'applied':
       return result
     case 'cancelled':
-      return { ...result, nextStep: 'The installation was cancelled and its files restored; nothing changed.' }
+      return {
+        ...result,
+        nextStep: result.changed
+          ? 'The installation was cancelled before activation. Profile changes remain. Check the current state before retrying.'
+          : 'The installation was cancelled with no change to the profile.',
+      }
     case 'overridden':
       return { ...result, nextStep: 'Saved, but a higher-priority layer such as the agent preset overrides it; tell the user it is not in effect.' }
     case 'restart-required': {

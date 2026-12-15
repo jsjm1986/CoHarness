@@ -2,7 +2,7 @@
 
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { InspectorRow } from '../table-model.ts'
-import { INSPECTOR_PREVIEW_LIMIT } from '../format.ts'
+import { INSPECTOR_PREVIEW_LIMIT, previewPrefix } from '../format.ts'
 
 interface StreamEntry {
   row: InspectorRow
@@ -61,7 +61,9 @@ export class AssistantLogStream {
           if (following.offset > block.offset) following.offset++
         }
         if (chunk.type === 'reasoning-delta' && block.reasoningText !== undefined) {
-          block.reasoningText = (block.reasoningText + chunk.text).slice(0, INSPECTOR_PREVIEW_LIMIT)
+          // Keep a pending high surrogate between deltas. Only the displayed prefix needs a complete final character.
+          const remaining = INSPECTOR_PREVIEW_LIMIT - block.reasoningText.length
+          block.reasoningText += chunk.text.slice(0, remaining)
         }
         if (chunk.type === 'block-end') {
           block.row = { ...block.row, disclosure: 'closed' }
@@ -72,7 +74,7 @@ export class AssistantLogStream {
     return { key, index, position, row, ...header === undefined ? {} : { header },
       ...block?.reasoningText === undefined ? {} : { collapsed: {
         key: block.row.key,
-        summary: `blockType: reasoning${block.reasoningText === '' ? '' : ` · ${block.reasoningText}`}`.slice(0, INSPECTOR_PREVIEW_LIMIT),
+        summary: previewPrefix(`blockType: reasoning${block.reasoningText === '' ? '' : ` · ${block.reasoningText}`}`),
       } } }
   }
 }

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-sidebar-terminal-focus-and-job-output.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-sidebar-terminal-focus-and-job-output.md
+document:
+  en: 453a776b510a42acb493087ea43f05792b4dfc7f
+  zh: a771ce5291a1360ec9777770bea6a52fbb6a73f2
+/agent-note-preserve-the-active-control-and-visible-job-output:
+  en: 2930acc613e15d71
+  zh: 14dfebb589cea31c
+/agent-note-preserve-the-active-control-and-visible-job-output/problem:
+  en: d4aa1f1f0805ab72
+  zh: 8e97081a4e938f6c
+/agent-note-preserve-the-active-control-and-visible-job-output/decision:
+  en: 40b2b76ec8e26c9c
+  zh: 929b82c5113189df
+/agent-note-preserve-the-active-control-and-visible-job-output/alternatives-considered:
+  en: 00b65437e065b5f2
+  zh: 397838c49e6ad8b2
+/agent-note-preserve-the-active-control-and-visible-job-output/consequences:
+  en: 5d5a09e4966431f2
+  zh: 7f04612335a9277e

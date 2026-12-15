@@ -257,12 +257,12 @@ export class SessionProjectionRegistry extends Service {
   }
 
   /**
-   * Register one domain's unit. The registration is an effect on the calling
-   * context's fiber: disposing the fiber (or calling the returned disposer)
-   * removes the key — and the unit's cached cells — from subsequent drives
-   * and snapshots.
+   * Register one domain's unit on the calling fiber. Registrations with the
+   * same key and `stateVersion` share the unit and its cached cells. Each lasts
+   * until its disposer runs or its fiber unloads. Subsequent drives and
+   * snapshots omit the key only after the last registration ends.
    * @param definition - key, state schema, pure unit functions, and stateVersion.
-   * @returns the exact disposer that unregisters this unit.
+   * @returns a disposer that releases this registration.
    */
   register<
     K extends keyof SessionProjectionMap,

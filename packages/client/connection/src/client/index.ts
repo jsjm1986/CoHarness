@@ -272,8 +272,8 @@ export interface ConnectionHandle {
   reconnect(): void
   /**
    * Start the connect/pump/reconnect loop with the consumer's frame sinks.
-   * One consumer owns the streams (the runtime object layer); a second call
-   * throws.
+   * A running loop has one consumer. Invalid options leave the handle free
+   * to start again with a corrected configuration.
    * @param sinks - frame/state callbacks.
    * @param config - reconnect/backoff tunables.
    * @returns stop handle for the loop.
@@ -351,7 +351,6 @@ function createConnectionHandle(
 ): ConnectionHandle {
   const sharedState = shared ?? { root: undefined, handles: new Map<string, ConnectionHandle>() }
   const ownKey = (): string => targetKey(target ?? sharedState.baseTarget ?? { kind: 'personal' })
-  let started = false
   let controller: ConnectionController | undefined
   let description: HostDescription | undefined
   let state: ConnectionState | undefined
@@ -480,8 +479,7 @@ function createConnectionHandle(
       controller?.reconnect()
     },
     start(sinks, config) {
-      if (started) throw new Error('connection: the stream loop is already owned by another consumer')
-      started = true
+      if (controller !== undefined) throw new Error('connection: the stream loop is already owned by another consumer')
       let released = false
       const resumeTarget = target ?? sharedState.documentIdentity?.runtimeTarget
       const { onResumeMuxEnvelope, ...rest } = sinks
@@ -527,7 +525,6 @@ function createConnectionHandle(
           owned.stop()
           if (controller !== owned) return
           controller = undefined
-          started = false
           publishDescription(undefined)
           publishState(undefined)
         },

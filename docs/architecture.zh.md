@@ -119,7 +119,7 @@ turn/end
 
 详情见[时序图](agent-lifecycle.zh.md)、[工具流水线](tool-execution-pipeline.zh.md)和[取消与错误恢复](subsystems/core.zh.md#the-agent-handle)。AgentLoop 发布操作在回滚处理范围内等待串行 `agent/created` 初始化完成；它是唯一的启动初始化事件，setup 与发布通过维护任务暂存唤醒输入，成功后才放行。卸载在 Agent teardown 期间保留所需资源；[agent-loop](../packages/core/agent-loop/README.zh.md#understand-the-implementation)定义顺序。
 
-从首次存储请求开始，创建与恢复 Agent 都受调用插件生命周期约束。工厂在准备期间预留会话标识，待初始化、同步提交和私有历史写入都成功后才发布会话。会话通知完成后才发布 Agent。若获取句柄期间调用方卸载，工厂释放预留的会话标识，并关闭迟到的写入句柄，不发布该实例。
+从首次存储请求开始，`ctx.agentLoop.create()` 和 `ctx.agents.create()` 都受调用插件生命周期约束。恢复 Agent 遵循相同规则。工厂在准备期间预留会话标识，待初始化、同步提交和私有历史写入都成功后才发布会话。会话通知完成后才发布 Agent。若获取句柄期间调用方卸载，工厂释放预留的会话标识，并关闭迟到的写入句柄，不发布该实例。
 
 进程在卸载 profile 前执行计划停止。启动器关闭 Agent 执行准入，在存储提供方仍挂载时等待 AgentLoop 排空作用域内的生产者，并验证 Session 最终持久化结果。[托管启动参考](../apps/cli/reference/README.zh.md#managed-launch)定义监督进程如何收到结果。
 

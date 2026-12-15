@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-member-change-readback.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-member-change-readback.md
+document:
+  en: e7735bb96505206001799326c79a9a82cad9893a
+  zh: 4d8050f6e1dcac2e7299569afe10a9b711c2fb9c
+/agent-note-confirming-membership-after-an-application-error:
+  en: 1e3c05c89a803395
+  zh: a299b9eb5cdfe78c
+/agent-note-confirming-membership-after-an-application-error/problem:
+  en: 11b869178b5b5fd7
+  zh: 3cde0000f188d35f
+/agent-note-confirming-membership-after-an-application-error/decision:
+  en: 2e791d7a77e02bdf
+  zh: aa7d2e0339dbd2f4
+/agent-note-confirming-membership-after-an-application-error/alternatives-considered:
+  en: a66d7909d2000f99
+  zh: 1e0be81b9f6c5623
+/agent-note-confirming-membership-after-an-application-error/consequences:
+  en: 3cf2c01faa16f7e0
+  zh: 545b8546d33b6aa2

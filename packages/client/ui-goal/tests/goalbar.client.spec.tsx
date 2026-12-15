@@ -95,7 +95,7 @@ describe('GoalBar', () => {
 
     fireEvent.change(box, { target: { value: 'Ship v2' } })
     fireEvent.keyDown(box, { key: 'Enter' })
-    expect(actions.onEdit).toHaveBeenCalledWith('Ship v2')
+    expect(actions.onEdit).toHaveBeenCalledWith('Ship v2', { id: 'g1', revision: 1 })
     await waitFor(() => { expect(screen.getByText('进行中的目标')).toBeTruthy() })
   })
 
@@ -219,12 +219,14 @@ describe('GoalBar', () => {
   it('keeps the edit draft open and reports a failed save', async () => {
     const actions = makeActions()
     actions.onEdit.mockResolvedValue({ ok: false, error: new RemoteError('gateway/internal', 'stale revision', {}) })
-    render(<GoalBar goal={makeGoal()} {...actions} t={t} />)
+    const { rerender } = render(<GoalBar goal={makeGoal()} {...actions} t={t} />)
     fireEvent.click(screen.getByRole('button', { name: '编辑目标' }))
     const box = screen.getByRole('textbox', { name: '目标内容' })
     fireEvent.change(box, { target: { value: 'retry this draft' } })
+    rerender(<GoalBar goal={makeGoal({ revision: 2, objective: 'Other edit' })} {...actions} t={t} />)
     fireEvent.click(screen.getByRole('button', { name: '保存目标' }))
 
+    expect(actions.onEdit).toHaveBeenCalledWith('retry this draft', { id: 'g1', revision: 1 })
     expect((await screen.findByRole('alert')).textContent).toBe('stale revision (gateway/internal)')
     expect(screen.getByRole('textbox', { name: '目标内容' })).toHaveProperty('value', 'retry this draft')
   })

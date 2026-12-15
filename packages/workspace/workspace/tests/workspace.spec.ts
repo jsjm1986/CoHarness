@@ -1612,11 +1612,14 @@ describe('Workspace catalog notifications', () => {
       await registry.archivedEntries()
       expect(workspace.sessionIds).toEqual([])
       expect(changed.mock.calls).toEqual([[{ kind: 'workspace', workspaceId: workspace.id }]])
+      await workspace.setTitle('Renamed while hidden')
+      expect(workspace.sessionIds).toEqual([])
+      changed.mockClear()
       await mkdir(directory)
       await registry.archivedEntries()
       await registry.archivedEntries()
       expect(workspace.sessionIds).toEqual([first.id])
-      expect(changed.mock.calls).toEqual(Array(2).fill([{ kind: 'workspace', workspaceId: workspace.id }]))
+      expect(changed.mock.calls).toEqual([[{ kind: 'workspace', workspaceId: workspace.id }]])
     } finally { await ctx.fiber.dispose() }
   })
 

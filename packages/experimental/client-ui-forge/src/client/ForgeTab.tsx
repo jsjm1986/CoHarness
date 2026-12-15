@@ -215,6 +215,13 @@ export function ForgeTab({
     <div className={css.root} data-forge-panel="">
       {disconnected}
       <Checkout state={state} home={home} restore={restore} copyPath={copyPath} t={t} />
+      {state.checkout.state === 'ready' && state.local === null && (
+        <Button size="sm" variant="outline" onClick={() => {
+          tab.actions.openResource(changesAddress({ sessionId, source: { kind: 'local' } }), { params: { scope: 'uncommitted' } })
+        }}>
+          {t('changes.local.title')}
+        </Button>
+      )}
       {local !== null && (
         <LocalChangesCard
           local={local}

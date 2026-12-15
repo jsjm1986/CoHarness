@@ -1,6 +1,6 @@
 /** Unified patch parsing into the panel's browser-safe diff model, and the diff and size of an untracked file. */
 
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { parsePatch } from 'diff'
 import type { ForgeChangedFile, ForgeDiffFile, ForgeDiffHunk, ForgeDiffStatus } from './types.ts'
 
@@ -75,7 +75,10 @@ function changeDigest(
 export function untrackedFile(path: string, content: Uint8Array): ParsedDiffFile {
   const text = decodeText(content)
   if (text === undefined) return addedFile(path, [], { binary: true, oversized: false, content: createHash('sha256').update(content).digest('hex') })
-  if (text.length === 0) return addedFile(path, [], { binary: false, oversized: false, content: '' })
+  // UTF-8 decoding consumes the leading BOM, so the hunks alone cannot distinguish it.
+  const bom = content[0] === 0xef && content[1] === 0xbb && content[2] === 0xbf
+  const identity = { binary: false, oversized: false, content: bom ? 'utf8-bom' : '' }
+  if (text.length === 0) return addedFile(path, [], identity)
   const lines = text.split('\n')
   const ended = lines.at(-1) === ''
   if (ended) lines.pop()
@@ -85,16 +88,16 @@ export function untrackedFile(path: string, content: Uint8Array): ParsedDiffFile
     newStart: 1,
     newLines: lines.length,
     lines: [...lines.map(line => `+${line}`), ...ended ? [] : ['\\ No newline at end of file']],
-  }], { binary: false, oversized: false, content: '' })
+  }], identity)
 }
 
 /**
  * Describe an untracked file over `maxDiffBytes`, which carries no hunks and whose content is not read.
  * @param path - path relative to the repository root.
- * @returns the oversized added file.
+ * @returns the added file with an identity limited to this read because its content is unknown.
  */
 export function oversizedUntrackedFile(path: string): ParsedDiffFile {
-  return addedFile(path, [], { binary: false, oversized: true, content: 'oversized' })
+  return addedFile(path, [], { binary: false, oversized: true, content: randomUUID() })
 }
 
 /** An untracked file as added, whose digest also covers `content`, the identity of content its hunks do not show. */

@@ -540,8 +540,12 @@ describe('GitHub provider reads', () => {
 
   it('reads a file at a commit through the raw contents API, encoding each path segment', async () => {
     const gh = fakeGh(() => output('line\n'))
+    const raw: GhRunner = (args, operation, input, format) => {
+      expect(format).toBe('raw')
+      return gh.run(args, operation, input)
+    }
 
-    await expect(provider(gh.run).fileText(pull(7), head, 'docs/中文 notes/#1.md', signal)).resolves.toBe('line\n')
+    await expect(provider(raw).fileText(pull(7), head, 'docs/中文 notes/#1.md', signal)).resolves.toBe('line\n')
     expect(gh.calls).toEqual([[
       'api', '--hostname', 'github.com', '-H', 'Accept: application/vnd.github.raw+json',
       `repos/octo/demo/contents/docs/${encodeURIComponent('中文 notes')}/%231.md?ref=${head}`,

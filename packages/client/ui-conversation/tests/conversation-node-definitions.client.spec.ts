@@ -4,6 +4,7 @@ import type {
   ConversationMatch, ConversationNodeDefinition, ConversationViewDefinition,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import { ConversationNodeAssembler } from '@deepseek-ai/dsh-client-runtime/client'
+import { LlmAttemptId } from '@deepseek-ai/dsh-llm/brand'
 import { assistantDefinition } from '../src/client/conversation-nodes/assistant.ts'
 import { chatViewDefinition } from '../src/client/conversation-nodes/chat-snapshot-builder.ts'
 import { commandDefinition } from '../src/client/conversation-nodes/command.ts'
@@ -218,6 +219,40 @@ describe('built-in conversation node Definitions', () => {
     }
 
     expect(assistantDefinition.publication?.(match(at(16, 'step/start', {})))).toBe('none')
+  })
+
+  it.each(['replay', 'settlement'])('keeps first-token timing across retry on %s', (path) => {
+    const start = [at(1, 'turn/start', { turn: 1 }), at(100, 'step/start', { turn: 1, step: 1 })]
+    const attemptId = LlmAttemptId('first')
+    const step = { turn: 1, step: 1 }
+    const chunk = { type: 'text-delta', index: 0, text: 'first' }
+    const attempt = at(500, 'assistant/attempt', {
+      ...step, stream: [{ type: 'chunk', time: 1_700_000_000_300, chunk }],
+    })
+    const end = [
+      at(501, 'llm/retry', {
+        ...step, retryId: 'timing', provider: 'fake', mode: 'normal', policyKey: 'fake-normal',
+        retry: 1, maxRetries: 2, delayMs: 10, failure: { code: 'TRANSPORT', message: 'temporary' },
+      }),
+      at(3300, 'assistant/message', {
+        ...step, message: assistantMessage('final', 'done'),
+        stream: [{ type: 'chunk', time: 1_700_000_002_300, chunk: { ...chunk, text: 'done' } }],
+        usage: { inputTokens: 1, outputTokens: 100, totalTokens: 101, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      }, { surfaceOp: 'append' }),
+      at(3301, 'step/end', step),
+      at(3302, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ]
+    const value = path === 'replay' ? assembler([...start, attempt, ...end])
+      : assembler([...start, at(300, 'assistant/live-chunk', { ...step, attemptId, chunk })])
+    if (path === 'settlement') {
+      value.settleAssistant(attemptId, attempt)
+      for (const event of end) value.append(event)
+      value.flush()
+    }
+    const chat = snapshot(value)
+    expect(node(chat, 'turn-tail')?.data).toMatchObject({ ttftMs: 200, tokensPerSecond: 100 / 3 })
+    expect((node(chat, 'assistant-step')?.data as AssistantChatData).finalNode?.blocks)
+      .toMatchObject([{ kind: 'text', text: 'done' }])
   })
 
   it('keeps compact Assistant attempts in the turn tail so exact usage remains visible after replay', () => {

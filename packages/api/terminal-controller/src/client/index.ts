@@ -106,8 +106,14 @@ export class ClientTerminals extends Service {
     if (view === undefined) {
       const saved = terminalId ?? this.bindings.get(sessionId, contentId)
       const id = saved ?? randomUUID() as WebTerminalId
-      this.bindings.set(sessionId, contentId, id)
-      view = new TerminalView(sessionId, this.remote, this.ctx.remote, id, saved === undefined, shellPath,
+      if (saved === undefined || terminalId !== undefined) this.bindings.set(sessionId, contentId, id, saved === undefined)
+      const pending = () => this.identity.key(sessionId) === identity && this.bindings.pending(sessionId, contentId, id)
+      const allocation = terminalId === undefined && (saved === undefined || pending()) && {
+        automatic: saved === undefined,
+        pending,
+        confirm: () => { if (pending()) this.bindings.set(sessionId, contentId, id) },
+      }
+      view = new TerminalView(sessionId, this.remote, this.ctx.remote, id, allocation, shellPath,
         signal => this.hold(sessionId, id).ready(signal), identity, this.openInputChannel)
       views.set(key, view)
       this.reconcileHolds()

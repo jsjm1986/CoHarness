@@ -39,7 +39,10 @@ interface BenchState {
 
 const enabledTeam: BenchState['team'] = { enabled: true, tasks: [task] }
 const catalog: BenchState['catalog'] = {
-  entries: [{ kind: 'child', id: WORKER, label: 'worker', activity: 'inactive' }],
+  entries: [
+    { kind: 'child', id: WORKER, mode: 'continuable', label: 'worker', activity: 'inactive' },
+    { kind: 'child', id: 'temporary', mode: 'one-shot', label: 'temporary', activity: 'inactive' },
+  ],
 }
 
 function props(
@@ -84,6 +87,7 @@ describe('TeamAction', () => {
     expect(await screen.findByText('Implement runtime')).toBeTruthy()
     expect(screen.getByText('write scopes overlap with task-2')).toBeTruthy()
     expect(screen.getByRole('button', { name: /worker/u })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /temporary/u })).toBeNull()
     const current = screen.getByRole('button', { name: /Lead/u }) as HTMLButtonElement
     expect(current.disabled).toBe(true)
     expect(screen.getByText(zh.current)).toBeTruthy()
@@ -102,12 +106,33 @@ describe('TeamAction', () => {
   })
 
   it('selects Team mode through the switch and reports failures', async () => {
-    const selectTeamMode = vi.fn(() => Promise.resolve('offline'))
+    const selectTeamMode = vi.fn(async (): Promise<string | null> => null).mockResolvedValueOnce('offline')
     render(<TeamAction {...props(actions({ selectTeamMode }), { team: { enabled: false, tasks: [] } })} />)
     await openPanel()
     fireEvent.click(screen.getByRole('switch'))
     await waitFor(() => { expect(selectTeamMode).toHaveBeenCalledWith(SESSION, true) })
     expect(await screen.findByText(/offline/u)).toBeTruthy()
+    fireEvent.click(screen.getByRole('switch'))
+    await waitFor(() => { expect(screen.queryByText(/offline/u)).toBeNull() })
+    fireEvent.click(screen.getByRole('button', { name: zh.close }))
+    await openPanel()
+    expect(screen.queryByText(/offline/u)).toBeNull()
+  })
+
+  it('returns focus from inline confirmation and the header close button', async () => {
+    render(<TeamAction {...props(actions())} />)
+    await openPanel()
+    const toggle = screen.getByRole('switch')
+    toggle.focus()
+    fireEvent.click(toggle)
+    const cancel = screen.getByRole('button', { name: zh['disable.cancel'] })
+    expect(document.activeElement).toBe(cancel)
+    fireEvent.click(cancel)
+    expect(document.activeElement).toBe(screen.getByRole('switch'))
+    const close = screen.getByRole('button', { name: zh.close })
+    close.focus()
+    fireEvent.click(close)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Agent Team/u }))
   })
 
   it('requires a second gesture before disabling Team mode', async () => {

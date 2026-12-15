@@ -1,8 +1,10 @@
 /** Scope changes discard private workflow state before the next runtime can answer. */
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import Schema from '@deepseek-ai/schemastery'
 import * as api from '../api.ts'
+import { PendingEditsProvider } from '../pending-edits.tsx'
 import { runtimeFixture, runtimePageFixture } from '../components/runtime-fixture.ts'
 import { pluginManagementRemote } from '../plugins/transport.ts'
 import type { PluginManagementRemote } from '../plugins/transport.ts'
@@ -116,6 +118,103 @@ it('aborts the previous workflow on a scope switch and aborts the next on unmoun
   view.unmount()
   expect(vi.mocked(pluginManagementRemote).mock.calls.every(call => call[1].aborted)).toBe(true)
 })
+async function openOfficialSettings() {
+  const namespaces = ['alpha', 'beta', 'gamma', 'delta'].map(ns => ({
+    ns, revision: 2, writable: true, applies: 'live' as const, secrets: [],
+    schema: Schema.object({ caption: Schema.string() }).toJSON(), value: { caption: 'original' },
+  }))
+  vi.mocked(remoteFixture.settings.describe).mockResolvedValue({
+    ok: true, value: { writable: true, hasDocument: true, namespaces },
+  })
+  const catalog: PluginManagementCatalog = {
+    managementAvailable: true, manage: true, plugins: [], bundles: [{
+      name: 'tools', installed: true, optional: false, enabled: false, removable: true, rows: [], overrides: [],
+    }],
+  }
+  vi.mocked(remoteFixture.pluginManager.catalog).mockResolvedValue({ ok: true, value: catalog })
+  render(<PendingEditsProvider><PluginsPage /></PendingEditsProvider>)
+  await chooseUser()
+  fireEvent.click(await screen.findByRole('button', { name: '查看 alpha' }))
+  return { input: screen.getByLabelText('caption'), view: namespaces[0]!, catalog }
+}
+
+it.each(['收起 alpha', '返回插件列表', '查看 beta', '查看 tools'])('protects official settings when pressing %s', async name => {
+  const { input } = await openOfficialSettings()
+  fireEvent.change(input, { target: { value: 'draft' } })
+  fireEvent.click(screen.getByRole('button', { name }))
+  expect(screen.queryByDisplayValue('draft')).toBe(input)
+  expect(screen.getByRole('dialog', { name: '保留当前编辑' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '留在当前页面' }))
+  fireEvent.click(screen.getByRole('button', { name: '放弃草稿' }))
+  fireEvent.click(screen.getByRole('button', { name }))
+  expect(input.isConnected).toBe(false)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(remoteFixture.settings.mutate).not.toHaveBeenCalled()
+})
+
+it.each(['text', 'status'])('protects official settings only when a %s filter would hide the draft', async kind => {
+  const { input } = await openOfficialSettings()
+  fireEvent.change(input, { target: { value: 'draft' } })
+  const text = screen.getByRole('searchbox', { name: '搜索插件' })
+  const status = screen.getByRole('combobox', { name: '全部' })
+  fireEvent.change(text, { target: { value: 'alp' } })
+  fireEvent.change(status, { target: { value: 'disabled' } })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  if (kind === 'text') fireEvent.change(text, { target: { value: 'beta' } })
+  else fireEvent.change(status, { target: { value: 'enabled' } })
+  expect(screen.queryByDisplayValue('draft')).toBe(input)
+  expect(screen.getByRole('dialog', { name: '保留当前编辑' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '留在当前页面' }))
+  expect(text).toHaveProperty('value', 'alp')
+  expect(status).toHaveProperty('value', 'disabled')
+  expect(remoteFixture.settings.mutate).not.toHaveBeenCalled()
+})
+
+it('protects official settings during a save and permits collapse after acknowledgment', async () => {
+  const { input, view } = await openOfficialSettings()
+  const write = Promise.withResolvers<Awaited<ReturnType<PluginManagementRemote['settings']['mutate']>>>()
+  vi.mocked(remoteFixture.settings.mutate).mockReturnValueOnce(write.promise)
+  fireEvent.change(input, { target: { value: 'draft' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+  fireEvent.click(screen.getByRole('button', { name: '收起 alpha' }))
+  expect(screen.queryByDisplayValue('draft')).toBe(input)
+  fireEvent.click(screen.getByRole('button', { name: '留在当前页面' }))
+  await act(async () => {
+    write.resolve({ ok: true, value: { ...view, revision: 3, value: { caption: 'draft' } } })
+  })
+  fireEvent.click(screen.getByRole('button', { name: '收起 alpha' }))
+  expect(input.isConnected).toBe(false)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(remoteFixture.settings.mutate).toHaveBeenCalledTimes(1)
+})
+
+it('allows filtering and switching clean official settings with a separate startup draft', async () => {
+  const { input } = await openOfficialSettings()
+  fireEvent.click(screen.getByLabelText('启动时启用 core'))
+  expect(screen.getByText('启动时 · 1 项变更待保存')).toBeTruthy()
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索插件' }), { target: { value: 'beta' } })
+  expect(input.isConnected).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: '查看 beta' }))
+  expect(screen.getByRole('heading', { name: 'beta' })).toBeTruthy()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByText('启动时 · 1 项变更待保存')).toBeTruthy()
+})
+
+it('keeps edited official settings visible when a live refresh changes filter membership', async () => {
+  const { input, catalog } = await openOfficialSettings()
+  fireEvent.change(screen.getByRole('combobox', { name: '全部' }), { target: { value: 'disabled' } })
+  fireEvent.change(input, { target: { value: 'draft' } })
+  vi.mocked(remoteFixture.pluginManager.catalog).mockResolvedValue({
+    ok: true, value: { ...catalog, plugins: [livePlugin('alpha')] },
+  })
+  fireEvent.focus(window)
+  await screen.findByRole('switch', { name: '当前启用 alpha' })
+  expect(screen.getByDisplayValue('draft')).toBe(input)
+  fireEvent.click(screen.getByRole('button', { name: '放弃草稿' }))
+  expect(input.isConnected).toBe(false)
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
 it('shares one startup draft between the folded matrix and the save bar', async () => {
   vi.mocked(api.pluginManagementSaveState).mockResolvedValue({ ...stateView, revision: '3' })
   render(<PluginsPage />)
@@ -148,6 +247,75 @@ const livePlugin = (patchId: string, enabled = true): PluginInfo => ({
   entryId: `include:${patchId}` as PluginInfo['entryId'], patchId,
   moduleName: `dsh-${patchId}`, enabled, fiberPhase: 'active',
 })
+
+async function openBundleSettings() {
+  const plugin = livePlugin('outline')
+  const namespaces = ['notebook', 'notebook#outline'].map(ns => ({
+    ns, label: ns === 'notebook' ? '包设置' : '条目设置', revision: 3, applies: 'live' as const, secrets: [],
+    schema: Schema.object({ caption: Schema.string() }).toJSON(), value: { caption: ns },
+  }))
+  vi.mocked(remoteFixture.settings.describe).mockResolvedValue({
+    ok: true, value: { writable: true, hasDocument: true, namespaces },
+  })
+  vi.mocked(remoteFixture.pluginManager.catalog).mockResolvedValue({ ok: true, value: {
+    managementAvailable: true, manage: true, plugins: [plugin], bundles: [{
+      name: 'notebook', installed: true, optional: false, enabled: true, removable: true, overrides: [],
+      rows: [{ rowId: 'outline', moduleName: plugin.moduleName, entryId: plugin.entryId }],
+    }],
+  } })
+  remoteFixture.pluginManager.describePluginConfig = vi.fn(async () => ({ ok: true as const, value: { config: null } }))
+  render(<PendingEditsProvider><PluginsPage /></PendingEditsProvider>)
+  await chooseUser()
+  await screen.findByRole('button', { name: '查看 包设置' })
+  fireEvent.click(screen.getByRole('button', { name: '查看 notebook' }))
+  return plugin.entryId
+}
+
+it.each(['notebook', 'notebook#outline'])('opens the registered namespace %s in its package or row detail', async ns => {
+  await openBundleSettings()
+  const openRow = () => fireEvent.click(screen.getByRole('button', { name: '配置 dsh-outline' }))
+  if (ns === 'notebook#outline') await act(async () => { openRow() })
+  expect(screen.queryByLabelText<HTMLInputElement>('caption')?.value).toBe(ns)
+  fireEvent.change(screen.getByLabelText('caption'), { target: { value: 'draft' } })
+  if (ns === 'notebook') openRow()
+  else fireEvent.click(screen.getByRole('button', { name: '返回 notebook' }))
+  expect(screen.getByRole('dialog', { name: '保留当前编辑' })).toBeTruthy()
+  expect(screen.getByDisplayValue('draft')).toBeTruthy()
+  expect(remoteFixture.settings.mutate).not.toHaveBeenCalled()
+})
+
+async function openEntryConfig() {
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '配置 dsh-outline' })) })
+  const section = screen.getByRole('heading', { name: '入口配置' }).closest('section')!
+  return within(section)
+}
+
+it('keeps raw entry configuration unavailable until a failed read is retried successfully', async () => {
+  const entryId = await openBundleSettings()
+  const read = vi.mocked(remoteFixture.pluginManager.describePluginConfig)
+  read.mockResolvedValueOnce({ ok: false, error: { code: 'offline', message: 'temporarily unavailable' } })
+    .mockResolvedValueOnce({ ok: true, value: { config: { size: 12 } } })
+  const section = await openEntryConfig()
+  expect(read).toHaveBeenCalledExactlyOnceWith(entryId)
+  expect(section.queryByRole('button', { name: '保存配置' })).toBeNull()
+  expect(section.queryByLabelText('入口配置')).toBeNull()
+  expect(section.getByRole('alert')).toBeTruthy()
+  fireEvent.click(section.getByRole('button', { name: '重新读取配置' }))
+  expect(await section.findByLabelText('入口配置')).toHaveProperty('value', JSON.stringify({ size: 12 }, null, 2))
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(section.queryByRole('alert')).toBeNull()
+  expect(section.getByRole('button', { name: '保存配置' })).toHaveProperty('disabled', false)
+  expect(remoteFixture.pluginManager.setPluginConfig).not.toHaveBeenCalled()
+})
+
+it('makes raw entry configuration editable after a confirmed empty read', async () => {
+  await openBundleSettings()
+  const section = await openEntryConfig()
+  expect(section.getByLabelText('入口配置')).toHaveProperty('value', '')
+  expect(section.getByRole('button', { name: '保存配置' })).toHaveProperty('disabled', false)
+  expect(remoteFixture.pluginManager.setPluginConfig).not.toHaveBeenCalled()
+})
+
 const catalogAnswer = (plugins: PluginInfo[] = []) => ({
   ok: true as const,
   value: { managementAvailable: true, manage: true, plugins, bundles: [] } satisfies PluginManagementCatalog,
@@ -233,14 +401,61 @@ it('drops a late admitted catalog after unmount or revoked authorization', async
   expect(document.querySelector('[data-plugin-panel]')).toBeNull()
 })
 
+it.each(['retry', 'focus'] as const)('reports a cached plugin list until a successful %s read', async recovery => {
+  const catalog = (name: string) => ({
+    ok: true as const,
+    value: {
+      managementAvailable: true, manage: true, plugins: [], bundles: [{
+        name, installed: true, optional: false, enabled: true, removable: true, overrides: [], rows: [],
+      }],
+    } satisfies PluginManagementCatalog,
+  })
+  vi.mocked(remoteFixture.pluginManager.catalog)
+    .mockResolvedValueOnce(recovery === 'retry' ? catalog('cached') : catalogAnswer())
+    .mockResolvedValueOnce({ ok: false, error: { code: 'offline', message: 'offline' } })
+    .mockRejectedValueOnce(new Error('temporarily unavailable'))
+    .mockResolvedValue(catalog('updated'))
+  render(<PluginsPage />)
+  await chooseUser()
+  const cached = recovery === 'retry'
+    ? await screen.findByRole('button', { name: '查看 cached' })
+    : await screen.findByText('还没有安装任何插件。')
+  const panel = within(cached.closest<HTMLElement>('[data-plugin-panel]')!)
+  const refresh = panel.getByRole('button', { name: '刷新' })
+  const previousList = () => recovery === 'retry'
+    ? panel.queryByRole('button', { name: '查看 cached' })
+    : panel.queryByText('还没有安装任何插件。')
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+  const settle = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(400) }) }
+  const message = '刷新失败，仍显示上次读取的插件列表。'
+  for (let failure = 0; failure < 2; failure++) {
+    fireEvent.click(refresh)
+    expect(screen.queryByText(message)).toBeNull()
+    await settle()
+    expect(refresh).toHaveProperty('disabled', false)
+    expect(previousList()).toBeTruthy()
+    expect(screen.queryAllByRole('alert').map(alert => alert.textContent)).toEqual([message])
+  }
+  if (recovery === 'retry') fireEvent.click(refresh)
+  else fireEvent.focus(window)
+  await settle()
+  expect(panel.getByRole('button', { name: '查看 updated' })).toBeTruthy()
+  expect(previousList()).toBeNull()
+  expect(screen.queryByText(message)).toBeNull()
+})
+
 it('retries a failed catalog on focus without legacy reads', async () => {
   vi.mocked(remoteFixture.pluginManager.catalog).mockResolvedValueOnce({ ok: false, error: { code: 'offline', message: 'offline' } })
     .mockResolvedValue(catalogAnswer([livePlugin('retry')]))
   render(<PluginsPage />)
   await chooseUser()
-  await waitFor(() => expect(remoteFixture.pluginManager.catalog).toHaveBeenCalledTimes(1))
+  const error = await screen.findByText('暂时无法读取插件。')
+  expect(error.getAttribute('role')).toBe('alert')
+  expect(screen.queryByText(/仍显示上次读取的插件列表/)).toBeNull()
   fireEvent.focus(window)
   expect(await screen.findByLabelText('当前启用 retry')).toBeTruthy()
+  expect(error.isConnected).toBe(false)
   expect(remoteFixture.pluginManager.listPlugins).not.toHaveBeenCalled()
   expect(remoteFixture.pluginManager.listBundles).not.toHaveBeenCalled()
 })

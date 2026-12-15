@@ -720,6 +720,12 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.searchExpanded:has(.searchInput:focus-visible:not([data-dsh-automatic-focus])),
+.renameInput:focus-visible:not([data-dsh-automatic-focus]) {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
 .renameInput:disabled {
   color: var(--dsw-alias-label-dimmed);
 }

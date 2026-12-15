@@ -285,7 +285,8 @@ function renderResult(name: string, agentsStarted: number, value: JsonValue, max
  * job, so a registry kill or owner teardown is what cancels it — and its
  * settlement is the job's settlement: dispose, stop the mirrors, then map the
  * stop reason onto the job outcome (a completed run's rendered return value
- * rides `result` to the model's first read after settlement).
+ * rides `result` to the model's first read after settlement). A pending stop
+ * permits one cleanup retry, including a stop received during disposal.
  * @param ctx - plugin context (engine, optional jobs registry, logger).
  * @param args - the validated tool call.
  * @param parent - the calling agent; owns the job.
@@ -328,7 +329,8 @@ function startBackgroundRun(
       } catch (error: unknown) {
         setupFailure = { error }
       }
-      let retryCleanup: (() => void) | undefined
+      // A stop received before disposal fails requests one retry.
+      let retryCleanup = Promise.withResolvers<undefined>()
       const done = run.result.then(async (result): Promise<JobOutcome> => {
         let cleanupFailure: string | undefined
         for (;;) {
@@ -338,12 +340,11 @@ function startBackgroundRun(
             break
           } catch (error: unknown) {
             cleanupFailure = renderContainedError(error)
-            const retry = Promise.withResolvers<undefined>()
-            retryCleanup = () => { retry.resolve(undefined) }
             stopMirror?.()
             job.updateProgress(`Workflow cleanup is unconfirmed; request termination again to retry. ${cleanupFailure}`)
             ctx.logger.warn(`background workflow run ${run.id} dispose failed: ${cleanupFailure}`)
-            try { await retry.promise } finally { retryCleanup = undefined }
+            await retryCleanup.promise
+            retryCleanup = Promise.withResolvers<undefined>()
           }
         }
         const failure = cleanupFailure !== undefined ? `Workflow cleanup failed: ${cleanupFailure}`
@@ -362,7 +363,7 @@ function startBackgroundRun(
       return {
         cancel: (reason?: string) => {
           run.cancel(reason ?? 'background workflow job killed')
-          retryCleanup?.()
+          retryCleanup.resolve(undefined)
         },
         done,
       }

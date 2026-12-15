@@ -100,6 +100,8 @@ describe('createChangesStore', () => {
     expect(tab()?.commits).toBeNull()
     store.actions.committed('tab-1', commits)
     store.actions.scoped('tab-1', 'branch')
+    expect(tab()?.commits).toEqual(commits)
+    store.actions.scoped('tab-1', 'uncommitted')
     expect(tab()?.commits).toBeNull()
 
     store.actions.lensed('tab-1', 'test')

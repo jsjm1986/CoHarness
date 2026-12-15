@@ -7,6 +7,12 @@
   min-width: 0;
 }
 
+.headerWithAction {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
 .row {
   position: relative;
   overflow: hidden;
@@ -100,7 +106,7 @@ button.leading {
 
 /* Expanded content mounts under data-open (the row keeps its seat while the
    body arrives from above, matching the disclosure direction). */
-.root[data-open] > :not(.row) {
+.root[data-open] > :not(.row, .headerWithAction) {
   animation: dsw-disclosure-enter var(--dsw-motion-duration-slow, 0.2s)
     var(--dsw-motion-ease-emphasized, var(--ds-ease-in-out));
 }
@@ -114,7 +120,7 @@ button.leading {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .root[data-open] > :not(.row) {
+  .root[data-open] > :not(.row, .headerWithAction) {
     animation: none;
   }
 }
@@ -133,8 +139,13 @@ button.leading {
   flex: 1 1 0;
 }
 
+:global([data-viewport='compact']) .iconIdle {
+  opacity: 0;
+}
+
 :global([data-viewport='compact']) .chevronHover {
   opacity: 1;
+  transform: none;
 }
 
 :global([data-viewport='compact']) button.leading {

@@ -156,8 +156,7 @@ function VersionRow({ entry, version, title, t, language, onInstall }: {
   readonly onInstall: (version: MarketListingVersion) => void
 }): ReactNode {
   const current = entry.installation.installedVersion === version.version
-  // DSH ships a provided bundle; the market cannot replace it.
-  const offered = !current && entry.installation.status !== 'provided' && installable(version.compatibility)
+  const offered = entry.installation.status === 'not-installed' && installable(version.compatibility)
   const { compatibility } = version
   return (
     <li className={css.versionRow} data-market-version={version.version}>
@@ -265,6 +264,9 @@ function EntryDetail({ entry, listing, t, face, language, onBack, onInstall, onO
       </section>
       <section className={css.detailSection}>
         <h4 className={css.sectionTitle}>{t('versionsTitle')}</h4>
+        {entry.installation.status !== 'not-installed' && entry.installation.status !== 'provided' && (
+          <p className={css.meta}>{t('versionManageInstalled')}</p>
+        )}
         <ul className={css.versions} aria-label={t('versionsLabel', { name: title })}>
           {entry.versions.map(item => (
             <VersionRow key={item.version} entry={entry} version={item} title={title} t={t} language={language} onInstall={onInstall} />
@@ -354,7 +356,7 @@ function ConfirmDialog({ choice, t, face, onCancel, onConfirm }: {
       footer={(
         <>
           <Button variant="outline" onClick={onCancel}>{t('cancel')}</Button>
-          <Button variant="primary" autoFocus onClick={() => { onConfirm(choice) }}>{t('install')}</Button>
+          <Button variant="primary" data-modal-autofocus onClick={() => { onConfirm(choice) }}>{t('install')}</Button>
         </>
       )}>
       <div className={css.dialogBody}>

@@ -397,12 +397,14 @@ describe('PluginManagerController', () => {
     vi.useFakeTimers()
     onTestFinished(() => { vi.useRealTimers() })
     const { face, state, controller } = bench({
-      setBundleEnabled: vi.fn().mockResolvedValue(ok({ ...APPLIED, application: 'restart-required' })),
+      setBundleEnabled: vi.fn().mockResolvedValue(ok({
+        ...APPLIED, application: 'restart-required', restartReason: 'package-moved', warnings: ['other: restore failed'],
+      })),
     })
     await controller.load()
     face.setEnabled(BUNDLE.name, true)
     await vi.advanceTimersByTimeAsync(0)
-    expect(state().notice?.kind).toBe('restart')
+    expect(state().notice).toMatchObject({ kind: 'restart', reason: 'package-moved', warnings: ['other: restore failed'] })
     const notice = state().notice
     face.refresh()
     expect(state().notice).toBe(notice)
@@ -847,6 +849,25 @@ describe('PluginManagerController', () => {
     second.resolve(ok({ ...APPLIED, application: 'restart-required', restartReason: 'no-hmr', bundle: 'slow' }))
     await vi.waitFor(() => { expect(state().install.phase).toBe('done') })
     expect(state().install).toMatchObject({ installed: 'slow', restartRequired: true, restartReason: 'no-hmr' })
+  })
+
+  it('keeps a cleanup failure visible when cancellation cannot be confirmed', async () => {
+    const pending = deferred<ReturnType<typeof ok<ChangeResult>>>()
+    const { face, state, controller, started } = bench({
+      installBundle: vi.fn().mockReturnValue(pending.promise),
+      cancelInstall: vi.fn().mockResolvedValue(refused('gateway/internal', 'cleanup unconfirmed')),
+    })
+    face.openInstall()
+    face.editInstallSpec('sample')
+    face.runInstall()
+    const requestId = await started()
+    controller.installProgress({ requestId, phase: 'installing' })
+    face.cancelInstall()
+    await vi.waitFor(() => { expect(state().install.phase).toBe('unconfirmed') })
+    pending.resolve(ok(failed({ code: 'operation-error', diagnostic: 'restore failed' })))
+    await vi.waitFor(() => { expect(state().install.phase).toBe('failed') })
+    expect(state().install.failure?.reason).toContain('restore failed')
+    expect(state().notice?.kind).not.toBe('cancelled')
   })
 
   it.each(['too-late', 'not-running', 'offline'] as const)('keeps a stop the Host answered %s apart from a stopped run', async (status) => {
@@ -1837,7 +1858,7 @@ it('installs an absent Official entry directly at the host target and enables it
   expect(state().install.subject).toMatchObject({ selection: true, saveExact: true, version: '2.0.0' })
 })
 
-it.each([true, false])('updates an Official entry with enabled=%s by removing it, then using the same exact installer', async (enabled) => {
+it.each([true, false])('updates an Official entry with enabled=%s through one install without a separate removal', async (enabled) => {
   const installed = { ...CATALOG, availability: 'profile', installed: true, version: '1.0.0', enabled, removable: true } as BundleInfo & HostCatalogFields
   const { controller, plugins, face, state } = bench({ catalog: vi.fn().mockResolvedValue(catalog({ bundles: [installed] })),
     installBundle: vi.fn().mockResolvedValue(ok({ ...APPLIED, bundle: CATALOG.name, application: 'restart-required' })),
@@ -1846,42 +1867,37 @@ it.each([true, false])('updates an Official entry with enabled=%s by removing it
   face.update(CATALOG.name)
   await vi.waitFor(() => { expect(state().install.phase).toBe('done') })
   expect(plugins.inspect).not.toHaveBeenCalled()
-  expect(plugins.removeBundle).toHaveBeenCalledWith(CATALOG.name)
-  expect(plugins.removeBundle.mock.invocationCallOrder[0]).toBeLessThan(plugins.installBundle.mock.invocationCallOrder[0]!)
+  expect(plugins.removeBundle).not.toHaveBeenCalled()
   expect(plugins.installBundle).toHaveBeenCalledWith(CATALOG.installTarget!.spec, {
     enabled, saveExact: true, requestId: state().install.requestId, registry: null,
   })
   expect(state().install.restartRequired).toBe(true)
 })
 
-it('keeps an installed Official entry and installs nothing when its removal for an update fails', async () => {
+it.each(['failed', 'cancelled'] as const)('retains the installed Official entry when an update is %s', async (application) => {
   const installed = { ...CATALOG, availability: 'profile', installed: true, version: '1.0.0', enabled: true, removable: true } as BundleInfo & HostCatalogFields
-  const { controller, plugins, face, state } = bench({ catalog: vi.fn().mockResolvedValue(catalog({ bundles: [installed] })),
-    removeBundle: vi.fn().mockResolvedValue(ok({ ...APPLIED, application: 'failed', error: { code: 'bundle-in-use' } })),
+  const { controller, plugins, face, state } = bench({
+    catalog: vi.fn().mockResolvedValue(catalog({ bundles: [installed] })),
+    installBundle: vi.fn().mockResolvedValue(ok({ ...failed({ code: 'already-installed' }), application })),
   })
   await controller.load()
   face.update(CATALOG.name)
-  await vi.waitFor(() => { expect(state().notice).toMatchObject({ kind: 'failed', action: 'uninstall' }) })
-  expect(plugins.installBundle).not.toHaveBeenCalled()
+  await vi.waitFor(() => {
+    if (application === 'cancelled') expect(state().notice?.kind).toBe('cancelled')
+    else expect(state().install.phase).toBe('failed')
+  })
+  expect(plugins.installBundle).toHaveBeenCalledOnce()
+  expect(plugins.removeBundle).not.toHaveBeenCalled()
+  expect(state().packages.find(pkg => pkg.name === CATALOG.name)).toMatchObject({ installed: true, enabled: true, version: '1.0.0' })
 })
 
-it.each([
-  ['an unreachable Host', () => refused('ERR_REMOTE', 'connection lost')],
-  ['a profile without HMR', () => ok({ ...APPLIED, application: 'failed', error: { code: 'stop-profile' } })],
-] as const)('installs an Official update only after the removal, except over a running bundle of %s', async (kind, answer) => {
-  const installed = { ...CATALOG, availability: 'profile', installed: true, version: '1.0.0', enabled: true, removable: true } as BundleInfo & HostCatalogFields
-  const { controller, plugins, face, state } = bench({ catalog: vi.fn().mockResolvedValue(catalog({ bundles: [installed] })),
-    removeBundle: vi.fn().mockResolvedValue(answer()),
-  })
+it('does not update a protected installed package', async () => {
+  const installed = { ...CATALOG, availability: 'profile', installed: true, version: '1.0.0', removable: false } as BundleInfo & HostCatalogFields
+  const { controller, plugins, face } = bench({ catalog: vi.fn().mockResolvedValue(catalog({ bundles: [installed] })) })
   await controller.load()
   face.update(CATALOG.name)
-  if (kind === 'an unreachable Host') {
-    await vi.waitFor(() => { expect(state().notice).toMatchObject({ kind: 'failed', action: 'uninstall' }) })
-    expect(plugins.installBundle).not.toHaveBeenCalled()
-  } else {
-    // Without HMR a running bundle stays installed, and the installation over it waits for the restart.
-    await vi.waitFor(() => { expect(plugins.installBundle).toHaveBeenCalled() })
-  }
+  expect(plugins.removeBundle).not.toHaveBeenCalled()
+  expect(plugins.installBundle).not.toHaveBeenCalled()
 })
 
 it('preserves the Official exact target and selection when script approval retries an installation', async () => {
@@ -1992,7 +2008,7 @@ it.each([true, false])('replaces a same-version registry package with its source
   await controller.load()
   face.update(entry.name)
   await vi.waitFor(() => { expect(state().install.phase).toBe('done') })
-  expect(plugins.removeBundle).toHaveBeenCalledWith(CATALOG.name)
+  expect(plugins.removeBundle).not.toHaveBeenCalled()
   expect(plugins.installBundle).toHaveBeenCalledWith(spec, { enabled, requestId: state().install.requestId, registry: null })
   expect(state().install.subject).toMatchObject({ kind: 'path', spec, selection: enabled })
   expect(state().install.restartRequired).toBe(true)

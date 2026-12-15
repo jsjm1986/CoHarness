@@ -37,17 +37,17 @@ export DEEPSEEK_API_KEY=sk-your-key-here
 # export DSH_SYSTEM_PROMPT='You are a helpful software engineer assistant.'
 ```
 
-Run one task against an isolated workspace and session directory:
+Choose a separate workspace and data directory for this task.
 
 ```sh
 python examples/jsonrpc-agent/minimal.py \
   --workspace /absolute/path/to/workspace \
-  --session-root /absolute/path/to/sessions \
+  --dsh-home /absolute/path/to/dsh-home \
   --session-id example-001 \
   "Inspect the repository and fix the failing tests."
 ```
 
-The script prints the final assistant response. The session directory receives a JSONL log containing the assembled model requests and tool calls.
+The script prints the final assistant response. The default `sdk-minimal` profile writes session logs to the `sessions` subdirectory of the specified home.
 
 ## Use the SDK in your own program
 
@@ -58,17 +58,17 @@ from pathlib import Path
 
 from deepseek_harness import DeepSeekHarness
 
-config = Path("examples/jsonrpc-agent/minimal.cordis.yml").resolve()
 workspace = Path("/absolute/path/to/workspace").resolve()
-sessions = Path("/absolute/path/to/sessions").resolve()
+home = Path("/absolute/path/to/dsh-home").resolve()
 
 with DeepSeekHarness(
     provider="deepseek-official",
     model="deepseek-v4-flash",
     max_tokens=49_152,
     cwd=str(workspace),
-    session_root=str(sessions),
-    cordis=str(config),
+    profile="sdk-minimal",
+    dsh_home=str(home),
+    patches=(),
 ) as harness:
     result = harness.run(
         "Inspect the repository and fix the failing tests.",
@@ -85,37 +85,29 @@ print(result.final_response)
 | Property | Value |
 |---|---|
 | System prompt | `DSH_SYSTEM_PROMPT`, falling back to `You are a helpful software engineer assistant.` |
-| Model in `minimal.py` | `--model`, then `DSH_MODEL`, then `deepseek-v4-flash` |
-| Model-facing tools | Persistent `bash` (`pwsh` on Windows) and `str_replace_editor` only |
-| Persistent shell timeout | 300 seconds |
-| Editor output limit | 16,000 characters |
-| Context compaction | Disabled |
-| Filesystem | Bare local backend; absolute editor paths may address any path visible to the runtime process |
-| Session persistence | Uncompressed JSONL under `DSH_SESSION_ROOT` |
+| Model | `--model`, then `DSH_MODEL`, then `deepseek-v4-flash` |
+| Persistent shell | `pwsh` on Windows and `bash` elsewhere, with a default timeout of 300 seconds |
+| Session persistence | Uncompressed JSONL under `$DSH_HOME/sessions` |
 
-The composition omits harness identity, workspace prompt text, skills, one-shot Bash, task tools, compaction, and every other model-facing plugin. Sandbox-policy facts are logged as runtime user context rather than appended to the system prompt.
+Select the base configuration with `profile`. Pass one `--patch` per overlay in order, or supply the same paths as the Python `patches` tuple. Use an empty tuple for no invocation patches.
 
 ## Choose workspace and session IDs
 
-`cwd` selects the workspace available to the agent, while `session_root` stores session logs and state. Use a fresh session id for an independent task; reuse an id only when the next call should continue the same conversation and persistent shell state.
+`cwd` selects the workspace. Set `dsh_home` explicitly or provide a nonempty `DSH_HOME`. Use a fresh session ID for each independent task and reuse it to continue a conversation.
 
-The composition uses `danger-full-access`. Run it only inside a disposable checkout or container: the persistent shell and the editor can modify any path allowed to the runtime process. The composition selects `pwsh` on Windows and `bash` elsewhere.
+The `sdk-minimal` profile uses `danger-full-access`. Its persistent shell can modify any path accessible to the runtime process. Use a disposable checkout or container.
 
-The [`jsonrpc-agent` example reference](../../../examples/jsonrpc-agent/README.md) owns the exact composition. The [Python SDK reference](../../../python/sdk/README.md) covers lifecycle, results, notifications, runtime selection, and configuration; the [Cordis primer](../../cordis-primer.md) covers composition syntax.
+The [Python SDK reference](../../../python/sdk/README.md) covers configuration and runtime lifecycle. The [Cordis primer](../../cordis-primer.md) covers composition syntax.
 
 <a id="opt-in-to-str_replace_editor"></a>
 ## Opt in to `str_replace_editor`
 
-The bundled runtime includes `str_replace_editor`, but the `sdk-minimal` profile omits it — and its filesystem provider — from the default Cordis tree. To use it there, save this configuration as `editor.patch.yml`; `insert` adds both the editor and the filesystem provider the minimal profile lacks:
+The `sdk-minimal` profile already provides a local filesystem service. To enable `str_replace_editor`, save the following configuration as `editor.patch.yml`. It adds only the editor.
 
 ```yaml
 - insert:
-    - id: fs-local
-      name: '@deepseek-ai/dsh-fs-local'
-      config:
-        cwd: !!js process.cwd()
     - id: tool-str-replace-editor
       name: '@deepseek-ai/dsh-tool-str-replace-editor'
 ```
 
-Apply it with `dsh --profile sdk-minimal --patch /absolute/path/to/editor.patch.yml`, or put the patch at `$DSH_HOME/profiles/sdk-minimal/cordis.patch.yml` for persistent configuration. On the next runtime launch, model requests include `str_replace_editor` beside the persistent shell. The local filesystem provider resolves relative paths against the runtime working directory and, like the minimal shell, does not confine access to that directory. For the standard `sdk` profile, insert only the editor row so it uses the existing filesystem provider and policies.
+Apply it with `dsh --profile sdk-minimal --patch /absolute/path/to/editor.patch.yml`, or put the patch at `$DSH_HOME/profiles/sdk-minimal/cordis.patch.yml` for persistent configuration. On the next runtime launch, model requests include `str_replace_editor` beside the persistent shell. The local filesystem provider resolves relative paths against the runtime working directory and, like the minimal shell, does not confine access to that directory. The same patch uses the existing filesystem service and policies in the standard `sdk` profile.

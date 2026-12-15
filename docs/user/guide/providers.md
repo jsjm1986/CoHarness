@@ -32,9 +32,9 @@ Discovery follows the selected protocol. `openai-completions` and `openai-respon
 
 ### Image input
 
-A model you enter by hand is treated as text-only until it says otherwise, because nothing can ask an endpoint which modalities it accepts. Attaching an image to such a model is refused before it is sent, naming the model.
+If a model’s declared input types exclude images, the client refuses an image attachment before sending it and identifies the model.
 
-A vision model on a custom provider therefore needs one line. The form has no field for it; add `input` to the model in `$DSH_HOME/settings.yaml`:
+For a custom provider, select **Accepts image input** on the model row and save. This declares support for text and images. It does not verify what the endpoint accepts. You can also declare `input` for that model in `$DSH_HOME/settings.yaml`.
 
 ```yaml
 llm-pi-ai:

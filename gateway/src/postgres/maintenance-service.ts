@@ -39,8 +39,8 @@ export interface ClusterNodeView {
   maintenanceAppliedEpoch: string
   /**
    * Mutating requests and fenced background work the node reports as
-   * in-flight. `-1` means the node's build predates inflight reporting — it
-   * cannot prove it is not writing, so it never counts as quiesced.
+   * in-flight. After the first heartbeat, `-1` means the count is unknown
+   * and only physical isolation can prove quiescence without a new report.
    */
   inflightWrites: number
   /** Instances whose process lifecycle has not confirmed a stopped state. */
@@ -365,10 +365,11 @@ export class PostgresMaintenanceService {
       const fresh = row.heartbeat_age_ms !== null && row.heartbeat_age_ms <= this.staleHeartbeatMs
       const applied = BigInt(row.maintenance_applied_epoch) >= epoch
       const inflight = Number(row.inflight_writes)
-      // Without physical isolation evidence, offline nodes still need confirmed
-      // process stops. A stale Gateway cannot prove its own writes drained.
-      const cold = row.last_heartbeat_at === null
-      const nodeQuiesced = row.externally_fenced || row.active_runtimes === 0 && (row.status === 'offline' || cold || (fresh && applied && inflight === 0))
+      // Only a node that has never reported can still have the initial unknown count.
+      const gatewayDrained = row.last_heartbeat_at === null
+        ? inflight <= 0
+        : inflight === 0 && (fresh ? applied : row.status === 'offline')
+      const nodeQuiesced = row.externally_fenced || (row.active_runtimes === 0 && gatewayDrained)
       if (!nodeQuiesced) quiesced = false
       const report = coharnessReleaseSchema.safeParse(row.release_report)
       return {
@@ -542,10 +543,9 @@ export class PostgresMaintenanceService {
   }
 
   /**
-   * Drain or reactivate one compute node for rolling restarts. `draining`
-   * keeps the node writable until its heartbeat goes stale or it acknowledges
-   * the epoch; `offline` declares it stopped and excludes it from quiesce
-   * accounting.
+   * Drain or reactivate one compute node for rolling restarts. An offline
+   * declaration can retire a stale heartbeat reporting zero writes. A fresh
+   * heartbeat still needs to acknowledge the current maintenance epoch.
    * @param actor - current administrator, or explicit null for the trusted applier.
    * @param nodeId - organization-owned compute node.
    * @param status - reviewed lifecycle declaration.

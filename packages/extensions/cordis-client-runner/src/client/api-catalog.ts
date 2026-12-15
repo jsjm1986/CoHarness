@@ -175,7 +175,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'setSubagentCatalogOpen(parentSessionId: SessionId, open: boolean): void',
-        description: 'Mark whether a catalog menu is consuming live membership updates.',
+        description: 'Report one menu opening or closing a catalog. Each open needs a matching close.',
         parameters: [{ name: 'parentSessionId', description: 'catalog owner.' }, { name: 'open', description: 'current menu state.' }],
       },
       {
@@ -185,17 +185,17 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'completion of the current or newly started refresh.',
       },
       {
-        signature: 'search( query: string, signal: AbortSignal, progress?: (value: SessionSearchProgress) => void, ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>>',
+        signature: 'search( query: string, signal: AbortSignal, progress?: (value: SessionSearchProgress) => void, archived?: boolean, ): Promise<RpcResult<{ items: SessionSearchResultItem[]; hasMore: boolean }>>',
         description: 'Search the Host\'s visible message-content index. Results stay request-local; the list snapshot remains the metadata authority.',
-        parameters: [{ name: 'query', description: 'non-blank literal phrase.' }, { name: 'signal', description: 'cancellation for a superseded search.' }, { name: 'progress', description: 'receives each connected Runtime\'s outcome without waiting for other computers; omitted keeps one final result.' }],
+        parameters: [{ name: 'query', description: 'non-blank literal phrase.' }, { name: 'signal', description: 'cancellation for a superseded search.' }, { name: 'progress', description: 'receives each connected Runtime\'s outcome without waiting for other computers; omitted keeps one final result.' }, { name: 'archived', description: 'include only archived sessions if true, active ones if false, or both if omitted.' }],
         returns: 'bounded results, or a business/transport error.',
       },
       {
-        signature: 'fork(opts: { sessionId: SessionId; atSeq?: number; increaseTitle?: boolean }): Promise<SessionId>',
+        signature: 'fork(opts: { sessionId: SessionId atSeq?: number increaseTitle?: boolean onRenameFailure?: (proposedTitle: string) => void }): Promise<SessionId>',
         description: 'Fork a session from a completed-turn prefix of the source; on resolution the child is in the list store and `open()` can target it.',
-        parameters: [{ name: 'opts', description: 'source session id, the optional event seq anchoring the cut (the boundary is the first turn/end at or after it; an in-log anchor in an open turn is unavailable rather than clipped backward), and whether to increment an inherited durable title before resolving.' }],
-        returns: 'the child session id.',
-        throws: ['when the fork fails, or when a requested child-title rename fails after creation.'],
+        parameters: [{ name: 'opts', description: 'source session id, the optional event seq anchoring the cut (the boundary is the first turn/end at or after it; an in-log anchor in an open turn is unavailable rather than clipped backward), and whether to increment an inherited durable title before resolving. With onRenameFailure, failed naming reports the proposed title and the fork still resolves.' }],
+        returns: 'the published child session id.',
+        throws: ['when creation fails or a naming failure has no handler.'],
       },
       {
         signature: 'scope(id: SessionId): AgentContext | undefined',
@@ -343,9 +343,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the created or idempotently resolved Workspace.',
       },
       {
-        signature: 'pickDirectory(runtimeTarget?: SessionRuntimeTarget | null): Promise<string | null>',
+        signature: 'pickDirectory(runtimeTarget?: SessionRuntimeTarget | null, signal?: AbortSignal): Promise<string | null>',
         description: 'Open the Host\'s native directory picker.',
-        parameters: [{ name: 'runtimeTarget', description: 'captured Runtime; null uses the bootstrap Host, omission uses current selection.' }],
+        parameters: [{ name: 'runtimeTarget', description: 'captured Runtime; null uses the bootstrap Host, omission uses current selection.' }, { name: 'signal', description: 'withdrawal of this picker request.' }],
         returns: 'the selected path, or null when the user cancelled.',
       },
       {
@@ -699,7 +699,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ISession',
-    declaration: 'export interface ISession {\n    publishInteraction(entry: SessionPublishedInteraction): () => void;\n    readonly sessionId: SessionId;\n    readonly projections: ProjectionsFace;\n    readonly hasDurableAdmission?: () => boolean;\n    readonly beginSubmission?: (input: BeginSubmissionInput) => SubmissionHandle;\n    readCallHistory(callId: ToolCallId, signal?: AbortSignal): Promise<ChatSnapshot>;\n    prompt(content: PromptContentPart[], mode: \'queue\' | \'steer\', signal?: AbortSignal, requestId?: RpcId): Promise<RpcResult<{\n        accepted: true;\n    }> | RemoteResult<{\n        accepted: true;\n    }>>;\n    readAttachment(attachmentId: AttachmentIdType): Promise<RpcResult<{\n        attachment: ImageAttachmentRef;\n        data: Uint8Array;\n    }>>;\n    updateQueue(itemId: MessageId, action: QueueAction): Promise<RpcResult<{\n        accepted: true;\n    }>>;\n    cancel(): Promise<RpcResult<{\n        accepted: true;\n    }> | RemoteResult<{\n        accepted: true;\n    }>>;\n    rename(title: string): Promise<RpcResult<{\n        title: string;\n        seq: number;\n    }>>;\n    loadOlder(): Promise<void>;\n    loadHistoryUntil?(targetSeq: number): Promise<boolean>;\n    ensureHistoryDetail(): Promise<void>;\n    command(line: string): Promise<RemoteResult<{\n        matched: boolean;\n    }>>;\n}',
+    declaration: 'export interface ISession {\n    publishInteraction(entry: SessionPublishedInteraction): () => void;\n    readonly sessionId: SessionId;\n    readonly projections: ProjectionsFace;\n    readonly hasDurableAdmission?: () => boolean;\n    readonly beginSubmission?: (input: BeginSubmissionInput) => SubmissionHandle;\n    readCallHistory(callId: ToolCallId, signal?: AbortSignal): Promise<ChatSnapshot>;\n    prompt(content: PromptContentPart[], mode: \'queue\' | \'steer\', signal?: AbortSignal, requestId?: RpcId): Promise<RpcResult<{\n        accepted: true;\n    }> | RemoteResult<{\n        accepted: true;\n    }>>;\n    readAttachment(attachmentId: AttachmentIdType): Promise<RpcResult<{\n        attachment: ImageAttachmentRef;\n        data: Uint8Array;\n    }>>;\n    updateQueue(itemId: MessageId, action: QueueAction): Promise<RpcResult<{\n        accepted: true;\n    }>>;\n    cancel(): Promise<RpcResult<{\n        accepted: true;\n    }> | RemoteResult<{\n        accepted: true;\n    }>>;\n    rename(title: string, options?: {\n        preserveForkNumber?: boolean;\n    }): Promise<RpcResult<{\n        title: string;\n        seq: number;\n    }>>;\n    loadOlder(): Promise<void>;\n    loadHistoryUntil?(targetSeq: number): Promise<boolean>;\n    ensureHistoryDetail(): Promise<void>;\n    command(line: string): Promise<RemoteResult<{\n        matched: boolean;\n    }>>;\n}',
   },
   {
     name: 'KeyedHooksSources',
@@ -1091,7 +1091,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ThemeSnapshot',
-    declaration: 'export interface ThemeSnapshot {\n    preference: ThemePreference;\n    fontSizes: FontSizes;\n    fontFamilies: FontFamilies;\n    active: ThemeDefinition;\n    themes: readonly ThemeDefinition[];\n    revision: number;\n    projectOverride?: \'light\' | \'dark\';\n}',
+    declaration: 'export interface ThemeSnapshot {\n    preference: ThemePreference;\n    fontSizes: FontSizes;\n    unconfirmedSizes?: readonly FontRole[];\n    fontFamilies: FontFamilies;\n    active: ThemeDefinition;\n    themes: readonly ThemeDefinition[];\n    revision: number;\n    projectOverride?: \'light\' | \'dark\';\n}',
   },
   {
     name: 'ThemeTokenModes',

@@ -82,6 +82,10 @@ async function setup() {
 describe('present', () => {
   it('declares binary files without reading or copying contents, and records one delivery', async () => {
     const { ctx, owner, root, execute, fiber } = await setup()
+    const description: unknown = expect.stringContaining('at most 2 per call')
+    expect(ctx.tools.get('present', owner)?.parameters).toMatchObject({
+      properties: { files: { description } },
+    })
     const data = Uint8Array.of(80, 75, 0, 255)
     await writeFile(join(root, '报告.docx'), data)
     const read = vi.spyOn(ctx.fs, 'readBytes')

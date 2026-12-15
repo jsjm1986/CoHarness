@@ -32,10 +32,11 @@ async function desktopFile(root: string, id: string, directory = root): Promise<
  * @param signal - caller cancellation.
  * @param run - native command runner.
  * @param env - XDG and locale settings.
+ * @param display - load icons only for the application list.
  * @returns registered applications with the desktop's default marked.
  */
 export async function linuxFileApplications(
-  path: string, signal: AbortSignal, run: NativeCommandRunner, env: NodeJS.ProcessEnv,
+  path: string, signal: AbortSignal, run: NativeCommandRunner, env: NodeJS.ProcessEnv, display: boolean,
 ): Promise<readonly NativeFileApplication[]> {
   const info = await run('gio', ['info', '-a', 'standard::content-type', path], signal, 'hidden')
   const mime = /standard::content-type:\s*(\S+)/.exec(info.stdout)?.[1]
@@ -56,9 +57,9 @@ export async function linuxFileApplications(
     }
     if (entryPath === null) continue
     const fields = desktopEntryFields(await readFile(entryPath, 'utf8'))
-    const name = fields[`Name[${locale}]`] ?? fields[`Name[${locale.replace(/_.*/, '')}]`] ?? fields.Name
-    if (name === undefined || fields.Hidden === 'true') continue
-    const icon = fields.Icon === undefined ? null : await desktopApplicationIcon(fields.Icon, directories)
+    const name = fields[`Name[${locale}]`] || fields[`Name[${locale.replace(/_.*/, '')}]`] || fields.Name
+    if (!name || fields.Hidden === 'true') continue
+    const icon = !display || fields.Icon === undefined ? null : await desktopApplicationIcon(fields.Icon, directories)
     applications.push({ id: entryPath, name, default: id === preferred,
       icon: icon === null ? null : `data:${icon.contentType};base64,${icon.bytes.toString('base64')}` })
   }

@@ -1,5 +1,6 @@
 import { GatewayInputError } from '../input-error.ts'
 import { createHash, randomBytes } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { PoolClient } from 'pg'
 import { decimalToMicros, microsToDecimal } from '../money.ts'
 import { ExecutionIdentityError, verifyExecutionAttribution, type PersonalExecutionWriteFence } from '../execution-identity.ts'
@@ -19,6 +20,7 @@ import type {
   ModelRegistrationReport,
   ModelRegistrationRow,
   ModelRow,
+  ModelWrite,
   RuntimeModelPolicy,
   RuntimeModelProvider,
   UsageContributorReport,
@@ -37,7 +39,7 @@ import type {
   UserQuotaView,
   RoleQuotaView,
 } from '../model-governance.ts'
-import { ORGANIZATION_PROVIDER_PATTERN, ProjectModelSettingsConflictError } from '../model-governance.ts'
+import { ORGANIZATION_PROVIDER_PATTERN, ProjectModelSettingsConflictError, registrationReceipt } from '../model-governance.ts'
 import { OrganizationModelCredentialCipher } from '../organization-model-credentials.ts'
 import { ModelUsageRejection, usageCount, usageText } from '../model-usage-rejection.ts'
 import { modelEndpointCandidates } from '@deepseek-ai/dsh-llm/discovery'
@@ -1092,7 +1094,11 @@ export class PostgresModelGovernanceService {
   }
 
   async listModels(): Promise<ModelRow[]> {
-    const result = await this.context.pool.query<{
+    return this.catalogRows(this.context.pool)
+  }
+
+  private async catalogRows(queryable: Queryable, target?: Pick<ModelRow, 'provider' | 'model'>): Promise<ModelRow[]> {
+    const result = await queryable.query<{
       provider: string
       model: string
       display_name: string
@@ -1119,7 +1125,9 @@ export class PostgresModelGovernanceService {
       LEFT JOIN LATERAL (SELECT * FROM harness.model_prices p
         WHERE p.model_id=m.id ORDER BY p.effective_at DESC,p.id DESC LIMIT 1) p ON true
       WHERE m.organization_id=$1 AND provider.source='managed' AND provider.status <> 'archived'
-      ORDER BY m.provider_key,m.model_key`, [this.context.organizationId])
+        ${target === undefined ? '' : 'AND m.provider_key=$2 AND m.model_key=$3'}
+      ORDER BY m.provider_key,m.model_key`, target === undefined ? [this.context.organizationId]
+      : [this.context.organizationId, target.provider, target.model])
     return result.rows.map(row => ({
       provider: row.provider,
       model: row.model,
@@ -1134,10 +1142,7 @@ export class PostgresModelGovernanceService {
     }))
   }
 
-  async upsertModel(input: Omit<ModelRow, 'adminAllowed' | 'userAllowed'> & {
-    adminAllowed?: boolean
-    userAllowed?: boolean
-  }, actorUserId?: number): Promise<void> {
+  async upsertModel(input: ModelWrite, actorUserId?: number): Promise<void> {
     const provider = nonEmpty(input.provider, 'provider')
     const model = nonEmpty(input.model, 'model')
     const prices = [
@@ -1156,6 +1161,9 @@ export class PostgresModelGovernanceService {
         throw new GatewayInputError(`legacy catalog provider ${provider} cannot accept model changes`)
       }
       if (configuredProvider.status === 'archived') throw new GatewayInputError(`provider ${provider} is archived`)
+      if (input.expected !== undefined && !isDeepStrictEqual((await this.catalogRows(client, { provider, model }))[0], input.expected)) {
+        throw new Error('settings-conflict')
+      }
       const catalog = await client.query<{ id: string }>(`INSERT INTO harness.model_catalog(
         organization_id,provider_id,provider_key,model_key,display_name,enabled
       ) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(organization_id,provider_key,model_key) DO UPDATE SET
@@ -1878,10 +1886,13 @@ export class PostgresModelGovernanceService {
         microsToDecimal(companyCost),
       ])
       if (inserted.rows.length === 0) return { inserted: false, alerts: 0 }
-      return {
-        inserted: true,
-        alerts: await this.evaluateAlerts(client, subject, monthOf(event.occurredAt, this.timeZone), billingOwner),
-      }
+      const month = monthOf(event.occurredAt, this.timeZone)
+      // The totals query needs a fresh READ COMMITTED snapshot after the previous
+      // receipt for this owner and month commits. Acquire the lock separately.
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+        `usage-alerts:${this.context.organizationId}:${subject.kind}:${billingOwner}:${month}`,
+      ])
+      return { inserted: true, alerts: await this.evaluateAlerts(client, subject, month, billingOwner) }
     })
   }
 
@@ -1906,11 +1917,16 @@ export class PostgresModelGovernanceService {
     if (!modelAction && event.model !== undefined) throw new ModelUsageRejection('provider registration events cannot name a model')
     const user = await internalUserId(this.context.pool, this.context.organizationId, subject.id)
     if (user === null) throw new ModelUsageRejection(`unknown user ${String(subject.id)}`)
+    const receipt = registrationReceipt(user, event)
     const inserted = await this.context.pool.query<{ event_id: string }>(`INSERT INTO harness.model_registration_events(
       event_id,organization_id,user_id,occurred_at,received_at,provider_key,model_key,action,scope
-    ) VALUES($1,$2,$3,to_timestamp($4/1000.0),now(),$5,$6,$7,$8)
+    ) SELECT $1,$2::uuid,$3::uuid,to_timestamp($4/1000.0),now(),$5::text,$6::text,$7,$8
+      WHERE NOT $9::boolean OR NOT EXISTS (
+        SELECT 1 FROM harness.model_registration_events
+        WHERE organization_id=$2 AND user_id=$3 AND provider_key=$5 AND model_key IS NOT DISTINCT FROM $6
+      )
       ON CONFLICT(organization_id,event_id) DO NOTHING RETURNING event_id`, [
-      event.eventId, this.context.organizationId, user, event.occurredAt, provider, model, event.action, event.scope,
+      receipt.key, this.context.organizationId, user, event.occurredAt, provider, model, event.action, event.scope, receipt.baseline,
     ])
     return { inserted: inserted.rows.length !== 0 }
   }

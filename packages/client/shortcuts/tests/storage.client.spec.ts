@@ -38,6 +38,29 @@ it('syncs same-origin updates, rejects stale drafts, and releases the storage li
   } finally { adapter.dispose() }
 })
 
+it.each([true, false])('rejects a competing save from the same revision with Web Locks %s', async (supported) => {
+  let queue = Promise.resolve<unknown>(undefined)
+  const request = vi.fn((_name: string, run: () => Promise<unknown>) => {
+    queue = queue.then(run)
+    return queue
+  })
+  const owner = Object.assign({ localStorage } as Window, {
+    navigator: supported ? { locks: { request } } : {},
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  })
+  const tabs = [webShortcutStorage(owner, 'macos', vi.fn()), webShortcutStorage(owner, 'macos', vi.fn())]
+  const other = 'other' as ShortcutCommandId
+  try {
+    const drafts = await Promise.all(tabs.map(tab => tab.get([...definitions, { id: other, defaults: {} }])))
+    const results = await Promise.all(tabs.map((tab, i) =>
+      tab.edit({ type: 'set', id: i === 0 ? id : other, binding: null }, drafts[i]!.revision)))
+    expect(results.map(result => result.status)).toEqual(['saved', 'stale'])
+    expect(results[1]!.snapshot.document.profiles['web:macos']).toEqual({ [id]: null })
+    expect(request).toHaveBeenCalledTimes(supported ? 2 : 0)
+  } finally { for (const tab of tabs) tab.dispose() }
+})
+
 it('retains drafts after quota failure and refuses to replace future data', async () => {
   let latest!: ShortcutConfigSnapshot
   const adapter = webShortcutStorage(window, 'windows', (value) => { latest = value })

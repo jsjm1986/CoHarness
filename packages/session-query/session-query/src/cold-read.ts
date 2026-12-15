@@ -7,6 +7,8 @@ import type { SessionHandleReadResult } from '@deepseek-ai/dsh-session-persisten
 
 /** A stored session log balanced for read-only viewing. */
 export interface ColdSessionLog {
+  /** Revision of the stored prefix before synthetic closers, when the read handle supplied one. */
+  readonly revision?: SessionHandleReadResult['revision']
   /** Aliasing state of the persisted events; synthetic closers are locally owned. */
   readonly eventState: SessionSeedEventState
   /** The stored header, fixed when the read handle opened. */
@@ -49,6 +51,7 @@ export async function readColdSessionLog(
   await handle.close()
   const { events } = read
   return {
+    ...read.revision === undefined ? {} : { revision: read.revision },
     eventState: read.eventState,
     header: handle.header,
     inheritedEventCount: handle.inheritedEventCount,

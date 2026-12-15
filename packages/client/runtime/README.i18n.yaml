@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/runtime/README.md
 document:
-  en: 52dd0fa8b256f9e03cf8bcbf622284e43706e637
-  zh: a73ea7f3419ed56e3a28e09de374f1f581d7a665
+  en: b879796f3bd3448b1f1778e7b7017b6669f1b3f5
+  zh: 411082f1fd3d634cd87ab9bcb0e94e4bf80a15c3
 /:
   en: d263c68503f0be45
   zh: 30efb3c4272dfe51
@@ -21,8 +21,8 @@ document:
   en: b97d5db5069cb63d
   zh: de13327130c7a78d
 /deepseek-ai-dsh-client-runtime/workspace-file-resources:
-  en: 9869f5c97dbd3de4
-  zh: eea935329285daf8
+  en: f78d3bbd14426c7e
+  zh: ba31a4793db3e114
 /deepseek-ai-dsh-client-runtime/slot-declaration-injection:
   en: d09f86355b89e9a4
   zh: a00a28e4d51ca12d
@@ -30,17 +30,17 @@ document:
   en: 3d265501767d4488
   zh: 3cef16ad446c37be
 /deepseek-ai-dsh-client-runtime/workspace-and-session-lists:
-  en: 6f337aee481e4622
-  zh: 5a6c80dce40c00f2
+  en: d20512c13034998c
+  zh: b22728c298f83834
 /deepseek-ai-dsh-client-runtime/new-session-and-the-blank-mirror:
-  en: 61cdcbfec2f28c2f
-  zh: e1ef10bdff398b31
+  en: 65a4d7d5cd70355b
+  zh: 89563b6d40c5e539
 /deepseek-ai-dsh-client-runtime/pending-queue-projection:
-  en: 93c5ef2eefe3adb8
-  zh: bc20afb7a5a39240
+  en: 6bc50879171062e9
+  zh: 516c1c57dce36b3c
 /deepseek-ai-dsh-client-runtime/conversation-assembly:
-  en: b43548574bfb3b45
-  zh: 384816ab0e216223
+  en: d1c6c01677b11898
+  zh: f018be83cf14fd4c
 /deepseek-ai-dsh-client-runtime/trajectory-request-data:
   en: 1a4fe6e625fc5d45
   zh: f7764e9e60515564
@@ -48,14 +48,14 @@ document:
   en: ef8677c504234d1e
   zh: f55f099d83b5f29c
 /deepseek-ai-dsh-client-runtime/session-title-projection:
-  en: 86212eead7b05fe6
-  zh: f33af8dd6c703c2d
+  en: d3efc74b37a35074
+  zh: 349709887d23a18c
 /deepseek-ai-dsh-client-runtime/model-retry-projection:
   en: e472dc78fced7c60
   zh: d2896b4efcbb0d61
 /deepseek-ai-dsh-client-runtime/session-forking:
-  en: a0e4ab2c701ce8a9
-  zh: c481733cab9fb623
+  en: 883eb41ab78af09b
+  zh: 2260488342308932
 /deepseek-ai-dsh-client-runtime/session-model-selection:
   en: 0a6c40b5fd403b6d
   zh: f991b0f557544294

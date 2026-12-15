@@ -195,6 +195,15 @@ function finalNode(
   }
 }
 
+function recordAttemptTiming(
+  state: AssistantState,
+  event: SessionEvent<'assistant/attempt'>,
+): AssistantState {
+  if (state.firstTokenTime !== undefined) return state
+  const firstTokenTime = assistantStreamFirstTokenTime(event.data.stream)
+  return firstTokenTime === undefined ? state : { ...state, firstTokenTime }
+}
+
 function settleMessage(
   state: AssistantState,
   match: ConversationMatch,
@@ -217,6 +226,11 @@ function fallbackState(context: ConversationNodeContext<AssistantState>): Assist
     if (match.event.type === 'assistant/live-chunk') {
       state ??= initialState(match.event.data.turn, match.event.data.step)
       state = updateChunk(state, match.event.data.chunk, match.event.seq, match.event.time)
+      continue
+    }
+    if (match.event.type === 'assistant/attempt') {
+      state ??= initialState(match.event.data.turn, match.event.data.step)
+      state = recordAttemptTiming(state, match.event)
       continue
     }
     if (match.event.type === 'assistant/message') {
@@ -293,6 +307,7 @@ export const assistantDefinition: ConversationNodeDefinition<AssistantState> = {
   match: (event) => {
     if (event.type === 'step/start') return { id: `${event.data.turn}:${event.data.step}`, role: 'start' }
     if (event.type === 'assistant/live-chunk'
+      || event.type === 'assistant/attempt'
       || (event.type === 'assistant/message' && isAppendSurfaceEvent(event))) {
       return { id: `${event.data.turn}:${event.data.step}`, role: 'update' }
     }
@@ -309,6 +324,7 @@ export const assistantDefinition: ConversationNodeDefinition<AssistantState> = {
     if (match.event.type === 'assistant/live-chunk') {
       return updateChunk(context.state, match.event.data.chunk, match.event.seq, match.event.time)
     }
+    if (match.event.type === 'assistant/attempt') return recordAttemptTiming(context.state, match.event)
     if (match.event.type === 'assistant/message') return settleMessage(context.state, match, match.event)
     if (match.event.type === 'llm/retry') {
       return resetForRetry(context.state)

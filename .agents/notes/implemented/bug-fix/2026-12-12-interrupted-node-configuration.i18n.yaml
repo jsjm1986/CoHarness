@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-interrupted-node-configuration.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-interrupted-node-configuration.md
+document:
+  en: 5436c94535f36a3564e9df73bc2d5e36dca52d2a
+  zh: 03cc88f6c622a726c971a4953b220b4c2225f6ed
+/agent-note-verify-interrupted-node-configuration-changes:
+  en: 2dd6033fefbb3413
+  zh: 30f5608f55d27096
+/agent-note-verify-interrupted-node-configuration-changes/problem:
+  en: d4216ad55bd9d135
+  zh: b509745900a0bf7d
+/agent-note-verify-interrupted-node-configuration-changes/decision:
+  en: e568e0a0128ace4b
+  zh: dee8b1e8f0702dca
+/agent-note-verify-interrupted-node-configuration-changes/alternatives-considered:
+  en: f670d1749f8896af
+  zh: 2cc7f394b2aed3bf
+/agent-note-verify-interrupted-node-configuration-changes/consequences:
+  en: 5fe42446ae062842
+  zh: 5695c9dc67301879

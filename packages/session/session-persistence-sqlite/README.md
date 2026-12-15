@@ -44,11 +44,11 @@ Each event accepts up to 256 MiB of UTF-8 `data` and 1,000,000 source references
 
 SQLite Session storage rejects creation with a managed SSH target. Use the deployment’s JSONL or Gateway persistence for Sessions bound to managed SSH.
 
-A pristine database initializes at schema 21. Opening rejects foreign application identities, non-pristine unversioned files, other SQLite schema versions, and incompatible schema objects. SQLite schema upgrades require an explicit offline conversion. The [schema 20 conversion tools](../../../.agents/notes/implemented/architecture/2026-08-29-session-sqlite-schema20.md) support their documented v18/v20 pair.
+A pristine database initializes at schema 21. Opening rejects foreign application identities, non-pristine unversioned files, other SQLite schema versions, and incompatible schema objects. SQLite schema upgrades require an explicit offline conversion. The [schema 20 conversion tools](../../../.agents/notes/implemented/architecture/2026-08-29-session-sqlite-schema20.md) support their documented v18/v20 pair. The offline v20 reader expands packed text, reasoning and tool-call deltas before checking event sequence numbers. Schema 21 rejects packed rows.
 
 Every mutation checks the application identity, format version, schema cookie, and external-write version inside its write transaction. The first write on a connection, a changed schema cookie, or a commit from another connection requires validating the ordered schema definitions. Whitespace-equivalent definitions remain compatible. Runtime statements and pragmas live in packaged `.sql` resources.
 
-Logical Session format migration is separate from the database schema. The provider publishes migrated headers and events together in one transaction guarded by the inspected source revision. It returns the revision of that exact successor.
+Logical Session format migration is separate from the database schema. The provider publishes migrated headers and events together in one transaction guarded by the inspected source revision. It returns the revision of that exact successor. A first page that publishes the migration binds its continuation cursor to the committed successor.
 
 <a id="configuration-schemastery"></a>
 ## Configuration (schemastery)
@@ -88,7 +88,7 @@ Provider cache reuse depends on the reconstructed history, current envelope, and
 
 - **SQLite-specific design** — this implementation draws on [morlay/session-persistence-rdb](https://github.com/morlay/session-persistence-rdb). Other relational backends and configurable schemas are out of scope.
 - **Synchronous compression** — Node's SQLite and Zstandard calls block the JavaScript thread; the 4 KiB threshold limits per-frame work for small records.
-- **Busy waits block the event loop** — SQLite waits inside synchronous `DatabaseSync` calls; only a busy journal-mode transition yields between attempts, and the open-relative cutoff prevents another attempt rather than interrupting an active call.
+- **Busy waits block the event loop** — SQLite waits inside synchronous `DatabaseSync` calls; only a busy journal-mode transition yields between attempts, and the open-relative cutoff prevents another attempt rather than interrupting an active call. Concurrent callers share an open attempt. After a busy or locked result the next call may try again. Ownership and schema failures persist for the lifetime of the store.
 - **Insert-only appends** — the provider offers no background historical compaction.
 
 

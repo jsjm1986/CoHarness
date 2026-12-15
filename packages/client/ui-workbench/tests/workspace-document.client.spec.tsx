@@ -137,10 +137,17 @@ it.each([
   ['invalid-document', 'invalid'], ['unsupported-format', 'invalid'], ['timeout', 'timeout'],
   ['busy', 'busy'], ['source-changed', 'changed'], ['failed', 'failed'], ['invalid-output', 'failed'],
 ] as const)('localizes Office %s while preserving the retry action', async (reason, message) => {
-  const read = vi.fn<ReadWorkspaceDocument>().mockRejectedValueOnce(new WorkspaceResourceError(`office/${reason}`, 'internal diagnostic'))
-    .mockResolvedValueOnce(pdf())
+  const error = new WorkspaceResourceError(`office/${reason}`, 'internal diagnostic')
+  const read = vi.fn<ReadWorkspaceDocument>().mockRejectedValueOnce(error)
+  // A source change during preparation permits one version-pinned retry before the alert.
+  if (reason === 'source-changed') read.mockRejectedValueOnce(error)
+  read.mockResolvedValueOnce(pdf())
   const h = harness(read)
   await waitFor(() => { expect(h.getByRole('alert').textContent).toBe(officeEn[message]) })
+  if (reason === 'source-changed') {
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(read.mock.calls[1]![0].version).toBe('v1')
+  }
   expect(h.queryByTestId('pdf')).toBeNull()
   fireEvent.click(h.getByRole('button', { name: 'Reload' }))
   await waitFor(() => { expect(h.getByTestId('pdf')).toBeTruthy() })
@@ -159,8 +166,13 @@ it('routes document reads to the explicit project and rejects missing or failed 
   expect(renderOffice).toHaveBeenCalledWith({ sessionId: id, path: request.path, version: 'v1', priority: 'foreground' }, signal)
   await expect(readers.readDocument({ resource: input.resource, bytes: undefined }, signal)).resolves.toEqual(pdf())
   expect(renderOffice).toHaveBeenLastCalledWith({ sessionId: id, path: request.path, priority: 'foreground' }, signal)
-  const binary = { ...input, resource: { ...input.resource, path: 'report.pdf' } }
+  const binary = { ...input, resource: { ...input.resource, path: 'report.pdf' }, bytes: 6 }
   await expect(readers.readDocument(binary, signal)).resolves.toEqual(pdf())
+  for (const text of ['a', 'ab']) {
+    const bytes = btoa(text)
+    readBytes.mockResolvedValueOnce({ result: { ok: true, value: { ...pdf(), bytes, eof: true } } })
+    await expect(readers.readDocument({ ...binary, bytes: text.length }, signal)).resolves.toMatchObject({ bytes })
+  }
   await expect(readers.readDocument({ ...binary, bytes: undefined }, signal)).rejects.toThrow('known size')
   await expect(readers.readDocument({ resource: binary.resource, bytes: 10 }, signal)).rejects.toThrow('source version')
   await expect(createWorkspacePreviewReaders(undefined).readDocument(input, signal)).rejects.toThrow('live runtime')
@@ -168,6 +180,34 @@ it('routes document reads to the explicit project and rejects missing or failed 
   expect(isWorkspaceDocument('report.PDF')).toBe(true)
   expect(isWorkspaceDocument('document.docx')).toBe(true)
   expect(isWorkspaceDocument('notes.md')).toBe(false)
+})
+
+it('assembles pinned PDF windows by byte offset and rejects inconsistent reads', async () => {
+  const readBytes = vi.fn<(input: unknown) => Promise<unknown>>()
+  const connection = Object.assign({} as ConnectionHandle, { api: { workspaceFiles: { readBytes } } })
+  const { readDocument } = createWorkspacePreviewReaders(connection)
+  const signal = new AbortController().signal
+  const input = { resource: { ...request, path: 'report.pdf' }, version: 'v1', bytes: 6 }
+  const chunk = (text: string, eof: boolean, version = 'v1') =>
+    readBytes.mockResolvedValueOnce({ result: { ok: true, value: { bytes: btoa(text), version, eof } } })
+
+  chunk('PD', false)
+  chunk('F v1', true)
+  await expect(readDocument(input, signal)).resolves.toEqual(pdf())
+  expect(readBytes.mock.calls.map(([args]) => args)).toEqual([0, 2].map(offset => ({
+    sessionId: id, path: 'report.pdf', version: 'v1', maxFileBytes: 6, offset,
+  })))
+  chunk('PD', false)
+  chunk('F', true)
+  await expect(readDocument(input, signal)).rejects.toThrow('complete file contents')
+  chunk('PD', false)
+  chunk('F v2', true, 'v2')
+  await expect(readDocument(input, signal)).rejects.toMatchObject({ code: 'workspace-file/stale-version' })
+  chunk('', false)
+  await expect(readDocument(input, signal)).rejects.toThrow('no progress')
+  chunk('PD', false)
+  chunk('F v1!', true)
+  await expect(readDocument(input, signal)).rejects.toMatchObject({ code: 'workspace-file/too-large' })
 })
 
 it('rejects incomplete PDF data and preserves document and permission failure categories', async () => {
@@ -180,7 +220,7 @@ it('rejects incomplete PDF data and preserves document and permission failure ca
   const binary = { ...input, resource: { ...request, path: 'report.pdf' } }
   readBytes.mockResolvedValueOnce({ result: { ok: false, error: { code: 'access-revoked', message: 'Permission removed' } } })
   await expect(readDocument(binary, signal)).rejects.toMatchObject({ code: 'access-revoked', message: 'Permission removed' })
-  readBytes.mockResolvedValueOnce({ result: { ok: true, value: { ...pdf(), eof: false } } })
+  readBytes.mockResolvedValueOnce({ result: { ok: true, value: { ...pdf(), eof: true } } })
   await expect(readDocument(binary, signal)).rejects.toThrow('complete file contents')
   renderOffice.mockResolvedValueOnce({ result: { ok: false, error: { code: 'document-error', message: 'Unsupported document', details: { reason: 'invalid-document' } } } })
   await expect(readDocument(input, signal)).rejects.toMatchObject({ code: 'office/invalid-document', message: 'Unsupported document' })

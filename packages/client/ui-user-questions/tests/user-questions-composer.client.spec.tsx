@@ -207,15 +207,18 @@ describe('QuestionComposer', () => {
     }
   })
 
-  it('treats Enter on an unselected option as submit, without selecting it', () => {
+  it('allows Enter to activate the focused option without submitting the recommendation', () => {
     const { carrier, answer } = wait([{
-      id: 'mode', question: 'Which mode?', options: [{ label: 'Alpha' }, { label: 'Beta' }],
+      id: 'mode', question: 'Which mode?', options: [{ label: 'Alpha (recommended)' }, { label: 'Beta' }],
     }])
     render(<QuestionComposer matched={carrier} {...kit} />)
-    const option = screen.getByRole('radio', { name: 'Alpha' })
-    expect(fireEvent.keyDown(option, { key: 'Enter' })).toBe(false)
-    expect(option.getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByRole('status').textContent).toBe('请先完成这道问题。')
+    const option = screen.getByRole('radio', { name: 'Beta' })
+    const recommended = screen.getByRole('radio', { name: 'Alpha' })
+    expect(recommended.getAttribute('aria-checked')).toBe('true')
+    expect(fireEvent.keyDown(option, { key: 'Enter' })).toBe(true)
+    fireEvent.click(option)
+    expect(option.getAttribute('aria-checked')).toBe('true')
+    expect(recommended.getAttribute('aria-checked')).toBe('false')
     expect(answer).not.toHaveBeenCalled()
   })
 

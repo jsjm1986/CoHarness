@@ -141,7 +141,16 @@ describe('WorkspaceBrowser', () => {
     fireEvent.click(search)
     const input = screen.getByPlaceholderText('搜索会话…')
     expect(document.activeElement).toBe(input)
+    fireEvent.change(input, { target: { value: 'note' } })
+    fireEvent.compositionStart(input)
     fireEvent.keyDown(input, { key: 'Escape' })
+    fireEvent.compositionEnd(input)
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+    fireEvent.keyDown(input, { key: 'Escape', keyCode: 229 })
+    expect((input as HTMLInputElement).value).toBe('note')
+    expect(document.activeElement).toBe(input)
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect((input as HTMLInputElement).value).toBe('')
     expect(document.activeElement).toBe(search)
     expect(search.getAttribute('aria-expanded')).toBe('false')
     expect(input.getAttribute('aria-hidden')).toBe('true')
@@ -958,7 +967,7 @@ describe('WorkspaceBrowser', () => {
     })
     fireEvent.dragStart(old, { dataTransfer: dragData() })
     fireDrag(mid, 'drop', 180)
-    expect(b.store.getSnapshot().sessionOrderByAccount.alpha).toEqual(['blank', 'mid', 'old'])
+    await waitFor(() => { expect(b.store.getSnapshot().sessionOrderByAccount.alpha).toEqual(['blank', 'mid', 'old']) })
     expect(insertSessionBefore).toHaveBeenCalledWith(wid('alpha'), sid('old'), undefined)
 
     rerender(b, {
@@ -1084,7 +1093,7 @@ describe('WorkspaceBrowser', () => {
 
       await act(async () => { await vi.advanceTimersByTimeAsync(250) })
 
-      expect(searchSessions).toHaveBeenCalledWith('waterfall token', expect.any(AbortSignal), expect.any(Function))
+      expect(searchSessions).toHaveBeenCalledWith('waterfall token', expect.any(AbortSignal), expect.any(Function), false)
       expect(screen.getByText('Research notes')).toBeTruthy()
       expect(screen.getByText('Research Workspace')).toBeTruthy()
       expect(screen.getByText('…the waterfall token appears here…')).toBeTruthy()
@@ -1116,7 +1125,7 @@ describe('WorkspaceBrowser', () => {
       expect(input.value).not.toContain('\0')
       await act(async () => { await vi.advanceTimersByTimeAsync(250) })
       expect(searchSessions).toHaveBeenCalledOnce()
-      expect(searchSessions).toHaveBeenCalledWith(expected, expect.any(AbortSignal), expect.any(Function))
+      expect(searchSessions).toHaveBeenCalledWith(expected, expect.any(AbortSignal), expect.any(Function), false)
     } finally {
       vi.useRealTimers()
     }
@@ -1498,7 +1507,7 @@ describe('WorkspaceBrowser', () => {
       .toEqual(['one', 'two', 'three', 'loose'])
   })
 
-  it('drags a pinned row by moving its position in the complete Session sequence', () => {
+  it('drags a pinned row by moving its position in the complete Session sequence', async () => {
     const insertSessionBefore = vi.fn(async () => {})
     const sessions = sessionState([
       summary('one', 4), summary('two', 3), summary('three', 2), summary('four', 1),
@@ -1526,9 +1535,7 @@ describe('WorkspaceBrowser', () => {
     fireEvent.dragStart(two, { dataTransfer: dragData() })
     fireDrag(one, 'dragOver', 105)
     fireDrag(one, 'drop', 105)
-    // The drop writes the complete account sequence: the pinned block moves
-    // inside itself while saved member positions outside it stay untouched.
-    expect(b.store.getSnapshot().sessionOrderByAccount.alpha).toEqual(['three', 'two', 'one', 'four'])
+    await waitFor(() => { expect(b.store.getSnapshot().sessionOrderByAccount.alpha).toEqual(['three', 'two', 'one', 'four']) })
     expect(screen.getAllByRole('treeitem').slice(1).map(row => row.textContent)).toEqual([
       expect.stringContaining('two'), expect.stringContaining('one'),
       expect.stringContaining('three'), expect.stringContaining('four'),
@@ -1729,28 +1736,25 @@ describe('WorkspaceBrowser', () => {
     expect(insertSessionBefore).toHaveBeenCalledWith(wid('alpha'), sid('one'), undefined)
   })
 
-  it('logs and keeps the order when the reorder call rejects', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      const insertSessionBefore = vi.fn(async () => { throw new Error('stale anchor') })
-      const sessions = sessionState([summary('one', 2), summary('two', 1)])
-      mount({
-        useSessions: hook(sessions),
-        useWorkspaces: hook(workspaceState([workspace('alpha', ['one', 'two'])])),
-        insertSessionBefore,
-      })
-      fireEvent.click(screen.getByText('alpha'))
-      const [one, two] = screen.getAllByRole('treeitem').slice(1) as [HTMLElement, HTMLElement]
-      two.getBoundingClientRect = () => ({
-        top: 150, bottom: 184, left: 0, right: 200, width: 200, height: 34, x: 0, y: 150, toJSON: () => ({}),
-      })
-      const dataTransfer = dragData()
-      fireEvent.dragStart(one, { dataTransfer })
-      fireDrag(two, 'drop', 180)
-      await waitFor(() => { expect(warn).toHaveBeenCalledWith('session reorder rejected:', expect.any(Error)) })
-    } finally {
-      warn.mockRestore()
-    }
+  it('discards a rejected manual order and reports that the change was not saved', async () => {
+    const pending = Promise.withResolvers<undefined>()
+    const b = mount({
+      useSessions: hook(sessionState([summary('one', 2), summary('two', 1)])),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['one', 'two'])])),
+      insertSessionBefore: () => pending.promise,
+    })
+    fireEvent.click(screen.getByText('alpha'))
+    const [one, two] = screen.getAllByRole('treeitem').slice(1) as [HTMLElement, HTMLElement]
+    two.getBoundingClientRect = () => new DOMRect(0, 150, 200, 34)
+    fireEvent.dragStart(one, { dataTransfer: dragData() })
+    fireDrag(two, 'drop', 180)
+    expect(screen.getAllByRole('treeitem')[1]?.textContent).toContain('two')
+    expect(b.store.getSnapshot().sessionOrderByAccount.alpha).toEqual(['one', 'two'])
+    await act(async () => { pending.reject(new Error('stale anchor')) })
+    expect(screen.getByRole('alert').textContent).toContain(zh['orderBy.saveFailed'])
+    rerender(b, { useWorkspaces: hook(workspaceState([workspace('alpha', ['one', 'two'])])) })
+    expect(screen.getAllByRole('treeitem')[1]?.textContent).toContain('one')
+    expect(b.store.getSnapshot().sessionOrderByAccount.alpha).toEqual(['one', 'two'])
   })
 
   it('renames a workspace through the row menu dialog', async () => {
@@ -1918,6 +1922,37 @@ describe('personal computer groups', () => {
     nodeId: `computer-${n}` as never, nodeName: `电脑 ${n}` })
   const directory = (count: number): WorkspaceListState => ({ ...workspaceState([]), directoryState: 'ready',
     computerGroups: Array.from({ length: count }, (_, i) => ({ runtime: target(i + 1), status: 'active', observedState: 'stopped', syncedAt: null, items: [] })) })
+
+  it.each([1, 2])('checks rename conflicts against the target Runtime when Beta is on Runtime %i', (owner) => {
+    const a = workspace('alpha', [], 'Alpha'), b = workspace('beta', [], 'Beta')
+    mount({ useWorkspaces: hook({ ...workspaceState([a, b]), workspaceRuntimeIds: {
+      [a.workspaceId]: target(1).runtimeId, [b.workspaceId]: target(owner).runtimeId,
+    } }) })
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '重命名' }))
+    fireEvent.change(screen.getByLabelText('工作区名称'), { target: { value: ' Beta ' } })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '重命名' }).disabled).toBe(owner === 1)
+  })
+
+  it('retries the failed continuation on the same computer and clears the retry button', async () => {
+    const state = directory(2)
+    const loadComputerRows = vi.fn<NonNullable<WorkspaceBrowserProps['loadComputerRows']>>()
+      .mockRejectedValueOnce(new Error('Page unavailable')).mockResolvedValue(undefined)
+    mount({
+      useWorkspaces: hook({
+        ...state,
+        computerGroups: (state.computerGroups ?? []).map(group => ({ ...group, syncedAt: '2026-01-02T00:00:00Z', conversationsCursor: 'page-2' })),
+      }),
+      loadComputerRows,
+    })
+    fireEvent.click(screen.getByRole('button', { name: '电脑 2' }))
+    fireEvent.click(screen.getByRole('button', { name: '更多工作区与对话' }))
+    fireEvent.click(await screen.findByRole('button', { name: '重试' }))
+    await waitFor(() => { expect(screen.queryByRole('button', { name: '重试' })).toBeNull() })
+    expect(loadComputerRows.mock.calls.map(([runtime, more]) => [runtime.runtimeId, more])).toEqual([
+      ['runtime-2', true], ['runtime-2', true],
+    ])
+  })
 
   it('bounds twenty computers, searches the directory, and expands without creating any conversation', () => {
     const start = vi.fn(async () => {}), refresh = vi.fn(async () => {})

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-historical-session-markers.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-historical-session-markers.md
+document:
+  en: 5f8269195669fe24e774990b5e4edeb8424bd99e
+  zh: 6c7d3e606a9490b150aeaf3ee1fe5ce16fb6f3ef
+/agent-note-preserve-inherited-cuts-and-extension-metadata:
+  en: 534ecf127d7d7075
+  zh: be3af48a9c51b3fc
+/agent-note-preserve-inherited-cuts-and-extension-metadata/problem:
+  en: 0a1c600122a85d54
+  zh: 11cf4429e99c6128
+/agent-note-preserve-inherited-cuts-and-extension-metadata/decision:
+  en: a4f4e9298af1b85f
+  zh: bdf0236903099b4b
+/agent-note-preserve-inherited-cuts-and-extension-metadata/alternatives-considered:
+  en: fce808cec789dcae
+  zh: c4f4f817acbc4264
+/agent-note-preserve-inherited-cuts-and-extension-metadata/consequences:
+  en: a132fa6a52f2316a
+  zh: 03702562ea8409e4

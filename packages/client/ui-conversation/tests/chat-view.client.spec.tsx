@@ -24,6 +24,7 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { createChatStore } from '../src/client/stores.ts'
+import { ChatSnapshotBuilder } from '../src/client/conversation-nodes/chat-snapshot-builder.ts'
 import { presentationPolicyFor } from '../src/client/presentation-policy.ts'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
 import { en, zh } from '../src/client/locales.ts'
@@ -487,6 +488,81 @@ describe('Focused Chat disclosures', () => {
     expect(view.queryByRole('tooltip')).toBeNull()
   })
 
+  const markers = [
+    { turn: 1, startSeq: 0, endSeq: 5 },
+    { turn: 2, startSeq: 10, endSeq: 15 },
+    { turn: 3, startSeq: 20, endSeq: 25 },
+  ]
+  const historyNavigation: ConversationSnapshot['historyNavigation'] = {
+    state: 'ready', asOfSeq: 25, totalTurns: 3, items: markers, truncated: false, error: null,
+  }
+
+  function residentChat(...turns: number[]) {
+    const resident = markers.filter(item => turns.includes(item.turn))
+    const chat = chatSnapshotFixture({
+      nodes: resident.map(({ turn, startSeq }) => ({ ...user(startSeq + 1, `Question ${turn}`), turn })),
+      turnStarts: new Map(resident.map(item => [item.turn, item.startSeq])),
+      turnEnds: new Map(resident.map(item => [item.turn, item.endSeq])),
+    })
+    return new ChatSnapshotBuilder().replace({ nodes: chat.nodes.values(), timeline: chat.timeline })
+  }
+
+  function openActivity(h: ReturnType<typeof makeHarness>, seq: number) {
+    const requests = createSnapshotStore<{ seq: number; nonce: number } | undefined>({ seq, nonce: 1 })
+    const ack = vi.fn()
+    const view = render(<h.ChatView {...h.props} useRevealTarget={bindSnapshotSelector(requests)} ackReveal={ack} />)
+    return { requests, ack, view }
+  }
+
+  it.each([
+    { initial: 'empty', turns: [], reached: true },
+    { initial: 'recent', turns: [3], reached: true },
+    { initial: 'incomplete', turns: [1, 3], reached: true },
+    { initial: 'recent and the first load fails', turns: [3], reached: false },
+  ])('waits for the requested activity row when the initial index is $initial', async ({ turns, reached }) => {
+    const chat = residentChat(...turns)
+    const h = makeHarness({ chat, hasMore: true })
+    const page = Promise.resolve(reached)
+    h.loadHistoryUntil.mockReturnValue(page)
+    const { ack, view } = openActivity(h, 13)
+    expect(ack).not.toHaveBeenCalled()
+    expect(h.loadHistoryUntil).not.toHaveBeenCalled()
+    act(() => { h.set({ chat, historyNavigation }) })
+    await act(async () => { await page })
+    expect(h.loadHistoryUntil).toHaveBeenCalledExactlyOnceWith(10)
+    expect(ack).not.toHaveBeenCalled()
+    act(() => { h.set({ chat: residentChat(1, 2, 3) }) })
+    expect(view.getByRole('button', { name: '跳转到第 2 轮' }).getAttribute('aria-current')).toBe('true')
+    expect(ack).toHaveBeenCalledOnce()
+    act(() => { h.set({ chat: residentChat(1, 2, 3) }) })
+    expect(ack).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a failed activity jump pending until a newer request selects a resident turn', async () => {
+    const h = makeHarness({ chat: residentChat(2, 3), historyNavigation })
+    const failed = Promise.resolve(false)
+    h.loadHistoryUntil.mockReturnValue(failed)
+    const { requests, ack, view } = openActivity(h, 0)
+    await act(async () => { await failed })
+    expect(h.loadHistoryUntil).toHaveBeenCalledExactlyOnceWith(0)
+    expect(ack).not.toHaveBeenCalled()
+    act(() => { requests.set({ seq: 15, nonce: 2 }) })
+    expect(ack).toHaveBeenCalledOnce()
+    act(() => { h.set({ chat: residentChat(1, 2, 3) }) })
+    expect(view.getByRole('button', { name: '跳转到第 2 轮' }).getAttribute('aria-current')).toBe('true')
+    expect(ack).toHaveBeenCalledOnce()
+  })
+
+  it('lets a newer rail selection supersede a pending activity jump', () => {
+    const h = makeHarness({ chat: residentChat(2, 3), historyNavigation })
+    const { ack, view } = openActivity(h, 1)
+    const second = view.getByRole('button', { name: '跳转到第 2 轮' })
+    fireEvent.click(second)
+    act(() => { h.set({ chat: residentChat(1, 2, 3) }) })
+    expect(second.getAttribute('aria-current')).toBe('true')
+    expect(ack).not.toHaveBeenCalled()
+  })
+
   it('renders turn process counts and toggles the collapsed state', () => {
     const setOpen = vi.fn()
     const chat = chatSnapshotFixture({ turnEnds: new Map([[1, 9]]) })
@@ -609,6 +685,27 @@ describe('Focused Chat disclosures', () => {
     ]
     return chatSnapshotFixture({ nodes, turnEnds: input.turnEnds ?? new Map([[1, 6]]) })
   }
+
+  it('folds inline reasoning without hiding the answer when the turn has no other process evidence', () => {
+    const h = makeHarness({
+      nodes: [user(1, 'Question'), {
+        ...assistant(2, 'Answer'),
+        blocks: [{ kind: 'reasoning', text: 'Review' }, { kind: 'text', text: 'Answer' }],
+      }],
+      turnEnds: new Map([[1, 3]]),
+    })
+    const view = render(<h.ChatView {...h.props} />)
+    const toggle = view.getByRole('button', { name: '已完成' })
+    expect(view.queryByRole('button', { name: '已完成分析' })).toBeNull()
+    expect(view.getByText('Answer').closest('[hidden]')).toBeNull()
+    fireEvent.click(toggle)
+    fireEvent.click(view.getByRole('button', { name: '已完成分析' }))
+    expect(view.getByRole('button', { name: /思考/ })).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(view.queryByRole('button', { name: '已完成分析' })).toBeNull()
+    expect(view.queryByRole('button', { name: /思考/ })).toBeNull()
+    expect(view.getByText('Answer').closest('[hidden]')).toBeNull()
+  })
 
   it('collapses mounted child disclosures when the process window folds and reopens', () => {
     const h = makeHarness({ chat: foldedTurnChat() })
@@ -1075,8 +1172,8 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     const statuses = view.getAllByRole('status')
     expect(statuses.map(status => status.textContent)).toEqual([
-      '本轮运行失败API key is invalidAUTH',
-      '本轮运行失败plugin exploded',
+      '本轮运行失败 API key is invalidAUTH',
+      '本轮运行失败 plugin exploded',
     ])
   })
 
@@ -1088,7 +1185,7 @@ describe('ChatView', () => {
     )] })
     const view = render(<h.ChatView {...h.props} />)
     expect(view.getAllByRole('status').map(status => status.textContent)).toEqual([
-      '本轮运行失败会话暂时无法保存，请稍后重试；如果问题持续，请联系管理员。',
+      '本轮运行失败 会话暂时无法保存，请稍后重试；如果问题持续，请联系管理员。',
     ])
     expect(view.queryByText('UNKNOWN')).toBeNull()
   })
@@ -2423,6 +2520,42 @@ describe('ChatView', () => {
       vi.restoreAllMocks()
     }
   })
+
+  it('selects the Turn of a reasoning segment while saving its distinct scroll anchor', () => {
+    const firstQuestion = { ...user(1, 'First'), turn: 1 }
+    const secondQuestion = { ...user(5, 'Second'), turn: 2 }
+    const chat = chatSnapshotFixture({
+      nodes: [firstQuestion, {
+        ...assistant(2, 'Answer'),
+        blocks: [{ kind: 'reasoning', text: 'Analysis' }, { kind: 'text', text: 'Answer' }],
+      }, secondQuestion, assistant(6, 'Recent', 2)],
+      turnStarts: new Map([[1, 0], [2, 4]]),
+      turnEnds: new Map([[1, 3], [2, 7]]),
+    })
+    const h = makeHarness({ chat: new ChatSnapshotBuilder().replace({ nodes: chat.nodes.values(), timeline: chat.timeline }) })
+    const view = render(<h.ChatView {...h.props} />)
+    const [toggle] = view.getAllByRole('button', { name: /^已完成/ })
+    if (!toggle) throw new Error('Expected a completed Turn')
+    fireEvent.click(toggle)
+    const second = view.getByRole('button', { name: '跳转到第 2 轮' })
+    fireEvent.click(second)
+    expect(second.getAttribute('aria-current')).toBe('true')
+    const scroller = view.container.querySelector('[class*="scroll"]') as HTMLDivElement
+    installScrollMetrics(scroller, 1_000, 300)
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 300, left: 0, right: 400 } as DOMRect)
+    const row = view.container.querySelector<HTMLElement>('[data-chat-group-part]:not([data-chat-group-part="response"])')
+    if (row === null) throw new Error('Missing reasoning row')
+    expect(row.dataset.chatAnchorKey).not.toBe(row.dataset.chatNodeKey)
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [row] })
+    try {
+      readerScroll(scroller, 100)
+      expect(h.chatScroll.read()?.anchorKey).toBe(row.dataset.chatAnchorKey)
+      expect(view.getByRole('button', { name: '跳转到第 1 轮' }).getAttribute('aria-current')).toBe('true')
+    } finally {
+      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
+    }
+  })
+
 
   it('resolves a hit-tested point to its containing row, never a hidden one', () => {
     const h = makeHarness({ nodes: [user(1, 'q'), assistant(2, 'a')] })

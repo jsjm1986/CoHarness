@@ -34,7 +34,7 @@ export interface RedactedSecret {
 
 /** A value with every `role('secret')` field removed, plus the removal record. */
 export interface RedactedValue {
-  /** Detached copy of the input with secret fields absent. */
+  /** Value with secret fields omitted. It may share references with the input. */
   value: unknown
   /**
    * Every reachable secret position: object properties always (even unset, so
@@ -102,7 +102,7 @@ function secretAncestors<Node>(
 /**
  * Remove serialized defaults from every schema node that can contain a secret.
  * @param schema - serialized schemastery schema envelope.
- * @returns a detached envelope with secret-containing defaults removed.
+ * @returns a copy for envelopes with a `refs` record, or the original input otherwise.
  */
 export function redactSchemaDefaults(schema: unknown): unknown {
   if (!isRecord(schema) || !isRecord(schema.refs)) return schema
@@ -225,7 +225,7 @@ function walk(
  * @param schema - live schemastery schema describing the value.
  * @param value - the value to strip; `undefined` yields an empty record with
  *   object-property secret slots still enumerated.
- * @returns the stripped detached value and the ordered secret positions.
+ * @returns the stripped value, which may share references with the input, and the ordered secret positions.
  */
 export function redactSecrets(schema: z<never>, value: unknown): RedactedValue {
   const secrets: RedactedSecret[] = []

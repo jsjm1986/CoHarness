@@ -22,3 +22,18 @@ it('falls back to the system clock when no marker can be created', () => {
     expect(new ModuleFiles().now()).toBeGreaterThanOrEqual(before)
   } finally { created.mockRestore() }
 })
+
+it.each(['writeFileSync', 'statSync'] as const)('falls back to the clock and removes the directory after %s fails', (method) => {
+  const created = vi.spyOn(fs, 'mkdtempSync')
+  const failed = vi.spyOn(fs, method).mockImplementationOnce(() => { throw new Error('marker unavailable') })
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1234)
+  try {
+    expect(new ModuleFiles().now()).toBe(1234)
+    expect(failed).toHaveBeenCalledOnce()
+    expect(fs.existsSync(created.mock.results[0]?.value as string)).toBe(false)
+  } finally {
+    clock.mockRestore()
+    failed.mockRestore()
+    created.mockRestore()
+  }
+})

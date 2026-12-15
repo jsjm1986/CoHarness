@@ -173,7 +173,7 @@ export function citationSnippets(blocks: readonly ContentBlock[]): Map<string, s
  *
  * @param response - the parsed Messages response body.
  * @returns the normalized result with deduped, snippet-joined sources.
- * @throws {@link WebError} when native search produced no result block.
+ * @throws {@link WebError} when native search omitted its result block or returned errors without usable sources.
  */
 export function mapAnthropicResponse(response: AnthropicResponse): WebSearchResult {
   const blocks = response.content ?? []
@@ -190,8 +190,10 @@ export function mapAnthropicResponse(response: AnthropicResponse): WebSearchResu
   const snippets = citationSnippets(blocks)
   const seen = new Set<string>()
   const sources: WebSearchSource[] = []
+  let failed = false
   for (const block of resultBlocks) {
     for (const item of block.content ?? []) {
+      if (item.type === 'web_search_result_error') failed = true
       if (item.type !== 'web_search_result' || item.url.length === 0 || seen.has(item.url)) continue
       seen.add(item.url)
       const snippet = snippets.get(item.url)
@@ -202,6 +204,9 @@ export function mapAnthropicResponse(response: AnthropicResponse): WebSearchResu
         ...item.page_age != null && item.page_age.length > 0 ? { publishedAt: item.page_age } : {},
       })
     }
+  }
+  if (sources.length === 0 && failed) {
+    throw new WebError('DeepSeek web search failed without returning sources.', 'WEB_PROVIDER_ERROR')
   }
   return { sources, truncated: false }
 }

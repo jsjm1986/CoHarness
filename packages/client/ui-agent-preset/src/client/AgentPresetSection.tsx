@@ -174,6 +174,15 @@ function CardDescription({ text }: { text: string }): ReactNode {
   )
 }
 
+/** Keep the original diagnostic in the card title and localize known preset errors here. */
+function brokenPresetText(reason: string, t: (key: AgentPresetSettingsKey) => string): string {
+  const yamlPrefix = 'the composition is not valid YAML: '
+  if (reason.startsWith(yamlPrefix)) return t('brokenYaml') + ' ' + reason.slice(yamlPrefix.length)
+  if (reason.startsWith('the composition file agent.cordis.yml is missing')) return t('brokenMissing')
+  if (reason === 'the composition file agent.cordis.yml cannot be read') return t('brokenUnreadable')
+  return reason
+}
+
 /**
  * The locale key naming why the namespace refuses this browser's writes.
  * @param reason - the mirror's writable reason, when it reported one.
@@ -240,7 +249,7 @@ export function AgentPresetSection(props: AgentPresetSectionProps): ReactNode {
       <button
         type="button"
         className={css.creatorButton}
-        disabled={!state.authorable || state.policySaving}
+        disabled={!state.showPicker || !state.authorable || state.policySaving}
         title={state.authorable ? undefined : t('duplicateUnavailable')}
         onClick={() => {
           props.startCreatorDraft?.()
@@ -322,7 +331,7 @@ export function AgentPresetSection(props: AgentPresetSectionProps): ReactNode {
                         aria-pressed={row.isDefault}
                         disabled={row.isDefault
                         || (row.broken === undefined
-                          && (state.policySaving || !state.policyWritable))}
+                          && (!state.showPicker || state.policySaving || !state.policyWritable))}
                         aria-disabled={row.broken !== undefined}
                         // Without this the name is the whole card read aloud —
                         // title, badge, description, id.
@@ -348,7 +357,11 @@ export function AgentPresetSection(props: AgentPresetSectionProps): ReactNode {
                         <CardDescription text={text.description ?? t('noDescription')} />
                         {row.broken === undefined
                           ? null
-                          : <span className={css.cardBrokenReason} role="alert">{row.broken}</span>}
+                          : (
+                            <span className={css.cardBrokenReason} role="alert">
+                              {brokenPresetText(row.broken, t)}
+                            </span>
+                          )}
                         <code className={css.cardId}>{row.id}</code>
                       </button>
                       <div className={css.cardFoot}>

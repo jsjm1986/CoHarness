@@ -86,7 +86,7 @@ describe('open-in-app browser half', () => {
     await fiber.dispose()
   })
 
-  it('publishes an empty availability list when the host read fails, and launches reject on HTTP errors', async () => {
+  it('allows retry when the host read fails, and launches reject on HTTP errors', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
       if (String(input).includes('open-in-app/apps')) throw new Error('down')
       return new Response('', { status: 502 })
@@ -95,7 +95,7 @@ describe('open-in-app browser half', () => {
     const entry = ctx.slots.entries('conversation.session.header.utilities')[0]
     const injected = (entry?.inject as unknown as () => OpenInAppActionInjected)()
     await vi.waitFor(() => {
-      expect(injected.hooks.openInAppApps.getSnapshot()).toEqual([])
+      expect(injected.hooks.openInAppApps.getSnapshot()).toBe('failed')
     })
     await expect(injected.launch('finder', '/w/dir')).rejects.toThrow('open failed: HTTP 502')
     await fiber.dispose()

@@ -5,6 +5,7 @@ import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { clientBuildEnvironmentDefines } from '../../scripts/client-build-environment.ts'
+import { withClientTitle } from './src/client-document-title.ts'
 import { productWebBundleIsolation } from './product-isolation.ts'
 
 const src = (rel: string): string => fileURLToPath(new URL(rel, import.meta.url))
@@ -14,23 +15,18 @@ const STANDALONE_ERROR = 'apps/web is not a standalone application: bare Vite ca
 const DEFAULT_CLIENT_TITLE = 'COHARNESS'
 const LOCAL_FAVICON_ASSET = 'favicon-coharness.svg'
 
-/** Escape build-time text before placing it in the HTML title element. */
-function escapeHtmlText(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
-
 /**
  * Project the public build title and profile-specific install assets into the
  * browser bundle. Local builds use CoHarness assets; the official profile
  * retains its explicitly selected DeepSeek Harness title and mark.
  */
 function clientDocumentTitle(): Plugin {
-  const title = escapeHtmlText(process.env.DSH_CLIENT_TITLE ?? DEFAULT_CLIENT_TITLE)
+  const title = process.env.DSH_CLIENT_TITLE ?? DEFAULT_CLIENT_TITLE
   const official = process.env.DSH_CLIENT_BUILD_PROFILE === 'official'
   return {
     name: 'dsh-client-document-title',
     transformIndexHtml(html) {
-      return html.replace('<title>CoHarness</title>', `<title>${title}</title>`)
+      return withClientTitle(html, title)
     },
     writeBundle(options) {
       // Vite copies public files after the Rollup asset hook. Select the
@@ -44,7 +40,7 @@ function clientDocumentTitle(): Plugin {
           name?: string
           short_name?: string
         }
-        value.name = process.env.DSH_CLIENT_TITLE ?? DEFAULT_CLIENT_TITLE
+        value.name = title
         value.short_name = official ? 'DSH' : 'COHARNESS'
         writeFileSync(manifestPath, `${JSON.stringify(value, null, 2)}\n`)
       }
@@ -131,8 +127,8 @@ const FONT_EXTENSIONS: readonly string[] = ['.woff2', '.woff', '.ttf']
 function npmPackageOf(id: string): string | undefined {
   const parts = id.split('/node_modules/')
   if (parts.length === 1) return undefined
-  const [first, second] = parts[parts.length - 1].split('/')
-  if (first.startsWith('.')) return undefined // .pnpm store segment, not a package
+  const [first, second] = parts.at(-1)?.split('/') ?? []
+  if (first === undefined || first.startsWith('.')) return undefined // .pnpm store segment, not a package
   if (first.startsWith('@')) return second === undefined ? undefined : `${first}/${second}`
   return first
 }

@@ -262,6 +262,13 @@ describe('parseAnsiLines: erase and column arithmetic', () => {
     expect(onlySpan(`100%\r${ESC}[0KOK`)).toEqual({ text: 'OK', style: undefined })
   })
 
+  it.each(['', '0'])('clears both halves when erasing from the second wide cell with %sK', (mode) => {
+    expect(onlySpan(`a中\b${ESC}[${mode}K`).text).toBe('a ')
+    expect(onlySpan(`a中\b${ESC}[${mode}Kx`).text).toBe('a x')
+    expect(onlySpan(`a中z\b${ESC}[${mode}K`).text).toBe('a中')
+  })
+
+
   it('erases the whole line for the 2K form and to the cursor for 1K', () => {
     expect(onlySpan(`ab\r${ESC}[2Kxy`)).toEqual({ text: 'xy', style: undefined })
     // 1K clears left of the cursor without moving it, so those columns read as

@@ -30,6 +30,7 @@ function handle(message) {
       }))
       break
     case 'textDocument/definition':
+      // This fixture covers the response and its display. It does not check the requested file or cursor position.
       process.stdout.write(frame({ id: message.id, result: [location(0), location(1)] }))
       break
     case 'shutdown':

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/ralph-bundle/README.md
 document:
-  en: 19096c82b35381cabee08bec722f720b38e98e34
-  zh: f58d7ac9f8db87eac0ee24a65504e66a22a35e1c
+  en: dd646e7526596e2ebd81826222d2885ab5f2b048
+  zh: f855daa816b1283b9b5746b2ba2a88e777b28021
 /:
   en: 471abb0843949bd8
   zh: 57662fb79022166e
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 988e839059414d27
 /deepseek-ai-dsh-experimental-ralph-bundle/use-this-package:
-  en: bb91c59b7a474054
-  zh: 2ae97c4106a71c74
+  en: 47e2785a6319f11f
+  zh: 320b322ce0f2fd8b
 /deepseek-ai-dsh-experimental-ralph-bundle/understand-the-implementation:
   en: 0708f2aea3ce4b19
   zh: 5061386389e978be

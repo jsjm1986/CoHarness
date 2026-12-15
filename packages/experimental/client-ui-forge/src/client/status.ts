@@ -1,6 +1,6 @@
 /** Status derivations shared by the header entry, the change request cards, and the changes view. */
 
-import type { ChangeRequestCheck, ChangeRequestSnapshot, ChecksRollup } from '@deepseek-ai/dsh-experimental-forge/types'
+import type { ChangeRequestCheck, ChangeRequestSnapshot, ChecksRollup, ForgeRepository } from '@deepseek-ai/dsh-experimental-forge/types'
 import type { ForgePanelChangeRequest, ForgePanelState } from '../types.ts'
 import type { ForgePanelKey } from './locales.ts'
 
@@ -136,15 +136,23 @@ export function defaultExpanded(entries: readonly ForgePanelChangeRequest[]): Re
   return new Set(open.length === 1 ? open.map(entry => entry.url) : [])
 }
 
+/** Match the case-insensitive repository fields used by the host's changeRequestKey. */
+function sameRepository(a: ForgeRepository, b: ForgeRepository): boolean {
+  return a.forge.toLowerCase() === b.forge.toLowerCase() && a.host.toLowerCase() === b.host.toLowerCase()
+    && a.owner.toLowerCase() === b.owner.toLowerCase() && a.name.toLowerCase() === b.name.toLowerCase()
+}
+
 /**
- * Find the open change request, drafts included, whose head is the checked-out branch.
+ * Find an open change request, drafts included, for the checked-out repository and branch.
  * @param state - panel state of the Session.
- * @returns the change request, or undefined without one or while HEAD is detached.
+ * @returns the matching request, or undefined without a known repository, branch or match.
  */
 export function openChangeRequestOf(state: ForgePanelState): ForgePanelChangeRequest | undefined {
   const branch = state.checkout.state === 'ready' ? state.checkout.checkout.branch : null
-  if (branch === null) return undefined
-  return state.changeRequests.find(entry => entry.snapshot?.state === 'open' && entry.snapshot.headBranch === branch)
+  const repository = state.repository
+  if (branch === null || repository === null) return undefined
+  return state.changeRequests.find(({ ref, snapshot }) => snapshot?.state === 'open' && snapshot.headBranch === branch
+    && ref !== null && sameRepository(ref.repository, repository) && sameRepository(snapshot.ref.repository, repository))
 }
 
 /**

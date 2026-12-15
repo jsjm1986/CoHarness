@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-web-caller-cancellation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-web-caller-cancellation.md
+document:
+  en: f9f28f77dec03241b8b5a2b58e5a58db7ed429c4
+  zh: 6cd019ce8bfcce20d6f44ce6b550beb7a436d750
+/agent-note-web-caller-cancellation:
+  en: 528e87ff1af2dfcb
+  zh: fade7d3d7b018309
+/agent-note-web-caller-cancellation/problem:
+  en: 08af18c1910523f0
+  zh: c002cb1dd26b9775
+/agent-note-web-caller-cancellation/decision:
+  en: 1fa356188ea330e6
+  zh: d33b925fce0a17d1
+/agent-note-web-caller-cancellation/alternatives-considered:
+  en: 3a4d952d5d77fb74
+  zh: c7ab99a08659e054
+/agent-note-web-caller-cancellation/consequences:
+  en: 31ca29c024a8dc4f
+  zh: beda1f9a7b37fc3d

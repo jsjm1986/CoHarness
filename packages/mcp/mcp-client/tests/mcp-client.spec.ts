@@ -1093,7 +1093,7 @@ describe('tool execution', () => {
     expect(result.isError).toBe(true)
     expect(result.content[0]).toEqual({
       type: 'text',
-      text: 'Error: [image unavailable: image/png; this result was not admitted to durable model context; raw image data remains available to programmatic callers]',
+      text: 'Error: [image omitted from MCP error]',
     })
   })
 

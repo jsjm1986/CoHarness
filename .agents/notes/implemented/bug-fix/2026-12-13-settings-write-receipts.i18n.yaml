@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-settings-write-receipts.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-settings-write-receipts.md
+document:
+  en: c3faacd69e92274e6538ab3ae0dedbb749211d56
+  zh: ad254dbcabfa04bb98f8dbbd80d93d0e461691a1
+/agent-note-settings-acknowledgments-after-writer-cleanup:
+  en: 648adeebd714cc0a
+  zh: 22aa3336addf65bd
+/agent-note-settings-acknowledgments-after-writer-cleanup/problem:
+  en: 765a1c2b5e57207e
+  zh: 3952e308b9ce0c06
+/agent-note-settings-acknowledgments-after-writer-cleanup/decision:
+  en: 73ebc2af9cedecf3
+  zh: f22aee0a6325f349
+/agent-note-settings-acknowledgments-after-writer-cleanup/alternatives-considered:
+  en: 87671dc5f2520656
+  zh: ede77fb4844fcc4d
+/agent-note-settings-acknowledgments-after-writer-cleanup/consequences:
+  en: ee216d4242a54384
+  zh: 7f7a58a9cf9ecfc9

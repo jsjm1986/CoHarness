@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-directory-page-limits.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-directory-page-limits.md
+document:
+  en: 11f8b8e5c24a5d023982dcdf362086e5a7ad94bc
+  zh: 8c4bd65fee5c8ef1d91c1911aaa494c9666aec19
+/agent-note-folder-and-file-pagination:
+  en: 0870e1eb3314bd24
+  zh: 58b5c3423fa7794e
+/agent-note-folder-and-file-pagination/problem:
+  en: 9ca6a78307901b9d
+  zh: bd9c97c91c8439ea
+/agent-note-folder-and-file-pagination/decision:
+  en: 9a5dea3b84deb824
+  zh: 67404fe141d9d5ab
+/agent-note-folder-and-file-pagination/alternatives-considered:
+  en: 4f545e9f6c71e56c
+  zh: b0ba4c02d629d71d
+/agent-note-folder-and-file-pagination/consequences:
+  en: b6c802e44408da78
+  zh: 1bc588cb1698997b

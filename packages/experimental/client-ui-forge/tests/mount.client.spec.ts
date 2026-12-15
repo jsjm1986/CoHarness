@@ -558,6 +558,14 @@ describe('mountForgePanel tab actions', () => {
     await f.dispose()
   })
 
+  it('reports a failed copy when the host has no clipboard writer', async () => {
+    const f = await fixture()
+    f.tab(S1).copyText('example')
+    await settle()
+    expect(f.notice()).toMatchObject({ key: 'toast.copyFailed', tone: 'failure' })
+    await f.dispose()
+  })
+
   it('copies a checkout path to the clipboard and confirms it', async () => {
     const f = await fixture()
     const writeText = vi.fn(async (_text: string) => {})

@@ -1,6 +1,7 @@
 /** Shortcut reference copy; only implemented operations appear in the catalog. */
 export const zh = {
   'edit-label': '修改{command}快捷键',
+  'desktop-record-help': 'Tab 可录入。单按 Esc 退出，不保存。',
   record: '按下快捷键', 'record-help': '松开组合键即保存。Tab 切换操作，Esc 退出录键。',
   'web-help': '浏览器可用组合：Mod+/、Mod+Shift+,、Mod+Shift+.。Mod 在 Mac 上为 Command，其他系统为 Ctrl。',
   'unsupported-key': '暂不支持这个按键。', reserved: '此组合由系统或文本编辑操作保留。',
@@ -9,6 +10,8 @@ export const zh = {
   'macos-web-help': '可设置 Command+/、Command+,、Command+反斜杠、Control+反引号、Command+Option+按键或 Command+Shift+按键。也支持三个或四个不同修饰键的组合。浏览器或系统占用的组合可能无法送达页面。',
   'windows-web-help': '可设置 Ctrl+/、Ctrl+,、Ctrl+Alt+按键或 Ctrl+Shift+按键。也支持三个或四个不同修饰键的组合。浏览器或系统占用的组合可能无法送达页面。',
   'unsupported-browser': '此浏览器暂不支持该组合。', conflict: '已被「{commands}」占用',
+  'saved-refresh': '快捷键已保存，但列表更新失败。请重新加载应用。',
+  'save-unknown': '无法确认保存状态。请重新加载应用并核对快捷键。',
   saved: '已修改', clear: '移除', 'retry-save': '重试保存', reset: '恢复默认',
   'reset-all': '恢复全部默认', 'modified-count': '{count} 项已自定义',
   'reset-title': '恢复全部默认快捷键？',
@@ -36,6 +39,7 @@ export const zh = {
 /** Typed English counterpart. */
 export const en: Record<keyof typeof zh, string> = {
   'edit-label': 'Edit shortcut for {command}',
+  'desktop-record-help': 'Tab is recordable. Press Esc alone to cancel.',
   record: 'Press a shortcut', 'record-help': 'Release the keys to save. Tab moves between actions; Esc cancels.',
   'web-help': 'Browser combinations: Mod+/, Mod+Shift+,, Mod+Shift+.. Mod is Command on Mac and Ctrl elsewhere.',
   'unsupported-key': 'This key is not supported.', reserved: 'This combination is reserved for system or text editing actions.',
@@ -44,6 +48,8 @@ export const en: Record<keyof typeof zh, string> = {
   'macos-web-help': 'Use Command+/, Command+,, Command+Backslash, Control+Backquote, Command+Option+key, or Command+Shift+key. Combinations with three or four distinct modifiers are also supported. Browser or system shortcuts may not reach the page.',
   'windows-web-help': 'Use Ctrl+/, Ctrl+,, Ctrl+Alt+key, or Ctrl+Shift+key. Combinations with three or four distinct modifiers are also supported. Browser or system shortcuts may not reach the page.',
   'unsupported-browser': 'This browser does not support this combination yet.', conflict: 'Already used by “{commands}”',
+  'saved-refresh': 'Shortcuts saved. The list could not refresh. Reload the app to see your changes.',
+  'save-unknown': 'Save status unknown. Reload the app and check the shortcuts.',
   saved: 'Modified', clear: 'Remove', 'retry-save': 'Retry save', reset: 'Restore default',
   'reset-all': 'Restore all defaults', 'modified-count': '{count} customized',
   'reset-title': 'Restore all default shortcuts?',

@@ -89,7 +89,7 @@ export function apply(ctx: ClientContext): void {
     ctx.settingsScope.describe(),
     () => {
       invalidateRoster()
-      void controller.load()
+      void controller.load(true)
       for (const read of rosterReaders) read()
     },
   )

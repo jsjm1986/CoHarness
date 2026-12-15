@@ -1310,7 +1310,12 @@ export function saveModelProvider(provider: ModelProviderInput): Promise<void> {
   return request('/admin/api/model-providers', { method: 'PUT', body: JSON.stringify(provider) })
 }
 
-export function saveModel(model: ModelGovernanceRow): Promise<void> {
+/**
+ * Save an edit only if its catalog row still matches the copy opened in the editor.
+ * @param model - replacement values and the original row.
+ * @returns Completion after the Gateway accepts the edit. A stale row rejects with HTTP 409.
+ */
+export function saveModel(model: ModelGovernanceRow & { expected: ModelGovernanceRow }): Promise<void> {
   return request('/admin/api/models', { method: 'PUT', body: JSON.stringify(model) })
 }
 

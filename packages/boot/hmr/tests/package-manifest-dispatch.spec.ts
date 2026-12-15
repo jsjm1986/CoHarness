@@ -76,10 +76,10 @@ async function fixture(source = plugin('a'), options: { lateHmr?: boolean; packa
     await hmr.fiber.dispose()
     hmr = await startHmr()
   }
-  const emit = async (...paths: string[]) => {
+  const emitAs = async (event: 'change' | 'add' | 'unlink', ...paths: string[]) => {
     const dispatch = vi.spyOn(ctx.hmr, 'runExclusive')
     try {
-      for (const path of paths) hmr.watcher.emit('change', path)
+      for (const path of paths) hmr.watcher.emit(event, path)
       await vi.waitFor(() => { expect(dispatch).toHaveBeenCalledOnce() })
       const result = dispatch.mock.results[0]!
       expect(result.type).toBe('return')
@@ -88,14 +88,15 @@ async function fixture(source = plugin('a'), options: { lateHmr?: boolean; packa
       dispatch.mockRestore()
     }
   }
-  return { ctx, pkg, trace, emit, entry, warn, restartHmr }
+  const emit = (...paths: string[]) => emitAs('change', ...paths)
+  return { ctx, pkg, trace, emit, emitAs, entry, warn, restartHmr }
 }
 
-it('does not reload for a manifest alone and resolves the new entry when the Loader entry restarts', async () => {
+it.each(['change', 'add', 'unlink'] as const)('rereads the manifest on Loader restart after %s without reloading the module', async (event) => {
   const f = await fixture()
   expect(f.trace).toEqual(['start:a:1'])
   file(join(f.pkg, 'package.json'), manifest('b', 'dep-2'))
-  await f.emit(join(f.pkg, 'package.json'))
+  await f.emitAs(event, join(f.pkg, 'package.json'))
   expect(f.trace).toEqual(['start:a:1'])
 
   await f.entry.update({ disabled: true })

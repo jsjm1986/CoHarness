@@ -31,17 +31,17 @@ export function QuestionToolRow({
         chevronClassName={css.chevron} icon={<IconQuestionOutline14 />} title={t('ask.rowTitle')}
         running={state === 'running'} open={open} expandable={expandable}
         expandOnRowClick keepContentWhenOpen onToggle={toggle}
-        collapsedContent={<>
-          {summary !== '' && <>
-            <span className={css.sep} aria-hidden />
-            <span className={css.summary}><TextShimmer active={state === 'running'}>{summary}</TextShimmer></span>
-          </>}
+        collapsedContent={summary !== '' && <>
+          <span className={css.sep} aria-hidden />{' '}
+          <span className={css.summary}><TextShimmer active={state === 'running'}>{summary}</TextShimmer></span>
+        </>}
+        headerAction={
           <button type="button" className={questionCss.panelButton}
             onClick={(event) => { event.stopPropagation(); if (!openPanel()) toggle() }}
             onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation() }}>
             <IconQuestionOutline14 />{panelLabel}
           </button>
-        </>}
+        }
       >
         {open && <div className={css.bodyWrap}>
           {askQuestion != null ? <AskQuestionCard card={askQuestion} /> : <div className={css.ioCard}>

@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/cordis-primer.md
 document:
-  en: 2b715152c99c069906c8c56141acf1b916873cca
-  zh: a57546072005f313c534c20540d5f110d7eb6841
+  en: ef563cef53554faaee848fd90f85acee730acff7
+  zh: 0dfc2053cd4afdbc9330eee4ee9282def6c7c3f8
 /cordis-primer:
   en: 065178153a059ae3
   zh: d1c5c429a8c35ac2
 /cordis-primer/cordis-in-five-ideas:
-  en: 5a77059b3ad69200
-  zh: 6ee56a239bf58303
+  en: 68a44d6b6c9577fe
+  zh: 28d50d00dcce3f7a
 /cordis-primer/dispatch-modes:
   en: 32a66facbaee6d33
   zh: 14db0e95680606ca
 /cordis-primer/cordis-waterfall-semantics:
-  en: 34055815ef4034ee
-  zh: a7e0c9c8cf12959a
+  en: f3d5ab1f526e3dac
+  zh: 3fb9e26cf3bfed5d
 /cordis-primer/loader-configuration:
   en: affe2b40ba1aa67d
   zh: 34ed011226c6488b

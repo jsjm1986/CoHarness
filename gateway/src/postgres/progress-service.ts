@@ -24,7 +24,7 @@ import type { GatewayModelBudget } from '../gateway-model-budget.ts'
 import type { GatewayAccessMonitor } from '../access-invalidation.ts'
 import { checkPostgresReadiness } from './runtime-context.ts'
 import { readResponseBytes } from '../response-budget.ts'
-import type { PostgresProgressUsage, ProgressModelRequest, ProgressRequestOutcome } from './progress-usage.ts'
+import { ProgressReplayError, type PostgresProgressUsage, type ProgressModelRequest, type ProgressRequestOutcome } from './progress-usage.ts'
 import { lockAdministrator } from './administrator-authority.ts'
 
 /** One journal line attributed back to its source conversation. */
@@ -232,7 +232,15 @@ const MEMBER_INPUTS = (schema:JournalProject['schema']):string=>`pending_message
     AND ${unconsumedSql(schema,'c.conversation_id', "'question:'||c.interaction_id", 'c.runtime_namespace')}
 )`
 
-/** Member-authored feed rows (messages plus claimed question answers). */
+/** An adopted decision uses its reply event time, including replies in child sessions. */
+const adoptedDecisionSource = (schema: JournalProject['schema']): string => `
+  FROM ${schema}.project_decisions d
+  JOIN ${schema}.project_decision_versions a
+    ON (a.organization_id,a.runtime_id,a.decision_id,a.version)=(d.organization_id,d.runtime_id,d.decision_id,d.version)
+  JOIN ${schema}.conversation_events e ON e.organization_id=d.organization_id AND e.runtime_namespace=d.runtime_namespace
+    AND e.session_id=d.session_id AND e.seq=d.adopted_event_seq`
+
+/** Member messages, claimed question answers and adopted decisions. */
 const MEMBER_ROWS = (schema:JournalProject['schema']):string=>`
   SELECT 'decision' kind, c.organization_id,c.runtime_id,c.runtime_namespace,c.conversation_id session_id, COALESCE(res.seq,-1) seq,
     c.responded_at ts, NULL::json text, ${schema==='harness'?'to_json(u.display_name)':'NULL::json'} actor_label,c.responder_user_id responder,
@@ -250,12 +258,8 @@ const MEMBER_ROWS = (schema:JournalProject['schema']):string=>`
   SELECT 'decision',d.organization_id,d.runtime_id,d.runtime_namespace,d.session_id,e.seq,e.occurred_at,
     NULL::json,a.participant->'displayName',NULL::uuid,to_json(json_build_object('questions',d.questions)::text),
     json_build_object('answers',a.answers),'project-question:'||d.decision_id||':'||d.version::text,d.root_session_id
-  FROM ${schema}.project_decisions d
+  ${adoptedDecisionSource(schema)}
   JOIN visible v ON v.organization_id=d.organization_id AND v.runtime_namespace=d.runtime_namespace AND v.id=d.root_session_id
-  JOIN ${schema}.project_decision_versions a
-    ON (a.organization_id,a.runtime_id,a.decision_id,a.version)=(d.organization_id,d.runtime_id,d.decision_id,d.version)
-  JOIN ${schema}.conversation_events e ON e.organization_id=d.organization_id AND e.runtime_namespace=d.runtime_namespace
-    AND e.session_id=d.session_id AND e.seq=d.adopted_event_seq
   WHERE d.project_id=$2 AND d.state='adopted' AND e.occurred_at>now()-($3::text||' days')::interval
     AND ${unconsumedSql(schema, 'd.session_id', "'project-question:'||d.decision_id||':'||d.version::text", 'd.runtime_namespace')}
   UNION ALL
@@ -580,7 +584,12 @@ export class PostgresProgressService {
   }
 
   private async sweepOwned(): Promise<void> {
-    await this.deps.usage?.flush()
+    try {
+      await this.deps.usage?.flush()
+    } catch (error) {
+      if (!(error instanceof ProgressReplayError)) throw error
+      console.error(`[gateway] project progress deferred ${error.errors.length} usage deliveries`)
+    }
     const candidates = await this.candidates()
     let ran = 0
     for (const candidate of candidates) {
@@ -632,6 +641,13 @@ export class PostgresProgressService {
         WHERE c.organization_id=$1 AND r.id=r.root_session_id AND r.status<>'deleted' AND r.visibility='project'
           AND c.interaction_kind='question' AND jsonb_typeof(c.outcome->'answers')='array'
           AND c.responded_at > now() - ($2::text || ' days')::interval
+        UNION ALL
+        SELECT d.project_id::text ${adoptedDecisionSource('harness')}
+        JOIN live_projects p ON p.id=d.project_id
+        JOIN harness.conversation_sessions r ON (r.organization_id,r.runtime_namespace,r.project_id,r.id)=
+          (d.organization_id,d.runtime_namespace,d.project_id,d.root_session_id)
+        WHERE d.organization_id=$1 AND d.state='adopted' AND r.id=r.root_session_id AND r.status<>'deleted'
+          AND r.visibility='project' AND e.occurred_at > now() - ($2::text || ' days')::interval
       ) recent JOIN harness.projects p ON p.id=recent.pid::uuid AND p.organization_id=$1 GROUP BY pid,p.public_id`,
     [this.context.organizationId, String(this.config.materialWindowDays), this.context.nodeId])
     const visible:Array<JournalProject & {publicId:number}>=result.rows.map(row=>({id:row.pid,publicId:Number(row.public_id),schema:'harness'}))
@@ -653,7 +669,10 @@ export class PostgresProgressService {
         SELECT r.project_id id FROM roots r JOIN node_content.conversation_search t ON (t.organization_id,t.runtime_id,t.session_id)=(r.organization_id,r.runtime_id,r.id)
          WHERE t.role='user' AND t.occurred_at>now()-($2::text||' days')::interval
         UNION SELECT r.project_id FROM roots r JOIN node_content.conversation_interaction_responses q ON (q.organization_id,q.runtime_id,q.conversation_id)=(r.organization_id,r.runtime_id,r.id)
-         WHERE q.interaction_kind='question' AND q.has_answers AND q.responded_at>now()-($2::text||' days')::interval`,
+         WHERE q.interaction_kind='question' AND q.has_answers AND q.responded_at>now()-($2::text||' days')::interval
+        UNION SELECT d.project_id ${adoptedDecisionSource('node_content')}
+         JOIN roots r ON (r.organization_id,r.runtime_id,r.project_id,r.id)=(d.organization_id,d.runtime_id,d.project_id,d.root_session_id)
+         WHERE d.state='adopted' AND e.occurred_at>now()-($2::text||' days')::interval`,
       [JSON.stringify(placed.map(p=>p.key)),String(this.config.materialWindowDays)])).rows)
       active=new Set(recent.map(r=>r.id))
     } catch(error) {

@@ -6,6 +6,7 @@ import {
   feedMembers,
   groupItems,
   hasReadableProgress,
+  keyedActivityRows,
   relativeDayLabel,
   timeLabel,
   type ActivityItem,
@@ -31,6 +32,17 @@ function item(partial: Partial<ActivityItem> & Pick<ActivityItem, 'kind' | 'occu
 }
 
 const TITLE = (sessionId: string): string => `untitled ${sessionId}`
+
+it('keeps activity keys across insertions, renames and equal timestamps', () => {
+  const message = item({ kind: 'message', occurredAt: '2026-10-23T07:00:00Z' })
+  const answer = { ...message, kind: 'answer' as const }
+  const unanchored = { ...answer, seq: null }
+  const rows = [message, answer, unanchored, { ...unanchored, text: 'another' }, unanchored]
+  const keys = keyedActivityRows(rows).map(row => row.key)
+  expect(new Set(keys).size).toBe(rows.length)
+  const next = [{ ...message, seq: 7 }, ...rows.map(row => ({ ...row, conversationTitle: 'Revised' }))]
+  expect(keyedActivityRows(next).slice(1).map(row => row.key)).toEqual(keys)
+})
 
 describe('groupItems', () => {
   it('orders sections and labels the latest activity by instant across UTC offsets', () => {

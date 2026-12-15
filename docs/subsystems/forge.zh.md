@@ -1118,7 +1118,8 @@ interface ForgeDiffFile {
   readonly layer: ForgeFileLayer
   /**
    * Digest of the file's change: its paths, status, and hunks, plus the blob names of a binary change, or the content
-   * of an untracked binary file. Equal digests describe the same change; reading the same comparison again keeps it.
+   * of an untracked binary file. Untracked text includes the presence of a leading UTF-8 BOM in its digest.
+   * Unread oversized untracked files get a fresh identity on each read.
    */
   readonly digest: string
 }
@@ -1186,6 +1187,8 @@ interface ForgeLocalChanges {
   readonly base: string
   /** Changed files in Git's path order, untracked files last, at most `maxUntrackedFiles` of those. */
   readonly files: readonly ForgeChangedFile[]
+  /** Number of untracked files excluded from the file and line counts when the listing exceeds its limit. */
+  readonly omitted?: number
 }
 ```
 
@@ -1849,8 +1852,9 @@ Serves the forge panel. Following a Session inspects the checkout of its current
 @Remote async stopCreation(session: Session, signal: AbortSignal): Promise<void>
 
 /**
- * Make another attempt, with a new branch name, at the worktree a message
- * of the Session waits for after a failed or stopped attempt.
+ * Request another worktree attempt with a fresh branch name after a failed or
+ * stopped attempt. An earlier decision or cancellation can take precedence,
+ * so a successful return does not guarantee that another attempt will start.
  * @param session - Session whose message waits.
  * @param signal - request cancellation.
  * @throws `forgePanel/not-waiting` when no message waits or an attempt is running.
@@ -1942,6 +1946,8 @@ dismiss(session: Session, url: string): void
  * complete list after each later binding or provider change, or polling result; read the
  * current list with {@link changeRequests}. Listeners must not throw; a
  * thrown error is logged and skipped.
+ * Each watch has its own disposer. A shared listener receives one call per update
+ * until its last watch ends.
  * @param session - Session to watch.
  * @param listener - receives the complete visible list.
  * @returns the disposer that stops this watch.

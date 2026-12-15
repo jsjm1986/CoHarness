@@ -248,6 +248,7 @@ describe('ForgeTab local changes', () => {
     const card = b.view.container.querySelector('[data-forge-local]')
     if (!(card instanceof HTMLElement)) throw new Error('no local changes card')
     expect(within(card).getByText('HEAD → origin/main')).toBeTruthy()
+    expect(within(card).getByRole('button', { name: /^View the changes/ }).hasAttribute('aria-describedby')).toBe(false)
     fireEvent.click(within(card).getByRole('button', { name: 'View the changes of this Session: 1 files, 3 lines added, 1 lines deleted' }))
     expect(b.openResource).toHaveBeenLastCalledWith(LOCAL_ADDRESS, undefined)
     fireEvent.click(within(card).getByRole('button', { name: en['changes.local.title'] }))
@@ -255,6 +256,22 @@ describe('ForgeTab local changes', () => {
     expect(b.openResource).toHaveBeenLastCalledWith(LOCAL_ADDRESS, { params: { path: 'src/a.ts' } })
     fireEvent.click(within(card).getByRole('button', { name: en['changes.local.create'] }))
     expect(b.createChangeRequest).toHaveBeenCalledOnce()
+  })
+
+  it('describes the partial file and line counts before expanding the file list', () => {
+    const b = tab(ready({ local: { ...local, omitted: 2 } }))
+    const note = b.view.getByText('File and line counts cover only listed files (2 omitted).')
+    const summary = b.view.getByRole('button', { name: 'View the changes of this Session: 1 files, 3 lines added, 1 lines deleted' })
+    expect(note.id).not.toBe('')
+    expect(summary.getAttribute('aria-describedby')).toBe(note.id)
+    fireEvent.click(b.view.getByRole('button', { name: en['changes.local.title'] }))
+    expect(b.view.getByText(note.textContent)).toBe(note)
+  })
+
+  it('opens uncommitted changes without a branch summary', () => {
+    const b = tab(ready({ local: null }))
+    fireEvent.click(b.view.getByRole('button', { name: en['changes.local.title'] }))
+    expect(b.openResource).toHaveBeenLastCalledWith(LOCAL_ADDRESS, { params: { scope: 'uncommitted' } })
   })
 
   it('offers no change request for a checkout without a code host repository', () => {

@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-workbench/README.md
 document:
-  en: e37028891667814bb33464ff580bf9ed48894204
-  zh: 2069582524d1b847e83b7abc8f9b4f75160822d8
+  en: b3cba7825b241eab200d8cd1b5eaecfb34e40130
+  zh: e219e0f9f5bdb1fc8107d2621ace2a300e12ffb3
 /:
   en: aabfdc4257b4c0a6
   zh: 61495d48365178df
 /deepseek-ai-dsh-client-ui-workbench:
-  en: acbeb14028c38ff6
-  zh: 51c5b93c40d2d5b0
+  en: 5e5b504e9ee831fd
+  zh: b959aca3349a6558
 /deepseek-ai-dsh-client-ui-workbench/summary:
   en: 42a9f36cbc282bf4
   zh: 746e9f0e6cdf3f99
@@ -18,11 +18,11 @@ document:
   en: 7ed5e7ef15b60c67
   zh: e8fc71740656ca6e
 /deepseek-ai-dsh-client-ui-workbench/composition:
-  en: fc122da13c373575
-  zh: b1adfb101878bc05
+  en: b35ad1a3c81ed891
+  zh: 924f8e07a8213c9c
 /deepseek-ai-dsh-client-ui-workbench/view-state:
-  en: 0b92e0ae0515ff18
-  zh: 46d4c2bb5d120881
+  en: ba8a0a6f3f0df6ec
+  zh: 924062188a5a2e4c
 /deepseek-ai-dsh-client-ui-workbench/model-experience:
   en: 12c1543c765e2289
   zh: 52f69ac8007ecdd4
@@ -30,8 +30,8 @@ document:
   en: 47f982e326fe77fd
   zh: 10b529588772b11d
 /deepseek-ai-dsh-client-ui-workbench/known-limitations-and-deferred-work:
-  en: ebc00cf7d889b757
-  zh: c3cdcedc5c4e3d7d
+  en: 6f8f3a99797570dd
+  zh: 675c34a21a60c100
 /deepseek-ai-dsh-client-ui-workbench/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
-  zh: 4438af76c19be347
+  zh: 3bb0c20c93f16f98

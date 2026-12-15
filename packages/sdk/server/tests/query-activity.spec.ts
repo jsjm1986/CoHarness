@@ -78,6 +78,42 @@ describe('SDK query activity completion', () => {
     expect(h.model.requests).toHaveLength(0)
   })
 
+  it.each([
+    ['park', 'blocked'],
+    ['discard', 'aborted'],
+  ] as const)('reports %s before claim once through session/query', async (action, finishReason) => {
+    const h = await setup(new MockAdapter([textResponse('later'), textResponse('next')]))
+    const input = createUserMessage({ content: [{ type: 'text', text: 'task' }], source: { kind: 'user' } })
+    const claimed: string[] = []
+    h.ctx.on('agent/inbox/claimed', ({ message }) => { claimed.push(message.id) })
+    h.register(({ agent }) => {
+      agent.followup(input)
+      return { kind: 'success', text: 'mode enabled' }
+    })
+    const undo = h.ctx.on('agent/before-inbox-claim', ({ agent }) => {
+      if (action === 'park') return 'park'
+      agent.inbox.remove(input.id)
+      return undefined
+    })
+    const receipt = await h.server.handleRequest('session/query', {
+      sessionId: h.sessionId, contentBlocks: [{ type: 'text', text: '/plan task' }],
+    })
+    const result = await h.completed
+    const agent = h.ctx.agents.get(h.sessionId)!
+    expect(agent.inbox.nextTurn.map(message => message.id)).toEqual(action === 'park' ? [input.id] : [])
+    expect(h.model.requests).toHaveLength(0)
+    expect(claimed).toEqual([])
+    expect(result).toMatchObject({ sessionId: h.sessionId, finishReason, finalResponse: '' })
+    expect(receipt).toMatchObject({
+      kind: 'command', execution: { commandId: (result as { commandId: string }).commandId, result: { kind: 'success' } },
+    })
+    undo()
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'next' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(claimed.includes(input.id)).toBe(action === 'park')
+    expect(h.notices.filter(item => item.method === 'session.query.completed')).toHaveLength(1)
+  })
+
   it('waits for command-admitted input and returns its final model reply', async () => {
     const h = await setup(new MockAdapter([textResponse('the plan')]))
     h.register(({ agent }) => {

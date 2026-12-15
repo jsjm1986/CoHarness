@@ -59,6 +59,27 @@ it('fetches only on selection and confirms a node-qualified reviewed snapshot be
   expect(JSON.parse(request.body)).toEqual({nodeId:node,runtimeId:runtime,generation:4,snapshot})
 })
 
+it('finishes the sealed copy after opening a new tab without switching storage again', async () => {
+  window.history.replaceState(null, '', `/admin/computers/${node}/deployment`)
+  const pending = {...staged,storage:'node',sourceRetirement:'retiring',canPrepare:false,generation:6}
+  const call = vi.fn().mockResolvedValueOnce(packet({items:[{id:7,name:null}],next:null})).mockResolvedValueOnce(packet(pending))
+    .mockResolvedValueOnce(packet({...pending,canPublish:false}))
+  vi.stubGlobal('fetch',call)
+  render(<NodeContentMigrationSection/>)
+  fireEvent.click(screen.getByRole('button',{name:/选择项目|Choose a project/u}))
+  fireEvent.change(await screen.findByRole('combobox'),{target:{value:'7'}})
+  fireEvent.click(screen.getByRole('button',{name:/检查项目|Check project/u}))
+  const finish = await screen.findByRole('button',{name:/完成本机发布|Finish local publication/u})
+  expect(call).toHaveBeenCalledTimes(2)
+  expect(screen.queryByRole('button',{name:/切换项目存储|Switch project storage/u})).toBeNull()
+  fireEvent.click(finish)
+  await screen.findByText(/旧数据库仍保留|still retains a historical copy/u)
+  expect(screen.queryByRole('button',{name:/完成本机发布|Finish local publication/u})).toBeNull()
+  const [url,request] = call.mock.calls.at(-1)!
+  expect(url).toBe(`/admin/api/deployment/project-content-migrations/7/publish?dshNode=${node}`)
+  expect(JSON.parse(request.body)).toEqual({nodeId:node,runtimeId:runtime,generation:6,snapshot})
+})
+
 it('drops a previous preflight after another project is selected and denies mismatched owner responses',async()=>{
   window.history.replaceState(null,'',`/admin/computers/${node}/deployment`)
   const call=vi.fn().mockResolvedValueOnce(packet({items:[{id:7,name:'A'},{id:8,name:'B'}],next:null})).mockResolvedValueOnce(packet(staged))

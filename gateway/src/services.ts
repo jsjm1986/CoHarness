@@ -22,6 +22,7 @@ import type {
   ModelProviderInput,
   ModelProviderRow,
   ModelRow,
+  ModelWrite,
   OrganizationCredentialView,
   OrganizationModelSettingsView,
   RuntimeModelPolicy,
@@ -361,13 +362,10 @@ export interface GatewayModelGovernanceService {
   listModels(): Awaitable<ModelRow[]>
   /**
    * Save one catalog model, role defaults and price version.
-   * @param input - catalog route, availability, role defaults and prices.
+   * @param input - catalog route, availability, role defaults and prices. An expected row rejects stale edits before recording a price version. Omission allows an unconditional upsert.
    * @param actorUserId - authenticated administrator; omitted for trusted maintenance.
    */
-  upsertModel(input: Omit<ModelRow, 'adminAllowed' | 'userAllowed'> & {
-    adminAllowed?: boolean
-    userAllowed?: boolean
-  }, actorUserId?: number): Awaitable<void>
+  upsertModel(input: ModelWrite, actorUserId?: number): Awaitable<void>
   /**
    * Set a nondeleted account's model exception; disabled accounts remain configurable.
    * @param userId - public target account id, retained until commit.

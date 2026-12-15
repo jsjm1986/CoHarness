@@ -17,10 +17,10 @@ type ScreenModel = Pick<TerminalView, 'write' | 'resize' | 'acknowledge'>
 
 /** The sidebar occurrence, state and commands used by the terminal screen. */
 export interface TerminalBodyProps extends PropsLocale<'sidebarTerminal'> {
-  useTabInfo: () => { tab: { id: string; visible: boolean; actions: { openTab: OpenTab } } }
+  useTabInfo: () => { panel: { active?: boolean }; tab: { id: string; visible: boolean; actions: { openTab: OpenTab } } }
   useTerminal: (key: string) => TerminalViewState | undefined
   useTheme: (select: (value: ThemeSnapshot) => ThemeSnapshot) => ThemeSnapshot
-  view: (key: string) => ScreenModel & Pick<TerminalView, 'mount' | 'refresh' | 'connect'>
+  view: (key: string) => ScreenModel & Pick<TerminalView, 'mount' | 'refresh' | 'connect' | 'dismissInputNotice'>
 }
 
 /**
@@ -29,7 +29,7 @@ export interface TerminalBodyProps extends PropsLocale<'sidebarTerminal'> {
  * @returns the terminal screen and any pending or exceptional state.
  */
 export function TerminalBody({ useTabInfo, useTerminal, useTheme, view, t }: TerminalBodyProps): ReactNode {
-  const { tab } = useTabInfo()
+  const { tab, panel } = useTabInfo()
   const theme = useTheme(value => value)
   const model = view(tab.id)
   const state = useTerminal(tab.id)
@@ -67,21 +67,29 @@ export function TerminalBody({ useTabInfo, useTerminal, useTheme, view, t }: Ter
         {status}
         {readOnly && <>{t('readonly')} <Button variant="outline" size="sm" onClick={() => { model.connect() }}>{t('control')}</Button></>}
         {retry && (state.info === undefined
-          ? <Button variant="outline" size="sm" onClick={() => { void model.refresh() }}>{t(state.phase === 'disconnected' ? 'reconnect' : 'retry')}</Button>
+          ? <Button variant="outline" size="sm" onClick={() => { void model.refresh(state.issue === 'pendingCreation') }}>
+            {t(state.issue === 'pendingCreation' ? 'continueCreation' : state.phase === 'disconnected' ? 'reconnect' : 'retry')}
+          </Button>
           : <Button variant="outline" size="sm" onClick={() => { model.connect() }}>{t('reconnect')}</Button>)}
         {ended && newTerminal}
       </div>}
-      {state.info !== undefined && <TerminalScreen state={state} model={model} visible={tab.visible} label={t('title')} theme={theme} />}
+      {state.info !== undefined && <TerminalScreen state={state} model={model} visible={tab.visible} active={panel.active === true} label={t('title')} theme={theme} />}
+      {state.inputUnconfirmed && state.info !== undefined && <div className={css.status}>
+        <span role="status">{t('inputUnconfirmed')}</span>
+        <Button variant="outline" size="sm" onClick={() => { model.dismissInputNotice() }}>{t('dismissNotice')}</Button>
+      </div>}
+      {state.renameFailed && error === undefined && !ended && <p className={css.error} role="alert">{t('renameFailed')}</p>}
       {error !== undefined && <p className={css.error} role="alert">{t('failed', { message: error })}</p>}
     </section>
   )
 }
 
 /* oxlint-disable typescript/no-non-null-assertion -- React sets the DOM ref, then these effects initialize and use the emulator. */
-function TerminalScreen({ state, model, visible, label, theme }: {
+function TerminalScreen({ state, model, visible, active, label, theme }: {
   state: TerminalViewState
   model: ScreenModel
   visible: boolean
+  active: boolean
   label: string
   theme: ThemeSnapshot
 }): ReactNode {
@@ -174,7 +182,11 @@ function TerminalScreen({ state, model, visible, label, theme }: {
   useEffect(() => {
     terminal.current!.textarea?.setAttribute('aria-label', label)
   }, [label])
-  useEffect(() => { if (visible && state.writable) terminal.current!.focus() }, [visible, state.writable])
+  useEffect(() => {
+    if (!visible || !active || !state.writable) return
+    const doc = element.current!.ownerDocument
+    if (doc.activeElement === null || doc.activeElement === doc.body) terminal.current!.focus()
+  }, [visible, active, state.writable])
   return <div className={css.screen} ref={element} />
 }
 /* oxlint-enable typescript/no-non-null-assertion */

@@ -17,29 +17,25 @@ export interface TurnOutlineEntry {
   readonly turn: number
   /** The turn's `turn/start` event seq — paging a window back through this seq loads the whole turn. */
   readonly seq: SessionSeq
-  /** Bounded first-human-prompt preview (one rail-card line); `''` until an eligible prompt lands. */
+  /** First human prompt preview. Empty before that message arrives or if it has no visible text. */
   readonly prompt: string
   /** Bounded final-response preview (up to three rail-card lines); `''` until the turn ends with assistant text. */
   readonly response: string
 }
 
-/**
- * Fold state: the served entries plus the open turn's response draft. The
- * draft buffers the newest text-bearing assistant message until `turn/end`
- * commits it, and the wire view projects only `turns` — draft-only applies
- * keep that array's identity, so the change feed stays quiet between turn
- * boundaries.
- */
+/** Only `turns` is visible to clients. Changes to the prompt flag or response draft alone keep the same array. */
 export interface TurnOutlineState {
   /** Started turns in ascending turn order. */
   readonly turns: readonly TurnOutlineEntry[]
+  /** Whether the newest turn has received its first human message, even if its preview is empty. */
+  readonly promptSeen: boolean
   /** Newest text-bearing assistant preview of the open turn; `''` outside one. */
   readonly draft: string
 }
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionStateMap {
-    /** Whole-log turn outline fold state (entries plus the open turn's response draft). */
+    /** Whole-log turn outline with the latest turn's prompt status and response draft. */
     turnOutline: TurnOutlineState
   }
   interface SessionProjectionMap {

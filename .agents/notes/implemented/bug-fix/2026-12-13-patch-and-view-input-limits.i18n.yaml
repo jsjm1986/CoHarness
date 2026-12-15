@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-patch-and-view-input-limits.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-patch-and-view-input-limits.md
+document:
+  en: 8131e72bfcb672903dfcd5d8f1a5c81e41af51ce
+  zh: 33ca0b242d199c64daff06760b88bc49b4d2d697
+/agent-note-byte-and-entry-limits-in-text-operations:
+  en: c766bd6ce20b5666
+  zh: 59005f177bedb553
+/agent-note-byte-and-entry-limits-in-text-operations/problem:
+  en: b5b7f213a1c05999
+  zh: 3fc46034ebc138c6
+/agent-note-byte-and-entry-limits-in-text-operations/decision:
+  en: 43b073c80919ded7
+  zh: 2fc213debf546cae
+/agent-note-byte-and-entry-limits-in-text-operations/alternatives-considered:
+  en: ba351a3775f0d6f5
+  zh: b17dbe6f3ee2af7f
+/agent-note-byte-and-entry-limits-in-text-operations/consequences:
+  en: f4604c2aee398afd
+  zh: 1fd24524972580e6

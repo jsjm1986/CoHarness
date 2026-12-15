@@ -211,6 +211,24 @@ describe('WorkspaceManager', () => {
     expect(manager.getSnapshot().items.map(item => item.workspaceId)).toEqual(['old', 'new'])
   })
 
+  it.each(['2025-12-01', '2026-01-02'])('keeps a newer list baseline over an update from %s', async (updatedAt) => {
+    const api = new FakeApiClient()
+    const manager = new WorkspaceManager(api)
+    const baseline = workspace('one')
+    api.onWorkspaceList = async () => ok({ items: [baseline] as never[] })
+    await manager.refresh()
+    const gate = deferred<Awaited<ReturnType<FakeApiClient['onWorkspaceList']>>>()
+    api.onWorkspaceList = () => gate.promise
+    const refreshing = manager.refresh()
+    manager.handleHostEnvelope({
+      rpcId: 'changed' as never,
+      payload: { type: 'host/workspace-changed', workspace: { ...baseline, title: 'Earlier', updatedAt } },
+    })
+    gate.resolve(ok({ items: [{ ...baseline, title: 'Latest', updatedAt: '2026-01-03' }] as never[] }))
+    await refreshing
+    expect(manager.getSnapshot().items[0]?.title).toBe('Latest')
+  })
+
   it('single-flights refreshes and exposes result and transport failures independently of readiness', async () => {
     const api = new FakeApiClient()
     const gate = deferred<Awaited<ReturnType<FakeApiClient['onWorkspaceList']>>>()

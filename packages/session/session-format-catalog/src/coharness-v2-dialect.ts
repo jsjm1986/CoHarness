@@ -596,8 +596,9 @@ class CoharnessV2DialectStage implements SessionFormatMigrationStage {
   private readonly input: SessionFormatMigrationStageInput
   private readonly sessionId: string
   private readonly seeded: boolean
-  /** The declared inherited cut, or the position an in-band marker adopts. */
-  private sourceCut: number | undefined
+  /** The declared cut may follow ancestor markers copied from a parent. */
+  private readonly sourceCut: number | undefined
+  private lastInheritedSeq: number | undefined
   private readonly state: LegacyNormalizationState = { messageIds: new Map(), retryIds: new Map() }
   private readonly pending: SessionFormatEvent[] = []
   /** Source position to target position for every emitted source event. */
@@ -629,11 +630,8 @@ class CoharnessV2DialectStage implements SessionFormatMigrationStage {
   }
 
   transformEvent(raw: SessionFormatEvent, context: SessionFormatMigrationContext): void {
-    /* Dialect-only types carry their pre-migration seq: the upstream dialect
-     * edges emit them beside the dense released stream rather than inside
-     * it, so they skip the density check without consuming a position. */
     const dialectOnly = isDialectOnlyEvent(raw)
-    if (!dialectOnly && raw.seq !== this.sourceSeen++) {
+    if (this.hasSourcePosition(raw) && raw.seq !== this.sourceSeen++) {
       throw new SessionFormatError('format v2 source events must be dense')
     }
     this.lastTime = raw.time
@@ -676,12 +674,7 @@ class CoharnessV2DialectStage implements SessionFormatMigrationStage {
       if (!this.seeded) {
         throw new SessionFormatError('format v2 unseeded Session contains an inherited end-seed marker')
       }
-      if (this.sourceCut !== undefined && event.seq !== this.sourceCut) {
-        throw new SessionFormatError('format v2 inherited end-seed marker must sit at the inherited event cut')
-      }
-      /* An upstream edge may already carry the boundary in-band when the
-       * header count did not reach this stage; the marker then states it. */
-      this.sourceCut ??= event.seq
+      this.lastInheritedSeq = event.seq
     }
     if (event.type === 'session-log-deepseek/delivery-accepted') {
       const data = record(event.data, event.type)
@@ -705,6 +698,12 @@ class CoharnessV2DialectStage implements SessionFormatMigrationStage {
           drainable += 1
         }
         for (const pending of this.pending.splice(0, drainable)) this.emitOne(pending, context, true)
+        // A buffered surface can cross into the first step. Its turn closer must precede the next opener.
+        const closer = this.pending.findLast(item => item.type === 'turn/end')
+        if (closer !== undefined) {
+          this.pending.splice(this.pending.lastIndexOf(closer), 1)
+          this.emitOne(closer, context, true)
+        }
         this.emitOne(event, context)
       } else {
         this.pending.push(event)
@@ -719,6 +718,9 @@ class CoharnessV2DialectStage implements SessionFormatMigrationStage {
   }
 
   finish(context: SessionFormatMigrationContext): number {
+    if (this.sourceCut !== undefined && this.lastInheritedSeq !== undefined && this.sourceCut !== this.lastInheritedSeq) {
+      throw new SessionFormatError('format v2 last inherited end-seed marker must sit at the inherited event cut')
+    }
     for (const pending of this.pending.splice(0)) this.emitOne(pending, context, true)
     if (this.seeded && !this.markerEmitted) {
       /* A seeded source that never reached its cut still owes the marker so
@@ -733,7 +735,7 @@ class CoharnessV2DialectStage implements SessionFormatMigrationStage {
     }
     /* The cut is definite here: an unseeded source cut at 0 and a seeded
      * source either emitted its marker or threw inside the block above. */
-    const sourceCut = this.sourceCut as number
+    const sourceCut = (this.sourceCut ?? this.lastInheritedSeq) as number
     if (this.lastForeignDeliverySeq !== undefined
       && (this.input.sourceHeader.parentSession === undefined
         || this.lastForeignDeliverySeq >= sourceCut)) {
@@ -782,12 +784,14 @@ class CoharnessV2DialectStage implements SessionFormatMigrationStage {
     }
   }
 
+  /** Decoded V2 counts every row. Earlier edges pass dialect-only rows beside their renumbered stream. */
+  private hasSourcePosition(event: SessionFormatEvent): boolean {
+    return this.input.sourceKind === 'decoded' || !isDialectOnlyEvent(event)
+  }
+
   private emitMapped(event: SessionFormatEvent, context: SessionFormatMigrationContext): void {
     const targetSeq = this.targetSeq++
-    /* Dialect-only events carry a pre-migration seq that collides with the
-     * stream's source positions; nothing references them, so they never
-     * enter the citation mapping. */
-    if (!isDialectOnlyEvent(event)) this.mapping[event.seq] = targetSeq
+    if (this.hasSourcePosition(event)) this.mapping[event.seq] = targetSeq
     /* The cut counts the events before the marker; a real marker states the
      * boundary in-band so a downstream edge never maps a header count into
      * this sequence space. */

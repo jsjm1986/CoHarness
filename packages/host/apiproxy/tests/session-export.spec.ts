@@ -692,8 +692,13 @@ describe('session.export download endpoint', () => {
     expect(files['media/img-1.png']).toEqual(storedImage('img-1').data)
   })
 
-  it('collects media referenced by a flat tool-role result', async () => {
-    const result = '{"type":"tool/result","seq":2,"time":2000,"data":{"message":{"role":"tool","toolCallId":"call","source":{"kind":"tool","callId":"call"},"content":[{"type":"image","attachment":{"attachmentId":"tool-image","mediaType":"image/webp","bytes":4,"width":2,"height":2}}]}}}'
+  it.each(['flat', 'wrapped'] as const)('collects media referenced by a %s tool result', async (format) => {
+    const source = { kind: 'tool', callId: 'call' }
+    const content = [{ type: 'image', attachment: { attachmentId: 'tool-image', mediaType: 'image/webp', bytes: 4, width: 2, height: 2 } }]
+    const message = format === 'flat'
+      ? { role: 'tool', toolCallId: 'call', source, content }
+      : { role: 'user', id: 'result', source, content: [{ type: 'tool-result', toolCallId: 'call', content }] }
+    const result = JSON.stringify({ type: 'tool/result', seq: 2, time: 2000, data: { message } })
     const root = artifact('session-root', undefined, [
       '{"type":"session","version":0,"id":"session-root","createdAt":1000}',
       result,

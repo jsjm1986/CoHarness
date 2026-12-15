@@ -23,7 +23,7 @@ kind: "package-library"
 <a id="use-this-package"></a>
 ## 使用本包
 
-向 `registerManagedDataPath()` 传入实际解析后的文件或专用数据目录路径、所属包，以及绝对路径的清单文件名。调用者显式提供目标；没有目标文件时不执行登记。Gateway 管理的启动通过 `DSH_MANAGED_DATA_MANIFEST` 提供目标。应在创建或修改提供者数据之前调用登记。清单格式错误或不可读取时拒绝该操作，不替换原始字节。
+向 `registerManagedDataPath()` 传入实际解析后的文件或专用数据目录路径、所属包，以及绝对路径的清单文件名。调用者显式提供目标；没有目标文件时不执行登记。Gateway 管理的启动通过 `DSH_MANAGED_DATA_MANIFEST` 提供目标。应在创建或修改提供者数据之前调用登记。清单格式错误或不可读取时拒绝该操作，不替换原始字节。指定清单后，所属包名不能为空。
 
 如果某项决定取决于指定版本的清单，请将 `lstat` 返回的文件元数据作为 `readManagedDataPaths` 的第二个参数。读取器在读取前后对照这些元数据核对已打开的文件。期间发生变更时需要重新核对。
 

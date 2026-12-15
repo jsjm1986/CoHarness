@@ -16,7 +16,7 @@ import type { GenericCallView, SearchResultView, ToolResult } from '@deepseek-ai
 import type { SpillRef } from '@deepseek-ai/dsh-spill'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { runRipgrep, toWorkdirRelative, trySaveFormattedResult } from './search-core.ts'
-import { globSearchMeta, searchViewFromMeta } from './presentation.ts'
+import { globSearchMeta, MIN_SEARCH_META_BYTES, searchViewFromMeta, type SearchMeta } from './presentation.ts'
 import { acceptedDirectCallValue } from './direct-call.ts'
 
 /**
@@ -43,7 +43,7 @@ export interface GlobToolCaps {
   sampleOverCapGlobResults: boolean
   /** Max paths retained inline; later paths go to the formatted spill file. */
   maxResults: number
-  /** Max bytes of serialized `presentationMeta`; trailing paths drop past it. */
+  /** Max serialized metadata bytes. A budget too small for counts uses the text result alone. */
   maxMetaBytes: number
   /** Cap on the complete raw `rg` stdout the tool will parse. */
   rawOutputMaxBytes: number
@@ -76,7 +76,7 @@ export function parseGlobArgs(args: { pattern: string; path?: string }): GlobInp
 }
 
 /**
- * Build the fixed `rg --files` argv for one `glob` call. Every
+ * Build the fixed `rg --files --null` argv for one `glob` call. Every
  * model-controlled value ({@link GlobInput.pattern}, {@link GlobInput.path})
  * is a plain argv element — no shell layer exists, so no quoting applies; the
  * search root rides behind `--` so a leading-dash path can never be parsed as
@@ -109,6 +109,7 @@ export function buildGlobCommand(input: GlobInput): string[] {
     '--sort=modified',
     '--no-ignore',
     '--hidden',
+    '--null',
     // Two negated globs per VCS name: the bare form prunes the directory
     // during traversal; the /** form still excludes the contents when the
     // search root is AT or INSIDE the directory (where the bare form,
@@ -234,9 +235,14 @@ export function formatGlobOutput(sample: GlobSample, seen: number, spillRef: Spi
   return formatGlobPage(sample.items, seen, spillRef, basis)
 }
 
+/** JSON-quote multiline names and names that could be mistaken for an already quoted path. */
+function displayGlobPath(path: string): string {
+  return path.startsWith('"') || /[\r\n]/u.test(path) ? JSON.stringify(path) : path
+}
+
 /** Format one bounded page and the recovery path for its complete sorted result. */
 function formatGlobPage(items: readonly string[], seen: number, spillRef: SpillRef | undefined, basis: string): string {
-  const body = items.join('\n')
+  const body = items.map(displayGlobPath).join('\n')
   const recovery = spillRef !== undefined
     ? `Full sorted result stored at: ${spillRef.locator}. ${spillRef.retrievalHint}`
     : 'The complete result could not be saved; narrow pattern or path to see more.'
@@ -246,9 +252,14 @@ function formatGlobPage(items: readonly string[], seen: number, spillRef: SpillR
 /** Bound and format one canonical path list for the Native surface relative to its search root. */
 function renderGlobPaths(paths: string[], caps: GlobToolCaps, root: string, spillRef?: SpillRef): string {
   if (paths.length === 0) return 'No files found'
-  // A result that fits is shown whole, untouched: modification-time order is the
-  // tool's contract, and over a complete result it is what answers age questions.
-  if (paths.length <= caps.maxResults) return paths.join('\n')
+  if (paths.length <= caps.maxResults) {
+    const body = paths.map(displayGlobPath).join('\n')
+    // A complete page has no count footer. Its smallest visible card holds
+    // just the first path, marked truncated when there are more.
+    const first = globSearchMeta({ items: paths.slice(0, 1), truncated: paths.length > 1, seen: paths.length }, caps.maxMetaBytes)
+    if (caps.maxMetaBytes >= MIN_SEARCH_META_BYTES.paths && first?.shape === 'paths' && first.paths.length > 0) return body
+    return `Found ${paths.length} ${paths.length === 1 ? 'path' : 'paths'}\n\n${body}`
+  }
   if (!caps.sampleOverCapGlobResults) {
     return formatGlobPage(paths.slice(0, caps.maxResults), paths.length, spillRef, '.')
   }
@@ -299,7 +310,7 @@ export function presentGlobResult(_args: { pattern: string; path?: string }, res
   if (result.isError) return undefined
   const view = searchViewFromMeta(result.meta)
   if (view === undefined || view.shape !== 'paths') return undefined
-  return view
+  return { ...view, paths: view.paths.map(displayGlobPath) }
 }
 
 /**
@@ -344,10 +355,12 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
         },
       },
       render: (_args, value) => [{ type: 'text', text: renderGlobPaths(value.paths, caps, value.root) }],
-      presentationMeta: (_args, value) => {
-        const page = globCardPage(value.paths, caps, value.root)
-        return globSearchMeta({ items: page.items, truncated: page.truncated, seen: value.paths.length }, caps.maxMetaBytes)
-      },
+      ...caps.maxMetaBytes >= MIN_SEARCH_META_BYTES.paths ? {
+        presentationMeta: (_args: unknown, value: { paths: string[]; root: string }) => {
+          const page = globCardPage(value.paths, caps, value.root)
+          return globSearchMeta({ items: page.items, truncated: page.truncated, seen: value.paths.length }, caps.maxMetaBytes) as SearchMeta
+        },
+      } : {},
     },
     async execute(args, exec) {
       const input = parseGlobArgs(args)
@@ -357,10 +370,9 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
       if (run.noMatches) return { root, paths: [] }
 
       const all: string[] = []
-      for (const line of run.stdout.split('\n')) {
-        if (line.length === 0) continue
-        const displayPath = toWorkdirRelative(line, run.workdir)
-        all.push(displayPath)
+      for (const path of run.stdout.split('\0')) {
+        if (path.length === 0) continue
+        all.push(toWorkdirRelative(path, run.workdir))
       }
       return { root, paths: all }
     },
@@ -375,7 +387,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
     if (value === undefined) return decision
     const paths = value.paths
     if (paths.length <= caps.maxResults) return decision
-    const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', paths.join('\n'))
+    const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', paths.map(displayGlobPath).join('\n'))
     return {
       kind: 'accept',
       content: [{ type: 'text', text: renderGlobPaths(paths, caps, value.root, spillRef) }],

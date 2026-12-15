@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-workspace-listed-file-names.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-workspace-listed-file-names.md
+document:
+  en: 0627dbfcfdcfbc2773bf03665c4234c57d5e02ba
+  zh: 0943cb80f2191fb38af4933534793fcf63edf26f
+/agent-note-listed-workspace-filenames:
+  en: 7a4d39f4111dd629
+  zh: 19e68dfce8189895
+/agent-note-listed-workspace-filenames/problem:
+  en: 7fd4a0abd7d7fab2
+  zh: 457eea64d7e11f68
+/agent-note-listed-workspace-filenames/decision:
+  en: 21d1235f3df8ace1
+  zh: 31d23b5dbc77cec2
+/agent-note-listed-workspace-filenames/alternatives-considered:
+  en: 01f93993e687c7f7
+  zh: d621a7667d0b20eb
+/agent-note-listed-workspace-filenames/consequences:
+  en: e12a7bae7e6f3f8a
+  zh: 20a1e3fa29b1e231

@@ -54,7 +54,7 @@ async listForAgent(agent: Agent | undefined, signal: AbortSignal): Promise<Cordi
  * @param platform - Host or Client runtime.
  * @param providerId - provider selected from {@link list}.
  * @param methodName - declared method name.
- * @param input - optional lossless JSON input.
+ * @param input - omitted input defaults to an empty object. Explicit null is validated unchanged.
  * @param agent - requesting Agent and scope.
  * @param signal - tool-call cancellation.
  * @returns provider JSON data; Client queries fail fast when no live Client

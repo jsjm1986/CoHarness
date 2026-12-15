@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-browser-frame-remount.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-browser-frame-remount.md
+document:
+  en: 17fe70ab72cbb7df45f6377c812b907dc8e4177c
+  zh: f30efda6143aa89430de92255f6c5206e85bdff8
+/agent-note-preserving-tab-history-on-remount:
+  en: 9bdb528f70c39757
+  zh: 4547a781de1f9a65
+/agent-note-preserving-tab-history-on-remount/problem:
+  en: 65be136d979a795e
+  zh: 28333bb65f1a0f80
+/agent-note-preserving-tab-history-on-remount/decision:
+  en: 83f4135d6ff51065
+  zh: 1058284017501d0d
+/agent-note-preserving-tab-history-on-remount/alternatives-considered:
+  en: 6211e6b0eb66bef9
+  zh: 740a24b305b5b7e5
+/agent-note-preserving-tab-history-on-remount/consequences:
+  en: 41b5bf86ac6f587e
+  zh: 60521510a1c6008d

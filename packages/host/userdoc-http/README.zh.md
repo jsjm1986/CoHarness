@@ -9,13 +9,13 @@ kind: "package-reference"
 
 [`ctx.userDocs`](../../attachment/userdoc/README.zh.md) 的流式浏览器 HTTP Consumer。它通过 Host Connection 注册 `/api/documents`，因此请求会先经过既有的 Host／Origin 信任检查，而上传字节不会进入 Connection 的缓冲 JSON bridge。
 
-`GET /api/documents` 返回部署限额和递归文档视图；加上 `?directory=<directoryId>` 则返回一个文件夹的直接子项。提供 `limit`、`cursor`、`q`、`type` 或 `sort` 时返回带不透明延续游标的有界元数据页。`GET /api/documents/directories` 返回可用移动目标。`POST`、`PATCH` 与 `DELETE /api/documents/folders` 分别创建、重命名和删除空文件夹，`POST /api/documents/move` 在不替换已占用目标的前提下移动一个文档。`/api/documents/trash` 列出或将文档移入回收站，`/api/documents/restore` 恢复一个文档，`DELETE /api/documents/purge` 永久删除一个文档；所有浏览器引用都会把主机路径替换为空路径字段。
+`GET /api/documents` 返回部署限额和递归文档视图；加上 `?directory=<directoryId>` 则返回一个文件夹的直接子项。提供 `limit`、`cursor`、`q`、`type` 或 `sort` 时返回带不透明延续游标的有界元数据页。`GET /api/documents/directories` 返回可用移动目标。`POST`、`PATCH` 与 `DELETE /api/documents/folders` 分别创建、重命名和删除空文件夹，`POST /api/documents/move` 在不替换已占用目标的前提下移动一个文档。`/api/documents/trash` 列出或将文档移入回收站，`/api/documents/restore` 恢复一个文档，`DELETE /api/documents/purge` 永久删除一个文档；所有浏览器引用都会把主机路径替换为空路径字段。文件夹分页的条数上限同时约束匹配的子目录和文件。使用 `documentsOnly=true` 时仅对文件分页。
 
 上传使用版本化可续传会话协议：`POST /api/documents/uploads` 创建或复用会话，`PUT /api/documents/uploads/<uploadId>/chunks/<index>` 接收带 SHA-256 的原始 `Content-Range` 分片，`POST /api/documents/uploads/<uploadId>/complete` 启动最终校验，`GET` 查询进度，`DELETE` 取消会话。每个分片都小于公网入口限制，因此不再依赖单个请求承载整个文件。已移除的单请求 `POST /api/documents` 返回 `426 UPLOAD_PROTOCOL_REQUIRED`。`GET` 或 `HEAD /api/documents/content?id=<docId>` 以 `nosniff` 和附件 disposition 流式下载。`DELETE /api/documents?id=<docId>` 会幂等地把文档移入可恢复回收站；`DELETE /api/documents/purge?id=<docId>` 永久清理已在回收站中的文档。响应只公开稳定的 `UserDocError.code`，绝不包含文档字节或失败的绝对路径。
 
 身份模式的作用域对每次变更授权精确的发布修订号，包括管理员操作和完整文件夹清单。恢复与清除通过唯一 `trashId` 选择条目；路径存在歧义时必须明确选择。按路径寻址的独立提供方仍会在保留条目与活动文件同路径时返回 `409 DOCUMENT_TRASH_CONFLICT`。幂等结果不能证明替代文件已被删除。
 
-存储层恢复文档后，`POST /api/documents/restore` 返回 HTTP 200 和已恢复的文档。若目录未能确认更新，响应还会包含 `catalogSyncPending: true`。后续列出该文档时会重试同步。恢复前的授权或存储失败仍返回错误。
+存储层恢复文档后，`POST /api/documents/restore` 返回 HTTP 200 和已恢复的文档。若目录未能确认更新，响应还会包含 `catalogSyncPending: true`。后续列出该文档时会重试同步。恢复前的授权或存储失败仍返回错误。本地文档移动或文件夹改名成功后，若后续列举或目录同步失败，响应会在已保存的引用中附带 `catalogSyncPending: true`。提交前的检查和存储失败仍返回错误。
 
 `POST /api/documents/transfer` 是带版本号的 Gateway 快照复制操作。请求声明任意个人或项目源、目标及文档 id；支持项目到项目和管理员多目标分发。项目读取要求成员身份，写入要求 `rw`（组织管理员隐式拥有 `rw`）。Gateway 把源响应直接流式写入目标运行时上传端点，沿用目标命名策略，返回逐文件安全元数据，并在元数据目录和审计轨迹中保存来源身份。浏览器不会收到源字节或绝对路径。runtime JSON 元数据响应会先经过 8 MiB 字节上限再校验，活动的合并列表读取为每个等待方独立处理取消。没有 `gatewayRuntime` 的 standalone composition 返回 `DOCUMENT_TRANSFER_UNAVAILABLE`。
 

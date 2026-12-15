@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/bundle/sdk-minimal/README.md
 document:
-  en: 39a6124b12f04499479d0aae54e1a1f369366fe9
-  zh: 1030a28d2444741996e71e813e6a69fea4f00256
+  en: 2088bb84cd20df6392b5d4755c759cfa2697ad55
+  zh: 0e1a5bc79bc91214d0fade96a3ea1096c377508f
 /:
-  en: 3e4c00c567aacca0
-  zh: ebba948c7d5a3201
+  en: 00dd8499edbcbb6d
+  zh: 59c465b4b8b5d3f0
 /deepseek-ai-dsh-sdk-minimal:
   en: 807c43eedba7d53e
   zh: 9f1efe5d6ac393f7

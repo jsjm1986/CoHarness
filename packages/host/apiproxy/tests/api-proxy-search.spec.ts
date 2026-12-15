@@ -70,6 +70,26 @@ async function baseContext(): Promise<Context> {
 }
 
 describe('session.search', () => {
+  it.each([true, false])('applies archived=%s before limiting search results', async (archived) => {
+    const ctx = await baseContext()
+    const hits = Array.from({ length: 21 }, (_, i) => hit(`match-${i}`, i))
+    for (const { header } of hits) ctx.sessions.create(header.id, { meta: header })
+    ctx.provide('workspaceRegistry', {
+      archivedSessionIds: hits.filter((_, i) => (i === 20) === archived).map(item => item.header.id),
+    } as never)
+    const searchSessions = vi.fn(({ cursor }: SessionSearchRequest) => Promise.resolve(
+      cursor === undefined ? { items: hits.slice(0, 20), nextCursor: '20' } : { items: hits.slice(20) },
+    ))
+    ctx.provide('sessionQuery', { searchSessions } as never)
+    const result = await createApiProxy(ctx, defaults).sessions.search(
+      { ...request('match'), payload: { query: 'match', archived } }, new AbortController().signal,
+    )
+    expect(result.result).toEqual({
+      ok: true, value: { items: [{ sessionId: sid('match-20'), snippet: 'match 20' }], hasMore: false },
+    })
+    expect(searchSessions).toHaveBeenCalledTimes(2)
+  })
+
   it('searches only list-visible ids and current conversation-message events', async () => {
     const ctx = await baseContext()
     const live = ctx.sessions.create(sid('live'), { meta: header('live', '/live') })

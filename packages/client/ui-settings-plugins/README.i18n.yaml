@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-settings-plugins/README.md
 document:
-  en: 475231224080fd03ecbfeed273d3998e5dee7426
-  zh: a705117856e635d21f56beae34a9002192535642
+  en: 55739594963a32d4ef402e9f05d26db25d8489e2
+  zh: ab35a7b19067e17480786cfe9a43b17a50f46abf
 /:
   en: 70fcbb55853a15d6
   zh: 61495d48365178df
@@ -18,14 +18,14 @@ document:
   en: 09abf5f967dd84a8
   zh: cd83217568b7d875
 /dsh-client-ui-settings-plugins/what-appears-here:
-  en: ddb66f585d62b08f
-  zh: 063799db042e941d
+  en: cf603bc0243c2461
+  zh: 8700e9e479451038
 /dsh-client-ui-settings-plugins/extension-point:
   en: d944391a7dd5320b
   zh: aa00f85ae001fc3d
 /dsh-client-ui-settings-plugins/writes:
-  en: e6a9a771b8c4e44d
-  zh: 9a908b8f1717399e
+  en: bc9a205df4aa16d4
+  zh: 3fcb8b731657013d
 /dsh-client-ui-settings-plugins/model-experience:
   en: 6b7c6f82ab6c8435
   zh: 3328550d96a6368b

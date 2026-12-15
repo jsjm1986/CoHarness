@@ -366,7 +366,7 @@ export const ChatView = memo(function ChatView({
   const openSkill = useCallback((name: string) => { setSelectedSkill({ sessionId, name }) }, [sessionId])
   const closeSkill = useCallback(() => { setSelectedSkill(null) }, [])
   const [activeTurn, setActiveTurn] = useState<number | null>(null)
-  const [busyTurn, setBusyTurn] = useState<number | null>(null)
+  const [jump, setJump] = useState<{ turn: number; revealNonce: number | undefined } | null>(null)
   const [processOpen, setProcessOpen] = useState<ReadonlyMap<number, boolean>>(new Map())
   // Cache turnProcess handles per turn so unchanged turns preserve prop identity
   // and memo(ChatNodeSeat) skips reconciling them on unrelated ChatView renders.
@@ -540,6 +540,17 @@ export const ChatView = memo(function ChatView({
   const deferCollapse = presentationPolicy.collapseTiming === 'next-input'
     && !visibleSubmissions.some(item => item.placement === 'transcript')
   const openTurns = useMemo(() => alwaysOpenTurns(order, nodeStore), [nodeStore, order])
+  // The answering node can own both a grouped reasoning row and an ungrouped reply.
+  const foldedTurns = useMemo(() => {
+    const turns = new Map<number, TurnProcessChatData>()
+    for (const [turn, process] of processByTurn) {
+      const open = processOpen.get(turn)
+        ?? (!presentationPolicy.foldCompletedTurns
+          || (deferCollapse && turn === latestTurn) || openTurns.always.has(turn))
+      if (!open) turns.set(turn, process)
+    }
+    return turns
+  }, [processByTurn, processOpen, presentationPolicy.foldCompletedTurns, deferCollapse, latestTurn, openTurns])
   /**
    * Keys of nodes folded behind a closed turn's process toggle. Folded nodes
    * stay mounted — a late-arriving reply or in-flight stream mutates while
@@ -552,13 +563,8 @@ export const ChatView = memo(function ChatView({
       if (node === undefined) continue
       const turn = nodeTurn(node)
       if (turn === undefined) continue
-      const process = processByTurn.get(turn)
-      if (process === undefined || node.kind === 'turn-process') continue
-      const open = processOpen.get(turn)
-        ?? (!presentationPolicy.foldCompletedTurns
-          || (deferCollapse && turn === latestTurn) || openTurns.always.has(turn))
-      if (open) continue
-      if (TURN_PROCESS_INDEPENDENT.has(node.kind)) continue
+      const process = foldedTurns.get(turn)
+      if (process === undefined || TURN_PROCESS_INDEPENDENT.has(node.kind)) continue
       if (process.answerAnchorSeq !== null
         && node.kind === 'assistant-step' && node.data.finalNode?.seq === process.answerAnchorSeq) continue
       // A turn without an assistant answer folds everything after its first
@@ -567,18 +573,7 @@ export const ChatView = memo(function ChatView({
         && (process.answerAnchorSeq === null || node.anchorSeq < process.answerAnchorSeq)) folded.add(key)
     }
     return folded
-  }, [nodeStore, order, processByTurn, processOpen, openTurns, presentationPolicy, deferCollapse, latestTurn])
-
-  /** Turns whose process window is currently folded — group containers hide with their members. */
-  const foldedTurns = useMemo(() => {
-    const turns = new Set<number>()
-    for (const key of foldedKeys) {
-      const node = nodeStore.get(key) as ChatNode | undefined
-      const turn = node === undefined ? undefined : nodeTurn(node)
-      if (turn !== undefined) turns.add(turn)
-    }
-    return turns
-  }, [foldedKeys, nodeStore])
+  }, [nodeStore, order, foldedTurns])
 
   /** Turns holding any foldable process evidence — a control over nothing stays a plain label. */
   const contentfulTurns = useMemo(() => {
@@ -636,8 +631,6 @@ export const ChatView = memo(function ChatView({
    *  scroll-driven at-bottom chrome re-render (which would snap inertial
    *  scrolls the rest of the way to the floor). */
   const followSigRef = useRef<string | null>(null)
-  /** Invalidates a previous marker click while its range is being materialized. */
-  const navigationRequestRef = useRef(0)
 
   const firstKey = order[0]
   const firstSeq = firstKey === undefined ? null : nodeStore.get(firstKey)?.anchorSeq ?? null
@@ -784,7 +777,7 @@ export const ChatView = memo(function ChatView({
     const readerAnchor = pagingAnchor(local, el)
     const anchorKey = readerAnchor?.dataset.chatAnchorKey
     if (readerAnchor === null || anchorKey === undefined) return
-    const readerNode = nodeStore.get(anchorKey)
+    const readerNode = nodeStore.get(readerAnchor.dataset.chatNodeKey ?? anchorKey)
     const readerTurn = readerNode === undefined ? undefined : nodeTurn(readerNode)
     if (readerTurn !== undefined) setActiveTurn(readerTurn)
     if (atBottomRef.current) return
@@ -956,59 +949,63 @@ export const ChatView = memo(function ChatView({
     if (!loadingOlder) anchorRef.current = null
   }, [loadingOlder])
 
-  const navigateToTurn = useCallback((item: TurnNavigationItem): void => {
-    const request = ++navigationRequestRef.current
-    const jump = async (): Promise<void> => {
-      setBusyTurn(item.turn)
-      let target = item
-      try {
-        if ((target.loaded === false || target.anchorKey === '') && target.startSeq !== undefined) {
-          if (loadHistoryUntil === undefined || !await loadHistoryUntil(target.startSeq)) return
-          // Session publication is batched; wait one task for the corresponding
-          // keyed row to commit before measuring its flow position.
-          await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
-          if (request !== navigationRequestRef.current) return
-          target = navigation.items().find(candidate => candidate.turn === item.turn && candidate.anchorKey !== '') ?? target
-        }
-        if (request !== navigationRequestRef.current || target.anchorKey === '') return
-        const local = listRef.current
-        if (local === null) return
-        const el = scrollerOf(local)
-        const row = anchorElement(local, target.anchorKey)
-        if (row === null) return
-        restoredAnchorRef.current = null
-        el.scrollTop = Math.max(0, el.scrollTop + flowTop(row, el) - 24)
-        observedTopRef.current = el.scrollTop
-        atBottomRef.current = isAtTail(el)
-        setAtBottom(atBottomRef.current)
-        setActiveTurn(target.turn)
-        const position = atBottomRef.current ? null : scrollPosition(local, el)
-        chatScroll.save(position)
-      } finally {
-        if (request === navigationRequestRef.current) setBusyTurn(null)
-      }
+  const navigateToTurn = useCallback((item: TurnNavigationItem, revealNonce?: number): void => {
+    const request = { turn: item.turn, revealNonce }
+    if (item.loaded === false || item.anchorKey === '') {
+      if (loadHistoryUntil === undefined || item.startSeq === undefined) return
+      void loadHistoryUntil(item.startSeq).then((reached) => {
+        // A later history page can still satisfy an unacknowledged activity.
+        if (!reached && revealNonce === undefined) setJump(current => current === request ? null : current)
+      })
     }
-    void jump()
-  }, [chatScroll.save, loadHistoryUntil, navigation])
+    setJump(request)
+  }, [loadHistoryUntil])
 
-  // Cross-plugin reveal: a pending viewport request names a session-log seq;
-  // land on the turn containing it through the same jump path as the rail.
   const revealTarget = useRevealTarget(v => v)
-  const revealedNonceRef = useRef(0)
+  // Paging may finish before the requested row is mounted. Only its committed
+  // anchor can complete a rail jump or acknowledge the current activity.
   useEffect(() => {
-    if (revealTarget === undefined || revealTarget.nonce <= revealedNonceRef.current) return
-    revealedNonceRef.current = revealTarget.nonce
-    const item = [...navigationItems].reverse().find(candidate =>
-      candidate.startSeq !== undefined && candidate.startSeq <= revealTarget.seq) ?? navigationItems[0]
-    if (item !== undefined) navigateToTurn(item)
-    ackReveal()
-  }, [revealTarget, navigationItems, navigateToTurn, ackReveal])
+    if (jump === null) return
+    if (jump.revealNonce !== undefined && jump.revealNonce !== revealTarget?.nonce) {
+      setJump(null)
+      return
+    }
+    const target = navigationItems.find(item => item.turn === jump.turn)
+    const local = listRef.current
+    if (local === null || target === undefined || target.anchorKey === '') return
+    const row = anchorElement(local, target.anchorKey)
+    if (row === null) return
+    const el = scrollerOf(local)
+    restoredAnchorRef.current = null
+    el.scrollTop = Math.max(0, el.scrollTop + flowTop(row, el) - 24)
+    observedTopRef.current = el.scrollTop
+    atBottomRef.current = isAtTail(el)
+    setAtBottom(atBottomRef.current)
+    setActiveTurn(target.turn)
+    chatScroll.save(atBottomRef.current ? null : scrollPosition(local, el))
+    setJump(null)
+    if (jump.revealNonce !== undefined) ackReveal()
+  }, [jump, revealTarget, navigationItems, chatScroll.save, ackReveal])
+
+  const requestedNonceRef = useRef(0)
+  useEffect(() => {
+    if (revealTarget === undefined || revealTarget.nonce <= requestedNonceRef.current) return
+    const item = navigationItems.findLast(candidate =>
+      candidate.startSeq !== undefined && candidate.startSeq <= revealTarget.seq
+      && candidate.endSeq !== undefined && revealTarget.seq <= candidate.endSeq)
+    if (item === undefined) return
+    requestedNonceRef.current = revealTarget.nonce
+    navigateToTurn(item, revealTarget.nonce)
+  }, [revealTarget, navigationItems, navigateToTurn])
 
   return (
     <MarkdownDelegateProvider openExternalLink={openExternalLink} openFile={requestOpenFile} fileImages={fileImages}>
       <div className={css.root}>
         <div ref={listRef} className={css.scroll}>
-          <TurnNavigator items={navigationItems} activeTurn={activeTurn} busyTurn={busyTurn} onNavigate={navigateToTurn} t={t} />
+          <TurnNavigator
+            items={navigationItems} activeTurn={activeTurn} busyTurn={loadingOlder && jump !== null ? jump.turn : null}
+            onNavigate={navigateToTurn} t={t}
+          />
           <div ref={columnRef} className={css.column} data-chat-flow="">
             {openState === 'loading' && <div className={css.hint}>{t('chat.loadingHistory')}</div>}
             {openState === 'error' && openError !== null && (
@@ -1058,11 +1055,6 @@ export const ChatView = memo(function ChatView({
               const node = nodeStore.get(nodeKey) as ChatNode | undefined
               const turn = node === undefined ? undefined : nodeTurn(node)
               const process = turn === undefined ? undefined : processByTurn.get(turn)
-              const open = turn === undefined || process === undefined
-                ? true
-                : processOpen.get(turn)
-                  ?? (!presentationPolicy.foldCompletedTurns
-                    || (deferCollapse && turn === latestTurn) || openTurns.always.has(turn))
               const folded = foldedKeys.has(nodeKey)
               const turnLocation = node !== undefined
                 && (node.location.kind === 'turn' || node.location.kind === 'step')
@@ -1071,7 +1063,7 @@ export const ChatView = memo(function ChatView({
               const turnProcess = node?.kind === 'turn-process' && turn !== undefined
                 ? getTurnProcess(
                   turn,
-                  open,
+                  !foldedTurns.has(turn),
                   // The window exists once the Turn boundary is loaded; the
                   // toggle's outcome gate lives on `turnProcessAlwaysOpen`.
                   presentationPolicy.foldCompletedTurns

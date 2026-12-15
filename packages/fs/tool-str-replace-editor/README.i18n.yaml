@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fs/tool-str-replace-editor/README.md
 document:
-  en: 93fd3575137f082e3820885ef5aa01803f36306f
-  zh: 16bfa96420b9982c60bf1dab9a183d8fe67363c1
+  en: c96ca702ef5cccb86ed0c37c1161c8879afd2f2f
+  zh: 1dc6a14e6b7e2c89e2c5de31ed1239ec5efc9fbc
 /:
   en: 0dbcaa94fbbc788e
   zh: 61495d48365178df
 /deepseek-ai-dsh-tool-str-replace-editor:
-  en: d500ee1284551c4b
-  zh: bf21c828fea57659
+  en: cb56e2336f5040d2
+  zh: b4d77af6a2786ca5
 /deepseek-ai-dsh-tool-str-replace-editor/summary:
   en: f7423308d3241a02
   zh: 84255466399391f2
@@ -45,14 +45,14 @@ document:
   en: 2ce8dee1a9711311
   zh: aed7d8e758710c1e
 /deepseek-ai-dsh-tool-str-replace-editor/model-experience/tool-results/token-effect:
-  en: b60b4bccff75a5e3
-  zh: 100e97b019030507
+  en: 88772c5b92bba7e5
+  zh: f45019de3f4d123e
 /deepseek-ai-dsh-tool-str-replace-editor/model-experience/tool-results/kv-cache-effect:
   en: ba6a48888c3361e5
   zh: c55623f72106dfbc
 /deepseek-ai-dsh-tool-str-replace-editor/known-limitations-and-deferred-work:
-  en: 257b08013798bbb0
-  zh: 423d7418e864e733
+  en: aa0a9c57d6b4a7ce
+  zh: 1048d5780662c0c4
 /deepseek-ai-dsh-tool-str-replace-editor/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

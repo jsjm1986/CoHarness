@@ -129,15 +129,16 @@ export class Recording {
   }
 
   /**
-   * Finish capture and resample the recording.
+   * Finish capture and resample the recording. A close failure remains available through
+   * dispose() without replacing the conversion result or its error.
    * @param maxDurationSeconds - truncate timer overshoot to the Host limit.
    * @returns one recording after the final MediaRecorder chunk arrives.
    */
   async stop(maxDurationSeconds: number): Promise<Uint8Array<ArrayBuffer>> {
     const recorder = this.recorder
     const context = this.context
-    if (!recorder || !context || recorder.state !== 'recording') { await this.dispose(); throw new RecordingError('empty') }
     try {
+      if (!recorder || !context || recorder.state !== 'recording') throw new RecordingError('empty')
       await new Promise<void>((resolve, reject) => {
         recorder.onstop = () => { resolve() }
         recorder.onerror = () => { reject(new RecordingError('empty')) }
@@ -157,7 +158,9 @@ export class Recording {
       const resampled = await offline.startRendering()
       this.lifetime.signal.throwIfAborted()
       return encodeWave(resampled.getChannelData(0))
-    } finally { await this.dispose() }
+    } finally {
+      await this.dispose().catch(() => undefined)
+    }
   }
 
   /**

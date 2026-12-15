@@ -37,7 +37,9 @@ it('stages each toggle as a boolean write until save, and rejects a draft that i
     const toggle = m.rendered.getByRole('switch', { name: TITLE })
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     expect(m.rendered.getByText(en['settings.retainOnArchive.description'])).toBeTruthy()
-    fireEvent.click(toggle)
+    const label = m.rendered.getByText(TITLE)
+    expect(label.getAttribute('for')).toBe(toggle.id)
+    fireEvent.click(label)
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-checked')).toBe('true')
@@ -54,6 +56,42 @@ it('stages each toggle as a boolean write until save, and rejects a draft that i
     m.form.dispose()
   }
   expect(scope.listenerCount()).toBe(0)
+})
+
+it('keeps a draft but disables Save while its document is read-only', () => {
+  const scope = stubMutationScope<WorktreeSettingsFields>()
+  scope.publish({ status: 'ready', value: { retainOnArchive: false }, writable: true, revision: 2 })
+  const m = mount(scope)
+  try {
+    const save = m.rendered.getByRole('button', { name: en['settings.save'] })
+    fireEvent.click(m.rendered.getByRole('switch', { name: TITLE }))
+    expect(save).toHaveProperty('disabled', false)
+    act(() => { scope.publish({ writable: false }) })
+    expect(save).toHaveProperty('disabled', true)
+    expect(m.hooks.worktreeForm.getSnapshot().dirty).toBe(true)
+    act(() => { scope.publish({ writable: true }) })
+    expect(save).toHaveProperty('disabled', false)
+    expect(scope.mutate).not.toHaveBeenCalled()
+  } finally { m.form.dispose() }
+})
+
+it('follows the next inherited switch value after undoing the last edit', async () => {
+  const scope = stubMutationScope<WorktreeSettingsFields>()
+  const value = { retainOnArchive: false }
+  scope.publish({ status: 'ready', value, base: value, user: {}, writable: true, revision: 2 })
+  const m = mount(scope)
+  try {
+    const toggle = m.rendered.getByRole('switch', { name: TITLE })
+    fireEvent.click(toggle)
+    fireEvent.click(toggle)
+    expect(m.hooks.worktreeForm.getSnapshot()).toMatchObject({ dirty: false, retainOnArchive: { overridden: false } })
+    const next = { retainOnArchive: true }
+    act(() => { scope.publish({ value: next, base: next, revision: 3 }) })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(toggle)
+    fireEvent.click(m.rendered.getByRole('button', { name: en['settings.save'] }))
+    await vi.waitFor(() => { expect(scope.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['retainOnArchive'], value: false }], 3) })
+  } finally { m.form.dispose() }
 })
 
 it('disables the switch while the document is read-only', () => {

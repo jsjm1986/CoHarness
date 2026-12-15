@@ -127,7 +127,7 @@ export class ReviewStore {
   }
 
   /**
-   * Publish a complete review before its Session event is appended.
+   * Validate the review against the read schema before publishing it and announcing its ID.
    * @param record - captured summary and exact per-file comparisons.
    * @returns immutable content identity used by the announcing event.
    */
@@ -135,6 +135,7 @@ export class ReviewStore {
     if (!alignedFiles(record)) throw new Error('Historical review file indices are inconsistent')
     const bytes = Buffer.from(JSON.stringify(record))
     this.assertCapacity(bytes.length)
+    recordSchema.parse(record)
     const id = digest(bytes), directory = await this.directory(record.sessionId, true), target = join(directory, `${id}.json`)
     await durableDirectory(directory)
     const temporary = join(directory, `.${randomUUID()}.pending`)

@@ -20,7 +20,7 @@
       - button "Accept"
       - text: Can edit
       - time: 10/1/2026
-  - paragraph: Accepting joins the project without switching your current space.
+  - paragraph: You receive invitations from all projects here. Accepting joins the project without switching your current space.
   - contentinfo:
     - text: The pending count includes valid invitations sent to you.
     - button "Invite a member":

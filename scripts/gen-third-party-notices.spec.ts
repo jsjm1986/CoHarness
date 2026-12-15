@@ -87,6 +87,17 @@ describe('tierExternalDeps', () => {
       .not.toThrow()
   })
 
+  it('counts the OAR Host implementation while keeping its other development dependencies separate', () => {
+    const { manifests, names } = workspace({
+      'packages/experimental/subagent-oar/package.json': { devDependencies: { '@botiverse/oar': '0.67.0', 'test-tool': '^1' } },
+    })
+    expect(tierExternalDeps(manifests, names)).toEqual(new Map([
+      ['tsx', true], ['@botiverse/oar', true], ['test-tool', false],
+    ]))
+    const tools = workspace({ 'package.json': { devDependencies: { '@botiverse/oar': '0.67.0' } } })
+    expect(tierExternalDeps(tools.manifests, tools.names).get('@botiverse/oar')).toBe(false)
+  })
+
   it('keeps browser-bundled development dependencies in runtime disclosures', () => {
     const { manifests, names } = workspace({
       'packages/client/ui/package.json': {

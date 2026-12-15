@@ -1,5 +1,5 @@
 ---
-description: "由 provider 使用的纯相邻 Session 格式迁移链，负责 v0–v2 到 v3 的转换。"
+description: "供存储提供方使用的纯迁移库，按相邻版本将历史会话格式逐步转换为当前发布格式。"
 kind: "package-library"
 ---
 

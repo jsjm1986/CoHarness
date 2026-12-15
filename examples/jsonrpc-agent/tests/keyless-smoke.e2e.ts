@@ -58,9 +58,9 @@ function waitForLine(
 
 describe('jsonrpc-agent keyless smoke', () => {
   it.each([
-    { label: 'reports max-token turns with the default mapping config', envValue: undefined },
-    { label: 'reports max-token turns with mapping enabled through env', envValue: 'true' },
-    { label: 'reports max-token turns with mapping disabled through env', envValue: 'false' },
+    { label: 'preserves the root max-tokens reason with the default mapping config', envValue: undefined },
+    { label: 'preserves the root max-tokens reason with mapping enabled through env', envValue: 'true' },
+    { label: 'preserves the root max-tokens reason with mapping disabled through env', envValue: 'false' },
   ])('$label', async ({ envValue }) => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-jsonrpc-agent-smoke-'))
     const modelRequests: Record<string, unknown>[] = []

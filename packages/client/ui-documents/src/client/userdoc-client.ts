@@ -98,10 +98,12 @@ export type {
   UserDocTrashPage,
 }
 
-/** A committed restore can still require catalog reconciliation on a later listing. */
-interface RestoredDocument extends UserDocRef {
+/** A later listing may still need to reconcile a committed change. */
+type CatalogResult<T> = T & {
   readonly catalogSyncPending?: true
 }
+
+type RestoredDocument = CatalogResult<UserDocRef>
 
 /** Optional document route client; all paths are relative to the current host. */
 export interface UserDocClient {
@@ -130,9 +132,9 @@ export interface UserDocClient {
     onProgress?: UserDocUploadProgress,
   ): Promise<UserDocRef>
   createDirectory(parentDirectoryId: UserDocDirectoryIdType, name: string, signal?: AbortSignal): Promise<UserDocDirectoryRef>
-  renameDirectory(directoryId: UserDocDirectoryIdType, name: string, signal?: AbortSignal): Promise<UserDocDirectoryRef>
+  renameDirectory(directoryId: UserDocDirectoryIdType, name: string, signal?: AbortSignal): Promise<CatalogResult<UserDocDirectoryRef>>
   removeDirectory(directoryId: UserDocDirectoryIdType, signal?: AbortSignal): Promise<void>
-  move(docId: UserDocIdType, directoryId: UserDocDirectoryIdType, signal?: AbortSignal): Promise<UserDocRef>
+  move(docId: UserDocIdType, directoryId: UserDocDirectoryIdType, signal?: AbortSignal): Promise<CatalogResult<UserDocRef>>
   remove(docId: UserDocIdType, signal?: AbortSignal): Promise<void>
   moveInScope(
     scope: UserDocScope, docId: UserDocIdType, directoryId: UserDocDirectoryIdType, signal?: AbortSignal,
@@ -246,6 +248,7 @@ function listingSuffix(query: UserDocListQuery | undefined): string {
   const params = new URLSearchParams()
   if (query.cursor !== undefined) params.set('cursor', query.cursor)
   if (query.limit !== undefined) params.set('limit', String(query.limit))
+  if (query.documentsOnly) params.set('documentsOnly', 'true')
   if (query.query !== undefined && query.query !== '') params.set('q', query.query)
   if (query.type !== undefined && query.type !== 'all') params.set('type', query.type)
   if (query.sort !== undefined) params.set('sort', query.sort)
@@ -524,6 +527,7 @@ export function createUserDocClient(privateResourceUrl: (url: string) => string 
           body: JSON.stringify({
             version: 1,
             scope,
+            ...(query?.documentsOnly ? { documentsOnly: true } : {}),
             ...(query?.cursor === undefined ? {} : { cursor: query.cursor }),
             ...(query?.limit === undefined ? {} : { limit: query.limit }),
             ...(query?.query === undefined ? {} : { query: query.query }),
@@ -546,6 +550,7 @@ export function createUserDocClient(privateResourceUrl: (url: string) => string 
           documents: fallback.documents.map(document => ({ ...document, path: '' })),
           ...(fallback.limits === undefined ? {} : { limits: fallback.limits }),
           ...(fallback.nextCursor === undefined ? {} : { nextCursor: fallback.nextCursor }),
+          ...(fallback.totalDirectories === undefined ? {} : { totalDirectories: fallback.totalDirectories }),
           ...(fallback.totalDocuments === undefined ? {} : { totalDocuments: fallback.totalDocuments }),
         }
       }
@@ -574,14 +579,14 @@ export function createUserDocClient(privateResourceUrl: (url: string) => string 
       `${ROOT}/folders?directory=${encodeURIComponent(parentDirectoryId)}&name=${encodeURIComponent(name)}`,
       requestInit('POST', signal),
     ),
-    renameDirectory: (directoryId, name, signal) => json<UserDocDirectoryRef>(
+    renameDirectory: (directoryId, name, signal) => json<CatalogResult<UserDocDirectoryRef>>(
       `${ROOT}/folders?id=${encodeURIComponent(directoryId)}&name=${encodeURIComponent(name)}`,
       requestInit('PATCH', signal),
     ),
     removeDirectory: async (directoryId, signal) => {
       await json<undefined>(`${ROOT}/folders?id=${encodeURIComponent(directoryId)}`, requestInit('DELETE', signal))
     },
-    move: (docId, directoryId, signal) => json<UserDocRef>(
+    move: (docId, directoryId, signal) => json<CatalogResult<UserDocRef>>(
       `${ROOT}/move?id=${encodeURIComponent(docId)}&directory=${encodeURIComponent(directoryId)}`,
       requestInit('POST', signal),
     ),
@@ -662,6 +667,7 @@ export function createUserDocClient(privateResourceUrl: (url: string) => string 
         version: 1,
         scope,
         ...(directoryId === undefined ? {} : { directory: directoryId }),
+        ...(query?.documentsOnly ? { documentsOnly: true } : {}),
         ...(query?.cursor === undefined ? {} : { cursor: query.cursor }),
         ...(query?.limit === undefined ? {} : { limit: query.limit }),
         ...(query?.query === undefined ? {} : { query: query.query }),

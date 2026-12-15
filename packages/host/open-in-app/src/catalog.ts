@@ -77,6 +77,8 @@ export type OpenInAppLocator =
   | {
     readonly kind: 'install-record'
     readonly displayNamePrefix: string
+    /** More specific product name belonging to a separate catalog entry. */
+    readonly excludeDisplayNamePrefix?: string
     /** Launcher under the record's `InstallLocation`; absent means the record's `DisplayIcon` executable. */
     readonly relativeLauncher?: string | undefined
     readonly args: readonly string[]
@@ -218,7 +220,13 @@ export const OPEN_IN_APP_CATALOG: readonly OpenInAppApp[] = [
       darwin: macApp('Visual Studio Code.app'),
       win32: spec(
         appPaths('Code.exe'),
-        installRecord('Microsoft Visual Studio Code', 'Code.exe'),
+        {
+          kind: 'install-record',
+          displayNamePrefix: 'Microsoft Visual Studio Code',
+          excludeDisplayNamePrefix: 'Microsoft Visual Studio Code Insiders',
+          relativeLauncher: 'Code.exe',
+          args: [],
+        },
         file([
           '${LOCALAPPDATA}/Programs/Microsoft VS Code/Code.exe',
           '${ProgramFiles}/Microsoft VS Code/Code.exe',

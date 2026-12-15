@@ -37,14 +37,33 @@ export class TerminalBindings {
    * @param sessionId - owning Session.
    * @param contentId - globally unique terminal content identity.
    * @param id - existing or newly allocated Host identity.
+   * @param pending - the Host has not yet confirmed this new tab.
    */
-  set(sessionId: SessionId, contentId: string, id: WebTerminalId): void {
+  set(sessionId: SessionId, contentId: string, id: WebTerminalId, pending = false): void {
     const key = this.key(sessionId, contentId)
     if (key === undefined) throw new Error('Terminal ownership is not verified')
     this.memory.set(key, id)
     if (typeof localStorage === 'undefined') return
-    try { localStorage.setItem(key, JSON.stringify(id)) }
-    catch (error) { console.error('Terminal binding persistence failed:', error) }
+    try {
+      localStorage.setItem(key, JSON.stringify(id))
+      if (pending) localStorage.setItem(key + '.pending', id)
+      else localStorage.removeItem(key + '.pending')
+    } catch (error) { console.error('Terminal binding persistence failed:', error) }
+  }
+
+  /**
+   * Check the saved id again before offering or completing a pending allocation.
+   * @param sessionId - owning Session.
+   * @param contentId - sidebar content identity.
+   * @param id - id reserved for the original creation.
+   * @returns true only while this binding still has the original pending marker.
+   */
+  pending(sessionId: SessionId, contentId: string, id: WebTerminalId): boolean {
+    const key = this.key(sessionId, contentId)
+    if (key === undefined || typeof localStorage === 'undefined') return false
+    try {
+      return localStorage.getItem(key) === JSON.stringify(id) && localStorage.getItem(key + '.pending') === id
+    } catch (_storageUnavailable) { return false }
   }
 
   /**
@@ -57,8 +76,10 @@ export class TerminalBindings {
     if (key === undefined) return
     this.memory.delete(key)
     if (typeof localStorage === 'undefined') return
-    try { localStorage.removeItem(key) }
-    catch (error) { console.error('Terminal binding cleanup failed:', error) }
+    try {
+      localStorage.removeItem(key)
+      localStorage.removeItem(key + '.pending')
+    } catch (error) { console.error('Terminal binding cleanup failed:', error) }
   }
 
   /** Release cached values when the Client service is disposed. */

@@ -236,7 +236,7 @@ export class WorkspaceRegistry extends Service {
   private readonly headers = new Map<SessionId, SessionHeader>()
   private readonly sessionPaths = new Map<SessionId, string>()
   private readonly memberSets = new WeakMap<readonly SessionId[], ReadonlySet<SessionId>>()
-  private readonly invalidSessionPaths = new Map<SessionId, string>()
+  private readonly invalidSessionPaths = new Map<SessionId, { reason: string; unresolved: boolean }>()
   private operationTail: Promise<void> = Promise.resolve()
   private startup: Promise<void> = Promise.resolve()
   private stopping = false
@@ -246,6 +246,7 @@ export class WorkspaceRegistry extends Service {
     table: () => this.requireTable(),
     resolvePath: path => resolveWorkspacePath(path, this.ctx.fs),
     sessionPath: id => this.sessionPaths.get(id),
+    unresolvedSessionPath: id => this.invalidSessionPaths.get(id)?.unresolved === true,
     otherOwner: (sessionId, destination) => {
       for (const [id, record] of this.requireTable().entries()) {
         if (id !== destination && this.membersOf(record).has(sessionId)) return id
@@ -995,21 +996,21 @@ export class WorkspaceRegistry extends Service {
     this.headers.set(header.id, header)
     if (header.cwd === undefined) {
       this.sessionPaths.delete(header.id)
-      this.invalidSessionPaths.set(header.id, 'header has no cwd')
+      this.invalidSessionPaths.set(header.id, { reason: 'header has no cwd', unresolved: false })
       return
     }
     try {
       const { path, info } = await resolveWorkspacePath(header.cwd, this.ctx.fs)
       if (info.type !== 'directory') {
         this.sessionPaths.delete(header.id)
-        this.invalidSessionPaths.set(header.id, `cwd '${header.cwd}' is not a directory`)
+        this.invalidSessionPaths.set(header.id, { reason: `cwd '${header.cwd}' is not a directory`, unresolved: false })
         return
       }
       this.sessionPaths.set(header.id, path)
       this.invalidSessionPaths.delete(header.id)
     } catch {
       this.sessionPaths.delete(header.id)
-      this.invalidSessionPaths.set(header.id, `cwd '${header.cwd}' does not resolve`)
+      this.invalidSessionPaths.set(header.id, { reason: `cwd '${header.cwd}' does not resolve`, unresolved: true })
     }
   }
 
@@ -1030,7 +1031,7 @@ export class WorkspaceRegistry extends Service {
       for (const sessionId of record.sessionIds) {
         const path = this.sessionPaths.get(sessionId)
         if (path === record.path) continue
-        const reason = this.invalidSessionPaths.get(sessionId)
+        const reason = this.invalidSessionPaths.get(sessionId)?.reason
           ?? (this.headers.has(sessionId)
             ? `canonical cwd '${path}' differs from workspace path '${record.path}'`
             : 'session header is missing')

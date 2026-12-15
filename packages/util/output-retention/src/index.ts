@@ -232,6 +232,8 @@ function trimLeadingContinuationUtf8(bytes: Uint8Array): Uint8Array {
   return bytes.subarray(i)
 }
 
+const RETIRED_CHUNK = new Uint8Array(0)
+
 /**
  * Bounds a byte-oriented text stream, keeping a prefix, a suffix, or both
  * ({@link TextRetentionStrategy}). All three strategies share one prefix/suffix
@@ -240,9 +242,9 @@ function trimLeadingContinuationUtf8(bytes: Uint8Array): Uint8Array {
  * Bytes, not characters: caps and `omittedBytes` are byte counts for process/
  * body safety. Chunks that straddle a codepoint are handled — {@link finish}
  * trims a partial codepoint at each cut so the returned text never introduces a
- * replacement char at the boundary. The retainer holds at most
- * `prefixCap + tailBytes + one chunk` in memory (old suffix chunks are dropped
- * as they slide out), so a large stream does not accumulate unbounded.
+ * replacement char at the boundary. Retained buffers own their bytes. Only
+ * the first live suffix chunk can hold an extra, discarded range, bounded by
+ * one suffix window. Retired slots release their buffers immediately.
  */
 export class TextRetainer {
   private readonly prefixCap: number
@@ -295,33 +297,28 @@ export class TextRetainer {
     const room = this.prefixCap - this.prefixHeld
     const take = Math.max(0, Math.min(room, bytes.length))
     if (take > 0) {
-      this.prefixChunks.push(bytes.subarray(0, take))
+      this.prefixChunks.push(new Uint8Array(bytes.subarray(0, take)))
       this.prefixHeld += take
     }
 
-    // Suffix: append the whole chunk, then drop whole leading chunks that have
-    // fully slid out of the last `suffixCap` bytes (bounded memory).
-    if (this.suffixCap > 0) {
-      this.suffixChunks.push(bytes)
-      this.suffixHeld += bytes.length
-      let head = this.suffixChunks[this.suffixHead]
-      while (head !== undefined && this.suffixHeld - head.length >= this.suffixCap) {
-        this.suffixHead += 1
-        this.suffixHeld -= head.length
-        head = this.suffixChunks[this.suffixHead]
-      }
-      // The head chunk can still hold leading bytes beyond the last `suffixCap`
-      // — a single chunk LARGER than the window is retained whole by the loop
-      // above (dropping the only chunk would leave < cap). Trim those leading
-      // bytes so the accumulator (and finish()'s concat) stays bounded by
-      // `suffixCap` instead of allocating/copying the full chunk again;
-      // finish() only ever reads the last `suffixLen ≤ suffixCap` bytes, so this
-      // drops nothing it would return. (head.length > excess by the loop
-      // invariant `suffixHeld - head.length < suffixCap`, so the slice is non-empty.)
-      if (head !== undefined && this.suffixHeld > this.suffixCap) {
+    // The prefix never slides out. Only bytes beyond it can enter the suffix.
+    if (this.suffixCap > 0 && bytes.length > take) {
+      const tail = new Uint8Array(bytes.subarray(Math.max(take, bytes.length - this.suffixCap)))
+      this.suffixChunks.push(tail)
+      this.suffixHeld += tail.length
+      while (this.suffixHeld > this.suffixCap) {
+        // Positive excess implies a live head.
+        const head = this.suffixChunks[this.suffixHead] as Uint8Array
         const excess = this.suffixHeld - this.suffixCap
-        this.suffixChunks[this.suffixHead] = head.subarray(excess)
-        this.suffixHeld -= excess
+        if (head.length > excess) {
+          // Avoid copying a large retained block on every small push.
+          this.suffixChunks[this.suffixHead] = head.subarray(excess)
+          this.suffixHeld -= excess
+        } else {
+          this.suffixChunks[this.suffixHead] = RETIRED_CHUNK
+          this.suffixHead += 1
+          this.suffixHeld -= head.length
+        }
       }
       this.compactSuffixChunks()
     }
@@ -339,10 +336,7 @@ export class TextRetainer {
 
   /** Reclaim retired suffix slots without shifting the live tail per chunk. */
   private compactSuffixChunks(): void {
-    if (this.suffixHead === this.suffixChunks.length) {
-      this.suffixChunks.length = 0
-      this.suffixHead = 0
-    } else if (this.suffixHead >= 1024 && this.suffixHead * 2 >= this.suffixChunks.length) {
+    if (this.suffixHead >= 1024 && this.suffixHead * 2 >= this.suffixChunks.length) {
       this.suffixChunks.splice(0, this.suffixHead)
       this.suffixHead = 0
     }
@@ -362,17 +356,11 @@ export class TextRetainer {
    * @returns The {@link RetainedText} snapshot (safe to hand to a formatter).
    */
   finish(): RetainedText {
-    this.compactSuffixChunks()
-    const prefixLen = Math.min(this.total, this.prefixCap)
-    const suffixLen = Math.min(this.total - prefixLen, this.suffixCap)
-
-    const prefix = concat(this.prefixChunks) // exactly prefixLen bytes (prefixHeld === prefixLen)
+    const prefix = concat(this.prefixChunks)
     const suffix = concat(this.suffixHead === 0 ? this.suffixChunks : this.suffixChunks.slice(this.suffixHead))
-      .subarray(this.suffixHeld - suffixLen)
 
-    // With nothing omitted by budget, prefix and suffix are ADJACENT slices of
-    // one stream (prefixLen + suffixLen === total), so the head|tail split is
-    // artificial: a codepoint may span it. Decode the contiguous whole as one
+    // With nothing omitted by budget the split is artificial. A codepoint
+    // may span both ranges. Decode the contiguous whole as one
     // buffer — trimming or decoding the halves separately here would corrupt a
     // boundary-spanning codepoint though no content was dropped. Only a real
     // omitted gap makes each side a true cut: trim each to a UTF-8 boundary and

@@ -11,6 +11,9 @@ import type {
   UserDocLimits,
   UserDocListQuery,
   UserDocListType,
+  UserDocPage,
+  UserDocPageQuery,
+  UserDocReadRange,
   UserDocRef,
   UserDocTarget,
   UserDocUploadChunk,
@@ -36,9 +39,15 @@ function documentTypeForMediaType(mediaType: string): UserDocListType {
 /** Maximum offset accepted by the compatibility page implementation. */
 const MAX_PAGE_OFFSET = 1_000_000
 
+/** Default page capacity when a caller does not specify a limit. */
+export const USERDOC_PAGE_DEFAULT = 20
+
+/** Maximum rows in one page of active or recoverable documents. */
+export const USERDOC_PAGE_LIMIT = 100
+
 function assertListQuery(query: UserDocListQuery): void {
   if (query.cursor !== undefined && (query.cursor.length === 0 || query.cursor.length > 4096)
-    || query.limit !== undefined && (!Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100)
+    || query.limit !== undefined && (!Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > USERDOC_PAGE_LIMIT)
     || query.query !== undefined && (query.query.length > 255 || /[\u0000-\u001f\u007f]/u.test(query.query))
     || query.type !== undefined && !['all', 'image', 'pdf', 'text', 'other'].includes(query.type)
     || query.sort !== undefined && !['date-desc', 'date-asc', 'name-asc', 'name-desc', 'size-desc', 'size-asc'].includes(query.sort)) {
@@ -53,16 +62,21 @@ interface UserDocListItem {
   readonly mediaType: string
 }
 
+function pageBounds(query: UserDocListQuery) {
+  const offset = query.cursor === undefined ? 0 : Number(query.cursor)
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > MAX_PAGE_OFFSET) {
+    throw new UserDocError('Document cursor is invalid.', DOCUMENT_LIST_QUERY_CODE)
+  }
+  return { offset, end: offset + (query.limit ?? USERDOC_PAGE_DEFAULT) }
+}
+
 function pageDocuments<T extends UserDocListItem>(
   items: readonly T[],
   query: UserDocListQuery,
   dateOf: (item: T) => number,
+  { offset, end } = pageBounds(query),
+  directoryCount = 0,
 ): { documents: T[]; totalDocuments: number; nextCursor?: string } {
-  const limit = Math.min(Math.max(query.limit ?? 20, 1), 100)
-  const offset = query.cursor === undefined || query.cursor === '' ? 0 : Number(query.cursor)
-  if (!Number.isSafeInteger(offset) || offset < 0 || offset > MAX_PAGE_OFFSET) {
-    throw new UserDocError('Document cursor is invalid.', DOCUMENT_LIST_QUERY_CODE)
-  }
   const needle = query.query?.trim().toLowerCase() ?? ''
   const type = query.type ?? 'all'
   const filtered = items.filter(document =>
@@ -76,13 +90,43 @@ function pageDocuments<T extends UserDocListItem>(
     if (result !== 0) return direction * result
     return left.docId.localeCompare(right.docId)
   })
-  const documents = ordered.slice(offset, offset + limit)
-  const nextOffset = offset + documents.length
   return {
-    documents,
+    documents: ordered.slice(Math.max(0, offset - directoryCount), Math.max(0, end - directoryCount)),
     totalDocuments: ordered.length,
-    ...(nextOffset < ordered.length ? { nextCursor: String(nextOffset) } : {}),
+    ...(end < directoryCount + ordered.length ? { nextCursor: String(end) } : {}),
   }
+}
+
+/**
+ * Filter the store's active inventory before transporting a page to its consumer.
+ * @param store - provider of the complete active inventory.
+ * @param query - subtree, substring and bounds in the matching documents.
+ * @param signal - optional cancellation for the inventory scan.
+ * @returns the requested page and the number of matches across the subtree.
+ */
+export async function defaultUserDocPage(
+  store: Pick<UserDocStore, 'list'>, query: UserDocPageQuery, signal?: AbortSignal,
+): Promise<UserDocPage> {
+  signal?.throwIfAborted()
+  assertListQuery({ query: query.query, limit: query.limit })
+  if (!Number.isSafeInteger(query.offset) || query.offset < 0 || query.offset > MAX_PAGE_OFFSET) {
+    throw new UserDocError('Document offset is invalid.', DOCUMENT_LIST_QUERY_CODE)
+  }
+  const prefix = query.directoryId === '' ? '' : `${query.directoryId}/`
+  const needle = query.query.trim().toLowerCase()
+  const inventory = await store.list(signal)
+  signal?.throwIfAborted()
+  const matches = inventory.filter(row => row.docId.startsWith(prefix)
+    && (needle === '' || row.name.toLowerCase().includes(needle) || row.docId.toLowerCase().includes(needle)))
+  const time = (row: UserDocRef): number => Number.isFinite(row.modifiedAt) ? row.modifiedAt : -Number.MAX_SAFE_INTEGER
+  matches.sort((left, right) => {
+    const byTime = time(right) - time(left)
+    if (byTime !== 0) return byTime
+    if (left.name !== right.name) return left.name < right.name ? -1 : 1
+    if (left.docId === right.docId) return 0
+    return left.docId < right.docId ? -1 : 1
+  })
+  return { documents: matches.slice(query.offset, query.offset + query.limit), totalDocuments: matches.length }
 }
 
 /**
@@ -101,8 +145,17 @@ export async function defaultUserDocDirectoryPage(
     throw new UserDocError('Directory trash pages are not available from this provider.', DOCUMENT_LIST_QUERY_CODE)
   }
   assertListQuery(query)
+  const bounds = pageBounds(query)
   const listing = await store.listDirectory(directoryId, signal)
-  return { ...listing, ...pageDocuments(listing.documents, query, document => document.modifiedAt) }
+  signal?.throwIfAborted()
+  const needle = query.query?.trim().toLowerCase() ?? ''
+  const directories = query.documentsOnly ? [] : listing.directories.filter(row => row.name.toLowerCase().includes(needle))
+  return {
+    ...listing,
+    directories: directories.slice(bounds.offset, bounds.end),
+    totalDirectories: directories.length,
+    ...pageDocuments(listing.documents, query, document => document.modifiedAt, bounds, directories.length),
+  }
 }
 
 /**
@@ -181,6 +234,9 @@ export type {
   UserDocListQuery,
   UserDocListSort,
   UserDocListType,
+  UserDocPage,
+  UserDocPageQuery,
+  UserDocReadRange,
   UserDocRef,
   UserDocIdentity,
   UserDocSelection,
@@ -368,6 +424,16 @@ export abstract class UserDocStore {
   abstract list(signal?: AbortSignal): Promise<UserDocRef[]>
 
   /**
+   * Search an entire directory subtree by name or identifier.
+   * @param query - directory, text and result bounds. A page can be shorter than requested.
+   * @param signal - optional cancellation for the search.
+   * @returns matching documents and the total before paging. Advance by the returned row count.
+   */
+  listPage(query: UserDocPageQuery, signal?: AbortSignal): Promise<UserDocPage> {
+    return defaultUserDocPage(this, query, signal)
+  }
+
+  /**
    * List one directory's immediate children.
    * @param directoryId - store-scoped directory identifier; the empty identifier selects the root.
    * @param signal - optional cancellation for the directory scan.
@@ -386,7 +452,7 @@ export abstract class UserDocStore {
    * @param directoryId - directory to inspect.
    * @param query - filtering, ordering and cursor options.
    * @param signal - optional cancellation.
-   * @returns a page with an opaque offset cursor.
+   * @returns matching folders in name order followed by sorted documents, sharing one limit and opaque cursor.
    */
   async listDirectoryPage(
     directoryId: UserDocDirectoryId,
@@ -532,10 +598,11 @@ export abstract class UserDocStore {
    * Open one stored document as a byte stream, for a download response that must
    * not hold the whole file in memory.
    * @param docId - identifier from a previous `save` or `list`.
-   * @returns the reference and its byte stream.
+   * @param range - optional inclusive byte range. Omission streams the whole document. Reads stop at EOF.
+   * @returns whole-document metadata and the requested byte stream.
    * @throws UserDocError when the identifier does not resolve to a file.
    */
-  abstract openRead(docId: UserDocId): Promise<{ ref: UserDocRef; body: ReadableStream<Uint8Array> }>
+  abstract openRead(docId: UserDocId, range?: UserDocReadRange): Promise<{ ref: UserDocRef; body: ReadableStream<Uint8Array> }>
 
   /**
    * Delete one stored document. Deleting an already-absent document succeeds, so

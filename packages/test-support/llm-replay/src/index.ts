@@ -137,7 +137,7 @@ export interface ReplayConfig {
    * the derived script; `{ patches }` keeps it and swaps the named call
    * indexes ({@link ReplayOverrideDoc}). Used by single-session scenarios the
    * durable stream cannot express (throw-before-chunk, cancel/hang,
-   * injected transient failures). Absent for normal and nested scenarios.
+   * injected transient failures). A supplied path must exist.
    */
   overrideFile?: string
   /**
@@ -855,7 +855,7 @@ function readOverrideDoc(value: unknown, file: string): ReplayOverrideDoc {
  * Load the PRIMARY session's replay script: the sidecar override when present
  * (whole-script replacement or `{ patches }` augmentation over the derived
  * script), else the script derived from the session JSONL (fail-loud when the
- * fixture is missing).
+ * fixture is missing). An explicitly supplied sidecar must exist.
  * @param config - the fixture paths; only `file` and `overrideFile` are consulted.
  * @returns the resolved primary-session script.
  */
@@ -870,13 +870,18 @@ function readPrimaryFixture(config: ReplayConfig): ParsedSessionFixture | undefi
   return parseSessionFixture(readFileSync(config.file, 'utf8'))
 }
 
+function readDeclaredOverride(file: string) {
+  if (!existsSync(file)) throw new Error(`llm-replay: override file not found: ${file}`)
+  return readOverrideDoc(JSON.parse(readFileSync(file, 'utf8')), file)
+}
+
 /** Resolve an override or derive from one already validated and migrated fixture. */
 function resolveReplayScript(
   config: ReplayConfig,
   fixture: ParsedSessionFixture | undefined,
 ): ReplayEntry[] {
-  if (config.overrideFile !== undefined && existsSync(config.overrideFile)) {
-    const doc = readOverrideDoc(JSON.parse(readFileSync(config.overrideFile, 'utf8')) as unknown, config.overrideFile)
+  if (config.overrideFile !== undefined) {
+    const doc = readDeclaredOverride(config.overrideFile)
     if (Array.isArray(doc)) return doc
     return applyOverrideDoc(doc, config.overrideFile, deriveScriptFromFixture(config.file, fixture))
   }
@@ -940,8 +945,8 @@ export function loadSessionScripts(config: ReplayConfig): SessionScript[] {
     const ownEvents = fixture.events.slice(fixture.inheritedEventCount)
     const childOverride = config.childOverrideFiles?.[childIndex]
     let entries: ReplayEntry[]
-    if (childOverride !== undefined && existsSync(childOverride)) {
-      const doc = readOverrideDoc(JSON.parse(readFileSync(childOverride, 'utf8')) as unknown, childOverride)
+    if (childOverride !== undefined) {
+      const doc = readDeclaredOverride(childOverride)
       entries = Array.isArray(doc) ? doc : applyOverrideDoc(doc, childOverride, deriveReplayScript(ownEvents))
     } else {
       entries = deriveReplayScript(ownEvents)

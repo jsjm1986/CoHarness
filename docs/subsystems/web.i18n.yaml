@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/web.md
 document:
-  en: 4f0c7c9462180662c864287bcf1ffa1c5961e12c
-  zh: 00d050ce005ff35c381ec4e6d810c2f7a58d9770
+  en: 03d45c8b5dd95f9f07aef0440db4c02a21d64ec0
+  zh: 2534ae517e6e0eec3697d1e1a7ed446723950666
 /web-access:
   en: 86d12e6e81fb63b8
   zh: 52ed66dcacaf6d85
@@ -18,8 +18,8 @@ document:
   en: 1ad94deb713024e2
   zh: 9d3df730fa99ad89
 /web-access/fetch-request-and-result:
-  en: b96bcdf42ced9eab
-  zh: aa927e2450238557
+  en: a95f3665000225bd
+  zh: 90236c8843368cd5
 /web-access/provider-availability:
   en: da78eb96d684ad47
   zh: 4b726cc04c92ef13

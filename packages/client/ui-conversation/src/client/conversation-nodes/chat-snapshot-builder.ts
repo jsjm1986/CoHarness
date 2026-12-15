@@ -14,7 +14,10 @@ const EMPTY_KEYS: readonly string[] = []
 const EMPTY_TURNS: readonly number[] = []
 const EMPTY_LIST: readonly never[] = []
 const PREVIEW_LIMIT = 160
-const PREVIEW_TOKEN = /\S{1,160}/g
+// Read one code point past the UTF-16 budget to detect a grapheme that
+// crosses the cut without segmenting the rest of a long message.
+const PREVIEW_TOKEN = new RegExp(`\\S{1,${PREVIEW_LIMIT + 1}}`, 'gu')
+const PREVIEW_GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 function preview(parts: Iterable<string>): string {
   let out = ''
@@ -26,7 +29,10 @@ function preview(parts: Iterable<string>): string {
         out += ' '
       }
       const remaining = PREVIEW_LIMIT - out.length
-      if (match[0].length >= remaining) return out + match[0].slice(0, remaining)
+      if (match[0].length >= remaining) {
+        const end = PREVIEW_GRAPHEMES.segment(match[0]).containing(remaining)?.index ?? remaining
+        return (out + match[0].slice(0, end)).trimEnd()
+      }
       out += match[0]
     }
   }

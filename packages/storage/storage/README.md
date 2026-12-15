@@ -11,7 +11,7 @@ Storage hub (`ctx.storage`) for non-session data: a named backend registry plus 
 
 ## Summary
 
-Use `dsh-storage` to keep typed application data durable without adding it to session history. Mount it with a supported storage medium and domain configuration, then callers can access records through the public `ctx.storageDomain` API. Choose it for workspace records, session sidecars, or other application state that must survive restarts without becoming session events. It is available only to host code and has no model-visible effect; compositions that do not need such data can omit it.
+Use `dsh-storage` to keep typed application data durable without adding it to session history. Mount it with a supported storage medium and domain configuration, then callers can access records through the public `ctx.storageDomain` API. Choose it for workspace records, session sidecars, or other application state that must survive restarts without becoming session events. It is available only to host code and has no model-visible effect; compositions that do not need such data can omit it. A successful write is readable after a normal process restart. Recovery after power loss depends on the backend and filesystem.
 
 ## Table of Contents
 
@@ -26,8 +26,8 @@ Use `dsh-storage` to keep typed application data durable without adding it to se
 ## Shape
 
 
-- `ctx.storage.backend` — name → backend table. Multiple backends stay mounted side by side (`json`, `sqlite`); which backend serves a consumer is that consumer's configuration (the domain layer's route table), never a hub-global choice. `register()` returns the disposer; duplicate names and unknown lookups fail loud. A backend provider waits for its registered consumer drains after removing the name and before closing the medium.
-- `ctx.storage.mount(form, facility)` / `ctx.storage.form(form)` — data-form mounting. `StorageForms` is merge-extensible; the domain layer merges `domain` and is reached as `ctx.storage.domain`.
+- `ctx.storage.backend` — name → backend table. Multiple backends stay mounted side by side (`json`, `sqlite`); which backend serves a consumer is that consumer's configuration (the domain layer's route table), never a hub-global choice. The disposer returned by `register()` removes only that registration. Calling it again has no effect, even if the same backend reuses the name. Duplicate names and unknown lookups raise errors. A backend provider waits for its registered consumer drains after removing the name and before closing the medium.
+- `ctx.storage.mount(form, facility)` / `ctx.storage.form(form)` — data-form mounting. `StorageForms` is merge-extensible; the domain layer merges `domain` and is reached as `ctx.storage.domain`. Each disposer removes only its own mount, even if the same facility is mounted again.
 - A backend owns one medium and exposes the data-shape facets it supports. `kv` is the current facet; `src/backend.ts` owns its exact contract.
 
 <a id="model-experience"></a>

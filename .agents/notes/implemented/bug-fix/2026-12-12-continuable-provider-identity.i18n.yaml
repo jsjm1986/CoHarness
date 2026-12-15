@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-12-continuable-provider-identity.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-continuable-provider-identity.md
+document:
+  en: bcc40b7342c109a29cf17b687ffa3ef9bedd8e3e
+  zh: 67a1538464b51a0b3c578dec8e06697ae9ea5404
+/agent-note-bind-continuable-admission-to-one-provider-registration:
+  en: f4e0ea11ad588a2d
+  zh: a55af2103bdedecd
+/agent-note-bind-continuable-admission-to-one-provider-registration/problem:
+  en: ee7d50520ef5d406
+  zh: b3fc7e23092c68ae
+/agent-note-bind-continuable-admission-to-one-provider-registration/decision:
+  en: fb48e0e079b0c078
+  zh: bdc5e3c9d7ffbcc9
+/agent-note-bind-continuable-admission-to-one-provider-registration/alternatives-considered:
+  en: 24d510dbe07c8fab
+  zh: 6de4786cb04d998c
+/agent-note-bind-continuable-admission-to-one-provider-registration/consequences:
+  en: cd4e2465511ead4f
+  zh: e2710e01c7d35157

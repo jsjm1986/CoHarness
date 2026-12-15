@@ -27,7 +27,7 @@ interface FileUploadResponse {
   readonly body: string
 }
 
-interface FileUploadRemoteContext extends Context {
+type FileUploadRemoteContext = Context & {
   readonly remote: {
     readonly fileUploads: {
       upload(
@@ -245,15 +245,40 @@ export class FileUploadRuntime extends Service implements FileUploadService {
 function customTransport(customFetch: FileUploadFetch): FileUploadTransport {
   return {
     async post(request) {
+      const { onProgress, signal } = request
+      let body = request.body
+      let stop: AbortController | undefined
+      if (body instanceof ReadableStream && onProgress !== undefined) {
+        let loaded = 0
+        stop = new AbortController()
+        body = body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            loaded += chunk.byteLength
+            controller.enqueue(chunk)
+            onProgress({ loaded })
+          },
+        }), { signal: AbortSignal.any([signal, stop.signal]) })
+      }
       const init: RequestInit & { duplex?: 'half' } = {
         method: 'POST',
         ...(request.headers === undefined ? {} : { headers: request.headers }),
-        body: request.body,
-        ...(request.body instanceof ReadableStream ? { duplex: 'half' as const } : {}),
-        signal: request.signal,
+        body,
+        ...(body instanceof ReadableStream ? { duplex: 'half' as const } : {}),
+        signal,
       }
-      const response = await customFetch(request.path, init)
-      return { status: response.status, body: await response.text() }
+      try {
+        const response = await customFetch(request.path, init)
+        const text = await response.text()
+        // Fetch exposes no incremental Blob progress. Preserve the carrier's
+        // Blob input and report the byte count once it accepts the upload.
+        if (body instanceof Blob && response.ok && !signal.aborted) {
+          onProgress?.({ loaded: body.size, total: body.size })
+        }
+        return { status: response.status, body: text }
+      } finally {
+        // A carrier can return or fail before it acquires the stream.
+        stop?.abort()
+      }
     },
   }
 }

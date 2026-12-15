@@ -380,7 +380,7 @@ export interface QueuedMessage {
   /** Complete content used to render pending steering before it becomes durable. */
   readonly content: readonly ContentBlock[]
   readonly preview: string
-  /** Complete editable text; null when the message contains non-text blocks. */
+  /** Complete editable text, or null for attached documents or non-text blocks. */
   readonly text: string | null
 }
 

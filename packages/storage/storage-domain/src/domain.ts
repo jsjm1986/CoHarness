@@ -111,7 +111,8 @@ export interface Domain<S extends DomainSpec> {
    * Close this domain: drain the registered owner, reject new writes, drain
    * queued writes (their events still emit), release the backend unit, then free
    * the domain name for a later open. Idempotent — repeated calls share one
-   * teardown. The consumer owns this call (typically as its own `ctx.effect`
+   * teardown. The owner drain may still write but must not await this promise.
+   * The consumer owns this call (typically as its own `ctx.effect`
    * disposer); the facility closes any domain left open when it unmounts.
    * @returns resolution after the unit is released.
    */
@@ -226,11 +227,15 @@ export class DomainImpl {
 
   /**
    * Drain the registered owner and queued writes, close the unit, then free the name via
-   * the facility hook. Idempotent — repeated calls share one teardown.
+   * the facility hook. A synchronous call from the owner shares the same promise.
    * @returns resolution after the unit is released.
    */
   close(): Promise<void> {
-    this.disposal ??= this.runClose()
+    if (this.disposal === undefined) {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      this.disposal = promise
+      resolve(this.runClose())
+    }
     return this.disposal
   }
 
@@ -259,11 +264,11 @@ export class DomainImpl {
     try {
       this.ctx.emit('domain/changed', change)
     } catch (error) {
-      // Swallows synchronous observer exceptions only: emit dispatches
-      // listeners inline and nothing else runs in the try. The event is a
-      // notification, not a transaction participant — the commit point has
-      // passed, so containment (with a log) is the only correct outcome.
-      this.ctx.logger.warn(`domain '${this.name}': domain/changed listener failed: ${String(error)}`)
+      try {
+        this.ctx.logger.warn(`domain '${this.name}': domain/changed listener failed: ${String(error)}`)
+      } catch {
+        // Formatting or reporting an observer failure cannot undo a committed write.
+      }
     }
   }
 
