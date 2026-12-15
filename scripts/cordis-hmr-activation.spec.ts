@@ -1,6 +1,6 @@
 /** Vendored HMR activation with a real Cordis registry and an instance-local module cache. */
 import { Context, FiberState, type Plugin } from '@deepseek-ai/cordis'
-import Loader, { type ModuleJob, type ModuleLoader } from '@deepseek-ai/cordis-plugin-loader'
+import Loader, { type EntryOptions, type ModuleJob, type ModuleLoader } from '@deepseek-ai/cordis-plugin-loader'
 import Timer from '@deepseek-ai/cordis-plugin-timer'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import Hmr from '../vendor/hmr/src/index.ts'
@@ -38,7 +38,10 @@ async function fixture() {
   const mount = async (name: string, original: Plugin, replacement: Plugin) => {
     const url = new URL(name, ctx.baseUrl).href
     modules.set(url, original)
-    const entry = ctx.loader.resolve(await ctx.loader.create({ name: url, config: { name } }))
+    // Numeric entry IDs enumerate first, but these reload scenarios require mount order.
+    const options: EntryOptions = { id: name, name: url, config: { name } }
+    const entry = ctx.loader.resolve(await ctx.loader.create(options))
+    expect(entry.options.id).toBe(name)
     await ctx.loader.await()
     modules.set(url, replacement)
     hmr['stashed'].add(url)
