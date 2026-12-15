@@ -131,7 +131,7 @@ interface ShellRunResult {
    * {@link timedOut} — see there for the first-cause classification.
    */
   aborted: boolean
-  /** The effective timeout applied to this run (after defaulting/capping). */
+  /** The resolved timeout after defaulting and capping. With `onExpiry: 'none'` this is informational only. */
   timeoutMs: number
   stdout: CollectedOutput
   stderr: CollectedOutput
