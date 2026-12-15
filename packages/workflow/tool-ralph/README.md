@@ -42,7 +42,7 @@ Each child receives only the immutable objective, its current round and cap, a s
 | `subagentProvider` | `spawn` | Fresh structured-output provider used for every round. |
 | `maxRounds` | `256` | Default and deployment ceiling for one Ralph run. |
 | `maxHandoffChars` | `16384` | Maximum serialized characters in one round report. |
-| `maxResultChars` | `16384` | Maximum characters in the complete successful parent result. |
+| `maxResultChars` | `16384` | Maximum UTF-16 code units in the final text, including any truncation marker. A limit of one shows only an ellipsis for truncated text. |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-ralph) is the exhaustive source for every accepted field. The configured provider must exist, support structured output, and report `inheritsParentContext: false`; a call against a provider that violates this fails loudly before any round starts.
 

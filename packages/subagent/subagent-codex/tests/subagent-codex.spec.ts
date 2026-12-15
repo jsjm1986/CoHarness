@@ -456,7 +456,7 @@ describe('task admission and package contracts', () => {
       { type: 'text', text: 'one' },
       { type: 'text', text: 'two' },
     ])).toEqual(['one', 'two'])
-    expect(() => textTask([])).toThrow('only text blocks')
+    expect(() => textTask([])).toThrow('must not be empty')
     expect(() => textTask([{ type: 'reasoning', text: 'hidden' }]))
       .toThrow('only text blocks')
     expect(() => textTask([{ type: 'text', text: ' \n ' }]))
@@ -1053,6 +1053,11 @@ describe('CodexAppServerWire', () => {
       {
         frames: [turnCompleted('interrupted')],
         message: 'status interrupted',
+        category: 'unknown',
+      },
+      {
+        frames: [turnCompleted(['completed'])],
+        message: 'invalid terminal turn status',
         category: 'unknown',
       },
       {

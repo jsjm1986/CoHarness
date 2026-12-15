@@ -3,6 +3,7 @@ import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import * as updates from '../src/updates.ts'
 import {
   errorResponse,
   makeBridgeHarness,
@@ -124,6 +125,19 @@ describe('ACP prompt lifecycle', () => {
     expect(settled).toBe(false)
     delivery.resolve(undefined)
     await expect(prompt).resolves.toEqual({ stopReason: 'end_turn' })
+  })
+
+  it('keeps a non-Error reason when assistant output conversion rejects', async () => {
+    harness = await makeBridgeHarness({ script: [textResponse('answer')] })
+    const sessionId = await newSession(harness)
+    const convert = vi.spyOn(updates, 'assistantUpdates').mockRejectedValueOnce('conversion interrupted')
+    try {
+      await expect(harness.client.prompt({ sessionId, prompt: [{ type: 'text', text: 'go' }] }))
+        .rejects.toThrow('assistant output delivery failed: conversion interrupted')
+      expect(harness.updates).toEqual([])
+    } finally {
+      convert.mockRestore()
+    }
   })
 
   it('fails prompt delivery when a committed image attachment is missing', async () => {
@@ -439,6 +453,10 @@ describe('ACP prompt lifecycle', () => {
 
     await expect(harness.client.prompt({ sessionId, prompt: [{ type: 'text', text: 'go' }] }))
       .rejects.toThrow(/prompt was not queued: synthetic followup failure/)
+
+    vi.spyOn(agent, 'followup').mockImplementationOnce(() => { throw undefined })
+    await expect(harness.client.prompt({ sessionId, prompt: [{ type: 'text', text: 'retry' }] }))
+      .rejects.toThrow(/prompt was not queued: undefined/)
   })
 
   it('cancels a running turn and records the aborted outcome', async () => {

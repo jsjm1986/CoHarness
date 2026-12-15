@@ -19,6 +19,7 @@ const message = (text: string, phase: string | null = 'final_answer') => ({ type
 } })
 const done = event('task_complete', { turn_id: 'turn-1', last_agent_message: 'final answer' })
 const user = (content: unknown) => ({ type: 'response_item', payload: { type: 'message', role: 'user', content } })
+const promptItem = user([{ type: 'input_text', text: 'perform ' }, { type: 'input_text', text: 'task' }])
 
 function rollout(entries: unknown[]): string {
   const root = mkdtempSync(join(tmpdir(), 'codex-rollout-proof-'))
@@ -48,6 +49,11 @@ it.each([
   ['interrupted turn', [start, input, event('turn_aborted'), message('final answer'), done]],
   ['other turn only', [event('task_started', { turn_id: 'older' }), input, message('final answer'), event('task_complete', { turn_id: 'older', last_agent_message: 'final answer' })]],
   ['missing user input', [start, message('final answer'), done]],
+  ['answer before prompt', [start, message('final answer'), input, done]],
+  ['duplicate start before input', [start, start, input, message('final answer'), done]],
+  ['repeated user event', [start, input, input, message('final answer'), done]],
+  ['repeated user response item', [start, promptItem, promptItem, message('final answer'), done]],
+  ['input after answer', [start, input, message('final answer'), promptItem, done]],
   ['completion disagrees with final', [start, input, message('another answer'), done]],
   ['duplicate turn identity', [start, input, message('final answer'), done, start]],
   ['rolled back', [start, input, message('final answer'), done, event('thread_rolled_back', { num_turns: 1 })]],
@@ -74,8 +80,16 @@ it('reads the official response-item dialect without confusing context or images
   expect(recoverCodexThread('thread-1', pending)).toEqual({ kind: 'result', text: 'final answer' })
 })
 
+it.each([[input, promptItem], [promptItem, input]])('accepts both representations of the same prompt in either order', (...inputs) => {
+  rollout([start, ...inputs, message('final answer'), done])
+  expect(recoverCodexThread('thread-1', pending)).toEqual({ kind: 'result', text: 'final answer' })
+})
+
 it.each([
   [user('invalid')],
+  [user([{ type: 'input_text', text: pending.prompt }, { type: 'input_text' }])],
+  [user([{ type: 'input_text', text: [pending.prompt] }])],
+  [user([null, { type: 'input_text', text: pending.prompt }])],
   [user([{ type: 'input_text', text: pending.prompt }]), user([{ type: 'input_text', text: 'a different input' }])],
 ])('refuses invalid or interleaved user inputs in the same turn', (...inputs) => {
   rollout([start, ...inputs, message('final answer'), done])

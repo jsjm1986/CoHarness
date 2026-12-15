@@ -94,6 +94,15 @@ describe('ACP model configuration control', () => {
     expect(options.find(option => option.id === 'reasoning_effort')).toMatchObject({ currentValue: 'low' })
   })
 
+  it('preserves an explicit reasoning effort when the selected model is reselected', async () => {
+    const control = new AcpModelControl(llmRuntime(), { provider: 'mock', model: 'mock' })
+    const options = await control.set('reasoning_effort', 'low')
+    const model = options.find(option => option.id === 'model')
+    const updated = await control.set('model', model?.currentValue)
+    expect(updated.find(option => option.id === 'reasoning_effort')).toMatchObject({ currentValue: 'low' })
+    expect(control.selection.current?.reasoningEffort).toBe('low')
+  })
+
   it('exposes and restores a provider-owned reasoning default', async () => {
     const runtime = llmRuntime({
       resolveCallConfig: (selection: { provider?: string; model?: string; reasoningEffort?: string }) => Promise.resolve({

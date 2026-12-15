@@ -115,9 +115,11 @@ export function attachStructuredRuntime(
   // waterfall and compose monotonically (deny or abstain, never allow), so a
   // later prepended listener cannot resurrect dispatch. Calls that precede
   // capture in the same response remain untouched.
-  childCtx.tools.guard(exec => captured === undefined && pending === undefined
-    ? undefined
-    : `structured output already recorded: the run is complete, so \`${exec.name}\` is not executed`)
+  childCtx.tools.guard((exec) => {
+    if (captured !== undefined) return `structured output already recorded: the run is complete, so \`${exec.name}\` is not executed`
+    if (pending !== undefined) return `structured output is pending until the enclosing call succeeds, so \`${exec.name}\` is not executed`
+    return undefined
+  })
 
   // The capture COMMIT observes the immutable, authoritative result after the
   // complete pipeline and outer error normalization. This notification cannot

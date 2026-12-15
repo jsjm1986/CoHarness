@@ -695,11 +695,8 @@ export function validateChildFrame(raw: unknown): ChildToHost | undefined {
       return { type: 'call', id: m.id, global: m.global, name: m.name, args: m.args }
     }
     case 'done': {
-      // The value passes through untouched here: scanning it for non-lossless
-      // numbers would push every member of a wide forged payload before any
-      // byte cap runs. The done handler's bounded `checkDoneValue` folds the
-      // losslessness check into the metered traversal, rejecting over-budget
-      // before it enqueues children.
+      // The done handler checks number fidelity during the byte-bounded
+      // traversal in `checkDoneValue`, avoiding a separate scan of the value.
       const err = m.error
       if (err === undefined) {
         return m.value === undefined ? { type: 'done' } : { type: 'done', value: m.value }

@@ -29,6 +29,8 @@ SDK 提供方会在全新的子进程中把每个 subagent 作为完整的 DeepS
 <a id="start-and-ownership"></a>
 ## 启动与所有权
 
+父级控制端接收模型请求前会检查消息角色是否为合法的字符串值。
+
 `start(request)` 先解析子进程工作目录，通过 `DeepSeekHarness` spawn 运行时，并在履行前完成 `initialize` 握手（携带配置的 `provider`/`model` 路由及可选的 `maxTokens` 输出上限）。履行意味着子运行时已就绪、所有权已移交给调用方。启动失败时拥有回滚责任；无法确认的进程清理或许可确认仍由提供方持有。提供方在下一次启动前和卸载时重试原始清理；持续失败会拒绝替代启动。工作目录解析失败会在分配前拒绝。
 
 Subagent 服务在 SDK 提供方启动前解析子进程工作目录。该目录成为子进程 cwd 和其生效 Session 目录；父 Session 头保留为原始目录。提供方没有 `cwd` 配置项。
@@ -59,6 +61,8 @@ SDK 启动在等待先前清理前保留发起方的资源提供方、必需标�
 
 <a id="stop-reason-mapping"></a>
 ## 停止原因映射
+
+父级控制回复按字符串错误码精确识别资源准入错误。错误码缺失、为空或类型不是字符串时，使用 `SDK_PARENT_CONTROL_ERROR`。错误消息缺失、为空或类型不是字符串时，使用通用拒绝提示。
 
 SDK 客户端返回自有子活动，而不是提示词结果。提供方读取该活动内最后一个已持久化的 `turn/end`，并将其映射为 seam 词汇：`completed` → `completed`，`max-tokens` → `max-tokens`，`blocked` → `refusal`，`aborted` → `aborted`（子侧 `disposed` 原因会附带 `child-disposed` 诊断）；其余情况，包括 `error`、`interrupted`、未来变体或不含轮次的活动，均映射为 `error` 并在适用处携带固定的安全诊断，因此非正常停止绝不会报告为成功。发布后的传输层失败会通过 `onError` 诊断接收器（连接到 `ctx.logger.warn`）压平为 `stopReason: 'error'` 并附带诊断；seam 约定禁止 `result` 被拒绝。
 

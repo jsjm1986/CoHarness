@@ -1047,6 +1047,22 @@ describe('SubagentRuntime.listChildren', () => {
 })
 
 describe('SubagentRuntime.listDescendants', () => {
+  it('looks up a cold parent catalog once per listing for all siblings', async () => {
+    const { ctx } = await setup([])
+    const parent = SessionId('00000000-0000-4000-8000-00000000c001')
+    await ctx.sessionPersistence.createStored({
+      version: SESSION_FORMAT_VERSION, id: parent, createdAt: 1, isSeeded: false,
+    })
+    for (const id of ['00000000-0000-4000-8000-00000000c002', '00000000-0000-4000-8000-00000000c003']) {
+      await authorChild(ctx, id, { parentSession: parent, origin: 'subagent' }, childEvents(descriptorPayload('sibling')))
+    }
+    const inspect = vi.spyOn(ctx.sessionPersistence, 'inspect')
+    for (const count of [1, 2]) {
+      expect(await ctx.subagents.listDescendants(parent)).toHaveLength(2)
+      expect(inspect.mock.calls.filter(([id]) => id === parent)).toHaveLength(count)
+    }
+  })
+
   it('flattens the complete tree in stable pre-order with verified parent and depth', async () => {
     const { ctx, parent } = await setup([])
     const childA = await authorChild(ctx, '00000000-0000-4000-8000-00000000aaa1', {

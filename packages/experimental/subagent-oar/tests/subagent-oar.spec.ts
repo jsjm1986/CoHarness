@@ -449,7 +449,7 @@ describe('OAR one-shot execution', () => {
       controller.abort()
       throw new Error('PRIVATE_START_DETAIL')
     } }
-    await expect(startOarRun(await request(controller.signal), spec(canceled))).rejects.toThrow('category: cancelled')
+    await expect(startOarRun(await request(controller.signal), spec(canceled))).rejects.toThrow('category: cancelled). Startup was cancelled.')
   })
 
   it('cleans an opened session when event subscription fails', async () => {

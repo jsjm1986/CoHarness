@@ -109,8 +109,9 @@ export class AcpModelControl {
         const state = await this.state(signal)
         const selected = state.choices.get(value)
         if (selected === undefined) throw new AcpModelConfigError(`unknown model option: ${value}`)
-        await this.resolveSelection(selected, signal)
-        this.selected = selected
+        const next = selected.provider === current.provider && selected.model === current.model ? current : selected
+        await this.resolveSelection(next, signal)
+        this.selected = next
       } else if (configId === REASONING_CONFIG_ID) {
         const info = await this.llm.resolveModelInfo(current.provider, current.model, signal)
         const providerDefault = value === PROVIDER_DEFAULT_REASONING_VALUE

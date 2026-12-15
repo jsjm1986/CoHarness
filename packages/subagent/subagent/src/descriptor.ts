@@ -309,10 +309,9 @@ export function snapshotSubagentDescriptor(input: SubagentDescriptorInput): Suba
  * composition.
  * @param events - the loaded child session events.
  * @returns the descriptor, or `undefined` when the log has none or its
- *   version is not {@link SUBAGENT_DESCRIPTOR_VERSION} (the child cannot be
- *   classified by this runtime).
- * @throws when a current-version persisted payload does not match its complete
- *   declared schema.
+ *   numeric version differs from {@link SUBAGENT_DESCRIPTOR_VERSION}.
+ * @throws when the payload is not an object, lacks a numeric version, or
+ *   fails the current version's schema checks.
  */
 export function foldSubagentDescriptor(events: readonly SessionEvent[]): SubagentDescriptorData | undefined {
   const event = events.find(

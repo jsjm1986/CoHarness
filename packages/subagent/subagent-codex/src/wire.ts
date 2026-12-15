@@ -732,8 +732,8 @@ export class CodexAppServerWire {
     }
     if (id !== this.turnId) return
     this.terminalObserved = true
-    if (!['completed', 'interrupted', 'failed'].includes(String(turn.status))) {
-      throw new Error(`subagent-codex: app-server returned invalid terminal turn status ${String(turn.status)}`)
+    if (turn.status !== 'completed' && turn.status !== 'interrupted' && turn.status !== 'failed') {
+      throw new Error('subagent-codex: app-server returned invalid terminal turn status')
     }
     turnCompleted.resolve({
       params,

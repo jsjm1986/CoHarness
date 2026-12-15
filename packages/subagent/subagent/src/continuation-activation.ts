@@ -700,15 +700,11 @@ export class ContinuableActivationRegistry {
     roots: readonly Activation[],
     failureSubject: 'activation(s)' | 'scoped activation(s)' | 'selected activation(s)',
   ): Promise<void> {
-    const failures = await Promise.all(roots.map(async (activation) => {
-      try {
-        await this.dispose(activation)
-        return undefined
-      } catch (error: unknown) {
-        return error
-      }
-    }))
-    const reasons = failures.filter(failure => failure !== undefined)
+    const results = await Promise.allSettled(roots.map(async activation => this.dispose(activation)))
+    const reasons: unknown[] = []
+    for (const result of results) {
+      if (result.status === 'rejected') reasons.push(result.reason)
+    }
     if (reasons.length > 0) {
       throw new SubagentError(
         `continuable subagent teardown failed for ${reasons.length} ${failureSubject}: `

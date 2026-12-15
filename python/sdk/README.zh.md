@@ -82,6 +82,10 @@ with DeepSeekHarness(
 
 ## 结果与通知
 
+即使响应已经到达，通知回调抛出的异常也会传给调用方，包括回调抛出的 `queue.Empty`。
+
+队列关闭或失败后，即使其他读取者或订阅的 `drain` 先取到了终止错误，已经在等待的读取者也会收到该错误。从标准错误保留的每行诊断信息都受 UTF-8 字节上限约束，末尾没有换行的最后一行也一样。
+
 同一会话的运行请求跨线程串行执行。同步通知回调若对本线程正在运行的会话再次调用 `run()`，会引发 `RuntimeError`。回调可以运行其他会话，但目标会话忙碌时会等待。请求超时从获得会话锁后才开始计时，无法限制等待锁的时长。为避免回调相互等待，先将跨会话工作排队，等回调返回后再等待结果。SDK 会替换子进程标准错误中的无效 UTF-8 并继续读取诊断信息。标准输出仍要求有效的 UTF-8。
 
 `Session.run()` 的活动区间从收到提示词已入队的 `agent/inbox/spliced` 通知时开始，到整个 agent 下一次进入空闲状态时结束，并返回 `RunResult(session_id, final_response, finish_reason, events, notifications)`。会话检查点策略决定已入队提示词何时落盘。`final_response` 是该区间内根会话最后提交的助手文本。`finish_reason` 是最后一个根会话 `turn/end` 的 `kind`，例如 `completed`、`max-tokens` 或 `error`；没有轮次结束时为 `None`。缺少字符串 `data.reason.kind` 的 `turn/end` 违反协议，并会抛出 `SdkProtocolError`。

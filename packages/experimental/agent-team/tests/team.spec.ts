@@ -82,18 +82,22 @@ describe('TeamService', () => {
     expect(created.id).toBe(TeamTaskId('task-1'))
   })
 
-  it('retains the selected mode when no persistence participant confirms it and retries without a duplicate', async () => {
+  it.each([true, false])('retains Team mode %s after an unconfirmed save and retries without a duplicate', async (enabled) => {
     const { ctx, lead } = await setup()
+    if (!enabled) await ctx.agentTeams.setEnabled(lead, true)
     const flush = vi.spyOn(ctx.sessions, 'flush').mockResolvedValueOnce(false)
     try {
-      await expect(ctx.agentTeams.setEnabled(lead, true)).rejects.toMatchObject({ code: 'TEAM_MODE_PERSISTENCE_UNCONFIRMED' })
-      expect(ctx.agentTeams.isEnabled(lead)).toBe(true)
-      await ctx.agentTeams.setEnabled(lead, true)
+      await expect(ctx.agentTeams.setEnabled(lead, enabled)).rejects.toMatchObject({
+        code: 'TEAM_MODE_PERSISTENCE_UNCONFIRMED',
+        message: 'The Team mode selection took effect in memory, but persistence is unconfirmed',
+      })
+      expect(ctx.agentTeams.isEnabled(lead)).toBe(enabled)
+      await ctx.agentTeams.setEnabled(lead, enabled)
       expect(flush).toHaveBeenCalledTimes(2)
     } finally {
       flush.mockRestore()
     }
-    expect(lead.session.snapshotEvents().filter(row => row.type === 'team/mode')).toHaveLength(1)
+    expect(lead.session.snapshotEvents().filter(row => row.type === 'team/mode')).toHaveLength(enabled ? 1 : 2)
   })
 
   it('persists team/mode and defaults to enabled on historical task logs', async () => {

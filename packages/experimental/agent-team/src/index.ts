@@ -121,7 +121,7 @@ export class TeamService extends TypertRemoteService {
     signal?.throwIfAborted()
     if (this.isEnabled(root) !== enabled) root.session.append('team/mode', { enabled })
     if (!await this.ctx.sessions.flush(root.session)) {
-      throw new TeamError('Team mode is active in memory but no persistence listener confirmed the selection', 'TEAM_MODE_PERSISTENCE_UNCONFIRMED')
+      throw new TeamError('The Team mode selection took effect in memory, but persistence is unconfirmed', 'TEAM_MODE_PERSISTENCE_UNCONFIRMED')
     }
   }
 

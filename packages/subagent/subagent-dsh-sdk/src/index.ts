@@ -2,8 +2,8 @@
  * Out-of-process SDK subagent backend. Each child is a complete DeepSeek
  * Harness runtime in its own process — own `cordis.yml`-decided composition,
  * session, model route, and tools — driven over stdio JSON-RPC through the
- * TypeScript SDK client, so it shares no Cordis context and advertises no
- * parent-enforced start capabilities. The child retains its parent's origin
+ * TypeScript SDK client. The child has a separate Cordis context and accepts
+ * per-run model options from the parent. It retains its parent's origin
  * directory while starting in the directory selected by the subagent service.
  * This plugin uses named exports only; a default would hide its loader
  * metadata (see `docs/postmortem/0001-acp-default-export-drops-inject.md`).

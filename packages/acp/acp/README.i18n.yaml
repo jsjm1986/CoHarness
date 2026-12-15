@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/acp/acp/README.md
 document:
-  en: 4dcc60e7545feadd53f0d72675c4bbc1fb560c78
-  zh: 55b5a7f45c861a9b71973c530a3ddd2c5290a5b4
+  en: b8a017ec38346da50e38395e0f548e32b5143192
+  zh: ed71ea952b60522da1b29b667b4b31e9b5d14668
 /:
   en: d5a44c19ba7e490b
   zh: 61495d48365178df
@@ -21,11 +21,11 @@ document:
   en: cba12b7a95665bfa
   zh: 1258f7e07a210b72
 /deepseek-ai-dsh-acp/protocol-contract:
-  en: 2b1f29a3b185804c
-  zh: 32d16d78668a0426
+  en: 0bc67fd88c5337d7
+  zh: 235967b533f8b351
 /deepseek-ai-dsh-acp/lifecycle:
-  en: cb3d5629fc5c739a
-  zh: a9ac255827fe658d
+  en: d527e1fbcd94f663
+  zh: 7aa2d1180b517e30
 /deepseek-ai-dsh-acp/running:
   en: 6d1b243ed05a1a41
   zh: 2a7a85060f61f397

@@ -367,7 +367,7 @@ describe('workflow host callback validation', () => {
     ['startChild', { prompt: 'p', model: false }, 'model must be a string'],
     ['progress', {}, 'requires an array of events'],
     ['progress', [{ type: 'phase', title: null }], 'phase must be a string'],
-    ['progress', [{ type: 'agent-start', info: { seq: 0 } }], 'sequence must be a positive integer'],
+    ['progress', [{ type: 'agent-start', info: { seq: 0 } }], 'sequence must be a positive safe integer'],
     ['progress', [{ type: 'agent-end', info: { outcome: 'unknown' } }], 'invalid workflow agent outcome'],
     ['progress', [{ type: 'unknown' }], 'invalid workflow progress event'],
     ['childResult', { callId: '1' }, 'call id must be an integer'],

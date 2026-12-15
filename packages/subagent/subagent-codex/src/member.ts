@@ -2,9 +2,9 @@
  * Persistent-member support: an `LlmAdapter` route that turns each model call
  * into one turn on a durable Codex app-server thread, plus the
  * `ExternalMemberTransport` that spawns the app-server, resumes the thread,
- * prompts, recovers, and disposes it. The app-server persists threads under
- * `~/.codex/sessions/`; recovery reads that rollout transcript directly and
- * never issues another prompt.
+ * prompts, recovers, and disposes it. Local recovery reads the rollout for a known
+ * thread directly. A missing thread identifier yields `absent`, and a remote
+ * thread yields `unknown`. Recovery never issues another prompt.
  *
  * @module @deepseek-ai/dsh-subagent-codex/member
  */

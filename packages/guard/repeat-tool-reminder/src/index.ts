@@ -40,7 +40,7 @@ export interface Config {
   /** Tool-name patterns transparent to the chain (neither count nor reset). */
   exclude?: string[]
   /**
-   * Maximum characters of canonical arguments quoted in the DETAILED reminder
+   * Maximum UTF-16 code units of canonical arguments in the detailed reminder
    * (default 500). Large payloads (a `write` body, a long command) would
    * otherwise ride into the next request unbounded — precisely in a loop
    * scenario; the cap bounds the reminder, never the detection (the chain key
@@ -140,7 +140,9 @@ function wildcardToRegExp(pattern: string): RegExp {
  */
 function previewArguments(canonical: string, cap: number): string {
   if (canonical.length <= cap) return canonical
-  return `${canonical.slice(0, cap)}… (+${canonical.length - cap} more chars)`
+  const point = canonical.codePointAt(cap - 1)
+  const end = point !== undefined && point > 0xffff ? cap - 1 : cap
+  return `${canonical.slice(0, end)}… (+${canonical.length - end} more chars)`
 }
 
 /**

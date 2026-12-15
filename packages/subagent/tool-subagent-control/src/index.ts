@@ -38,7 +38,7 @@ export function apply(ctx: Context): void {
       agent: {
         type: 'string',
         required: true,
-        description: 'The name of another agent in your subagent tree, as shown by list_agents.',
+        description: 'The name or session ID of another agent in your subagent tree.',
       },
       message: {
         type: 'string',

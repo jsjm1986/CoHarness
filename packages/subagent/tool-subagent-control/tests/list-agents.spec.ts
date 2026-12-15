@@ -119,6 +119,8 @@ describe('dsh-tool-subagent-control/list-agents', () => {
     expect(parameters.required ?? []).toEqual([])
     expect(schemas[0]!.description).toContain('You can message any other agent in the subagent tree')
     expect(schemas[0]!.description).toContain('send_message')
+    expect(schemas[0]!.description).toContain('Diagnostic rows omit the description')
+    expect(schemas[0]!.description).toContain('session ID if no path is available')
     expect(ctx.tools.get('list_agents')?.isConcurrencySafe?.({})).toBe(true)
   })
 

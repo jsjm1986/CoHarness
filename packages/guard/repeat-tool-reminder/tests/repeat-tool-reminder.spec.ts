@@ -102,9 +102,11 @@ describe('threshold escalation', () => {
 })
 
 describe('chain semantics', () => {
-  it('caps the detailed reminder arguments at argumentsPreviewChars (detection still keys on the full string)', async () => {
+  it.each([
+    { bigPayload: 'x'.repeat(400), expected: 'x'.repeat(15), omitted: 387 },
+    { bigPayload: 'x'.repeat(14) + '🙂', expected: 'x'.repeat(14), omitted: 4 },
+  ])('caps detailed reminder arguments and counts the omitted $omitted units', async ({ bigPayload, expected, omitted }) => {
     const ctx = await harness({ thresholds: [2, 3], argumentsPreviewChars: 24 })
-    const bigPayload = 'x'.repeat(400)
     const adapter = new MockAdapter([
       toolCallResponse('c1', 'probe', { body: bigPayload }),
       toolCallResponse('c2', 'probe', { body: bigPayload }),
@@ -119,8 +121,7 @@ describe('chain semantics', () => {
     const found = reminders(agent)
     expect(found).toHaveLength(2) // gentle at 2, detailed at 3 — full-key matching survived the cap
     const detailed = found[1]!.text
-    expect(detailed).toContain('- arguments: {"body":"xxxxxxxxxxxxxx') // 24-char head
-    expect(detailed).toContain('… (+387 more chars)')
+    expect(detailed).toContain(`- arguments: {"body":"${expected}… (+${omitted} more chars)`)
     expect(detailed).not.toContain(bigPayload)
   })
 

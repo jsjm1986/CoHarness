@@ -13,11 +13,11 @@ kind: "package-reference"
 
 `interrupt_agent(agent)` 与 `send_message` 以同样方式解析目标，然后把 `exec.agent` 作为 `ctx.subagents.interrupt()` 的确切在线 ancestor 授权传入：目标可以是直接 child 或更深的后代，由服务——而不是本工具——依据目标 Activation 记录的 lineage 校验调用方。只有目标的当前轮次会停止（`keepInbox`）：已排队的消息保持暂停直到之后的 `send_message`，已发布的后代继续运行，child 也仍可接受后续消息。调用在停止请求被接受后立即返回，不等待目标完全停稳；目标不存在或已结算是被接受的 no-op，而 self、sibling、陈旧与非 ancestor 调用方会成为出错结果。
 
-`list_agents` 不接受参数，经 `ctx.subagents.rootOf()` 解析调用方在线的 subagent 树 root，并且不使用 cursor 遍历 `ctx.subagents.listDescendants()`，按稳定 pre-order 渲染 root 加每个可达的可继续后代。每行携带一个 `name`——root 的 `lead` 或后代以斜杠分隔的完整路径，当该成员或其下某个祖先未记录名称时退回会话 id——一个 `status`，以及一个 `description`（root 为 `root agent`，可继续后代为其持久化的创建标签）。在线状态为 `running`（正在执行轮次）或 `inactive`（没有轮次在执行，无论该成员已加载还是需恢复；它不描述任务完成或结果）。一次性 child 仍作为其自身后代的遍历节点，但因无法接受 `send_message` 而不作为行输出；不可读取的分支以 `corrupt`、`unsupported` 或 `unavailable` 诊断行呈现，表示该行自身的后代无法被读取，而行本身仍是可寻址的成员。普通的会话 fork 各自引领独立的 subagent 树。
+`list_agents` 不接受参数，经 `ctx.subagents.rootOf()` 解析调用方在线的 subagent 树 root，并且不使用 cursor 遍历 `ctx.subagents.listDescendants()`，按稳定 pre-order 渲染 root 加每个可达的可继续后代。每行都有 `name` 和 `status`。根节点名为 `lead`。后代使用以斜杠分隔的完整路径。如果该成员或根节点以下的某个祖先没有记录名称，则使用该成员的会话 ID。根节点的 `description` 为 `root agent`，可继续后代的描述为创建时保存的标签。诊断行省略此字段。在线状态为 `running`（正在执行轮次）或 `inactive`（没有轮次在执行，无论该成员已加载还是需恢复；它不描述任务完成或结果）。一次性 child 仍作为其自身后代的遍历节点，但因无法接受 `send_message` 而不作为行输出；不可读取的分支以 `corrupt`、`unsupported` 或 `unavailable` 诊断行呈现，表示该行自身的后代无法被读取，而行本身仍是可寻址的成员。普通的会话 fork 各自引领独立的 subagent 树。
 
 ## 概述
 
-`dsh-tool-subagent-control` 为命名 subagent 树添加全局控制工具：`send_message` 按名称或会话 id 向树中任何其他成员 steering（中途引导），`interrupt_agent` 停止后代当前轮次但保留其收件箱与后代，`list_agents`（可单独加载的插件）列出 root 加所有可达可继续后代的名称、状态与描述。`subagent:identity` 提示词上下文告诉每个 agent 它的名称、其创建者的名称与树 root，并为已准入的工具附带指引。模型通信不增加子级专属工具 schema，且没有任何工具决定委派是否启动可继续工作。
+`dsh-tool-subagent-control` 为命名 subagent 树添加全局控制工具：`send_message` 按名称或会话 id 向树中任何其他成员 steering（中途引导），`interrupt_agent` 停止后代当前轮次但保留其收件箱与后代，`list_agents`（可单独加载的插件）列出 root 加所有可达可继续后代的名称、状态和可选描述。`subagent:identity` 提示词上下文告诉每个 agent 它的名称、其创建者的名称与树 root，并为已准入的工具附带指引。模型通信不增加子级专属工具 schema，且没有任何工具决定委派是否启动可继续工作。
 
 ## 目录
 
