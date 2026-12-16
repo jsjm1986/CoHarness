@@ -184,7 +184,6 @@ export function apply(ctx: ClientContext): void {
     ): AgentPresetSeatInjected => ({
       hooks: {
         agentPresetSeat: selected.store,
-        developerTools: ctx.settingsScope.developerTools.enabled,
         presetHost,
       },
       load: () => selected.load(),
@@ -274,20 +273,6 @@ export function apply(ctx: ClientContext): void {
       scope.sessions.keyFor === undefined ? baseLabelFace : pane(id).labelFace
 
     scope.effect(() => {
-      // Turning Developer tools off clears every staged pick before any
-      // apply can compose it. The stage made afterwards still lands — the
-      // settings section's Creator entry and blank-session sync stay usable
-      // while the preference is off.
-      const developerTools = ctx.settingsScope.developerTools.enabled
-      const stopGate = developerTools.subscribe(() => {
-        if (developerTools.getSnapshot()) return
-        seat.clearStage()
-        void seat.apply()
-        for (const value of panes.values()) {
-          value.seat.clearStage()
-          void value.seat.apply()
-        }
-      })
       // A session start creates a session or reuses a blank, and either way
       // the chip's pick predates it — so the stage is applied when the
       // session arrives, not when it was made.
@@ -310,7 +295,6 @@ export function apply(ctx: ClientContext): void {
       // A local change can complete without a forwarded settings event.
       // Each mounted chip must read from its own host.
       const readRoster = (): void => {
-        if (!developerTools.getSnapshot()) return
         seat.refreshIfRequested()
         for (const value of panes.values()) value.seat.refreshIfRequested()
       }
@@ -347,7 +331,6 @@ export function apply(ctx: ClientContext): void {
         inject: labelInjected,
       }, AgentPresetLabel)
       return () => {
-        stopGate()
         stop()
         settingsMoved()
         presetSelected()

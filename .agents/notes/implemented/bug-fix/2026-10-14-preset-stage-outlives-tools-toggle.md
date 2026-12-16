@@ -10,6 +10,8 @@ English | [中文](2026-10-14-preset-stage-outlives-tools-toggle.zh.md)
 
 ## Decision
 
+The [independent preset picker](2026-12-16-independent-preset-picker.md) supersedes the coding view rules for preset visibility and staging below.
+
 The seat controller carries no preference: `apply()` composes whatever is staged whenever a blank session is current, and `load()` drops the stage only when the roster reports `modeSelectionEnabled` false — a hidden picker cannot serve a staged pick. `clearStage()` is the public "forget the unapplied choice" operation; the `developerTools.enabled` subscription calls it on every seat when the preference turns off, then `apply()`s so the chip re-derives its reported choice from the current session's composition or the deployment default instead of showing a dead pick.
 
 - A stage made while the preference is already off still lands: `stage()` followed by `apply()` composes the session the flow produces. The Creator entries and the settings-driven blank-session sync stay usable with the preference off.

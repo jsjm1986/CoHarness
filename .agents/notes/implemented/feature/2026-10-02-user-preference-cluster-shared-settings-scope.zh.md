@@ -10,6 +10,8 @@ Status: implemented
 
 ## 决策
 
+[独立的预设选择器](../bug-fix/2026-12-16-independent-preset-picker.zh.md)已取代下文中代码工作视图对预设选择和暂存的控制规则。
+
 保留 `SettingsScope` 作为偏好载体：移植偏好本身，不移植表单服务。
 
 - `SettingsScopeBinder` 新增共享成员 `developerTools`，绑定 `ui-settings` namespace，等价于上游的 `configForms.developerTools`。`ui-settings` 的 host 侧注册 schema；消费方只读 `enabled`，不持有 scope。

@@ -146,7 +146,7 @@ async function bench(
             namespaces: [{
               ns: 'ui-settings',
               schema: DEVELOPER_TOOLS_ENVELOPE,
-              value: { enabled: true },
+              value: { enabled: false },
               applies: 'live' as const,
               secrets: [],
               revision: 0,
@@ -535,7 +535,7 @@ describe('ui-agent-preset apply', () => {
     expect(state.byId.s1.agentPreset).toBe('minimal')
   })
 
-  it('restores the picker after enabling it in settings even without a forwarded update', async () => {
+  it('restores the picker with coding view off even without a forwarded update', async () => {
     const { ctx, slots } = await bench()
     declareRoot(slots)
     declareConversation(slots)
@@ -1047,8 +1047,6 @@ describe('ui-agent-preset apply', () => {
 })
 
 describe('AgentPresetSeatController reconciliation', () => {
-  /** Accepted developer-tools preference: selection gates need it on. */
-
   it('does not capture a non-blank session', () => {
     const controller = new AgentPresetSeatController(
       {} as never,

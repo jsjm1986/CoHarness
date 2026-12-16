@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-10-14-preset-stage-outlives-tools-toggle.md
 document:
-  en: 62378044b1295b6778f0a31298baded14be3b0dd
-  zh: 3c4b09b6fd6fea557096265a25741d949f7489d0
+  en: 53026666f9d3de67e84ab6cc330ba017306ae692
+  zh: c4d9c1b04a0845a32505affba08fc9168b71f155
 /agent-note-the-tools-preference-clears-preset-stages-on-its-off-transition-only:
   en: dfab6134bdb3e23e
   zh: 3db6738140022a6a
@@ -12,8 +12,8 @@ document:
   en: 1c1ac65b9a48b291
   zh: 35fcd003ad448887
 /agent-note-the-tools-preference-clears-preset-stages-on-its-off-transition-only/decision:
-  en: e8d98654b0edcc87
-  zh: cd7eefdf7e0bf57c
+  en: 381bd77658505641
+  zh: 3e019a90175c1a5f
 /agent-note-the-tools-preference-clears-preset-stages-on-its-off-transition-only/alternatives-considered:
   en: 846020ee05aa83be
   zh: 8f272878f6799cf4

@@ -10,6 +10,8 @@ Status: implemented
 
 ## Decision
 
+[独立的预设选择器](2026-12-16-independent-preset-picker.zh.md)已取代下文中代码工作视图对预设选择和暂存的控制规则。
+
 seat 控制器不感知偏好：`apply()` 在当前空白会话存在时组合任何已暂存的选择，`load()` 仅在 roster 报告 `modeSelectionEnabled` 为 false 时丢弃暂存——隐藏的选择器无法承接暂存选择。`clearStage()` 是公开的「丢弃未应用选择」操作；`developerTools.enabled` 订阅在偏好关断时对每个 seat 调用它，随后执行 `apply()`，使 chip 按当前会话的组合或部署默认值重新推导所显示的选项，而非展示已失效的选择。
 
 - 偏好已关闭期间产生的暂存仍会落地：`stage()` 后接 `apply()` 会组合流程产出的会话。两处 Creator 入口与设置驱动的空白会话同步在偏好关闭时保持可用。

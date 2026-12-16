@@ -10,6 +10,8 @@ Upstream `dsh-v0.2.0-rc.2` exposes per-user presentation preferences — develop
 
 ## Decision
 
+The [independent preset picker](../bug-fix/2026-12-16-independent-preset-picker.md) supersedes the coding view rules for preset visibility and staging below.
+
 Keep `SettingsScope` as the preference carrier and port the preferences, not the form service.
 
 - `SettingsScopeBinder` gains a shared `developerTools` member bound to the `ui-settings` namespace, equivalent to upstream's `configForms.developerTools`. `ui-settings` host-side registers the schema; consumers read `enabled` without owning a scope.

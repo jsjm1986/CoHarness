@@ -612,8 +612,6 @@ describe('the new-session chip controller', () => {
     await controller.select('minimal')
     expect(controller.store.getSnapshot().current).toBe('minimal')
 
-    // The preference gate clears the stage itself; the next apply still
-    // reports what the next session would compose rather than the dead pick.
     controller.clearStage()
     await controller.apply()
 

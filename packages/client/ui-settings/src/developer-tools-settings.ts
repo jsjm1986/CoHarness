@@ -6,7 +6,7 @@ export const DEVELOPER_TOOLS_NAMESPACE = 'ui-settings'
 
 /** Persisted developer-tool choice. */
 export interface DeveloperToolsSettings {
-  /** Enable diagnostic views, preset selection, and changed-file code diffs. */
+  /** Enable diagnostic views and changed-file code diffs. */
   enabled: boolean
 }
 
