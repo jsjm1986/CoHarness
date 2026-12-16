@@ -616,7 +616,7 @@ describe('task admission and package contracts', () => {
       { type: 'text', text: 'one' },
       { type: 'text', text: 'two' },
     ])).toBe('onetwo')
-    expect(() => textTask([])).toThrow('only text blocks')
+    expect(() => textTask([])).toThrow('must not be empty')
     expect(() => textTask([{ type: 'reasoning', text: 'hidden' }]))
       .toThrow('only text blocks')
     expect(() => textTask([{ type: 'text', text: ' \n ' }]))

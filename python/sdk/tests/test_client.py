@@ -14,7 +14,16 @@ from pathlib import Path
 import pytest
 
 from deepseek_harness import DeepSeekHarness, HarnessClient, HarnessConfig, Notification, RunResult, SdkProtocolError
+from deepseek_harness.client import MAX_STDERR_LINE_BYTES, _TextLineBuffer
 from deepseek_harness.errors import JsonRpcError, TransportClosedError
+
+
+@pytest.mark.parametrize("limit", [2, 3, 4, 5])
+def test_truncated_line_keeps_only_complete_utf8_characters(limit: int) -> None:
+    buffer = _TextLineBuffer(limit, truncate=True)
+    assert buffer.append("x") == []
+    assert buffer.append("🙂") == []
+    assert buffer.append("z\nok\n") == ["x🙂" if limit == 5 else "x", "ok"]
 
 
 def test_high_level_sdk_runs_turn_and_collects_final_response(tmp_path: Path) -> None:
@@ -1525,6 +1534,64 @@ def test_put_terminal_retries_after_full_then_empty_race() -> None:
     sentinel = TransportClosedError("runtime died")
     HarnessClient._put_terminal(target, sentinel)
     assert target.get_nowait() is sentinel
+
+
+@pytest.mark.parametrize("reader", ["notification", "request", "subscription", "drain"])
+def test_nonblocking_reader_relays_terminal_to_already_waiting_reader(reader: str) -> None:
+    client = HarnessClient(HarnessConfig(max_notification_queue=1, max_incoming_requests=1))
+    subscription = client.subscribe_notifications()
+    terminal = TransportClosedError("fixture closed")
+    # An earlier reader registered its wait but has not resumed from Queue.get yet.
+    if reader == "request":
+        target = client._requests
+        client._request_waiters = 1
+        read = client.next_request
+    elif reader == "notification":
+        target = client._notifications
+        client._notification_waiters = 1
+        read = client.next_notification
+    else:
+        target = subscription._notifications
+        subscription._waiters = 1
+        read = subscription.next if reader == "subscription" else lambda: subscription.drain(lambda _: None)
+    target.put_nowait(terminal)
+    try:
+        read()
+    except TransportClosedError as exc:
+        assert exc is terminal
+    else:
+        raise AssertionError("reader did not report termination")
+    assert target.get_nowait() is terminal
+
+
+def test_notification_empty_after_response_is_not_a_waiter_timeout() -> None:
+    from unittest.mock import patch
+
+    client = HarnessClient(HarnessConfig())
+    subscription = client.subscribe_notifications()
+    failure = queue.Empty("notification reader")
+
+    def respond(message: dict[str, object]) -> None:
+        client._responses.pop(str(message["id"])).put_nowait(None)
+
+    with patch.object(client, "_write_message", respond), patch.object(
+        subscription, "drain", side_effect=[None, failure, AssertionError("response already consumed")]
+    ):
+        try:
+            client._request_raw(
+                "example", on_notification=lambda _notification: None, notification_subscription=subscription
+            )
+        except queue.Empty as error:
+            assert error is failure
+        else:
+            raise AssertionError("notification error was lost")
+
+
+def test_stderr_final_incomplete_character_obeys_byte_limit() -> None:
+    client = HarnessClient()
+    client._proc = SimpleNamespace(stderr=io.BytesIO(b"x" * MAX_STDERR_LINE_BYTES + b"\xf0"))
+    client._stderr_loop()
+    assert list(client._stderr_lines) == ["x" * MAX_STDERR_LINE_BYTES]
 
 
 def test_closing_a_single_slot_subscription_wakes_both_blocked_readers() -> None:

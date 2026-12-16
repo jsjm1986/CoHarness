@@ -281,14 +281,30 @@ describe('dsh-tool-ralph', () => {
     expect(text).toMatch(/… \[truncated\]$/)
   })
 
-  it('honors a result limit shorter than the truncation marker', async () => {
-    const { ctx, engine, parent } = await setup({ config: { maxResultChars: 5 } })
+  it('keeps a complete truncation marker when the result limit falls inside a surrogate pair', async () => {
+    const prefix = 'Ralph worker reported completion after 1 round.\nFinal report:\n{\n  "status": "complete",\n  "summary": "'
+    const notice = '\n… [truncated]'
+    const { ctx, engine, parent } = await setup({ config: { maxResultChars: prefix.length + 1 + notice.length } })
+    const pending = execute(ctx, { objective: 'Ship it.' }, { agent: parent })
+    const result = await settleCompleted(engine, pending, {
+      status: 'complete',
+      roundsStarted: 1,
+      report: { ...COMPLETE, summary: '🙂 done' },
+    })
+    expect(result.content[0]).toMatchObject({ type: 'text', text: prefix + notice })
+  })
+
+  it.each([
+    { maxResultChars: 1, expected: '…' },
+    { maxResultChars: 5, expected: '\n… [t' },
+  ])('shows a truncation marker within a limit of $maxResultChars', async ({ maxResultChars, expected }) => {
+    const { ctx, engine, parent } = await setup({ config: { maxResultChars } })
     const result = await settleCompleted(engine, execute(ctx, { objective: 'Ship it.' }, { agent: parent }), {
       status: 'complete',
       roundsStarted: 1,
       report: COMPLETE,
     })
-    expect((result.content[0] as { text: string }).text).toBe('\n… [t')
+    expect((result.content[0] as { text: string }).text).toBe(expected)
   })
 
   it('reports an ordinary child failure with the failed round and last durable handoff', async () => {

@@ -47,7 +47,7 @@ interface Upstream {
  * request keeps the latest snapshot a poll returned while later polls fail.
  * When an inspection finds an upstream branch on a remote a provider
  * recognizes, the open change requests of that branch are bound as discovered,
- * once per remote and branch until a refresh. The
+ * skipping consecutive checks of the same pair until a refresh. The
  * worktree facts follow the `forgeWorktree` projection, the live creation, and the last failed one;
  * each inspection also decides whether the Session's sandbox can write the
  * checkout and its shared Git directory, which a new worktree needs, whether
@@ -186,7 +186,8 @@ export class SessionPanel {
 
   /**
    * Reinspect the checkout, probe sign-in again, and poll every bound change request at once.
-   * @returns settles once the inspection and the sign-in probe have ended; each poll publishes its result when it finishes.
+   * @returns Waits for inspection and the sign-in probe for the repository known at
+   * the time of the call. A newly discovered host and each poll publish independently.
    */
   async refresh(): Promise<void> {
     this.discovered = null
@@ -310,7 +311,7 @@ export class SessionPanel {
     return tracked === undefined || remote === undefined ? null : { remote, branch: tracked.branch }
   }
 
-  /** Bind the open change requests of the upstream branch, once per remote and branch until a refresh. */
+  /** Skip rediscovery while the last remote and branch still match. Refresh clears this key. */
   private discover(upstream: Upstream): void {
     const key = `${upstream.remote}\n${upstream.branch}`
     if (this.discovered === key) return

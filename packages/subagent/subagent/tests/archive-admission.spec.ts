@@ -49,6 +49,21 @@ it.each<{ kind: string; failure: unknown }>([
   expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`cancelling "${first.id}"`))
 })
 
+it('excludes the running root from its own descendants in cyclic lineage', async () => {
+  const { ctx, add } = await harness()
+  const parent = SessionId('cycle-parent')
+  const child = SessionId('cycle-child')
+  const cancelRoot = vi.fn()
+  const cancelChild = vi.fn()
+  await add(parent, { parentSession: child, origin: 'subagent' }, cancelRoot)
+  await add(child, { parentSession: parent, origin: 'subagent' }, cancelChild)
+  const activity = await ctx.waterfall('workspace/session-activity', { sessionId: parent }, () => Promise.resolve([]))
+  expect(activity).toEqual([{ kind: 'subagent', items: [{ id: child }] }])
+  await ctx.parallel('workspace/session-stop', { sessionId: parent })
+  expect(cancelRoot).not.toHaveBeenCalled()
+  expect(cancelChild).toHaveBeenCalledOnce()
+})
+
 it('reports running descendants through an idle parent, terminates cyclic lineage and releases its listeners on unload', async () => {
   const { ctx, add, runtime } = await harness()
   const parent = SessionId('archive-cycle-root')

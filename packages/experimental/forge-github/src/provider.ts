@@ -62,7 +62,8 @@ export class GitHubProvider implements ForgeProvider {
   }
 
   /**
-   * Read the review threads of a pull request at `headSha` through GraphQL, each page naming the head it was read at.
+   * Read the review threads of a pull request at `headSha` through GraphQL.
+   * Each thread page identifies its head. Additional comment pages omit the head.
    * @see readReviewThreads
    */
   async readReview(ref: ChangeRequestRef, headSha: string, signal: AbortSignal): Promise<ForgeReviewData | ForgeFailure> {
@@ -274,8 +275,8 @@ export class GitHubProvider implements ForgeProvider {
   /**
    * Rerun every finished workflow run with a failed GitHub Actions job on the head commit through the REST API; GitHub
    * reruns its failed jobs with the jobs that depend on them. A run with a check still pending waits, as GitHub offers
-   * no rerun of a run in progress. Every eligible run is tried, and a refusal of one is reported with the others' outcome.
-   * Other checks name no rerun.
+   * no rerun of a run in progress. An authentication failure stops the remaining attempts immediately.
+   * Other refusals are reported together after all eligible runs have been tried.
    */
   async rerunChecks(ref: ChangeRequestRef, request: ForgeRerunRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined> {
     const { host, owner, name } = checkedRepository(ref)

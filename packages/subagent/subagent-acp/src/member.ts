@@ -170,7 +170,7 @@ class AcpMemberSession implements ExternalMemberSession {
     this.liveSessionId = sessionId
   }
 
-  /** Internal: fold one `session/update` notification into transcript or turn text. */
+  /** Append live assistant text to the current turn and ignore replayed updates. */
   pushUpdate(sessionId: string, update: { sessionUpdate: string; content?: unknown }): void {
     if (this.liveSessionId !== undefined && sessionId !== this.liveSessionId) return
     if (update.sessionUpdate !== 'user_message_chunk' && update.sessionUpdate !== 'agent_message_chunk') {

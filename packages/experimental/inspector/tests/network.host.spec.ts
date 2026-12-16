@@ -304,6 +304,13 @@ describe('Inspector Network domain', () => {
     expect(observed.filter(event => event.type === 'request-failed')).toEqual([
       expect.objectContaining({ requestId: requestId('active') }),
     ])
+    expect(store.responseBody(requestId('active'))).toMatchObject({
+      bytes: Buffer.from('partial'),
+      truncated: true,
+      captureError: 'source closed',
+      complete: true,
+    })
+    expect(store.responseBody(requestId('complete'))).toMatchObject({ truncated: false })
     store.close(source, 'source closed again')
     store.replace(clientSource, [])
     expect(observed.filter(event => event.type === 'request-failed')).toHaveLength(2)

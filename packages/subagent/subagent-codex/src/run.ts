@@ -171,9 +171,6 @@ function thrown(value: unknown): Error {
  * @returns the exact non-empty text block sequence.
  */
 export function textTask(prompt: readonly ContentBlock[]): string[] {
-  if (prompt.length === 0) {
-    throw new Error('subagent-codex: the one-shot task must contain only text blocks')
-  }
   const texts: string[] = []
   for (const block of prompt) {
     if (block.type !== 'text') {

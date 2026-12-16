@@ -49,7 +49,7 @@ Both fields are optional so another agent/request listener may supply the target
 | `session/new` | Creates a fresh agent with an absolute primary `cwd`; empty `additionalDirectories` is required, while stdio and HTTP `mcpServers` are validated and mounted in the session scope. |
 | `session/list` | Lists persisted primary sessions that are not active, activating, or subagent-owned. An optional absolute `cwd` filters results, and an opaque cursor provides bounded newest-first pages. |
 | `session/resume` | Restores a persisted primary session after checking that it is not active, its `cwd` matches, and the requested MCP declarations are valid. History remains durable and is available to subsequent prompts without replaying updates to the client. |
-| `session/set_config_option` | Changes the session's model or reasoning-effort selection for later turns and returns the complete current option state. Invalid or unavailable selections reject as invalid parameters. |
+| `session/set_config_option` | Changes the session's model or reasoning-effort selection for later turns and returns the complete current option state. Reselecting the current model keeps its reasoning effort. Invalid or unavailable selections reject as invalid parameters. |
 | `session/close` | Cancels and disposes one active session while retaining its durable history for a later `session/resume`. |
 | `session/prompt` | Preserves ordered text and supported inline image blocks, renders resource links as bracketed textual references, and rejects audio, embedded resources, malformed/empty input, or an image when capability was not advertised. It validates the whole image batch and rechecks the session's latest exact route before any save, commits every image before the user event, permits one in-flight request per session, and waits for admission plus, once queued, whole-Agent idle and ordered output delivery. Normal quiescence reports `end_turn`. A correlated token-limit ending reports `max_tokens`. Explicit ACP cancellation, disposal, or a discarded admission reports `cancelled`. |
 | `session/cancel` | Marks and aborts any in-progress admission without cancelling or waiting for unrelated Agent work; once this prompt has entered the Agent inbox, it cancels the addressed Agent and waits for the owned interval to quiesce. No late user message is published and the prompt settles as `cancelled`. With no in-flight prompt it cancels autonomous work; unknown ids are no-ops. |
@@ -64,6 +64,8 @@ Committed-message output intentionally trades token-by-token latency for a clean
 
 <a id="lifecycle"></a>
 ## Lifecycle
+
+If admission rejects without an error value, the bridge reports that the prompt was not queued and releases the slot for a retry.
 
 Client disconnect and Cordis disposal share one memoized teardown. The bridge first rejects new sessions and prompts, cancels and quiesces prompt admission, agent activity, and ordered output delivery, then drains continuable descendants only below this connection's exact owned Agents before disposing those handles in parallel and awaiting every result before reporting any failure. Other frontends sharing the Context retain their continuable forests and admission. An ACP-only plugin reload therefore leaves no orphan agent.
 

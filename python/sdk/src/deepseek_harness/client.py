@@ -77,7 +77,8 @@ class _TextLineBuffer:
         if not self._truncate:
             raise ValueError("line exceeds configured byte limit")
         if remaining > 0:
-            self._parts.append(encoded[:remaining].decode("utf-8", "replace"))
+            # Only the last code point can be incomplete in this freshly encoded prefix.
+            self._parts.append(encoded[:remaining].decode("utf-8", "ignore"))
             self._bytes = self._max_bytes
 
 
@@ -387,6 +388,7 @@ class HarnessClient:
 
     def next_notification(self) -> Notification:
         with self._lock:
+            remaining = self._notification_waiters
             try:
                 item: Notification | BaseException | None = self._notifications.get_nowait()
             except queue.Empty:
@@ -401,12 +403,9 @@ class HarnessClient:
                 with self._lock:
                     self._notification_waiters = max(0, self._notification_waiters - 1)
                     remaining = self._notification_waiters
-            if isinstance(item, BaseException):
-                if remaining > 0:
-                    self._put_terminal(self._notifications, item)
-                raise item
-            return item
         if isinstance(item, BaseException):
+            if remaining > 0:
+                self._put_terminal(self._notifications, item)
             raise item
         return item
 
@@ -434,6 +433,7 @@ class HarnessClient:
 
     def next_request(self) -> IncomingRequest:
         with self._lock:
+            remaining = self._request_waiters
             try:
                 item: IncomingRequest | BaseException | None = self._requests.get_nowait()
             except queue.Empty:
@@ -448,12 +448,9 @@ class HarnessClient:
                 with self._lock:
                     self._request_waiters = max(0, self._request_waiters - 1)
                     remaining = self._request_waiters
-            if isinstance(item, BaseException):
-                if remaining > 0:
-                    self._put_terminal(self._requests, item)
-                raise item
-            return item
         if isinstance(item, BaseException):
+            if remaining > 0:
+                self._put_terminal(self._requests, item)
             raise item
         return item
 
@@ -524,11 +521,11 @@ class HarnessClient:
                     wait_timeout = remaining if wait_timeout is None else min(wait_timeout, remaining)
                 try:
                     item = waiter.get(timeout=wait_timeout)
-                    if on_notification is not None and subscription is not None:
-                        subscription.drain(on_notification)
-                    break
                 except queue.Empty:
                     continue
+                if on_notification is not None and subscription is not None:
+                    subscription.drain(on_notification)
+                break
         except BaseException:
             with self._lock:
                 self._responses.pop(request_id, None)
@@ -673,7 +670,8 @@ class HarnessClient:
                 break
             for line in buffer.append(decoder.decode(chunk)):
                 self._stderr_lines.append(line)
-        remainder = buffer.remainder() + decoder.decode(b"", final=True)
+        buffer.append(decoder.decode(b"", final=True))
+        remainder = buffer.remainder()
         if remainder:
             self._stderr_lines.append(remainder)
 
@@ -1032,6 +1030,7 @@ class NotificationSubscription:
         with self._state_lock:
             if self._closed:
                 raise TransportClosedError("notification subscription closed")
+            remaining = self._waiters
             try:
                 item: Notification | BaseException | None = self._notifications.get_nowait()
             except queue.Empty:
@@ -1048,12 +1047,9 @@ class NotificationSubscription:
                 with self._state_lock:
                     self._waiters = max(0, self._waiters - 1)
                     remaining = self._waiters
-            if isinstance(item, BaseException):
-                if remaining > 0:
-                    self._client._put_terminal(self._notifications, item)
-                raise item
-            return item
         if isinstance(item, BaseException):
+            if remaining > 0:
+                self._client._put_terminal(self._notifications, item)
             raise item
         return item
 
@@ -1064,6 +1060,9 @@ class NotificationSubscription:
             except queue.Empty:
                 return
             if isinstance(item, BaseException):
+                with self._state_lock:
+                    if self._waiters > 0:
+                        self._client._put_terminal(self._notifications, item)
                 raise item
             on_notification(item)
 

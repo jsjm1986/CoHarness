@@ -107,7 +107,6 @@ export function apply(ctx: ClientContext): void {
     // The roster is a live directory and the default is a settings field, so
     // both an external settings edit and a reconnect can move this row.
     const refresh = (): void => {
-      invalidateRoster()
       void controller.load()
       // The section reads the same roster and marks the same default, so a
       // change made from either surface converges both.
@@ -116,12 +115,15 @@ export function apply(ctx: ClientContext): void {
     const disposers = [
       ctx.remote.$forTarget().$on('settings/document-updated', (ns) => {
         if (ns !== AGENT_PRESET_SETTINGS_NS) return
+        invalidateRoster()
         refresh()
       }),
       ctx.on('connection/reset', (initialConnection) => {
         if (initialConnection === true
           && controller.store.getSnapshot().status === 'idle'
           && section.store.getSnapshot().status === 'idle') return
+        // Retained panes track their own handshakes. A reset on this
+        // connection must leave other computers' pending reads valid.
         refresh()
       }),
     ]
@@ -177,10 +179,13 @@ export function apply(ctx: ClientContext): void {
 
     // Cache stable injected faces per controller so React effects keyed on
     // `load` do not re-fire duplicate agentPresets.list calls across re-renders.
-    const makeSeatFace = (selected: AgentPresetSeatController): AgentPresetSeatInjected => ({
+    const makeSeatFace = (
+      selected: AgentPresetSeatController, presetHost = connection.hostDescription,
+    ): AgentPresetSeatInjected => ({
       hooks: {
         agentPresetSeat: selected.store,
         developerTools: ctx.settingsScope.developerTools.enabled,
+        presetHost,
       },
       load: () => selected.load(),
       select: (preset: string) => selected.select(preset),
@@ -206,7 +211,9 @@ export function apply(ctx: ClientContext): void {
       const binding = scope.sessions.binding(id)
       if (binding === undefined) throw new Error('Preset controls require a retained Session')
       const getPresets = (): Presets | undefined => binding.ctx.get('remote.agentPresets') as Presets | undefined
-      const generation = () => binding.hostDescription?.getSnapshot()
+      const paneConnection = connection.forSession?.(id) ?? connection
+      const presetHost = binding.hostDescription ?? paneConnection.hostDescription
+      const generation = () => presetHost.getSnapshot()
       let pending: {
         owner: Presets
         host: ReturnType<typeof generation>
@@ -246,11 +253,11 @@ export function apply(ctx: ClientContext): void {
       }, (sessionId, preset) => {
         if (scope.sessions.binding(id) === binding) scope.sessions.noteAgentPreset(sessionId as SessionId, preset)
       })
-      const paneLabels = new AgentPresetSettingsController(connection.forSession?.(id).api ?? api, remote, ctx.settingsScope.describe())
+      const paneLabels = new AgentPresetSettingsController(paneConnection.api, remote, ctx.settingsScope.describe())
       const owned = {
         seat: paneSeat,
         labels: paneLabels,
-        seatFace: makeSeatFace(paneSeat),
+        seatFace: makeSeatFace(paneSeat, presetHost),
         labelFace: makeLabelFace(paneLabels),
       }
       panes.set(id, owned)
@@ -300,11 +307,13 @@ export function apply(ctx: ClientContext): void {
       const presetSelected = scope.remote.$on('agent-preset/selected', (sessionId, agentPreset) => {
         scope.sessions.noteAgentPreset(sessionId, agentPreset)
       })
-      // Authoring writes a FILE, not a setting, so nothing on the wire
-      // announces it — without this the screen that starts the next session
-      // keeps offering the roster as it stood when the chip first loaded, and
-      // a preset authored to be used is missing from the one place it is used.
-      const readRoster = (): void => { void seat.load() }
+      // A local change can complete without a forwarded settings event.
+      // Each mounted chip must read from its own host.
+      const readRoster = (): void => {
+        if (!developerTools.getSnapshot()) return
+        seat.refreshIfRequested()
+        for (const value of panes.values()) value.seat.refreshIfRequested()
+      }
       rosterReaders.add(readRoster)
       // Stage WITHOUT applying — the still-current running session would
       // refuse the swap and drop the stage — then start the session it lands

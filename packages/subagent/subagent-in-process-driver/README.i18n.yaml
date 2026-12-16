@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/subagent/subagent-in-process-driver/README.md
 document:
-  en: f1438f1753751fed8d9d92196c033834e3c077f4
-  zh: 08e54f61f6c41f268c2a34d80b15370be7f9a498
+  en: a6a19670f7a8ed49463beb9ca9d0a14e2f7e9937
+  zh: e6c1e89aee11001e5443c32acae4025bd1c68d43
 /:
   en: ffaca00adf3101a2
   zh: 0a51af1cad6486b4
@@ -48,8 +48,8 @@ document:
   en: aa8f0750d887fed8
   zh: 7b0656e797f1c66d
 /deepseek-ai-dsh-subagent-in-process-driver/model-experience/structured-output-system-prompt-schema-and-results/what-the-model-sees:
-  en: 6d18ac880032e9d6
-  zh: a99fd8d2289fc8d3
+  en: f16fed9a450a9b51
+  zh: 23aecd570a03821c
 /deepseek-ai-dsh-subagent-in-process-driver/model-experience/structured-output-system-prompt-schema-and-results/what-the-model-sees/structured-output-instruction:
   en: 5b0b2689385519d0
   zh: d795d639de8afb4e

@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
+import type { ConnectionHandle } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import {
@@ -31,8 +32,10 @@ export interface AgentPresetSeatInjected {
     agentPresetSeat: SnapshotStore<AgentPresetSeatState>
     /** Shared developer-tool enablement gating preset selection. */
     developerTools: ObservableSnapshot<boolean>
+    /** The host serving this chip, including a retained pane's own connection. */
+    presetHost: ConnectionHandle['hostDescription']
   }
-  /** Read the roster when the chip first renders. */
+  /** Read the roster for the current connection. */
   load: () => Promise<void>
   /** Stage one preset for the next session. */
   select: (id: string) => Promise<void>
@@ -78,10 +81,11 @@ export type AgentPresetSeatProps =
  * @returns the chip, or null when the deployment composes no presets.
  */
 export function AgentPresetSeat({
-  load, select, dismissRefusal, introduced, useAgentPresetSeat, useDeveloperTools, t,
+  load, select, dismissRefusal, introduced, useAgentPresetSeat, useDeveloperTools, usePresetHost, t,
 }: AgentPresetSeatProps) {
   const state = useAgentPresetSeat(snapshot => snapshot)
   const developerTools = useDeveloperTools(value => value)
+  const host = usePresetHost(value => value)
   const [open, setOpen] = useState(false)
   // The seq keys the banner, so picking the same broken preset twice replays
   // it rather than leaving the first one silently in place.
@@ -98,8 +102,8 @@ export function AgentPresetSeat({
   }, [state.error])
 
   useEffect(() => {
-    if (developerTools) void load()
-  }, [developerTools, load])
+    if (developerTools && host !== undefined) void load()
+  }, [developerTools, host, load])
 
   // The component stays registered while hidden, so clear local disclosure
   // state explicitly; otherwise an external off/on edit can revive an open
@@ -151,6 +155,21 @@ export function AgentPresetSeat({
       onDone={() => { dismissRefusal(toast.error) }}
     />
   )
+
+  if (developerTools && state.showPicker === undefined && typeof state.error === 'string') {
+    return (
+      <button
+        type="button"
+        className={css.seat}
+        title={t('error')}
+        disabled={host === undefined}
+        onClick={() => { void load() }}
+      >
+        <IconWarningOutline16 />
+        {t('retrySeat')}
+      </button>
+    )
+  }
 
   // Hidden by policy, by the shared developer-tool preference, or with
   // nothing to choose between: the deployment composes no presets and every

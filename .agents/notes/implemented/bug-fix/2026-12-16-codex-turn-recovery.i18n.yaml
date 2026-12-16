@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-16-codex-turn-recovery.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-16-codex-turn-recovery.md
+document:
+  en: 77c6c9cf9a93393f012081c1bf3d3e4edac5a0d0
+  zh: 9846c3ba3527b41869ebf387b1b5cf748b90f652
+/agent-note-match-the-acknowledged-codex-turn-before-recovering-an-answer:
+  en: 66efbf1883899176
+  zh: 6c350bcc3f30d4a5
+/agent-note-match-the-acknowledged-codex-turn-before-recovering-an-answer/problem:
+  en: cbf12eb53aa190ba
+  zh: 6119048535f8c60f
+/agent-note-match-the-acknowledged-codex-turn-before-recovering-an-answer/decision:
+  en: 41577c4b96b9dff6
+  zh: c3ae70393622f452
+/agent-note-match-the-acknowledged-codex-turn-before-recovering-an-answer/alternatives-considered:
+  en: cc9449c0aa868940
+  zh: 585e7743ba78e88e
+/agent-note-match-the-acknowledged-codex-turn-before-recovering-an-answer/consequences:
+  en: a30fc2937a0fc321
+  zh: 0fe6edb750aba617

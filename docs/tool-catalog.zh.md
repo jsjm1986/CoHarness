@@ -2545,7 +2545,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 
 ### `list_agents`
 
-列出你的整棵 subagent 树：根 agent 与所有可达的可延续后代，包括你自己。行携带名称、描述与状态。后代的名称是相对于根的路径，如 reviewer/checker。你可以给树中任何其他 agent 发消息。running 表示正在工作；inactive 表示没有回合在执行，不表示任务完成、成功或失败。corrupt、unsupported 或 unavailable 表示该行自身的后代无法读取，但该行仍是可发消息的成员。在你保持活跃期间，直接子级完成时你会收到通知；无需反复查询其状态。用 send_message 继续对话。
+列出你的整棵 subagent 树：根 agent 与所有可达的可延续后代，包括你自己。每行都有名称和状态，诊断行省略描述。后代的名称是相对于根的路径（如 reviewer/checker）。如果没有可用路径，则使用该成员的会话 ID。你可以给树中任何其他 agent 发消息。running 表示正在工作；inactive 表示没有回合在执行，不表示任务完成、成功或失败。corrupt、unsupported 或 unavailable 表示该行自身的后代无法读取，但该行仍是可发消息的成员。在你保持活跃期间，直接子级完成时你会收到通知；无需反复查询其状态。用 send_message 继续对话。
 
 ```json
 {
@@ -2566,7 +2566,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
   "properties": {
     "agent": {
       "type": "string",
-      "description": "The name of another agent in your subagent tree, as shown by list_agents."
+      "description": "The name or session ID of another agent in your subagent tree."
     },
     "message": {
       "type": "string",

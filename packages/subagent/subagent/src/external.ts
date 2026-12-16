@@ -473,7 +473,7 @@ export function externalPromptWindow(
 
 /**
  * Drive one member model call against the external session: fold the binding
- * store, resolve unknown outcomes conservatively, issue exactly one prompt,
+ * store, resolve unknown outcomes conservatively, issue at most one prompt,
  * and settle the consumed cursor. Shared by every external-member adapter.
  * @param options - the loop-assembled request (requires `sessionId`).
  * @param store - the provider's binding store.

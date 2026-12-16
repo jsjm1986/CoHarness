@@ -14,6 +14,30 @@ import { parentAgent } from './agent-fixture.ts'
 const limits: SdkControlConfig = { maxBytes: 4096, maxOperations: 2,
   requestTimeoutMs: 1000, pollMs: 10, cleanupTimeoutMs: 2000 }
 
+it('classifies only string codes in SDK parent error replies', async () => {
+  const client = new ParentControlClient({ url: 'http://fixture.invalid/', token: 'fixture', config: limits })
+  const reply = vi.spyOn(globalThis, 'fetch')
+  try {
+    for (const code of [['refused'], '', 'unrelated', 'refused']) {
+      reply.mockResolvedValueOnce(Response.json({ error: { code, message: 'request rejected' } }, { status: 400 }))
+      if (code === 'refused') {
+        await expect(client.post('/fixture', {})).rejects.toMatchObject({ reason: 'refused' })
+      } else {
+        await expect(client.post('/fixture', {})).rejects.toMatchObject({
+          code: code === 'unrelated' ? code : 'SDK_PARENT_CONTROL_ERROR', message: 'request rejected',
+        })
+      }
+    }
+    reply.mockResolvedValueOnce(Response.json({ error: { code: null, message: '' } }, { status: 400 }))
+    await expect(client.post('/fixture', {})).rejects.toMatchObject({
+      code: 'SDK_PARENT_CONTROL_ERROR', message: 'SDK parent control rejected the request.',
+    })
+  } finally {
+    reply.mockRestore()
+    client.close()
+  }
+})
+
 it('keeps observing parent cancellation after uncertain resource completion is acknowledged', async () => {
   const ctx = new Context()
   const client = new ParentControlClient({ url: 'http://127.0.0.1:1/', token: 'owned-unit-control-capability', config: limits })

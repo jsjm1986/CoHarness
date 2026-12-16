@@ -61,7 +61,8 @@ const failureAdvice: Readonly<Record<FailureStage, string>> = {
 
 class OarFailure extends Error {
   constructor(readonly stage: FailureStage, readonly category: FailureCategory, options?: ErrorOptions) {
-    super(`OAR subagent failure (stage: ${stage}; category: ${category}). ${failureAdvice[stage]}`, options)
+    const advice = stage === 'startup' && category === 'cancelled' ? 'Startup was cancelled.' : failureAdvice[stage]
+    super(`OAR subagent failure (stage: ${stage}; category: ${category}). ${advice}`, options)
     this.name = 'OarFailure'
   }
 }

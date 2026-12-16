@@ -30,6 +30,8 @@ Install this Profile Bundle when a delegated task should run as a fresh, unatten
 <a id="start-and-ownership"></a>
 ## Start and ownership
 
+A one-shot task needs at least one nonblank text block. Empty tasks and tasks containing non-text blocks have distinct diagnostics.
+
 The SDK custom-spawn callback is synchronous; its managed adapter exposes backpressured streams while awaiting subprocess admission. Run publication waits for the real handle. SDK termination, startup failure, and member disposal cancel queued allocation and join any returned process; they never treat an adapter object as evidence that a child started.
 
 `start(request)` accepts only a non-empty sequence of text blocks and derives the child cwd from the parent Session. It creates one private `AbortController`, calls the official SDK `query()`, and publishes the run only after the SDK's `spawnClaudeCodeProcess` hook has supplied a live CLI handle owned by [`dsh-subprocess`](../../subprocess/subprocess/README.md). A failure or cancellation before publication closes the query, terminates any acquired process tree, waits for it to exit, and rejects `start()`.

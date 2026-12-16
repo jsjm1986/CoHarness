@@ -408,6 +408,27 @@ describe('in-process structured output', () => {
     await run.dispose()
   })
 
+  it('describes a nested capture as pending until the enclosing call succeeds', async () => {
+    const { ctx, parent } = await setup([
+      toolCallResponse('c1', RUN_CODE_NAME, { code: 'await tools.structured_output({ answer: 12 })', description: 'Capture an answer' }),
+    ], {
+      toolMode: 'ptc',
+      codeRun: async (request) => {
+        const capture = request.bindings.at(0)?.functions[STRUCTURED_OUTPUT_TOOL]
+        if (!capture) throw new Error('structured_output binding missing')
+        await capture({ answer: 12 })
+        await expect(capture({ answer: 13 })).rejects.toThrow('structured output is pending until the enclosing call succeeds')
+        return { logs: [], value: 'captured' }
+      },
+    })
+    const run = await ctx.subagents.start('spawn', structuredRequest(parent))
+    try {
+      expect((await run.result).structured).toEqual({ answer: 12 })
+    } finally {
+      await run.dispose()
+    }
+  })
+
   it('discards a nested capture when the enclosing run_code execution fails', async () => {
     const { ctx, parent, adapter } = await setup([
       toolCallResponse('c1', RUN_CODE_NAME, { code: 'await tools.structured_output({ answer: 12 }); throw new Error("boom")', description: 'Capture then fail the program' }),

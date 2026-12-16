@@ -57,9 +57,9 @@ export function retainSubagentRun(
 }
 
 /**
- * Resolve known failed cleanup before another provider admission for the same parent.
+ * Retry failed cleanup adopted by the owner before the next provider admission for this parent.
  * @param owned - retained leases belonging to the owner being recovered.
- * @throws an aggregate error when any retained cleanup remains unconfirmed.
+ * @throws an aggregate error when any retried cleanup remains unconfirmed.
  */
 export async function retryFailedSubagentRuns(owned: ReadonlySet<SubagentRunLease>): Promise<void> {
   const failures = await Promise.allSettled([...owned]

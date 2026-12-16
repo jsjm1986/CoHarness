@@ -186,7 +186,7 @@ export async function baseBranches(
  * @param scope - which changes to read.
  * @param layers - classifier of each file's review layer.
  * @param signal - cancellation of every command and read.
- * @returns tracked files in Git's order, then untracked files unless the scope is `staged`.
+ * @returns tracked files in Git order, followed by untracked files except for staged changes or a selected commit range.
  * @throws NoForkPoint for the `branch` scope without `fork`; FilterConfigError when filter configuration
  * cannot be read within `maxDiffBytes`; DiffTooLarge for oversized comparison output or `.gitattributes`;
  * an Error when Git or the `.gitattributes` read fails.

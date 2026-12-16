@@ -235,7 +235,7 @@ export class TeamTaskBoard {
     throw new TeamError(`agent "${target}" is not a continuable descendant of this task board's root`, 'TEAM_MEMBER_NOT_FOUND')
   }
 
-  /** Validate and de-duplicate dependency ids against the current task graph. */
+  /** Validate dependency ids against the current task graph and reject duplicates. */
   private dependencies(
     values: readonly TeamTaskId[],
     state: TeamState,
@@ -255,8 +255,6 @@ export class TeamTaskBoard {
     }
     return result
   }
-
-  /** Normalize and de-duplicate task write scopes. */
 
   /** Map shared task-graph validation onto stable command error codes. */
   private assertTaskGraph(state: TeamState, candidate: TeamTaskSnapshot): void {

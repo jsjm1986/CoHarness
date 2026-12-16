@@ -1230,9 +1230,9 @@ export interface InspectorOptions {
   readonly maxQueuedRecords?: number
   /** Maximum encoded bytes waiting in one producer queue. */
   readonly maxQueuedBytes?: number
-  /** Maximum time allowed for the Worker to become ready. */
+  /** Time for the Worker to become ready, from 1 to 2,147,483,647 milliseconds. */
   readonly startupTimeoutMs?: number
-  /** Grace period before a stopping Worker is terminated. */
+  /** Grace period before terminating a stopping Worker, from 1 to 2,147,483,647 milliseconds. */
   readonly stopTimeoutMs?: number
   /** Initial upper bound for randomized Client reconnect delay. */
   readonly clientReconnectBaseMs?: number
@@ -3203,7 +3203,7 @@ export interface Config {
   /** Tool-name patterns transparent to the chain (neither count nor reset). */
   exclude?: string[]
   /**
-   * Maximum characters of canonical arguments quoted in the DETAILED reminder
+   * Maximum UTF-16 code units of canonical arguments in the detailed reminder
    * (default 500). Large payloads (a `write` body, a long command) would
    * otherwise ride into the next request unbounded — precisely in a loop
    * scenario; the cap bounds the reminder, never the detection (the chain key
@@ -4826,7 +4826,7 @@ export interface Config {
   maxRounds?: number
   /** Maximum serialized characters in one structured handoff (default 16384). */
   maxHandoffChars?: number
-  /** Maximum characters in a successful parent-facing terminal text (default 16384). */
+  /** Maximum UTF-16 code units in the final text including its truncation marker (default 16384). */
   maxResultChars?: number
 }
 ```
@@ -5067,7 +5067,7 @@ export interface Config {
 export interface Config {
   /** The model-facing tool name to register (default `workflow`). */
   toolName?: string
-  /** Rendered-result ceiling, in characters: a longer JSON value is truncated with a notice (default 50000). */
+  /** Maximum UTF-16 code units of JSON shown before a truncation notice (default 50000). */
   maxResultChars?: number
   /**
    * Expose `run_in_background` (default true); disabled calls are also

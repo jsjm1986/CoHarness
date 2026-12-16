@@ -245,6 +245,37 @@ function sessionsDouble(state: {
 }
 
 describe('ui-agent-preset apply', () => {
+  it('keeps an in-flight blank pane roster when only the main connection resets', async () => {
+    const { ctx, slots } = await bench()
+    const runtime = new Context()
+    const response = Promise.withResolvers<typeof ROSTER_ONE>()
+    const list = vi.fn(() => response.promise)
+    runtime.provide('remote.agentPresets', { list } as never)
+    const host = {}
+    const binding = { ctx: runtime, hostDescription: { getSnapshot: () => host } }
+    declareRoot(slots)
+    declareConversation(slots)
+    ctx.provide('conversation', {} as never)
+    ctx.provide('workspaces', workspacesDouble() as never)
+    ctx.provide('sessions', {
+      ...sessionsDouble({ current: 's1', byId: { s1: { id: 's1', blank: true } } }),
+      keyFor: (id: string) => id,
+      binding: () => binding,
+    } as never)
+    try {
+      await ctx.plugin({ inject: [...inject, 'conversation', 'sessions', 'workspaces'], apply }).await()
+      const chip = callInject(slots.entries('conversation.hero.agentPreset')[0], 's1') as AgentPresetSeatInjected
+      const pending = chip.load()
+      ctx.emit('connection/reset', false)
+      response.resolve(ROSTER_ONE)
+      await pending
+      expect(list).toHaveBeenCalledTimes(1)
+      expect(chip.hooks.agentPresetSeat.getSnapshot()).toMatchObject({
+        showPicker: true, current: 'standard', error: null,
+      })
+    } finally { await runtime.fiber.dispose(); await ctx.fiber.dispose() }
+  })
+
   it('reads a retained pane roster without borrowing the runtime plugin’s injection list and rejects a late released read', async () => {
     const { ctx, slots } = await bench()
     const runtime = new Context()
@@ -285,6 +316,7 @@ describe('ui-agent-preset apply', () => {
       together.resolve(ROSTER_ONE)
       await separate
       await Promise.all(joint)
+      expect(chip.hooks.presetHost).toBe(binding.hostDescription)
       expect(chip.hooks.agentPresetSeat.getSnapshot().options).toEqual([{ id: 'standard', trust: 'system' }])
       read.mockResolvedValue(ROSTER_MOVED)
       await chip.load()
@@ -501,6 +533,29 @@ describe('ui-agent-preset apply', () => {
     ctx.remote.$dispatch('agent-preset/selected', ['s1', 'minimal'])
 
     expect(state.byId.s1.agentPreset).toBe('minimal')
+  })
+
+  it('restores the picker after enabling it in settings even without a forwarded update', async () => {
+    const { ctx, slots } = await bench()
+    declareRoot(slots)
+    declareConversation(slots)
+    ctx.provide('conversation', {} as never)
+    ctx.provide('sessions', sessionsDouble({ byId: {} }) as never)
+    ctx.provide('workspaces', workspacesDouble() as never)
+    await ctx.plugin({ inject: [...inject], apply }).await()
+    try {
+      const section = callInject(slots.entries('settings.section')[0]) as AgentPresetSectionInjected
+      const seat = callInject(slots.entries('conversation.hero.agentPreset')[0]) as AgentPresetSeatInjected
+      await section.load()
+      await section.setPickerVisible(false)
+      await seat.load()
+      expect(seat.hooks.agentPresetSeat.getSnapshot().showPicker).toBe(false)
+      await section.setPickerVisible(true)
+      expect(section.hooks.agentPresetSection.getSnapshot().showPicker).toBe(true)
+      await vi.waitFor(() => {
+        expect(seat.hooks.agentPresetSeat.getSnapshot()).toMatchObject({ showPicker: true, current: 'standard' })
+      })
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('offers a just-authored preset on the new-session chip', async () => {

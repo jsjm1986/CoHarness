@@ -19,13 +19,11 @@ import type {
 } from '../../shared/bridge/ids.ts'
 import { isJsonValue, jsonByteLength } from '../../shared/json.ts'
 import { INSPECTOR_PROTOCOL_VERSION } from '../../shared/bridge/version.ts'
-import { ClientRuntimeExecutionError } from './errors.ts'
+import { boundedErrorMessage, ClientRuntimeExecutionError } from './errors.ts'
 import type { RuntimeConsoleBackendEvent, RuntimeConsoleType, RuntimeStackTrace } from '../../shared/cdp/index.ts'
 import { ClientObjectStore, type ClientObjectAllocation } from './objects.ts'
 import { getClientProperties } from './properties.ts'
 import { clientErrorStack, type ClientScriptKeyResolver } from './stack.ts'
-
-const MAX_RUNTIME_ERROR_MESSAGE_LENGTH = 2_048
 
 /**
  * Describe browser-side Runtime execution.
@@ -155,7 +153,7 @@ export class ClientRuntimeExecutor {
    * @param values - Original arguments from the page call.
    * @param timestamp - Epoch timestamp in milliseconds.
    * @param stackTrace - Browser call frames captured before deferred delivery.
-   * @returns A wire-safe event whose object handles belong only to this session.
+   * @returns A session-local event, or `undefined` if it cannot be encoded within the delivery limit.
    */
   consoleEvent(
     sessionId: ClientRuntimeSessionId,
@@ -194,7 +192,7 @@ export class ClientRuntimeExecutor {
    * @param error - Thrown or rejected value.
    * @param timestamp - Epoch timestamp in milliseconds.
    * @param stackTrace - Browser call frames attached to the failure.
-   * @returns A wire-safe exception event.
+   * @returns An exception event, or `undefined` if it cannot be encoded within the delivery limit.
    */
   exceptionEvent(
     sessionId: ClientRuntimeSessionId,
@@ -447,7 +445,7 @@ function responseFrame(
 function runtimeError(error: unknown): ClientRuntimeError {
   const code = error instanceof ClientRuntimeExecutionError ? error.code : 'internal-error'
   const message = error instanceof Error ? error.message : String(error)
-  return { code, message: message.slice(0, MAX_RUNTIME_ERROR_MESSAGE_LENGTH) }
+  return { code, message: boundedErrorMessage(message) }
 }
 
 function parseUnserializable(value: string): unknown {

@@ -204,7 +204,10 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item', id: 'developer-tools', order: 15, locale: NS,
     inject: (): DeveloperToolsRowInjected => ({
-      hooks: { developerTools: ctx.settingsScope.developerTools.enabled },
+      hooks: {
+        developerTools: ctx.settingsScope.developerTools.enabled,
+        developerToolsWritable: ctx.settingsScope.developerTools.writable,
+      },
       setEnabled: enabled => ctx.settingsScope.developerTools.setEnabled(enabled),
     }),
   }, DeveloperToolsRow))

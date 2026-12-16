@@ -31,6 +31,8 @@ kind: "package-reference"
 <a id="write-authority"></a>
 ## 写入权限
 
+Host 将 `ui-settings` 登记为账号偏好。项目成员和管理者可以读取「显示代码工作视图」的生效值，但不能在项目内更改。该设置控制预设选择、诊断视图和代码差异。首次读取 Host 设置失败时，回到标签页会重试。已加载的设置文档会继续复用。
+
 远端描述提供字段元数据、引用和草稿输入约束。转换回调在 Host 运行，Host 返回的命名空间值已经过转换。
 
 项目空间的镜像会暴露当前有效值以及每个 namespace 的所有权元数据。标记为 `projectWrite: manager` 的 namespace 可由项目 owner 或组织管理员写入；其他项目 namespace 会以 `writable: false` 和对应所有者的 `writableReason` 标记只读，设置提供方只读时使用 `provider`。语言、主题、忙碌 Enter、对话宽度和字号等账户级 scope 即使处于项目空间，也会使用账户偏好 transport；只有账户路由明确不支持时才回退到 Host。scope 在首次视图仍处于 loading 或当前权限只读时拒绝 mutation，因此这些状态不会产生任何 mutation RPC。控件通过[运行时设置类型](../runtime/README.zh.md)解析字段可用性，因此可写账户偏好不会使只读项目中的 Host 字段变为可写。每次接受的写入会发布 `saving`，成功应答折入共享镜像；最新写入被拒绝或失败后先恢复再记录 `error`。功能行渲染这些状态，不会持久化被阻止的选择。

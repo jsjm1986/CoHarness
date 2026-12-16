@@ -133,6 +133,7 @@ export async function listDescendants(
     signal,
   )
   const paths = await descendantPaths(listing, positioned, rootSessionId, signal)
+  assertListingNotCancelled(signal)
   const entries: SubagentDescendantListEntry[] = []
   positioned.forEach((position, index) => {
     const row = rows[index]
@@ -294,12 +295,23 @@ async function descendantPaths(
   signal: AbortSignal | undefined,
 ): Promise<(string | undefined)[]> {
   const byId = new Map<SessionId, string | undefined>()
+  const catalogs = new Map<SessionId, Map<SessionId, string | undefined>>()
   const paths: (string | undefined)[] = []
   for (const position of positioned) {
+    assertListingNotCancelled(signal)
     // Only cataloged members carry a path; an ordinary session below the root
     // is never in `positioned`, so it contributes an unnamed link.
     const parentPath = position.parentId === rootSessionId ? '' : byId.get(position.parentId)
-    const name = await catalogChildName(listing, position.parentId, position.record.header.id, signal)
+    let names = catalogs.get(position.parentId)
+    if (names === undefined) {
+      names = new Map()
+      const entries = await catalogEntriesOf(listing, position.parentId, signal)
+      for (const entry of entries ?? []) {
+        if (!names.has(entry.id)) names.set(entry.id, 'name' in entry ? entry.name : undefined)
+      }
+      catalogs.set(position.parentId, names)
+    }
+    const name = names.get(position.record.header.id)
     const path = joinAgentPath(parentPath, name)
     byId.set(position.record.header.id, path)
     paths.push(path)
@@ -307,23 +319,7 @@ async function descendantPaths(
   return paths
 }
 
-/**
- * Read the name one creator's catalog recorded for a child. The catalog is
- * derived data for the listing's own projection reads: a fold or read failure
- * reports the link as unnamed rather than failing the listing.
- */
-async function catalogChildName(
-  listing: ListingRuntime,
-  parentId: SessionId,
-  childId: SessionId,
-  signal: AbortSignal | undefined,
-): Promise<string | undefined> {
-  const entries = await catalogEntriesOf(listing, parentId, signal)
-  const entry = entries?.find(candidate => candidate.id === childId)
-  return entry === undefined ? undefined : 'name' in entry ? entry.name : undefined
-}
-
-/** Read one creator's catalog, live-preferred, with cold persistence fallback. */
+/** Prefer the live catalog. A read or fold failure leaves its children unnamed for this listing. */
 async function catalogEntriesOf(
   listing: ListingRuntime,
   parentId: SessionId,

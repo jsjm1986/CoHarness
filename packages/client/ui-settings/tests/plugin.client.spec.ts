@@ -67,6 +67,54 @@ describe('settings domain base plugin', () => {
     await vi.waitFor(() => {
       expect(ctx.settingsScope.developerTools.enabled.getSnapshot()).toBe(true)
     })
+    expect(ctx.settingsScope.developerTools.writable.getSnapshot()).toBe(true)
+    expect(describeCall).toHaveBeenCalledTimes(1)
+    await fiber.dispose()
+  })
+
+  it('retries an unanswered coding view preference on focus without rereading an accepted value', async () => {
+    vi.stubGlobal('window', new EventTarget())
+    const { ctx, describeCall, fiber } = bench(false, [{
+      ns: 'ui-settings', schema: DeveloperToolsSettingsSchema.toJSON(),
+      value: { enabled: true }, applies: 'live', secrets: [], revision: 0,
+    }])
+    describeCall.mockRejectedValueOnce(new Error('connection interrupted'))
+    try {
+      await fiber.await()
+      const describe = ctx.settingsScope.describe()
+      await vi.waitFor(() => { expect(describe.getSnapshot().error).toBe('connection interrupted') })
+      const enabled = ctx.settingsScope.developerTools.enabled
+      expect(enabled.getSnapshot()).toBe(false)
+      window.dispatchEvent(new Event('focus'))
+      await vi.waitFor(() => { expect(enabled.getSnapshot()).toBe(true) })
+      window.dispatchEvent(new Event('focus'))
+      await describe.ensure()
+      expect(describeCall).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+      await fiber.dispose()
+    }
+  })
+
+  it.each([true, false])('uses the read-only coding view preference in project scope (%s)', async (enabled) => {
+    const { ctx, describeCall, fiber } = bench(false, [{
+      ns: 'ui-settings',
+      schema: DeveloperToolsSettingsSchema.toJSON(),
+      value: { enabled },
+      owner: 'account',
+      writable: false,
+      writableReason: 'account',
+      applies: 'live',
+      secrets: [],
+      revision: 0,
+    }])
+    await fiber.await()
+    await ctx.settingsScope.describe().ensure()
+    const preference = ctx.settingsScope.developerTools
+    expect(preference.enabled.getSnapshot()).toBe(enabled)
+    expect(preference.writable.getSnapshot()).toBe(false)
+    await expect(preference.setEnabled(!enabled)).rejects.toThrow('not saved')
+    expect(preference.enabled.getSnapshot()).toBe(enabled)
     expect(describeCall).toHaveBeenCalledTimes(1)
     await fiber.dispose()
   })
@@ -92,7 +140,9 @@ describe('ui-settings node half', () => {
     const register = vi.fn()
     ctx.provide('settings', { register } as never)
     await vi.waitFor(() => {
-      expect(register).toHaveBeenCalledWith('ui-settings', expect.anything())
+      expect(register).toHaveBeenCalledWith('ui-settings', DeveloperToolsSettingsSchema, {
+        owner: 'account', projectWrite: 'never',
+      })
     })
   })
 })

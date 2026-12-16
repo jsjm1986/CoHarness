@@ -126,8 +126,8 @@ export type WorkflowErrorCode =
  * discipline: `parallel()`/`pipeline()` re-throw a fatal error (a typo'd
  * option or a tripped cap must kill the script loudly), and reserve the
  * per-item `null` for child-run failures and ordinary in-stage script errors.
- * Every {@link WorkflowErrorCode} is fatal; the flag exists so the
- * distinction is explicit at every catch site rather than implied.
+ * Every {@link WorkflowErrorCode} defaults to fatal. The caller can
+ * pass `fatal: false` for a recoverable item failure.
  */
 export class WorkflowError extends HarnessError {
   /** Whether combinators must propagate this error instead of nulling the item. */

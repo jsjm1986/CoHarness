@@ -34,7 +34,7 @@ import type { StructuredAttachment } from './structured.ts'
 export interface ActivationTerminal {
   /** Why this epoch's last ordinary turn ended, or `error` when teardown failed. */
   readonly stopReason: SubagentResult['stopReason']
-  /** The epoch's final assistant content, absent when it produced none or failed. */
+  /** Final assistant content if available, withheld on teardown failure even if the epoch produced an answer. */
   readonly output?: readonly ContentBlock[]
   /**
    * The committed structured result when this epoch's child carried an

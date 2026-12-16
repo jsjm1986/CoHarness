@@ -61,6 +61,10 @@ export function claudeSpawnSpec(
   }
 }
 
+type LifecycleListener =
+  | [event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void]
+  | [event: 'error', listener: (error: Error) => void]
+
 /**
  * SDK-facing view of one shared managed process. Protocol transport remains
  * in the official SDK; this adapter only projects streams and exit events.
@@ -158,30 +162,30 @@ export class ManagedClaudeCodeProcess implements SpawnedProcess {
     return true
   }
 
-  /** Register a persistent process lifecycle listener. */
-  on(
-    event: 'exit' | 'error',
-    listener: ((code: number | null, signal: NodeJS.Signals | null) => void)
-      | ((error: Error) => void),
-  ): void {
+  /**
+   * Register a persistent process lifecycle listener.
+   * @param args - Event name and the listener for its exit status or error.
+   */
+  on(...args: LifecycleListener): void {
+    const [event, listener] = args
     this.events.on(event, listener)
   }
 
-  /** Register a one-shot process lifecycle listener. */
-  once(
-    event: 'exit' | 'error',
-    listener: ((code: number | null, signal: NodeJS.Signals | null) => void)
-      | ((error: Error) => void),
-  ): void {
+  /**
+   * Register a one-shot process lifecycle listener.
+   * @param args - Event name and the listener for its exit status or error.
+   */
+  once(...args: LifecycleListener): void {
+    const [event, listener] = args
     this.events.once(event, listener)
   }
 
-  /** Remove a process lifecycle listener. */
-  off(
-    event: 'exit' | 'error',
-    listener: ((code: number | null, signal: NodeJS.Signals | null) => void)
-      | ((error: Error) => void),
-  ): void {
+  /**
+   * Remove a process lifecycle listener.
+   * @param args - Event name and the listener for its exit status or error.
+   */
+  off(...args: LifecycleListener): void {
+    const [event, listener] = args
     this.events.off(event, listener)
   }
 }

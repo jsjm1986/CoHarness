@@ -599,6 +599,17 @@ describe('dsh-tool-workflow', () => {
     expect(rendered.length).toBeLessThan(400)
   })
 
+  it('keeps a supplementary character whole at the JSON preview limit', async () => {
+    const { ctx, engine, parent } = await setup({ maxResultChars: 3 })
+    const pending = execute(ctx, { script: SCRIPT, meta: META }, { agent: parent })
+    await vi.waitFor(() => { expect(engine.requests.length).toBe(1) })
+    engine.settle({ value: 'a🙂', stopReason: 'completed', agentsStarted: 1 })
+    const result = await pending
+    if (result.isError) throw new Error('expected workflow success')
+    expect(result.value).toMatchObject({ result: 'a🙂' })
+    expect((result.content[0] as { text: string }).text).toContain('Return value:\n"a\n… [truncated: 3 more characters]')
+  })
+
   it('registers under a configured toolName and unregisters on fiber dispose (HMR safety)', async () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)

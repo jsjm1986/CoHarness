@@ -50,7 +50,7 @@ Unconfirmed cleanup keeps the Job live with a cleanup notice. A termination requ
 | Field | Default | Meaning |
 |---|---|---|
 | `toolName` | `workflow` | The model-facing tool name to register. |
-| `maxResultChars` | `50000` | Rendered-result ceiling; longer JSON is truncated with a notice. |
+| `maxResultChars` | `50000` | Maximum UTF-16 code units of rendered JSON before the truncation notice. The preview keeps surrogate pairs intact. |
 | `enableRunInBackground` | `true` | Expose `run_in_background`; disabled calls are also rejected. |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-workflow) is the exhaustive source for every accepted field.

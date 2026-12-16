@@ -42,7 +42,7 @@ kind: "package-reference"
 | `subagentProvider` | `spawn` | 每个 Round 使用的全新结构化输出提供方。 |
 | `maxRounds` | `256` | 一次 Ralph 运行的默认值和部署上限。 |
 | `maxHandoffChars` | `16384` | 一份 Round 报告序列化后的最大字符数。 |
-| `maxResultChars` | `16384` | 返回给父级的完整成功结果最大字符数。 |
+| `maxResultChars` | `16384` | 返回给父级的最终文本最多可用的 UTF-16 代码单元数，含截断标记。上限为 1 时，截断后仅显示省略号。 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-ralph)是每个受支持字段的穷尽式真源。配置的提供方必须存在、支持结构化输出，并报告 `inheritsParentContext: false`；针对违反此要求的提供方发起调用时，会在任何 Round 开始前直接报错。
 

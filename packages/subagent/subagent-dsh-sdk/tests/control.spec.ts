@@ -22,6 +22,11 @@ const limits: SdkControlConfig = { maxBytes: 4096, maxOperations: 8, requestTime
 const token = 'owned-control-capability-000000000000'
 const connection = { url: 'http://127.0.0.1:1/', token, config: limits }
 
+it('requires model message roles to be strings', () => {
+  const options = { provider: 'fixture', model: 'small', messages: [{ role: ['user'], content: [] }] }
+  expect(() => controlOptions(options)).toThrow('Invalid SDK model message.')
+})
+
 it('retains translation purpose without accepting child ownership claims', () => {
   expect(controlOptions({ provider: 'p', model: 'm', messages: [], purpose: 'translation',
     sessionId: 'forged', resourceOrigin: 'interactive', executionIdentity: { primaryActorUserId: 99 } }))

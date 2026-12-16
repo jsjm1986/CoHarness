@@ -9,8 +9,7 @@ export {
 } from './developer-tools-settings.ts'
 
 /**
- * Register the durable developer-tool preference section when a settings
- * provider exists.
+ * Register the coding view preference as read-only context in shared projects.
  * @param ctx - Host context whose optional settings service owns the section.
  */
 export function apply(ctx: Context): void {
@@ -18,6 +17,7 @@ export function apply(ctx: Context): void {
     settingsCtx.settings.register(
       settingsNamespace(DEVELOPER_TOOLS_NAMESPACE),
       DeveloperToolsSettingsSchema,
+      { owner: 'account', projectWrite: 'never' },
     )
   })
 }

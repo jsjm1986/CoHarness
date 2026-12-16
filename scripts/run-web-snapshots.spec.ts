@@ -19,10 +19,11 @@ const expectedSerial = [
   'lossless-history-wire.e2e.ts',
   'queue-actions.e2e.ts',
   'workflow-run.e2e.ts',
+  'personal-runtime-latency.e2e.ts',
 ].map(file => `${WEB_TESTS_ROOT}${file}`)
 
 describe('browser execution plan', () => {
-  it('keeps all nine independent owners and every other scenario in the full pool', () => {
+  it('isolates the stateful suites and the latency measurement while pooling the remaining scenarios', () => {
     const plan = createWebSnapshotPlan(root, [], {})
     expect(plan.mode).toBe('full')
     expect(plan.serial).toEqual(expectedSerial)
@@ -31,9 +32,9 @@ describe('browser execution plan', () => {
   })
 
   it('keeps exact selections out of unrelated scenarios and preserves serial ownership', () => {
-    const plan = createWebSnapshotPlan(root, ['--focused', '--scenarios', JSON.stringify([...exact, 'queue-actions.e2e.ts'])], {})
+    const plan = createWebSnapshotPlan(root, ['--focused', '--scenarios', JSON.stringify([...exact, 'queue-actions.e2e.ts', 'personal-runtime-latency.e2e.ts'])], {})
     expect(plan.mode).toBe('scenarios')
-    expect(plan.serial).toEqual([`${WEB_TESTS_ROOT}queue-actions.e2e.ts`])
+    expect(plan.serial).toEqual([`${WEB_TESTS_ROOT}queue-actions.e2e.ts`, `${WEB_TESTS_ROOT}personal-runtime-latency.e2e.ts`])
     expect(plan.pool).toEqual(exact.map(file => `${WEB_TESTS_ROOT}${file}`))
     expect(plan.scenarios).not.toContain('workbench.e2e.ts')
     expect(plan.groups).toEqual([])

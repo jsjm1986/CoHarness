@@ -77,8 +77,15 @@ export class CordisDomSession {
   releaseObject(objectId: unknown): void {
     if (typeof objectId !== 'string') return
     const id = cdpStringId<'CdpRemoteObjectId'>(objectId, 'objectId')
-    this.backendByObjectId.delete(id)
-    for (const ids of this.objectIdsByGroup.values()) ids.delete(id)
+    this.forgetObject(id)
+  }
+
+  private forgetObject(objectId: CdpRemoteObjectId): void {
+    this.backendByObjectId.delete(objectId)
+    for (const [group, ids] of this.objectIdsByGroup) {
+      ids.delete(objectId)
+      if (ids.size === 0) this.objectIdsByGroup.delete(group)
+    }
   }
 
   /**
@@ -466,11 +473,7 @@ export class CordisDomSession {
       const node = document.byBackendId.get(binding.backendNodeId)
       const source = node?.object?.source
       if (source?.sourceId === binding.sourceId && source.generation === binding.generation) continue
-      this.backendByObjectId.delete(objectId)
-      for (const [group, objectIds] of this.objectIdsByGroup) {
-        objectIds.delete(objectId)
-        if (objectIds.size === 0) this.objectIdsByGroup.delete(group)
-      }
+      this.forgetObject(objectId)
     }
     for (const [searchId, nodeIds] of this.searches) {
       if (nodeIds.some((nodeId) => {
@@ -483,11 +486,7 @@ export class CordisDomSession {
   private releaseSourceObjects(source: InspectorSourceDescriptor): void {
     for (const [objectId, binding] of this.backendByObjectId) {
       if (binding.sourceId !== source.sourceId || binding.generation !== source.generation) continue
-      this.backendByObjectId.delete(objectId)
-      for (const [group, objectIds] of this.objectIdsByGroup) {
-        objectIds.delete(objectId)
-        if (objectIds.size === 0) this.objectIdsByGroup.delete(group)
-      }
+      this.forgetObject(objectId)
     }
   }
 

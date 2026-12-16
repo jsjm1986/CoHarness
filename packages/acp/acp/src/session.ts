@@ -287,7 +287,7 @@ export class AcpSession {
     /* v8 ignore next -- the SDK dispatches a live signal, then notifies abort through its listener. */
     if (requestSignal?.aborted === true) onRequestAbort()
     try {
-      let admissionFailure: unknown
+      let admissionFailure: Error | undefined
       const promptSelection = this.modelControl.snapshot()
       try {
         if (this.ctx.agents.get(this.agent.id) !== this.agent) {
@@ -319,7 +319,7 @@ export class AcpSession {
           throw error
         }
       } catch (error: unknown) {
-        admissionFailure = error
+        admissionFailure = error instanceof Error ? error : new Error(errorChain(error), { cause: error })
       } finally {
         inflight.finishAdmission()
       }
@@ -336,7 +336,7 @@ export class AcpSession {
             : internalError(admissionFailure.message)
         }
         if (admissionFailure instanceof RequestError) throw admissionFailure
-        throw internalError(`prompt was not queued: ${(admissionFailure as Error).message}`)
+        throw internalError(`prompt was not queued: ${admissionFailure.message}`)
       }
 
       this.settleAfterQuiescence(inflight)
@@ -373,9 +373,9 @@ export class AcpSession {
           }
         })
         this.outputTail = delivery.catch((error: unknown) => {
-          const failure = error as Error
-          if (inflight !== undefined) inflight.outputError ??= failure
-          this.ctx.logger.warn(`acp: assistant output conversion failed: ${errorChain(error)}`)
+          const detail = errorChain(error)
+          if (inflight !== undefined) inflight.outputError ??= error instanceof Error ? error : new Error(detail, { cause: error })
+          this.ctx.logger.warn(`acp: assistant output conversion failed: ${detail}`)
         })
       } else if (event.type === 'tool/call') {
         const previous = this.outputTail
