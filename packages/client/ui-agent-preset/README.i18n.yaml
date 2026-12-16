@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-agent-preset/README.md
 document:
-  en: 76f4cc805e9784665c01246f52ea2752e54cc9cc
-  zh: 76586ba61f7acd9f06701fa40013ecf081a48392
+  en: 15f48bc39e605bb8d95eb5b3976e5f8c336d86ee
+  zh: 03693c9e59c3f330d10d8d618140098be773f792
 /:
   en: bc21e85265ce2411
   zh: 61495d48365178df
@@ -21,8 +21,8 @@ document:
   en: ae28266f1f972bd6
   zh: e6c20e4e6f39002d
 /dsh-client-ui-agent-preset/the-new-session-chip:
-  en: c7fb35d0e86d6ccb
-  zh: 43c73e06dd161e7e
+  en: 524dad19aef962e6
+  zh: 80e92e762fbf36a1
 /dsh-client-ui-agent-preset/the-session-header-label:
   en: b6a7b16d11b5d2dc
   zh: a5776612e3b0c0a7

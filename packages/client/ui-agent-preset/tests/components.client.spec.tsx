@@ -67,9 +67,8 @@ const t: AgentPresetSeatProps['t'] = (key, params) => {
     : template.replace(/\{(\w+)\}/g, (match, name: string) => name in params ? String(params[name]) : match)
 }
 
-function renderSeat(state: Partial<AgentPresetSeatState> = {}, developerTools = true) {
+function renderSeat(state: Partial<AgentPresetSeatState> = {}) {
   const store = createSnapshotStore<AgentPresetSeatState>({ ...SEAT_READY, ...state })
-  const devTools = createSnapshotStore(developerTools)
   const host = createSnapshotStore<Host>(connected)
   const actions = {
     load: vi.fn(() => Promise.resolve()),
@@ -80,11 +79,10 @@ function renderSeat(state: Partial<AgentPresetSeatState> = {}, developerTools = 
   render(<AgentPresetSeat {...({
     ...actions,
     useAgentPresetSeat: bindSnapshotSelector(store),
-    useDeveloperTools: bindSnapshotSelector(devTools),
     usePresetHost: bindSnapshotSelector(host),
     t,
   } as Partial<AgentPresetSeatProps> as AgentPresetSeatProps)} />)
-  return { ...actions, store, devTools }
+  return { ...actions, store }
 }
 
 function renderLabel(
@@ -220,7 +218,6 @@ describe('the General-settings row', () => {
 describe('the new-session chip', () => {
   function recoveringSeat(online = true) {
     const host = createSnapshotStore<Host>(online ? connected : undefined)
-    const devTools = createSnapshotStore(true)
     const list = vi.fn().mockRejectedValueOnce(new Error('connection lost')).mockResolvedValue({
       ok: true,
       value: {
@@ -231,13 +228,12 @@ describe('the new-session chip', () => {
     const controller = new AgentPresetSeatController({ agentPresets: { list } } as never, () => undefined)
     render(<AgentPresetSeat {...({
       useAgentPresetSeat: bindSnapshotSelector(controller.store),
-      useDeveloperTools: bindSnapshotSelector(devTools),
       usePresetHost: bindSnapshotSelector(host),
       load: () => controller.load(),
       select: (id: string) => controller.select(id),
       t,
     } as Partial<AgentPresetSeatProps> as AgentPresetSeatProps)} />)
-    return { host, devTools, list, controller }
+    return { host, list, controller }
   }
 
   it('recovers a failed first roster read on reconnect without reopening the new session', async () => {
@@ -259,8 +255,8 @@ describe('the new-session chip', () => {
     expect(list).toHaveBeenCalledTimes(2)
   })
 
-  it('waits for the first handshake and keeps retry gated by connectivity and coding view', async () => {
-    const { host, devTools, list } = recoveringSeat(false)
+  it('waits for the first handshake and disables retry while disconnected', async () => {
+    const { host, list } = recoveringSeat(false)
     expect(list).not.toHaveBeenCalled()
     expect(screen.queryByRole('button')).toBeNull()
     act(() => { host.set(connected) })
@@ -268,11 +264,7 @@ describe('the new-session chip', () => {
     expect(retry.title).toBe(en.error)
     act(() => { host.set(undefined) })
     expect(retry).toHaveProperty('disabled', true)
-    act(() => { devTools.set(false) })
     act(() => { host.set({ ...connected }) })
-    expect(list).toHaveBeenCalledTimes(1)
-    expect(screen.queryByRole('button')).toBeNull()
-    act(() => { devTools.set(true) })
     expect(await screen.findByRole('button', { name: en.presetStandardName })).toBeTruthy()
     expect(list).toHaveBeenCalledTimes(2)
   })
@@ -365,7 +357,7 @@ describe('the new-session chip', () => {
   })
 
   it('keeps a refusal banner when the chip itself is hidden', () => {
-    renderSeat({ error: { preset: { id: 'mine', trust: 'user' }, reason: 'failed to mount' } }, false)
+    renderSeat({ showPicker: false, error: { preset: { id: 'mine', trust: 'user' }, reason: 'failed to mount' } })
 
     expect(screen.queryByRole('button')).toBeNull()
     expect(screen.getByRole('alert').textContent).toBe('Could not switch to mine: failed to mount')
@@ -404,18 +396,15 @@ describe('the new-session chip', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
-  it('loads the seat only while developer tools permit the control and refreshes when shown again', () => {
-    const { devTools, load } = renderSeat({}, false)
-    expect(screen.queryByRole('button')).toBeNull()
-    expect(load).not.toHaveBeenCalled()
-    act(() => { devTools.set(true) })
-    expect(screen.queryByRole('button')).not.toBeNull()
+  it('offers the current choice when the host re-enables switching', () => {
+    const { store, load } = renderSeat({ showPicker: false })
     expect(load).toHaveBeenCalledTimes(1)
-    act(() => { devTools.set(false) })
     expect(screen.queryByRole('button')).toBeNull()
+
+    act(() => { store.set(SEAT_READY) })
+
+    expect(screen.getByRole('button', { name: en.presetStandardName })).toBeTruthy()
     expect(load).toHaveBeenCalledTimes(1)
-    act(() => { devTools.set(true) })
-    expect(load).toHaveBeenCalledTimes(2)
   })
 
   it('closes on an outside dismissal', () => {

@@ -10,6 +10,8 @@ Upstream `dsh-v0.2.0-rc.2` gives users a `developerTools` preference that withho
 
 ## Decision
 
+The [independent preset picker](../bug-fix/2026-12-16-independent-preset-picker.md) supersedes the coding view rules for preset visibility and staging below.
+
 The preference rides the existing scope transport. The `ui-settings` namespace is registered by the ui-settings Host half with `enabled` defaulting to true, and [`SettingsScopeBinder`](../../../../packages/client/ui-settings/src/client/settings-scope.ts) constructs one [`DeveloperToolsPreference`](../../../../packages/client/ui-settings/src/client/developer-tools.ts) at startup, exposed as `ctx.settingsScope.developerTools` — the binder's first non-`bind` member. Every consumer shares that instance's `enabled` observable and `setEnabled` writer, so a toggle repaints all gates from one accepted value: the trajectory entry drops out of `conversation.view` listing, the preset seat renders nothing and drops a stage a stale surface composed, and `DeliverablesInjected.showCodeDiff` withholds the changed-files card. The row itself registers into `settings.general.item` from ui-settings-general. Host-backed scopes stay disabled until an accepted value arrives; a refused write rejects the writer after the recovery read, matching how the row reports failure.
 
 ## Alternatives considered

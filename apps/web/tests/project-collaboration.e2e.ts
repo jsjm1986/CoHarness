@@ -8,6 +8,7 @@ import type { Browser, BrowserContext, Page, Route } from 'playwright'
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { SESSION_FORMAT_VERSION, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { resolveSessionPreset } from '@deepseek-ai/dsh-agent-preset-registry'
 import { snapshotSubagentDescriptor } from '@deepseek-ai/dsh-subagent'
 import {
   assertFixtureInventory, captureStableAria,
@@ -880,6 +881,42 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
       subagentsNoWrap: true,
     })
     await compareWorkflowGolden(HEADER_GEOMETRY_EXPECTED, renderHeaderGeometry(metrics), MODE)
+  }, 60_000)
+
+  it('switches modes for a new project session with a read-only, disabled coding view', async () => {
+    page = await newWorkflowPage(browser)
+    tripwire = watchConsole(page)
+    await mockGateway(page, 'rw')
+    let described = false
+    await page.route(/\/api\/settings\.describe(?:\?.*)?$/, async (route) => {
+      const response = await route.fetch()
+      const body = await response.json() as {
+        result: { value: { namespaces: { ns: string; value: { enabled: boolean }; user: { enabled?: boolean }; writable: boolean }[] } }
+      }
+      const view = body.result.value.namespaces.find(entry => entry.ns === 'ui-settings')
+      if (view === undefined) throw new Error('Missing coding view preference')
+      view.value.enabled = false
+      view.user = { enabled: false }
+      view.writable = false
+      described = true
+      await route.fulfill({ response, json: body })
+    })
+    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    await page.getByRole('button', { name: 'Switch personal or project scope' }).waitFor()
+    const before = new Set(scaffold.ctx.agents.list().map(agent => agent.session.id))
+    await page.getByRole('button', { name: 'New session', exact: true }).last().click()
+    const created = () => scaffold.ctx.agents.list().find(agent => !before.has(agent.session.id))
+    await expect.poll(() => created()?.session.id).toBeDefined()
+    const sessionId = created()!.session.id
+    await expect.poll(() => page!.evaluate(() => localStorage.getItem('dsh.sessions.current')))
+      .toContain(sessionId)
+    await expect.poll(() => described).toBe(true)
+    await page.getByRole('button', { name: 'Standard mode', exact: true }).click({ timeout: 15_000 })
+    await page.getByRole('menuitem', { name: /^Minimal mode/ }).click()
+    await expect.poll(() => {
+      const agent = scaffold.ctx.agents.get(sessionId)
+      return agent && resolveSessionPreset(agent.session)
+    }, { timeout: 15_000 }).toBe('minimal')
   }, 60_000)
 
   it('mints a fresh Session for every bare New Session without probing project blanks', async () => {

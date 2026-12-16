@@ -14,7 +14,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-api-remotes/client'
-import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import type { SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   IconAgentPresetOutline16, IconChevronDownOutline14, IconWarningOutline16, Menu, Toast,
@@ -30,8 +30,6 @@ export interface AgentPresetSeatInjected {
   hooks: {
     /** Seat snapshot bound by the renderer as useAgentPresetSeat. */
     agentPresetSeat: SnapshotStore<AgentPresetSeatState>
-    /** Shared developer-tool enablement gating preset selection. */
-    developerTools: ObservableSnapshot<boolean>
     /** The host serving this chip, including a retained pane's own connection. */
     presetHost: ConnectionHandle['hostDescription']
   }
@@ -81,10 +79,9 @@ export type AgentPresetSeatProps =
  * @returns the chip, or null when the deployment composes no presets.
  */
 export function AgentPresetSeat({
-  load, select, dismissRefusal, introduced, useAgentPresetSeat, useDeveloperTools, usePresetHost, t,
+  load, select, dismissRefusal, introduced, useAgentPresetSeat, usePresetHost, t,
 }: AgentPresetSeatProps) {
   const state = useAgentPresetSeat(snapshot => snapshot)
-  const developerTools = useDeveloperTools(value => value)
   const host = usePresetHost(value => value)
   const [open, setOpen] = useState(false)
   // The seq keys the banner, so picking the same broken preset twice replays
@@ -102,16 +99,15 @@ export function AgentPresetSeat({
   }, [state.error])
 
   useEffect(() => {
-    if (developerTools && host !== undefined) void load()
-  }, [developerTools, host, load])
+    if (host !== undefined) void load()
+  }, [host, load])
 
   // The component stays registered while hidden, so clear local disclosure
   // state explicitly; otherwise an external off/on edit can revive an open
   // menu from before the policy moved.
   useEffect(() => {
-    if (state.showPicker && developerTools) return
-    setOpen(false)
-  }, [state.showPicker, developerTools])
+    if (!state.showPicker) setOpen(false)
+  }, [state.showPicker])
 
   const chosen = state.options.find(option => option.id === state.current)
   const chosenText = chosen === undefined ? undefined : presetDisplayText(chosen, t)
@@ -156,7 +152,7 @@ export function AgentPresetSeat({
     />
   )
 
-  if (developerTools && state.showPicker === undefined && typeof state.error === 'string') {
+  if (state.showPicker === undefined && typeof state.error === 'string') {
     return (
       <button
         type="button"
@@ -171,11 +167,8 @@ export function AgentPresetSeat({
     )
   }
 
-  // Hidden by policy, by the shared developer-tool preference, or with
-  // nothing to choose between: the deployment composes no presets and every
-  // session shares the host composition. A refused pick still needs its
-  // Toast when there is no chip to show.
-  if (!state.showPicker || !ready || !developerTools) return banner === false ? null : banner
+  // A refused pick still needs its Toast when the roster hides the chip.
+  if (!state.showPicker || !ready) return banner === false ? null : banner
 
   // One wrapper span: the chip is a flex row with a gap, so loose character
   // spans would each pick up the gap between them.

@@ -217,8 +217,17 @@ describe('web e2e: agent-preset selection', () => {
     }
   }, 45_000)
 
-  it('offers the chip on the new-session screen, beside the workspace picker', async () => {
+  it('shows the preset beside the workspace after reloading with coding view off', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-agent-preset-hero'))
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Settings' })
+    const codingView = dialog.getByRole('switch', { name: 'Show coding view', exact: true })
+    await expect.poll(() => codingView.getAttribute('aria-checked')).toBe('true')
+    await codingView.click()
+    await expect.poll(() => codingView.getAttribute('aria-checked')).toBe('false')
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    await page.reload()
     await connectFreshWorkspace(page, scaffold.workspaceCwd)
 
     await page.getByRole('button', { name: 'Standard mode', exact: true }).waitFor()
@@ -246,7 +255,7 @@ describe('web e2e: agent-preset selection', () => {
     await page.keyboard.press('Escape')
   })
 
-  it('applies the staged pick to the blank session, and the host honors it', async () => {
+  it('applies a preset to the blank session with coding view off', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-agent-preset-stage'))
     await page.getByRole('button', { name: 'Standard mode' }).click()
     await page.getByRole('menuitem', { name: /Minimal mode/ }).click()
@@ -344,6 +353,11 @@ describe('web e2e: agent-preset selection', () => {
     dialog = await openSection()
     await dialog.getByRole('button', { name: 'Set as default: Standard mode' }).click()
     await dialog.getByRole('button', { name: 'In use: Standard mode' }).waitFor({ timeout: 10_000 })
+    await dialog.getByRole('button', { name: 'General', exact: true }).click()
+    const codingView = dialog.getByRole('switch', { name: 'Show coding view', exact: true })
+    await expect.poll(() => codingView.getAttribute('aria-checked')).toBe('false')
+    await codingView.click()
+    await expect.poll(() => codingView.getAttribute('aria-checked')).toBe('true')
     await closeSettings(dialog)
     await expect.poll(() => livePreset(scaffold), { timeout: 15_000 }).toBe('standard')
   }, 90_000)

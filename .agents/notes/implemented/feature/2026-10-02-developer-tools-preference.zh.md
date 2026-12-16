@@ -10,6 +10,8 @@ Status: implemented
 
 ## 决定
 
+[独立的预设选择器](../bug-fix/2026-12-16-independent-preset-picker.zh.md)已取代下文中代码工作视图对预设选择和暂存的控制规则。
+
 偏好搭载既有 scope 传输层。`ui-settings` 命名空间由 ui-settings 的宿主半注册，`enabled` 默认 true；[`SettingsScopeBinder`](../../../../packages/client/ui-settings/src/client/settings-scope.ts) 在启动时构造一个 [`DeveloperToolsPreference`](../../../../packages/client/ui-settings/src/client/developer-tools.ts)，以 `ctx.settingsScope.developerTools` 暴露——这是 binder 上第一个非 `bind` 成员。每个消费方共享该实例的 `enabled` observable 与 `setEnabled` 写入器，于是一次切换让所有门控按同一份已接受值重绘：trajectory 条目退出 `conversation.view` 列表，预设选择器不再渲染并丢弃陈旧台面组合的暂存选择，`DeliverablesInjected.showCodeDiff` 收回改动文件卡片。该行本身由 ui-settings-general 注册进 `settings.general.item`。Host 支持的 scope 在已接受值到达前保持禁用；被拒绝的写入在恢复读取后让写入器 reject，与该行报告失败的方式一致。
 
 ## 考虑过的替代方案

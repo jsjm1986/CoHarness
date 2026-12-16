@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-16-independent-preset-picker.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-16-independent-preset-picker.md
+document:
+  en: 13f76a725db5d2cd64a27e5e886495aa36d0be9b
+  zh: 82c392e4edec6a93c86ba2471bcd1a664902d8dc
+/agent-note-independent-agent-preset-selection-on-the-new-session-screen:
+  en: 3e781ac98aedfa38
+  zh: abfd553eb82ca2c5
+/agent-note-independent-agent-preset-selection-on-the-new-session-screen/problem:
+  en: 8e329bd6dba0f429
+  zh: 809d2cf3ae52a16f
+/agent-note-independent-agent-preset-selection-on-the-new-session-screen/decision:
+  en: 64efef70f1ce82f9
+  zh: da3b64a7e49b6d76
+/agent-note-independent-agent-preset-selection-on-the-new-session-screen/alternatives-considered:
+  en: 8e7dc3398451553b
+  zh: b7fec47516e7b56e
+/agent-note-independent-agent-preset-selection-on-the-new-session-screen/consequences:
+  en: 18374e2234464bfb
+  zh: 8d6d1be65a2b7273
