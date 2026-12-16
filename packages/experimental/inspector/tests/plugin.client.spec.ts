@@ -675,7 +675,7 @@ describe('experimental Inspector Client plugin', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
-  it('settles an aborted bootstrap refresh without warning after disposal', async () => {
+  it('settles active and queued bootstrap refreshes without warning after disposal', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket)
     globalThis.__DSH_INSPECTOR__ = bootstrap
     const pending = Promise.withResolvers<Response>()
@@ -692,10 +692,12 @@ describe('experimental Inspector Client plugin', () => {
       await fiber.await()
       ctx.emit('connection/reset')
       await vi.waitFor(() => { expect(fetch).toHaveBeenCalledOnce() })
+      ctx.emit('connection/reset')
       const disposed = fiber.dispose()
       await aborted.promise
       pending.reject(new Error('aborted request'))
       await disposed
+      expect(fetch).toHaveBeenCalledOnce()
       expect(warn).not.toHaveBeenCalled()
     } finally {
       pending.resolve(Response.json(bootstrap))

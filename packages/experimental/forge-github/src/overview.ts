@@ -148,7 +148,7 @@ async function reviewerIds(
  * @param ref - pull request address.
  * @param request - update method and the head commit the user confirmed.
  * @param signal - cancellation of both requests.
- * @returns undefined once GitHub accepted the update, `stale` when the head moved, or why GitHub refused.
+ * @returns undefined on success, `stale` if the initial read finds a changed head, or the reason GitHub refused the update.
  * @throws when `request.headSha` is not a full commit object name.
  */
 export async function updateGitHubBranch(

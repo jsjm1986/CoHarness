@@ -6,11 +6,18 @@ it.each([
   [{ port: 65_536 }, /port must not exceed 65535/u],
   [{ port: -1 }, /port must be a non-negative safe integer/u],
   [{ startupTimeoutMs: 0 }, /startupTimeoutMs must be a positive safe integer/u],
+  [{ startupTimeoutMs: 2_147_483_648 }, /startupTimeoutMs must not exceed 2147483647ms/u],
+  [{ stopTimeoutMs: 2_147_483_648 }, /stopTimeoutMs must not exceed 2147483647ms/u],
   [{ maxBodyChunkBytes: 1_000_000, maxSourceFrameBytes: 4096 }, /cannot carry one base64 body chunk/u],
   [{ clientReconnectBaseMs: 100, clientReconnectMaxMs: 50 }, /must be at least clientReconnectBaseMs/u],
   [{ clientOrigins: ['http://localhost/path'] }, /client origin must be canonical/u],
 ] satisfies Array<[InspectorOptions, RegExp]>)('refuses options %j with %s', (options, message) => {
   expect(() => resolveInspectorOptions(options)).toThrow(message)
+})
+
+it('retains the largest supported Worker timer delays', () => {
+  const delays = { startupTimeoutMs: 2_147_483_647, stopTimeoutMs: 2_147_483_647 }
+  expect(resolveInspectorOptions(delays)).toMatchObject(delays)
 })
 
 it('accepts canonical Client origins and OS-assigned endpoint ports', () => {

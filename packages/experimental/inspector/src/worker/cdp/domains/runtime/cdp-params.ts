@@ -225,7 +225,7 @@ function parseContextSelector(
   const numeric = params[numericKey]
   const unique = params.uniqueContextId
   if (numeric !== undefined && (!Number.isSafeInteger(numeric))) {
-    throw new Error(`Runtime ${numericKey} must be an integer`)
+    throw new Error(`Runtime ${numericKey} must be a safe integer`)
   }
   if (unique !== undefined && typeof unique !== 'string') throw new Error('Runtime uniqueContextId must be a string')
   if (numeric !== undefined && unique !== undefined) throw new Error('Runtime context selectors are mutually exclusive')

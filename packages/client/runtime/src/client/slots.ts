@@ -172,14 +172,10 @@ export class SlotRegistry extends Service {
   }
 
   /**
-   * The single registration API. The typed face IS the core's register
-   * (both overloads reused verbatim — one authority, no structural copy;
-   * see SlotCore.register for children declaration, store seat, inject
-   * face, load-time validation, and the unload cascade). This layer adds:
-   * disposal through the caller's ctx.effect (fiber unload = cascade),
-   * exclusive-factory minting (`store: createXxxStore` becomes a per-entry
-   * handle), the registrant diagnostics stamp, and store-instance lifecycle
-   * on the entry axis.
+   * Register one slot entry using either overload of {@link SlotCore.register}.
+   * Use {@link SlotRegistry.registerFactory} for a reusable Component Factory.
+   * The caller's effect owns the entry, its child declarations and any
+   * per-entry store. Unloading the caller disposes them together.
    *
    * Declared here, implemented by prototype assignment below the class: it
    * MUST stay a prototype method (never an instance arrow) — the cordis
@@ -187,6 +183,9 @@ export class SlotRegistry extends Service {
    * which is what routes the effect (and the unload cascade) into the
    * caller's fiber. An arrow property would freeze `this` to the service's
    * own root ctx and silently break per-plugin disposal.
+   * @param options - Target slot, entry identity and optional children, store and injection settings.
+   * @param component - Component receiving the composed props for this entry.
+   * @returns An idempotent disposer for the entry and its child declarations.
    */
   declare readonly register: SlotCore['register']
 

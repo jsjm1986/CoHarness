@@ -51,9 +51,7 @@ export async function apply(ctx: Context): Promise<void> {
   const session = new InspectorClientSession(ctx)
   ctx.effect(() => () => session.dispose(), 'experimental-inspector: Client lifetime')
   ctx.on('connection/reset', (initialConnection) => {
-    void session.refresh(initialConnection === true).catch((error: unknown) => {
-      ctx.logger.warn('experimental-inspector: Client connection failed; reconnect or reload the page to retry', error)
-    })
+    void session.refresh(initialConnection === true).catch((error: unknown) => { session.connectionFailed(error) })
   })
   const injected = globalThis.__DSH_INSPECTOR__
   if (injected !== undefined) await session.connect(parseInspectorClientBootstrap(injected))
@@ -99,7 +97,7 @@ class InspectorClientSession {
     await this.replace(parseInspectorClientBootstrap(value))
   }
 
-  private connectionFailed(error: unknown): void {
+  connectionFailed(error: unknown): void {
     if (this.lifetime.signal.aborted) return
     this.ctx.logger.warn('experimental-inspector: Client connection failed; reconnect or reload the page to retry', error)
   }

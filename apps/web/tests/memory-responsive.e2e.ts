@@ -112,6 +112,16 @@ describe('web e2e: responsive memory', () => {
   })
   afterAll(async () => { try { await browser?.close() } finally { await scaffold?.close() } })
 
+  async function confirmDeletion(button: Locator, disclosure: Locator, key: string): Promise<void> {
+    const [receipt] = await Promise.all([
+      button.page().waitForResponse('**/api/memory/delete*'),
+      button.click(),
+    ])
+    expect(receipt.ok()).toBe(true)
+    expect((await scaffold.ctx.memory.entries({ kind: 'personal' })).some(entry => String(entry.key) === key)).toBe(false)
+    await disclosure.waitFor({ state: 'detached' })
+  }
+
   it.each([{ width: 872, height: 229 }, { width: 568, height: 230 }, { width: 390, height: 320 }])(
     'keeps the editor usable at $width × $height when browser chrome reduces the available height', async ({ width, height }) => {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'en-US', hasTouch: true,
@@ -286,10 +296,8 @@ describe('web e2e: responsive memory', () => {
       if (width === 390 && height === 844) await edit.click()
       await panel.getByRole('button', { name: 'Delete', exact: true }).click()
       await confirmation.waitFor()
-      await panel.getByRole('button', { name: 'Delete', exact: true }).click()
-      await expect.poll(async () => (await scaffold.ctx.memory.entries({ kind: 'personal' })).some(entry => String(entry.key) === key)).toBe(false)
+      await confirmDeletion(panel.getByRole('button', { name: 'Delete', exact: true }), disclosure, key)
       await search.waitFor()
-      await expect.poll(() => disclosure.count()).toBe(0)
       expect(tripwire.pageErrors).toEqual([])
     } catch (error) {
       await saveFailureShot(page, `memory-${responsiveBrowserName}-${name}`)
@@ -397,8 +405,7 @@ describe('web e2e: responsive memory', () => {
       await expectViewportFit(page, page.locator('div[data-sidebar-right-tab]').filter({ has: alert }), [alert, page.getByRole('button', { name: 'Delete', exact: true })])
       expect((await scaffold.ctx.memory.entries({ kind: 'personal' })).find(entry => String(entry.key) === key)?.content).toBe('Committed elsewhere')
       await page.unroute(deletion)
-      await page.getByRole('button', { name: 'Delete', exact: true }).click()
-      await expect.poll(() => disclosure.count()).toBe(0)
+      await confirmDeletion(page.getByRole('button', { name: 'Delete', exact: true }), disclosure, key)
       expect(tripwire.pageErrors).toEqual([])
     } catch (error) {
       await saveFailureShot(page, `memory-delete-${responsiveBrowserName}-${name}`)

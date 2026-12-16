@@ -1,4 +1,4 @@
-/** Anonymous text translation with optional durable provider-independent Session results. */
+/** Anonymous and paid text translation with optional durable provider-independent Session results. */
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { TranslationProvider, TranslationRequest, TranslationSpec } from './types.ts'

@@ -210,6 +210,23 @@ describe('Inspector query protocol', () => {
     requester.close()
   })
 
+  it.each([
+    ['a'.repeat(119) + '🙂x', 'a'.repeat(119) + '🙂'],
+    ['界'.repeat(40) + '🙂', '界'.repeat(40)],
+    ['x'.repeat(124), 'x'.repeat(123)],
+  ])('bounds a failed reply’s close reason to complete UTF-8 characters (case %#)', (reason, expected) => {
+    const router = new InspectorQueryRouter(createCordisRuntimeTreeReader(() => runtimeTree()), 16_384)
+    const close = vi.fn()
+    const peer = router.open({ send: () => { throw new Error(reason) }, close })
+    try {
+      peer.accept(sourceId('host-1'), generation('generation-1'))
+      peer.receive(requestFrame('query-stale', 'generation-old'))
+      expect(close).toHaveBeenCalledExactlyOnceWith(1011, expected)
+    } finally {
+      router.close()
+    }
+  })
+
   it('revokes an older carrier when the same source opens a new generation', () => {
     const firstResponses: InspectorQueryResponseFrame[] = []
     const router = new InspectorQueryRouter(createCordisRuntimeTreeReader(() => runtimeTree()), 16_384)

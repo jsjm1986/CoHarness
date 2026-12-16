@@ -13,6 +13,8 @@ kind: "package-reference"
 
 客户端构建提供非空白版本号时，常规设置会显示已安装的版本。
 
+「显示代码工作视图」显示已生效的偏好。偏好仍在加载或处于只读状态时，开关不可操作。
+
 回环浏览器通过 `settings.describe` 加载提供方的 `hasDocument` 能力，且只有在 Host 确认可准备好一份由提供方持有的本地文档时才渲染**打开配置文件**。该操作发送无路径参数且仅限回环访问的 `settings.openDocument` 请求；Host 会再次解析提供方路径、在文档缺失时将其创建出来，并交给原生文本编辑器（macOS 上使用 `open -t`，绕过浏览器文件关联；Linux 和 Windows 上使用桌面文件关联；WSL 上经 `wslpath -w` 转换后使用 Windows 文件关联）。打开失败时该操作仍可使用，并渲染本地化错误。临时读取失败或 Host 拓扑变化后，重新打开对话框或重新连接会刷新可用性。公网页面从不注册宿主原生操作，也不发起 `settings.openDocument`；已认证 Gateway 仍可通过共享镜像为设置行发起 `settings.describe` 读取。
 
 宿主端在用户设置 seam 中注册 `ui-onboarding`，使仍携带 `welcomeNoticeVersion` 的既有设置文档继续有效。没有任何 GUI 步骤读写该字段；外壳本身仍不持有产品策略。

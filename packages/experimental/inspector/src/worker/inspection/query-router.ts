@@ -17,6 +17,7 @@ import type {
 } from '../../shared/bridge/messages/query/frames.ts'
 import { INSPECTOR_PROTOCOL_VERSION } from '../../shared/bridge/version.ts'
 import { executeInspectorQuery } from './cordis-query.ts'
+import { closeReason } from '../bridge/close-reason.ts'
 
 /** Carrier operations owned by one Worker query peer. */
 export interface InspectorQueryPeerTransport {
@@ -243,7 +244,7 @@ export class InspectorQueryPeer {
   private rejectTransport(code: number, reason: string): void {
     this.close()
     try {
-      this.transport.close(code, reason.slice(0, 123))
+      this.transport.close(code, closeReason(reason))
     } catch {
       // The carrier is already unusable; query state has reached quiescence.
     }

@@ -88,6 +88,7 @@
     "src/shared/client-bootstrap.ts",
     "src/shared/source-selection.ts",
     "src/shared/web.ts",
+    "src/worker/bridge/close-reason.ts",
     "src/worker/bridge/endpoint.ts",
     "src/worker/bridge/hub.ts",
     "src/worker/bridge/request-admission.ts",

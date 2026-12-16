@@ -30,6 +30,7 @@ import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './suppor
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/agent-preset-selection', import.meta.url))
 const HERO_EXPECTED = join(SNAPSHOT_DIR, 'hero.expected.md')
+const RETRY_EXPECTED = join(SNAPSHOT_DIR, 'retry.expected.md')
 const MENU_EXPECTED = join(SNAPSHOT_DIR, 'menu.expected.md')
 const HEADER_EXPECTED = join(SNAPSHOT_DIR, 'header.expected.md')
 /** The shipped roster, beside the composition that names it. */
@@ -194,6 +195,27 @@ describe('web e2e: agent-preset selection', () => {
     await browser?.close()
     await scaffold?.close()
   })
+
+  it('recovers the new-session picker after the first roster request fails', async () => {
+    const fresh = await newEnglishPage(browser)
+    const roster = '**/api/agentPresets/list*'
+    try {
+      await fresh.route(roster, route => route.abort('failed'))
+      await fresh.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      const selector = 'role=button[name="Retry loading Agent presets"]'
+      const retry = fresh.locator(selector)
+      await retry.waitFor({ timeout: 15_000 })
+      await compareOrRefreshGolden(RETRY_EXPECTED,
+        await captureStableAria(fresh, selector, scaffold.workspaceCwd), MODE)
+      await fresh.unroute(roster)
+      await retry.click()
+      await fresh.getByRole('button', { name: 'Standard mode', exact: true }).click()
+      await fresh.getByRole('menuitem', { name: /Minimal mode/ }).waitFor()
+      expect(await retry.count()).toBe(0)
+    } finally {
+      await fresh.close()
+    }
+  }, 45_000)
 
   it('offers the chip on the new-session screen, beside the workspace picker', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-agent-preset-hero'))

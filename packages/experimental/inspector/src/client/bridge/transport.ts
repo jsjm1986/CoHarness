@@ -16,6 +16,7 @@ import {
 } from '../../shared/bridge/messages/observation.ts'
 import { InspectorSourceConnection } from '../../shared/bridge/publisher.ts'
 import { ClientConsoleObserver } from '../cdp/console.ts'
+import { boundedErrorMessage } from '../cdp/errors.ts'
 import { ClientRuntimeExecutor } from '../cdp/runtime.ts'
 import {
   ClientSourceCatalog,
@@ -320,7 +321,7 @@ export class ClientInspectorSource extends InspectorSourceConnection {
         ok: false,
         error: {
           code: error instanceof ClientSourceCatalogError ? error.code : 'internal-error',
-          message: renderError(error).slice(0, 2_048),
+          message: boundedErrorMessage(renderError(error)),
         },
       }
     }

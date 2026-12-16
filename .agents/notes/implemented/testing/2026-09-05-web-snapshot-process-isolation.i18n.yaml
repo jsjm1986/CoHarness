@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-09-05-web-snapshot-process-isolation.md
 document:
-  en: 2fa12010d03b5be468cee1c791a863b030725d1d
-  zh: 3aedf8aeb6976aa980e08853425995372808b2a5
+  en: 3c1884879e38985ef966a0120d646dfa03ce7e5b
+  zh: 8a5abbc852ec86dde65528cfeda04f9551a4293d
 /agent-note-isolate-stateful-web-snapshot-suites-in-their-own-processes:
   en: 33d8a744e985006d
   zh: 3ab3b05151cc1a92
@@ -12,8 +12,8 @@ document:
   en: 1555affb1ae73d90
   zh: 6d60840f5217d81a
 /agent-note-isolate-stateful-web-snapshot-suites-in-their-own-processes/decision:
-  en: 4469cc4e37b9b01e
-  zh: 8d1bfb7131908958
+  en: b65c01d57dd5e3e6
+  zh: 8fca99a3aef47aa6
 /agent-note-isolate-stateful-web-snapshot-suites-in-their-own-processes/consequences:
   en: 7ed09538d2bd6441
   zh: 838302ec2c0025f7

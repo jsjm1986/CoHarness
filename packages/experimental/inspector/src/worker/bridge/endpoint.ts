@@ -13,6 +13,7 @@ import type { NetworkDomain } from '../cdp/domains/network/session.ts'
 import type { CordisDomBackend } from '../cdp/domains/dom/index.ts'
 import type { CordisRuntimeTreeReader } from '../../shared/cordis/reader.ts'
 import type { InspectorQueryRouter } from '../inspection/query-router.ts'
+import { closeReason } from './close-reason.ts'
 import type { InspectorRealmRegistry } from '../inspection/realm-store.ts'
 import type { InspectorSourceRegistry, SourceConnection } from './hub.ts'
 import { admitsInspectorRequest } from './request-admission.ts'
@@ -201,7 +202,7 @@ export class InspectorEndpoint {
         socket.send(JSON.stringify(frame))
         if (frame.t === 'source/accepted') queryPeer.accept(frame.sourceId, frame.generation)
       },
-      close: (code, reason) => { socket.close(code, reason.slice(0, 123)) },
+      close: (code, reason) => { socket.close(code, closeReason(reason)) },
     }
     this.ingestConnections.set(socket, connection)
     socket.on('message', (data) => {

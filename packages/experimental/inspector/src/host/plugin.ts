@@ -226,10 +226,12 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
       console.log(`dsh inspector: ${handle.endpoint.devtoolsFrontendUrl}`)
       ready.resolve(handle.endpoint.client)
       if (ctx.get('cmdlineArgs')?.get().includes('--inspect')) {
-        const { default: open, apps } = await import('open')
-        await open(handle.endpoint.devtoolsFrontendUrl, { app: { name: apps.chrome }, wait: false }).catch((error: unknown) => {
+        try {
+          const { default: open, apps } = await import('open')
+          await open(handle.endpoint.devtoolsFrontendUrl, { app: { name: apps.chrome }, wait: false })
+        } catch (error) {
           ctx.logger.error('experimental-inspector: Chrome could not open DevTools', error)
-        })
+        }
       }
     } catch (error) {
       ready.resolve(undefined)

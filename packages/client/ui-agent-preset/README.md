@@ -34,12 +34,14 @@ Use this package to choose the agent preset for a new Web GUI session, see the a
 
 A staged preset for the next bootstrap conversation is not consumed by a blank conversation on another Runtime. Foreign creation uses that Runtime’s existing defaults. Settings-roster invalidations remain bound to the bootstrap Runtime.
 
-A blank conversation reads preset choices from its own Runtime. Its visible picker and title share a pending read for that Session. The picker requests choices when developer tools are enabled. An unbound new conversation uses the entry Runtime.
+A blank conversation reads presets from its own Runtime. The picker and title share a pending read for that Session. An unbound new conversation uses the entry Runtime.
 
 A session's preset is fixed when the session is created — the host refuses to adopt an existing session under a different one, because that session's history was produced under the first preset's tools. So this row cannot be a live switch, and it says so: changing it applies to sessions started afterwards while running sessions keep the composition they began with.
 
 <a id="the-new-session-chip"></a>
 ## The new-session chip
+
+With *Show coding view* enabled, the picker reads the roster when its computer connects or reconnects. Reconnecting another computer leaves that read intact. If the first read fails, choose *Retry loading Agent presets*. An empty roster or a disabled *Allow switching Agent modes* policy keeps the picker hidden. A confirmed change in Settings refreshes the picker even if the notification is missed.
 
 The *Allow switching Agent modes* preference controls the new-session picker. While it is off, unnamed sessions use the deployment default, and the settings default selector and Creator entry are disabled; the saved default remains available when the picker is enabled again. Choosing a healthy default while selection is enabled also synchronizes the current blank session. Creator starts a new task using the `cordis` preset; the Plugins page's **Add plugin** menu offers the same entry.
 
