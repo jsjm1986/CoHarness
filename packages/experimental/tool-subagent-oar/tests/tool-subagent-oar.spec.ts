@@ -406,4 +406,10 @@ it('registers under a configured tool name', async (test) => {
     toolName: 'delegate_oar',
   })
   expect(ctx.tools.schemas().some(tool => tool.name === 'delegate_oar')).toBe(true)
+  const result = await executeToolFixture(ctx, {
+    name: 'delegate_oar', arguments: { runtime: 'codex', description: 'task', prompt: 'task' },
+    callId: ToolCallId(randomUUID()), signal: test.signal,
+  })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain('delegate_oar requires a calling agent')
 })

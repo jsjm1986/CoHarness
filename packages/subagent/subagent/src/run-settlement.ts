@@ -57,7 +57,7 @@ function runOutcome(result: SubagentResult): JobOutcome {
  * Await the child result, dispose the run, then return its task outcome. Result
  * and disposal failures become `failed`; when both fail, both details survive.
  * @param run - live run to settle and release.
- * @returns outcome after child resources are released.
+ * @returns the outcome after the disposal attempt, including any failure to release child resources.
  */
 export async function settleRun(run: SubagentRun): Promise<JobOutcome> {
   let outcome: JobOutcome

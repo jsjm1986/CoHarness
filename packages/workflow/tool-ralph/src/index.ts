@@ -25,7 +25,7 @@ export interface Config {
   maxRounds?: number
   /** Maximum serialized characters in one structured handoff (default 16384). */
   maxHandoffChars?: number
-  /** Maximum characters in a successful parent-facing terminal text (default 16384). */
+  /** Maximum UTF-16 code units in the final text including its truncation marker (default 16384). */
   maxResultChars?: number
 }
 
@@ -351,8 +351,11 @@ const TRUNCATION_NOTICE = '\n… [truncated]'
 /** Bound complete parent-facing text, including its envelope and truncation marker. */
 function boundResult(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text
+  if (maxChars === 1) return '…'
   if (maxChars <= TRUNCATION_NOTICE.length) return TRUNCATION_NOTICE.slice(0, maxChars)
-  return `${text.slice(0, maxChars - TRUNCATION_NOTICE.length)}${TRUNCATION_NOTICE}`
+  const end = maxChars - TRUNCATION_NOTICE.length
+  const point = text.codePointAt(end - 1)
+  return text.slice(0, point !== undefined && point > 0xffff ? end - 1 : end) + TRUNCATION_NOTICE
 }
 
 /** Render the fixed terminal envelope without presenting self-report as certification. */

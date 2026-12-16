@@ -103,7 +103,8 @@ export function controlOptions(value: unknown): GenerateOptions {
     || !Array.isArray(row.messages)) throw new TypeError('Invalid SDK model request.')
   for (const value of row.messages) {
     const message = controlRecord(value)
-    if (!['user', 'assistant', 'system', 'developer', 'tool'].includes(String(message.role)) || !Array.isArray(message.content)) {
+    if (typeof message.role !== 'string' || !['user', 'assistant', 'system', 'developer', 'tool'].includes(message.role)
+      || !Array.isArray(message.content)) {
       throw new TypeError('Invalid SDK model message.')
     }
     for (const value of message.content) {

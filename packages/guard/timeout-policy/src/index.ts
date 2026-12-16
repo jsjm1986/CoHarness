@@ -12,7 +12,7 @@ import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 
 /**
  * The code owned by this plugin, used BOTH as the internal {@link deadline}
- * classification code AND as the structured error `code` on the replacement
+ * classification code AND as `error.info.code` on the replacement
  * tool result. Scoping {@link timeoutOf} to it keeps a nested outer deadline
  * (another `tools/execute` wrapper's timer that fired first) from being misread
  * as this plugin's own timeout — it reads as an ordinary upstream cancel.
@@ -27,7 +27,7 @@ export const inject = ['tools']
 
 /**
  * The structured result substituted when this plugin's deadline wins. `content`
- * is the model-facing message; `error.code` is the same {@link TOOL_TIMEOUT}
+ * is the model-facing message; `error.info.code` is the same {@link TOOL_TIMEOUT}
  * this plugin owns, so a retry/sandbox plugin (and replay) can route on it.
  *
  * @param timeoutMs - the elapsed budget, rendered into the model-facing message.

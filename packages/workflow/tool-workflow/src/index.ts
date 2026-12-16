@@ -45,7 +45,7 @@ export const inject = ['tools', 'workflowEngine', 'systemPrompt']
 export interface Config {
   /** The model-facing tool name to register (default `workflow`). */
   toolName?: string
-  /** Rendered-result ceiling, in characters: a longer JSON value is truncated with a notice (default 50000). */
+  /** Maximum UTF-16 code units of JSON shown before a truncation notice (default 50000). */
   maxResultChars?: number
   /**
    * Expose `run_in_background` (default true); disabled calls are also
@@ -273,8 +273,10 @@ function jobOutcomeOf(result: WorkflowResult, name: string, maxChars: number): J
 function renderResult(name: string, agentsStarted: number, value: JsonValue, maxChars: number): string {
   // The engine returns JSON data (null for a valueless script), so stringify never yields undefined.
   const rendered = JSON.stringify(value, null, 2)
-  const clipped = rendered.length > maxChars
-    ? `${rendered.slice(0, maxChars)}\n… [truncated: ${rendered.length - maxChars} more characters]`
+  const point = rendered.codePointAt(maxChars - 1)
+  const end = point !== undefined && point > 0xffff ? maxChars - 1 : maxChars
+  const clipped = rendered.length > end
+    ? `${rendered.slice(0, end)}\n… [truncated: ${rendered.length - end} more characters]`
     : rendered
   return `workflow "${name}" completed (${agentsStarted} agent${agentsStarted === 1 ? '' : 's'}).\nReturn value:\n${clipped}`
 }

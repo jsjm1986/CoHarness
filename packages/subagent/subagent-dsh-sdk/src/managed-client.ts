@@ -121,11 +121,12 @@ export class ParentControlClient {
       const result = controlRecord(await controlJson(responseChunks(response), this.connection.config.maxBytes))
       if (response.ok) return result
       const error = controlRecord(result.error)
-      const message = typeof error.message === 'string' ? error.message : 'SDK parent control rejected the request.'
-      if (['unavailable', 'cancelled', 'expired', 'refused'].includes(String(error.code))) {
-        throw new ResourceAdmissionError(error.code as 'unavailable' | 'cancelled' | 'expired' | 'refused', message)
+      const message = typeof error.message === 'string' && error.message.length > 0 ? error.message : 'SDK parent control rejected the request.'
+      const code = typeof error.code === 'string' && error.code.length > 0 ? error.code : 'SDK_PARENT_CONTROL_ERROR'
+      if (code === 'unavailable' || code === 'cancelled' || code === 'expired' || code === 'refused') {
+        throw new ResourceAdmissionError(code, message)
       }
-      throw new LlmError(message, typeof error.code === 'string' ? error.code : 'SDK_PARENT_CONTROL_ERROR')
+      throw new LlmError(message, code)
     } finally { clearTimeout(timer) }
   }
 

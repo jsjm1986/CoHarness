@@ -68,7 +68,7 @@ function childRequest(value: unknown): ChildStartRequest {
 
 function agentSequence(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
-    throw new Error('workflow agent sequence must be a positive integer')
+    throw new Error('workflow agent sequence must be a positive safe integer')
   }
   return value
 }

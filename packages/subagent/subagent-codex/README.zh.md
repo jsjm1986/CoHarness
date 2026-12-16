@@ -29,6 +29,8 @@ kind: "package-bundle"
 <a id="start-and-ownership"></a>
 ## 启动与所有权
 
+单次任务至少需要一个含非空白文字的文本块。非文本块会单独报错。完成状态必须是受支持的状态字符串。
+
 `start(request)` 只接受非空的文本块序列，并根据父会话确定子级 cwd。随后，它通过 [`dsh-subprocess`](../../subprocess/subprocess/README.zh.md) spawn 固定命令，依次执行 `initialize` → `initialized`，把 Profile 选择的模式映射为官方 `thread/start` approval／reviewer／sandbox 字段并与 `{ cwd, ephemeral: true }` 一起发送，且仅在 Codex 返回有效的临时线程后才发布此次运行。若在发布前发生失败或取消，它会关闭通信链路、终止受管进程树并等待其退出，然后拒绝 `start()` 调用。非取消拒绝只公开固定的 `initialize` 或 `thread-start` 阶段及已经观测到的进程结果；原始产品与 Host 错误只保留在内部 cause 链中。
 
 已发布的 `run.result` 恰好启动一个轮次。它只接受与此次运行的线程和轮次匹配的通知，随后等待权威的终止通知 `turn/completed`。以最后一条 `phase: "final_answer"` 的 `agentMessage` 为准；若 Codex 没有发出明确的最终阶段，则以最后一条 `phase: null` 的消息作为兼容性回退。过程说明绝不会取代上述任一答案；成功完成的轮次若没有非空白答案，结果也会判为错误。
@@ -82,7 +84,7 @@ SSH 使用目标机器上的 `remoteCommand`，不会发送 Host 的 Node 或包
 
 本提供方的持续成员路由随活动的 `llm` 服务注册，服务重新挂载时也会恢复。路由可用时，`ctx.subagents.startContinuable` 和 Team 成员名册均可启动其成员。成员子级是由 continuation 管理器拥有的普通进程内 Agent（耐用身份、inbox、持久化、重启）；本包只提供模型路由：每次成员模型调用 spawn `codex app-server --stdio`，挂载成员的耐用线程（已绑定时 `thread/resume`，首轮 `thread/start` 带 `ephemeral: false`），发出一次轮次，然后处置进程。
 
-绑定存储记录子会话 ↔ 线程映射、待决提示词、已确认的轮次 ID 和已消费游标。恢复必须在同一 rollout 中找到该 ID 对应的原始提示词及成功终止事件，且最终文本与终止答案一致。进度文本、重复提示词、其他轮次、缺失确认、失败轮次以及损坏或缺失的 rollout 都保持未知，不自动重发。正常成员仍可续接耐用线程；未挂载 `llm` 时，持续成员启动以 `UNSUPPORTED_CAPABILITY` 拒绝。
+绑定存储记录子会话 ↔ 线程映射、待决提示词、已确认的轮次 ID 和已消费游标。恢复时，必须在同一份 rollout 中依次找到该 ID 唯一的开始事件、完全匹配的提示词、最终答案和答案一致的成功结束事件。同一提示词可在用户事件和响应条目中各出现一次。只拼接文本值为字符串的输入文本块。同一格式重复出现、文本块格式错误、证据缺失或轮次失败时，结果保持未知。适配器不会自动重发提示词。正常成员仍可续接持久线程。未挂载 `llm` 时，持续成员启动以 `UNSUPPORTED_CAPABILITY` 拒绝。
 
 | `permissionMode` 值 | `thread/start` 字段 | 原生行为 |
 |---|---|---|

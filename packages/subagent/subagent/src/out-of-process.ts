@@ -50,10 +50,9 @@ function limitSubagentDiagnostic(diagnostic: string): string {
 }
 
 /**
- * The capability advertisement of an out-of-process backend: NONE. A child in
- * another process cannot honor parent-enforced start features
- * (`agentOptions`/`agentPreset`/`outputSchema`/`maxDepth`), so the service rejects a
- * request needing any of them before `start` runs — never accepted-then-ignored.
+ * Defaults for backends with no parent-selected start features. Providers
+ * that implement specific options advertise them explicitly. The service
+ * rejects unsupported requests before calling `start`.
  */
 export const NO_START_CAPABILITIES: SubagentCapabilities = Object.freeze({
   agentOptions: false,
@@ -181,7 +180,10 @@ function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value))
 }
 
-/** Inputs to {@link settleRunResult}. */
+/**
+ * Inputs to {@link settleRunResult}. Providers must supply non-throwing
+ * cancellation and snapshot readers so settlement can always return a result.
+ */
 export interface RunResultSettlement {
   /** The turn attempt (typically racing local cancellation); returns the terminal result. */
   attempt: () => Promise<SubagentResult>

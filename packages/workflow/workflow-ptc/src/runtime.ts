@@ -44,7 +44,7 @@ function outputText(blocks: ContentBlock[]): string {
 
 /** A short display label derived from the prompt when the script passes none. */
 function defaultLabel(prompt: string): string {
-  const newline = prompt.indexOf('\n')
+  const newline = prompt.search(/[\r\n]/u)
   const line = newline === -1 ? prompt : prompt.slice(0, newline)
   const limit = 48
   if (line.length <= limit) return line
@@ -196,9 +196,9 @@ export class WorkflowExecution {
         throw new WorkflowError(`agent() could not start a child: ${renderThrown(error)}`, 'AGENT_START', { cause: error })
       }
       const info: WorkflowAgentInfo = { seq, label, ...phase !== undefined ? { phase } : {}, childId: brandString<SessionId>(run.id) }
-      this.observer.agentStart(info)
       let resultFailure: WorkflowError | undefined
       try {
+        this.observer.agentStart(info)
         let result
         try {
           result = await run.result

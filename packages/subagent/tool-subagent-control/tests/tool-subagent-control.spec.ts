@@ -120,7 +120,7 @@ describe('dsh-tool-subagent-control', () => {
     expect(schemas[0]!.description).not.toContain('job id')
     expect(schemas[0]!.description).toContain('receives it at its next step')
     expect(props.agent).toMatchObject({
-      description: 'The name of another agent in your subagent tree, as shown by list_agents.',
+      description: 'The name or session ID of another agent in your subagent tree.',
     })
   })
 

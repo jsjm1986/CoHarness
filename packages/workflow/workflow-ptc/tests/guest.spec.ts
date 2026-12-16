@@ -253,6 +253,12 @@ describe('workflow child results', () => {
     ])
   })
 
+  it('leaves the carriage return out of an automatic first-line label', async () => {
+    const test = fixture(`return await agent(${JSON.stringify('first\r\nsecond')})`)
+    await runWorkflowGuest(test.host)
+    expect(test.events.find(event => event.type === 'agent-start')).toMatchObject({ info: { label: 'first' } })
+  })
+
   it('keeps the automatic label within its UTF-16 budget without splitting a character', async () => {
     const prefix = 'x'.repeat(46)
     const test = fixture(`return await agent(${JSON.stringify(`${prefix}🙂ab`)})`)

@@ -30,6 +30,8 @@ kind: "package-bundle"
 <a id="start-and-ownership"></a>
 ## 启动与所有权
 
+单次任务至少需要一个含非空白文字的文本块。空任务与包含非文本块的任务分别给出不同诊断。
+
 SDK 的自定义 spawn 回调是同步的；受管适配器在等待子进程准入时暴露受背压控制的流。运行发布等待真实句柄。SDK 终止、启动失败与成员销毁会取消排队分配，并等待任何返回进程完成清理；适配器对象本身不能证明子进程已启动。
 
 `start(request)` 只接受非空的文本块序列，并根据父会话确定子级 cwd。它会创建一个私有 `AbortController`，调用官方 SDK 的 `query()`，并仅在 SDK 的 `spawnClaudeCodeProcess` 钩子已经提供由 [`dsh-subprocess`](../../subprocess/subprocess/README.zh.md) 管理的活动 CLI 句柄后发布此次运行。若在发布前发生失败或取消，它会关闭 query、终止所有已取得的进程树并等待其退出，然后拒绝 `start()` 调用。

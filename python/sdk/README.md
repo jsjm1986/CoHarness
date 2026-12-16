@@ -82,6 +82,10 @@ Select the standalone `sdk-minimal` profile with `profile="sdk-minimal"`. The `m
 
 ## Results and notifications
 
+An exception from the notification callback propagates to the caller even if the response has already arrived. This includes `queue.Empty` raised by the callback.
+
+When a queue closes or fails, readers already waiting on it receive the terminal error even if another reader or a subscription drain gets that error first. Each diagnostic line retained from standard error stays within its UTF-8 byte limit, including the final line without a newline.
+
 Runs for one Session serialize across threads. A synchronous notification callback that calls `run()` again on a Session active on the same thread raises `RuntimeError`. A callback can call a different Session, but the call waits if that Session is busy. The request timeout starts after the Session lock is acquired and does not bound the wait for the lock. To avoid a cycle of callbacks waiting for one another, queue that work and return from the callback before waiting for its result. Invalid UTF-8 in subprocess stderr is replaced while the SDK continues reading diagnostics. Standard output still requires valid UTF-8.
 
 `Session.run()` owns an activity interval from its prompt's `agent/inbox/spliced` admission notification through the next whole-agent idle and returns `RunResult(session_id, final_response, finish_reason, events, notifications)`. The Session checkpoint policy controls when the admitted prompt reaches storage. `final_response` is the last committed root-session assistant text in the interval. `finish_reason` is the `kind` of the last root-session `turn/end`, such as `completed`, `max-tokens`, or `error`, and is `None` when no turn ended. A `turn/end` without a string `data.reason.kind` violates the protocol and raises `SdkProtocolError`.

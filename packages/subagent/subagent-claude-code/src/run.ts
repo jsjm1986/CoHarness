@@ -205,9 +205,6 @@ function isAborted(signal: AbortSignal): boolean {
  * @returns the exact text sequence as one SDK prompt.
  */
 export function textTask(prompt: readonly ContentBlock[]): string {
-  if (prompt.length === 0) {
-    throw new Error('subagent-claude-code: the one-shot task must contain only text blocks')
-  }
   const texts: string[] = []
   for (const block of prompt) {
     if (block.type !== 'text') {
@@ -249,7 +246,7 @@ export function successfulResult(message: SDKResultMessage): string {
 }
 
 /**
- * Consume the complete SDK stream and require one strict success plus normal
+ * Consume the complete SDK stream and require a successful result plus normal
  * iterator completion.
  * @param query - published official SDK query.
  * @param onPermissionDenied - records a safe fact when the SDK reports native denial.

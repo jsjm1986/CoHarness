@@ -58,12 +58,12 @@ function runningDescendants(ctx: Context, rootId: SessionId): Agent[] {
   }
   const running: Agent[] = []
   const pending = [rootId]
-  const visited = new Set<SessionId>()
+  const visited = new Set<SessionId>([rootId])
   while (pending.length > 0) {
     const parentId = pending.shift() as SessionId
-    if (visited.has(parentId)) continue
-    visited.add(parentId)
     for (const child of childrenOf.get(parentId) ?? []) {
+      if (visited.has(child.id)) continue
+      visited.add(child.id)
       if (child.status === 'running') running.push(child)
       pending.push(child.id)
     }

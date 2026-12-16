@@ -53,7 +53,8 @@ export function apply(ctx: Context): void {
     name: 'list_agents',
     description:
       'List your entire subagent tree: the root agent and all reachable continuable descendants, including yourself. '
-      + 'Rows carry names, descriptions, and status. A descendant\'s name is its path from the root, such as reviewer/checker. '
+      + 'Each row shows a name and status. Diagnostic rows omit the description. '
+      + 'A descendant\'s name is its path from the root (such as reviewer/checker) or its session ID if no path is available. '
       + 'You can message any other agent in the subagent tree. '
       + 'running means it is working; inactive means no turn is executing; it does not indicate task completion, success, or failure. '
       + 'corrupt, unsupported, or unavailable means this row\'s own descendants could not be read; the row itself is '

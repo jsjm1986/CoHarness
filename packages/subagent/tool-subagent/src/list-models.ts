@@ -72,7 +72,7 @@ async function listSubagentModels(
   const model = await llm.resolveModelInfo(provider.id, request.model, signal)
   const efforts = model.reasoning?.efforts.map(effort => (
     `${effort.id}${model.reasoning?.defaultEffort === effort.id ? ' (default)' : ''} — ${effort.name}`
-    + (effort.description === undefined ? '' : `: ${effort.description}`)
+    + (effort.description?.trim() ? `: ${effort.description}` : '')
   )).join('\n') || '(no advertised reasoning efforts)'
   return `${modelLine(provider.id, model)}\nReasoning efforts:\n${efforts}`
 }

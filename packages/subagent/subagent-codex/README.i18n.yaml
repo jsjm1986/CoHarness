@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/subagent/subagent-codex/README.md
 document:
-  en: d2cc2fa6db2be651e6a46630adad3760eaa06e4b
-  zh: d1ba532069f7432c4fb941355f1702b0fab07c3d
+  en: 8cb25d68753d85c7757214b3fe344a019a05851e
+  zh: fccd602ab19c39bcda657df8a9b6010bb356b87f
 /:
   en: 266b664df709da67
   zh: 07bde2df0c861ceb
@@ -18,8 +18,8 @@ document:
   en: f5c2ae1c282ea5d1
   zh: d0d95e10928bc415
 /deepseek-ai-dsh-subagent-codex/start-and-ownership:
-  en: fa1a023130d2dab0
-  zh: 5e888cfae9f5558e
+  en: 2665c66ab519f00a
+  zh: 86ddf80c8f50d147
 /deepseek-ai-dsh-subagent-codex/capabilities-and-context:
   en: 099812dcad043db5
   zh: ccb4dec575936875
@@ -27,8 +27,8 @@ document:
   en: 51a701ae442bf529
   zh: a176018dbfb7a6c8
 /deepseek-ai-dsh-subagent-codex/persistent-members:
-  en: 9b036c2852881dab
-  zh: 01c83fbc30f8305c
+  en: 8c2a3df78a8a7f01
+  zh: 8358c620ddbb3359
 /deepseek-ai-dsh-subagent-codex/product-compatibility-and-evidence:
   en: 3cbfdcb4554b8ba0
   zh: 6addb017de5002bd

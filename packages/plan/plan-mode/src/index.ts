@@ -281,11 +281,12 @@ export class PlanModeController extends Service {
               throw new Error('the calling agent changed while preparing plan input')
             }
           }
-          const outcome = this.set(agent, true)
+          this.set(agent, true)
+          const active = this.loggedActive(agent.session)
           if (input !== undefined) agent.steer(input)
           return {
             kind: 'success',
-            text: outcome === 'committed'
+            text: active
               ? 'Plan mode on. Use /plan off to leave.'
               : 'Entering plan mode (applies from the next step). Use /plan off to leave.',
           }
@@ -310,7 +311,7 @@ export class PlanModeController extends Service {
         render: (_args, { approved }) => [{
           type: 'text',
           text: approved
-            ? 'Plan approved — plan mode exited; carry out the plan starting with your next step.'
+            ? 'Plan approved. Plan mode will end at the start of your next step. Carry out the plan then.'
             : 'The user dismissed the plan review to reply in their own words; plan mode remains active.',
         }],
       },

@@ -29,7 +29,8 @@ function rolloutPath(externalId: string, storageRoot: string): string | undefine
 }
 
 /**
- * Recover only a matching prompt and successful terminal event for the persisted turn id.
+ * Recover one prompt followed by the final answer and its matching completion for the persisted turn id.
+ * A prompt can appear once in each of the event and response-item formats.
  * Commentary, another turn, missing data, and a request without an acknowledged id
  * leave the outcome unknown; absence from a rollout never proves non-execution.
  * @param externalId - durable thread identity named by the binding.
@@ -44,7 +45,8 @@ export function recoverCodexThread(externalId: string, pending: ExternalPendingP
   let raw: string
   try { raw = readFileSync(path, 'utf8') }
   catch { return { kind: 'unknown' } /* Read failure supplies no execution or completion evidence. */ }
-  let active = false, matched = false
+  let active = false, started = false
+  const promptFormats = new Set<'event_msg' | 'response_item'>()
   let final: string | undefined, result: string | undefined
   for (const line of raw.split('\n')) {
     if (line === '') continue
@@ -58,24 +60,31 @@ export function recoverCodexThread(externalId: string, pending: ExternalPendingP
       if (payload.type === 'task_started' || payload.type === 'turn_started') {
         active = payload.turn_id === pending.externalTurnId
         if (active) {
-          if (matched || result !== undefined) return { kind: 'unknown' }
-          final = undefined
+          if (started) return { kind: 'unknown' }
+          started = true
         }
       } else if (active && payload.type === 'user_message') {
-        if (payload.message !== pending.prompt) return { kind: 'unknown' }
-        matched = true
+        if (payload.message !== pending.prompt || final !== undefined || promptFormats.has('event_msg')) return { kind: 'unknown' }
+        promptFormats.add('event_msg')
       } else if (active && payload.type === 'turn_aborted') return { kind: 'unknown' }
       else if (active && (payload.type === 'task_complete' || payload.type === 'turn_complete')) {
-        if (payload.turn_id !== pending.externalTurnId || !matched || final === undefined
+        if (payload.turn_id !== pending.externalTurnId || promptFormats.size === 0 || final === undefined
           || (payload.error !== undefined && payload.error !== null) || payload.last_agent_message !== final) return { kind: 'unknown' }
         result = final
         active = false
       }
     } else if (active && entry?.type === 'response_item' && payload.type === 'message' && payload.role === 'user') {
-      if (!Array.isArray(payload.content)) return { kind: 'unknown' }
-      const text = payload.content.map(object).flatMap(block => block?.type === 'input_text' ? [block.text] : []).join('')
-      if (text === pending.prompt) matched = true
-      else if (matched) return { kind: 'unknown' }
+      if (!Array.isArray(payload.content) || final !== undefined || promptFormats.has('response_item')) return { kind: 'unknown' }
+      const texts: string[] = []
+      for (const value of payload.content) {
+        const block = object(value)
+        if (typeof block?.type !== 'string') return { kind: 'unknown' }
+        if (block.type !== 'input_text') continue
+        if (typeof block.text !== 'string') return { kind: 'unknown' }
+        texts.push(block.text)
+      }
+      if (texts.join('') === pending.prompt) promptFormats.add('response_item')
+      else if (promptFormats.size > 0) return { kind: 'unknown' }
     } else if (active && entry?.type === 'response_item' && payload.type === 'message' && payload.role === 'assistant'
       && (payload.phase === 'final_answer' || payload.phase === null || payload.phase === undefined)) {
       if (!Array.isArray(payload.content)) return { kind: 'unknown' }

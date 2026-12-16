@@ -743,6 +743,7 @@ describe('/plan', () => {
       text: 'Entering plan mode (applies from the next step). Use /plan off to leave.',
     })
     expect(ctx.planMode.get(plainAgent)).toEqual({ active: false, pending: true })
+    expect((await ctx.commands.execute(plainAgent, '/plan', [], signal))?.result).toEqual(plain?.result)
     expect(plainSteer).not.toHaveBeenCalled()
 
     const messageAgent = await agentWithSession(ctx, 'message-plan-command')
@@ -796,6 +797,10 @@ describe('/plan', () => {
     expect(ctx.planMode.get(active)).toEqual({ active: true, pending: false })
     expect((await ctx.commands.execute(active, '/plan off', [], signal))?.result)
       .toEqual({ kind: 'success', text: 'Leaving plan mode (applies from the next step).' })
+    expect((await ctx.commands.execute(active, '/plan', [], signal))?.result)
+      .toEqual({ kind: 'success', text: 'Plan mode on. Use /plan off to leave.' })
+    expect(ctx.planMode.get(active)).toEqual({ active: true })
+    await ctx.commands.execute(active, '/plan off', [], signal)
     expect(activeSteer).not.toHaveBeenCalled()
     await boundary(ctx, active, 'step-start')
     expect(ctx.planMode.get(active)).toEqual({ active: false })
@@ -810,6 +815,8 @@ describe('/plan', () => {
     expect((await ctx.commands.execute(agent, '/plan', [], signal))?.result)
       .toEqual({ kind: 'success', text: 'Plan mode on. Use /plan off to leave.' })
     expect(foldPlanMode(agent.session.snapshotEvents())).toBe(true)
+    expect((await ctx.commands.execute(agent, '/plan', [], signal))?.result)
+      .toEqual({ kind: 'success', text: 'Plan mode on. Use /plan off to leave.' })
     expect((await ctx.commands.execute(agent, '/plan off', [], signal))?.result)
       .toEqual({ kind: 'success', text: 'Plan mode off.' })
     expect(foldPlanMode(agent.session.snapshotEvents())).toBe(false)
@@ -1058,7 +1065,7 @@ describe('exit_plan_mode', () => {
     expect(result.isError).toBe(false)
     if (result.isError) throw new Error('expected approved plan result')
     expect(result.value).toEqual({ approved: true })
-    expect(result.content).toEqual([{ type: 'text', text: 'Plan approved — plan mode exited; carry out the plan starting with your next step.' }])
+    expect(result.content).toEqual([{ type: 'text', text: 'Plan approved. Plan mode will end at the start of your next step. Carry out the plan then.' }])
     // Boundary-applied, not a direct append: the fold stays plan until the
     // step's end, so the plan policy covers any remaining call of the SAME batch.
     expect(foldPlanMode(agent.session.snapshotEvents())).toBe(true)

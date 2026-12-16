@@ -146,11 +146,11 @@ async function settlePublishedRun(
  * @param config - runtime choices and the model-facing tool name.
  */
 export function apply(ctx: Context, config: Config): void {
+  const toolName = config.toolName ?? 'subagent_oar'
   const providers = new Map(Object.entries(config.providers))
   if (providers.size === 0 || [...providers.keys()].some(runtime => runtime.trim().length === 0)) {
-    throw new Error('subagent_oar: providers must contain at least one non-empty runtime alias')
+    throw new Error(`${toolName}: providers must contain at least one non-empty runtime alias`)
   }
-  const toolName = config.toolName ?? 'subagent_oar'
   const names = new SiblingNames()
   ctx.tools.register(defineTool({
     name: toolName,
@@ -204,18 +204,18 @@ export function apply(ctx: Context, config: Config): void {
     isConcurrencySafe: () => true,
     async execute(args, exec) {
       const parent = exec.agent
-      if (parent === undefined) throw new Error('subagent_oar requires a calling agent')
+      if (parent === undefined) throw new Error(`${toolName} requires a calling agent`)
       // The parameter enum admits only keys from this immutable configuration.
       const providerName = providers.get(args.runtime) as string
       const provider = ctx.subagents.getProvider(providerName)
       if (provider !== undefined && (provider.prepareContinuable !== undefined || provider.inheritsParentContext)) {
-        throw new Error('subagent_oar requires a one-shot provider with independent conversation context')
+        throw new Error(`${toolName} requires a one-shot provider with independent conversation context`)
       }
       // The jobs registry is the local parent-delivery seam: settlement of the
       // published run becomes the completion notice tool-jobs injects or wakes.
       const jobs = ctx.get('jobs')
       if (jobs === undefined) {
-        throw new Error('subagent_oar requires a job registry for parent result delivery; load @deepseek-ai/dsh-jobs-local and @deepseek-ai/dsh-tool-jobs')
+        throw new Error(`${toolName} requires a job registry for parent result delivery; load @deepseek-ai/dsh-jobs-local and @deepseek-ai/dsh-tool-jobs`)
       }
       const claim = names.claim(parent, args.name)
       const controller = new AbortController()
@@ -257,7 +257,7 @@ export function apply(ctx: Context, config: Config): void {
           try {
             await run.dispose()
           } catch (cleanupError: unknown) {
-            ctx.logger.warn(`subagent_oar: disposal after job registration failure failed: ${renderSubagentFailure(cleanupError)}`)
+            ctx.logger.warn(`${toolName}: disposal after job registration failure failed: ${renderSubagentFailure(cleanupError)}`)
             void ctx.subagents.retainFailedCleanup(parent, run).catch(() => undefined)
           }
           throw error

@@ -29,6 +29,8 @@ The SDK provider runs each subagent as a complete DeepSeek Harness runtime in a 
 <a id="start-and-ownership"></a>
 ## Start and ownership
 
+Parent control checks the message role as a string before accepting a model request.
+
 `start(request)` resolves the child's working directory, spawns the runtime through `DeepSeekHarness`, and completes the `initialize` handshake (with the configured `provider`/`model` route and optional `maxTokens` output cap) before it fulfills. Fulfillment means the child runtime is ready and ownership has transferred to the caller. A failed start owns rollback; unconfirmed process cleanup or permit acknowledgement remains retained by the provider. The provider retries that original cleanup before another launch and on unload; continued failure refuses replacement. A working-directory resolution failure rejects before allocation.
 
 The subagent service resolves the child working directory before the SDK provider starts. That directory becomes the child process cwd and its effective Session directory; the parent Session header remains its origin. There is no provider-level `cwd` setting.
@@ -59,6 +61,8 @@ Model cancellation applies to its model permit. Cancellation or managed-provider
 
 <a id="stop-reason-mapping"></a>
 ## Stop-reason mapping
+
+Parent control replies identify resource admission errors by an exact string code. Missing, empty or non-string codes use `SDK_PARENT_CONTROL_ERROR`. Missing, empty or non-string messages use a generic rejection message.
 
 The SDK client returns an owned child activity rather than a prompt result. The provider reads the last durable `turn/end` inside that activity and maps it into the seam vocabulary: `completed` → `completed`, `max-tokens` → `max-tokens`, `blocked` → `refusal`, `aborted` → `aborted` (a child-side `disposed` cause adds a `child-disposed` diagnostic); everything else — `error`, `interrupted`, a future variant, or an activity with no turn — maps to `error`, carrying a fixed safe diagnostic where one applies, so an unclean stop is never reported as success. Transport-level failures after publication flatten to `stopReason: 'error'` with a diagnostic through the `onError` diagnostic sink (wired to `ctx.logger.warn`); the seam contract forbids `result` rejecting.
 

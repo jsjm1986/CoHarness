@@ -48,7 +48,7 @@ class CatalogAdapter extends LlmAdapter {
       description: 'Focused work.',
       reasoning: {
         efforts: [
-          { id: ReasoningEffortId('low'), name: 'Low' },
+          { id: ReasoningEffortId('low'), name: 'Low', description: '  ' },
           { id: ReasoningEffortId('high'), name: 'High', description: 'Quality first.' },
         ],
         defaultEffort: ReasoningEffortId('high'),

@@ -97,8 +97,8 @@ function attachDescriptorAppend(childCtx: Context, descriptor: SubagentDescripto
  * is already published in the registry and transfers its turn, cancellation,
  * and disposal work through the returned run. Rejection means the agent
  * factory's unpublished creation transaction reached quiescence without
- * publishing a child. Every start appends its resolved descriptor inside the
- * child's initial turn.
+ * publishing a child. The first step in the child's initial turn appends
+ * its resolved descriptor. Cancellation before that step skips the append.
  * @param request - the trusted typed start request, including its required signal.
  * @param options - the optional fork seed.
  * @returns a published holder-owned run.
@@ -129,8 +129,7 @@ export async function startInProcessRun(
     if (workingDirectory === undefined) {
       throw new Error('in-process subagents require the working-directory service')
     }
-    // The service resolved `request.cwd` before provider startup; commit it
-    // durably on the child before composition and publication.
+    // Persist the resolved directory on the child before publishing it.
     await workingDirectory.set(child, request.cwd, request.signal)
     appendDelegatedPolicyOverrides(childCtx, child.session, inherited)
     if (target === undefined) await compose()
@@ -255,8 +254,8 @@ function readResult(
   const own = child.session.snapshotEvents(boundary)
   // `droppedUnrun` is deliberately unread: a one-shot prompt is claimed by its
   // awaited first turn almost immediately, and the owner's own teardown is the
-  // `cancelled` flag below. A cancellation with no accounting turn resolves
-  // `error` through `toStopReason(undefined)`, which never overstates success.
+  // `cancelled` flag below. Without a recorded turn end, the default is
+  // `error` unless cancellation makes the final reason `aborted`.
   const lastEnd = foldConsumedWork(own).end
   // The seam's canonical selection rule; a partial answer survives cancel and truncation.
   const output: readonly ContentBlock[] = finalAssistantOutput(own) ?? []
