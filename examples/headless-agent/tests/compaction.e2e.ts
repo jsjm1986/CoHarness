@@ -1,4 +1,4 @@
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -36,7 +36,7 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY)('compaction: a long session compa
     // text, so keep it well above the retained region.
     ctx = await codingHarness(workdir, {
       persona: SYSTEM_PROMPT,
-      modelContextWindow: 2000,
+      modelContextWindow: 12_288,
       compact: {
         thresholdRatio: 0.5,
         retainTokens: 400,
@@ -51,32 +51,26 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY)('compaction: a long session compa
     const agent = await ctx.agentLoop.create(SessionId('e2e-compaction'), {
       provider: 'deepseek-official',
       model: 'deepseek-v4-flash',
-      // Keep the reserved completion budget below the test's shrunken window so
-      // pressure compaction has headroom to fire.
-      maxTokens: 512,
+      // Reserve the conversation budget for tool calls and the visible answer.
+      reasoningEffort: ReasoningEffortId('off'),
+      maxTokens: 2048,
     }, { cwd: workdir })
 
-    // Two text-dense turns first: assistant prose prices at the full route
-    // rate, so the shadowable span grows large enough for a real summary to
-    // shrink beneath it. Tool output carries heuristic pressure but prices
-    // cheaply on the route, so file reads alone leave the span too small.
-    agent.followup(createUserMessage({
-      content: [{
-        type: 'text',
-        text: 'Write a detailed technical essay explaining process scheduling: '
-        + 'cover FCFS, shortest-job-first, round-robin, priority, and multilevel '
-        + 'feedback queues — mechanics, strengths, and weaknesses of each.',
-      }], source: { kind: 'user' } }))
-    await waitForIdle(ctx, agent)
-    agent.followup(createUserMessage({
-      content: [{
-        type: 'text',
-        text: 'Write a second detailed essay explaining virtual memory: paging '
-        + 'vs segmentation, TLBs, page faults, and replacement algorithms like '
-        + 'LRU and clock — with the same depth.',
-      }], source: { kind: 'user' } }))
-    await waitForIdle(ctx, agent)
+    // The older trace alone exceeds the 6144-token pressure threshold. The
+    // recent trace fills the 400-token retained tail even with one-word replies.
+    for (const [length, observation] of [
+      [240, 'The scheduler gave the next runnable worker a time slice. The worker used its quantum and returned to the queue.'],
+      [24, 'The virtual page was resident in memory. The translation was cached and no disk access was needed.'],
+    ] as const) {
+      const trace = Array.from({ length }, (_, i) => `Sample ${i + 1}: ${observation}`).join('\n')
+      agent.followup(createUserMessage({
+        content: [{ type: 'text', text: `Acknowledge this archived trace briefly. No action is needed.\n${trace}` }],
+        source: { kind: 'user' },
+      }))
+      await waitForIdle(ctx, agent)
+    }
 
+    const taskStart = agent.session.seq
     agent.followup(createUserMessage({
       content: [{
         type: 'text',
@@ -109,9 +103,13 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY)('compaction: a long session compa
     const summaryData = summaries[0]!.data as { shadowedSeqs: number[] }
     expect(summaryData.shadowedSeqs.length).toBeGreaterThan(0)
 
-    // The conversation survived compaction: the agent produced a final answer
-    // that reflects the work (it read four files).
-    const answer = finalText(events).toLowerCase()
+    const task = events.slice(taskStart)
+    const results = task.filter(event => event.type === 'tool/result')
+      .flatMap(event => event.data.message.content.filter(block => block.type === 'text').map(block => block.text))
+      .join('\n')
+    for (let i = 1; i <= 4; i++) expect(results).toContain(`This is file number ${i}.`)
+
+    const answer = finalText(task).toLowerCase()
     expect(answer.length).toBeGreaterThan(0)
     expect(answer).toMatch(/\b(4|four)\b/)
   }, 300_000)
