@@ -25,7 +25,7 @@ export const HEADLESS_STARTUP_SERVICE = 'headlessStartup'
 
 /** What the runner row reads from {@link HEADLESS_STARTUP_SERVICE}. */
 export interface HeadlessStartupValues {
-  /** The task text this invocation asked for; absent when the runner reads stdin. */
+  /** Positional task text, including a literal `-` for stdin. Omission leaves this field undefined. */
   task: string | undefined
   /** Exact Session identity to adopt; absent for a fresh random identity. */
   sessionId: string | undefined

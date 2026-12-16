@@ -42,7 +42,7 @@ Use `dsh-lsp` to give agents language-server navigation for definitions, referen
 | `query(request, signal?)` | Select the provider by the file's final extension, derive the `languageId` from that provider's mapping, and run one query. No match throws `LspError` `LSP_UNAVAILABLE`. |
 
 
-Selection is per query and order-independent: a provider owns a set of extensions exclusively, so registration and HMR order never change routing. Extension keys normalize to lowercase, leading-dot form; the `languageId` only synchronizes the transient document, never participates in selection. The first version has no glob, language-id, or explicit route selector.
+Each extension has one provider, so registration and HMR order do not affect routing. Each query uses the final extension in lowercase with a leading dot. `finalExtension` returns an empty string for names such as `Makefile`, `.bashrc` and `file.`. The provider uses `languageId` only to synchronize the transient document. There is no glob, language-id or explicit route selector.
 
 Providers register **capabilities**, not tools. `dsh-tool-lsp` is the only owner of the model-facing name, description, prompt guidance, schema, and presentation.
 

@@ -37,6 +37,8 @@ kind: "package-reference"
 <a id="http-contract"></a>
 ## HTTP 约定
 
+评审示例在生成请求前要求 `pull_request.head.sha` 是含非空白字符的字符串。
+
 只接受 `POST application/json`。适配器读取有界 UTF-8 body，要求 `X-Hub-Signature-256`、`X-GitHub-Delivery` 与 `X-GitHub-Event`，解析密钥，在 JSON 解析前验证 HMAC，并要求顶层是无损 JSON 对象。它绝不记录密钥、签名或 payload。
 
 | 状态 | 含义 |

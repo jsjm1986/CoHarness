@@ -121,7 +121,7 @@ function isWsl(internals: PathOpenerInternals): boolean {
  */
 function explorerTarget(windowsPath: string): string {
   const href = pathToFileURL(windowsPath, { windows: true }).href
-  // A run of escapes whose every byte starts above ASCII is one non-ASCII character.
+  // A run can encode several consecutive non-ASCII characters.
   return href
     .replace(/(?:%[89A-F][0-9A-F])+/gi, escaped => decodeURIComponent(escaped))
     .replaceAll(',', '%2C')

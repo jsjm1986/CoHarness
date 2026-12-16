@@ -176,7 +176,8 @@ export class LspConnection {
    * @returns `true` only when this connection produced that exact failure.
    */
   failedWith(error: unknown): boolean {
-    return this.closeReason === error || (this.launchFailure !== undefined && this.launchFailure === error)
+    return (this.closeReason !== undefined && this.closeReason === error)
+      || (this.launchFailure !== undefined && this.launchFailure === error)
   }
 
   /**

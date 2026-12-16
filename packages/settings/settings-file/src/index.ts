@@ -1,9 +1,9 @@
 /**
  * File-backed settings provider. One YAML or JSON document under the user's
  * harness home carries every namespace section; external edits hot-publish
- * through the seam, and every write re-reads the document under a
- * cross-process writer lock before patching it as a comment-preserving
- * leaf-level diff.
+ * through the seam. Each write re-reads the document under a cross-process
+ * writer lock. YAML patches individual leaves to preserve comments. JSON
+ * replaces the namespace and serializes the document again.
  * @module @deepseek-ai/dsh-settings-file
  */
 
@@ -258,7 +258,7 @@ export class FileSettingsProvider extends SettingsProvider {
     }
   }
 
-  /** Parse one document text into raw sections, failing on a non-map root. */
+  /** Empty text and YAML null represent empty sections. Other roots must be mappings. */
   private parse(text: string): Record<string, unknown> {
     let root: unknown
     if (this.spec.format === 'yaml') {
@@ -340,7 +340,7 @@ export class FileSettingsProvider extends SettingsProvider {
     }
     // this.text only ever caches content that parsed successfully, so this
     // re-parse (for the mutable comment-preserving tree) cannot fail, and
-    // parse() already rejected any non-map root.
+    // parse() already checked that a non-null YAML root is a mapping.
     const document = parseDocument(this.text)
     const root: unknown = document.toJS()
     patchNode(document, [ns], isMapLike(root) && Object.hasOwn(root, ns) ? root[ns] : undefined, section)

@@ -18,7 +18,7 @@ import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentHandle, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-fs'
-import { assertNever, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { assertNever, createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
 import { APPROVAL_POLICIES, setApprovalPolicy, type ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
@@ -44,7 +44,7 @@ export const inject = ['agentDefaultModel', 'agents', 'sessions']
 
 /** Plugin config: the task and run options resolved from this app's injected provider service. */
 export interface Config {
-  /** The prompt text for the single run; absent when the task arrives on stdin. */
+  /** Positional prompt text. Omission and a literal `-` both select stdin. */
   task?: string
   /** Exact Session identity to adopt; absent for a fresh random identity. An id with no stored Session fails. */
   sessionId?: string
@@ -329,7 +329,7 @@ async function resolveAgent(
 
 /** Report an unexpected direct-driver failure and request a failing exit. */
 function fail(io: HeadlessIo, error: unknown, json: boolean): void {
-  const message = error instanceof Error ? error.message : String(error)
+  const message = error instanceof Error ? error.message : errorChain(error)
   if (json) io.stdout.write(`${boundJsonLine({ type: 'error', message })}\n`)
   io.stderr.write(`dsh: ${message}\n`)
   io.exit(1)

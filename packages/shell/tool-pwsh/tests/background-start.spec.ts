@@ -114,6 +114,11 @@ describe('background job ownership during asynchronous shell startup', () => {
     expect(render).not.toHaveBeenCalled()
   })
 
+  it('retains a structured startup failure message in the job outcome', async () => {
+    const hooks = processJob(async () => { throw { message: 'preparation unavailable' } }, processOutcome)
+    expect(await hooks.done).toEqual({ status: 'failed', detail: 'preparation unavailable' })
+  })
+
   it('reports a primitive upstream abort reason as a failed startup', async () => {
     const upstream = new AbortController()
     upstream.abort('upstream preparation stopped')

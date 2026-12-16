@@ -319,14 +319,14 @@ export function environmentForAgent<K extends string & keyof Context>(
 }
 
 /**
- * Rows that did not reach a usable state, each rendered as one diagnostic line.
+ * Rows that did not reach a usable state, each rendered as a diagnostic that may span several lines.
  *
  * A row whose module failed to import never gains a fiber; a row whose config
  * or plugin threw settles its fiber into failure, which `fiber.await()`
  * rethrows here. What remains is a row still waiting for a service the
  * composition never supplies.
  * @param tree - the mounted subtree.
- * @returns one line per unusable row, empty when every enabled row is usable.
+ * @returns one diagnostic per unusable row, empty when every enabled row is usable.
  */
 export async function inactiveRows(tree: EntryTree): Promise<string[]> {
   // Settle the whole tree first: late-registered group rows land in the shared
@@ -372,7 +372,7 @@ export async function inactiveRows(tree: EntryTree): Promise<string[]> {
  * @returns the branches to render beneath `error.message`, possibly empty.
  */
 function detailBranches(error: Error, seen: Set<unknown>): readonly unknown[] {
-  const branches: unknown[] = []
+  const branches: unknown[] = error instanceof AggregateError ? [...error.errors as unknown[]] : []
   let current: unknown = error.cause
   while (current instanceof Error && !seen.has(current)) {
     seen.add(current)
@@ -398,20 +398,11 @@ function mountDetail(error: unknown, seen: Set<unknown> = new Set()): string {
   if (!(error instanceof Error)) return String(error)
   if (seen.has(error)) return error.message
   seen.add(error)
-  if (error instanceof AggregateError) {
-    return [
-      error.message,
-      ...error.errors
-        .filter(branch => !seen.has(branch))
-        .map(branch => `- ${mountDetail(branch, seen).replaceAll('\n', '\n  ')}`),
-    ].join('\n')
+  const lines = [error.message]
+  for (const branch of detailBranches(error, seen)) {
+    if (!seen.has(branch)) lines.push(`- ${mountDetail(branch, seen).replaceAll('\n', '\n  ')}`)
   }
-  const branches = detailBranches(error, seen)
-  if (branches.length === 0) return error.message
-  return [
-    error.message,
-    ...branches.map(branch => `- ${mountDetail(branch, seen).replaceAll('\n', '\n  ')}`),
-  ].join('\n')
+  return lines.join('\n')
 }
 
 /**

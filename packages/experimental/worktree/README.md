@@ -27,7 +27,7 @@ Create an isolated checkout from a local commit and continue the same Session in
 
 Use physical directories for the checkout pool and its parents. Linked pools and redirected branch directories are refused. `maxCleanupResults` retains the latest 256 completed archive results by default. Active attempts and readers already waiting on a revision keep their result. Creation and restoration verify the directory after checkout. An active Session also keeps a checkout when its working directory resolves to a descendant. Entering a checkout during removal waits for cleanup to finish. Automatic archive cleanup keeps checkouts with ignored or untracked files, tracked changes, or entries marked `skip-worktree` or `assume-unchanged`. Git can hide local edits to flagged entries even when its status report is empty. A nested pool's regular `.gitignore` containing only `*` and a newline is the sole ignored file allowed during cleanup.
 
-A failing `worktree/cleanup` observer is logged separately. Other observers still receive the event, and callers can still read the cleanup result or undo the archive.
+A `worktree/cleanup` observer can pass the revision from the `scheduled` event to `cleanupOf` to wait for that attempt. Passing `null` reads its current state immediately. A failing observer is logged separately. Other observers still receive the event, and callers can still read the cleanup result or undo the archive.
 
 Mount the service alongside `workingDirectory`, `fs`, `subprocess`, `sandbox`, `sandboxPolicy` and `sessionProjections` providers. Add the tool package when models need the operation.
 

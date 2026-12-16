@@ -520,9 +520,9 @@ describe('web-app runtime glue', () => {
   })
 
   it.each([
-    ['Error', new Error('no desktop'), 'no desktop'],
-    ['non-Error', 'desktop unavailable', 'desktop unavailable'],
-  ] as const)('keeps the server running and reports the manual URL when a browser failure is %s', async (_kind, failure, reason) => {
+    ['Error', new Error('no desktop'), 'no desktop', true],
+    ['non-Error', 'desktop unavailable', 'desktop unavailable', false],
+  ] as const)('reports a browser failure (%s) and points to the URL only when printed', async (_kind, failure, reason, printUrl) => {
     stageDist()
     const ctx = new Context()
     ctx.provide('webServer', fakeHttpServer().server)
@@ -530,11 +530,11 @@ describe('web-app runtime glue', () => {
     internals.openBrowser = vi.fn(async () => { throw failure })
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {})
-    apply(ctx, new Config({ openBrowser: true, printUrl: false, surfaceContext: false }))
+    apply(ctx, new Config({ openBrowser: true, printUrl, surfaceContext: false }))
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(log).toHaveBeenCalledWith('dsh web: opening the default browser; pass --no-open to disable')
     expect(diagnostic).toHaveBeenCalledWith(
-      `web-app: could not open the default browser because ${reason}; use the dsh web URL printed at startup`,
+      `web-app: could not open the default browser because ${reason}; ${printUrl ? 'use the dsh web URL printed at startup' : 'open the web app manually'}`,
     )
     expect(ctx.get('webServer')).toBeDefined()
     await ctx.fiber.dispose()

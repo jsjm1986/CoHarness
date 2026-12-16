@@ -116,7 +116,7 @@ export const Config: z<Config> = z.object({
  * Assert every effective numeric config field is a positive safe integer — except
  * `promptTailGraceMs`, whose zero is the documented "no extension" value — and that bounds
  * compose.
- * @param config - Schemastery-resolved plugin configuration.
+ * @param config - plugin configuration after {@link resolveConfig} applies dialect-specific defaults.
  * @returns Narrows the input to the fully resolved configuration.
  */
 export function validateConfig(config: Config): asserts config is ResolvedConfig {

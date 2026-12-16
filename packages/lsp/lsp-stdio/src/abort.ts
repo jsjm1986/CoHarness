@@ -30,6 +30,27 @@ export function throwIfAborted(signal?: AbortSignal): void {
 }
 
 /**
+ * Let the requesting query cancel allocation without owning the pooled server after handoff.
+ * @param query - signal of the query waiting for a server.
+ * @param lifetime - provider signal that still owns an allocated server.
+ * @param allocate - allocate the server using the supplied process signal.
+ * @returns the allocated server, or the original allocation failure.
+ */
+export async function allocateForQuery<T>(
+  query: AbortSignal, lifetime: AbortSignal, allocate: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  throwIfAborted(query)
+  const pending = new AbortController()
+  const cancel = (): void => { pending.abort(query.reason) }
+  query.addEventListener('abort', cancel, { once: true })
+  try {
+    return await allocate(AbortSignal.any([pending.signal, lifetime]))
+  } finally {
+    query.removeEventListener('abort', cancel)
+  }
+}
+
+/**
  * Await work while allowing a query signal to abandon its wait; the underlying work keeps its own
  * handlers and continues to its owner-defined quiescence boundary.
  * @param work - the owned asynchronous work.

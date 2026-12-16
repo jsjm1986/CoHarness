@@ -625,8 +625,7 @@ export class SkillRegistry extends Service {
 
   /** Invalidate after a stale definition load, only while the exact registration that produced the entry is still live. */
   private invalidateEntry(entry: IndexedCandidate): void {
-    /* v8 ignore else -- A definition load can outlive the exact provider registration it selected. */
-    if (entry.layer.providers.get(entry.provider.name)?.provider === entry.provider) this.invalidateCache()
+    if (entry.layer.providers.get(entry.provider.name)?.order === entry.providerOrder) this.invalidateCache()
   }
 
   private scopeId(key: ScopeKey): number {

@@ -63,6 +63,27 @@ it('validates complete worker transcripts and bounded failures', async () => {
   await expect(readTranscript(new Response('broken'), 100)).rejects.toThrow()
 })
 
+it('preserves the transcript size error and releases the reader when cancellation rejects', async () => {
+  let cancelled = false
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new Uint8Array(2)) },
+    cancel() {
+      cancelled = true
+      throw new Error('cancel failed')
+    },
+  })
+  await expect(readTranscript(new Response(body), 1)).rejects.toThrow('byte limit')
+  expect(cancelled).toBe(true)
+  expect(body.locked).toBe(false)
+})
+
+it('releases the transcript reader when the body fails', async () => {
+  const failure = new Error('read failed')
+  const body = new ReadableStream<Uint8Array>({ start(controller) { controller.error(failure) } })
+  await expect(readTranscript(new Response(body), 100)).rejects.toBe(failure)
+  expect(body.locked).toBe(false)
+})
+
 it('contains stdout failures and primitive cancellation reasons while waiting for readiness', async () => {
   const c = child(), signal = new AbortController()
   const failed = readReady(c.handle, 100, signal.signal)

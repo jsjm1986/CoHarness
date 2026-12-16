@@ -4,9 +4,9 @@
  * The id is a random UUID persisted as a bare line in `.anonymous-user-id` inside the
  * harness home resolved by {@link resolveDshHome} (`$DSH_HOME` > `~/.dsh`),
  * and never derived from the hostname, network address, git remote, or any
- * other identifying source. It is scoped to the harness home, not the
- * machine: every process sharing one `$DSH_HOME` reports the same id, and
- * deleting the file mints a fresh identity on the next launch.
+ * other identifying source. Processes sharing a harness home reuse its persisted
+ * id. If persistence fails, a process can retain its own id for that run.
+ * Deleting the file mints a fresh identity on the next launch.
  *
  * Reads and writes are synchronous so boot-time and command consumers can
  * use one API. The result is memoized per resolved file path: one process

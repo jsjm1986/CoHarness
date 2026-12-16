@@ -1250,6 +1250,7 @@ describe('registry-global session archive', () => {
     })
     result.ctx.on('workspace/session-stop', ({ sessionId }) => { order.push(`stop:${sessionId}`) })
     result.ctx.on('workspace/session-stop', () => { throw new Error('job kill exploded') })
+    result.ctx.on('workspace/session-stop', () => { throw Object.create(null) as object })
     result.ctx.on('domain/changed', (change) => { if (change.table === '') order.push('write') })
     const warn = vi.spyOn(result.ctx.logger, 'warn').mockImplementation(() => {})
 
@@ -1261,6 +1262,7 @@ describe('registry-global session archive', () => {
     // because the caller already chose to stop what runs.
     expect(order).toEqual(['write', 'stop:busy'])
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('job kill exploded'))
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('unknown failure'))
 
     // A repeat resolves before stopping anything again.
     order.length = 0
@@ -1380,8 +1382,10 @@ describe('registry-global session archive', () => {
 
   it('omits archived ids whose headers disappeared without fabricating a root', async () => {
     const pool = storedPool([], { initialized: true, workspaceIds: [], archivedSessionIds: [SessionId('removed-header')] })
-    const result = await harness({ pool })
+    const result = await harness({ pool, sessions: [header('removed-header')] })
     try {
+      expect(await result.registry.archivedEntries()).toHaveLength(1)
+      result.setSessions([])
       expect(await result.registry.archivedEntries()).toEqual([])
       expect(result.registry.archivedSessionIds).toEqual(['removed-header'])
     } finally { await result.ctx.fiber.dispose() }

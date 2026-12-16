@@ -197,7 +197,7 @@ export type ProfileResolutionMode = 'link' | 'dual' | 'runtime'
  * Resolve a profile's directory under the Harness home.
  * @param name - the profile name (`dsh --profile <name>`).
  * @param home - the Harness home; defaults to {@link resolveDshHome}.
- * @returns the absolute profile directory (which may not exist yet).
+ * @returns the profile directory, absolute when the supplied home is absolute. The directory may not exist yet.
  */
 export function resolveProfileDir(name: string, home: string = resolveDshHome()): string {
   if (name === '' || name.includes('/') || name.includes('\\') || name === '.' || name === '..'

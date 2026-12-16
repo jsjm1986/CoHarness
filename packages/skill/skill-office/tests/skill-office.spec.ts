@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -15,6 +15,14 @@ vi.mock('node:sea', () => ({ isSea: vi.fn(() => false) }))
 
 const assets = fileURLToPath(new URL('../assets/', import.meta.url))
 const names = ['office', 'office-docx', 'office-export-pdf', 'office-pptx', 'office-recalculate', 'office-render', 'office-xlsx']
+
+async function writeTestSkills(root: string): Promise<void> {
+  for (const name of names) {
+    const directory = join(root, name)
+    await mkdir(directory)
+    await writeFile(join(directory, 'SKILL.md'), `---\ndescription: ${name}\n---\n# Instructions\n`)
+  }
+}
 
 describe('bundled Office skills', () => {
   it('keeps routing and authoring within the progressive context budgets', async () => {
@@ -111,11 +119,12 @@ describe('bundled Office skills', () => {
   it.each([
     ['description: "Quoted: description"', '\r\n', 'Quoted: description'],
     ['description: >-\n  Folded\n  description', '\n', 'Folded description'],
+    ['description: "  Keep spacing  "', '\n', '  Keep spacing  '],
   ])('parses frontmatter %s and leaves body metadata-like lines intact', async (header, newline, description) => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-office-metadata-'))
     const ctx = new Context()
     try {
-      await cp(assets, root, { recursive: true })
+      await writeTestSkills(root)
       const body = '# Office instructions\n\ndescription: instruction text'
       await writeFile(join(root, 'office-docx', 'SKILL.md'), `---\n${header}\n---\n\n${body}\n`.replaceAll('\n', newline))
       await ctx.plugin(SkillRegistry)
@@ -135,12 +144,12 @@ describe('bundled Office skills', () => {
     try {
       await ctx.plugin(SkillRegistry)
       expect(() => { SkillOffice.apply(ctx, { assetRoot: 'assets' }) }).toThrow('absolute directory')
-      await cp(assets, root, { recursive: true })
+      await writeTestSkills(root)
       await rm(join(root, 'office-docx', 'SKILL.md'))
       expect(() => { SkillOffice.apply(ctx, { assetRoot: root }) }).toThrow('SKILL.md')
       await writeFile(join(root, 'office-docx', 'SKILL.md'), '# Missing frontmatter\ndescription: body text\n')
       expect(() => { SkillOffice.apply(ctx, { assetRoot: root }) }).toThrow('has no YAML frontmatter')
-      for (const header of ['', 'null', 'scalar', 'name: office-docx', 'description: 3', 'description: ""']) {
+      for (const header of ['', 'null', 'scalar', 'name: office-docx', 'description: 3', 'description: ""', 'description: "   "']) {
         await writeFile(join(root, 'office-docx', 'SKILL.md'), `---\n${header}\n---\n# Instructions\n`)
         expect(() => { SkillOffice.apply(ctx, { assetRoot: root }) }).toThrow('has no description')
       }

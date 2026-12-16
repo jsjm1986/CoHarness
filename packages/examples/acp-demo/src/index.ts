@@ -33,7 +33,7 @@ const DEFAULT_PERSISTENCE_ROOT = './.sessions'
  * each agent the ACP bridge creates at `session/new`; `persona` is the
  * deployment persona (forwarded to the system-prompt plugin); `toolOrder` is
  * the explicit model-facing tool order (forwarded to the system-prompt plugin);
- * `tools` is the tool registry's config (its presentation `mode`, forwarded
+ * `tools` selects the tool executor (its `mode` is forwarded
  * through agent-spine-demo); `persistenceRoot` is the JSONL backend's directory.
  */
 export interface Config {

@@ -269,20 +269,6 @@ interface ComposedProfile {
   overlays: PatchOptions[]
 }
 
-/**
- * Load `name` and compose its effective patch stack: bundle layers in
- * `dsh.profile.bundles` order (a base-backed profile gets the base bundle's
- * platform-gated shell rows), the profile's user layer, the home-level user
- * layer (`$DSH_HOME/cordis.patch.yml` — machine-local preferences that apply
- * to every profile, so it outranks the per-profile layer), `--patch` overlays,
- * then the telemetry switch.
- * @param name - the profile name.
- * @param patchFiles - `--patch` overlay paths, in argv order.
- * @param resolutionMode - runtime lookup, disk links, or dual verification of both.
- * @param fromDefaultProfile - shipped template that replaces the named profile.
- * @param resolvedProfile - application-owned profile and installation.
- * @returns the profile and its patch layers.
- */
 /** Shipped agent-preset root: beside this app's own config, in both source and built layouts. */
 const SHIPPED_PRESET_ROOT = fileURLToPath(new URL('../config/agent-presets/', import.meta.url))
 
@@ -335,6 +321,20 @@ export function composeProfilePatches(layers: readonly PatchOptions[][]): PatchO
   return [...layers.flat(), ...(presetPatch === undefined ? [] : [presetPatch])]
 }
 
+/**
+ * Load `name` and compose its effective patch stack: bundle layers in
+ * `dsh.profile.bundles` order (a base-backed profile gets the base bundle's
+ * platform-gated shell rows), the profile's user layer, the home-level user
+ * layer (`$DSH_HOME/cordis.patch.yml` — machine-local preferences that apply
+ * to every profile, so it outranks the per-profile layer), `--patch` overlays,
+ * then the telemetry switch.
+ * @param name - the profile name.
+ * @param patchFiles - `--patch` overlay paths, in argv order.
+ * @param resolutionMode - runtime lookup, disk links, or dual verification of both.
+ * @param fromDefaultProfile - shipped template that replaces the named profile.
+ * @param resolvedProfile - application-owned profile and installation.
+ * @returns the profile and its patch layers.
+ */
 async function composeProfile(
   name: string,
   patchFiles: readonly string[],

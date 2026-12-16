@@ -27,7 +27,7 @@ export const inject = ['agents', 'tools', 'skills', 'workingDirectory']
 
 const DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH = 500
 /**
- * Durable provider and item records for one published session skill catalog. The catalog is a
+ * Durable names and descriptions for one published session skill catalog. The catalog is a
  * `catalog`-form context, so it records the entries it published beside the
  * model-facing prose: a consumer presenting the list must not re-parse the
  * `<available_skills>` block, whose framing exists for the model.
@@ -164,9 +164,9 @@ export function apply(ctx: Context, config: Config = {}): void {
   })
   ctx.tools.register(skillTool)
 
-  // User-explicit skill invocation: a claimed user message whose first line
-  // starts with `/<name>` naming a user-invocable skill is a deterministic
-  // load gesture. The rendered body enters this step as injected
+  // A direct user text block can name a user-invocable skill with a
+  // whitespace-delimited `/<name>` anywhere in the block. The rendered body
+  // enters this step as injected
   // instructions context appended after every other injection — background
   // first (workspace rules, runtime policy, the catalog), the material the
   // model must act on last, closest to its answer. Registration order makes

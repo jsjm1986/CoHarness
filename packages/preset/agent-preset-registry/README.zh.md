@@ -151,6 +151,8 @@ agent-presets:
 <a id="what-a-mount-rejects"></a>
 ## 挂载会拒绝什么
 
+条目诊断会列出顶层聚合错误的各项错误，以及原因链中其他聚合错误的成员。
+
 灾难恢复许可在文件 preset 与代码声明的 preset 导入前都会生效。许可生效期间，文件 preset 使用不可写的内存树；修改文件不能增加执行许可。未批准的行保持禁用，已批准软件包的字节变化会拒绝挂载。[app-boot 恢复检查](../../boot/app-boot/README.zh.md#previewing-the-effective-configuration) 定义密封组合规则。
 
 直接挂载的子树不会出现在 `ctx.loader.entries()` 中，因此没有任何启动审计能覆盖它。`mount()` 因此自行校验结果可用，并拒绝三种情况。

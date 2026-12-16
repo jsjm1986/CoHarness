@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/hooks/hook-protocol/README.md
 document:
-  en: 7a9550d7cab6a7698d8c61083d1282765145f7b8
-  zh: 22f5f13cf46d43aa8a4d9b5ea0f746047d61ea77
+  en: 24ec09d4cbf75cec141f665c92ed1a9b647afd36
+  zh: 13093a7ff53d6f2bc707d12b0bd0fbe2e7e654ad
 /:
   en: 3e8a2282afaf885d
   zh: 12c44435a8ea590b
@@ -21,8 +21,8 @@ document:
   en: aca1a6ffd36e0ab0
   zh: 839d5659a728a4fe
 /deepseek-ai-dsh-hook-protocol/primitives:
-  en: 790e9cad0d54ffe5
-  zh: fc457885690ff011
+  en: 034cfa13afa167a2
+  zh: 90ca51d92364d97d
 /deepseek-ai-dsh-hook-protocol/hook-session-events:
   en: 63110efe69f7c397
   zh: f411a50f0a86ee39

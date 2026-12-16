@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/lsp/tool-lsp/README.md
 document:
-  en: 32d7e4b4c9d02c2882efff87235a96833e00cfb6
-  zh: d581034cc31c3a8117d1a05e324836b84d78be0b
+  en: b5308d082c2296982caf55c7b046936eb6fed9ce
+  zh: d77e384e0622798dc7349e815efd3aa782d48af9
 /:
   en: e1b7ba3f757a48e2
   zh: 61495d48365178df
 /deepseek-ai-dsh-tool-lsp:
-  en: c15d3b3d3494ebdf
-  zh: eee53390b92ec5db
+  en: 0a8d6af3a1ecbc82
+  zh: 6e6143605996f059
 /deepseek-ai-dsh-tool-lsp/summary:
   en: 61f5312c56bdafcf
   zh: 1371bf41d5759adf

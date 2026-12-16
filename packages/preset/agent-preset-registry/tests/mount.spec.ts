@@ -280,7 +280,7 @@ describe('rejecting a composition that cannot be used', () => {
       throw new AggregateError([
         new Error('first member'),
         new Error('wrapped member', { cause: new AggregateError(['nested member'], 'nested aggregate') }),
-      ], 'aggregate rejection')
+      ], 'aggregate rejection', { cause: new AggregateError([new Error('additional cause')], 'secondary') })
     }
     await ctx.loader.root.update([
       { id: 'missing', name: 'cordis:missingBuiltin' },
@@ -291,7 +291,7 @@ describe('rejecting a composition that cannot be used', () => {
     expect(await inactiveRows(ctx.loader)).toEqual([
       'missing (cordis:missingBuiltin): never started',
       'string (cordis:stringFailure): string rejection',
-      'aggregate (cordis:aggregateFailure): aggregate rejection\n- first member\n- wrapped member\n  - nested member',
+      'aggregate (cordis:aggregateFailure): aggregate rejection\n- first member\n- wrapped member\n  - nested member\n- additional cause',
     ])
   })
 

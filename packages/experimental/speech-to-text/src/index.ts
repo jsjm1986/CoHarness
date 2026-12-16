@@ -165,7 +165,7 @@ export default class SpeechToText extends Service {
 
   /**
    * Read provider readiness and current user preferences together.
-   * @returns one detached complete observation.
+   * @returns a fresh observation whose read-only provider details and preparation state may be shared.
    */
   snapshot(): SpeechSnapshot {
     const section = this.scope?.get()

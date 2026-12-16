@@ -300,10 +300,10 @@ export class RemoteProcesses {
   }
 
   /**
-   * Observe the native managed range used for termination.
+   * Wait for an ordinary process range to exit or terminate a terminal reservation.
    * @param id - the started process reservation.
-   * @param signal - cancellation of this observation, leaving ownership intact.
-   * @returns whether the owned process range is empty.
+   * @param signal - cancels only the ordinary process wait.
+   * @returns the ordinary wait result, or `true` after terminal termination or previous completion.
    */
   async wait(id: SshProcessId, signal?: AbortSignal): Promise<boolean> {
     if (this.completed.has(id)) return true

@@ -65,7 +65,8 @@ export async function readReady(handle: SubprocessHandle, limit: number, signal:
 }
 
 /**
- * Decode a bounded worker HTTP response; malformed worker output fails the request.
+ * Decode a bounded worker HTTP response and release the reader on every exit.
+ * A failed cancellation preserves the byte-limit error.
  * @param response - private authenticated worker response.
  * @param limit - maximum bytes retained before JSON parsing.
  * @returns validated final transcript; marked input rejections throw SpeechInputError.
@@ -80,11 +81,13 @@ export async function readTranscript(response: Response, limit: number): Promise
       const { done, value } = await reader.read()
       if (done) break
       length += value.length
-      if (length > limit) throw new Error('Speech transcript exceeded its byte limit')
+      if (length > limit) {
+        await reader.cancel().catch(() => { /* Cancellation failure must not mask the size error. */ })
+        throw new Error('Speech transcript exceeded its byte limit')
+      }
       chunks.push(value)
     }
   } finally {
-    await reader.cancel()
     reader.releaseLock()
   }
   const value: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
@@ -189,7 +192,7 @@ export class SenseVoiceWorker {
 
   private runPreparation(run: (signal: AbortSignal) => Promise<void>, downloadSource?: string): void {
     if (this.preparing && this.preparing.downloadSource !== downloadSource) throw new Error('Cancel preparation before changing its download source')
-    if (this.preparing || this.worker) return
+    if (this.preparing || (this.worker && !this.worker.closed)) return
     this.lifetime.signal.throwIfAborted()
     const abort = new AbortController()
     const task = { abort, settled: Promise.resolve(), completed: false, downloadSource }
@@ -240,7 +243,7 @@ export class SenseVoiceWorker {
       if (this.pending === 0 && !this.lifetime.signal.aborted && this.config.idleTimeoutMs > 0) {
         this.idle = setTimeout(() => {
           this.tail = this.tail.then(async () => { await this.stop() })
-          void this.tail.catch((error: unknown) => { this.ctx.logger.warn('Speech worker idle cleanup failed', error) })
+            .catch((error: unknown) => { this.ctx.logger.warn('Speech worker idle cleanup failed', error) })
         }, this.config.idleTimeoutMs)
       }
     })

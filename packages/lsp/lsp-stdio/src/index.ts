@@ -21,7 +21,7 @@ import type {
   LspQueryResult,
 } from '@deepseek-ai/dsh-lsp'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
-import { abortable, abortError } from './abort.ts'
+import { abortable, abortError, allocateForQuery } from './abort.ts'
 import { canonicalizeWorkspace, readHostSource } from './host.ts'
 import type { HostWorkspace } from './host.ts'
 import { LspInstance } from './instance.ts'
@@ -73,7 +73,7 @@ export interface LspLocalServerConfig {
   maxStderrBytes?: number
   /** Largest source file this host will open (bytes). Default 4000000. */
   maxDocumentBytes?: number
-  /** Graceful `shutdown`/`exit` budget before escalation (ms). Default 5000. */
+  /** Time limit for a document close write and, separately, graceful shutdown (ms). Default 5000. */
   shutdownTimeoutMs?: number
   /** Request-cancel and SIGTERM→SIGKILL grace (ms). Default 2000. */
   killGraceMs?: number
@@ -363,7 +363,9 @@ class LocalLspProvider implements LspProvider {
       this.evictIfCurrent(workspaceKey, instance)
       this.assertActive(signal)
     }
-    const slot: { allocation: Promise<LspInstance>; instance?: LspInstance } = { allocation: this.createInstance(workspace, signal) }
+    const slot: { allocation: Promise<LspInstance>; instance?: LspInstance } = {
+      allocation: allocateForQuery(signal, this.lifetime.signal, owner => this.createInstance(workspace, owner)),
+    }
     this.instances.set(workspaceKey, slot)
     try {
       slot.instance = await slot.allocation

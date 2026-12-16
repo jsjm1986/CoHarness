@@ -246,7 +246,8 @@ export function apply(ctx: Context, config: Config): void {
           opening = internals.openBrowser(authenticatedUrl, lifetime.signal).catch((error: unknown) => {
             if (lifetime.signal.aborted) return
             const reason = error instanceof Error ? error.message : String(error)
-            console.error(`web-app: could not open the default browser because ${reason}; use the dsh web URL printed at startup`)
+            const hint = config.printUrl ? 'use the dsh web URL printed at startup' : 'open the web app manually'
+            console.error(`web-app: could not open the default browser because ${reason}; ${hint}`)
           })
         }
       }

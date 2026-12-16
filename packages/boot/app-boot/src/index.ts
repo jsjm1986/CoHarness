@@ -104,8 +104,9 @@ export {
 export { ResolutionRestartRequired } from './profile-resolution/resolver.ts'
 
 /**
- * Resolve the config to boot. Replay swaps a `cordis.yml` basename for
- * `cordis.snapshot.yml` in the same directory; every other mode keeps the path.
+ * Resolve the config to boot. Replay replaces a trailing `cordis.yml` or
+ * `cordis.yaml` with `cordis.snapshot.yml`, keeping any basename prefix.
+ * Other modes keep the requested filename.
  * @param configPath - the requested config path (absolute, or relative to `cwd`).
  * @param snapshotMode - the bin's `$DSH_SNAPSHOT` value; only `'replay'` swaps the
  *   basename.
@@ -324,7 +325,7 @@ export interface ProfileRecomposition {
  * @param patches Complete ordered patch list.
  * @param binName Diagnostic prefix.
  * @param options What the caller already did and requires.
- * @returns Diagnostics for unchanged pre-existing inactive entries, and the restart reason of a rejected publication.
+ * @returns Warnings for unchanged failures and optional entries waiting for services, or a restart reason with any restoration warnings.
  * @throws When the root Include is missing; the latest resolution cannot be read or published; preparation or the
  * Loader update rejects; or for a new or changed failure, an inactive required entry, a failed entry that ran, or a
  * healthy fiber whose disposal rejected.
@@ -342,7 +343,7 @@ export function recomposeProfile(
  * @param patches Complete ordered patch list.
  * @param binName Diagnostic prefix.
  * @param requiredIds Explicit enablement targets whose existing failures also reject reconciliation.
- * @returns Diagnostics for unchanged pre-existing inactive entries; new or changed failures reject.
+ * @returns Warnings for unchanged failures and optional entries waiting for services, including newly waiting entries.
  */
 export async function reconcileProfilePatches(
   ctx: Context, patches: PatchOptions[], binName: string, requiredIds: readonly string[] = [],
@@ -434,7 +435,7 @@ async function recompose(
       if (running.includes(failure.entry)) return true
       return !previousFailures.some(previous => sameFailure(previous, failure))
     })
-    if (introduced.length > 0) throw new Error(activationDiagnostic(binName, introduced, false).trimEnd())
+    if (introduced.length > 0) throw new Error(activationDiagnostic(binName, introduced, 'reload failed').trimEnd())
     for (const [index, result] of results.entries()) {
       if (result.status === 'rejected' && !previousFibers[index]?.failed) throw result.reason
     }
@@ -610,10 +611,10 @@ function anchorInsertedPluginNames(patches: PatchOptions[], file: string): Patch
 /**
  * Parse one loader patch list: a top-level YAML array of
  * `@deepseek-ai/cordis-plugin-include` `PatchOptions` (id-targeted config overrides and
- * `insert` lists, `!!js` expressions allowed). Every invalid field or value throws,
- * because a patch file that cannot be applied at all is a misconfiguration; a
- * single patch whose target row is absent stays a per-entry Loader warning, so
- * one overlay shared across surfaces does not have to match every tree.
+ * `insert` lists, `!!js` expressions allowed). Parsing rejects invalid YAML,
+ * a non-array root and entries that are not mappings. These checks do not
+ * validate every nested field. The Loader warns when a patch targets an
+ * absent row so an overlay can be shared across different trees.
  * @param binName - the diagnostic prefix on the thrown error.
  * @param file - the source path, quoted in errors.
  * @param content - the file's text.
@@ -1142,14 +1143,14 @@ function failureDetail(outcome: Extract<InactiveEntry['outcome'], { kind: 'faile
   return `${outcome.phase === undefined ? '' : `${outcome.phase}: `}${formatActivationError(outcome.error, stacks)}`
 }
 
-/** Render optional-only warnings without changing startup policy. */
+/** Keep optional startup warnings distinct from failures that reject a reload. */
 function activationDiagnostic(
   binName: string,
   failures: readonly InactiveEntry[],
-  stacks = true,
+  kind: 'warning' | 'reload failed' = 'warning',
 ): string {
   const noun = failures.length === 1 ? 'entry' : 'entries'
-  return `${binName}: warning: ${String(failures.length)} ${noun} did not activate\n${failures.map(failure => inactiveDiagnostic(failure, stacks)).join('\n')}\n`
+  return `${binName}: ${kind}: ${String(failures.length)} ${noun} did not activate\n${failures.map(failure => inactiveDiagnostic(failure, kind === 'warning')).join('\n')}\n`
 }
 
 /** Per-entry reload text, which people read through the Web UI and agents, so it carries error messages without stack frames. */
@@ -1302,7 +1303,7 @@ export async function boot(
       cause.startup = { configurationPath: absoluteConfigPath, messages: startupLogs }
       throw cause
     }
-    const detail = cause instanceof Error ? cause.message : String(cause)
+    const detail = cause instanceof Error ? cause.message : formatActivationError(cause)
     // A wrapper can carry an activation error whose original stack names the failed plugin.
     let deepest: unknown = cause
     const seen = new Set<Error>()

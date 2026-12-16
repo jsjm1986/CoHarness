@@ -43,7 +43,7 @@ interface Attempt {
   readonly revision: number
   status: WorktreeCleanup['status']
   cancelled: boolean
-  done: Promise<void>
+  readonly done: Promise<void>
 }
 
 /** Owns pending cleanup, gates directory entry into a checkout being removed, and drains before the service is released. */
@@ -136,18 +136,19 @@ export class WorktreeReclamation {
     // A cold Session's creations come from the persisted cache or its log, below.
     const owned = live === undefined ? undefined : this.host.projectionState(live)?.created.filter(creation => creation.owned)
     if (owned !== undefined && owned.length === 0) return
+    // A synchronous scheduled listener can wait on this revision before run() returns.
+    const completion = Promise.withResolvers<void>()
     const attempt: Attempt = {
-      revision: ++this.revision, status: 'scheduled', cancelled: false, done: Promise.resolve(),
+      revision: ++this.revision, status: 'scheduled', cancelled: false, done: completion.promise,
     }
     const previous = this.attempts.get(sessionId)
     if (previous !== undefined) previous.cancelled = true
     this.completed.delete(sessionId)
     this.attempts.set(sessionId, attempt)
     // run() settles every outcome into the attempt, so the task never rejects.
-    const task = this.run(sessionId, attempt, owned)
-    this.pending.add(task)
-    attempt.done = task.finally(() => {
-      this.pending.delete(task)
+    this.pending.add(attempt.done)
+    completion.resolve(this.run(sessionId, attempt, owned).finally(() => {
+      this.pending.delete(attempt.done)
       if (attempt.cancelled || this.attempts.get(sessionId) !== attempt) return
       this.completed.add(sessionId)
       if (this.completed.size > this.maxResults) {
@@ -157,7 +158,7 @@ export class WorktreeReclamation {
           this.attempts.delete(oldest.value)
         }
       }
-    })
+    }))
   }
 
   private notify(sessionId: SessionId, path: string, revision: number, status: WorktreeCleanup['status']): void {

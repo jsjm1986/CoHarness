@@ -509,7 +509,7 @@ function systemdMemoryValue(value: string, variable: string): string {
 
 function systemdCpuValue(value: string, variable: string): string {
   if (value !== 'infinity' && !/^[1-9][0-9]*(?:\.[0-9]+)?%$/u.test(value)) {
-    throw new Error(`${variable} must be a positive systemd percentage or infinity`)
+    throw new Error(`${variable} must be a systemd percentage of at least 1% or infinity`)
   }
   return value
 }

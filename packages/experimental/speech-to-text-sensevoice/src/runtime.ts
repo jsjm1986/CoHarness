@@ -86,7 +86,7 @@ async function verifyRuntime(config: Config, paths: RuntimePaths, lock: RuntimeL
  * Inspect existing models without downloading, writing files or starting the worker.
  * @param config - model paths and selected precision.
  * @param signal - provider cancellation or inspection deadline.
- * @returns cached paths when all files exist and managed assets match their pinned size and hash; otherwise undefined.
+ * @returns model paths and a resolved worker path if the model files exist and managed assets match their pins.
  */
 export async function inspectRuntime(config: Config, signal: AbortSignal): Promise<RuntimePaths | undefined> {
   const { lock, paths } = resolveRuntime(config)
@@ -153,7 +153,7 @@ export async function downloadAsset(asset: Asset, root: string, signal: AbortSig
  * @param config - model paths, precision, and download source policy.
  * @param signal - preparation cancellation or deadline.
  * @param report - Host-owned progress publisher.
- * @returns verified model and worker paths.
+ * @returns verified model paths and the resolved worker path.
  */
 export async function prepareRuntime(_ctx: Context, config: Config, signal: AbortSignal,
   report: (state: SpeechPreparationState) => void = () => {}): Promise<RuntimePaths> {

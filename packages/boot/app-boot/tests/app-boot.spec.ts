@@ -1245,6 +1245,16 @@ describe('boot', () => {
     })).rejects.toThrow(`${NAME}: host preparation failed: host refused`)
   })
 
+  it('preserves the host preparation stage and cause when a rejection has no string representation', async () => {
+    const cause: unknown = Object.create(null)
+    await expect(boot(NAME, join(tmp(), 'cordis.yml'), [], () => {
+      throw cause
+    })).rejects.toMatchObject({
+      message: NAME + ': host preparation failed: Could not display the failure reason.',
+      cause,
+    })
+  })
+
   it.each([false, true])('rejects and disposes when an error cause is cyclic (indirect: %s)', async (indirect) => {
     const failure = new Error('cyclic setup failure')
     const next = indirect ? new Error('nested failure', { cause: failure }) : failure

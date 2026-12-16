@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/preset/agent-preset-registry/README.md
 document:
-  en: 583944a87a1f55abf4ce866acbec9ad48d42c522
-  zh: 69cd0ee82ed44177301e7f4238f2a680e034763c
+  en: ec3d81dff1556e2a0be530af7dda9b64dbabf5a4
+  zh: 3e8c3e9da7da6b206145a14cbe8e389d70f04bb3
 /:
   en: d5ac01c9c587f150
   zh: 61495d48365178df
@@ -51,8 +51,8 @@ document:
   en: 4950f150f01edc08
   zh: 4ddb93c9386876d9
 /dsh-agent-preset-registry/what-a-mount-rejects:
-  en: 6cfcc40d3bda9eef
-  zh: 268ba82bf7b6d59c
+  en: a992a2b84dc534e8
+  zh: 0b9e31798b03eb75
 /dsh-agent-preset-registry/a-preset-file-is-an-input-never-a-persistence-target:
   en: 45fb7f549ed28713
   zh: 3304c389f7c59d60

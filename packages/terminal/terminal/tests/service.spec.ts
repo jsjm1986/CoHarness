@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { setImmediate } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
@@ -843,10 +843,28 @@ describe('TerminalSessionService ownership and lifecycle', () => {
       backends: Map<string, unknown>
       ownerCleanups: Map<Agent, unknown>
     }
-    // Teardown surfaces the close failure, but its finally still clears the
-    // backend and owner-cleanup registries instead of orphaning them.
+    // A failed close must not leave registrations behind.
     await expect(internal.disposeAll()).rejects.toThrow('failed to clean up PTY lifecycle')
     expect(internal.backends.size).toBe(0)
     expect(internal.ownerCleanups.size).toBe(0)
+  })
+
+  it('runs every detacher and preserves both close and detachment failures', async () => {
+    const ctx = await harness()
+    const service = ctx.terminals
+    const b = backend()
+    service.registerBackend(b.provider)
+    const owner = stubAgent(ctx, 'owner')
+    await ctx.agents.register(owner)
+    await service.spawn(owner, { type: 'stub' })
+    b.sessions[0]!.rejectClose = true
+    const failed = new Error('detach failed')
+    const last = vi.fn()
+    service['ownerCleanups'].set(stubAgent(ctx, 'first'), () => { throw failed })
+    service['ownerCleanups'].set(stubAgent(ctx, 'last'), last)
+    const error = await service['disposeAll']().catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(AggregateError)
+    expect((error as AggregateError).errors).toEqual(expect.arrayContaining([expect.any(AggregateError), failed]))
+    expect(last).toHaveBeenCalledTimes(1)
   })
 })

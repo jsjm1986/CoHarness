@@ -12,9 +12,8 @@ import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 
 /**
- * Well-known Windows PowerShell install locations plus PATH entries, newest
- * first. Explicitly parameterized (env) so resolution is a pure function of
- * its inputs on every platform.
+ * Consider known Windows install locations in priority order, then PATH
+ * entries in their original order. No version comparison is performed.
  * @param env - the environment to probe; defaults to the process environment.
  * @returns candidate `pwsh` executable paths in resolution order.
  */

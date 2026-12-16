@@ -39,7 +39,7 @@ Mount the skill provider beside the skill registry and `dsh-tool-skill`. The pro
 | `node` | Host Node.js | Standalone Node executable for operation skills; packaged carriers supply it explicitly. |
 | `cli` | Installed Kit CLI | Absolute CLI entry; `false` disables operation execution. |
 
-Invalid skill assets reject registration. Authoring instructions do not resolve renderer paths; loading operation instructions validates existing interpreter and CLI files without preparing engines. Bash or PowerShell owns approvals, sandboxing, cancellation, and output management. Resources and execution tools must refer to the same host.
+Invalid skill assets prevent registration. Each skill needs a YAML `description` containing at least one non-whitespace character. Authoring instructions do not resolve renderer paths. Loading operation instructions validates existing interpreter and CLI files without preparing engines. Bash or PowerShell owns approvals, sandboxing, cancellation, and output management. Resources and execution tools must refer to the same host.
 
 <a id="progressive-loading"></a>
 ### Progressive loading
