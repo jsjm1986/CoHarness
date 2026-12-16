@@ -55,6 +55,7 @@ import {
 } from './postgres/conversation-repository.ts'
 import type { PostgresInstanceRepository } from './postgres/instance-repository.ts'
 import type { PostgresCollaborationService } from './postgres/collaboration-service.ts'
+import { resolveVerification, type VerificationAccess } from './verification.ts'
 import { SshTargetError, type PostgresSshTargetService } from './postgres/ssh-target-service.ts'
 import { PluginStateError } from './plugin-state.ts'
 import { PeerBackupError } from './peer-backup-repository.ts'
@@ -185,6 +186,8 @@ interface RuntimeApiDependencies {
   desktops?: DesktopCoordinator
   /** Optional registered SSH targets; absent in standalone compositions without managed SSH. */
   sshTargets?: Pick<PostgresSshTargetService, 'resolveForRuntime'>
+  /** Additional project-specific qualifications for cross-host tool calls. */
+  verification?: VerificationAccess
   /** Optional durable plugin desired-state store; absent in compositions without PostgreSQL. */
   pluginState?: Pick<import('./plugin-state.ts').PostgresPluginState, 'readForSubject' | 'publishForSubject'> & Partial<Pick<import('./plugin-state.ts').PostgresPluginState,'verifyProfileForSubject'>>
   /** Optional durable plugin inventory store; absent in compositions without PostgreSQL. */
@@ -1050,7 +1053,9 @@ export function createRuntimeApiHandler(
           deps.context.nodeId, runtimeCurrent, deps.executionWatchAuthorizationTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
           url.searchParams.getAll('projectQuestions').length === 1 && url.searchParams.get('projectQuestions') === '1'
             && subject.target.kind === 'project' && subject.projectInternalId !== undefined && subject.target.runtimeId !== undefined
-            ? { organizationId: subject.organizationId, projectId: subject.target.id, runtimeId: subject.target.runtimeId, generation: subject.generation } : undefined)
+            ? { organizationId: subject.organizationId, projectId: subject.target.id, runtimeId: subject.target.runtimeId, generation: subject.generation } : undefined,
+          !!deps.verification?.hosts && subject.target.kind === 'project' && subject.projectInternalId !== undefined
+            && url.searchParams.getAll('verification').length === 1 && url.searchParams.get('verification') === '1')
         return true
       }
       if (pathname.startsWith('/internal/runtime/execution/') && req.method === 'POST') {
@@ -1122,6 +1127,8 @@ export function createRuntimeApiHandler(
           send(res, 200, await execution.authorizeTerminal(subject, (await currentAssertion(req, subject, true))!, deps.context.nodeId, value))
         } else if (action === 'terminal-check') {
           send(res, 200, await execution.checkTerminal(subject, deps.context.nodeId, value))
+        } else if (action === 'verification-host') {
+          send(res, 200, await resolveVerification(deps.verification, execution, subject, value))
         } else if (action === 'desktop-confirmation') {
           send(res, 200, await execution.desktopConfirmation(subject, (await currentAssertion(req, subject, true))!, deps.context.nodeId, value))
         } else if (action === 'desktop-confirm') {

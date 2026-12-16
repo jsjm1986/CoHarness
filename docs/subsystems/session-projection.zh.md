@@ -36,9 +36,8 @@ interface ProjectionDefinition<
    */
   init(header: SessionHeader, inheritedEventCount: SessionLogOffset): NoInfer<S>
   /**
-   * Pure transition: previous state + one committed event → next state. A
-   * unit uninterested in an event MUST return the same state reference — an
-   * unchanged reference (`Object.is`) produces zero downstream work.
+   * Return the same reference for unrelated events. After first publication an
+   * unchanged state reference lets the registry skip computing the view.
    * @param state - the state covering all prior events.
    * @param event - the next committed session event.
    * @returns the next state (same reference when the event is not the unit's).
@@ -73,23 +72,26 @@ interface ProjectionDefinition<
 
 ```ts type-equiv
 /**
- * One consistent read cut over every registered client-visible unit for one session.
- * `asOfSeq` is the shared watermark — the seq of the last event every value
- * reflects (`-1` for an empty log, mirroring `session/subscribed.lastSeq`).
+ * One read cut over every registered client-visible unit. A failed unit
+ * retains its accepted prefix at the sequence recorded in its metadata.
  */
 interface ProjectionSnapshot {
-  /** Seq of the last event the values reflect; -1 for an empty log. */
+  /** Last event in the selected log cut, or -1 for an empty log. */
   asOfSeq: SessionSeqCursor
-  /** Whole current client value per registered key. */
+  /** Whole client value at each unit's accepted prefix. */
   values: Partial<SessionProjectionMap>
+  /** Host-only progress, including units without a wire view. */
+  meta: Record<string, SessionStateMeta>
+  /** First failed visible fold. Inspect property presence because the thrown value may be undefined. */
+  error?: unknown
 }
 ```
 
 ```ts type-equiv
 /**
- * Change-feed listener: one unit's raw `view` result changed by `Object.is`
- * for one session. `value` is the schema-validated output; `seq` is the
- * unit's watermark at emission (the seq of the event that caused the change).
+ * A unit publishes its first observed value and subsequent changes to the raw
+ * view reference. The listener receives the validated value and the inclusive
+ * last sequence number of the committed event or atomic batch.
  */
 type ProjectionChangeListener = (
   session: Session,
@@ -99,11 +101,11 @@ type ProjectionChangeListener = (
 ) => void
 ```
 
-`snapshot(session)` 完全同步：载体在切出页面切片的同一 tick 内读取它，因此 `asOfSeq` 使两次读取使用同一个序号。它只返回客户端视图，并在返回前通过各单元的 `viewSchema` 校验。`stateOf(session, key)` 可在不计算无关视图的情况下读取一份实时 host 状态；调用方不得修改这一借用引用。每个已提交事件引起状态变化时，注册表会重新计算视图。只有原始客户端视图按 `Object.is` 比较也发生变化时才会通知监听者。状态未变时，`apply` 必须返回同一引用。
+`snapshot(session)` 同步读取截至 `asOfSeq` 的日志。每份视图都需通过 `viewSchema` 校验。某个单元处理失败时，`values` 和 `meta` 保留该单元上次成功的值和序号，其他单元继续更新。Host 用 `error` 记录首个可见单元的错误，给客户端的响应会省略失败单元。`stateOf(session, key)` 返回不可修改的借用状态，或抛出该单元的原始错误。
 
 ## 注册表：`ctx.sessionProjections`
 
-`SessionProjectionRegistry`（[签名](#ctxsessionprojections--sessionprojectionregistry)）拥有驱动权：一份 `session/event` 订阅、对每个已注册单元即时调用 `apply`，以及每会话每单元的水位线（watermark）cell。cell 惰性构建：在事件流过之后才注册的单元，或比注册表更早的会话，都在首次触达（事件或读取）时从 `init` 出发在内存日志上折叠。每次注册归调用方 fiber 所有。相同 key、相同 `stateVersion` 的注册方共用首个定义及其缓存，直到最后一方卸载。版本冲突时抛出异常。领域插件在 `ctx.inject(['sessionProjections'], …)` 下注册，因此不带注册表的 headless 组装完全不受影响。
+`SessionProjectionRegistry`（[签名](#ctxsessionprojections--sessionprojectionregistry)）与 `ctx.sessionData` 共享每个会话的状态，首次读取时重放历史事件。变更流发布首次观察到的值，此后按 `Object.is` 比较原始视图。每批提交只在最后一个序号发布一次，提前读取不会抑制通知。注册由调用方 fiber 持有，相同键和 `stateVersion` 的注册共享定义，直至最后一方卸载。版本冲突时抛出异常。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -209,7 +211,7 @@ Source: [`packages/session/session-projection-cache/src/index.ts`](../../package
 
 ### `ctx.sessionProjections` — `SessionProjectionRegistry`
 
-`ctx.sessionProjections`: the projection unit table and its drive. The service subscribes to `session/event` once; every committed event passes every registered unit's `apply` (eager drive). A changed state reference computes a client view, and the change feed is notified only when the raw view reference also changes. Cells build lazily — a unit registered after events flowed, or a session older than the registry, folds `init` over the in-memory log on first touch (event or read). Registration is an effect (disposer rides the calling fiber): an unloaded domain plugin's key disappears from snapshots and clients read it as capability absence. Domain plugins register under `ctx.inject(['sessionProjections'], …)` so headless assemblies without the registry stay unaffected. Registrants sharing a key share one unit and are counted: the same tool package mounted in N agent presets registers N times, and the key survives until the last one unloads.
+The projection registry shares host state with the Session data owner. Reads catch up each requested unit independently, leaving the last published view intact for comparison. An event or atomic batch publishes at most one change per visible key. Each registering fiber owns one reference to a unit. Its last withdrawal removes the key from future client snapshots.
 
 ```ts cordis-catalog
 /**
@@ -231,21 +233,18 @@ register< K extends keyof SessionProjectionMap, S extends SessionProjectionState
 register< K extends Exclude<keyof SessionProjectionStateMap, keyof SessionProjectionMap>, S extends SessionProjectionStateMap[K], >( definition: Omit<ProjectionDefinition<K, S>, 'wire'>, ): () => void
 
 /**
- * Subscribe to the change feed. The registration is an effect on the
- * calling context's fiber.
- * @param listener - called once per committed event for each client-visible unit whose state and raw view both change by `Object.is`.
+ * Subscribe to each visible unit's first observed value and subsequent raw
+ * view changes. The calling fiber owns this subscription.
+ * @param listener - receives each changed key once at the final sequence of a committed event or atomic batch.
  * @returns the exact disposer that unsubscribes.
  */
 onChanged(listener: ProjectionChangeListener): () => void
 
 /**
- * Subscribe to the event-level change feed. The registration is an effect on
- * the calling context's fiber. The listener runs synchronously inside the
- * committed event's `session/event` handling, once after every unit has been
- * driven and after every {@link onChanged} call for that event. If a unit or
- * an {@link onChanged} listener throws during that drive, the listener still
- * receives the changes made before the throw.
- * @param listener - called once per committed event that changed at least one client-visible unit's raw view by `Object.is`.
+ * Subscribe to grouped changes after per-key listeners. An atomic append batch
+ * produces a single notification at its final sequence number. If a view or
+ * per-key listener throws, the group still includes changes recorded so far.
+ * @param listener - receives each nonempty group of first values and later raw view changes in registration order.
  * @returns the exact disposer that unsubscribes.
  */
 onEventChanged(listener: ProjectionEventChangeListener): () => void
@@ -256,34 +255,30 @@ onEventChanged(listener: ProjectionEventChangeListener): () => void
  * @param session - the session whose state is read.
  * @param key - the registered unit key.
  * @returns current state, or `undefined` when the key is not registered.
+ * @throws the failed transition's original error when the unit has stopped.
  */
 stateOf<K extends keyof SessionProjectionStateMap>( session: Session, key: K, ): SessionProjectionStateMap[K] | undefined
 
 /**
- * One consistent cut over every registered client-visible unit for one session, read from
- * the watermark cache (missing cells fold lazily over the in-memory log).
- * Fully synchronous — every value and `asOfSeq` reflect the same log
- * position. Each value passes its unit's `viewSchema` before leaving.
- * @param session - the session whose projection values are read.
- * @returns the snapshot; `values` is empty when no client-visible unit is registered.
+ * Read visible values and host-only progress at one log cut. A stopped
+ * fold contributes its last accepted value and never suppresses another unit.
+ * @param subject - live Session or its read-only log.
+ * @param keys - selected registered keys, omitted to read all active keys.
+ * @returns host diagnostics and the schema-checked client values.
+ */
+getProjections(subject: Session | ReadonlySessionData, keys?: readonly string[] | ReadonlySet<string>): ProjectionSnapshot
+
+/**
+ * Read all registered projections and their progress at the current log end.
+ * @param session - Session whose current projections are requested.
+ * @returns the same host snapshot as getProjections(session).
  */
 snapshot(session: Session): ProjectionSnapshot
 
 /**
- * State-level checkpoint of every persisted unit for one session, read
- * from the watermark cache (missing cells fold lazily over the in-memory
- * log). This is the write side of the persisted projection cache: the
- * returned rows are the `(key → {ver, seq, val})` part of the durable
- * `(sessionId, key, ver, seq, val)`
- * rows. Every `val` is a DETACHED structured clone — never the live
- * cell reference: the watermark cache is this registry's authoritative
- * mutable state, and a caller reaching the live reference could corrupt
- * every subsequent snapshot and frame through it (plain JSON by the unit
- * contract, so the clone is total).
- * A released unit contributes the Session's last cell: the registry no
- * longer advances that cell, while a retained handle read still advances
- * it forward, so a writer running after a plugin unloads keeps that unit's
- * latest state; a Session that has no cell of it gets no row.
+ * Clone the last accepted state of every versioned unit, including private
+ * units registered directly with Session data. Released units keep their
+ * last known sequence number until a new registration replaces the unit.
  * @param session - the session whose unit states are checkpointed.
  * @returns one row per live key, plus one per released key with a cell for this Session.
  */
@@ -360,7 +355,7 @@ restore( checkpoint: ProjectionCheckpoint, events: readonly SessionEvent[], base
 hydrate( session: Session, checkpoint: ProjectionCheckpoint, events: readonly SessionEvent[], baseSeq: SessionLogOffset, ): ProjectionSnapshot
 ```
 
-Types: [Session](session.zh.md) · [SessionEvent](session.zh.md) · [SessionHeader](persistence.zh.md) · [SessionLogOffset](session.zh.md)
+Types: [ReadonlySessionData](session.zh.md) · [Session](session.zh.md) · [SessionEvent](session.zh.md) · [SessionHeader](persistence.zh.md) · [SessionLogOffset](session.zh.md)
 
 Source: [`packages/session/session-projection/src/index.ts`](../../packages/session/session-projection/src/index.ts)
 <!-- END GENERATED cordis-surface -->

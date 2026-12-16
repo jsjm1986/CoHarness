@@ -1,0 +1,52 @@
+- button "System prompt":
+  - img
+  - img
+  - text: System prompt
+- text: Verify the changes to src/app.ts with the test task on verification host 8. Stop if that machine is unavailable.
+- group "Message time and speed": "{{clock}}"
+- button "Copy":
+  - img
+- status: Completed
+- "button \"Completed in {{duration}}\" [expanded]":
+  - text: "Completed in {{duration}}"
+  - img
+- button "Called tools"
+- button "Context injection runtime-context":
+  - img
+  - img
+  - text: Context injection runtime-context
+- text: Failed
+- 'button "Tool call Error: The selected verification machine is unavailable to this operator."':
+  - img
+  - text: "Tool call Error: The selected verification machine is unavailable to this operator."
+- paragraph: Verification unavailable.
+- button "Copy":
+  - img
+- button "Branch into a new conversation":
+  - img
+- group "Turn time and speed":
+  - "button \"Ran for {{duration}}\"":
+    - img
+    - text: "Ran for {{duration}}"
+- group "Message time and speed": "{{clock}}"
+- textbox "Message COHARNESS"
+- button "Add images or documents":
+  - img
+- button "Choose from Documents":
+  - img
+- button "Commands":
+  - img
+- 'button "Access mode, current: Workspace write"': Workspace write
+- button "Select model, current DeepSeek-V4-Flash":
+  - text: DeepSeek-V4-Flash
+  - img
+- button "0% of context used": 0%
+- button "Send message" [disabled]
+- group "Session statistics":
+  - "button \"1 turn · 2 steps · {{throughput}} tok/s\"":
+    - img
+    - text: "1 turn · 2 steps{{throughput}} tok/s"
+  - button "27 tok · Cache hit 0%":
+    - img
+    - text: 27 tokCache hit 0%
+- separator "Adjust transcript content width"

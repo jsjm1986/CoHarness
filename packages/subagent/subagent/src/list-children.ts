@@ -24,6 +24,7 @@ import type { Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session
 import type { SessionInspection, SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import type { SessionProjectionCache } from '@deepseek-ai/dsh-session-projection-cache'
+import { subagentValues } from './catalog.ts'
 import { SubagentError } from './error.ts'
 import { isAgentName, joinAgentPath } from './names.ts'
 import type { SubagentCatalogEntry, SubagentIdentityProjection } from './projection-types.ts'
@@ -330,7 +331,7 @@ async function catalogEntriesOf(
   if (record === undefined) return undefined
   if (record.live !== undefined) {
     try {
-      return projections.snapshot(record.live).values.subagentCatalog
+      return subagentValues(projections.snapshot(record.live))?.subagentCatalog
     } catch {
       return undefined
     }
@@ -346,13 +347,13 @@ async function catalogEntriesOf(
   assertListingNotCancelled(signal)
   if (!sameLifecycle(inspected.meta, record.header)) return undefined
   try {
-    return projections.restore(
+    return subagentValues(projections.restore(
       {},
       inspected.events,
       SessionLogOffset(0),
       inspected.meta,
       inspected.inheritedEventCount,
-    ).snapshot.values.subagentCatalog
+    ).snapshot)?.subagentCatalog
   } catch {
     return undefined
   }
@@ -387,18 +388,18 @@ export async function resolveAgentPath(
   const readCatalog = async (id: SessionId): Promise<SubagentCatalogEntry[] | undefined> => {
     signal?.throwIfAborted()
     const live = sessions?.get(id)
-    if (live !== undefined) return projections.snapshot(live).values.subagentCatalog
+    if (live !== undefined) return subagentValues(projections.snapshot(live))?.subagentCatalog
     if (persistence === undefined) return undefined
     try {
       const inspected = await persistence.inspect(id, signal)
       signal?.throwIfAborted()
-      return projections.restore(
+      return subagentValues(projections.restore(
         {},
         inspected.events,
         SessionLogOffset(0),
         inspected.meta,
         inspected.inheritedEventCount,
-      ).snapshot.values.subagentCatalog
+      ).snapshot)?.subagentCatalog
     } catch (error) {
       if (error instanceof SubagentError) throw error
       signal?.throwIfAborted()

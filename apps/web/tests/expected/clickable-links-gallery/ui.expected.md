@@ -4,6 +4,8 @@
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
+  - button "Session status":
+    - img
   - button "Open right sidebar":
     - img
 - text: "Assemble the link gallery: write the report and styles, inspect the sources, and summarize."

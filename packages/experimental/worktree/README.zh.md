@@ -9,7 +9,9 @@ kind: "package-reference"
 
 ## 概述
 
-从本地提交创建隔离的检出目录，并在其中继续同一个 Session。每次操作创建新的具名分支，源检出目录保持不变。所有写入均受现有沙箱约束。离开检出目录会保留文件与分支。
+在受会话权限约束的工作树池中创建或进入检出目录。工作目录变化记录在本会话中，退出后保留分支和文件。
+
+`enter` 核对源仓库工作树池内的现有检出目录和双向 Git 路径。`exit` 让会话返回已记录的源目录并保留工作树。Web 面板可明确请求刷新远端基准。模型工具只解析本地引用。共享 Git 目录继续使用既有沙箱授权。
 
 ## 目录
 
@@ -38,7 +40,7 @@ kind: "package-reference"
 - name: '@deepseek-ai/dsh-experimental-tool-worktree'
 ```
 
-`ctx.worktrees.create(agent, { name?, from? }, signal?)` 创建新分支与检出目录，再通过 `ctx.workingDirectory.set` 进入规范化的检出目录。`from` 在创建前解析为本地提交，默认是 `HEAD`；暂存、未暂存、未跟踪以及被忽略的源文件均不复制。`baseCommit` 报告解析出的提交对象名称；仓库本地的替换引用仍作用于检出的内容。检出操作禁用已配置的 Git clean、smudge 和 process 过滤器，不修改仓库配置。分支或检出路径已存在时会报错。返回记录包含 `path`、`branch`、`baseCommit` 和 `repositoryRoot`。
+`ctx.worktrees.create(agent, { name?, from?, fetch? }, signal?)` 创建新分支与检出目录，再通过 `ctx.workingDirectory.set` 进入规范化的检出目录。`from` 在创建前解析为本地提交，默认是 `HEAD`；暂存、未暂存、未跟踪以及被忽略的源文件均不复制。`baseCommit` 报告解析出的提交对象名称；仓库本地的替换引用仍作用于检出的内容。检出操作禁用已配置的 Git clean、smudge 和 process 过滤器，不修改仓库配置。分支或检出路径已存在时会报错。返回记录包含 `path`、`branch`、`baseCommit` 和 `repositoryRoot`。
 
 默认检出目录是 `<current checkout root>/.agents/worktrees/<name>`。返回的 `repositoryRoot` 是调用方当前检出目录的顶层目录；如果它是链接检出目录，工作树父目录就嵌套在其中。自动生成的名称默认以 `dsh-` 开头。后缀由会话标识中首个 UUID 的前八位十六进制数字、连字符和四位随机十六进制数字组成。没有 UUID 时，后缀使用八位随机十六进制数字。仅当服务的分配操作创建了父目录时，服务才会写入内容为 `*` 加换行符的 `.gitignore`；已有文件与忽略规则保持不变。相对路径 `directory`、生成名称使用的 `namePrefix`、可执行程序与进程限制可在[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-experimental-worktree)中查阅。
 
@@ -50,13 +52,14 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-Git 与目录分配通过挂载的子进程及沙箱提供方执行，沿用调用 Session 的文件策略。创建操作不会扩大目标目录或共享 Git 管理目录的写权限。目录创建独占申请目标路径；取消或初始化失败可能留下已有产物，错误会包含其路径。服务销毁会中止待完成操作，并等待它们结束。
+Git 与目录分配通过挂载的子进程及沙箱提供方执行，沿用调用 Session 的文件策略。创建、恢复与归档清理都使用相应操作记录的源检出目录。使用 `workspace-write` 时，已有授权必须同时覆盖源检出目录和 Git 目录。关联工作树须指向 `<common>/worktrees/<name>`，且 `commondir` 和 `gitdir` 文件须与实际路径一致。校验不会授予写权限。切换 Session 工作目录时，工作区根目录保持不变。Windows 进程沙箱仍忽略额外目录授权。目录创建独占申请目标路径；取消或初始化失败可能留下已有产物，错误会包含其路径。服务销毁会中止待完成操作，并等待它们结束。
 
 | 源码 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 解析源提交、创建检出目录并发布新的工作目录 |
 | [`src/process.ts`](src/process.ts) | 约束字面参数、限制输出并等待进程终止 |
 | [`src/directory.ts`](src/directory.ts) | 申请目标目录并初始化新建工作树父目录的忽略文件 |
+| [`src/metadata.ts`](src/metadata.ts) | 根据源仓库和已有授权校验 Git 工作树登记信息 |
 
 
 </details>
@@ -88,7 +91,7 @@ Git 与目录分配通过挂载的子进程及沙箱提供方执行，沿用调�
 <a id="known-limitations-and-deferred-work"></a>
 
 - **保留产物**——离开工作树会保留其分支和文件。初始化失败也可能留下部分产物；移除、清理注册信息与删除分支由用户或其他消费方负责。
-- **仅限本地提交**——创建操作不会获取远端提交或部分克隆中缺失的对象、初始化子模块、安装依赖或复制未提交文件。Git 满足执行要求时，本地对象缺失会导致创建失败。
+- **远端基准** — 仅面板的显式刷新会执行远端获取，工作树工具只使用本地基准。
 - **过滤器处理前的内容**——检出时跳过已配置的过滤器，以避免执行仓库配置的程序或隐式下载。Git LFS 指针与加密 blob 保持存储时的形式；拉取实体内容或解密由用户另行执行。
 - **执行要求**——子进程提供方必须在与文件系统提供方相同的执行环境中提供 Git 与 Node。Git 必须识别 `GIT_NO_LAZY_FETCH`：Git 2.45 及 2.39.4、2.40.2、2.41.1、2.42.2、2.43.4、2.44.1 维护版本均支持；更早的版本会忽略该变量并继续执行而不报错，因此创建操作可能从 promisor 远程获取缺失的部分克隆对象。`git --no-lazy-fetch` 选项会拒绝这些版本，但它仅在 Git 2.45 及以后存在，也会拒绝上述已修补的维护版本。现有沙箱必须允许写入检出目录与共享 Git 元数据。
 

@@ -1,0 +1,55 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/client-ui-sidechat/README.md
+document:
+  en: 838c6b2ed610e12d6c701f70980bb538b27610eb
+  zh: 2d382c9027a3c8d44443ef6daca3eaaa435b3ab0
+/:
+  en: 481f83c61320882e
+  zh: 21b0b1623328d454
+/deepseek-ai-dsh-experimental-client-ui-sidechat:
+  en: 2198a208a9edb5ed
+  zh: 6f08013597ca0281
+/deepseek-ai-dsh-experimental-client-ui-sidechat/summary:
+  en: fb5808534abd873d
+  zh: 5ef9fc693629c29e
+/deepseek-ai-dsh-experimental-client-ui-sidechat/table-of-contents:
+  en: 46ca978457bc4fa8
+  zh: be7cd2774626cb26
+/deepseek-ai-dsh-experimental-client-ui-sidechat/use-this-package:
+  en: 7d788fe52c46b962
+  zh: 2a95755fca5b47b9
+/deepseek-ai-dsh-experimental-client-ui-sidechat/understand-the-implementation:
+  en: be6d5c2b98ddf3c0
+  zh: c840f7a8dca2875d
+/deepseek-ai-dsh-experimental-client-ui-sidechat/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-experimental-client-ui-sidechat/model-experience/side-conversation-policy-system-prompt:
+  en: cb7c1e2dfd664b2d
+  zh: 5aec6408b36a65d4
+/deepseek-ai-dsh-experimental-client-ui-sidechat/model-experience/side-conversation-policy-system-prompt/what-the-model-sees:
+  en: a5986db4fa8eb129
+  zh: c758a6b98f5db308
+/deepseek-ai-dsh-experimental-client-ui-sidechat/model-experience/side-conversation-policy-system-prompt/what-the-model-sees/active-sidechat-policy-section:
+  en: 0ad3c29bbaeec5de
+  zh: ef3cb21685ae8124
+/deepseek-ai-dsh-experimental-client-ui-sidechat/model-experience/side-conversation-policy-system-prompt/what-the-model-sees/withdrawal-notice-on-a-non-side-branch:
+  en: 34ba7c6f2cde9d42
+  zh: c8226095d3720624
+/deepseek-ai-dsh-experimental-client-ui-sidechat/model-experience/side-conversation-policy-system-prompt/what-the-model-sees/retirement-notice-on-plugin-unload:
+  en: bea69f7d48ef1919
+  zh: 2bd0ebe141ede259
+/deepseek-ai-dsh-experimental-client-ui-sidechat/model-experience/side-conversation-policy-system-prompt/token-effect:
+  en: c865e67e7e55e18b
+  zh: 95df58b151f4aad3
+/deepseek-ai-dsh-experimental-client-ui-sidechat/model-experience/side-conversation-policy-system-prompt/kv-cache-effect:
+  en: d278de3f9df613a6
+  zh: 3d059fc7d2ff372f
+/deepseek-ai-dsh-experimental-client-ui-sidechat/known-limitations-and-deferred-work:
+  en: bccd3befde47f395
+  zh: 96b270532722030f
+/deepseek-ai-dsh-experimental-client-ui-sidechat/known-limitations-and-deferred-work/dev-note:
+  en: b836f01bd0bceb4a
+  zh: 7aeea62eda52b83b

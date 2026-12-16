@@ -67,8 +67,8 @@ kind: "package-reference"
 | `headroomTokens` | `65536` | 路由请求输出预留之外的额外压力余量；必须为非负整数。 |
 | `retainRatio` | `0.16` | 以 `W − O` 的一部分表示逐字保留的近期对话；与 `retainTokens` 互斥。 |
 | `retainTokens` | — | 逐字保留的近期对话绝对预算；与 `retainRatio` 互斥，并且必须低于已解析阈值。 |
-| `summarizationProvider` | `''` | 与 `summarizationModel` 一起设置；空对使用最新已路由请求目标，再回退到 `AgentOptions` 对。 |
-| `summarizationModel` | `''` | 与 `summarizationProvider` 一起设置；空对使用最新已路由请求目标，再回退到 `AgentOptions` 对。 |
+| `summarizationProvider` | `''` | 与 `summarizationModel` 一起设置；两项都留空时，依次选择最近成功回复的模型、最近请求的目标和 `AgentOptions`。 |
+| `summarizationModel` | `''` | 与 `summarizationProvider` 一起设置；两项都留空时，依次选择最近成功回复的模型、最近请求的目标和 `AgentOptions`。 |
 | `maxTokens` | `headroomTokens`（`65536`） | 正数摘要输出上限，包含提供方计入的推理 token。显式模型上限覆盖显式全局上限；否则跟随解析后的余量。 |
 | `compactionRetries` | `1` | 压力仍高于阈值时，在首次压缩后进行的额外尝试次数。 |
 | `maxOverflowRetries` | `1` | 已确认上下文窗口溢出后的最大重试次数；`0` 只禁用恢复。 |
@@ -80,6 +80,8 @@ kind: "package-reference"
 ### 压缩运行时会发生什么
 
 最旧的平衡范围会被替换为一条摘要消息，近期尾部保持逐字不变；对话从摘要继续。操作会报告压缩了多少历史项以及估算释放的 token 数。如果没有任何内容可以安全压缩——例如整个对话就是一个不可分单元——则不会有任何改变，也不会向会话日志写入任何内容。如果没有模型可以撰写摘要（既未配置目标，也还没有已路由请求），压缩会失败并给出清晰错误，提示你配置摘要提供方与模型，或先路由一次请求。
+
+切换模型后发生上下文溢出时，若未单独配置摘要路由，自动恢复与手动压缩都优先选择最近成功回答的路由。失败的请求头不会替换该记录。重试对话时仍使用选定模型。
 
 ### 通过 /compact 按需压缩
 
@@ -93,6 +95,8 @@ kind: "package-reference"
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
+
+模型切换时，步骤前钩子会在输入仍可归还收件箱时检查目标模型的上下文窗口。`agent/request` 覆盖目标或输出预算时会重新检查。切换失败保留先前的请求头。
 
 <details>
 <summary>实现细节——点击展开</summary>
@@ -188,40 +192,19 @@ This is an automatically generated checkpoint condensing an earlier span of the 
 ##### 压缩指令（最终 user 消息）
 
 ```markdown
-You are now acting as a compaction engine for this AI coding assistant. Condense the conversation ABOVE into a structured checkpoint that lets another model resume the work with no loss of essential context.
+You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
 
-Output EXACTLY the Markdown structure below: keep every section, in order. Use terse bullets, not prose paragraphs. Write "(none)" for an empty section — never drop a section.
+Include:
+- Current progress and key decisions made
+- Important context, constraints, or user preferences
+- What remains to be done (clear next steps)
+- Any critical data, examples, or references needed to continue
 
-## Primary Request and Intent
-- [the user's original and evolving goals; quote verbatim where the exact wording matters]
+Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
 
-## Key Technical Concepts
-- [technologies, frameworks, patterns, and conventions in play]
+- Output only the checkpoint text: do not call any tool.
+- If the conversation contains an earlier <compacted-summary> block, preserve facts that are still true and merge newer information into this summary instead of copying it forward.
 
-## Files and Code
-- [exact path: why it matters, key changes or snippets]
-
-## Errors and Fixes
-- [error: how it was resolved, plus any related user feedback]
-
-## Pending Jobs
-- [explicitly requested work not yet completed]
-
-## Current Work
-- [precisely what was in progress at this checkpoint]
-
-## Next Step
-- [the single next action, directly in line with the most recent request, or "(none)"]
-
-## Critical Context
-- [decisions and their rationale, constraints, user preferences, open questions, data needed to continue]
-
-Rules:
-- Write concise English engineering prose. Preserve exact file paths, commands, error strings, identifiers, numeric values, function signatures, and syntax fragments.
-- Capture user feedback and explicit instructions faithfully, especially corrections.
-- Do NOT mention this summarization request or that the context was compacted.
-- Output only the checkpoint text: do not call any tool or take any other action.
-- If the conversation already contains a <compacted-summary> block, it is a PRIOR checkpoint. Do not copy it forward verbatim: preserve still-true facts, drop stale ones, and merge newer information into a single consolidated summary under the same structure.
 ```
 
 #### Token 影响

@@ -85,8 +85,11 @@ try {
         HGW_RESOURCE_SAMPLE_MS: '20', HGW_RESOURCE_STALE_MS: '30000',
         HGW_PERFORMANCE_ENABLED: 'false', // This fixture reserves stdout for its transcript.
       })
-      cfg.dshRepoRoot = fileURLToPath(new URL('../../../', import.meta.url))
-      cfg.dshCommand = [process.execPath, fileURLToPath(new URL('./personal-runtime-carrier.mjs', import.meta.url)), backend]
+      // Only the standalone carrier runs in the child. Keep the configured policy bundles and hash this runtime alone.
+      cfg.dshRepoRoot = await mkdtemp(join(root, 'carrier-'))
+      const carrier = join(cfg.dshRepoRoot, 'personal-runtime-carrier.mjs')
+      cpSync(new URL('./personal-runtime-carrier.mjs', import.meta.url), carrier)
+      cfg.dshCommand = [process.execPath, carrier, backend]
       const inspectPolicyArtifacts = scenario === 'current' && !administratorReplay
       if (inspectPolicyArtifacts) {
         previousUmask = process.umask(0o007)

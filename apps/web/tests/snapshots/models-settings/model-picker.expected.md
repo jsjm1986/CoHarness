@@ -15,5 +15,11 @@
     - listitem:
       - checkbox "MiniMax-M3" [checked]
       - text: MiniMax-M3
+    - listitem:
+      - checkbox "MiniMax-M3.1-Flash" [checked]
+      - text: MiniMax-M3.1-Flash
+    - listitem:
+      - checkbox "MiniMax-M4" [checked]
+      - text: MiniMax-M4
   - button "取消"
   - button "添加所选"

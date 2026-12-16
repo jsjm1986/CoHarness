@@ -43,15 +43,21 @@ export function WebSearchCard(props: WebSearchCardProps) {
       {state.apiSwitchAvailable && (
         <div className={styles.feature}>
           <label className={styles.toggleRow}>
+            <span>{t('webSearchRouteByModel')}</span>
+            <Switch checked={state.routeSearchByModel} label={t('webSearchRouteByModel')} disabled={disabled || state.apiSwitchBlocked}
+              onChange={(checked) => { props.edit('routeSearchByModel', String(checked)) }} />
+          </label>
+          <p className={styles.hint}>{t('webSearchRouteByModelHint')}</p>
+          <label className={styles.toggleRow}>
             <span>{t('webSearchUseSearchApi')}</span>
-            <Switch checked={searchApi} label={t('webSearchUseSearchApi')} disabled={disabled || state.apiSwitchBlocked}
+            <Switch checked={searchApi} label={t('webSearchUseSearchApi')} disabled={disabled || state.apiSwitchBlocked || state.routeSearchByModel}
               onChange={(checked) => { props.setSearchApi(checked) }} />
           </label>
           <p className={styles.hint}>
-            {t('webSearchUseSearchApiHint')}
+            {t(state.routeSearchByModel ? 'webSearchManualProviderHint' : 'webSearchUseSearchApiHint')}
             <a className={styles.link} href={t('webSearchSearchGuideUrl')} target="_blank" rel="noopener noreferrer">{t('webSearchSearchGuide')}</a>
           </p>
-          {searchApi ? (
+          {searchApi || state.routeSearchByModel ? (
             <>
               <label className={styles.toggleRow}>
                 <span>{t('webSearchQuestion')}</span>

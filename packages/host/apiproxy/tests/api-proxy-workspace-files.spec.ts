@@ -449,6 +449,28 @@ describe('workspaceFiles RPC', () => {
       .toMatchObject({ ok: false, error: { code: 'collaboration-forbidden' } })
   })
 
+  it('lists in-root directory links, reads their descendants and rejects a replaced or cyclic target', async () => {
+    const { api, root, session } = await harness({ authority: authority('ro') })
+    const outside = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-link-denied-')))
+    cleanups.push(() => { rmSync(outside, { recursive: true, force: true }) })
+    mkdirSync(join(root, 'inner'))
+    writeFileSync(join(root, 'inner', 'value'), 'inside')
+    writeFileSync(join(outside, 'value'), 'outside')
+    symlinkSync(join(root, 'inner'), join(root, 'alias'), 'junction')
+    symlinkSync(root, join(root, 'inner', 'back'), 'junction')
+    symlinkSync(outside, join(root, 'outside'), 'junction')
+    const list = async (path: string) =>
+      expectOk(await api.workspaceFiles.list(request({ sessionId: session.id, path }))).entries.map(row => row.name)
+    expect(await list('.')).toEqual(expect.arrayContaining(['alias', 'inner']))
+    expect(await list('.')).not.toContain('outside')
+    expect(await list('alias')).toEqual(['value'])
+    const readAlias = () => api.workspaceFiles.read(request({ sessionId: session.id, path: 'alias/value' }), new AbortController().signal)
+    expect(expectOk(await readAlias()).text).toBe('inside')
+    rmSync(join(root, 'alias'))
+    symlinkSync(outside, join(root, 'alias'), 'junction')
+    expect((await readAlias()).result).toMatchObject({ ok: false, error: { code: 'workspace-file/outside-workspace' } })
+  })
+
   it('rejects traversal, absolute paths, and symlinks', async () => {
     const { api, root, session } = await harness()
     writeFileSync(join(root, 'inside.txt'), 'ok')

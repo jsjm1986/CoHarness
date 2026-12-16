@@ -362,6 +362,7 @@ export class PtcWorkflowRun implements WorkflowRun {
       const outcome = await this.runtime.run(this.runtime.resolve({
         program: {
           'function-body': PROGRAM,
+          'scoped-repl': `await (async () => {\n${PROGRAM}\n})()`,
           repl: `await (async () => {\n${PROGRAM}\n})()`,
           script: `(async () => {\n${PROGRAM}\n})()`,
         }[this.runtime.programFormat],

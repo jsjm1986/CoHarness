@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { defaultDraftHistoryLimits, type DraftHistoryLimits } from './draft-history.ts'
 import type { NodeResourceBudgetConfig } from './node-resource-budget.ts'
 import type { RuntimeCapacityConfig } from './runtime-capacity.ts'
@@ -18,7 +19,20 @@ import { validTrustedProxy } from './login-source.ts'
 import { DEFAULT_SYSTEMD_PROJECT_SUPERVISOR } from './systemd-project-supervisor.ts'
 import { parseStewardRescueUrls } from './steward-rescue-url.ts'
 
+const windowDriver = z.strictObject({
+  helperPath: z.string().refine(value => hostPath.isAbsolute(value) && !/[\x00-\x1f]/u.test(value)),
+  helperSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+  applications: z.array(z.strictObject({
+    alias: z.string().regex(/^[a-zA-Z0-9_-]+$/u), selector: z.string().trim().min(1), identity: z.string().regex(/^[a-f0-9]{64}$/u),
+  })).min(1).refine(rows => new Set(rows.map(app => app.alias)).size === rows.length),
+  preview: z.boolean().default(false),
+})
+
 export interface GatewayConfig {
+  /** Optional, fixed verification tool package mounted in ordinary project runtimes only. */
+  verificationPackage?: string
+  /** Native single-window pilot. Requires a managed desktop and an explicit allowlist. */
+  windowDriver?: z.infer<typeof windowDriver>
   /** Exact operator-approved index URLs for project profiles. */
   projectPluginMarketIndexes: readonly string[]
   /** Operator policy governing package specs and registry hosts in managed profiles. */
@@ -298,7 +312,7 @@ export interface GatewayConfig {
    */
   desktopId?: string
   /**
-   * Absolute path of the provisioned Cua Driver MCP package directory
+   * Absolute path of the provisioned computer-use package directory
    * materialized into runtime profiles (HGW_DESKTOP_DRIVER_PACKAGE).
    */
   desktopDriverPackage: string
@@ -941,15 +955,29 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   if (desktopId !== undefined && (desktopId === '' || desktopId.length > 256 || /[\u0000-\u001f\u007f]/u.test(desktopId))) {
     throw new Error('HGW_DESKTOP_ID must be 1–256 characters without control characters')
   }
+  if (env.HGW_VERIFICATION_HOSTS !== undefined && !['on', 'off'].includes(env.HGW_VERIFICATION_HOSTS)) {
+    throw new Error('HGW_VERIFICATION_HOSTS must be on or off')
+  }
+  const verificationPackage = env.HGW_VERIFICATION_HOSTS === 'on'
+    ? join(releaseRoot ?? dshRepoRoot, 'packages/experimental/tool-verify-host') : undefined
+  let windowConfig: GatewayConfig['windowDriver']
+  if (env.HGW_CUA_WINDOW !== undefined) {
+    if (!desktopId || [env.HGW_DESKTOP_DRIVER_PACKAGE, env.HGW_DESKTOP_DRIVER_COMMAND, env.HGW_DESKTOP_DRIVER_ARGS].some(value => value !== undefined)) {
+      throw new Error('HGW_CUA_WINDOW needs HGW_DESKTOP_ID and exclusive use of the desktop driver slot')
+    }
+    try { windowConfig = windowDriver.parse(JSON.parse(env.HGW_CUA_WINDOW)) }
+    catch { throw new Error('Invalid HGW_CUA_WINDOW helper, SHA-256, application pins or preview flag') }
+  }
+  const driverPath = windowConfig ? 'packages/experimental/cua-window' : 'packages/experimental/computer-use-cua-driver-mcp'
   const releaseDesktopDriverPackage = releaseRoot === undefined
     ? undefined
-    : join(releaseRoot, 'packages/experimental/computer-use-cua-driver-mcp')
+    : join(releaseRoot, driverPath)
   if (releaseDesktopDriverPackage !== undefined && env.HGW_DESKTOP_DRIVER_PACKAGE !== undefined) {
     requireReleasePath(env.HGW_DESKTOP_DRIVER_PACKAGE, releaseDesktopDriverPackage, 'HGW_DESKTOP_DRIVER_PACKAGE')
   }
   const desktopDriverPackage = releaseDesktopDriverPackage
     ?? normalizedAbsolutePath(env.HGW_DESKTOP_DRIVER_PACKAGE
-      ?? join(dshRepoRoot, 'packages/experimental/computer-use-cua-driver-mcp'))
+      ?? join(dshRepoRoot, driverPath))
   if (!hostPath.isAbsolute(desktopDriverPackage)) {
     throw new Error('HGW_DESKTOP_DRIVER_PACKAGE must be an absolute path')
   }
@@ -1210,6 +1238,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     pushDeliveryLeaseMs,
     desktop,
     desktopId,
+    verificationPackage,
+    windowDriver: windowConfig,
     desktopDriverPackage,
     desktopDriverCommand,
     desktopDriverArgs,

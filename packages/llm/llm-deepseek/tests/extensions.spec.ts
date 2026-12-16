@@ -196,3 +196,22 @@ describe('Messages request extensions', () => {
     expect(warnings).toEqual([])
   })
 })
+
+it('drops a revoked field before transport without committing it or following redirects', async () => {
+  const ctx = await boot()
+  const accept = vi.fn()
+  const canSend = vi.fn(() => false)
+  ctx.deepseekLlmApiExtensions.register('dsh_messages_test', {
+    prepare: (request) => {
+      expect(request.endpoint).toBe('https://messages.example.test/root')
+      return { value: { value: 'blocked' }, canSend, accept }
+    },
+  })
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(sse(textEvents)))
+  vi.stubGlobal('fetch', fetch)
+  expect((await assemble(ctx.llm.stream(options()))).assembler.finish.kind).toBe('stop')
+  expect(canSend).toHaveBeenCalledOnce()
+  expect(fetch.mock.calls[0]?.[1]?.redirect).toBe('error')
+  expect(sentBody(fetch)).not.toHaveProperty('dsh_messages_test')
+  expect(accept).not.toHaveBeenCalled()
+})

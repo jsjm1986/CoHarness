@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ForgeBranches } from '../src/client/WorktreeToggle.tsx'
 /** New Session worktree option: when it shows, why it is disabled, the optimistic checkbox, the base menu, and a running creation. */
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +9,7 @@ import menuCss from '@deepseek-ai/dsh-client-ui-primitives/src/Menu.module.css'
 import { en, zh } from '../src/client/locales.ts'
 import type { PanelSnapshot } from '../src/client/source.ts'
 import { WorktreeToggle } from '../src/client/WorktreeToggle.tsx'
-import type { ForgeBranches, ForgeCheckoutState, ForgePanelState, ForgePanelWorktree, ForgeWorktreeBlocker } from '../src/types.ts'
+import type { ForgeCheckoutState, ForgePanelState, ForgePanelWorktree, ForgeWorktreeBlocker } from '../src/types.ts'
 import { creation, failure, ready, worktree } from './client-fixtures.client.ts'
 
 afterEach(() => {
@@ -92,7 +93,7 @@ describe('WorktreeToggle visibility', () => {
     const b = option(ready())
     b.publish(editable())
     expect(b.checkbox().checked).toBe(false)
-    b.publish(ready({ worktree: worktree({ editable: false, request: { from: 'main' } }) }))
+    b.publish(ready({ worktree: worktree({ editable: false, request: { name: null, from: 'main' } }) }))
     expect(b.view.container.innerHTML).toBe('')
   })
 })
@@ -111,8 +112,8 @@ describe('WorktreeToggle checkbox', () => {
   })
 
   it.each(['read-only', 'outside-writable-root'] as const)('keeps the selected base visible after %s blocks a request until it is withdrawn', async (blocker) => {
-    const b = option(editable({ request: { from: 'release' } }))
-    b.publish(editable({ blocker, request: { from: 'release' } }))
+    const b = option(editable({ request: { name: null, from: 'release' } }))
+    b.publish(editable({ blocker, request: { name: null, from: 'release' } }))
     expect(b.checkbox().checked).toBe(true)
     expect(b.checkbox().disabled).toBe(false)
     expect(b.checkbox().closest('label')?.hasAttribute('data-disabled')).toBe(false)
@@ -130,10 +131,10 @@ describe('WorktreeToggle checkbox', () => {
   })
 
   it('preserves a HEAD base while blocked and restores the selected branch menu when permission returns', () => {
-    const b = option(editable({ blocker: 'read-only', request: { from: null } }))
+    const b = option(editable({ blocker: 'read-only', request: { name: null, from: null } }))
     expect(b.view.getByRole('button', { name: en['worktree.baseHead'] })).toBeTruthy()
-    b.publish(editable({ blocker: 'read-only', request: { from: 'release' } }))
-    b.publish(editable({ request: { from: 'release' } }))
+    b.publish(editable({ blocker: 'read-only', request: { name: null, from: 'release' } }))
+    b.publish(editable({ request: { name: null, from: 'release' } }))
     expect(b.base()?.textContent).toBe('From release')
     expect(b.checkbox().checked).toBe(true)
   })
@@ -192,7 +193,7 @@ describe('WorktreeToggle checkbox', () => {
     expect(b.checkbox().disabled).toBe(true)
     expect(b.base()?.textContent).toBe('From main')
 
-    b.publish(editable({ request: { from: 'main' } }))
+    b.publish(editable({ request: { name: null, from: 'main' } }))
     await act(async () => { answer.resolve(true) })
     expect(b.checkbox().checked).toBe(true)
     expect(b.checkbox().disabled).toBe(false)
@@ -204,7 +205,7 @@ describe('WorktreeToggle checkbox', () => {
     expect(b.view.getByText(`${en['checkout.detached']} · 0a1b2c3`)).toBeTruthy()
     await act(async () => { fireEvent.click(b.checkbox()) })
     expect(b.request).toHaveBeenCalledWith(null)
-    b.publish(ready({ worktree: worktree({ editable: true, request: { from: null } }) }, { branch: null }))
+    b.publish(ready({ worktree: worktree({ editable: true, request: { name: null, from: null } }) }, { branch: null }))
     expect(b.base()?.textContent).toBe(en['worktree.baseHead'])
   })
 
@@ -218,7 +219,7 @@ describe('WorktreeToggle checkbox', () => {
   })
 
   it('withdraws an open request and shows the current branch until the Host answers', async () => {
-    const b = option(editable({ request: { from: 'release' } }))
+    const b = option(editable({ request: { name: null, from: 'release' } }))
     expect(b.checkbox().checked).toBe(true)
     expect(b.base()?.textContent).toBe('From release')
     const answer = deferred<boolean>()
@@ -240,12 +241,12 @@ describe('WorktreeToggle checkbox', () => {
 
 describe('WorktreeToggle base branch menu', () => {
   it('names the current branch for a request from HEAD', () => {
-    const b = option(editable({ request: { from: null } }))
+    const b = option(editable({ request: { name: null, from: null } }))
     expect(b.base()?.textContent).toBe('From main')
   })
 
   it('sits before the checkbox and opens below its anchor, aligned to the anchor\'s right edge', async () => {
-    const b = option(editable({ request: { from: 'main' } }))
+    const b = option(editable({ request: { name: null, from: 'main' } }))
     const anchor = b.base()
     if (anchor === null) throw new Error('no base branch anchor')
     expect(anchor.compareDocumentPosition(b.checkbox()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -260,7 +261,7 @@ describe('WorktreeToggle base branch menu', () => {
   })
 
   it('lists the local branches, marks the current and the chosen one, and requests another base', async () => {
-    const b = option(editable({ request: { from: 'main' } }))
+    const b = option(editable({ request: { name: null, from: 'main' } }))
     const answer = deferred<ForgeBranches | undefined>()
     b.branches.mockReturnValueOnce(answer.promise)
     fireEvent.click(b.base()!)
@@ -274,16 +275,29 @@ describe('WorktreeToggle base branch menu', () => {
     const menu = screen.getByRole('menu')
     expect(within(menu).getByText(en['worktree.baseMenu'])).toBeTruthy()
     const items = within(menu).getAllByRole('menuitem')
-    expect(items.map(item => item.textContent)).toEqual([`main${en['worktree.currentBranch']}`, 'release', 'feat/x'])
-    expect(items.map(item => item.matches(`.${menuCss.selected}`))).toEqual([true, false, false])
+    expect(items.map(item => item.textContent)).toEqual([`main${en['worktree.currentBranch']}`, 'release', 'feat/x', en['worktree.name']])
+    expect(items.map(item => item.matches(`.${menuCss.selected}`))).toEqual([true, false, false, false])
 
     fireEvent.click(items[1]!)
     expect(b.request).toHaveBeenCalledWith('release')
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
+  it('keeps a custom branch on base changes and submits a new name only after explicit save', async () => {
+    const b = option(editable({ request: { name: 'dsh/topic', from: 'main' } }))
+    fireEvent.click(within(await openMenu(b)).getByRole('menuitem', { name: 'release' }))
+    expect(b.request).toHaveBeenLastCalledWith('release', 'dsh/topic')
+    fireEvent.click(within(await openMenu(b)).getByRole('menuitem', { name: en['worktree.name'] }))
+    const field = screen.getByRole('textbox', { name: en['worktree.name'] })
+    expect(field).toHaveProperty('value', 'dsh/topic')
+    fireEvent.change(field, { target: { value: 'feature/demo' } })
+    expect(b.request).toHaveBeenCalledOnce()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en['settings.save'] })) })
+    expect(b.request).toHaveBeenLastCalledWith('main', 'feature/demo')
+  })
+
   it('closes without a request when the chosen base is selected again', async () => {
-    const b = option(editable({ request: { from: 'release' } }))
+    const b = option(editable({ request: { name: null, from: 'release' } }))
     const menu = await openMenu(b)
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'release' }))
     expect(b.request).not.toHaveBeenCalled()
@@ -291,7 +305,7 @@ describe('WorktreeToggle base branch menu', () => {
   })
 
   it('closes from its anchor and on Escape', async () => {
-    const b = option(editable({ request: { from: 'main' } }))
+    const b = option(editable({ request: { name: null, from: 'main' } }))
     await openMenu(b)
     fireEvent.click(b.base()!)
     expect(screen.queryByRole('menu')).toBeNull()
@@ -304,7 +318,7 @@ describe('WorktreeToggle base branch menu', () => {
   })
 
   it('stays closed when the branches cannot be read', async () => {
-    const b = option(editable({ request: { from: 'main' } }))
+    const b = option(editable({ request: { name: null, from: 'main' } }))
     b.branches.mockResolvedValueOnce(undefined)
     await act(async () => { fireEvent.click(b.base()!) })
     expect(screen.queryByRole('menu')).toBeNull()
@@ -315,13 +329,13 @@ describe('WorktreeToggle base branch menu', () => {
 
 describe('WorktreeToggle while the worktree is created', () => {
   it('freezes the checkbox and the base branch until the creation fails, which leaves both open to change', () => {
-    const b = option(editable({ request: { from: 'main' }, creation: creation() }))
+    const b = option(editable({ request: { name: null, from: 'main' }, creation: creation() }))
     expect(b.checkbox().checked).toBe(true)
     expect(b.checkbox().disabled).toBe(true)
     expect(b.checkbox().closest('label')?.hasAttribute('data-disabled')).toBe(true)
     expect(b.base()?.disabled).toBe(true)
 
-    b.publish(editable({ request: { from: 'main' }, failure: failure() }))
+    b.publish(editable({ request: { name: null, from: 'main' }, failure: failure() }))
     expect(b.checkbox().checked).toBe(true)
     expect(b.checkbox().disabled).toBe(false)
     expect(b.checkbox().closest('label')?.hasAttribute('data-disabled')).toBe(false)

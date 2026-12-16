@@ -33,6 +33,7 @@ import { auditWorkflowState, compareWorkflowGolden as compareOrRefreshGolden, ne
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/reference-composer', import.meta.url))
 const MENU_EXPECTED = join(SNAPSHOT_DIR, 'menu.expected.md')
 const ORDER_EXPECTED = join(SNAPSHOT_DIR, 'order.expected.md')
+const DRAFT_EXPECTED = join(SNAPSHOT_DIR, 'drag.expected.md')
 const MODE = webSnapshotMode()
 const SOURCE_SESSION_ID = 'reference-source-session'
 const TARGET_SESSION_ID = 'reference-order-target-session'
@@ -253,6 +254,59 @@ describe.skipIf(MODE === 'record')('web e2e: file and session references through
     }
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
-    await assertFixtureInventory(SNAPSHOT_DIR, ['menu.expected.md', 'order.expected.md'])
+    await assertFixtureInventory(SNAPSHOT_DIR, ['menu.expected.md', 'order.expected.md', 'drag.expected.md'])
   })
+
+  it('quotes and drags into the same unsent draft, then opens the source beside that Session', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-session-drop'))
+    const target = page.locator(`[data-row-key^="session:"][data-row-key*="${TARGET_SESSION_ID}"]`)
+    await target.click()
+    const input = page.locator('[data-composer-card] textarea').first()
+    await input.fill('My draft')
+    const toggle = page.locator('[data-session-panel-toggle]').first()
+    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+    const panel = page.locator('[data-session-panel]')
+    await panel.waitFor({ state: 'visible' })
+    expect(await panel.textContent()).toContain(TARGET_SESSION_ID)
+    await toggle.click()
+    await panel.waitFor({ state: 'hidden' })
+    const body = page.locator('[data-quote-source="user"]').filter({ hasText: 'Research notes' }).first()
+    await body.evaluate((element) => {
+      const selection = document.getSelection()!
+      selection.removeAllRanges()
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      selection.addRange(range)
+    })
+    await page.locator('[data-quote-action]').click()
+    await expect.poll(() => input.inputValue()).toContain('My draft\n\n> Research notes')
+    await input.fill('My draft')
+    const source = page.locator(`[data-row-key^="session:"][data-row-key*="${SOURCE_SESSION_ID}"]`)
+    const order = () => page.locator('[data-row-key^="session:"]').evaluateAll(rows => rows.map(row => row.getAttribute('data-row-key')))
+    const before = await order()
+    await source.dragTo(input, { targetPosition: { x: 25, y: 10 } })
+    await expect.poll(() => input.inputValue()).toContain(SOURCE_SESSION_ID)
+    const after = await input.inputValue()
+    expect(after.startsWith('My draft ')).toBe(true)
+    const row = await source.boundingBox()
+    if (row === null) throw new Error('Missing source Session row')
+    await page.mouse.move(row.x + 12, row.y + row.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(row.x + 48, row.y + row.height / 2, { steps: 4 })
+    const zone = page.locator('[data-session-drop-zone]')
+    await zone.waitFor({ state: 'visible' })
+    await zone.hover()
+    await zone.hover()
+    await page.mouse.up()
+    const sidebar = page.locator('[data-sidebar-chat]')
+    await sidebar.getByText('Research context for the reference menu.').waitFor()
+    expect(await order()).toEqual(before)
+    expect(await input.inputValue()).toBe(after)
+    await compareOrRefreshGolden(DRAFT_EXPECTED, [
+      `Draft before sidebar opens: ${after.trimEnd()}`,
+      `Source in sidebar: ${await sidebar.locator('[data-quote-source="user"]').first().innerText()}`,
+      `Selected draft after drop: ${(await input.inputValue()).trimEnd()}`,
+    ].join('\n'), MODE)
+    expect(tripwire.pageErrors).toEqual([])
+  }, 45_000)
 })

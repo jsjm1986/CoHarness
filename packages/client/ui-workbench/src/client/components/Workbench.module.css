@@ -285,6 +285,9 @@
 .fileBrowserPath button:hover, .fileBrowserPath button:focus-visible { color: var(--dsw-alias-label-primary); text-decoration: underline; }
 .fileBrowserPath button[aria-current='page'] { color: var(--dsw-alias-label-primary); font-weight: 500; }
 .fileBrowserList { display: flex; max-height: 55vh; flex-direction: column; gap: 2px; overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
+.fileBrowserRow { display: flex; align-items: center; gap: var(--dsw-space-2); }
+.fileBrowserRow > :last-child { flex-shrink: 0; }
+.fileBrowserRow .fileBrowserEntry { min-width: 0; overflow-wrap: anywhere; flex: 1; }
 .fileBrowserEntry { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-primary); text-align: left; cursor: pointer; transition: background-color var(--dsw-motion-duration-micro, 0.14s) var(--dsw-motion-ease-standard, var(--ds-ease-in-out)); }
 .fileBrowserEntry small { margin-left: auto; color: var(--dsw-alias-label-caption); font-size: 11px; font-variant-numeric: tabular-nums; }
 .fileBrowserEntry:hover, .fileBrowserEntry:focus-visible { background: var(--dsw-alias-interactive-bg-hover); }

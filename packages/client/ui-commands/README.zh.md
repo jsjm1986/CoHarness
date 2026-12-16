@@ -49,6 +49,8 @@ kind: "package-reference"
 <a id="popup-availability"></a>
 ## 弹层可用性
 
+弹窗搜索对名称做模糊匹配和排序，对详情做子串匹配。`fuzzy-label` 模式只匹配名称。已有命令提供方可以保留 `searchMode` 与 `rankByName` 选项。
+
 弹层选项可以禁用并说明原因，指针和键盘选择都会拒绝这些选项。业务 spec 可以订阅已捕获选项的失效通知。该订阅仅在自身弹层打开时存在，也只关闭自身弹层；关闭、替换、成功选择或作用域释放都会清理订阅。重新打开时获取最新选项，不建立另一套目录缓存。
 
 <a id="model-experience"></a>

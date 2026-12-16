@@ -54,6 +54,24 @@
       "path": "../../subagent/subagent"
     },
     {
+      "path": "../../util/time"
+    },
+    {
+      "path": "../../util/timeout"
+    },
+    {
+      "path": "../../preset/agent-preset-registry"
+    },
+    {
+      "path": "../../mcp/mcp-manager"
+    },
+    {
+      "path": "../../interaction/permission-presets"
+    },
+    {
+      "path": "../../fs/fs"
+    },
+    {
       "path": "../../../vendor/cordis"
     },
     {

@@ -49,6 +49,7 @@
     { "path": "./packages/api/remote-access/tsconfig.client.json" },
     { "path": "./packages/util/crypto" },
     { "path": "./packages/util/values" },
+    { "path": "./packages/util/text-search" },
     { "path": "./packages/util/workspace-path" },
     // Shared leaf: web e2e boots the real host webserver (fixture + real-host
     // smoke policy). webserver has zero workspace deps and no cordis merge,
@@ -133,10 +134,15 @@
     { "path": "./packages/experimental/client-ui-forge/tsconfig.client.json" },
     { "path": "./packages/experimental/client-ui-claude-code-mods" },
     { "path": "./packages/experimental/client-ui-cot-translation/tsconfig.client.json" },
+    { "path": "./packages/experimental/client-ui-read-aloud" },
+    { "path": "./packages/experimental/client-ui-sidechat/tsconfig.client.json" },
+    { "path": "./packages/experimental/client-ui-slot-inspector" },
     { "path": "./packages/experimental/inspector/tsconfig.client.json" },
+    { "path": "./packages/experimental/session-auto-resume/tsconfig.client.json" },
     { "path": "./packages/experimental/session-inspector" },
     { "path": "./packages/experimental/client-ui-voice-input" },
     { "path": "./packages/experimental/speech-to-text" },
+    { "path": "./packages/experimental/timeline/tsconfig.client.json" },
     { "path": "./apps/web" }
   ]
 }

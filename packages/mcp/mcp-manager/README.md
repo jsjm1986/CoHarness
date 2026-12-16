@@ -69,11 +69,14 @@ A profile’s `cordis.patch.yml` replaces the entry’s complete `servers` map. 
 | `transport` | required | `stdio` or `streamable-http` |
 | `command` / `args` / `env` / `cwd` | — | stdio: executable, arguments, extra child env, working directory |
 | `url` / `headers` | — | streamable-http: endpoint URL and extra request headers |
+| `toolLoading` | `eager` | Use `on-demand` to let each Agent load tools by name |
 | `enabled` | `true` | Durable intent: `false` unmounts the instance and keeps the entry |
 | `startupTimeoutMs` | `30,000` | Positive whole milliseconds for template resolution, negotiation, connection, and initial tool discovery |
 | `toolCallTimeoutMs` / `closeTimeoutMs` / `reconnect` | mcp-client defaults | Per-server overrides |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-mcp-manager) is the exhaustive source for every accepted field.
+
+To control one server independently, insert a row named `@deepseek-ai/dsh-mcp-manager/server` beside the manager. Give it a unique `id` and set `config.serverName` alongside the transport fields. Use the row’s `disabled` flag to stop it. A duplicate server name or an `enabled` field rejects that row. Existing dictionary entries keep their own `enabled` switches.
 
 ### Managing configured servers
 
@@ -104,6 +107,8 @@ export function apply(ctx: Context): void {
 `register(name, entry)` accepts every configured-entry field except `enabled` and applies the same validation. A registration lasts for the calling plugin's lifetime: disabling or uninstalling the plugin through the plugin manager unloads it, and the registration's disposal unmounts the server and withdraws its tools before the plugin's disposal settles. Values the server resolved stay in the credentials provider. A registered name must differ from every configured entry and every other registration; the registration and a later settings write both refuse a collision. Settings does not edit registered entries.
 
 ### Observing and recovering
+
+`ctx.mcpManager.whenSettled(signal)` waits for the current first connection attempts. Failed, disabled and reconnecting servers have settled. Cancellation returns the names still connecting and leaves the connections running.
 
 `ctx.mcpManager.list()` returns each server's `name`, `configured` flag, and live `status`, listing configured entries before registered ones. The list includes removed entries whose cleanup is still pending or failed, with `configured: false`; a cleanup failure retains the row until the Host restarts. Cleanup status retains the first diagnostic and reports `closeConfirmed: false` if any instance or probe could not confirm closure. Published status changes emit `mcp-manager/status` while the manager is live, including cleanup failures after an entry's removal. Lifecycle operations do not wait for listeners; synchronous throws and returned promise rejections are logged without skipping other listeners.
 
@@ -137,6 +142,7 @@ This section explains the design decisions and points at the code; the observabl
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | The service: schema, validation, registrations, reconcile, restart, probe, watch, status registry |
+| [`src/entry.ts`](src/entry.ts) and [`src/server-row.ts`](src/server-row.ts) | Shared settings and the per-server Loader plugin |
 | [`src/types.ts`](src/types.ts) | The status union, list view, and the `mcp-manager/status` event declaration (`./types`) |
 
 ### Lifecycle notes

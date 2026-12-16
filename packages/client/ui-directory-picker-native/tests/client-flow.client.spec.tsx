@@ -42,9 +42,11 @@ describe('directory-picker-native client half', () => {
 
   it('fills both directory-flow holes for declarations before or after apply, and leaves with its fiber', async () => {
     const before = await bench()
+    const registerFactory = vi.spyOn(before.slots, 'registerFactory')
     before.declare()
     const fiber = before.ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
+    expect(registerFactory).toHaveBeenCalledWith(expect.objectContaining({ name: 'directory.browser.native', scope: 'root' }), NativeDirectoryFlow)
     for (const hole of HOLES) expect(before.slots.entries(hole)).toHaveLength(1)
     // Registry-contribution disposal proof: the fiber going down empties the holes.
     await fiber.dispose()
@@ -63,7 +65,7 @@ describe('directory-picker-native client half', () => {
     b.declare()
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const duplicate = b.ctx.plugin({ inject: [...inject], apply })
-    await expect(duplicate.await()).rejects.toThrow(/already has a registration/)
+    await expect(duplicate.await()).rejects.toThrow('slot factory "directory.browser.native" already has a definition')
     for (const hole of HOLES) expect(b.slots.entries(hole)).toHaveLength(1)
   })
 

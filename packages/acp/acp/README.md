@@ -65,6 +65,10 @@ Committed-message output intentionally trades token-by-token latency for a clean
 <a id="lifecycle"></a>
 ## Lifecycle
 
+When a prompt ends before step admission, ACP withdraws only its returned message and pending model selection. A subsequent prompt cannot replay that failed request.
+
+For a new session the filesystem service resolves the requested working directory to the process path before the Agent opens. Restoring a saved session preserves its directory history.
+
 If admission rejects without an error value, the bridge reports that the prompt was not queued and releases the slot for a retry.
 
 Client disconnect and Cordis disposal share one memoized teardown. The bridge first rejects new sessions and prompts, cancels and quiesces prompt admission, agent activity, and ordered output delivery, then drains continuable descendants only below this connection's exact owned Agents before disposing those handles in parallel and awaiting every result before reporting any failure. Other frontends sharing the Context retain their continuable forests and admission. An ACP-only plugin reload therefore leaves no orphan agent.

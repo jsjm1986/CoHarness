@@ -43,7 +43,7 @@ async function setup(mode: 'native' | 'ptc', names: string[]) {
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(SkillRegistry)
   await ctx.plugin(ToolSkill)
-  await ctx.plugin(SkillOffice)
+  await ctx.plugin(SkillOffice, { legacySkills: true })
   if (mode === 'ptc') await ctx.plugin(SkillProgram)
   const adapter = new MockAdapter([
     ...names.map((name, index) => mode === 'native'

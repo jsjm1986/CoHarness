@@ -15,7 +15,7 @@ import { loadWorkbenchCatalog, type WorkbenchCatalog, type WorkbenchConversation
 import type { LegacyWorkbenchRestore, WorkbenchRestoreOptions } from '../layout-restore.ts'
 import { ScopeTile } from './ScopeTile.tsx'
 import css from './Workbench.module.css'
-import { WorkspaceFileBrowser, type ListWorkspaceDirectory, type OpenWorkspaceResource } from './WorkspaceFileBrowser.tsx'
+import { WorkspaceFileBrowser, type InsertWorkspaceFile, type ListWorkspaceDirectory, type OpenWorkspaceResource } from './WorkspaceFileBrowser.tsx'
 
 /** Initial and user-requested increments of visible chooser rows. */
 const CONVERSATION_PAGE_SIZE = 50
@@ -42,6 +42,7 @@ interface Actions {
   ) => Promise<LegacyWorkbenchRestore | void>
   catalogUnavailable?: () => void
   setMode: (mode: ConversationViewportMode) => void
+  insertWorkspaceFile?: InsertWorkspaceFile
   listWorkspaceDirectory?: ListWorkspaceDirectory
   openWorkspaceResource?: OpenWorkspaceResource
   /** Provider availability for the addressed Session's runtime, evaluated at render time. */
@@ -72,7 +73,7 @@ export function WorkbenchToolbar({
   readProjectDisplay, moreComputers, catalogAuthority, catalogUnavailable, setMode, listWorkbenches,
   currentWorkbench, needsCatalogRestore, switchWorkbench, createWorkbench, renameWorkbench,
   duplicateWorkbench, deleteWorkbench,
-  listWorkspaceDirectory, openWorkspaceResource, filesAvailable, openFiles, t,
+  listWorkspaceDirectory, insertWorkspaceFile, openWorkspaceResource, filesAvailable, openFiles, t,
 }: Props) {
   const { pickerOpen, replace, browser, workbenchMenuOpen } = useStore(state => state)
   const sessions = useSessions(s => s)
@@ -234,6 +235,7 @@ export function WorkbenchToolbar({
   const browserLabels = {
     close: t('previewClose'), title: t('files'), root: browserScope ?? t('filesRoot'), up: t('filesUp'),
     loading: t('previewLoading'), empty: t('filesEmpty'), directory: t('filesDirectory'),
+    insert: t('filesInsert'), insertFailure: t('filesInsertFailure'),
     truncated: t('filesTruncated'), error: t('createError'), reload: t('previewReload'),
   }
   const allocatedRuntimes = catalog?.personalRuntimes ?? (catalog?.activeRuntime.kind === 'personal' ? [catalog.activeRuntime] : [{ kind: 'personal' as const }])
@@ -477,6 +479,8 @@ export function WorkbenchToolbar({
           key={`${browser.runtimeTarget.kind}:${browser.runtimeTarget.kind === 'project' ? String(browser.runtimeTarget.projectId) : 'base'}:${browser.sessionId}`}
           sessionId={browser.sessionId}
           runtimeTarget={browser.runtimeTarget}
+          cwd={browser.cwd}
+          insert={insertWorkspaceFile}
           list={listWorkspaceDirectory}
           open={openWorkspaceResource}
           close={actions.closeBrowser}

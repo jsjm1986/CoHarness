@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/terminal/terminal-bash/README.md
 document:
-  en: 04ab1e9619b870e839b489d40d687a1b25b4e22c
-  zh: e21018768ab49485e5a2978d1f9905d787fc827b
+  en: 69bb0944d365212fa8a0dea1410a786055dc9970
+  zh: 16fe6748cd68ef80e38c053f439c39e28f3c0771
 /:
   en: 7451cb97579aa088
   zh: 836bff293fae7bd3
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-terminal-bash/use-this-package:
-  en: d8e828f8e99fe4f1
-  zh: 75c5823fe6364a11
+  en: d5fea2c6f680060c
+  zh: b427555c19d55298
 /deepseek-ai-dsh-terminal-bash/use-this-package/when-to-choose-it:
   en: f4304ced55e55d4f
   zh: 739d7a16691e4cc0

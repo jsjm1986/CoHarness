@@ -54,13 +54,28 @@
           - text: 模型目录 已自定义模型目录
           - button "恢复默认模型"
           - button "获取可用模型"
+          - button "上移模型 1" [disabled]:
+            - img
+          - button "下移模型 1":
+            - img
           - textbox "模型 ID 1":
             - /placeholder: 模型 ID
-            - text: acme-large
+            - text: acme-efficient
           - textbox "显示名称 1":
             - /placeholder: 显示名称
           - button "容量 1"
           - button "删除模型 1"
+          - button "上移模型 2":
+            - img
+          - button "下移模型 2" [disabled]:
+            - img
+          - textbox "模型 ID 2":
+            - /placeholder: 模型 ID
+            - text: acme-large
+          - textbox "显示名称 2":
+            - /placeholder: 显示名称
+          - button "容量 2"
+          - button "删除模型 2"
           - button "添加模型"
       - button "取消"
       - button "保存"

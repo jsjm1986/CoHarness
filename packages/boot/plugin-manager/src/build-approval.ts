@@ -118,12 +118,14 @@ export async function readPendingBuilds(dir: string): Promise<string[]> {
 /** Persist approval without running scripts; the caller holds the profile manifest lock.
  * @param dir Current profile directory.
  * @param names Explicit `allowBuilds` keys from the pending build list.
+ * @param confirm Recheck the caller’s authority after reading the pending policy and before saving.
  * @throws If a key is no longer pending or allowBuilds contains YAML anchors or aliases; no approvals are written.
  */
-export async function approveBuilds(dir: string, names: readonly string[]): Promise<void> {
+export async function approveBuilds(dir: string, names: readonly string[], confirm?: () => Promise<void>): Promise<void> {
   const { document, pending } = await readPolicy(dir)
   if (names.some(name => !pending.includes(name))) throw new ManagementFailure('stale-approval')
   if (names.length === 0) return
+  await confirm?.()
   for (const name of names) document.setIn(['allowBuilds', name], true)
   await writeFileAtomic(join(dir, 'pnpm-workspace.yaml'), String(document), { mode: 0o600 })
 }

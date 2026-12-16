@@ -1,5 +1,5 @@
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
-import type { ToolExecutionInput } from '@deepseek-ai/dsh-tools'
+import type { ToolExecution, ToolExecutionInput } from '@deepseek-ai/dsh-tools'
 import * as PtcToolExecutor from '@deepseek-ai/dsh-tool-executor-ptc'
 import { PtcExecutor, CodeRunFailedError, CodeResetFailedError } from '../src/index.ts'
 import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
@@ -19,7 +19,7 @@ import ToolRuntime, { RUN_CODE_NAME, TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH,
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { JsonSchemaNode, PostToolDecision, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { Agent, AgentCancelCause } from '@deepseek-ai/dsh-agent'
-import SessionStore, { Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import SessionStore, { SESSION_FORMAT_VERSION, Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import ApprovalService, { type ApprovalOutcome, type ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { SessionEventMap } from '@deepseek-ai/dsh-session'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -207,6 +207,32 @@ it('logs detached frozen nested metadata without changing the binding value or l
 })
 
 describe('mode-aware wire contribution', () => {
+  it('refuses direct private and unknown calls before policy, and correlates nested calls with their execution host', async () => {
+    const { ctx, runtime } = await setup()
+    const id = SessionId('ptc-parent')
+    const session = Session.create(id, [], { version: SESSION_FORMAT_VERSION, id, createdAt: 1, isSeeded: false, sshTarget: 78, cwd: '/remote' })
+    const agent = { ctx, session } as Agent
+    registerEcho(ctx)
+    const calls: ToolExecution[] = []
+    ctx.on('tools/pre-execute', (execution, next) => {
+      calls.push(execution)
+      return next()
+    })
+    for (const name of ['echo', 'absent']) {
+      const result = await executeCall(ctx, { name, agent, callId: ToolCallId('direct'), arguments: {}, signal: testToolSignal })
+      expect(result.error?.info?.code).toBe('UNKNOWN_TOOL')
+    }
+    expect(calls).toEqual([])
+    runtime.behavior = async request => ({ logs: [], value: await request.bindings[0]!.functions.echo!({ value: 'sample' }) })
+    expect((await runCode(ctx, 'return await tools.echo({ value: "sample" })', { agent })).isError).toBe(false)
+    expect(calls).toHaveLength(2)
+    const [outer, nested] = calls
+    expect(outer?.host).toEqual({ id: '78', cwd: '/remote' })
+    expect(nested?.parent).toEqual({ token: outer?.token, host: outer?.host })
+    expect(nested?.host).toBe(outer?.host)
+    expect(nested?.definition).toBe(ctx.tools.getBinding('echo', agent))
+  })
+
   it('shares conditional admission with SDK bindings and rejects a replaced cached binding', async () => {
     const { ctx, runtime, systemPrompt } = await setup({ mode: 'ptc' })
     try {
@@ -322,6 +348,9 @@ describe('mode-aware wire contribution', () => {
   it("mode 'ptc' contributes exactly [run_code] plus the SDK section declaring the other tools", async () => {
     const { ctx, systemPrompt } = await setup({ mode: 'ptc' })
     registerEcho(ctx)
+    expect(ctx.tools.getAll().map(tool => tool.name)).toEqual([RUN_CODE_NAME])
+    expect(ctx.tools.get('echo')).toBeUndefined()
+    expect(ctx.tools.getBinding('echo')).toBeDefined()
     const assembly = await systemPrompt.assemble()
     expect(assembly.tools.map(tool => tool.name)).toEqual([RUN_CODE_NAME])
     const sdk = assembly.sections.find(section => section.name === 'tools:sdk')
@@ -2277,6 +2306,73 @@ describe('the run_code dispatch bridge', () => {
     })
     expect(runtime.lastRequest).toBeUndefined()
     expect(calls).toEqual([])
+  })
+
+  it('aborts in-flight nested calls immediately when the binding signal aborts before runtime.run settles', async () => {
+    const { ctx, runtime } = await setup({ mode: 'ptc' })
+    onTestFinished(() => ctx.fiber.dispose())
+    const entered = Promise.withResolvers<undefined>()
+    const aborted = Promise.withResolvers<undefined>()
+    ctx.tools.register(defineContentToolFixture({
+      name: 'slow', description: 'Wait for abort.', parameters: {},
+      async execute(_args, exec) {
+        exec.signal.addEventListener('abort', () => { aborted.resolve(undefined) }, { once: true })
+        entered.resolve(undefined)
+        await aborted.promise
+        return []
+      },
+    }))
+    runtime.behavior = async (request) => {
+      const evalController = new AbortController()
+      const slowCall = request.bindings[0]!.functions.slow!({}, evalController.signal)
+      const slowExpectation = expect(slowCall).rejects.toThrow('run is over')
+      await entered.promise
+      evalController.abort('execution timed out during execution (100ms)')
+      expect(request.signal?.aborted).toBe(true)
+      await aborted.promise
+      await slowExpectation
+      return { logs: [], error: { kind: 'timeout', message: 'execution timed out during execution (100ms); retained variables were preserved' } }
+    }
+    const result = await runCode(ctx, 'program')
+    expect(result.error).toMatchObject({ info: { code: 'CODE_RUN_FAILED' } })
+    expect(result.error?.message).toContain('code run failed (timeout): execution timed out during execution (100ms); retained variables were preserved')
+  })
+
+  it('keeps the completion and marks partial output on successful programs', async () => {
+    const { ctx, runtime } = await setup({ mode: 'ptc' })
+    onTestFinished(() => ctx.fiber.dispose())
+    runtime.behavior = async () => ({ logs: ['kept'], value: 42, outputTruncated: true })
+    const result = await runCode(ctx, 'program')
+    expect(result.value).toEqual({ logs: ['kept'], result: 42, outputTruncated: true })
+    expect(result.content).toEqual([{ type: 'text', text: 'kept\n42\nProgram completed. Output was truncated. Check current state before repeating an action.' }])
+  })
+
+  it('marks a partial log before reporting a runtime failure', async () => {
+    const { ctx, runtime } = await setup({ mode: 'ptc' })
+    onTestFinished(() => ctx.fiber.dispose())
+    runtime.behavior = async () => ({
+      logs: ['kept'], error: { kind: 'exception', message: 'failed' }, outputTruncated: true,
+    })
+    const result = await runCode(ctx, 'program')
+    expect(result.error).toEqual({
+      message: 'code run failed (exception): failed\nCaptured output:\nkept\nOutput was truncated.',
+      info: { name: 'CodeRunFailedError', code: 'CODE_RUN_FAILED' },
+    })
+  })
+
+  it('keeps the cancellation identity when output was truncated before cancellation', async () => {
+    const { ctx, runtime } = await setup({ mode: 'ptc' })
+    onTestFinished(() => ctx.fiber.dispose())
+    const controller = new AbortController()
+    runtime.behavior = async () => {
+      controller.abort('stopped')
+      return { logs: ['kept'], error: { kind: 'abort', message: 'stopped' }, outputTruncated: true }
+    }
+    const result = await runCode(ctx, 'program', { signal: controller.signal })
+    expect(result.error).toEqual({
+      message: 'tool call aborted\nOutput was truncated.',
+      info: { name: 'AbortError', code: TOOL_ABORTED },
+    })
   })
 
   it('reports cancellation after rejecting a late binding without dispatching it', async () => {

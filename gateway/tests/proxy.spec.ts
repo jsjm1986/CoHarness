@@ -120,6 +120,8 @@ async function setup(withPrincipal = false, env: Record<string, string> = {}, la
   const portFile = join(root, 'child-port')
   const port = await runtimeRelay(portFile, dispose => { cleanup.push(dispose) })
   const cfg = testConfig(root, { HGW_USERS_ROOT: join(root, 'users'), HGW_READINESS_TIMEOUT_MS: '10000', HGW_INSTANCE_PORT_BASE: String(port), ...env })
+  // The echo child has no workspace dependencies. Stamp its own root while retaining the real policy bundles.
+  cfg.dshRepoRoot = mkdtempSync(join(root, 'echo-runtime-'))
   cfg.dshCommand = [process.execPath, '-e', ECHO_DSH, '{port}', portFile]
   const deps: GatewayDeps = {
     cfg,

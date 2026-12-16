@@ -1,0 +1,5 @@
+- button "Cancel":
+  - img
+- img "Recording…"
+- button "Stop and transcribe":
+  - img

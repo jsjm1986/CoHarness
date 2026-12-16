@@ -45,6 +45,8 @@ The list belongs to the ONE agent session that called the tool. There is no suba
 
 `allowParallelInProgress` is required: every composition must choose whether several todos may be `in_progress` at once. It is a deployment choice, not a fixed rule: whether concurrent active tasks are legitimate depends on runtime concurrency the tool cannot observe. Use `true` for agents that may fan out work and `false` to enforce the single-active discipline.
 
+With Session projections mounted, `reminder.enabled: true` requests a list review after `reminder.intervalSteps` completed assistant messages without a Todo update or reminder. It defaults to off, with an interval of 64 steps. `reminder.maxReminderChars` limits the entire message to 16,384 UTF-16 code units by default. A shortened list starts with the first unfinished item when it fits.
+
 With `true`, the model should mark every active task as `in_progress`, and the tool accepts any number of active tasks. With `false`, the model should mark exactly one task as `in_progress` while work remains. The tool accepts zero or one task with that status and rejects more than one with `Error: invalid todos: at most one task may be in_progress (got <n>)`. Log replay does not limit the number of active tasks, even if the setting has since changed from `true` to `false`.
 
 <a id="validation"></a>
@@ -61,6 +63,8 @@ The canonical result is `{ todos, counts: { pending, inProgress, completed } }`;
 ## Session projection
 
 When the composition mounts `ctx.sessionProjections` ([`@deepseek-ai/dsh-session-projection`](../../session/session-projection/README.md)), this package registers the `todos` projection unit under an injected child: `init` = `null` (no write yet), `apply` = take the whole list from each `todo/write` and clear to `null` on each `turn/start` (standing plan; `turn/end` keeps the finished checklist; every other event returns the same state reference), `view` = identity, `stateVersion` = 2. The key merges into `SessionProjectionMap` here (via the Service Definition package's `/types` outlet); the framework drives the unit and carriers serve the value on the history tail page and the `session/projection` push frame. Compositions without the registry are unaffected. Lifetime rationale: [todo plan clears on next turn](../../../.agents/notes/implemented/feature/2026-07-28-todo-plan-clears-on-next-turn.md).
+
+The Host restores the `todoReminder` counter from the checkpoint and later events. A reminder for an open list enters the log as a `user/message` with source `todo-reminder` and form `snapshot`. It appends to the model context without changing the saved Todo list.
 
 <a id="export-shape"></a>
 ## Export shape

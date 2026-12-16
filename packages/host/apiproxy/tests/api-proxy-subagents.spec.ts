@@ -105,7 +105,7 @@ function bench(options: {
   })
   ctx.provide('agentPresets', { acquireScope })
   ctx.provide('tools', {
-    get: (name: string, scope: object | undefined) => {
+    getBinding: (name: string, scope: object | undefined) => {
       if (name !== 'child-tool') return undefined
       if (scope === standingScope || scope === child) return toolDefinition
       return undefined

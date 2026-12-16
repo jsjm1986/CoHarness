@@ -17,6 +17,8 @@ export interface SpeechProviderInfo {
   readonly id: SpeechProviderId
   readonly name: string
   readonly location: 'host-local' | 'cloud'
+  /** Public origin displayed before confirming a cloud action. */
+  readonly destination?: string
   /** Accepted language hints, including automatic detection when supported. */
   readonly languages: readonly string[]
   readonly setupEstimate?: SpeechSetupEstimate
@@ -45,6 +47,7 @@ export interface SpeechDownloadFailure {
 
 /** Host-owned preparation state; byte totals describe downloads, never estimated installation percentages. */
 export type SpeechPreparationState = (
+  | { readonly phase: 'unavailable'; readonly reason: 'sign-in-required' }
   | { readonly phase: 'unprepared' | 'ready' | 'standby' | 'cancelled' }
   | { readonly phase: 'downloading'; readonly resource: string; readonly completedBytes: number; readonly totalBytes?: number }
   | { readonly phase: 'checking' | 'loading' | 'waking' | 'cancelling'; readonly startedAt: number }
@@ -135,3 +138,7 @@ export interface SpeechRequest {
 export interface SpeechSpec extends SpeechInput {
   readonly provider: SpeechProvider
 }
+
+/** Stable recognition failure categories for Client guidance. */
+export type SpeechFailureCode = 'sign-in-required' | 'api-key-invalid' | 'rate-limited' | 'quota-exceeded'
+  | 'service-unavailable' | 'invalid-audio' | 'timeout' | 'service-error'

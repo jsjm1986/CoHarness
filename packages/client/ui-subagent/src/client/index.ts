@@ -1,4 +1,5 @@
 /** Web subagent catalog, navigation, and addressed-session composer owner. */
+import { canShareSession } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
   ClientContext, SessionId, SubagentAddress,
 } from '@deepseek-ai/dsh-client-runtime/client'
@@ -8,7 +9,7 @@ import { SubagentHeaderLineage, type SubagentCatalogInjected } from './SubagentH
 import {
   SubagentReadOnlyComposer, type SubagentReadOnlyMatch,
 } from './SubagentReadOnlyComposer.tsx'
-import { registerSidebarChat, subagentChatAddress } from './sidebar-chat/index.tsx'
+import { registerSidebarChat, sessionChatAddress, subagentChatAddress } from './sidebar-chat/index.tsx'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { en, NS, zh, type SubagentKey } from './locales.ts'
 
@@ -49,6 +50,12 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-subagent: dictionaries')
   registerSidebarChat(ctx, ctx.locale.bind(NS))
   const sessions = ctx.sessions
+  ctx.on('workspace/open-session-aside', (id) => {
+    const host = sessions.list.getSnapshot().current
+    if (host === undefined || !canShareSession(sessions, id, host)) return
+    ctx.sidebarRight.openResource(sessionChatAddress(id, host), { kind: 'subagentchat', preferNewPane: true })
+    return true
+  })
   const catalogActions = (hostSessionId: SessionId): SubagentCatalogInjected => ({
     openChild(address: SubagentAddress) {
       sessions.openSubagent(address)

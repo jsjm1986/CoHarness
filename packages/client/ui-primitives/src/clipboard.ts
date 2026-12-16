@@ -29,19 +29,35 @@ export async function writeClipboard(text: string): Promise<boolean> {
     ? document.execCommand.bind(document)
     : undefined
   if (exec === undefined) return false
+  const focused = document.activeElement
+  const control = focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement ? focused : undefined
+  const start = control?.selectionStart
+  const end = control?.selectionEnd
+  const direction = control?.selectionDirection
+  const selection = document.getSelection()
+  const ranges = selection === null ? []
+    : Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index).cloneRange())
   const el = document.createElement('textarea')
   el.value = text
   el.setAttribute('readonly', '')
   el.style.position = 'fixed'
   el.style.left = '-9999px'
   document.body.appendChild(el)
-  el.select()
   try {
+    el.focus({ preventScroll: true })
+    el.select()
     return exec('copy')
   } catch {
     return false
   } finally {
     el.remove()
+    if (focused instanceof HTMLElement && focused.isConnected) focused.focus({ preventScroll: true })
+    if (control?.isConnected && start != null && end != null) {
+      control.setSelectionRange(start, end, direction ?? 'none')
+    } else if (selection !== null) {
+      selection.removeAllRanges()
+      for (const range of ranges) selection.addRange(range)
+    }
   }
   /* oxlint-enable typescript/no-deprecated */
 }

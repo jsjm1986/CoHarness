@@ -1,5 +1,5 @@
 /** Bounded read-only Workspace text preview, retaining content only in its view. */
-import { useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkspaceFileTextPage } from '@deepseek-ai/dsh-api-remotes/client'
 import { isWorkspaceAccessFailure, supportsDesktopDocument } from '@deepseek-ai/dsh-client-runtime/client'
@@ -30,6 +30,15 @@ function imageMime(path: string): string | undefined {
   /* v8 ignore next -- resource addresses reject empty paths before a preview mounts. */
   return extension === undefined ? undefined : IMAGE_MIME_BY_EXTENSION[extension]
 }
+
+const SourcePage = lazy(async () => {
+  try {
+    return await import('./source.tsx')
+  } catch {
+    // A disconnected client can still display the authorized page it already holds.
+    return { default: ({ text }: { text: string }) => <pre className={css.filePreviewText} data-workspace-file-preview>{text}</pre> }
+  }
+})
 
 /** Render one paginated file.
  * @param props - preview metadata/callbacks, readers, lifecycle, and labels.
@@ -218,7 +227,11 @@ export function WorkspaceFilePreview({ request, read, readBytes, resource, close
         </pre>
       )}
       {!denied && metadata.value !== undefined && page !== undefined && rawBytes === undefined && (
-        <pre className={css.filePreviewText} data-workspace-file-preview>{page.text}</pre>
+        /\.(?:[cm]?[jt]sx?|json|py|css)$/iu.test(request.path)
+          ? <Suspense fallback={<pre className={css.filePreviewText} data-workspace-file-preview>{page.text}</pre>}>
+            <SourcePage className={css.filePreviewText} path={request.path} text={page.text} offset={page.offset} />
+          </Suspense>
+          : <pre className={css.filePreviewText} data-workspace-file-preview>{page.text}</pre>
       )}
     </section>
   )

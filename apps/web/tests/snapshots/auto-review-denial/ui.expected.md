@@ -6,6 +6,8 @@
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
+  - button "Session status":
+    - img
   - button "Open right sidebar":
     - img
 - button "System prompt":
@@ -59,6 +61,8 @@
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
+  - button "Session status":
+    - img
   - button "Open right sidebar":
     - img
 - button "System prompt":

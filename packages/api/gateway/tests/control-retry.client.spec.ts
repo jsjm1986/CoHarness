@@ -161,14 +161,20 @@ describe('RemoteStream', () => {
     const stream = new RemoteStream(connection, {
       name: 'fixture stream',
       open: scripted([
-        { terminal: new RemoteStreamCarrierError('offline') },
+        { values: ['old'], terminal: new RemoteStreamCarrierError('offline') },
         { values: ['ready'], hold: true },
       ], () => { opened++ }),
       ended: () => new Error('ended'),
     })
-    const pending = stream[Symbol.asyncIterator]().next()
-    await vi.waitFor(() => { expect(opened).toBe(1) })
+    const iterator = stream[Symbol.asyncIterator]()
+    const first = await iterator.next()
+    if (first.done) throw new Error('expected a first generation')
+    expect(first.value.signal.aborted).toBe(false)
+    first.value.accept()
+    const pending = iterator.next()
     await subscribed.promise
+    expect(first.value.signal.aborted).toBe(true)
+    first.value.accept()
 
     listener?.()
     expect(opened).toBe(1)

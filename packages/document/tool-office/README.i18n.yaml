@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/document/tool-office/README.md
 document:
-  en: 0f109eaec49ecdacfaf9c48ca7cf22658ffead89
-  zh: d1a64cac35f0e9e8faf53f44f36cd246e560f4c3
+  en: 3f8a12cae4392d0e3175bd19d6b1510e075199e8
+  zh: b34b46464beceb0bba646ff19bb1e30442b9dbf8
 /:
   en: 2ec7e66cd18356df
   zh: 4862555b5a4c9f51
@@ -18,11 +18,11 @@ document:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-tool-office/use-this-package:
-  en: 00d9ea57c209d6d7
-  zh: 95a8598b1fa49eba
+  en: 13130b6ef763c2f9
+  zh: ff58af9e8b85c569
 /deepseek-ai-dsh-tool-office/understand-the-implementation:
-  en: 05a32b4fde4d8c21
-  zh: f6ce05a11f5ccb6d
+  en: 142a590c78e0c1af
+  zh: 59b4f4721d49122d
 /deepseek-ai-dsh-tool-office/further-exploration:
   en: a261f1c140288867
   zh: 5bbc4c04c03e2ec2

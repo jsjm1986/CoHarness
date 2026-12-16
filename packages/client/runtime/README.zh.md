@@ -9,6 +9,8 @@ kind: "package-reference"
 
 客户端 cordis 启动与不依赖 React 的对象服务：SlotRegistry 包装 SlotCore 并提供 renderer 数据源；SessionRuntime 拥有 Session 对象、列表与 scope 状态，以及供已注册 conversation view target 共用的事件窗口与历史分页。WorkspaceRuntime 依赖 SessionRuntime，拥有 Workspace 对象、列表／操作、默认目标派生、历史优先的 Workspace 入口（`openWorkspace`）、Workspace 重连入口（`connectWorkspace`），以及不带草稿选项的 New Session 全新 Session+Agent 铸造（`startSession`）。运行时把共享 Host 流分发给 Session 与 Workspace 所有者，并把每个通用 `host/remote-event` 帧交给 `ctx.remote.$dispatch`；各领域包通过 `ctx.remote.$on` 订阅自身 owner 事件，并自行决定使哪些缓存或会话行失效。客户端会话由 Host 创建；目录成员关系本身不分配浏览器 scope。首个显式引用创建本地代次，最后一个引用释放后销毁 scope 和历史窗口，但不终止 Host Agent。每个 `Session` 持有一个通用的 `ProjectionValueStore`，由历史记录尾部的 `projections` 块播种，并经 `session/projection` 帧按 seq 高者胜更新；领域键（含 `todos`）经 `projections.faceOf`／`useProjection` 读取，不经 `ConversationSnapshot`。该 store 还会通过 `SessionSummary.projectionValues` 发布一份引用稳定的完整值映射，使全局列表消费方无需为每个会话创建订阅，即可复用同一组投影。
 
+阅读提醒按已验证的账号、Runtime 和项目记录完成状态与手动未读标记。这些状态只保存在浏览器中。身份缺失或存储不可用时仅在内存中保留。首次加载列表不会把已有历史标为新消息。恢复提醒时先比较可见内容的序号，缺少序号时才比较修改时间。打开会话会清除待查看的完成和失败提示。
+
 受管多电脑入口分别读取已授权的 Runtime 列表和会话、工作区分页。展开电脑只读取对应 Runtime 的目录，此操作无需启动 Host。打开或新建对话时，客户端固定目标 Runtime，核验原生回执，并合并此次确认的工作区成员。用户重试同一次新建操作时，沿用原会话和预留标识。 经验证的新建回执可以直接用所属电脑的实际历史尾页初始化该会话。较早的 Host 或过大的尾页会对同一会话单独发起授权读取。首次连接时用事件流的订阅水位核对该尾页，出现缺口或后续重新连接时补读。
 
 可继续的子会话丢失发送回执时，已打开的 Session 会为相同草稿和投递模式的重试保留请求 ID。收到确认后，再次发送会使用新 ID。
@@ -248,7 +250,9 @@ reason 为 `max-tokens` 的 `turn/end` 会在该轮位置投影出一个 `turn-m
 <a id="session-forking"></a>
 ## 会话 fork
 
-`ISessions.fork({sessionId, atSeq?, increaseTitle?, onRenameFailure?})` 只在子会话摘要已能在本地寻址后才完成；该摘要携带源会话的谱系和 cwd，且 `blank: false`，由调用方决定是否打开。`increaseTitle: true` 会在 client 端根据源会话的持久化标题重命名子会话：尾部 `(N)` 或 `（N）` 递增并保留括号样式，其余标题追加 ` (1)`；源会话没有持久化标题时跳过改名。改名失败时保留子会话。若传入 `onRenameFailure`，它会收到拟用标题，调用方仍能取得子会话 ID。未传入时 promise 拒绝。这些选项仅在客户端使用。即使响应为 `workspace-attach-failed`，其中仍会标识 Host 已发布的子会话，因此 `SessionManager` 会先将这一部分成功对账，再让 `SessionForkError` 到达调用方，避免重试创建重复的子会话。客户端在后续改名时请求 `preserveForkNumber`，由 Host 为完整编号预留空间。
+将 `forkPurpose` 设为 `sidechat` 可请求可选的[侧边对话](../../experimental/client-ui-sidechat/README.zh.md)初始化函数。请求沿用现有运行环境和项目路由。调用方在侧栏打开返回的子会话之前必须确认源会话仍处于选中状态。
+
+`ISessions.fork({sessionId, forkPurpose?, atSeq?, increaseTitle?, onRenameFailure?})` 只在子会话摘要已能在本地寻址后才完成；该摘要携带源会话的谱系和 cwd，且 `blank: false`，由调用方决定是否打开。`increaseTitle: true` 会在 client 端根据源会话的持久化标题重命名子会话：尾部 `(N)` 或 `（N）` 递增并保留括号样式，其余标题追加 ` (1)`；源会话没有持久化标题时跳过改名。改名失败时保留子会话。若传入 `onRenameFailure`，它会收到拟用标题，调用方仍能取得子会话 ID。未传入时 promise 拒绝。这些选项仅在客户端使用。即使响应为 `workspace-attach-failed`，其中仍会标识 Host 已发布的子会话，因此 `SessionManager` 会先将这一部分成功对账，再让 `SessionForkError` 到达调用方，避免重试创建重复的子会话。客户端在后续改名时请求 `preserveForkNumber`，由 Host 为完整编号预留空间。
 
 <a id="session-model-selection"></a>
 ## 会话模型选择

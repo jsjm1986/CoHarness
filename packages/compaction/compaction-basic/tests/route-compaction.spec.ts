@@ -54,7 +54,11 @@ async function harness(sourcePrice: number, targetPrice: number, tail = 'recent 
   const request = () => agentEvents(ctx, agent).waterfall(
     'agent/request', { turn: 1, step: 1, signal: new AbortController().signal }, () => Promise.resolve(selected),
   )
-  return { ctx, request, stream, records, session, image }
+  const preStep = () => agentEvents(ctx, agent).waterfall(
+    'agent/pre-step', { turn: 1, step: 1, modelSelection: selected, signal: new AbortController().signal, messages: [] },
+    async () => ({ kind: 'enter' as const, messages: [] }),
+  )
+  return { ctx, request, preStep, stream, records, session, image }
 }
 
 it.each([false, true])('prices the replacement on the destination while keeping the summary route and logged count (retry %s)', async (retry) => {
@@ -95,4 +99,19 @@ it('skips summarization when the destination price already fits', async () => {
   await expect(request()).resolves.toEqual(selected)
   expect(stream).not.toHaveBeenCalled()
   expect(records).toEqual([])
+})
+
+it('prices a model switch before step entry and reuses the result on the same request', async () => {
+  const { preStep, request, stream, records } = await harness(1, 1_000)
+  await expect(preStep()).resolves.toMatchObject({ kind: 'enter' })
+  expect(records).toHaveLength(1)
+  await expect(request()).resolves.toEqual(selected)
+  expect(stream).toHaveBeenCalledTimes(1)
+})
+
+it('rejects a failing switch before the step consumes its messages', async () => {
+  const { preStep, records, session } = await harness(1_000, 1, 'retained text '.repeat(320))
+  await expect(preStep()).rejects.toMatchObject({ code: 'MODEL_SWITCH_COMPACTION_FAILED' })
+  expect(records).toEqual([])
+  expect(session.requestHeader()?.config).toEqual(previous)
 })

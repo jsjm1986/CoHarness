@@ -488,6 +488,25 @@ describe('model list editing', () => {
   })
 
 
+  it('moves a row with hidden fields, disclosure and unfinished capacity text', async () => {
+    await mountSection({
+      providers: { openai: {
+        baseURL: 'https://proxy.example/v1',
+        models: [{ id: 'one' }, { id: 'two', maxTokens: 1024, input: ['text', 'image'] }, { id: 'three' }],
+      } },
+    })
+    openEditor('openai')
+    expandModel(2)
+    fireEvent.change(screen.getByLabelText(en.modelContextWindow + ' 2'), { target: { value: 'unfinished' } })
+    fireEvent.click(screen.getByLabelText(en.moveModelUp + ' 2'))
+    expect(screen.getByLabelText<HTMLInputElement>(en.modelId + ' 1').value).toBe('two')
+    expect(screen.getByLabelText<HTMLInputElement>(en.modelContextWindow + ' 1').value).toBe('unfinished')
+    expect(screen.queryByLabelText(en.modelContextWindow + ' 2')).toBeNull()
+    expect(screen.getByLabelText<HTMLInputElement>(en.modelAcceptsImages + ' 1').checked).toBe(true)
+    fireEvent.click(screen.getByLabelText(en.moveModelDown + ' 1'))
+    expect(screen.getByLabelText<HTMLInputElement>(en.modelContextWindow + ' 2').value).toBe('unfinished')
+  })
+
   it('keeps expansion on the row it belongs to after an earlier one is removed', async () => {
     await mountSection({
       providers: {

@@ -75,6 +75,8 @@ Client 在 `pagehide` 时同步关闭 source，缓存页面恢复并收到 `page
 <a id="configuration"></a>
 ## 配置
 
+只有在独立本地环境中显式设置 `profileStalls: true` 后，才会采集 Host 主线程卡顿。Worker 每 5000 微秒采样一次，每 50 毫秒检查一次心跳，间隔达到 200 毫秒即判为卡顿，正常情况下每 10000 毫秒轮换采样。启动前可设置 `stallSamplingIntervalUs`、`stallHeartbeatIntervalMs`、`stallThresholdMs`、`stallWindowMs` 和 `stallMaxCaptureMs`。内存中保留 `maxStallProfiles` 份记录，上限为 20。重新加载页面后，打开“主线程卡顿”标签页即可刷新列表和下载记录。经认证的本机回环浏览器也可通过 `GET /api/experimental-inspector/bootstrap/stalls` 读取列表，通过 `GET /api/experimental-inspector/bootstrap/stalls/{id}` 下载 CPU 性能记录。记录可能包含本地路径，Worker 关闭时会清空。Host 拒绝在协作或受管执行环境中启动调试，运行中出现任一条件也会关闭调试。可选的[插槽标签页](../client-ui-slot-inspector/README.zh.md)通过面板的 `devtools.bottom.tab` 插槽挂载。
+
 Host 插件注入 `webServer` 和 `connection`，接受以下字段：
 
 | 字段 | 默认值 | 含义 |

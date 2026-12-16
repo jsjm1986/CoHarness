@@ -25,6 +25,8 @@ This Service Definition selects named speech recognizers through `ctx.speechToTe
 <a id="use-this-package"></a>
 ## Use this package
 
+Cloud providers advertise their destination and credential availability. The Remote ties each approved recording to `providerLifetime(id)` so replacing a provider under the same id also cancels it. The [cloud recognizer](../speech-to-text-deepseek/README.md) registers only when explicitly enabled.
+
 Load through the [voice input bundle](../voice-input-bundle/README.md), or compose the service with a provider and consumer. `defaultProvider` is required and selects an exact registered id; the bundle supplies `sensevoice-local`. `language` supplies the omitted language hint. A missing or duplicate provider fails explicitly. The selected provider's `location` tells you whether it processes audio on the host (`host-local`) or in the cloud (`cloud`).
 
 Providers advertise preparation origins through `downloadSources`. `prepare(id, options)` forwards an optional `downloadSource` for one task; the provider validates the choice and refuses source changes during active preparation. Omission retains provider policy. Source choices are not persisted recognition preferences.

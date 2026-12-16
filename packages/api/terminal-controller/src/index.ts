@@ -2,12 +2,14 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { TerminalUserId } from '@deepseek-ai/dsh-terminal'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { environmentForAgent } from '@deepseek-ai/dsh-agent-preset-registry'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-working-directory'
-import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { discoverShells, resolveShell } from './shells.ts'
 import { BrowserTerminal } from './terminal.ts'
 import { TerminalRetention } from './retention.ts'
@@ -20,7 +22,7 @@ import {
 export type { TerminalAuthority, TerminalCreatorId, UserTerminalAuthorization, UserTerminalAdministration } from './authorization.ts'
 import type {
   TerminalShell, TerminalAttachmentId, TerminalCreateRequest, TerminalEnvironment, TerminalFrame, TerminalRetentionFrame,
-  WebTerminalId, WebTerminalInfo, TerminalOwnerId, TerminalAdminInfo,
+  AgentTerminalId, AgentTerminalInfo, WebTerminalId, WebTerminalInfo, TerminalOwnerId, TerminalAdminInfo,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -177,6 +179,87 @@ export class TerminalController extends TypertRemoteService {
         this.lifetime.abort(new Error('Terminal controller disposed'))
       }
     }).bind(this), 'terminal-controller.processes')
+  }
+
+  private async agentAuthority(agent: Agent, signal: AbortSignal): Promise<TerminalAuthority> {
+    const peer = this.ctx.invocation?.peer
+    if (principalOf(this.ctx.invocation) !== undefined || (peer !== undefined && peer.interactions !== 'answer')) {
+      throw new RemoteError('terminal/forbidden', 'Interactive owner access required', {})
+    }
+    return await this.access.authorize(agent.id, AbortSignal.any([signal, this.lifetime.signal]))
+  }
+
+  /**
+   * List interactive Agent PTYs visible to this Session's authorized human. Browser-owned terminals never enter this list.
+   * @param agent - live Session owner.
+   * @param signal - request cancellation.
+   * @returns empty when the persistent terminal extension is absent.
+   */
+  @Remote
+  async agentTerminals(agent: Agent, signal: AbortSignal): Promise<AgentTerminalInfo[]> {
+    using authority = await this.agentAuthority(agent, signal)
+    authority.signal.throwIfAborted()
+    signal.throwIfAborted()
+    const operator = brandString<TerminalUserId>(authority.creator)
+    return this.ctx.get('terminals')?.interactive(agent, operator).map(item => ({
+      id: item.sessionId, title: item.name ?? item.sessionId, running: item.status.kind === 'running', control: item.control,
+    })) ?? []
+  }
+
+  /**
+   * Read a bounded tail of one Agent terminal without changing input control.
+   * @param agent - live Session owner.
+   * @param id - persistent Agent PTY.
+   * @param signal - request cancellation.
+   * @returns sanitized text in the configured scrollback window.
+   */
+  @Remote
+  async agentOutput(agent: Agent, id: AgentTerminalId, signal: AbortSignal): Promise<string> {
+    using authority = await this.agentAuthority(agent, signal)
+    authority.signal.throwIfAborted()
+    signal.throwIfAborted()
+    const terminals = this.ctx.get('terminals')
+    const operator = brandString<TerminalUserId>(authority.creator)
+    if (!terminals?.interactive(agent, operator).some(item => item.sessionId === id)) {
+      throw new RemoteError('terminal/unavailable', 'Agent terminal unavailable', {})
+    }
+    return terminals.read(agent, id, { count: Math.max(1, this.config.scrollback) }).text
+  }
+
+  /**
+   * Submit human input to a persistent Agent PTY. Reauthorize each request and never retry an uncertain input.
+   * @param agent - live Session owner.
+   * @param id - persistent Agent PTY.
+   * @param data - input including any explicit line terminator.
+   * @param signal - cancellation before submission.
+   * @returns settles after the PTY accepts the input.
+   */
+  @Remote
+  async agentInput(agent: Agent, id: AgentTerminalId, data: string, signal: AbortSignal): Promise<void> {
+    if (Buffer.byteLength(data, 'utf8') > this.config.maxInputBytes) throw new Error('Terminal input exceeds the limit')
+    using authority = await this.agentAuthority(agent, signal)
+    const terminals = this.ctx.get('terminals')
+    if (terminals === undefined) throw new RemoteError('terminal/unavailable', 'Agent terminal unavailable', {})
+    authority.signal.throwIfAborted()
+    signal.throwIfAborted()
+    await terminals.userInput(agent, id, brandString<TerminalUserId>(authority.creator), data)
+  }
+
+  /**
+   * Return input control to the owning Agent only on an explicit request by the account holding it.
+   * @param agent - live Session owner.
+   * @param id - persistent Agent PTY.
+   * @param signal - cancellation before hand-back.
+   * @returns whether the caller held control.
+   */
+  @Remote
+  async handBack(agent: Agent, id: AgentTerminalId, signal: AbortSignal): Promise<boolean> {
+    using authority = await this.agentAuthority(agent, signal)
+    const terminals = this.ctx.get('terminals')
+    if (terminals === undefined) throw new RemoteError('terminal/unavailable', 'Agent terminal unavailable', {})
+    authority.signal.throwIfAborted()
+    signal.throwIfAborted()
+    return terminals.handBack(agent, id, brandString<TerminalUserId>(authority.creator))
   }
 
   /**

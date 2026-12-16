@@ -191,3 +191,39 @@ it.each([true, false])('discards a pending save after closing the dialog (resolv
   expect(f.confirm.mock.calls[0]![1]!.aborted).toBe(true)
   expect(screen.queryByText(desktopEn.granted)).toBeNull()
 })
+
+it('receives frames only after an explicit gesture and clears the image on operator disconnection', async () => {
+  const f = fixture()
+  f.status.mockImplementation(async request => ok({
+    ...f.value, confirmed: true, preview: { intervalMs: 2000, ...request.capturePreview && { png: 'YWJj' } },
+  }))
+  render(<DesktopConfirmationAction {...f.props} />)
+  fireEvent.click(screen.getByRole('button', { name: /Desktop access/ }))
+  const start = await screen.findByRole('button', { name: desktopEn.startPreview })
+  expect(f.status.mock.calls.every(([request]) => !request.capturePreview)).toBe(true)
+  fireEvent.click(start)
+  expect((await screen.findByAltText(desktopEn.previewImage)).getAttribute('src')).toBe('data:image/png;base64,YWJj')
+  fireEvent.click(screen.getByRole('button', { name: desktopEn.stopPreview }))
+  expect(screen.queryByAltText(desktopEn.previewImage)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: desktopEn.startPreview }))
+  await screen.findByAltText(desktopEn.previewImage)
+  act(() => { f.state.set('reconnecting') })
+  expect(screen.queryByAltText(desktopEn.previewImage)).toBeNull()
+})
+
+it('discards delayed frames from another pane and stops after access loss', async () => {
+  const f = fixture()
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof f.status>>>()
+  const frame = { ...f.value, confirmed: true, preview: { intervalMs: 1000, png: 'YWJj' } }
+  f.status.mockImplementation(async request => request.capturePreview ? pending.promise : ok(frame))
+  const view = render(<DesktopConfirmationAction {...f.props} />)
+  fireEvent.click(screen.getByRole('button', { name: /Desktop access/ }))
+  fireEvent.click(await screen.findByRole('button', { name: desktopEn.startPreview }))
+  view.rerender(<DesktopConfirmationAction {...f.props} sessionId={'other' as SessionId} />)
+  await act(async () => { pending.resolve(ok(frame)); await pending.promise })
+  expect(screen.queryByAltText(desktopEn.previewImage)).toBeNull()
+  f.status.mockResolvedValue(ok({ ...frame, userId: 99 }))
+  fireEvent.click(await screen.findByRole('button', { name: desktopEn.startPreview }))
+  await screen.findByText(desktopEn.previewFailed)
+  expect(screen.queryByAltText(desktopEn.previewImage)).toBeNull()
+})

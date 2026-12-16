@@ -11,6 +11,8 @@ kind: "package-reference"
 
 借助宿主上已登录的 GitHub CLI，为 `ctx.forge` 读取 GitHub 与 GitHub Enterprise 的 pull request。每次轮询按主机批量查询，读取所有到期 pull request 的状态、改动行数、检查、评审结论、可合并性与未解决的评审讨论。
 
+会话绑定服务可用时，GitHub 提供方注册自己的 `gh` 命令规则。评审列表按主机区分请求我评审、我创建和我参与的拉取请求，并分别报告登录、CLI 可用性和限流问题。
+
 ## 目录
 
 - [使用本包](#use-this-package)

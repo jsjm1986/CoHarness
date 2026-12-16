@@ -77,6 +77,8 @@ Keep this log exhaustive — every divergence from upstream must be listed.
 39. **Reload batches and string conversion** in `hmr/src/index.ts` and `cosmokit/src/string.ts`. Reloads run serially, retain edits received during activation and requeue unsuccessful batches. Literal types for camelCase and parameter case follow the runtime's ASCII separators and acronym rules.
 40. **Selected fields in `cosmokit/src/misc.ts`**. `pick` reads a value once per requested key and defines a writable, enumerable own property for each value it includes. A field name shared with an inherited accessor survives JSON serialization. Explicitly requested undefined values still require `forced`.
 
+41. **Event dispatch in `cordis/src/events.ts`**. The Core pin stays at 4.0.5. DSH `53f3138e4c565e557cc8253dd22ee720bd8b1275` supplies the dispatch changes from cordiverse/cordis `2bca2278451bc5914a91c6d658658b7905dd87d3` and `3453d1f7124b362fe414fede9b80b4a37d499819`. Snapshots skip disposed registrations, including duplicate callbacks, pending one-shot listeners and local update hooks. Waterfalls delegate past removed hooks and reject repeated delegation. The hook table has no prototype and releases empty lists. Parallel and synchronous dispatch report a named aggregate after all eligible listeners run. Synchronous dispatch reports rejected promises through each listener's logger. CoHarness retains the local `internal/update(config, noSave, next)` signature and public bound-callback enumeration for observers that isolate their own errors.
+
 ## Sync procedure
 
 To update a vendored package from upstream:

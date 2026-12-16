@@ -102,8 +102,10 @@ export class SearchError extends HarnessError {
 export interface RipgrepRun {
   /** Complete raw stdout retained by the subprocess seam within the requested cap. */
   stdout: string
-  /** True when ripgrep exited 1: a successful search with zero results. */
-  noMatches: boolean
+  /** ripgrep's exit status: 0 found results, 1 found none, 2 reported an error on some paths. */
+  exitCode: number
+  /** The stderr diagnostic excerpt, trimmed and marked when the seam dropped bytes; empty when ripgrep wrote none. */
+  stderr: string
   /** The resolved working directory the command ran in (the display-relativization base). */
   workdir: string
   /** Explicit root used for this invocation, when provided. */
@@ -125,12 +127,72 @@ function stderrExcerpt(stderrText: string, truncated: boolean): string {
  * no shell layer, so an exit 127 or shell "command not found" text cannot
  * occur — a launch failure rejects at spawn (see {@link runRipgrep}).
  */
-function classifyRunFailure(toolName: string, exitCode: number, stderrText: string, stderrTruncated: boolean): SearchError {
-  const stderr = stderrExcerpt(stderrText, stderrTruncated)
+function classifyRunFailure(toolName: string, exitCode: number, stderr: string): SearchError {
   if (/regex parse error|error parsing glob/i.test(stderr)) {
     return new SearchError(`${toolName} pattern rejected by ripgrep: ${stderr}`, 'SEARCH_INVALID_PATTERN')
   }
   return new SearchError(`${toolName} search failed (exit ${exitCode})${stderr.length > 0 ? `: ${stderr}` : ''}`, 'SEARCH_FAILED')
+}
+
+/** How one finished run must be treated once its stdout is parsed ({@link classifySearchRun}). */
+export interface SearchRunOutcome {
+  /** Fatal failure: the caller throws it and reports no results. */
+  readonly error: SearchError | undefined
+  /**
+   * Diagnostics of a partial search, for a result that stands but does not
+   * cover every path; `undefined` for a complete search.
+   */
+  readonly incomplete: string | undefined
+}
+
+/**
+ * Classify one finished run against the results the caller parsed from its
+ * stdout.
+ *
+ * Exit 2 reports an error for part of the search — an unreadable directory or
+ * file, a target the process may not open — while ripgrep still searches and
+ * prints everything it could reach. Those results stand, and the run becomes a
+ * partial search whose diagnostics say what could not be searched. Without any
+ * result the run is a failure, because an empty result would otherwise read as
+ * a complete search of a target that does not exist or of an unsearchable tree.
+ * A rejected pattern or glob is a failure in every case, and any other exit
+ * code is unclassified and therefore fatal.
+ *
+ * @param toolName - `glob` or `grep`, used in error messages.
+ * @param run - the finished run.
+ * @param found - how many results the caller parsed from `run.stdout`.
+ * @returns the fatal error, the partial-search diagnostics, or neither.
+ */
+export function classifySearchRun(toolName: string, run: RipgrepRun, found: number): SearchRunOutcome {
+  if (run.exitCode === 0 || run.exitCode === 1) return { error: undefined, incomplete: undefined }
+  const error = classifyRunFailure(toolName, run.exitCode, run.stderr)
+  if (run.exitCode !== 2 || found === 0 || error.code === 'SEARCH_INVALID_PATTERN') {
+    return { error, incomplete: undefined }
+  }
+  return { error: undefined, incomplete: run.stderr }
+}
+
+/**
+ * The model-facing note that marks a partial search result: the caller keeps
+ * what ripgrep found and states what the result does not cover.
+ */
+const PARTIAL_SEARCH_NOTE = '(Incomplete result: ripgrep reported an error for part of this search, so some results are missing.)'
+
+/**
+ * Append one run's partial-search diagnostics and the note that marks the
+ * result incomplete.
+ *
+ * The note ends the result so that it survives the deployment's output budget,
+ * which keeps a head and a tail of an oversized result and drops the middle; a
+ * result's matches can already exceed that budget on their own.
+ *
+ * @param text - the complete formatted result.
+ * @param incomplete - the run's diagnostics, or `undefined` for a complete search.
+ * @returns the result text; unchanged when every path was searched.
+ */
+export function withPartialDiagnostics(text: string, incomplete: string | undefined): string {
+  if (incomplete === undefined) return text
+  return incomplete.length > 0 ? `${text}\n\n${incomplete}\n\n${PARTIAL_SEARCH_NOTE}` : `${text}\n\n${PARTIAL_SEARCH_NOTE}`
 }
 
 /**
@@ -225,7 +287,7 @@ export function resolveRgPath(): Promise<string> {
  * spill path, and truncated stdout fails as `SEARCH_RAW_OUTPUT_OVERFLOW`.
  *
  * Exit semantics are tool-owned: exit 0 is success with results, exit 1 is
- * success with zero results (`noMatches`), anything else throws a
+ * success with zero results. Exit 2 with usable matches retains partial results. Other failures throw a
  * {@link SearchError} (abort/timeout → `SEARCH_ABORTED`, invalid pattern →
  * `SEARCH_INVALID_PATTERN`, the rest → `SEARCH_FAILED` /
  * `SEARCH_RAW_OUTPUT_OVERFLOW`). Both launch-time failure domains are
@@ -243,7 +305,7 @@ export function resolveRgPath(): Promise<string> {
  * @param graceMs - the seam's terminate-escalation grace period.
  * @param stderrMaxBytes - cap on the retained stderr diagnostic tail.
  * @param path - explicit file or directory to search, relative to the Session working directory if needed.
- * @returns the complete stdout, the zero-result flag, and the resolved workdir.
+ * @returns the complete stdout, the exit status and stderr excerpt, and the resolved workdir.
  */
 export async function runRipgrep(
   ctx: Context,
@@ -320,11 +382,11 @@ export async function runRipgrep(
   if (outcome.signal !== null || outcome.exitCode === null) {
     throw new SearchError(`${toolName} search command was killed by signal ${outcome.signal ?? '(unknown)'}`, 'SEARCH_FAILED')
   }
-  if (outcome.exitCode !== 0 && outcome.exitCode !== 1) {
-    throw classifyRunFailure(toolName, outcome.exitCode, stderr.text, stderr.lossy)
-  }
   const text = completeStdout(toolName, stdout, rawOutputMaxBytes)
-  return { stdout: text, noMatches: outcome.exitCode === 1, workdir, ...searchPath === undefined ? {} : { searchPath } }
+  return {
+    stdout: text, exitCode: outcome.exitCode, stderr: stderrExcerpt(stderr.text, stderr.lossy),
+    workdir, ...searchPath === undefined ? {} : { searchPath },
+  }
 }
 
 /**
@@ -451,4 +513,22 @@ export async function trySaveFormattedResult(
     ctx.logger.warn(`tool-fs-search: saveText failed for ${exec.name}: ${String(error)}; complete result not saved`)
     return undefined
   }
+}
+
+/**
+ * Exclude invalid file references while preserving whitespace and newlines in filenames.
+ * @param path - a ripgrep path or a path read from a saved search card.
+ * @returns whether this is a nonempty filename without a NUL delimiter.
+ */
+export function isSearchPath(path: unknown): path is string {
+  return typeof path === 'string' && path.length > 0 && !path.includes('\0')
+}
+
+/**
+ * Check the one-based index used by file navigation.
+ * @param line - a line number from a search result or replay metadata.
+ * @returns whether the one-based line number can be represented exactly.
+ */
+export function isSearchLineNumber(line: unknown): line is number {
+  return typeof line === 'number' && Number.isSafeInteger(line) && line > 0
 }

@@ -92,6 +92,9 @@
     "bundle/sdk-minimal": {
       "sovereignty": "tracked"
     },
+    "bundle/sdk-preset": {
+      "sovereignty": "owned"
+    },
     "bundle/web-app": {
       "sovereignty": "adapted"
     },
@@ -489,7 +492,7 @@
       "sovereignty": "adapted"
     },
     "core/tool-executor-native": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "core/tool-executor-ptc": {
       "sovereignty": "adapted",
@@ -516,6 +519,9 @@
     },
     "document/office-kit": {
       "sovereignty": "adapted"
+    },
+    "document/tool-document": {
+      "sovereignty": "owned"
     },
     "document/tool-office": {
       "sovereignty": "adapted"
@@ -582,6 +588,15 @@
       "sovereignty": "adapted",
       "note": ".agents/notes/implemented/feature/2026-11-15-forge-panel-remote-access-port.md"
     },
+    "experimental/client-ui-read-aloud": {
+      "sovereignty": "owned"
+    },
+    "experimental/client-ui-sidechat": {
+      "sovereignty": "owned"
+    },
+    "experimental/client-ui-slot-inspector": {
+      "sovereignty": "owned"
+    },
     "experimental/client-ui-voice-input": {
       "sovereignty": "adapted",
       "note": ".agents/notes/implemented/architecture/2026-09-16-experimental-voice-input.md"
@@ -596,11 +611,17 @@
       "sovereignty": "tracked",
       "note": ".agents/notes/implemented/feature/2026-10-18-cot-translation-port.md"
     },
+    "experimental/cua-window": {
+      "sovereignty": "owned"
+    },
     "experimental/forge": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "experimental/forge-github": {
       "sovereignty": "adapted"
+    },
+    "experimental/forge-gitlab": {
+      "sovereignty": "owned"
     },
     "experimental/forge-session": {
       "sovereignty": "adapted",
@@ -625,9 +646,18 @@
       "sovereignty": "tracked",
       "note": ".agents/notes/implemented/feature/2026-10-18-experimental-feature-bundles.md"
     },
+    "experimental/read-aloud": {
+      "sovereignty": "owned"
+    },
+    "experimental/read-aloud-bundle": {
+      "sovereignty": "owned"
+    },
     "experimental/schedule-bundle": {
       "sovereignty": "owned",
       "note": ".agents/notes/implemented/architecture/2026-09-24-schedule-opt-in-optional-bundle.md"
+    },
+    "experimental/session-auto-resume": {
+      "sovereignty": "owned"
     },
     "experimental/session-inspector": {
       "sovereignty": "adapted",
@@ -645,6 +675,9 @@
       "sovereignty": "adapted",
       "note": ".agents/notes/implemented/architecture/2026-09-16-experimental-voice-input.md"
     },
+    "experimental/speech-to-text-deepseek": {
+      "sovereignty": "owned"
+    },
     "experimental/speech-to-text-sensevoice": {
       "sovereignty": "adapted",
       "note": ".agents/notes/implemented/architecture/2026-09-16-experimental-voice-input.md"
@@ -657,6 +690,15 @@
       "sovereignty": "tracked",
       "note": ".agents/notes/implemented/feature/2026-10-18-experimental-feature-bundles.md"
     },
+    "experimental/text-to-speech": {
+      "sovereignty": "owned"
+    },
+    "experimental/text-to-speech-deepseek": {
+      "sovereignty": "owned"
+    },
+    "experimental/timeline": {
+      "sovereignty": "owned"
+    },
     "experimental/tool-agent-team": {
       "sovereignty": "owned",
       "note": ".agents/notes/implemented/architecture/2026-11-15-agent-teams-v2-migration.md"
@@ -665,12 +707,18 @@
       "sovereignty": "adapted",
       "note": ".agents/notes/implemented/architecture/2026-11-15-subagent-oar-absorption.md"
     },
+    "experimental/tool-verify-host": {
+      "sovereignty": "owned"
+    },
     "experimental/tool-worktree": {
       "sovereignty": "adapted"
     },
     "experimental/translator": {
       "sovereignty": "adapted",
       "note": ".agents/notes/implemented/feature/2026-10-18-cot-translation-port.md"
+    },
+    "experimental/voice-authorization": {
+      "sovereignty": "owned"
     },
     "experimental/voice-input-bundle": {
       "sovereignty": "tracked",
@@ -856,7 +904,7 @@
       "sovereignty": "adapted"
     },
     "mcp/mcp-resources": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "memory/memory": {
       "sovereignty": "owned"
@@ -886,7 +934,7 @@
       "sovereignty": "tracked"
     },
     "ptc-runtime/ptc-runtime": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "ptc-runtime/ptc-runtime-node": {
       "sovereignty": "adapted",
@@ -1264,6 +1312,9 @@
     "util/plugin-market-index": {
       "note": ".agents/notes/implemented/feature/2026-10-02-plugin-market-index-format.md",
       "sovereignty": "adapted"
+    },
+    "util/text-search": {
+      "sovereignty": "owned"
     },
     "util/time": {
       "sovereignty": "adapted"

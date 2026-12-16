@@ -77,7 +77,7 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
   ctx.systemPrompt.section({
     name: 'tool:edit',
     order: ctx.systemPrompt.getSectionOrder('TOOL_EDIT'),
-    text: ({ scope }) => ctx.tools.get('edit', scope) === undefined
+    text: ({ scope }) => ctx.tools.getBinding('edit', scope) === undefined
       ? ''
       : 'Read a file before editing it unless you just created or edited it in this session.',
   })

@@ -288,7 +288,11 @@ describe('Client inspect completion', () => {
       expect(answer(query)).toEqual({ accepted: false })
     }
     expect(log).toHaveBeenCalledTimes(2)
-    expect(log).toHaveBeenCalledWith('[cordis-host-runner] notifying Client inspect completion failed:', error)
+    for (const [, failure] of log.mock.calls) {
+      expect(failure).toBeInstanceOf(AggregateError)
+      expect(failure).toMatchObject({ errors: [error] })
+    }
+    expect(log).toHaveBeenCalledWith('[cordis-host-runner] notifying Client inspect completion failed:', expect.any(AggregateError))
     expect(vi.getTimerCount()).toBe(0)
     expect(resolved).toHaveLength(2)
   })

@@ -633,12 +633,12 @@ function verifyAdvancedToolchain(logs: readonly SessionLog[]): void {
   expect(logs).toHaveLength(3)
   const events = parseSessionLog(logs[0]!.content)
   const calls = events.flatMap(event => event.type === 'tool/call' ? [event.data.name] : [])
-  expect(calls).toEqual(['cordis_inspect_list', 'run_code', 'subagent', 'workflow', 'cordis_inspect_list'])
+  expect(calls).toEqual(['cordis_inspect', 'run_code', 'subagent', 'workflow', 'cordis_inspect'])
   const results = events.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
   expect(results).toHaveLength(5)
   expect(results.every(result => result.isError === false)).toBe(true)
   const dispatches = events.flatMap(event => event.type === 'tool/ptc-dispatch' ? [event.data] : [])
-  expect(dispatches).toEqual([expect.objectContaining({ name: 'cordis_inspect_list', isError: false })])
+  expect(dispatches).toEqual([expect.objectContaining({ name: 'cordis_inspect', isError: false })])
   const textOf = (index: number) => results[index]!.content
     .flatMap(block => block.type === 'text' ? [block.text] : []).join('')
   expect(JSON.parse(textOf(1))).toEqual(['Service', 'Event', 'Config', 'Builtin', 'Tool'])
@@ -660,7 +660,7 @@ function verifyAdvancedToolchain(logs: readonly SessionLog[]): void {
   expect(headers[1]!.tools?.map(tool => tool.name)).toEqual(['run_code'])
   for (const header of [headers[0]!, headers[2]!]) {
     const names = header.tools?.map(tool => tool.name) ?? []
-    expect(names).toEqual(expect.arrayContaining(['cordis_inspect_list', 'subagent', 'workflow']))
+    expect(names).toEqual(expect.arrayContaining(['cordis_inspect', 'subagent', 'workflow']))
     expect(names).not.toContain('run_code')
   }
 }
@@ -1186,7 +1186,7 @@ describe('headless recorded-session snapshots', () => {
       let finalWorkspace: WorkspaceSnapshotEntry[] | undefined
       const spillRoot = await mkdtemp(join(tmpdir(), 'acp-snap-spill-'))
       const locatorRoot = snapshotSpillRoot(join(scenario.dir, fixtureFiles[0] as string))
-      const mcpDemo = scenario.name === 'plugin-manager-mcp' ? await startHttpMcpFixture() : undefined
+      const mcpDemo = scenario.name === 'plugin-manager-mcp' || scenario.name === 'mcp-on-demand' ? await startHttpMcpFixture() : undefined
       let result: Awaited<ReturnType<typeof runLoaderSmoke>>
       try {
         result = await runLoaderSmoke({
@@ -1241,7 +1241,7 @@ describe('headless recorded-session snapshots', () => {
                 materializeProfilePatch(source, cwd, 'headless', join(cwd, patchRoot), index)
               }
             })
-            if (mcpDemo !== undefined) {
+            if (scenario.name === 'plugin-manager-mcp') {
               const profileDir = join(cwd, '.dsh/profiles/headless')
               await mkdir(profileDir, { recursive: true })
               await copyFile(join(scenario.dir, 'profile.patch.yml'), join(profileDir, 'cordis.patch.yml'))
@@ -1258,9 +1258,17 @@ describe('headless recorded-session snapshots', () => {
               expect(log).toContain('mcp__demo__ping')
               expect(log).toContain('pong')
               expect(mcpDemo.calls).toEqual(['ping'])
-              const saved = await readFile(join(cwd, '.dsh/profiles/headless/cordis.patch.yml'), 'utf8')
-              expect(saved).toContain('id: demo')
-              expect(saved).toContain('disabled: false')
+              if (scenario.name === 'plugin-manager-mcp') {
+                const saved = await readFile(join(cwd, '.dsh/profiles/headless/cordis.patch.yml'), 'utf8')
+                expect(saved).toContain('id: demo')
+                expect(saved).toContain('disabled: false')
+              } else {
+                const schemas = normalizedToolSchemas(log, contextOf([log]))
+                expect(schemas[0]).toContainEqual(expect.objectContaining({ name: 'mcp__demo__load_tools' }))
+                expect(schemas[0]).not.toContainEqual(expect.objectContaining({ name: 'mcp__demo__ping' }))
+                expect(schemas[1]).toContainEqual(expect.objectContaining({ name: 'mcp__demo__ping' }))
+                expect(log).toContain('Loaded: mcp__demo__ping.')
+              }
             }
             if (scenario.name.startsWith('office-progressive-')) {
               const log = actualLogs[0]!.content

@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
-import type { SessionHeader } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq, type SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionFormatEvent } from '@deepseek-ai/dsh-session-format'
 import { releasedV4SessionFormatCodec } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import { meta, oneTurnLog } from '../../session-persistence/tests/contract.ts'
@@ -36,7 +36,36 @@ async function backend(root: string, compression: JsonlCompression): Promise<Con
 }
 
 describe.each(['none', 'zstd'] as const)('browser-draft headers with %s', (compression) => {
-  it.each([undefined, false, true])('publishes V5 beside old-writer V4 draft=%j without changing the source generation', async (draft) => {
+  it('reads the released upstream v4 fixture and continues its tail in a separate v7 generation', async () => {
+    // Unmodified preview-quoted-message/session.v4.jsonl from dsh-v0.3.0-rc.3's webworker-runtime.
+    const raw = await readFile(new URL('./resources/upstream-preview-v4.jsonl', import.meta.url))
+    const split = raw.indexOf(0x0a) + 1
+    const bytes = compression === 'none' ? raw : Buffer.concat([
+      await compressZstdFrame(raw.subarray(0, split)), await compressZstdFrame(raw.subarray(split)),
+    ])
+    const root = await temporaryRoot()
+    const id = SessionId('preview-quoted-message')
+    const source = generationLogPath(root, '/dsh/workspace', id, 4, compression)
+    const successor = generationLogPath(root, '/dsh/workspace', id, 7, compression)
+    await mkdir(dirname(source), { recursive: true })
+    await writeFile(source, bytes)
+    const writer = await backend(root, compression)
+    const old = await writer.sessionPersistence.inspect(id)
+    expect(old.meta).toMatchObject({ version: 7, id, agentPreset: 'standard', cwd: '/dsh/workspace' })
+    expect(old.events.map(event => event.seq)).toEqual([0, 1, 2, 3, 4, 5, 6])
+    await expect(stat(successor)).rejects.toMatchObject({ code: 'ENOENT' })
+    const handle = await writer.sessionPersistence.open(id, 'write')
+    const tail = { type: 'session/end-seed' as const, data: {}, seq: SessionSeq(7), time: 1787472500007 }
+    try { await handle.append([tail]); await handle.flush() } finally { await handle.close() }
+    await writer.fiber.dispose()
+    const reopened = await backend(root, compression)
+    const current = await reopened.sessionPersistence.inspect(id)
+    expect(current.events).toEqual([...old.events, tail])
+    expect((await stat(successor)).size).toBeGreaterThan(0)
+    expect(await readFile(source)).toEqual(bytes)
+  })
+
+  it.each([undefined, false, true])('publishes V7 beside old-writer V4 draft=%j without changing the source generation', async (draft) => {
     const root = await temporaryRoot()
     const currentHeader: SessionHeader = { ...meta('old-writer-draft', join(root, 'workspace')), delegationDepth: 0,
       ...draft === undefined ? {} : { draft } }

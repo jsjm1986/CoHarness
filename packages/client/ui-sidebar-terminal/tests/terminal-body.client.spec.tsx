@@ -19,7 +19,10 @@ const fake = vi.hoisted(() => ({
 class FakeTerminal {
   options: { disableStdin?: boolean; theme?: ITheme; fontFamily?: string; fontSize?: number }
   textarea: HTMLTextAreaElement | undefined = document.createElement('textarea')
-  input: ((data: string) => void) | undefined
+  /** Every data subscriber; the emulator sends each delivery to all of them. */
+  readonly dataListeners: ((data: string) => void)[] = []
+  /** Text the emulator sends while handling an input event, as its own textarea handler does. */
+  synchronousInput: string | undefined
   readonly disposeInput = vi.fn()
   readonly parser = { registerOscHandler: vi.fn(() => ({ dispose: vi.fn() })) }
   renderFrame: (() => void) | undefined
@@ -35,8 +38,24 @@ class FakeTerminal {
   readonly write = vi.fn((_data: string, callback: () => void) => { callback() })
   readonly loadAddon = vi.fn()
   constructor(options: object) { this.options = options; fake.terminals.push(this) }
-  open(node: HTMLElement) { node.appendChild(this.textarea!) }
-  onData(input: (data: string) => void) { this.input = input; return { dispose: this.disposeInput } }
+  open(node: HTMLElement) {
+    node.appendChild(this.textarea!)
+    // xterm registers this listener when it opens, before the component wires its own.
+    this.textarea!.addEventListener('input', () => { if (this.synchronousInput !== undefined) this.emitData(this.synchronousInput) })
+  }
+  onData(listener: (data: string) => void) {
+    this.dataListeners.push(listener)
+    return {
+      dispose: () => {
+        const index = this.dataListeners.indexOf(listener)
+        if (index >= 0) this.dataListeners.splice(index, 1)
+        this.disposeInput()
+      },
+    }
+  }
+  /** A delivery from the emulator, or its own input path: xterm.input() throws text back here. */
+  emitData(data: string) { for (const listener of [...this.dataListeners]) listener(data) }
+  input(data: string) { this.emitData(data) }
 }
 vi.mock('@xterm/xterm', () => ({ Terminal: vi.fn(function (options: object) { return new FakeTerminal(options) }) }))
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { proposeDimensions() { return fake.dimensions } } }))
@@ -175,7 +194,7 @@ it('keeps one emulator across rename and locale updates, applies snapshots and o
   expect(terminal.write).toHaveBeenCalledWith('restored', expect.any(Function))
   expect(h.model.acknowledge).toHaveBeenCalledWith(1)
   expect(terminal.focus).toHaveBeenCalledOnce()
-  terminal.input?.('help\t')
+  terminal.emitData('help\t')
   expect(h.model.write).toHaveBeenCalledWith('help\t')
   h.update({ ...snapshot, render: { revision: 2, frame: { type: 'output', sequence: 1, data: 'live' } } })
   expect(terminal.write).toHaveBeenCalledWith('live', expect.any(Function))
@@ -187,7 +206,7 @@ it('keeps one emulator across rename and locale updates, applies snapshots and o
   expect(terminal.textarea?.getAttribute('aria-label')).toBe(zh.title)
   h.view.unmount()
   expect(terminal.dispose).toHaveBeenCalledOnce()
-  expect(terminal.disposeInput).toHaveBeenCalledOnce()
+  expect(terminal.disposeInput).toHaveBeenCalledTimes(2)
   expect(disconnect).toHaveBeenCalledOnce()
 })
 
@@ -572,7 +591,7 @@ it('destroys the private emulator when permission or account invalidation clears
   expect(terminal.write).toHaveBeenCalledWith('private output', expect.any(Function))
   h.update({ phase: 'failed', writable: false, error: 'Terminal qualification revoked' })
   expect(terminal.dispose).toHaveBeenCalledOnce()
-  expect(terminal.disposeInput).toHaveBeenCalledOnce()
+  expect(terminal.disposeInput).toHaveBeenCalledTimes(2)
   expect(h.view.queryByRole('textbox')).toBeNull()
   expect(h.view.getByRole('alert').textContent).toContain('Terminal qualification revoked')
 })
@@ -599,4 +618,126 @@ it('focuses the active terminal when the document has no focused element', () =>
   } finally {
     focus.mockRestore()
   }
+})
+
+function imeInsert(textarea: HTMLTextAreaElement, init: { data?: string | null; inputType?: string; isComposing?: boolean } = {}): void {
+  textarea.dispatchEvent(new InputEvent('input', {
+    data: init.data === undefined ? ' ' : init.data,
+    inputType: init.inputType ?? 'insertText',
+    isComposing: init.isComposing ?? false,
+    bubbles: true,
+    composed: true,
+  }))
+}
+const flushTimers = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0) })
+
+it('delivers IME text the emulator drops, as iOS Chinese input methods report the commit', async () => {
+  const h = mount({ ...idle, info, phase: 'connected', writable: true })
+  const terminal = fake.terminals[0]!
+  // xterm.js leaves this commit to its deferred helper-textarea diff: the keydown reports the
+  // composition key, and the text only reaches the textarea afterwards.
+  fireEvent.keyDown(terminal.textarea!, { key: ' ', code: 'Space', keyCode: 229 })
+  imeInsert(terminal.textarea!)
+  expect(h.model.write).not.toHaveBeenCalled()
+  await flushTimers()
+  expect(h.model.write).toHaveBeenCalledExactlyOnceWith(' ')
+  h.view.unmount()
+})
+
+it('keeps a commit the emulator sends during the input event, without a preceding keydown', async () => {
+  const h = mount({ ...idle, info, phase: 'connected', writable: true })
+  const terminal = fake.terminals[0]!
+  // An emoji picker or a predictive-bar word commits this way: no keydown, and xterm sends it.
+  terminal.synchronousInput = ' '
+  imeInsert(terminal.textarea!)
+  await flushTimers()
+  expect(h.model.write).toHaveBeenCalledExactlyOnceWith(' ')
+  h.view.unmount()
+})
+
+it('keeps the emulator delivery when its deferred diff wins the race', async () => {
+  const h = mount({ ...idle, info, phase: 'connected', writable: true })
+  const terminal = fake.terminals[0]!
+  fireEvent.keyDown(terminal.textarea!, { key: ' ', code: 'Space', keyCode: 229 })
+  imeInsert(terminal.textarea!)
+  terminal.emitData(' ')
+  await flushTimers()
+  expect(h.model.write).toHaveBeenCalledExactlyOnceWith(' ')
+  h.view.unmount()
+})
+
+it('does not let unrelated deliveries hide a commit the emulator dropped', async () => {
+  const h = mount({ ...idle, info, phase: 'connected', writable: true })
+  const terminal = fake.terminals[0]!
+  fireEvent.keyDown(terminal.textarea!, { key: ' ', code: 'Space', keyCode: 229 })
+  imeInsert(terminal.textarea!)
+  // A terminal-protocol reply travels through the same data event while the commit is undecided.
+  terminal.emitData('\x1b[I')
+  await flushTimers()
+  expect(h.model.write.mock.calls.filter(([data]) => data === ' ')).toEqual([[' ']])
+  h.view.unmount()
+})
+
+it('delivers back-to-back commits that the emulator drops', async () => {
+  const h = mount({ ...idle, info, phase: 'connected', writable: true })
+  const terminal = fake.terminals[0]!
+  fireEvent.keyDown(terminal.textarea!, { key: ' ', code: 'Space', keyCode: 229 })
+  imeInsert(terminal.textarea!, { data: ' ' })
+  imeInsert(terminal.textarea!, { data: '，' })
+  await flushTimers()
+  expect(h.model.write.mock.calls).toEqual([[' '], ['，']])
+  h.view.unmount()
+})
+
+it('never repeats a character the emulator already sent for the same keystroke', async () => {
+  const h = mount({ ...idle, info, phase: 'connected', writable: true })
+  const terminal = fake.terminals[0]!
+  // A physical keyboard sends the character on keypress and still inserts it into the textarea.
+  fireEvent.keyDown(terminal.textarea!, { key: ' ', code: 'Space', keyCode: 32 })
+  terminal.emitData(' ')
+  imeInsert(terminal.textarea!, { data: ' ' })
+  await flushTimers()
+  expect(h.model.write).toHaveBeenCalledExactlyOnceWith(' ')
+  h.view.unmount()
+})
+
+it('stops considering a commit once its keystroke ends', async () => {
+  const h = mount({ ...idle, info, phase: 'connected', writable: true })
+  const terminal = fake.terminals[0]!
+  fireEvent.keyDown(terminal.textarea!, { key: ' ', code: 'Space', keyCode: 229 })
+  fireEvent.keyUp(terminal.textarea!, { key: ' ', code: 'Space', keyCode: 229 })
+  // xterm delivers such an insertion itself once its own keystroke gate has cleared.
+  imeInsert(terminal.textarea!, { data: ' ' })
+  await flushTimers()
+  expect(h.model.write).not.toHaveBeenCalled()
+  h.view.unmount()
+})
+
+it('ignores an insertion that no composition key preceded', async () => {
+  const h = mount({ ...idle, info, phase: 'connected', writable: true })
+  imeInsert(fake.terminals[0]!.textarea!, { data: 'a' })
+  await flushTimers()
+  expect(h.model.write).not.toHaveBeenCalled()
+  h.view.unmount()
+})
+
+it('leaves composing, empty and non-text input events to the emulator', async () => {
+  const h = mount({ ...idle, info, phase: 'connected', writable: true })
+  const terminal = fake.terminals[0]!
+  imeInsert(terminal.textarea!, { data: 'n', isComposing: true })
+  imeInsert(terminal.textarea!, { data: '你', inputType: 'insertCompositionText' })
+  imeInsert(terminal.textarea!, { data: '' })
+  imeInsert(terminal.textarea!, { data: null })
+  imeInsert(terminal.textarea!, { data: '', inputType: 'deleteContentBackward' })
+  await flushTimers()
+  expect(h.model.write).not.toHaveBeenCalled()
+  h.view.unmount()
+})
+
+it('drops a pending IME commit when the screen unmounts first', async () => {
+  const h = mount({ ...idle, info, phase: 'connected', writable: true })
+  imeInsert(fake.terminals[0]!.textarea!)
+  h.view.unmount()
+  await flushTimers()
+  expect(h.model.write).not.toHaveBeenCalled()
 })

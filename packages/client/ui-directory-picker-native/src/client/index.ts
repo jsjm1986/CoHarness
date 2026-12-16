@@ -9,10 +9,17 @@
  */
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 // Type-only: pulls the SlotMap merge declaring the directory-flow holes.
-import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type { DirectoryFlowOwnerProps } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { NativeFlowInjected } from './flow.ts'
 import { NativeDirectoryFlow } from './flow.ts'
 
+
+declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface SlotFactoryMap {
+    /** Use the installed directory chooser with the calling surface's target and completion handlers. */
+    'directory.browser.native': { scope: 'root'; props: DirectoryFlowOwnerProps; inject: NativeFlowInjected }
+  }
+}
 
 /** Required services (cordis fiber inject): the slot registry and the wire-facing workspace service. */
 export const inject = ['slots', 'workspaces']
@@ -25,6 +32,7 @@ export const inject = ['slots', 'workspaces']
  */
 export function apply(ctx: ClientContext): void {
   const injected = (): NativeFlowInjected => ({ pick: (target, signal) => ctx.workspaces.pickDirectory(target, signal) })
+  ctx.slots.registerFactory({ name: 'directory.browser.native', scope: 'root', inject: injected }, NativeDirectoryFlow)
   // Both declaration lifetimes must be live before the pair installs; the
   // generator makes the two registrations one transactional effect. The
   // outer/inner nesting order is arbitrary; neither hole has precedence.

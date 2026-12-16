@@ -207,6 +207,8 @@ interface SessionHeader {
  * store folds into a {@link SessionHeader}.
  */
 interface CreateSessionOptions {
+  /** Optional persisted parent prefix to verify before the child acquires storage. */
+  readonly parentSource?: SessionParentSource
   /** Initial replay or fork history supplied at construction. */
   readonly seed?: readonly SessionEvent[]
   /**
@@ -265,7 +267,9 @@ interface SessionRawArtifact extends SessionStorageMetadata {
 
 ## 准备与恢复所有权
 
-`SessionStore.prepare()` 接收普通创建选项，或通过 `RestoredSessionOptions` 转移所有权的全新的持久化对象图。恢复分支会就地验证并冻结转移来的 header 与事件，因此调用方不得保留可变别名。`SessionPreparation` 随后持有该精确的未发布 Session，直至发布或回滚；dispose 是同步且幂等的。持久化检查只暴露 `SessionInspection`，即从同一个已准备 Session 借用的不可变逻辑视图。
+`SessionStore.prepare()` 接受创建选项、`RestoredSessionOptions` 或同一个 `ctx.sessionData` 服务产生的 `SessionData`。恢复时就地验证并冻结移交的头部和事件，调用方不得保留可变别名。`SessionPreparation` 在发布或回滚前持有未发布的会话，释放操作同步且幂等。`SessionInspection` 借用该会话的不可变视图。
+
+派生会话声明 `parentSource` 时，持久化服务先将活跃父会话刷盘，再逐项核对父会话已存的 `endSeq` 之前的事件与子会话种子。不一致时拒绝创建。内存修复可能使继承范围超过已存前缀，因此核对范围受 `persistedEventCount` 限制。
 
 ```ts type-equiv
 /**
@@ -333,6 +337,8 @@ declare class SessionPreparation implements Disposable {
 ```ts type-equiv
 /** Immutable logical session prepared from persistence or a live owner. */
 interface SessionInspection extends SessionStorageMetadata {
+  /** Durable prefix before synthetic recovery events. Omitted if the complete cut can be verified. */
+  readonly persistedEventCount?: SessionLogOffset
   /** Validated contiguous logical event log. */
   readonly events: readonly SessionEvent[]
 }

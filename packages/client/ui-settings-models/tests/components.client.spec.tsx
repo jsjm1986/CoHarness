@@ -1286,12 +1286,40 @@ describe('ModelsSection', () => {
     expect(update).not.toHaveBeenCalled()
   })
 
+  it('never reveals a stored secret and stages a replacement only after explicit editing', async () => {
+    const { set, unset } = await mountSection()
+    fireEvent.click(screen.getByRole('button', { name: openaiCopy(en.editProvider) }))
+    fireEvent.click(await screen.findByText(en.keyReplace))
+    const input = screen.getByLabelText<HTMLInputElement>(en.keyInput)
+    expect(input.value).toBe('')
+    fireEvent.change(input, { target: { value: 'replacement-example' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.getByText(en.keyReplacementPending)).toBeTruthy()
+    expect(screen.queryByLabelText(en.keyInput)).toBeNull()
+    expect(set).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText(en.apply))
+    await waitFor(() => { expect(set).toHaveBeenCalledWith({ ref: 'OPENAI_API_KEY', value: 'replacement-example' }) })
+    expect(unset).not.toHaveBeenCalled()
+  })
+
+  it('stages clearing a saved personal credential without writing or probing it until Apply', async () => {
+    const { unset, set } = await mountSection()
+    fireEvent.click(screen.getByRole('button', { name: openaiCopy(en.editProvider) }))
+    fireEvent.click(await screen.findByText(en.keyClear))
+    expect(screen.getByText(en.keyRemovePending)).toBeTruthy()
+    expect(unset).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText(en.customized))
+    expect(screen.getByText<HTMLButtonElement>(en.fetchModels).disabled).toBe(true)
+    fireEvent.click(screen.getByText(en.apply))
+    await waitFor(() => { expect(unset).toHaveBeenCalledWith({ ref: 'OPENAI_API_KEY' }) })
+    expect(set).not.toHaveBeenCalled()
+  })
+
   it('edits a pi-ai profile with the curated fields only', async () => {
     const { mutate } = await mountSection()
     fireEvent.click(screen.getByRole('button', { name: openaiCopy(en.editProvider) }))
-    // The configured credential shows as the saved-credential placeholder.
-    const editorKey = await screen.findByLabelText<HTMLInputElement>(en.keyInput)
-    await waitFor(() => { expect(editorKey.placeholder).toBe(en.keyPlaceholderSaved) })
+    await screen.findByText(en.keyReplace)
+    expect(screen.queryByLabelText(en.keyInput)).toBeNull()
     // pi-ai carries Base URL too: the stored override shows as the value and
     // the effective profile endpoint as its placeholder source.
     fireEvent.click(screen.getByText(en.customized))

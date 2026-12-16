@@ -8,7 +8,7 @@ import { RpcId } from '../src/api/rpc.ts'
 import type { ApiProxy, RpcError } from '../src/api/index.ts'
 import { toFetchHandler } from '../src/fetch/handler.ts'
 import { InProcessApiClient } from '../src/fetch/client.ts'
-import ComputerUseRegistry from '@deepseek-ai/dsh-computer-use'
+import ComputerUseRegistry, { type ComputerUseAuthorization } from '@deepseek-ai/dsh-computer-use'
 import { ComputerUseProviderName } from '@deepseek-ai/dsh-computer-use/brand'
 
 async function fixture() {
@@ -23,7 +23,7 @@ async function fixture() {
   const resolve = vi.fn(async (): Promise<{ agent: Agent } | { error: RpcError }> => ({ agent }))
   const agentsGet = vi.fn((want: SessionId) => want === id ? agent : undefined)
   ctx.provide('agents', { get: agentsGet } as never)
-  ctx.provide('computerUseAuthorization', { run: async (_execution, operation) => operation(new AbortController().signal), confirmation: { read, set } })
+  ctx.provide('computerUseAuthorization', { run: async (_execution, operation) => operation(new AbortController().signal), confirmation: { read, set } } satisfies ComputerUseAuthorization)
   let api!: ReturnType<typeof createDesktopApi>
   const fiber = ctx.plugin((inner: Context) => { api = createDesktopApi(inner, { authorize, agent: resolve, signal: signal => signal }) })
   await fiber
@@ -163,4 +163,27 @@ it('rejects caller cancellation and failed consent reads', async () => {
   expect((await f.api.status({ rpcId: RpcId('r'), payload: { sessionId: f.id } }, AbortSignal.abort())).result.ok).toBe(false)
   f.read.mockRejectedValueOnce(new Error('denied'))
   expect((await f.client.desktop.status({ sessionId: f.id })).result).toMatchObject({ ok: false, error: { code: 'internal' } })
+})
+
+it('strips frames on reads and rechecks the interactive operator after authorized capture', async () => {
+  const f = await fixture()
+  await f.ctx.plugin(ComputerUseRegistry)
+  const read = vi.fn(async () => ({ intervalMs: 500, png: 'YWJj' })), clear = vi.fn()
+  f.ctx.computerUse.register(ComputerUseProviderName('preview'), { preview: { read, clear } })
+  const payload = { sessionId: f.id, capturePreview: true as const }
+  expect((await f.client.desktop.status(payload)).result).toEqual({ ok: true, value: f.value })
+  expect(read).not.toHaveBeenCalled()
+  const user = { ...f.value, confirmed: true }
+  f.read.mockResolvedValue(user)
+  expect((await f.client.desktop.status({ sessionId: f.id })).result)
+    .toEqual({ ok: true, value: { ...user, preview: { intervalMs: 500 } } })
+  expect((await f.client.desktop.status(payload)).result)
+    .toEqual({ ok: true, value: { ...user, preview: { intervalMs: 500, png: 'YWJj' } } })
+  f.read.mockResolvedValueOnce(user).mockResolvedValueOnce({ ...user, confirmed: false })
+  expect((await f.client.desktop.status(payload)).result.ok).toBe(false)
+  expect(clear).toHaveBeenLastCalledWith(f.agent, user.userId)
+  f.read.mockResolvedValueOnce(user).mockResolvedValueOnce({ ...user, userId: 4 })
+  expect((await f.client.desktop.status(payload)).result.ok).toBe(false)
+  f.authorize.mockResolvedValueOnce({ error: f.forbidden })
+  expect((await f.client.desktop.status(payload)).result).toEqual({ ok: false, error: f.forbidden })
 })

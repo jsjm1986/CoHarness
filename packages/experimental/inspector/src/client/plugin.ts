@@ -27,6 +27,8 @@ export interface InspectorService extends SharedInspectorService {}
 declare global {
   /** Host-injected Inspector Client connection parameters. */
   var __DSH_INSPECTOR__: unknown
+  /** Set only on pages served by a Host explicitly configured to capture main-thread stalls. */
+  var __DSH_INSPECTOR_STALLS__: unknown
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -142,7 +144,7 @@ class InspectorClientSession {
       const sourceId = source?.sourceId ?? null
       const panel = this.ctx.inject(['slots', 'shortcuts', 'locale'], async (ctx) => {
         const { registerInspectorPage } = await import('./bottom/page.tsx')
-        registerInspectorPage(ctx, sourceId)
+        registerInspectorPage(ctx, sourceId, INSPECTOR_BOOTSTRAP_ROUTE)
       })
       disposers.push(() => panel.dispose())
     } catch (error) {

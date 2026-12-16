@@ -12,7 +12,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { SessionSeq, SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
+import { buildForkSeed, SessionSeq, SessionLogOffset, SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
 import { MessageId, freezeMessage } from '@deepseek-ai/dsh-llm'
 import {
@@ -138,6 +138,131 @@ function secondTurn(startSeq = 6): SessionEvent[] {
  */
 export function runPersistenceContract(name: string, make: () => Promise<ContractBackend>): void {
   describe(`SessionPersistence contract: ${name}`, () => {
+    it('verifies a fork before reservation and keeps its checked prefix independent after reopen', async () => {
+      const backend = await make()
+      try {
+        const { persistence } = backend
+        const parent = meta('prefix-parent', '/work')
+        const child = { ...meta('prefix-child', '/work'), isSeeded: true, parentSession: parent.id }
+        const events = oneTurnLog()
+        const seed = buildForkSeed(events, SessionSeq(events.length - 1))
+        const inheritedEventCount = SessionLogOffset(events.length)
+        const options = { seed, inheritedEventCount, parentSource: { sessionId: parent.id, endSeq: inheritedEventCount } }
+        const writer = await persistence.create(parent)
+        await writer.append(events)
+        await writer.flush()
+        const wrong = structuredClone(seed)
+        wrong[0] = { type: 'turn/start', seq: SessionSeq(0), time: 100, data: { turn: 1 } }
+        await expect(persistence.create(child, { ...options, seed: wrong }))
+          .rejects.toMatchObject({ code: 'SESSION_FORK_PREFIX_NOT_PERSISTED' })
+        await expect(persistence.create(child, { ...options, parentSource: { ...options.parentSource, sessionId: child.id } }))
+          .rejects.toMatchObject({ code: 'INVALID_BOUNDARY' })
+        await expect(persistence.create(child, { ...options, signal: AbortSignal.abort(new Error('cancel fork')) }))
+          .rejects.toThrow('cancel fork')
+        expect(await persistence.stat(child.id)).toBeUndefined()
+        const fork = await persistence.create(child, options)
+        await fork.append(seed)
+        await fork.flush()
+        await fork.close()
+        await writer.append(secondTurn())
+        await writer.close()
+        const other = await backend.reopen?.()
+        try {
+          await using observed = await (other?.persistence ?? persistence).open(child.id, 'read')
+          expect(observed.header.parentSession).toBe(parent.id)
+          expect(observed.inheritedEventCount).toBe(events.length)
+          expect((await observed.read()).events).toEqual(seed)
+        } finally {
+          await other?.dispose()
+        }
+      } finally {
+        await backend.dispose()
+      }
+    })
+
+    it('retains incremental system prompt attribution through a durable reopen', async () => {
+      const backend = await make()
+      try {
+        const header = meta('section-attribution', '/work')
+        const events = oneTurnLog()
+        const user = events.splice(1, 1)[0] as SessionEvent
+        events.splice(2, 0, {
+          type: 'system/message', seq: SessionSeq(2), time: 3, surfaceOp: 'append', data: {
+            turn: 1, step: 1,
+            message: freezeMessage({
+              id: MessageId('system-sections'), role: 'system',
+              content: [{ type: 'text', text: 'replacement' }, { type: 'text', text: 'current' }],
+              source: { kind: 'system-prompt', complete: true, reset: true, sections: [
+                { name: 'policy', state: 'active', order: 0, contentIndex: 1, noticeIndex: [0] },
+              ] },
+            }),
+          },
+        }, user)
+        const log = events.map((event, index) => ({ ...event, time: index + 1, seq: SessionSeq(index) }))
+        const writer = await backend.persistence.create(header)
+        await writer.append(log)
+        await writer.flush()
+        await writer.close()
+        const reopened = await backend.reopen?.()
+        try {
+          await using observed = await (reopened?.persistence ?? backend.persistence).open(header.id, 'read')
+          expect((await observed.read()).events).toEqual(log)
+        } finally {
+          await reopened?.dispose()
+        }
+      } finally {
+        await backend.dispose()
+      }
+    })
+
+    it('keeps the committed tail unchanged on cancellation and accepts the same next sequence once', async () => {
+      const backend = await make()
+      try {
+        const { persistence } = backend
+        const header = meta('cancelled-tail', '/work')
+        const prefix = oneTurnLog()
+        const next = secondTurn()
+        const writer = await persistence.create(header)
+        await writer.append(prefix)
+        await writer.flush()
+        const reader = await persistence.open(header.id, 'read')
+        const cancelled = { signal: AbortSignal.abort(new Error('cancelled before operation')) }
+        await expect(writer.append(next, cancelled)).rejects.toThrow('cancelled before operation')
+        await expect(writer.flush(cancelled)).rejects.toThrow('cancelled before operation')
+        await expect(reader.read(prefix.length, next.length, cancelled)).rejects.toThrow('cancelled before operation')
+        expect((await reader.read()).events).toEqual(prefix)
+        await writer.append(next)
+        expect((await reader.read(prefix.length)).events).toEqual(next)
+        await writer.flush()
+        await reader.close()
+        await writer.close()
+        const reopened = await backend.reopen?.()
+        try {
+          await using observed = await (reopened?.persistence ?? persistence).open(header.id, 'read')
+          expect((await observed.read()).events).toEqual([...prefix, ...next])
+        } finally {
+          await reopened?.dispose()
+        }
+      } finally {
+        await backend.dispose()
+      }
+    })
+
+    it('refuses retained writers and readers after the provider has withdrawn', async () => {
+      const backend = await make()
+      const header = meta('expired-provider', '/work')
+      const writer = await backend.persistence.create(header)
+      await writer.append(oneTurnLog())
+      await writer.flush()
+      const reader = await backend.persistence.open(header.id, 'read')
+      await backend.dispose()
+      await expect(reader.read()).rejects.toBeInstanceOf(SessionHandleClosedError)
+      await expect(writer.append(secondTurn())).rejects.toBeInstanceOf(SessionHandleClosedError)
+      await expect(writer.flush()).rejects.toBeInstanceOf(SessionHandleClosedError)
+      await reader.close()
+      await writer.close()
+    })
+
     it('round-trips through one write handle: append, self-read, offset/length defaults', async () => {
       const { persistence, dispose } = await make()
       try {

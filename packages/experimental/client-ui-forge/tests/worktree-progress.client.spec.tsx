@@ -92,6 +92,15 @@ describe('WorktreeProgress visibility', () => {
 })
 
 describe('WorktreeProgress running creation', () => {
+  it('uses the last fetched version only on explicit request after fetching failed', () => {
+    const from = 'refs/remotes/origin/feature'
+    const b = card(requested(from, { failure: failure({ from, phase: 'fetch', fetch: true }), waiting: 'creation' }))
+    expect(b.view.getByRole('status').textContent).toContain(from)
+    expect(b.retry).not.toHaveBeenCalled()
+    fireEvent.click(b.view.getByRole('button', { name: en['creation.localBase'] }))
+    expect(b.retry).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
   it('follows the branch and steps of a creation a message waits for, which the user can stop', () => {
     const b = card(requested('release', { creation: creation({ from: 'release' }) }))
     expect(b.root()?.getAttribute('data-forge-creation')).toBe('prepare')

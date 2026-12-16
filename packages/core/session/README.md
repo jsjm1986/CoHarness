@@ -27,11 +27,17 @@ Event-sourced session log and in-memory store. A `Session` is the append-only so
 
 Creates and holds event-sourced `Session` instances. Persistence is intentionally not implemented here — plugins subscribe to `session/event`, flush on `session/flush`, and may mirror the paired `session/created`/`session/disposed` lifecycle.
 
+Mounting the store also provides `ctx.sessionData`. Use `create(id, options?)` to snapshot a caller-owned seed or `restore(id, options)` to adopt storage events. Pass the resulting `SessionData` to `ctx.sessions.prepare(data)` on the same store. Only `enter` and `announce` publish the instance. Another store or an unloaded data owner cannot accept that input. An explicit empty replay seed keeps the resume marker so a stored empty Session retains its permission defaults.
+
 ### Message projections
 
 `ctx.sessions.registerMessageProjection(definition)` registers a fiber-owned pure interpreter for a plugin event. Mark its `SessionEventMap` declaration with `@messageProjection`; the persistence catalog generator records required interpreters and rejects declarations that also carry surface operations. Creation, restore and fork borrow the same definitions. An interpreter validates the entire decision before returning immutable message copies; rejected decisions append nothing. Unloading a used definition makes subsequent derivation and appends fail rather than reuse stale content. Detached reconstruction supplies definitions to `Session.create()` or `foldSurface()` and passes the fold's `projectedMessages` to `deriveEventMessage()`.
 
 Projection events retain original durable messages and sequence identities. `surface.contentGeneration` invalidates the derived-message cache for either positional replacements or content changes; `replaceGeneration` counts only positional replacements. This adds no event-format version or committed-generation rewrite. Provider-owned image events remain separate consumers.
+
+`session.readonlyView()` follows the live log. `session.snapshotData(length?, persistedEventCount?)` pins a prefix, including its exact stored length when recovery supplied synthetic events. Both readers expose event slices and host states through `getState` and `getStates`. A fork requires an explicit inclusive event sequence and carries its parent’s stored prefix separately from any repair events.
+
+A `system/message` can attribute text blocks to named prompt sections. Each instruction and notice index must be in range and belong to just one section. A reset requires a section list. Older messages without section metadata remain readable.
 
 <a id="append-admission"></a>
 ### Append admission

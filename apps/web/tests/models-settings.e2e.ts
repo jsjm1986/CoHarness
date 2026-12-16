@@ -34,6 +34,7 @@ const DECLARED_EDIT_EXPECTED = join(SNAPSHOT_DIR, 'declared-edit.expected.md')
 const MODEL_PICKER_EXPECTED = join(SNAPSHOT_DIR, 'model-picker.expected.md')
 const NATIVE_DELETE_EXPECTED = join(SNAPSHOT_DIR, 'native-delete.expected.md')
 const DELETE_EXPECTED = join(SNAPSHOT_DIR, 'delete.expected.md')
+const CREDENTIAL_EXPECTED = join(SNAPSHOT_DIR, 'credential.expected.md')
 const MODE = webSnapshotMode()
 
 describe('web e2e: Models settings page configures a dormant provider', () => {
@@ -161,6 +162,24 @@ describe('web e2e: Models settings page configures a dormant provider', () => {
     expect(await page.content()).not.toContain('sk-e2e-minimax')
   }, 60_000)
 
+  it('keeps a replacement draft private and preserves the saved key when the owner cancels', async () => {
+    const dialog = page.getByRole('dialog', { name: '设置' })
+    await dialog.getByRole('button', { name: '编辑 minimax-cn' }).click()
+    await dialog.getByRole('button', { name: '替换 API 密钥' }).click()
+    const field = dialog.getByLabel('API 密钥', { exact: true })
+    expect(await field.inputValue()).toBe('')
+    await field.fill('draft-fixture-only')
+    await field.press('Enter')
+    await dialog.getByText('新密钥待保存').waitFor()
+    const snapshot = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd)
+    expect(snapshot).not.toContain('draft-fixture-only')
+    await compareOrRefreshGolden(CREDENTIAL_EXPECTED, snapshot, MODE)
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
+    const credentials = await readFile(join(scaffold.harnessHome, '.credentials.yaml'), 'utf8')
+    expect(credentials).toContain('MINIMAX_CN_API_KEY: sk-e2e-minimax')
+    expect(credentials).not.toContain('draft-fixture-only')
+  }, 60_000)
+
   it('applies a customized-settings field as a merge patch', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-models-customized'))
     const dialog = page.getByRole('dialog', { name: '设置' })
@@ -246,6 +265,10 @@ describe('web e2e: Models settings page configures a dormant provider', () => {
     expect(await dialog.getByLabel('推理强度').count()).toBe(0)
     await custom.getByRole('button', { name: '添加模型' }).click()
     await custom.getByLabel('模型 ID 1').fill('acme-large')
+    await custom.getByRole('button', { name: '添加模型' }).click()
+    await custom.getByLabel('模型 ID 2').fill('acme-efficient')
+    await custom.getByRole('button', { name: '上移模型 2' }).click()
+    expect(await custom.getByLabel('模型 ID 1').inputValue()).toBe('acme-efficient')
     await custom.getByRole('button', { name: '创建提供方', exact: true }).click()
 
     const row = dialog.getByText('Acme Gateway', { exact: true }).first()
@@ -275,6 +298,8 @@ describe('web e2e: Models settings page configures a dormant provider', () => {
     const protocol = dialog.getByLabel('API 协议')
     await protocol.waitFor({ timeout: 10_000 })
     expect(await protocol.inputValue()).toBe('openai-completions')
+    expect(await dialog.getByLabel('模型 ID 1').inputValue()).toBe('acme-efficient')
+    expect(await dialog.getByLabel('模型 ID 2').inputValue()).toBe('acme-large')
     const name = dialog.getByLabel('显示名称', { exact: true })
     expect(await name.inputValue()).toBe('Acme Gateway')
     const snapshot = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd)
@@ -334,7 +359,7 @@ describe('web e2e: Models settings page configures a dormant provider', () => {
     await assertFixtureInventory(SNAPSHOT_DIR, [
       'configured.expected.md', 'declared-edit.expected.md', 'declared.expected.md',
       'delete.expected.md', 'empty.expected.md', 'model-picker.expected.md',
-      'native-delete.expected.md',
+      'native-delete.expected.md', 'credential.expected.md',
     ])
   })
 })

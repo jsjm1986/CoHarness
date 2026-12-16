@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/llm-retry/README.md
 document:
-  en: 3ad92763306f7aa1819d684bc6470c534cb1fb66
-  zh: c709e86775bebe02682175384d9a49c052e8e33f
+  en: 6d9c939991aab4f56146e61cdebb9b6a56b8295c
+  zh: ec90e07b34b42e48980b9ef8a02869b625b1d099
 /:
   en: f9425355eaf144c6
   zh: 61495d48365178df
 /deepseek-ai-dsh-llm-retry:
-  en: 81129ad72a95f8f4
-  zh: 5e101230c753cb46
+  en: e4cfe91e0d1f2885
+  zh: ff509d9a2dae6c8d
 /deepseek-ai-dsh-llm-retry/summary:
   en: 215c17e795c11707
   zh: c9f063f79ca8b78f

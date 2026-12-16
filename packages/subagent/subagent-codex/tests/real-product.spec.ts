@@ -333,7 +333,7 @@ describe('real @openai/codex 0.153.4 product', () => {
     } })
     installAdmissionControls(f.ctx, admission)
     const provider = f.ctx.subagents.getProvider('codex')!
-    await provider.prepareContinuable!({ parent: f.parent, sessionId: child.id, cwd: f.workspace, signal: new AbortController().signal })
+    await provider.prepareMember!({ parent: f.parent, sessionId: child.id, cwd: f.workspace, signal: new AbortController().signal })
     const metered: string[] = []
     f.ctx.on('llm/stream', async function* (options, next) { metered.push(options.provider); yield* next() })
     const first = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Run the fixture command and return the marker.' }] })

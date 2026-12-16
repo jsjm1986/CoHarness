@@ -91,6 +91,7 @@ flowchart LR
   pkg_plugin_package_inventory_deepseek["plugin-package-inventory-deepseek"]
   pkg_model_access["model-access"]
   svc_modelAccess["ctx.modelAccess<br/>Model-route authorization policy"]
+  svc_piAiProviders["ctx.piAiProviders<br/>Pi-ai provider route registry"]
   pkg_model_provider_config["model-provider-config"]
   svc_modelProviderConfig["ctx.modelProviderConfig<br/>Organization-managed model provider configuration"]
   pkg_token_meter["token-meter"]
@@ -98,9 +99,11 @@ flowchart LR
   pkg_compaction_tool_result_pruner["compaction-tool-result-pruner"]
   svc_toolResultPruner["ctx.toolResultPruner<br/>Model-free tool-result pruning"]
   pkg_session["session"]
+  svc_sessionData["ctx.sessionData<br/>Session data and state"]
+  pkg_session_persistence["session-persistence"]
+  pkg_session_projection["session-projection"]
   svc_sessions["ctx.sessions<br/>In-memory session store"]
   pkg_agent["agent"]
-  pkg_session_persistence["session-persistence"]
   pkg_session_query["session-query"]
   pkg_session_query_sqlite["session-query-sqlite"]
   pkg_subagent_inprocess["subagent-inprocess"]
@@ -177,7 +180,6 @@ flowchart LR
   pkg_agent_preset_registry["agent-preset-registry"]
   svc_agentPresets["ctx.agentPresets<br/>Per-session agent composition"]
   svc_commands["ctx.commands<br/>Human command registry"]
-  pkg_session_projection["session-projection"]
   svc_sessionProjections["ctx.sessionProjections<br/>Session projection units"]
   pkg_session_projection_cache["session-projection-cache"]
   svc_sessionProjectionCache["ctx.sessionProjectionCache<br/>Persisted projection cache"]
@@ -315,6 +317,13 @@ flowchart LR
   svc_schedule["ctx.schedule<br/>Host scheduled messages"]
   pkg_api_remotes["api-remotes"]
   svc_sessionController["ctx.sessionController<br/>Host Session resolution surface"]
+  pkg_experimental_session_auto_resume["experimental-session-auto-resume"]
+  svc_sessionAutoResume["ctx.sessionAutoResume<br/>Optional Session recovery"]
+  pkg_experimental_read_aloud["experimental-read-aloud"]
+  svc_readAloud["ctx.readAloud<br/>Optional reply playback"]
+  pkg_experimental_text_to_speech["experimental-text-to-speech"]
+  svc_textToSpeech["ctx.textToSpeech<br/>Experimental speech synthesis providers"]
+  pkg_experimental_text_to_speech_deepseek["experimental-text-to-speech-deepseek"]
   pkg_experimental_api_speech_to_text["experimental-api-speech-to-text"]
   svc_speechController["ctx.speechController<br/>Experimental transcription Remote"]
   pkg_remote_desktop["remote-desktop"]
@@ -326,6 +335,7 @@ flowchart LR
   pkg_experimental_speech_to_text["experimental-speech-to-text"]
   svc_speechToText["ctx.speechToText<br/>Experimental speech recognition providers"]
   pkg_experimental_speech_to_text_sensevoice["experimental-speech-to-text-sensevoice"]
+  pkg_experimental_speech_to_text_deepseek["experimental-speech-to-text-deepseek"]
   pkg_config_editor["config-editor"]
   svc_configEditor["ctx.configEditor<br/>Persisted plugin configuration inspection and editing"]
   pkg_mcp_manager["mcp-manager"]
@@ -336,7 +346,9 @@ flowchart LR
   pkg_experimental_forge["experimental-forge"]
   svc_forge["ctx.forge<br/>Change-request provider registry"]
   pkg_experimental_forge_github["experimental-forge-github"]
+  pkg_experimental_forge_gitlab["experimental-forge-gitlab"]
   pkg_experimental_forge_session["experimental-forge-session"]
+  svc_forgeCommands["ctx.forgeCommands<br/>Forge command registry"]
   svc_forgeSession["ctx.forgeSession<br/>Session-bound change-request bindings"]
   svc_forgePanel["ctx.forgePanel<br/>Forge panel Remote"]
   pkg_acp --> svc_approval
@@ -393,12 +405,19 @@ flowchart LR
   pkg_experimental_computer_use_cua_driver_mcp --> svc_computerUse
   pkg_experimental_computer_use_cua_driver_native --> svc_computerUse
   pkg_experimental_forge --> svc_forge
+  pkg_experimental_forge --> svc_forgeCommands
   pkg_experimental_forge_github --> svc_forge
+  pkg_experimental_forge_gitlab --> svc_forge
   pkg_experimental_forge_session --> svc_forgeSession
   pkg_experimental_inspector --> svc_inspector
   pkg_experimental_ptc_runtime_python --> svc_ptcRuntime
+  pkg_experimental_read_aloud --> svc_readAloud
+  pkg_experimental_session_auto_resume --> svc_sessionAutoResume
   pkg_experimental_speech_to_text --> svc_speechToText
+  pkg_experimental_speech_to_text_deepseek --> svc_speechToText
   pkg_experimental_speech_to_text_sensevoice --> svc_speechToText
+  pkg_experimental_text_to_speech --> svc_textToSpeech
+  pkg_experimental_text_to_speech_deepseek --> svc_textToSpeech
   pkg_experimental_translator --> svc_translator
   pkg_experimental_worktree --> svc_worktrees
   pkg_file_reference --> svc_fileReferences
@@ -423,6 +442,7 @@ flowchart LR
   pkg_llm --> svc_llm
   pkg_llm_deepseek --> svc_llm
   pkg_llm_pi_ai --> svc_llm
+  pkg_llm_pi_ai --> svc_piAiProviders
   pkg_llm_replay --> svc_llm
   pkg_lsp --> svc_lsp
   pkg_lsp_local --> svc_lsp
@@ -455,6 +475,7 @@ flowchart LR
   pkg_sandbox_ssh --> svc_sandbox
   pkg_sandbox_windows_acl --> svc_skills
   pkg_schedule --> svc_schedule
+  pkg_session --> svc_sessionData
   pkg_session --> svc_sessions
   pkg_session_persistence --> svc_sessionPersistence
   pkg_session_persistence_gateway --> svc_sessionPersistence
@@ -569,6 +590,9 @@ flowchart LR
   svc_fileUploads --> pkg_commands
   svc_forge --> pkg_experimental_client_ui_forge
   svc_forge --> pkg_experimental_forge_session
+  svc_forgeCommands --> pkg_experimental_forge_github
+  svc_forgeCommands --> pkg_experimental_forge_gitlab
+  svc_forgeCommands --> pkg_experimental_forge_session
   svc_forgeSession --> pkg_experimental_client_ui_forge
   svc_fs --> pkg_tool_fs
   svc_gatewayRuntime --> pkg_collaboration_gateway
@@ -614,6 +638,9 @@ flowchart LR
   svc_sandboxPolicy --> pkg_fs_sandbox
   svc_sandboxPolicy --> pkg_terminal_bash
   svc_sessionController --> pkg_schedule
+  svc_sessionData --> pkg_agent_loop
+  svc_sessionData --> pkg_session_persistence
+  svc_sessionData --> pkg_session_projection
   svc_sessionPersistence --> pkg_agent_loop
   svc_sessionPersistence --> pkg_hooks_claude_code
   svc_sessionPersistence --> pkg_hooks_codex
@@ -669,6 +696,7 @@ flowchart LR
   svc_terminalController --> pkg_gateway_execution
   svc_terminalController --> pkg_host_apiproxy
   svc_terminals --> pkg_tool_terminal
+  svc_textToSpeech --> pkg_experimental_read_aloud
   svc_tokenMeter --> pkg_compaction_basic
   svc_toolResultPruner --> pkg_compaction_basic
   svc_tools --> pkg_agent_loop
@@ -756,9 +784,11 @@ flowchart LR
 | `ctx.llm` | `seam` | [`llm`](../packages/llm/llm) | [`llm-deepseek`](../packages/llm/llm-deepseek), [`llm-pi-ai`](../packages/llm/llm-pi-ai), [`llm-replay`](../packages/test-support/llm-replay) | [`agent-loop`](../packages/core/agent-loop), [`compaction-basic`](../packages/compaction/compaction-basic) | - | 适配器注册提供方实现；agent loop（智能体循环）与压缩功能调用提供方无关的流服务。 |
 | `ctx.deepseekLlmApiExtensions` | `seam` | [`deepseek-llm-api-extensions`](../packages/llm/deepseek-llm-api-extensions) | - | [`llm-deepseek`](../packages/llm/llm-deepseek), [`session-log-deepseek`](../packages/session/session-log-deepseek), [`plugin-package-inventory-deepseek`](../packages/llm/plugin-package-inventory-deepseek) | - | 注册表负责附加的、特定于提供方的请求字段及其接受后回调；官方适配器负责准备这些字段，而扩展插件负责字段语义。 |
 | `ctx.modelAccess` | `seam` | [`model-access`](../packages/llm/model-access) | - | `apiproxy` | - | 可选的部署侧策略决定精确的提供方／模型路由；网关实例提供实现，而 apiproxy 使用该决策检查目录和模型选择。 |
+| `ctx.piAiProviders` | `core` | [`llm-pi-ai`](../packages/llm/llm-pi-ai) | - | - | - | 每个提供方条目注册一条路由。适配器按组合顺序解析匹配的声明，并保留原有提供方字典。 |
 | `ctx.modelProviderConfig` | `seam` | [`model-provider-config`](../packages/llm/model-provider-config) | - | [`llm-pi-ai`](../packages/llm/llm-pi-ai), `apiproxy` | - | 部署侧提供方发布不可变的组织路由；LLM 适配器将其作为不可编辑的提供方配置消费，而 API proxy 暴露经过授权的目录。 |
 | `ctx.tokenMeter` | `core` | [`token-meter`](../packages/llm/token-meter) | - | [`compaction-basic`](../packages/compaction/compaction-basic) | - | 拥有按会话隔离的回放折叠区；压力消费方共享不可变且带修订版本的测量结果。 |
 | `ctx.toolResultPruner` | `core` | [`compaction-tool-result-pruner`](../packages/compaction/compaction-tool-result-pruner) | - | [`compaction-basic`](../packages/compaction/compaction-basic) | - | 在摘要压缩前，通过可回放的单节点表层替换来改写过大的当前工具结果。 |
+| `ctx.sessionData` | `core` | [`session`](../packages/core/session) | - | [`agent-loop`](../packages/core/agent-loop), [`session-persistence`](../packages/session/session-persistence), [`session-projection`](../packages/session/session-projection) | - | 构建和恢复会话数据，校验继承的历史，并在没有存活实例时也能折叠已注册的状态。 |
 | `ctx.sessions` | `core` | [`session`](../packages/core/session) | - | [`agent-loop`](../packages/core/agent-loop), [`agent`](../packages/core/agent), [`session-persistence`](../packages/session/session-persistence), [`session-query`](../packages/session-query/session-query), [`session-query-sqlite`](../packages/session-query/session-query-sqlite), `subagent-inprocess` | - | 拥有仅追加的 Session 实例，并发出持久的会话事件流。 |
 | `ctx.typert` | `core` | [`typert-registry`](../packages/typert/registry) | - | [`typert-loader`](../packages/typert/loader), [`api-gateway`](../packages/api/gateway) | - | 插件直接或通过 dsh-typert-loader 注册实时 zod 贡献；API 网关消费调用描述符和提供方，其他运行时消费方则在各自边界查询 schema 与反射元数据。 |
 | `ctx.typertGateway` | `core` | [`api-gateway`](../packages/api/gateway) | - | - | - | 将生成的 Remote 描述符与实时 Cordis 服务关联，解析已注册的身份，并通过共享的 Connection RPC 载体提供一元调用。 |
@@ -831,14 +861,18 @@ flowchart LR
 | `ctx.cordisInspectStreams` | `core` | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | - | [`host-apiproxy`](../packages/host/apiproxy) | - | 将协作浏览器连接绑定到已认证用户，并在流关闭时释放该连接的清单。 |
 | `ctx.schedule` | `core` | [`schedule`](../packages/schedule/schedule) | - | - | - | 任务独立于 Session 激活状态存储，并在原 Session 中排队到期消息。 |
 | `ctx.sessionController` | `core` | [`api-remotes`](../packages/api/remotes) | - | [`schedule`](../packages/schedule/schedule) | - | 为其它 Host API 域将 Session 身份解析为其存活 Agent，保留解析方的类型化拒绝码。 |
+| `ctx.sessionAutoResume` | `service` | [`experimental-session-auto-resume`](../packages/experimental/session-auto-resume) | - | - | - | 提供恢复选项。只有本地记录证明首次模型请求前中断且恢复资格未使用时，才可自动续跑。 |
+| `ctx.readAloud` | `core` | [`experimental-read-aloud`](../packages/experimental/read-aloud) | - | - | - | 在操作者授权有效时，逐段提交选定的回复以合成语音。 |
+| `ctx.textToSpeech` | `seam` | [`experimental-text-to-speech`](../packages/experimental/text-to-speech) | [`experimental-text-to-speech-deepseek`](../packages/experimental/text-to-speech-deepseek) | [`experimental-read-aloud`](../packages/experimental/read-aloud) | - | 按授权将各段文本交给选定的提供方，流式返回 PCM 音频。 |
 | `ctx.speechController` | `core` | [`experimental-api-speech-to-text`](../packages/experimental/api-speech-to-text) | - | - | - | 在提供给方分发前校验有界浏览器音频。 |
 | `ctx.remoteDesktop` | `seam` | [`remote-desktop`](../packages/remote-desktop/remote-desktop) | [`remote-desktop-vnc`](../packages/remote-desktop/remote-desktop-vnc) | [`remote-desktop-stream`](../packages/remote-desktop/remote-desktop-stream), `remote-desktop-controller` | - | resolve 将已认证参与者映射为受授权约束的 spec；attach 返回存活会话并由 serveStream 推送其通道。 |
 | `ctx.remoteDesktopController` | `core` | `remote-desktop-controller` | - | - | - | 将已认证请求主体映射为服务参与者，并对授权、attach、状态与审计操作执行管理员检查。 |
-| `ctx.speechToText` | `seam` | [`experimental-speech-to-text`](../packages/experimental/speech-to-text) | [`experimental-speech-to-text-sensevoice`](../packages/experimental/speech-to-text-sensevoice) | [`experimental-api-speech-to-text`](../packages/experimental/api-speech-to-text) | - | 路由显式识别器；浏览器通过已认证 Remote 使用，转写文本在提交前保留在草稿中。 |
+| `ctx.speechToText` | `seam` | [`experimental-speech-to-text`](../packages/experimental/speech-to-text) | [`experimental-speech-to-text-sensevoice`](../packages/experimental/speech-to-text-sensevoice), [`experimental-speech-to-text-deepseek`](../packages/experimental/speech-to-text-deepseek) | [`experimental-api-speech-to-text`](../packages/experimental/api-speech-to-text) | - | 按显式选择调用本地识别或逐次确认的云识别。转写文字在用户提交前只保留在草稿中。 |
 | `ctx.configEditor` | `service` | [`config-editor`](../packages/boot/config-editor) | - | - | - | 读取 profile 加载器条目，区分继承值与覆盖值，并将校验后的编辑写回 profile 配置。 |
 | `ctx.mcpManager` | `service` | [`mcp-manager`](../packages/mcp/mcp-manager) | - | - | - | 拥有部署管理的 MCP 服务器定义及其与 Client 和管理面共享的生命周期状态。 |
 | `ctx.remoteAccess` | `service` | [`api-remote-access`](../packages/api/remote-access) | - | [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | 注册按资源的非属主策略，发布按 Peer 的访问快照并过滤列表；Typert 网关不经其分发，因为 authorize 请求不携带 principal。 |
-| `ctx.forge` | `seam` | [`experimental-forge`](../packages/experimental/forge) | [`experimental-forge-github`](../packages/experimental/forge-github) | [`experimental-forge-session`](../packages/experimental/forge-session), [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | 托管变更请求操作的提供方 seam：就绪、快照、diff、评审、合并与检查重跑经注册的提供方记录路由。 |
+| `ctx.forge` | `seam` | [`experimental-forge`](../packages/experimental/forge) | [`experimental-forge-github`](../packages/experimental/forge-github), [`experimental-forge-gitlab`](../packages/experimental/forge-gitlab) | [`experimental-forge-session`](../packages/experimental/forge-session), [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | 托管变更请求操作的提供方 seam：就绪、快照、diff、评审、合并与检查重跑经注册的提供方记录路由。 |
+| `ctx.forgeCommands` | `service` | [`experimental-forge`](../packages/experimental/forge) | - | [`experimental-forge-session`](../packages/experimental/forge-session), [`experimental-forge-github`](../packages/experimental/forge-github), [`experimental-forge-gitlab`](../packages/experimental/forge-gitlab) | - | 提供方通过注册规则从 Session 命令结果识别变更请求。只有显式配置的 GitLab 主机可以解析私有资源。 |
 | `ctx.forgeSession` | `service` | [`experimental-forge-session`](../packages/experimental/forge-session) | - | [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | 将每个 Session 绑定到其提供方仓库坐标与变更请求行，使面板查询保持 Session 作用域。 |
 | `ctx.forgePanel` | `service` | [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | - | - | 实验性 forge 面板背后的 Host Remote；浏览器 Client 经已认证 Remote 传输消费，尚无出厂 preset 挂载。 |
 

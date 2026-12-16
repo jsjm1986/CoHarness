@@ -222,6 +222,9 @@ export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
   sdk: {
     bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-sdk-app'],
   },
+  'sdk-preset': {
+    bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-sdk-app', '@deepseek-ai/dsh-sdk-preset'],
+  },
   'sdk-minimal': {
     bundles: ['@deepseek-ai/dsh-sdk-minimal'],
   },
@@ -246,6 +249,11 @@ export const DEFAULT_PROFILE_BUNDLES: readonly string[] = ['@deepseek-ai/dsh-bas
 export const OPTIONAL_BUNDLES: readonly string[] = [
   '@deepseek-ai/dsh-experimental-agent-team-profile',
   '@deepseek-ai/dsh-experimental-voice-input-bundle',
+  '@deepseek-ai/dsh-experimental-read-aloud-bundle',
+  '@deepseek-ai/dsh-experimental-timeline',
+  '@deepseek-ai/dsh-experimental-client-ui-sidechat',
+  '@deepseek-ai/dsh-experimental-client-ui-slot-inspector',
+  '@deepseek-ai/dsh-experimental-session-auto-resume',
   '@deepseek-ai/dsh-experimental-auto-review',
   '@deepseek-ai/dsh-experimental-cot-translation-bundle',
   '@deepseek-ai/dsh-experimental-inspector-profile',

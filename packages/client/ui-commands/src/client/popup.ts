@@ -9,11 +9,11 @@
  * Input side owns the span/bare-token CAS guard) and focuses the composer;
  * the controller never touches the input machine.
  */
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type { TokenSpan } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { PopupSearchLabels, PopupSearchMode, PopupSelectSpec, SelectOption } from './contract.ts'
-import { rankByName } from '@deepseek-ai/dsh-client-ui-primitives'
 import { groupOptions } from './option-groups.ts'
 
 /**
@@ -108,7 +108,7 @@ const CLOSED: PopupState = {
  * keyboard highlight.
  * @param options - the loaded rows.
  * @param search - the shell's search text.
- * @param mode - the command's policy; defaults to substring over label and detail.
+ * @param mode - the command's policy; legacy fuzzy-label callers omit details.
  * @returns the original option objects in the order shown and used for selection.
  */
 export function filterOptions(
@@ -118,12 +118,10 @@ export function filterOptions(
   const groups = groupOptions(options)
   const ordered = groups.some(group => group.group !== undefined) ? groups.flatMap(group => group.rows) : options
   if (query === '') return ordered
-  if (mode === 'fuzzy-label') {
-    return groups.flatMap(group => rankByName(
-      group.rows.map(option => ({ name: option.label, option })), query,
-    ).map(row => row.option))
-  }
-  return ordered.filter(o => o.label.toLowerCase().includes(query) || (o.detail?.toLowerCase().includes(query) ?? false))
+  return groups.flatMap(group => new TextSearchIndex(group.rows, option => ({
+    fuzzy: [option.label],
+    substring: mode === 'fuzzy-label' ? [] : [option.detail],
+  })).search(query))
 }
 
 /**

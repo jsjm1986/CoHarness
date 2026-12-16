@@ -27,6 +27,8 @@ Each seam request carries exactly one `query`. The `dsh-tool-web` consumer accep
  */
 interface WebSearchRequest {
   readonly query: string
+  /** Model route of the request that initiated the search, when present. */
+  readonly llmProvider?: string
   /**
    * Upper bound on returned sources; the seam truncates to it. Omitted = no
    * bound. `dsh-tool-web` always sets it. A provider whose API supports a
@@ -152,6 +154,7 @@ The web access service. Registered as `ctx.web` (one instance per context).
 
 Selection semantics (resolved at execution time, never order-dependent):
 
+- With explicit model routing, use Messages for DeepSeek official and account routes, and Search API otherwise. Manual search and fetch settings are retained.
 - A configured id that is registered and `available()` → that provider.
 - A configured id not registered → `WEB_PROVIDER_CONFIGURED_MISSING`.
 - A configured id registered but unavailable → `WEB_PROVIDER_CONFIGURED_UNAVAILABLE`.

@@ -1151,6 +1151,19 @@ async function dispatch(
     return true
   }
 
+  if (pathname === '/admin/api/verification-hosts' && (method === 'GET' || method === 'POST')) {
+    if (!deps.verificationHosts) { await reply.error(503, 'verification-hosts-unavailable'); return true }
+    if (method === 'GET') {
+      await reply.json(200, { available: !!deps.cfg.verificationPackage, hosts: await deps.verificationHosts.list(admin.id) })
+    } else {
+      const input = parseObject(body)
+      if (input.action === 'enable' && !deps.cfg.verificationPackage) { await reply.error(409, 'verification-plugin-disabled'); return true }
+      const result = await deps.verificationHosts.change(admin.id, input)
+      await write(`admin.verification-hosts.${result.action}`, { targetId: result.targetId, revision: result.revision })
+      await reply.json(200, result)
+    }
+    return true
+  }
   if (pathname === '/admin/api/ssh-targets' && method === 'GET') {
     if (deps.sshTargets === undefined) { await reply.error(503, 'ssh-targets-unavailable'); return true }
     await reply.json(200, { targets: await deps.sshTargets.list(admin.id) })

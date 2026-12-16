@@ -45,6 +45,10 @@ export type { FontFamilies, FontRole, FontSizes, ThemePreference, ThemeSettings 
 export const SETTINGS_NS = 'settings.theme'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface GlobalStandardProps {
+    /** Present when the deployment loads the theme plugin. */
+    useTheme?: import('@deepseek-ai/dsh-client-ui-slots').SnapshotSelectorHook<ThemeSnapshot>
+  }
   interface LocaleNamespaceMap {
     /** The Appearance settings row's copy. */
     'settings.theme': ThemeKey
@@ -634,6 +638,14 @@ export function apply(ctx: ClientContext): void {
     decode: decodeThemeSection,
   })
   const theme = new ThemeRuntime(ctx, host, ctx.get('projectUiPolicy'))
+  ctx.slots.provideRoot({
+    hooks: {
+      theme: {
+        getSnapshot: () => theme.getTheme(),
+        subscribe: listener => ctx.on('theme/change', () => { listener() }),
+      },
+    },
+  })
   ctx.provide('theme', theme)
 
   ctx.effect(() => ctx.locale.register(SETTINGS_NS, { zh, en }), 'ui-theme: settings row dictionaries')

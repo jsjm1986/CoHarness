@@ -79,7 +79,7 @@ it('reports a permission denial in translated copy without an unchanged-retry it
 it('shows empty discovery without opening a terminal and supports title-only cards', async () => {
   const h = mount()
   const { description: _description, ...titleOnly } = h.props
-  h.view.rerender(<TerminalGuide {...titleOnly} />)
+  h.view.rerender(<TerminalGuide {...titleOnly} agentControls={() => undefined} />)
   h.loadShells.mockResolvedValue({ shells: [], selectedShell: undefined })
   h.open()
   await h.view.findByText(en.shellEmpty)

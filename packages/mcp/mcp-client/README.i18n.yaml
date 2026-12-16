@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/mcp/mcp-client/README.md
 document:
-  en: 66e4e52c5cff848b2d00b7e8b47c817efa5d5394
-  zh: 7372c2195c5d44f54c255c2642e96bca07047531
+  en: 059348865c16b6aa7355b09dbfab0bf14900a439
+  zh: ee12b8158ff9f0c72231ba3fad97d637007be3d3
 /:
   en: 6440e0efb151c0fa
   zh: d767308eb95b9d3f
@@ -21,17 +21,17 @@ document:
   en: 84f57d670171c457
   zh: ee3e7ff0c0c8a741
 /deepseek-ai-dsh-mcp-client/use-this-package/minimal-configuration:
-  en: 8dd94f89adf74135
-  zh: 221c9e1518719fc1
+  en: 682a03ca4d40db4e
+  zh: 7288ae615689ed4d
 /deepseek-ai-dsh-mcp-client/use-this-package/tool-naming-and-coexistence:
-  en: 75ae9745d5b04796
-  zh: 8ae5b8ca6e73296e
+  en: 6f5b85abd29b7e3f
+  zh: 826982ba863b5bcc
 /deepseek-ai-dsh-mcp-client/use-this-package/calling-tools-and-reading-results:
   en: cad16c6102b0e316
   zh: 03841eea6ead54cd
 /deepseek-ai-dsh-mcp-client/use-this-package/startup-updates-and-reconnection:
-  en: 213d2d67088beccc
-  zh: b360aafce96369d6
+  en: 7d41d39374a7aa8d
+  zh: b5ab88fbc02a881b
 /deepseek-ai-dsh-mcp-client/use-this-package/runtime-templates-and-credentials:
   en: 023b09d31f1ccf7f
   zh: 5747b777c1d202be
@@ -42,8 +42,8 @@ document:
   en: dc5647187103cb24
   zh: 0602112369690c32
 /deepseek-ai-dsh-mcp-client/understand-the-implementation/source-map:
-  en: 8b0b61591e5d84b7
-  zh: 6ce081c9322aaada
+  en: 6908506def8a7930
+  zh: 3904e59cc1503ab5
 /deepseek-ai-dsh-mcp-client/understand-the-implementation/lifecycle-and-sync:
   en: 814da6e073d82ebc
   zh: c4c98a009075aa3f
@@ -63,11 +63,11 @@ document:
   en: 9f6397197d9a607d
   zh: 79cf93aaf2e25a39
 /deepseek-ai-dsh-mcp-client/model-experience/discovered-mcp-tools/what-the-model-sees:
-  en: 866a129e71634e0e
-  zh: b27e4b22a07c2f26
+  en: 2612281ae52ab966
+  zh: d04ae946b97129b4
 /deepseek-ai-dsh-mcp-client/model-experience/discovered-mcp-tools/token-effect:
-  en: ac85a6a5130c6440
-  zh: 9a31229f5355432b
+  en: d7b468e39085697d
+  zh: 0d5df12153d18eec
 /deepseek-ai-dsh-mcp-client/model-experience/discovered-mcp-tools/kv-cache-effect:
   en: dae97512f6d61027
   zh: 5e6103fab15ab42d
@@ -93,8 +93,8 @@ document:
   en: 082214331ebf38d7
   zh: 2251c4f8e4d2e05c
 /deepseek-ai-dsh-mcp-client/model-experience/server-instructions/kv-cache-effect:
-  en: 189198f7ace2a991
-  zh: 712a7ceed6bd6f41
+  en: 75304f4012222b88
+  zh: a20c361b8ebac6d4
 /deepseek-ai-dsh-mcp-client/known-limitations-and-deferred-work:
   en: 9543a975b53497f5
   zh: 8d9441a6273ecbbe

@@ -62,6 +62,9 @@ const ASSET_GLOBS = [
   'node_modules/**/*.wasm',
   'node_modules/**/*.yaml',
   'node_modules/**/*.yml',
+  // The local document provider and SQLite session store load these from the packaged module path.
+  'node_modules/**/@deepseek-ai/dsh-session-persistence-sqlite/resources/zstd-dictionary.bin',
+  'node_modules/**/@deepseek-ai/dsh-session-persistence-sqlite/resources/sql/*.sql',
   // web-app builds this path dynamically, so pkg cannot discover the static frontend.
   'node_modules/@deepseek-ai/dsh-web-frontend/dist/**/*',
   // skill-badge resolves both Markdown and image resources through import.meta.url.

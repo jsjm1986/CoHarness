@@ -28,6 +28,7 @@
     "@deepseek-ai/dsh-experimental-browser-use-runtime",
     "@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp",
     "@deepseek-ai/dsh-experimental-computer-use-cua-driver-native",
+    "@deepseek-ai/dsh-experimental-cua-window",
     "@yao-pkg/pkg",
     "@yarnpkg/cli-dist",
     "lightningcss"
@@ -688,7 +689,8 @@
     "packages/llm/llm-pi-ai": {
       "entry": [
         "tests/**/*.spec.ts",
-        "tests/**/*.e2e.ts"
+        "tests/**/*.e2e.ts",
+        "tests/fixtures/image-limits.ts"
       ],
       "project": [
         "src/**/*.ts",
@@ -1284,6 +1286,25 @@
         "./caller.cjs"
       ]
     },
+    "packages/bundle/sdk-preset": {
+      "entry": [
+        "tests/**/*.spec.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "tests/**/*.ts"
+      ],
+      "ignoreDependencies": [
+        "@deepseek-ai/dsh-agent-preset-registry",
+        "@deepseek-ai/dsh-memory",
+        "@deepseek-ai/dsh-storage",
+        "@deepseek-ai/dsh-storage-domain",
+        "@deepseek-ai/dsh-storage-json",
+        "@deepseek-ai/dsh-tool-subagent",
+        "@deepseek-ai/dsh-userdoc-gateway",
+        "@deepseek-ai/dsh-userdoc-local"
+      ]
+    },
     "packages/bundle/sdk-minimal": {
       "entry": [
         "tests/**/*.spec.ts"
@@ -1624,6 +1645,18 @@
         "zod"
       ]
     },
+    "packages/experimental/read-aloud": {
+      "entry": [
+        "tests/**/*.spec.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "tests/**/*.ts"
+      ],
+      "ignoreDependencies": [
+        "zod"
+      ]
+    },
     "packages/experimental/badge-skill-bundle": {
       "project": [
         "src/**/*.ts"
@@ -1721,6 +1754,12 @@
         "src/**/*.tsx",
         "tests/**/*.ts",
         "tests/**/*.tsx"
+      ]
+    },
+    "packages/experimental/timeline": {
+      "entry": [
+        "tests/**/*.e2e.ts",
+        "tests/host-process.mjs"
       ]
     },
     "packages/experimental/translator": {

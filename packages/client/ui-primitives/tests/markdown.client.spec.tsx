@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it } from 'vitest'
 import { JsonBlock, MarkdownText } from './markdown-test-components.tsx'
 import { cjkFriendlyStrong } from '../src/markdown/cjkFriendlyStrong.ts'
-import { mathCompatibility } from '../src/markdown/mathCompatibility.ts'
 
 afterEach(cleanup)
 
@@ -447,13 +446,13 @@ describe('MarkdownText', () => {
   it('keeps ordinary dollar blocks and incomplete delimiter candidates parseable', async () => {
     const cases = [
       { source: '$$\n\\theta\n$$', math: 1, display: 1 },
-      { source: '$$$\\theta$$$', math: 1, display: 0 },
+      { source: '$$$\\theta$$$', math: 0, display: 0 },
       { source: '$$a$b\nc', math: 0, display: 0 },
       { source: '  \\[\n  \\theta\n  \\]', math: 1, display: 1 },
       { source: '\\(\\theta', math: 0, display: 0 },
       { source: String.raw`\(a\\)`, math: 0, display: 0 },
       { source: '\\[\n\\[', math: 0, display: 0 },
-      { source: '> \\[\nnot a quoted continuation\n\\]', math: 0, display: 0 },
+      { source: '> \\[\nlazy continuation\n\\]', math: 1, display: 1 },
     ]
 
     for (const item of cases) {
@@ -519,13 +518,6 @@ describe('MarkdownText', () => {
     expect(container.querySelector('.katex')).toBeNull()
     expect(container.querySelector('pre code')?.textContent).toContain('\\[\\frac{1}{5}\\]')
     expect(container.querySelector('pre code')?.textContent).toContain('$$x \\tag{1}$$')
-  })
-
-  it('exposes the compatibility syntax as a micromark extension', () => {
-    const extension = mathCompatibility()
-
-    expect(Object.keys(extension)).toEqual(['flow', 'text'])
-    expect(mathCompatibility()).toBe(extension)
   })
 
   it('defers TeX rendering while streaming so incomplete formulas never flash KaTeX errors', async () => {

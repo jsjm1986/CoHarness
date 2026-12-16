@@ -698,9 +698,10 @@ describe('SubagentRuntime.startContinuable', () => {
       agentRouteDefaults: { provider: 'mock', model: 'mock' },
       capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false },
       start: async () => { throw new Error('one-shot start is not used') },
-      prepareContinuable: vi.fn(async () => { if (phase === 'prepare') await pause(); return {} }),
+      continuable: true,
+      prepareMember: vi.fn(async () => { if (phase === 'prepare') await pause() }),
     }
-    const replacement = { ...original, prepareContinuable: vi.fn(async () => ({})) }
+    const replacement = { ...original, prepareMember: vi.fn(async () => {}) }
     const remove = ctx.subagents.registerProvider(original)
     const base = startSpec(parent, original.name)
     const spec = { ...base, childId: SessionId('during-replacement'), name: 'reserved',
@@ -712,8 +713,8 @@ describe('SubagentRuntime.startContinuable', () => {
     resume.resolve(undefined)
     try {
       await expect(starting).rejects.toMatchObject({ code: 'PROVIDER_CHANGED' })
-      expect(replacement.prepareContinuable).not.toHaveBeenCalled()
-      expect(original.prepareContinuable).toHaveBeenCalledTimes(phase === 'prepare' ? 1 : 0)
+      expect(replacement.prepareMember).not.toHaveBeenCalled()
+      expect(original.prepareMember).toHaveBeenCalledTimes(phase === 'prepare' ? 1 : 0)
       expect(ctx.agents.list().map(agent => agent.id)).toEqual([parent.id])
       const retry = await ctx.subagents.startContinuable(spec)
       expect(retry.childId).toBe(spec.childId)
@@ -721,7 +722,7 @@ describe('SubagentRuntime.startContinuable', () => {
     } finally { release() }
   })
 
-  it('rejects without ids when the provider has no prepareContinuable capability', async () => {
+  it('rejects without ids when the provider has no continuable capability', async () => {
     const { ctx, parent } = await setup([])
     const start = vi.fn(async () => { throw new Error('must not dispatch') })
     ctx.subagents.registerProvider({
@@ -932,7 +933,7 @@ describe('SubagentRuntime.startContinuable', () => {
     }, { global: true })
 
     await expect(ctx.subagents.startContinuable(startSpec(parent)))
-      .rejects.toThrow(/start publication failed/)
+      .rejects.toMatchObject({ name: 'AggregateError', errors: [{ message: 'start publication failed' }] })
 
     await vi.waitFor(() => {
       expect(ctx.agents.list().map(agent => agent.id)).toEqual([SessionId('parent')])
@@ -1228,7 +1229,7 @@ describe('direct-child Queue residency routing', () => {
       capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false },
       inheritsParentContext: false,
       start: async () => { throw new Error('one-shot start is not used') },
-      prepareContinuable: () => Promise.resolve({}),
+      continuable: true,
     })
     const starts: SubagentRunInfo[] = []
     const ends: SubagentRunEndInfo[] = []
@@ -2982,10 +2983,10 @@ describe('continuable settlement delivery', () => {
     await waitNoActivation(ctx, started.childId)
 
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
-    // The parent must not be told the child finished: the delivery it is still
-    // waiting on was claimed out of the inbox and then swallowed by the failure.
+    // The manager withdraws the failed task before returning this member's slot.
     const child = await loadStoredSession(ctx.sessionPersistence, started.childId)
     expect(hasUserText(child.events, 'second task')).toBe(false)
+    expect(child.events.some(event => event.type === 'agent/inbox/spliced' && event.data.outcome === 'canceled')).toBe(true)
     expect(settlementNotices(parent)[0]!.text).toBe(
       `Background subagent ${started.name} failed before it finished.`
       + '\nIts closing message:\nthe answer',
@@ -4183,7 +4184,7 @@ describe('continuable structured output', () => {
       capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false },
       inheritsParentContext: false,
       start: () => Promise.reject(new Error('one-shot path unused')),
-      prepareContinuable: () => Promise.resolve({}),
+      continuable: true,
     })
     try {
       await expect(ctx.subagents.startContinuable(structuredSpec(parent, 'no-schema')))

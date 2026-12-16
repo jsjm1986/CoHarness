@@ -3,47 +3,47 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/tool-worktree/README.md
 document:
-  en: cc859850dba87e0dbf981ec8f85bda69338c22ff
-  zh: 49bb730f98b935b7f69d9051955b5a068ba9e113
+  en: b898af963be9b8357b10a7a3ff0ea605c9a5e0e8
+  zh: cff8ef41d308f51dbcded0829b0cd1c408e2082e
 /:
-  en: 7c7c8316f315eee0
-  zh: dfd3abcef256029e
+  en: 5b891502f31a5069
+  zh: bf174d821b5fb61a
 /deepseek-ai-dsh-experimental-tool-worktree:
   en: db61f6b6ad671f45
   zh: 9f3083d7f5605cbb
 /deepseek-ai-dsh-experimental-tool-worktree/summary:
-  en: f0df470fd16d8d29
-  zh: 5f2d371d844b0568
+  en: b6f18683f5521678
+  zh: b51f6cd8c39d19eb
 /deepseek-ai-dsh-experimental-tool-worktree/table-of-contents:
   en: d152484eb41ac6b4
   zh: 2f8a621b991260a1
 /deepseek-ai-dsh-experimental-tool-worktree/use-this-package:
-  en: f69d3fdeed949ff5
-  zh: 05c9a85b7cdcfbad
+  en: 3d077bc4eb4080b8
+  zh: 10b6db10076e437c
 /deepseek-ai-dsh-experimental-tool-worktree/understand-the-implementation:
-  en: c62c8471630dd313
-  zh: 9524036008be85aa
+  en: ba96b5191ca813aa
+  zh: 2ce1e59d5ae5262b
 /deepseek-ai-dsh-experimental-tool-worktree/further-exploration:
   en: 6ec5bb0f5bfbbaa4
   zh: 45009dd139621d0e
 /deepseek-ai-dsh-experimental-tool-worktree/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
-/deepseek-ai-dsh-experimental-tool-worktree/model-experience/creation-tool:
-  en: 4062fcaa4794bed7
-  zh: b56d35fc675fc430
-/deepseek-ai-dsh-experimental-tool-worktree/model-experience/creation-tool/what-the-model-sees:
-  en: e37073be01ff5cd1
-  zh: 02fd0282863c708c
-/deepseek-ai-dsh-experimental-tool-worktree/model-experience/creation-tool/token-effect:
+/deepseek-ai-dsh-experimental-tool-worktree/model-experience/worktree-tools:
+  en: 079a9a4d389cc1e4
+  zh: c61df4be4bc259e5
+/deepseek-ai-dsh-experimental-tool-worktree/model-experience/worktree-tools/what-the-model-sees:
+  en: 650a1f492afcf8dd
+  zh: 53a247632d58b60e
+/deepseek-ai-dsh-experimental-tool-worktree/model-experience/worktree-tools/token-effect:
   en: 6c3f73ba01233a36
   zh: d64d87a425db4fbd
-/deepseek-ai-dsh-experimental-tool-worktree/model-experience/creation-tool/kv-cache-effect:
+/deepseek-ai-dsh-experimental-tool-worktree/model-experience/worktree-tools/kv-cache-effect:
   en: 365f8ccedfa61bbb
   zh: aa328044ba2528b8
 /deepseek-ai-dsh-experimental-tool-worktree/known-limitations-and-deferred-work:
-  en: 7cfc071dfc3f9c83
-  zh: f36ae822e801db12
+  en: b86f8250ad485c68
+  zh: 59eb9698b628eb98
 /deepseek-ai-dsh-experimental-tool-worktree/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

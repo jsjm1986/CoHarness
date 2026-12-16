@@ -35,6 +35,7 @@ The Gateway database requires execution identity migrations 030, 031, and [immut
 
 | Field | Default | Meaning |
 |---|---|---|
+| `verificationHosts` | `false` | On standard projects, negotiate verification grants on the existing watch. Disabling a dedicated machine revokes verification without disconnecting ordinary SSH or terminals. Losing the watch cancels both. |
 | `reconnectDelayMs` | `1000` | Delay before reconnecting a lost authorization update stream; a positive integer no greater than `2147483647`. |
 | `jobStopTimeoutMs` | `30000` | Maximum wait for revoked jobs and detached tool calls to release resources; a positive integer no greater than `2147483647`. |
 | `desktop` | absent | Node-local desktop identifier; absence denies managed driver effects. Requires migrations 032 and 033. |

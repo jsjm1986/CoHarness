@@ -2,9 +2,11 @@
 
 English | [中文](voice-input.zh.md)
 
-Experimental speech recognition has three roles: the [Service Definition](../../packages/experimental/speech-to-text/README.md) routes named providers, the [SenseVoice provider](../../packages/experimental/speech-to-text-sensevoice/README.md) owns local inference, and the [Remote consumer](../../packages/experimental/api-speech-to-text/README.md) serves the browser. The [optional bundle](../../packages/experimental/voice-input-bundle/README.md) composes them with the microphone UI.
+Experimental speech recognition has three roles: the [Service Definition](../../packages/experimental/speech-to-text/README.md) routes named providers, the [SenseVoice provider](../../packages/experimental/speech-to-text-sensevoice/README.md) owns local inference, the [cloud provider](../../packages/experimental/speech-to-text-deepseek/README.md) handles approved uploads, and the [Remote consumer](../../packages/experimental/api-speech-to-text/README.md) serves the browser. The [optional bundle](../../packages/experimental/voice-input-bundle/README.md) composes them with the microphone UI.
 
 ## Provider selection
+
+The bundle keeps SenseVoice as the default. Cloud dictation requires a separate deployment switch and an explicit provider selection. Before each recording the browser names the destination and asks for confirmation. The Host accepts a cloud recording only on `speech/transcribeCloud` with a live single-use grant for that provider, Session and participant. Closing the approval stream, changing credentials, disabling the provider or losing access cancels the recording. [Read aloud](read-aloud.md) needs its own confirmation.
 
 `SpeechProviderId` brands the registration identity. `SpeechProviderInfo` carries a display name, accepted `languages` hints and `host-local` or `cloud` processing location. `SpeechRequest` contains WAV bytes and optional provider/language selection; `resolve()` produces `SpeechSpec` with one captured provider instance. A missing provider or unsupported language fails; replacement or withdrawal invalidates resolved work. Audio never falls back to a different provider.
 
@@ -80,12 +82,28 @@ Speech calls never activate or submit to an Agent.
 @Remote cancelPreparation(providerId: SpeechProviderId): Promise<void>
 
 /**
- * Validate and transcribe one recording through the explicit provider selection.
+ * Confirm one recording for the cloud destination displayed to this participant.
+ * @param request - explicit recording approval in the current Session.
+ * @param signal - the approving Client's connection and recording lifetime.
+ * @returns single-use capability valid until this stream ends.
+ */
+@Remote({ mode: 'stream', resources: { session: request => request.sessionId } }) async *authorize(request: RecordingApproval, signal: AbortSignal): AsyncIterable<VoiceGrant>
+
+/**
+ * Validate and transcribe one local recording without requiring a Session.
  * @param request - canonical WAV encoded as base64, provider id and language hint.
  * @param signal - Client cancellation or Remote contribution disposal.
  * @returns final transcript without adding a Session event.
  */
 @Remote async transcribe(request: TranscriptionRequest, signal: AbortSignal): Promise<Transcript>
+
+/**
+ * Submit one recording through a separate Session-routed operation, never through the unscoped local call.
+ * @param request - bounded recording and approval for the selected cloud provider.
+ * @param signal - Client cancellation or Remote disposal.
+ * @returns final transcript without adding a Session event.
+ */
+@Remote({ resources: { session: request => request.sessionId } }) async transcribeCloud(request: CloudTranscriptionRequest, signal: AbortSignal): Promise<Transcript>
 ```
 
 Source: [`packages/experimental/api-speech-to-text/src/index.ts`](../../packages/experimental/api-speech-to-text/src/index.ts)
@@ -97,6 +115,13 @@ Source: [`packages/experimental/api-speech-to-text/src/index.ts`](../../packages
 Registry shared by all transcription consumers in one Host composition.
 
 ```ts cordis-catalog
+/**
+ * Tie a pending approval to this exact registration, including withdrawal and replacement under the same id.
+ * @param id - selected provider.
+ * @returns signal aborted when its registration ends.
+ */
+providerLifetime(id: SpeechProviderId): AbortSignal
+
 /**
  * Register one recognizer; duplicate ids fail without replacing the original.
  * @param provider - recognizer owned by the contributing fiber.

@@ -7,19 +7,13 @@
   },
   "references": [
     {
-      "path": "../../util/package-manifest"
-    },
-    {
-      "path": "../../../vendor/cordis"
+      "path": "../../util/text-search"
     },
     {
       "path": "../../api/remotes/tsconfig.client.json"
     },
     {
       "path": "../../boot/plugin-manager"
-    },
-    {
-      "path": "../../test-support/client-runtime"
     },
     {
       "path": "../locale"
@@ -31,6 +25,9 @@
       "path": "../runtime"
     },
     {
+      "path": "../ui-input-trigger"
+    },
+    {
       "path": "../ui-layout"
     },
     {
@@ -40,16 +37,25 @@
       "path": "../ui-renderer"
     },
     {
+      "path": "../ui-settings"
+    },
+    {
       "path": "../ui-sidebar"
     },
     {
       "path": "../ui-slots"
     },
     {
+      "path": "../../test-support/client-runtime"
+    },
+    {
       "path": "../../util/crypto"
     },
     {
-      "path": "../ui-settings"
+      "path": "../../util/package-manifest"
+    },
+    {
+      "path": "../../../vendor/cordis"
     }
   ],
   "include": [

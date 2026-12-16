@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/util/text-search/README.md
+document:
+  en: 2a5d19f14e986835735c8c3d18e0539983edbe0d
+  zh: 9e271a0b2caed4c2a0409c037964963236196c6d
+/:
+  en: 3897095f81cc26a8
+  zh: a179d189c0b9e969
+/dsh-util-text-search:
+  en: 32ceb63844402e40
+  zh: 24646e3e3d7322db
+/dsh-util-text-search/summary:
+  en: 90b147cd692c0225
+  zh: 41d9fd3c52a6bbd2
+/dsh-util-text-search/table-of-contents:
+  en: cd2a60a905c978d6
+  zh: cc71d387d0cbd442
+/dsh-util-text-search/use-this-package:
+  en: 08d2d2bc1c0c18e9
+  zh: 3fd2dec893d3c00b
+/dsh-util-text-search/api:
+  en: 4fbc544f66856819
+  zh: e403bb676f2097ef
+/dsh-util-text-search/model-experience:
+  en: ce4ba96f1f25ee8e
+  zh: 1425688e714bf6b6
+/dsh-util-text-search/model-experience/kv-cache-effect:
+  en: 3729e5630da1b5e8
+  zh: c56bc426600e375a
+/dsh-util-text-search/known-limitations-and-deferred-work:
+  en: d196f430e3c21f1c
+  zh: 775505641b5b5fb3
+/dsh-util-text-search/known-limitations-and-deferred-work/dev-note:
+  en: b193fa395f503e74
+  zh: b2a69b31f43b9b84

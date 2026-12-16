@@ -630,6 +630,36 @@
   padding: 6px;
 }
 
+.keyDisplay {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.keyDisplay > button {
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.keyDisplay > button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.modelOrder {
+  display: flex;
+  align-items: center;
+}
+
+.modelOrder[draggable="true"] { cursor: grab; }
+
+.modelRow:has(> .modelOrder) {
+  grid-template-columns: auto minmax(0, 1.4fr) minmax(0, 1fr) auto auto;
+}
+
 .modelRow {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto auto;
@@ -1023,7 +1053,7 @@ select.input {
     margin-left: 0;
   }
 
-  .modelRow {
+  .modelRow, .modelRow:has(> .modelOrder) {
     grid-template-columns: minmax(0, 1fr);
   }
 

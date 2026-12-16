@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-client-connection'
+import { isCollaborationRequired } from '@deepseek-ai/dsh-collaboration'
 import type {} from '@deepseek-ai/dsh-execution-authority'
 import type {} from '@deepseek-ai/dsh-cmdline'
 import { resolveInspectorOptions, startInspector, type InspectorHandle, type InspectorOptions } from './bridge/controller.ts'
@@ -83,7 +84,8 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
     }
     try {
       const authorityChanged = (service: string): void => {
-        if (service !== 'executionAuthority' && service !== 'executionAuthorityRequired') return
+        if (service !== 'executionAuthority' && service !== 'executionAuthorityRequired'
+          && service !== 'collaboration' && service !== 'collaborationRequired') return
         if (blocked || !managedDebugging(ctx)) return
         blocked = true
         startup.abort(new Error(MANAGED_DEBUGGING_ERROR))
@@ -101,7 +103,32 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
       disposers.push(ctx.connection.http.handlePrefix(
         INSPECTOR_BOOTSTRAP_PATH,
         (req, res) => {
-          if (blocked) { res.writeHead(403).end(); return }
+          if (blocked || managedDebugging(ctx)) { res.writeHead(403).end(); return }
+          const prefix = INSPECTOR_BOOTSTRAP_PATH + '/stalls'
+          const path = new URL(req.url ?? '/', 'http://inspector.invalid').pathname
+          if (path === prefix || path.startsWith(prefix + '/')) {
+            if (!spec.profileStalls || worker?.captures === undefined) { res.writeHead(404).end(); return }
+            if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }).end(); return }
+            if (!ctx.connection.authorizeIndex(req, res)) return
+            const address = req.socket.remoteAddress
+            if (address !== '127.0.0.1' && address !== '::1' && address !== '::ffff:127.0.0.1') {
+              res.writeHead(403).end()
+              return
+            }
+            const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
+            if (path === prefix) {
+              res.writeHead(200, { ...headers, 'content-type': 'application/json' }).end(JSON.stringify(worker.captures.list()))
+              return
+            }
+            const id = path.slice(prefix.length + 1)
+            const profile = /^[1-9]\d{0,15}$/u.test(id) ? worker.captures.get(id) : undefined
+            if (!profile) { res.writeHead(404).end(); return }
+            res.writeHead(200, {
+              ...headers, 'content-type': 'application/octet-stream',
+              'content-disposition': `attachment; filename="stall-${id}.cpuprofile"`,
+            }).end(profile)
+            return
+          }
           void bootstrapResponse(ready.promise, req, res)
         },
         { authority: 'trusted-host' },
@@ -136,6 +163,7 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
       disposers.push(ctx.provide('inspector', createInspectorService(handle.source)))
       disposers.push(ctx.on('webserver/index-inject', (table: IndexInjection[]) => {
         if (!blocked) table.push({ kind: 'global', name: '__DSH_INSPECTOR__', value: handle.endpoint.client })
+        if (!blocked && spec.profileStalls) table.push({ kind: 'global', name: '__DSH_INSPECTOR_STALLS__', value: true })
       }))
       const assets = serveStatic(fileURLToPath(new URL('./lib/devtools/',
         import.meta.resolve('@deepseek-ai/dsh-experimental-inspector/package.json'))), {
@@ -246,7 +274,8 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
 
 /** Host evaluation and shared fetch capture cannot preserve per-request execution restrictions. */
 function managedDebugging(ctx: Context): boolean {
-  return ctx.root.get('executionAuthorityRequired') === true || ctx.root.get('executionAuthority') !== undefined
+  return isCollaborationRequired(ctx) || isCollaborationRequired(ctx.root)
+    || ctx.root.get('executionAuthorityRequired') === true || ctx.root.get('executionAuthority') !== undefined
     || ctx.get('executionAuthorityRequired') === true || ctx.get('executionAuthority') !== undefined
 }
 

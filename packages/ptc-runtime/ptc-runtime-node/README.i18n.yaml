@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/ptc-runtime/ptc-runtime-node/README.md
 document:
-  en: cbf112b59f84fd2e11c7219b5802c8e4bef7da00
-  zh: 5e8cb2948638ac919bb48de7d8ef73470de0eda6
+  en: eeb39ed917b277bba13747e6292548232f55beb6
+  zh: d3078d1b7bbb9ab03865e5db15653c19cb64c908
 /:
   en: 66cfe944c731a54f
   zh: 30b9e7f852723301
@@ -21,26 +21,26 @@ document:
   en: 1ae5cdd7d4ce8082
   zh: 62c198d19c1cd301
 /deepseek-ai-dsh-ptc-runtime-node/use-this-package/configuration:
-  en: 8d42f921a1fa8e5c
-  zh: 27b79ec4ec52b3fd
+  en: de14c89f658f566f
+  zh: 77bb31215df8533d
 /deepseek-ai-dsh-ptc-runtime-node/use-this-package/execution-and-results:
-  en: 2a9fa3292bf07355
-  zh: e757ce2f41173459
+  en: 89478e16dcd1a980
+  zh: 03aae8c2215738aa
 /deepseek-ai-dsh-ptc-runtime-node/use-this-package/in-memory-modes:
-  en: 77442b98accb54d3
-  zh: becb41300547089e
+  en: 0c7cdd7a268a44de
+  zh: 09e8ee5c88798026
 /deepseek-ai-dsh-ptc-runtime-node/use-this-package/deadlines-and-cancellation:
   en: 28d5a44b53bf3396
   zh: 4e6536e89fa2e11f
 /deepseek-ai-dsh-ptc-runtime-node/use-this-package/failures:
-  en: 34a221d0f26b8e47
-  zh: 2fd20ac9c9953c7f
+  en: 60c42709cf011c64
+  zh: 855985bcb1646bac
 /deepseek-ai-dsh-ptc-runtime-node/understand-the-implementation:
   en: 50e6cd38e298da31
   zh: c8b252b3acf59147
 /deepseek-ai-dsh-ptc-runtime-node/understand-the-implementation/launch-and-control:
-  en: 3b59b5c5494b8387
-  zh: 2791cdbf66839e16
+  en: 175839b78f36afc5
+  zh: 92144cde5770370a
 /deepseek-ai-dsh-ptc-runtime-node/understand-the-implementation/source-and-built-bootstraps:
   en: b944263ce0b1d200
   zh: c25a99f01a0d9af5

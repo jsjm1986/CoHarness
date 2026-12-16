@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/mcp/mcp-manager/README.md
 document:
-  en: c600779f685b7bb1cca6348aa27e75622abe9321
-  zh: a1ecbb909dfa3295611eeadc8780dc0bc55b4516
+  en: d737f80c83a4f98bf414f94cabdd618dfb43d6b2
+  zh: cb27ab8609df528aafaf52ad1cbb3923246105a7
 /:
   en: 706845526cca8ee3
   zh: 8807cb31259da85a
@@ -24,8 +24,8 @@ document:
   en: 5a005b1ef5f53881
   zh: d8bae243d10b2da5
 /deepseek-ai-dsh-mcp-manager/use-this-package/minimal-configuration:
-  en: b12a82cf38f54ab0
-  zh: aa58dec8ee3c6fbe
+  en: ef8da1822f0f94f3
+  zh: 4f2f1137bd0953d5
 /deepseek-ai-dsh-mcp-manager/use-this-package/managing-configured-servers:
   en: 765209b5639c4be2
   zh: 48211813d2d25afc
@@ -33,8 +33,8 @@ document:
   en: 313bcb35b12be8e1
   zh: a85f75db6b138547
 /deepseek-ai-dsh-mcp-manager/use-this-package/observing-and-recovering:
-  en: 1aab15d93a450282
-  zh: 2c3a04ab964db576
+  en: c436a5022514f1e0
+  zh: 313e9d7240a4c820
 /deepseek-ai-dsh-mcp-manager/use-this-package/remote-operations:
   en: 38be117d2c122c61
   zh: 3a0bffa9a708fdc4
@@ -45,8 +45,8 @@ document:
   en: 910e4cfd420dad93
   zh: 4985a140ffd51160
 /deepseek-ai-dsh-mcp-manager/understand-the-implementation/source-map:
-  en: 874fe61698123da8
-  zh: 85f9cb1eb4881cbc
+  en: cdd48c9b2786818f
+  zh: 73ee61f367d35c47
 /deepseek-ai-dsh-mcp-manager/understand-the-implementation/lifecycle-notes:
   en: 22a062b31ef64262
   zh: db244dae206d56fc

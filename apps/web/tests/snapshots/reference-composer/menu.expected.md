@@ -1,6 +1,8 @@
 - listbox "Trigger suggestions":
   - text: Files & folders
-  - option "reference.txt" [selected]
+  - option "reference.txt"
   - text: Sessions
   - "option \"reference-order-target-session {{cwd}} · {{age}}\""
   - "option \"reference-source-session {{cwd}} · {{age}}\""
+  - text: Plugins
+  - option "dsh-web-scaffold-defaults" [selected]

@@ -33,6 +33,8 @@ The estimator has no settings. It intentionally uses one fixed heuristic: four c
 <a id="measurement-contract"></a>
 ## Measurement contract
 
+`answeredRoute(session)` reads the request header associated with the last completed model answer. It returns `undefined` without that header. A later failed request cannot replace the answering route.
+
 `ctx.tokenMeter` directly exposes two operations:
 
 - `measure(session, requestHeader?)` returns request pressure and the current priced surface at one consumed-log revision.

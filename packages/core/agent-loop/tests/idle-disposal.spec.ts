@@ -66,6 +66,7 @@ it('fences creation and resume, and a stale reservation cannot release a later o
   const first = ctx.agents.reserveRemoval([id])
   expect(ctx.agents.isRemoving(id)).toBe(true)
   expect(() => ctx.agents.reserveRemoval([id])).toThrow('pending lifecycle')
+  await expect(ctx.agentLoop.create(id)).rejects.toThrow('being removed')
   await expect(ctx.agents.create({ sessionId: id })).rejects.toThrow('being removed')
   await expect(ctx.agents.resume({ resumeSessionId: id })).rejects.toThrow('being removed')
   await expect(ctx.agents.create({ sessionId: SessionId('new-child'), meta: { parentSession: id } })).rejects.toThrow('being removed')

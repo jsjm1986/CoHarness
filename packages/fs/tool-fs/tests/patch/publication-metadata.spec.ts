@@ -20,7 +20,7 @@ const hunks = [{ lineNumber: 3, oldLines: ['old'], newLines: ['new'], isEndOfFil
 async function inMemory(failure?: Error, persistent = false) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
-  const saved = new Map<string, string>()
+  const saved = new Map<string, string | Uint8Array>()
   const removed = vi.spyOn(io, 'removeFile').mockResolvedValue(undefined)
   vi.spyOn(io, 'readForEdit').mockResolvedValue({ raw: 'old\n', content: 'old\n', lineEndings: 'LF', bom: false })
   vi.spyOn(io, 'writeFileAtomic').mockImplementation(async (path, text) => { saved.set(path, text) })

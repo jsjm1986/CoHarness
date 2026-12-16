@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
 import TurndownService from 'turndown'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -41,7 +43,7 @@ function searchProvider(result: WebSearchResult, isAvailable = available): WebSe
 /** Mount the real registry, seam, and tool-web; return an executor helper. */
 async function mountTools(opts: {
   config?: ToolWeb.Config
-  webConfig?: { searchProvider?: string; fetchProvider?: string }
+  webConfig?: { searchProvider?: string; fetchProvider?: string; routeSearchByModel?: boolean }
   search?: WebSearchProvider
   fetchProvider?: import('@deepseek-ai/dsh-web').WebFetchProvider
 } = {}): Promise<{ ctx: Context; fiber: Awaited<ReturnType<Context['plugin']>>; call: (name: string, args: unknown) => Promise<ToolExecutionResult> }> {
@@ -559,6 +561,35 @@ describe('tool-web execution through the real registry', () => {
     expect(out.value).toEqual(result)
     expect(out.content.map(b => b.type === 'text' ? b.text : '').join('')).toContain('[A](https://a.test)')
     await fiber.dispose()
+  })
+
+  it('uses the logged model route once for all queries in a search call', async () => {
+    const { ctx, fiber } = await mountTools({ webConfig: { searchProvider: 'deepseek-search-api', routeSearchByModel: true } })
+    const id = SessionId('search-route')
+    const session = Session.create(id, undefined, { version: SESSION_FORMAT_VERSION, id, createdAt: 0, isSeeded: false })
+    session.append('request/context', { provider: 'deepseek-official', model: 'deepseek-v4-flash' })
+    const agent = { id, ctx, session } as Agent
+    const seen: string[] = []
+    for (const provider of ['deepseek-official', 'deepseek-search-api']) {
+      ctx.web.registerSearchProvider({
+        id: provider, available: () => true,
+        search: async (request) => {
+          seen.push(provider + '/' + request.query)
+          return { content: request.query, sources: [], truncated: false }
+        },
+      })
+    }
+    const route = vi.spyOn(session, 'requestContext')
+    try {
+      const search = (queries: string[]) => executeToolFixture(ctx, {
+        signal: testToolSignal, agent, callId: ToolCallId(queries[0]!), name: 'web_search', arguments: { queries },
+      })
+      expect((await search(['one', 'two'])).isError).toBe(false)
+      expect(route).toHaveBeenCalledOnce()
+      session.append('request/context', { provider: 'other', model: 'third-party' })
+      expect((await search(['three'])).isError).toBe(false)
+      expect(seen).toEqual(['deepseek-official/one', 'deepseek-official/two', 'deepseek-search-api/three'])
+    } finally { await fiber.dispose() }
   })
 
   it('executes web_search with multiple queries concurrently and merges results', async () => {

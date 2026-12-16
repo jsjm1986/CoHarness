@@ -1,5 +1,6 @@
 /** Isolated verification for a staged or competing current JSONL generation. */
 
+import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import type { WorkerOptions } from 'node:worker_threads'
 import { symbols } from '@deepseek-ai/cordis'
@@ -221,7 +222,8 @@ function workerSpawn(request: VerificationRequest): { readonly entry: string | U
   /* v8 ignore next 3 -- built-worker coverage owns the bundled path. */
   if (!import.meta.url.endsWith('.ts')) {
     return {
-      entry: new URL('./worker.cjs', import.meta.url),
+      // The standalone runtime resolves string worker paths through its embedded filesystem.
+      entry: fileURLToPath(new URL('./worker.cjs', import.meta.url)),
       options: { workerData: request, execArgv: [] },
     }
   }

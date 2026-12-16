@@ -1,4 +1,5 @@
 /** Per-Session turn recorder: snapshots, captures around file-tool edits, the turn-end diff, and durable review publication. */
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import nativePath, { join, relative, resolve } from 'node:path'
@@ -16,6 +17,8 @@ import { ReviewCapacityError, type ReviewStore } from './review-store.ts'
 
 /** Facts shared by every recorder of one plugin instance. */
 export interface RecorderEnvironment {
+  /** Whether a verification consumer currently requests content fingerprints. */
+  verificationEnabled?(): boolean
   /** Host-owned immutable history; published before the Session announcement. */
   reviewStore: ReviewStore
   /** POSIX target storage when workspace paths are not Host paths. */
@@ -275,12 +278,15 @@ export class TurnRecorder {
     return (await this.env.reviewStore.read(this.session.id, record.reviewId, signal))?.diffs[index]
   }
 
-  private async compareFile({ file, sources }: Listed, signal: AbortSignal): Promise<WorkspaceFileDiff> {
+  private async compareFile(
+    { file, sources }: Listed, signal: AbortSignal, fingerprint?: { sha256?: string | null },
+  ): Promise<WorkspaceFileDiff> {
     const { path, display } = file
     if (sources.refusal !== undefined) return { kind: sources.refusal, path, display }
     const combined = AbortSignal.any([signal, this.lifetime.signal])
     const [before, after] = await Promise.all([this.readSide(sources.before, combined), this.readSide(sources.after, combined)])
     if (before === OVERSIZED || after === OVERSIZED) return { kind: 'oversized', path, display }
+    if (fingerprint !== undefined) fingerprint.sha256 = after === null ? null : createHash('sha256').update(after).digest('hex')
     const { hunks, coarse } = compareText(before, after, this.env.diffTimeoutMs)
     return { kind: 'text', path, display, before: before !== null, after: after !== null, hunks, coarse }
   }
@@ -453,11 +459,14 @@ export class TurnRecorder {
       },
       sources: kept.map(entry => entry.sources),
     }
+    const verification: { sha256?: string | null }[] | undefined = this.env.verificationEnabled?.() === true ? [] : undefined
     const diffs: WorkspaceFileDiff[] = []
     let bytes = Buffer.byteLength(JSON.stringify({ version: 1, sessionId: this.session.id, summary: record.summary, diffs }))
     this.env.reviewStore.assertCapacity(bytes)
     for (const [index, entry] of kept.entries()) {
-      const diff = await this.compareFile(entry, signal)
+      const fingerprint = verification === undefined ? undefined : {}
+      const diff = await this.compareFile(entry, signal, fingerprint)
+      if (fingerprint !== undefined) verification?.push(fingerprint)
       bytes += Buffer.byteLength(JSON.stringify(diff)) + (index === 0 ? 0 : 1)
       this.env.reviewStore.assertCapacity(bytes)
       diffs.push(diff)
@@ -467,6 +476,13 @@ export class TurnRecorder {
     const event = this.session.append('workspace/changes', { turn: state.turn, reviewId })
     this.records.set(event.seq, { summary: record.summary, reviewId })
     state.recordedAfterSeq = event.seq
+    if (verification !== undefined) {
+      const position = { createdAt: this.session.header.createdAt, seq: event.seq, time: event.time }
+      try { await this.env.reviewStore.saveVerification(this.session.id, reviewId, position, verification) } catch {
+        // The review is already durable. Missing optional evidence prevents transfer, never local review.
+        this.env.warn('Verification evidence could not be stored for this workspace review')
+      }
+    }
   }
 
   /**

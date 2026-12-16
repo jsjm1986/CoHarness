@@ -953,11 +953,12 @@ export class PythonPtcRuntime extends PtcRuntime {
    * Resolve authority, directory, and the configured wall deadline.
    * @param request - Program inputs and optional resolved sandbox authority; timeout overrides are unsupported.
    * @returns Complete inputs for the provider's run method.
-   * @throws When a requested timeout is unsupported, cwd is relative, or the provider is disposed.
+   * @throws When a timeout or discarded completion is requested, cwd is relative, or the provider is disposed.
    */
   resolve(request: PtcRunRequest): PtcRunSpec {
     if (this.disposed) throw new Error('dsh-ptc-runtime-python: resolve() after disposal')
     if (request.timeoutMs !== undefined) throw new Error('dsh-ptc-runtime-python: per-call timeout is unsupported')
+    if (request.discardCompletion) throw new Error('dsh-ptc-runtime-python: discardCompletion is unsupported')
     const sandboxPolicy = request.sandboxPolicy ?? this.ctx.sandboxPolicy.resolve()
     const cwd = request.cwd ?? sandboxPolicy.workspaceRoot
     if (!isAbsolute(cwd)) throw new Error('dsh-ptc-runtime-python: cwd must be absolute')
@@ -971,6 +972,7 @@ export class PythonPtcRuntime extends PtcRuntime {
    */
   async run(request: PtcRunSpec): Promise<PtcRunResult> {
     if (request.sandboxPolicy === undefined) throw new Error('dsh-ptc-runtime-python: run requires a resolved sandbox policy')
+    if (request.discardCompletion) throw new Error('dsh-ptc-runtime-python: discardCompletion is unsupported')
     if (request.timeoutMs !== this.config.maxWallMs) throw new Error('dsh-ptc-runtime-python: unsupported execution timeout')
     if (!isAbsolute(request.cwd)) throw new Error('dsh-ptc-runtime-python: cwd must be absolute')
     if (this.disposed) throw new Error('dsh-ptc-runtime-python: run() after disposal')
@@ -1163,6 +1165,7 @@ export class PythonPtcRuntime extends PtcRuntime {
     }
 
     return new Promise<PtcRunResult>((resolve) => {
+      const bindingsLifetime = new AbortController()
       let settled = false
       const logs: string[] = []
       // An unterminated line flushed with the `open` flag: the next log frame
@@ -1871,7 +1874,7 @@ export class PythonPtcRuntime extends PtcRuntime {
             pendingCalls += 1
             void (async () => {
               try {
-                const resolved = await fn(message.args)
+                const resolved = await fn(message.args, bindingsLifetime.signal)
                 // Drop a reply the run no longer needs BEFORE snapshotting it.
                 // `sendReply` also checks `settled`, but only after this value has
                 // been walked and copied: a binding that resolves a wide value
@@ -2057,6 +2060,7 @@ export class PythonPtcRuntime extends PtcRuntime {
         if (settled) return
         settled = true
         decided = result
+        bindingsLifetime.abort(result.error?.message ?? 'evaluation settled')
         request.signal.removeEventListener('abort', onAbort)
         if (openSealed.length > 0 || openParts.length > 0) logs.push(openSealed.join('') + openParts.join(''))
         openSealed = []

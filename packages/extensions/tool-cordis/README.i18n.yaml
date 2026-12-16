@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/extensions/tool-cordis/README.md
 document:
-  en: cef1a0e91210f6a397c1d382b1bac408d330fd41
-  zh: 2162edd9cec2bde4bf2f7f1a3cf5e94acdf91928
+  en: 665a2b53568fcc21d3bd0c80c4c9783ea0b159f1
+  zh: 6998972257ee93926c930c00f782c34f75a7c2ca
 /:
   en: 5170a9c6ec52b2a4
   zh: 61495d48365178df
@@ -18,11 +18,11 @@ document:
   en: c2fe3eed0f712674
   zh: 332c554d6a14857b
 /deepseek-ai-dsh-tool-cordis/usage:
-  en: 3a96653fa9cbc2d1
-  zh: d2a1b4c737d931f3
+  en: 8988699df008895f
+  zh: 00148df349d98325
 /deepseek-ai-dsh-tool-cordis/implementation:
-  en: 0e57a7ad822a7d5c
-  zh: cb8b4ee0f94c8189
+  en: bdcf5fa44725c0c0
+  zh: c0fd4adbb951820f
 /deepseek-ai-dsh-tool-cordis/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -30,8 +30,8 @@ document:
   en: 72ffb7cae674c31a
   zh: 85674f298a78592a
 /deepseek-ai-dsh-tool-cordis/model-experience/runtime-inspection/what-the-model-sees:
-  en: c656f759106b72ce
-  zh: da29cd4a652cc664
+  en: 9b3882de6d801180
+  zh: 99f8ebd4e2df4eef
 /deepseek-ai-dsh-tool-cordis/model-experience/runtime-inspection/token-effect:
   en: 4406623ad09f758e
   zh: 5e64ccda46d9a34a

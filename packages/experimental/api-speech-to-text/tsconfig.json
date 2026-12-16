@@ -9,6 +9,15 @@
   ],
   "references": [
     {
+      "path": "../../experimental/voice-authorization"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../credentials/credentials"
+    },
+    {
       "path": "../../../vendor/schemastery"
     },
     {

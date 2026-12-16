@@ -1,6 +1,7 @@
 /** Strict per-session header/body content inserted into the resident conversation layout. */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
+import { SessionPanel } from '../panel/SessionPanel.tsx'
 import { createPortal } from 'react-dom'
 import type { CSSProperties } from 'react'
 import clsx from 'clsx'
@@ -84,7 +85,7 @@ function sessionDotState(list: SessionListState, id: SessionId): StateDotState |
  */
 export const ConversationSessionHeader = memo(function ConversationSessionHeader({
   sessionId, useSession, useSessions, useStore, actions,
-  renderSlot, views, open, t, compact = false, leading, toolsHostId, toolsActive = true,
+  renderSlot, views, open, t, panel, compact = false, leading, toolsHostId, toolsActive = true,
 }: ConversationSessionHeaderProps) {
   useSyncExternalStore(views.subscribe, views.version)
   const tabs = views.list()
@@ -216,6 +217,10 @@ export const ConversationSessionHeader = memo(function ConversationSessionHeader
                 {renderSlot('conversation.session.header.actions', { compact })}
               </div>
               <div className={css.headerUtilities}>
+                {panel !== undefined && toolsActive && active?.id === 'chat' && (
+                  <SessionPanel key={sessionId} panel={panel} t={t} sessionId={sessionId} useSessions={useSessions}
+                    compact={compact || toolsHostId !== undefined} open={open} />
+                )}
                 {renderSlot('conversation.session.header.utilities', { compact })}
               </div>
             </div>

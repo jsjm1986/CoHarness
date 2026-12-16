@@ -254,9 +254,10 @@ async function verifyAttributionStorage(database: Queryable, storage: ExecutionS
  * @param authorize - current Runtime credential and connection eligibility, rechecked before each heartbeat.
  * @param authorizationTimeoutMs - deadline for one authority read, independent of the heartbeat interval.
  * @param questions - authenticated project allocation when the Runtime negotiated question hints.
+ * @param verification - the project negotiated independent verification revocation.
  */
 export function watchExecutionAccess(monitor: GatewayAccessMonitor, response: ServerResponse, heartbeatMs: number,
-  nodeId: string, authorize: () => Promise<boolean>, authorizationTimeoutMs: number, questions?: ProjectQuestionWatch): void {
+  nodeId: string, authorize: () => Promise<boolean>, authorizationTimeoutMs: number, questions?: ProjectQuestionWatch, verification = false): void {
   let heartbeat: NodeJS.Timeout | undefined
   let deadline: NodeJS.Timeout | undefined
   let checking = false
@@ -272,6 +273,8 @@ export function watchExecutionAccess(monitor: GatewayAccessMonitor, response: Se
     if (subject.userId === undefined && subject.projectId === undefined) response.destroy()
     else write({ type: 'invalidate', ...subject })
   })
+  const stopVerification = verification
+    ? monitor.subscribeVerification?.(() => write({ type: 'verification/changed' })) : undefined
   const stopQuestions = questions && monitor.subscribeProjectQuestions?.(questions, () => write({ type: 'project-questions/changed' }))
   const cleanup = (): void => {
     if (closed) return
@@ -280,6 +283,7 @@ export function watchExecutionAccess(monitor: GatewayAccessMonitor, response: Se
     if (deadline !== undefined) clearTimeout(deadline)
     unsubscribe()
     stopQuestions?.()
+    stopVerification?.()
   }
   response.once('close', cleanup)
   response.once('error', cleanup)
@@ -291,7 +295,7 @@ export function watchExecutionAccess(monitor: GatewayAccessMonitor, response: Se
     return
   }
   response.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' })
-  write({ type: 'ready' })
+  write(stopVerification ? { type: 'ready', verification: true } : { type: 'ready' })
   if (!response.destroyed && !response.writableEnded) {
     heartbeat = setInterval(() => {
       if (checking || closed) return

@@ -112,9 +112,28 @@ type WorkspaceFileDiff =
 
 ## `WorkspaceChanges`：提供摘要与对比的 Host 服务
 
+可选的验证读取接口使用 `ReviewPosition` 标识会话创建时间、发布事件的序号及时间。[工作区审阅存储](../../packages/deliverables/workspace-changes/README.zh.md) 将验证摘要与历史差异分开保存。
+
 ```ts type-equiv
 /** Serves live and durably recorded historical comparisons. */
 interface WorkspaceChanges {
+  /**
+   * Opt future reviews into verification fingerprints while the verification plugin is mounted.
+   * @returns disposer releasing this registration.
+   */
+  enableVerification?(): () => void
+  /**
+   * Read the content fingerprints of a Session-owned immutable review without exposing file bytes.
+   * @param sessionId - authenticated Session owner.
+   * @param reviewId - artifact selected by an event of that Session.
+   * @param position - Session creation time and exact announcing event.
+   * @param signal - request cancellation.
+   * @returns one entry per file, with null for deletion and no digest for unsupported or legacy records.
+   */
+  verification?(sessionId: SessionId, reviewId: WorkspaceReviewId, position: ReviewPosition, signal: AbortSignal): Promise<{
+    readonly cwd: string
+    readonly files: readonly { readonly path: string; readonly sha256?: string | null }[]
+  } | undefined>
   /**
    * Remove stored reviews for an explicitly purged, released Session.
    * @param sessionId - identity selected by the authenticated archive owner.
@@ -163,6 +182,22 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 Serves live and durably recorded historical comparisons.
 
 ```ts cordis-catalog
+/**
+ * Opt future reviews into verification fingerprints while the verification plugin is mounted.
+ * @returns disposer releasing this registration.
+ */
+enableVerification?(): () => void
+
+/**
+ * Read the content fingerprints of a Session-owned immutable review without exposing file bytes.
+ * @param sessionId - authenticated Session owner.
+ * @param reviewId - artifact selected by an event of that Session.
+ * @param position - Session creation time and exact announcing event.
+ * @param signal - request cancellation.
+ * @returns one entry per file, with null for deletion and no digest for unsupported or legacy records.
+ */
+verification?(sessionId: SessionId, reviewId: WorkspaceReviewId, position: ReviewPosition, signal: AbortSignal): Promise<{ readonly cwd: string readonly files: readonly { readonly path: string; readonly sha256?: string | null }[] } | undefined>
+
 /**
  * Remove stored reviews for an explicitly purged, released Session.
  * @param sessionId - identity selected by the authenticated archive owner.

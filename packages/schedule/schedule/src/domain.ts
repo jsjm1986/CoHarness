@@ -1865,7 +1865,7 @@ const SCHEDULED_MESSAGE_FRAMING = 'This is a scheduled message from the user'
  * @param record - Due active record.
  * @returns Stable model-visible text with JSON-escaped dynamic fields.
  */
-export function renderReminderFraming(record: OneShotScheduleRecord): string {
+export function renderReminderFraming(record: Pick<OneShotScheduleRecord, 'id' | 'scheduledAt' | 'prompt'>): string {
   return [
     '[SCHEDULE REMINDER]',
     SCHEDULED_MESSAGE_FRAMING,

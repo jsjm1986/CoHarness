@@ -58,7 +58,7 @@ export function useAnchoredPosition(options: AnchoredPositionOptions): CSSProper
       if (width > 0) left = Math.min(Math.max(left, margin), window.innerWidth - width - margin)
       if (height > 0) top = Math.min(Math.max(top, overlayTopMargin(margin)), window.innerHeight - height - margin)
       /* v8 ignore stop */
-      setPosition({ left, top })
+      setPosition(previous => previous?.left === left && previous.top === top ? previous : { left, top })
     }
     // The first run measures the panel in the same commit that opened it, so
     // the clamp uses real dimensions before anything paints.
@@ -75,6 +75,13 @@ export function useAnchoredPosition(options: AnchoredPositionOptions): CSSProper
     if (typeof ResizeObserver !== 'undefined' && panel !== null) {
       observer = new ResizeObserver(place)
       observer.observe(panel)
+      const anchor = anchorRef.current
+      if (anchor !== null) {
+        observer.observe(anchor)
+        // Streamed text above a stat trigger can move it without a scroll.
+        const flow = anchor.closest('[data-chat-flow]') ?? anchor.closest('[data-conversation-scroll]')?.querySelector('[data-chat-flow]')
+        if (flow) observer.observe(flow)
+      }
     }
     return () => {
       observer?.disconnect()

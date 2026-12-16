@@ -69,7 +69,8 @@ export function apply(ctx: Context, config: Config): void {
   const registration = registerDeepSeekProvider(ctx, PROVIDER, {
     options,
     providerName: 'DeepSeek',
-    resolveAuth: async (connection) => {
+    resolveAuth: async (connection, endpoint) => {
+      if (new URL(endpoint).origin !== new URL(connection.baseURL).origin) return undefined
       const credential = await resolveApiKey(connection)
       return { headers: { 'x-api-key': credential.value }, credentialSource: credential.source }
     },

@@ -32,11 +32,18 @@
     "./remote": {
       "types": "./lib/typert.remote-client.d.ts",
       "default": "./lib/typert.remote-client.js"
-    }
+    },
+    "./server": {
+      "types": "./lib/types/server-row.d.ts",
+      "default": "./lib/server-row.js"
+    },
+    "./server/locale/*.json": "./locale/server/*.json"
   },
   "files": [
     "locale/*.json",
+    "locale/server/*.json",
     "lib/index.js",
+    "lib/server-row.js",
     "lib/types/**/*.js",
     "lib/types/**/*.d.ts",
     "lib/typert.host.js",

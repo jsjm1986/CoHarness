@@ -176,6 +176,8 @@ export interface InputNotice {
  * satisfies it structurally.
  */
 export interface ComposerKeyboard {
+  /** Browse the loaded human prompts only from a blank or untouched recalled draft. */
+  recallHistory(direction: 'older' | 'newer'): boolean
   /** Live machine state for event-handler reads (render reads go through useInput). */
   readonly snapshot: InputState
   /** Draft write with the DOM-observed edit shape (narrows occurrence math). */

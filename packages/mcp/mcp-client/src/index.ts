@@ -25,7 +25,7 @@ import { registerServerContext } from './server-context.ts'
 import { connectionStatusIn, registerStatusCell } from './status.ts'
 import type { McpConnectionStatusHandle } from './status.ts'
 import { resolveMcpProcessLimits } from './managed-stdio.ts'
-import { DEFAULT_MAX_RESPONSE_BYTES } from './limits.ts'
+import { DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH, DEFAULT_MAX_RESPONSE_BYTES } from './limits.ts'
 // Side-effect type import: declaration-merges `ctx.tools` onto Context.
 import type {} from '@deepseek-ai/dsh-tools'
 
@@ -102,6 +102,10 @@ export interface StdioConfig {
   maxInstructionBytes?: number
   /** Automatic reconnect policy after a lost connection; omission uses the defaults. */
   reconnect?: ReconnectConfig
+  /** Eagerly publish all tools (the default) or offer a loader scoped to each requesting Agent. */
+  toolLoading?: 'eager' | 'on-demand'
+  /** Maximum characters of a tool's first description line in the on-demand catalog (default 160). */
+  catalogDescriptionMaxLength?: number
 }
 
 /** Config for connecting to an MCP server over Streamable HTTP (SSE). */
@@ -134,6 +138,10 @@ export interface StreamableHttpConfig {
   maxInstructionBytes?: number
   /** Automatic reconnect policy after a lost connection; omission uses the defaults. */
   reconnect?: ReconnectConfig
+  /** Eagerly publish all tools (the default) or offer a loader scoped to each requesting Agent. */
+  toolLoading?: 'eager' | 'on-demand'
+  /** Maximum characters of a tool's first description line in the on-demand catalog (default 160). */
+  catalogDescriptionMaxLength?: number
 }
 
 /** Configuration for one stdio or Streamable HTTP MCP server. */
@@ -176,6 +184,8 @@ export const Config: z<ConfigInput, Config> = z.union([
     failOnStartupError: z.boolean().default(false),
     maxInstructionBytes: z.number().step(1).min(1).default(DEFAULT_MAX_INSTRUCTION_BYTES),
     reconnect: ReconnectSchema,
+    toolLoading: z.union(['eager', 'on-demand']).default('eager'),
+    catalogDescriptionMaxLength: z.number().step(1).min(4).default(DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH),
   }),
   z.object({
     transport: z.const('streamable-http'),
@@ -190,6 +200,8 @@ export const Config: z<ConfigInput, Config> = z.union([
     failOnStartupError: z.boolean().default(false),
     maxInstructionBytes: z.number().step(1).min(1).default(DEFAULT_MAX_INSTRUCTION_BYTES),
     reconnect: ReconnectSchema,
+    toolLoading: z.union(['eager', 'on-demand']).default('eager'),
+    catalogDescriptionMaxLength: z.number().step(1).min(4).default(DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH),
   }),
 ])
 

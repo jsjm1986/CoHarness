@@ -138,6 +138,22 @@ function fileStoreOf(
   }
 }
 
+/** Opaque file ids reflect provider arrival order. Unrejected positions keep their original ids. */
+function expectFileReplacements(requests: readonly unknown[], count: number, rejected: readonly string[]): void {
+  expect(requests).toHaveLength(2)
+  const attempts = requests as Array<{ messages: Array<{ content: Array<{ type: string; source: { file_id: string } }> }> }>
+  const [first, second] = attempts.map(attempt => attempt.messages[0]!.content.filter(block => block.type === 'image').map(block => block.source.file_id))
+  const ids = (start: number, size: number) => Array.from({ length: size }, (_, index) => `file-api-${start + index}`)
+  expect(first!.toSorted()).toEqual(ids(1, count).toSorted())
+  expect(second).toHaveLength(count)
+  const replacements = []
+  for (const [position, id] of first!.entries()) {
+    if (rejected.includes(id)) replacements.push(second![position])
+    else expect(second![position]).toBe(id)
+  }
+  expect(replacements.toSorted()).toEqual(ids(count + 1, rejected.length).toSorted())
+}
+
 function fileReference(fileId: string): Awaited<ReturnType<Protocol.DeepSeekFileStore['ensureUploaded']>> {
   return {
     record: { fileId: Protocol.DeepSeekFileId(fileId) },
@@ -156,15 +172,15 @@ describe('request image target', () => {
   it.each([
     [
       { id: 'default' },
-      { width: 1302, height: 1302, maxBytes: 2 * 1024 * 1024 },
+      { width: 1302, height: 1302, maxImageBytes: 32 * 1024 * 1024, imageTargetBytes: 2 * 1024 * 1024 },
     ],
     [
       { id: 'low', imagePixelBudget: 'low' as const },
-      { width: 512, height: 512, maxBytes: 2 * 1024 * 1024 },
+      { width: 512, height: 512, maxImageBytes: 32 * 1024 * 1024, imageTargetBytes: 2 * 1024 * 1024 },
     ],
     [
       { id: 'custom', imagePixelBudget: 320_000, imageMaxBytes: 512_000 },
-      { width: 565, height: 565, maxBytes: 512_000 },
+      { width: 565, height: 565, maxImageBytes: 32 * 1024 * 1024, imageTargetBytes: 512_000 },
     ],
   ])('resolves route-owned defaults and overrides for %s on a 4096x4096 source', (model, expected) => {
     expect(resolveRequestImageTarget(model, { width: 4096, height: 4096 })).toEqual(expected)
@@ -172,9 +188,9 @@ describe('request image target', () => {
 
   it('caps every request image at the provider per-side limit', () => {
     expect(resolveRequestImageTarget({ id: 'default' }, { width: 8192, height: 78 }))
-      .toEqual({ width: 4096, height: 39, maxBytes: 2 * 1024 * 1024 })
+      .toEqual({ width: 4096, height: 39, maxImageBytes: 32 * 1024 * 1024, imageTargetBytes: 2 * 1024 * 1024 })
     expect(resolveRequestImageTarget({ id: 'custom', imagePixelBudget: 640_000 }, { width: 10_000, height: 100 }))
-      .toEqual({ width: 4096, height: 41, maxBytes: 2 * 1024 * 1024 })
+      .toEqual({ width: 4096, height: 41, maxImageBytes: 32 * 1024 * 1024, imageTargetBytes: 2 * 1024 * 1024 })
   })
 
   it('answers image request pricing from the current connection snapshot', () => {
@@ -427,7 +443,7 @@ describe('DeepSeekAdapter against a mock server', () => {
       bytes: 3,
     }])
     expect(signalSeen[0]).toBeInstanceOf(AbortSignal)
-    expect(policies).toEqual([{ width: 1, height: 1, maxBytes: 2 * 1024 * 1024 }])
+    expect(policies).toEqual([{ width: 1, height: 1, maxImageBytes: 32 * 1024 * 1024, imageTargetBytes: 2 * 1024 * 1024 }])
   })
 
   it('rejects unknown plugin content without preparing nested images', async () => {
@@ -475,7 +491,7 @@ describe('DeepSeekAdapter against a mock server', () => {
     const body = server.requests[0] as { messages: Array<{ content: unknown }> }
     expect(JSON.stringify(body.messages[0]?.content).match(/"type":"image"/g)).toHaveLength(2)
     expect(JSON.stringify(body)).not.toContain('file_id')
-    expect(files.ensureUploaded).toHaveBeenCalledTimes(1)
+    expect(files.ensureUploaded).toHaveBeenCalledTimes(2)
   })
 
   it('fails a base64 fallback whose retained images exceed the inline bound with the count to offload', async () => {
@@ -652,7 +668,7 @@ describe('DeepSeekAdapter against a mock server', () => {
 
     expect(attachmentMocks.readImageRequest).toHaveBeenCalledWith(
       recent,
-      { width: 1, height: 1, maxBytes: 2 * 1024 * 1024 },
+      { width: 1, height: 1, maxImageBytes: 32 * 1024 * 1024, imageTargetBytes: 2 * 1024 * 1024 },
       expect.any(AbortSignal),
     )
     const body = server.requests[0] as { messages: unknown[] }
@@ -704,13 +720,13 @@ describe('DeepSeekAdapter against a mock server', () => {
     expect(attachmentMocks.readImageRequest).toHaveBeenNthCalledWith(
       1,
       imageRef,
-      { width: 1, height: 1, maxBytes: 512_000 },
+      { width: 1, height: 1, maxImageBytes: 32 * 1024 * 1024, imageTargetBytes: 512_000 },
       expect.any(AbortSignal),
     )
     expect(attachmentMocks.readImageRequest).toHaveBeenNthCalledWith(
       2,
       imageRef,
-      { width: 1, height: 1, maxBytes: 2 * 1024 * 1024 },
+      { width: 1, height: 1, maxImageBytes: 32 * 1024 * 1024, imageTargetBytes: 2 * 1024 * 1024 },
       expect.any(AbortSignal),
     )
   })
@@ -948,11 +964,7 @@ describe('DeepSeekAdapter against a mock server', () => {
     }))
 
     expect(server.fileRequests.filter(request => request.method === 'POST')).toHaveLength(3)
-    const retries = server.requests as Array<{ messages: Array<{ content: Array<{ type: string; file_id?: string }> }> }>
-    expect(retries[0]?.messages[0]?.content.filter(block => block.type === 'image'))
-      .toEqual([{ type: 'image', source: { type: 'file', file_id: 'file-api-1' } }, { type: 'image', source: { type: 'file', file_id: 'file-api-2' } }])
-    expect(retries[1]?.messages[0]?.content.filter(block => block.type === 'image'))
-      .toEqual([{ type: 'image', source: { type: 'file', file_id: 'file-api-1' } }, { type: 'image', source: { type: 'file', file_id: 'file-api-3' } }])
+    expectFileReplacements(server.requests, 2, ['file-api-2'])
   })
 
   it('invalidates every listed missing file id and preserves unlisted mappings', async () => {
@@ -1005,19 +1017,7 @@ describe('DeepSeekAdapter against a mock server', () => {
     }))
 
     expect(server.fileRequests.filter(request => request.method === 'POST')).toHaveLength(5)
-    const retries = server.requests as Array<{ messages: Array<{ content: Array<{ type: string; file_id?: string }> }> }>
-    expect(retries[0]?.messages[0]?.content.filter(block => block.type === 'image'))
-      .toEqual([
-        { type: 'image', source: { type: 'file', file_id: 'file-api-1' } },
-        { type: 'image', source: { type: 'file', file_id: 'file-api-2' } },
-        { type: 'image', source: { type: 'file', file_id: 'file-api-3' } },
-      ])
-    expect(retries[1]?.messages[0]?.content.filter(block => block.type === 'image'))
-      .toEqual([
-        { type: 'image', source: { type: 'file', file_id: 'file-api-4' } },
-        { type: 'image', source: { type: 'file', file_id: 'file-api-2' } },
-        { type: 'image', source: { type: 'file', file_id: 'file-api-5' } },
-      ])
+    expectFileReplacements(server.requests, 3, ['file-api-1', 'file-api-3'])
   })
 
   it('recovers in one replacement request when the provider lists dozens of missing file ids', async () => {
@@ -1060,15 +1060,7 @@ describe('DeepSeekAdapter against a mock server', () => {
 
     expect(server.requests).toHaveLength(2)
     expect(server.fileRequests.filter(request => request.method === 'POST')).toHaveLength(70)
-    const attempts = server.requests as Array<{ messages: Array<{ content: Array<{ type: string; source?: { file_id?: string } }> }> }>
-    const fileIds = (attempt: number) => attempts[attempt]?.messages[0]?.content
-      .filter(block => block.type === 'image')
-      .map(block => block.source?.file_id)
-    expect(fileIds(0)).toEqual(refs.map((_, index) => `file-api-${index + 1}`))
-    expect(fileIds(1)).toEqual([
-      ...missing.map((_, index) => `file-api-${41 + index}`),
-      ...refs.slice(30).map((_, index) => `file-api-${31 + index}`),
-    ])
+    expectFileReplacements(server.requests, 40, missing)
   })
 
   it('invalidates every used mapping when a stale-file response does not identify one file id', async () => {
@@ -1106,9 +1098,7 @@ describe('DeepSeekAdapter against a mock server', () => {
     }))
 
     expect(server.fileRequests.filter(request => request.method === 'POST')).toHaveLength(4)
-    const retries = server.requests as Array<{ messages: Array<{ content: Array<{ type: string; file_id?: string }> }> }>
-    expect(retries[1]?.messages[0]?.content.filter(block => block.type === 'image'))
-      .toEqual([{ type: 'image', source: { type: 'file', file_id: 'file-api-3' } }, { type: 'image', source: { type: 'file', file_id: 'file-api-4' } }])
+    expectFileReplacements(server.requests, 2, ['file-api-1', 'file-api-2'])
   })
 
   it('returns the second stale-file rejection without a third model attempt', async () => {
@@ -2066,6 +2056,16 @@ describe('plugin registration and config', () => {
     }]) }).toThrow(/systemPromptUpdate must be "in-history" when present/)
   })
 
+  it('resolves legacy byte targets without changing saved settings and rejects conflicting limits', () => {
+    const limits = { id: 'vision', inputModalities: ['image' as const], imageMaxBytes: 64 * 1024 * 1024 }
+    expect(resolveAdapterOptions({ models: [limits] }).models[0]).toMatchObject({ imageTargetBytes: 32 * 1024 * 1024 })
+    expect(limits.imageMaxBytes).toBe(64 * 1024 * 1024)
+    expect(() => resolveAdapterOptions({ models: [{ ...limits, imageTargetBytes: 4096 }] })).toThrow(/use only imageTargetBytes/)
+    expect(() => resolveAdapterOptions({
+      models: [{ id: 'vision', inputModalities: ['image'], imageTargetBytes: limits.imageMaxBytes }],
+    })).toThrow(/must not exceed/)
+  })
+
   it('rejects image request limits on a text-only catalog model', () => {
     expect(() => resolveAdapterOptions({
       models: [{ id: 'text-only', inputModalities: ['text'], imagePixelBudget: 1 }],
@@ -2076,6 +2076,7 @@ describe('plugin registration and config', () => {
     ['imagePixelBudget', 0, /imagePixelBudget must be "low" or a positive safe integer/],
     ['imagePixelBudget', Number.MAX_SAFE_INTEGER + 1, /imagePixelBudget must be "low" or a positive safe integer/],
     ['imagePixelBudget', 'auto', /imagePixelBudget must be "low" or a positive safe integer/],
+    ['imageTargetBytes', 0, /imageTargetBytes must be a positive safe integer/],
     ['imageMaxBytes', 0, /imageMaxBytes must be a positive safe integer/],
     ['imageMaxBytes', 1.5, /imageMaxBytes must be a positive safe integer/],
   ] as const)('rejects per-model %s=%s', (field, value, message) => {

@@ -2008,3 +2008,45 @@ export async function getNodeContentHealth(nodeId: string, signal: AbortSignal):
   if (!parsed.success || parsed.data.nodeId !== nodeId) throw new Error('Unexpected node content health response')
   return parsed.data
 }
+
+/** Dedicated verification machines have no credentials or arbitrary command entry point. */
+export interface VerificationHost {
+  targetId: number
+  verificationId: string
+  revision: string
+  enabled: boolean
+  host: string
+  configuration: {
+    name: string
+    node: string
+    helper: string
+    helperHash: string
+    workspace: string
+    verificationTasks: Array<{ name: string; argv: string[] }>
+  }
+  grants: Array<{ userId: number; projectId: number }>
+}
+
+type HostFields = Pick<VerificationHost, 'configuration' | 'grants'>
+type HostIdentity = Pick<VerificationHost, 'targetId' | 'revision'>
+type HostChange = ({ action: 'create'; host: string } & HostFields)
+  | ({ action: 'update' } & HostFields & HostIdentity)
+  | ({ action: 'enable' | 'disable' | 'remove' } & HostIdentity)
+
+/**
+ * Read the verification inventory of the currently selected computer.
+ * @param signal - page lifetime.
+ * @returns dedicated machines only.
+ */
+export function listVerificationHosts(signal: AbortSignal): Promise<{ available: boolean; hosts: VerificationHost[] }> {
+  return request('/admin/api/verification-hosts', { signal })
+}
+
+/**
+ * Apply one versioned change. Updated hosts must be explicitly enabled.
+ * @param change - operation and previously displayed revision.
+ * @returns the updated public identity.
+ */
+export function changeVerificationHost(change: HostChange): Promise<HostIdentity> {
+  return request('/admin/api/verification-hosts', { method: 'POST', body: JSON.stringify(change) })
+}

@@ -15,8 +15,10 @@ import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import type { SandboxExecutionPolicy, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import { z } from 'zod'
 import { SshRpcPeer, RemoteOperationError, SSH_MAX_PROCESS_HANDLES, SSH_MAX_TEXT_STREAMS, SSH_PROTOCOL_VERSION } from './protocol.ts'
+import { VerificationCheckout } from './verification.ts'
+import { readVerificationIdentity } from './verification-identity.ts'
 import { RemoteProcesses } from './helper-processes.ts'
-import { hunkSchema, moveOptionsSchema, versionGuardSchema, editSchema, environmentSchema, intentSchema, pathInspectionRequestSchema, policySchema, processIdSchema, remotePath, targetSchema, textStreamIdSchema } from './schemas.ts'
+import { MAX_BYTE_WRITE_BYTES, hunkSchema, moveOptionsSchema, versionGuardSchema, editSchema, environmentSchema, intentSchema, pathInspectionRequestSchema, policySchema, processIdSchema, remotePath, targetSchema, textStreamIdSchema } from './schemas.ts'
 import type { SshTextStreamId } from './schemas.ts'
 
 const MAX_FRAME_BYTES = 64 * 1024 * 1024
@@ -91,6 +93,8 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
   let lease: NodeJS.Timeout | undefined
   let leaseMs = 30_000
   let initialized = false
+  let initializing = false
+  let verification: VerificationCheckout | undefined
   let workspace = process.cwd()
   let streamTransport: 'tcp' | undefined
   let cleanup: Promise<void> | undefined
@@ -100,6 +104,7 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
       for (const [id, record] of iterators) void closeIterator(id, record, lifetime.signal.reason)
       await Promise.allSettled(textStreamWork)
       await processes.close()
+      await verification?.close()
       await runtime.close()
       await rm(root, { recursive: true, force: true })
     }).catch((error: unknown) => { cleanup = undefined; throw error })
@@ -126,14 +131,21 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
   const peer = new SshRpcPeer(transport.input, transport.output, MAX_FRAME_BYTES, 128, async (method, raw, requestSignal) => {
     const signal = AbortSignal.any([requestSignal, lifetime.signal])
     if (method === 'hello') {
-      if (initialized) throw new Error('SSH helper handshake already completed')
+      if (initialized || initializing) throw new Error('SSH helper handshake already completed')
       const input = z.object({
         protocol: z.literal(SSH_PROTOCOL_VERSION), workspace: remotePath, leaseMs: z.number().int().min(3000).max(600_000),
-        bootstrapPath: remotePath.optional(),
+        bootstrapPath: remotePath.optional(), verificationId: z.uuid().optional(),
         streamTransport: z.literal('tcp').optional(),
       }).strict().parse(raw)
       if (transport.kind === 'executable' && input.bootstrapPath !== undefined) throw new Error('Executable SSH helper uses its embedded PTC bootstrap')
-      workspace = ctx.fs.processPath(await ctx.fs.resolve(input.workspace, { signal }))
+      initializing = true
+      try {
+        const marker = await readVerificationIdentity()
+        if (marker !== input.verificationId) throw new Error('SSH verification machine identity was not confirmed')
+        workspace = ctx.fs.processPath(await ctx.fs.resolve(input.workspace, { signal }))
+        signal.throwIfAborted()
+        if (marker !== undefined) verification = new VerificationCheckout(ctx, root, workspace, marker)
+      } finally { initializing = false }
       leaseMs = input.leaseMs
       streamTransport = input.streamTransport
       initialized = true
@@ -141,6 +153,7 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
       return {
         protocol: SSH_PROTOCOL_VERSION, hash: createHash('sha256').update(readFileSync(transport.entryPath)).digest('hex'),
         ...streamTransport === undefined ? {} : { streamTransport },
+        ...input.verificationId === undefined ? {} : { verificationId: input.verificationId },
         kind: transport.kind, platform: process.platform, nodeVersion: process.version, executable: process.execPath, root, workspace,
         ...(input.bootstrapPath === undefined ? {} : { bootstrapHash: createHash('sha256').update(readFileSync(input.bootstrapPath)).digest('hex') }),
       }
@@ -149,7 +162,17 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
     if (method === 'close') { object.parse(raw); await close(); return null }
     if (lifetime.signal.aborted) throw new Error('SSH helper is not accepting operations')
     if (method === 'heartbeat') { object.parse(raw); touchLease(); return null }
-    if (method === 'process.prepare') return processes.prepare(raw, streamTransport)
+    if (verification !== undefined) {
+      if (method === 'verification.close') {
+        object.parse(raw)
+        await processes.close()
+        await verification.close()
+        return null
+      }
+      const response = await verification.admit(method, raw, signal)
+      if (response !== undefined) return response
+    }
+    if (method === 'process.prepare') return processes.prepare(verification === undefined ? raw : verification.command(raw), streamTransport)
     if (method === 'process.start') return processes.start(processIdRequest.parse(raw).id, signal)
     if (method === 'process.done') return processes.done(processIdRequest.parse(raw).id)
     if (method === 'process.wait') return processes.wait(processIdRequest.parse(raw).id, signal)
@@ -186,7 +209,9 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
       const input = z.object({ argv: z.array(z.string()).min(1), policy: policySchema }).strict().parse(raw)
       const resolved = await policy(input.policy, signal)
       if (resolved.mode === 'danger-full-access') throw new Error('Unconfined argv does not need a sandbox wrapper')
-      return ctx.sandbox.confine(input.argv, resolved as SandboxPolicy, signal)
+      const facts = await ctx.sandbox.confine(input.argv, resolved as SandboxPolicy, signal)
+      verification?.confined(facts)
+      return facts
     }
     if (method === 'fs.resolve' || method === 'fs.lstat') {
       const input = z.object({ path: z.string(), cwd: remotePath.optional() }).strict().parse(raw)
@@ -286,6 +311,20 @@ export async function runSshHelper(transport: HelperTransport): Promise<void> {
           length: z.number().int().nonnegative().max(MAX_TEXT_BYTES).parse(input.length),
         }, signal)
       return Buffer.from(bytes).toString('base64')
+    }
+    if (method === 'fs.writeBytes') {
+      const input = z.object({
+        target: targetSchema, data: z.base64(), expected: intentSchema.optional(), policy: policySchema,
+      }).strict().parse(raw)
+      const bytes = Buffer.from(input.data, 'base64')
+      if (bytes.byteLength > MAX_BYTE_WRITE_BYTES) {
+        throw new FsError('SSH byte write exceeds the 8 MiB limit', 'FS_TOO_LARGE')
+      }
+      const resolved = await policy(input.policy, signal)
+      return await ctx.fs.writeBytes(
+        asTarget(input.target), bytes,
+        input.expected === undefined ? undefined : intentSchema.parse(input.expected) as FsWriteIntent, signal, resolved,
+      )
     }
     if (method === 'fs.write' || method === 'fs.edit') {
       const input = z.object({

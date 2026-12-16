@@ -25,6 +25,7 @@ export const KEYLESS_INTEGRATION_E2E_SUITES: readonly string[] = [
   'packages/experimental/subagent-oar/tests/environment.e2e.ts',
   'packages/experimental/subagent-oar/tests/loader-composition.e2e.ts',
   'packages/experimental/subagent-oar/tests/startup-cleanup.e2e.ts',
+  'packages/experimental/timeline/tests/persistence-process.e2e.ts',
   'packages/goal/goal/tests/goal.e2e.ts',
   'packages/lsp/lsp-stdio/tests/typescript-server.e2e.ts',
   'packages/mcp/mcp-client/tests/mcp-client.e2e.ts',

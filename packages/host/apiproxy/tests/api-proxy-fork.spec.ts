@@ -1,6 +1,7 @@
 /** Session-fork boundaries, lineage, and inherited model routing. */
 
 import { describe, expect, it, vi } from 'vitest'
+import { sessionForkRequestSchema } from '../src/api/sessions.schema.ts'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { agentEvents } from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentHandle, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
@@ -28,7 +29,7 @@ async function composed(workspaces: readonly Workspace[] = []): Promise<Context>
   await ctx.plugin(SystemPrompt, { personaPrefix: '' })
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(UserQuestionService)
-  ctx.provide('workspaceRegistry', { list: () => workspaces } as never)
+  ctx.provide('workspaceRegistry', { list: () => workspaces, archivedSessionIds: [] } as never)
   ctx.agents.setFactory({
     createAgent: async (ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> => {
       const session = ctx.sessions.create(options.sessionId, {
@@ -106,6 +107,30 @@ describe('sessions.fork', () => {
       using _removal = ctx.agents.reserveRemoval([sessionId])
       expect((await api(ctx).sessions.fork(request({ sessionId }))).result)
         .toMatchObject({ ok: false, error: { code: 'fork-unavailable' } })
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('rejects unknown side conversation modes before opening a child', () => {
+    const sessionId = 'fork-source'
+    expect(sessionForkRequestSchema.safeParse({ sessionId, forkPurpose: 'sidechat' }).success).toBe(true)
+    expect(sessionForkRequestSchema.safeParse({ sessionId, forkPurpose: 'other' }).success).toBe(false)
+    expect(sessionForkRequestSchema.safeParse({ sessionId, forkPurpose: null }).success).toBe(false)
+  })
+
+  it('requires an active initializer for side branches and leaves ordinary forks unchanged', async () => {
+    const ctx = await composed()
+    try {
+      const sessionId = (await liveAgent(ctx, 'extension-source', 1)).id
+      const side = () => api(ctx).sessions.fork(request({ sessionId, forkPurpose: 'sidechat' as const }))
+      expect((await side()).result).toMatchObject({ ok: false, error: { code: 'fork-unavailable' } })
+      const initialize = vi.fn<(agent: Agent) => void>()
+      const stop = ctx.on('session/fork-setup', purpose => purpose === 'sidechat' ? initialize : undefined)
+      expect((await api(ctx).sessions.fork(request({ sessionId }))).result.ok).toBe(true)
+      expect(initialize).not.toHaveBeenCalled()
+      expect((await side()).result.ok).toBe(true)
+      expect(initialize).toHaveBeenCalledOnce()
+      stop()
+      expect((await side()).result.ok).toBe(false)
     } finally { await ctx.fiber.dispose() }
   })
 

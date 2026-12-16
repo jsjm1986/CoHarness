@@ -18,6 +18,7 @@ import { MemoryAccess } from './memory-access.ts'
 import { PluginAccess } from './plugin-access.ts'
 import { PostgresPluginState } from './plugin-state.ts'
 import { PostgresPluginInventory } from './plugin-inventory.ts'
+import { VerificationHosts } from './postgres/verification-host-service.ts'
 import { SshAccess } from './ssh-access.ts'
 import { StewardAccess } from './steward-access.ts'
 import { TerminalAccess } from './terminal-access.ts'
@@ -375,7 +376,7 @@ const resourceBudget = new NodeResourceBudget(pool, context.organizationId, cont
 await resourceBudget.configure()
 const gatewayModelBudget = await GatewayModelBudget.open(resourceBudget, join(nodeControlPaths(cfg.stateRoot).gatewayModels, context.nodeId))
 const accessMonitor = new PostgresAccessMonitor(context, cfg.accessInvalidationPollMs, accessListenerPool,
-  Math.max(cfg.accessInvalidationPollMs, cfg.accessInvalidationHealthyPollMs))
+  Math.max(cfg.accessInvalidationPollMs, cfg.accessInvalidationHealthyPollMs), cfg.verificationPackage !== undefined)
 startupDatabaseConsumers.push(() => accessMonitor.close())
 const localAccessMonitor = scopeAccessMonitor(accessMonitor, context.nodeId as RuntimeNodeId)
 const principalDirectory = new NodePrincipalDirectory(context, cfg.runtimeTokenCacheMs)
@@ -667,6 +668,7 @@ const deps: GatewayDeps = {
   stewardAccess: new StewardAccess(context),
   memoryAccess: new MemoryAccess(context),
   sshTargets: new PostgresSshTargetService(context),
+  verificationHosts: new VerificationHosts(context),
   pluginManagement: new GatewayPluginManagement({ users, projects, instances, cfg, pluginState, pluginInventory }, principalKeys.signer, context.nodeId),
   pluginState,
   pluginInventory,
@@ -1015,6 +1017,7 @@ const server = createGatewayServer(deps, {
     documentCatalogHistory: documentCatalogHandlers.history,
     desktops,
     sshTargets: deps.sshTargets,
+    verification: cfg.verificationPackage ? { hosts: deps.verificationHosts, audit } : undefined,
   }),
 })
 // Retain accepted work across release changes; incompatible survivors refuse

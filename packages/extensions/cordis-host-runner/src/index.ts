@@ -21,6 +21,7 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 import { isPlugin, normalizeHandler } from './guard.ts'
+import { hostInspectProviders } from './inspect-providers.ts'
 import { CordisInspectRegistryService } from './inspect-registry.ts'
 import { missingServices, startHostHalf } from './lifecycle.ts'
 import { DynamicCordisRegistry } from './registry.ts'
@@ -49,6 +50,7 @@ export type {
 } from './registry.ts'
 export { CordisInspectRegistryService } from './inspect-registry.ts'
 export type { HostCordisInspectProviderRegistration } from './inspect-registry.ts'
+export { hostInspectProviders } from './inspect-providers.ts'
 export { HOST_BUILTIN_INSPECTION } from './sandbox.ts'
 
 /**
@@ -245,6 +247,9 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     }
     this.registry = new DynamicCordisRegistry(registryConfig)
     this.inspectRegistry = new CordisInspectRegistryService(ctx, this.resolved.clientInspectTimeoutMs)
+    for (const provider of hostInspectProviders(ctx)) {
+      ctx.effect(() => this.inspectRegistry.register(provider), `cordis-host-runner: inspect ${provider.manifest.id}`)
+    }
     ctx.on('agent/disposed', ({ agent }) => {
       for (const plugin of this.registry.ofSession(agent.id)) {
         this.cancelPending(plugin.pluginId, `dynamic plugin owner session "${String(agent.id)}" was disposed`)

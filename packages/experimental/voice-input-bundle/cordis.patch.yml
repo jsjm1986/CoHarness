@@ -7,6 +7,12 @@
       name: '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice'
       config:
         dataRoot: !!js dshHomePath('speech-to-text', 'sensevoice')
+    - id: speech-to-text-deepseek
+      name: '@deepseek-ai/dsh-experimental-speech-to-text-deepseek'
+      config:
+        enabled: !!js process.env.COHARNESS_CLOUD_DICTATION === '1'
+        endpoint: !!js process.env.COHARNESS_CLOUD_DICTATION_ENDPOINT ?? 'https://api.deepseek.com/v1/tools/asr'
+        credentialRef: !!js process.env.COHARNESS_CLOUD_DICTATION_CREDENTIAL_REF ?? 'DEEPSEEK_API_KEY'
     - id: api-speech-to-text
       name: '@deepseek-ai/dsh-experimental-api-speech-to-text'
     - id: ui-voice-input

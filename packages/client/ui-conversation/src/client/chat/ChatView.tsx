@@ -13,11 +13,12 @@
 // ChatNodeSeat subscribes to one Node key, so Assistant deltas and Tool
 // lifecycle updates replace only their own row without remounting it.
 
+import { SelectionQuote } from './SelectionQuote.tsx'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type {
   ChatConversationViewNode, ConversationTimelineSnapshot, PendingSubmission, TurnNavigationItem,
 } from '@deepseek-ai/dsh-client-runtime/client'
-import { Button, CoHarnessMascot, IconChevronDownOutline14, MarkdownDelegateProvider, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, CoHarnessMascot, IconChevronDownOutline14, FileMentionContext, MarkdownDelegateProvider, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { fileMediaUrl, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { ToolCallId } from '../contract/views.ts'
 import type { ChatViewSlotProps, RenderMessageImages } from '../contract/slots.ts'
@@ -324,8 +325,8 @@ function TurnStatus({ startTime, t }: {
  * ordered business Node crosses the keyed renderer seat.
  */
 export const ChatView = memo(function ChatView({
-  useSession, useSessions, useStore, renderSlot, sessionId, openFile, openDetails, openExternalLink, loadOlder,
-  loadHistoryUntil, loadImage, inspectCall, chatScroll, forkAt,
+  useSession, useSessions, useStore, renderSlot, sessionId, openFile, filePresence, openDetails, openExternalLink, loadOlder,
+  loadHistoryUntil, loadImage, inspectCall, chatScroll, forkAt, quote,
   fileMediaAddress, fileMentions, presentation, useRevealTarget, ackReveal, t,
 }: ChatViewSlotProps) {
   const order = useSession(s => s.chat.order)
@@ -338,6 +339,8 @@ export const ChatView = memo(function ChatView({
   const pendingSubmissions = useSession(s => s.pendingSubmissions ?? EMPTY_PENDING_SUBMISSIONS)
   // Workspace root off the session list row: path summaries display relative to it.
   const cwd = useSessions(s => s.byId[sessionId]?.cwd)
+  const mentionPresence = useMemo(() => filePresence === undefined ? undefined
+    : (path: string) => filePresence(path, cwd), [filePresence, cwd])
   const fileImages = useMemo(() => ({
     resolve: (path: string) => {
       const url = fileMediaUrl(document.baseURI, resolveWorkspacePath(cwd, path))
@@ -999,43 +1002,87 @@ export const ChatView = memo(function ChatView({
   }, [revealTarget, navigationItems, navigateToTurn])
 
   return (
-    <MarkdownDelegateProvider openExternalLink={openExternalLink} openFile={requestOpenFile} fileImages={fileImages}>
-      <div className={css.root}>
-        <div ref={listRef} className={css.scroll}>
-          <TurnNavigator
-            items={navigationItems} activeTurn={activeTurn} busyTurn={loadingOlder && jump !== null ? jump.turn : null}
-            onNavigate={navigateToTurn} t={t}
-          />
-          <div ref={columnRef} className={css.column} data-chat-flow="">
-            {openState === 'loading' && <div className={css.hint}>{t('chat.loadingHistory')}</div>}
-            {openState === 'error' && openError !== null && (
-              <div className={css.openError}>
-                {t('chat.loadError', { message: openError.message, code: openError.code })}
-              </div>
-            )}
-            {openState === 'open' && historyWindowMode === 'expanding' && (
-              <div className={css.hint} data-history-expanding="" role="status" aria-live="polite">
-                {t('chat.expandingHistory')}
-              </div>
-            )}
-            {hasMore && !running && historyWindowMode === 'tail' && (
-              <div className={css.older}>
-                <button type="button" disabled={loadingOlder} onClick={loadOlderAnchored}>
-                  {loadingOlder ? t('loading') : t('chat.loadOlder')}
-                </button>
-              </div>
-            )}
-            {entries.map((entry) => {
-              if (entry.kind === 'group') {
+    <FileMentionContext.Provider value={mentionPresence}>
+      <MarkdownDelegateProvider openExternalLink={openExternalLink} openFile={requestOpenFile} fileImages={fileImages}>
+        <div className={css.root}>
+          <div ref={listRef} className={css.scroll} tabIndex={-1}>
+            {quote !== undefined && <SelectionQuote root={columnRef} append={quote} label={t('message.quote')} />}
+            <TurnNavigator
+              onHiddenBlur={() => listRef.current?.focus({ preventScroll: true })}
+              items={navigationItems} activeTurn={activeTurn} busyTurn={loadingOlder && jump !== null ? jump.turn : null}
+              onNavigate={navigateToTurn} t={t}
+            />
+            <div ref={columnRef} className={css.column} data-chat-flow="">
+              {openState === 'loading' && <div className={css.hint}>{t('chat.loadingHistory')}</div>}
+              {openState === 'error' && openError !== null && (
+                <div className={css.openError}>
+                  {t('chat.loadError', { message: openError.message, code: openError.code })}
+                </div>
+              )}
+              {openState === 'open' && historyWindowMode === 'expanding' && (
+                <div className={css.hint} data-history-expanding="" role="status" aria-live="polite">
+                  {t('chat.expandingHistory')}
+                </div>
+              )}
+              {hasMore && !running && historyWindowMode === 'tail' && (
+                <div className={css.older}>
+                  <button type="button" disabled={loadingOlder} onClick={loadOlderAnchored}>
+                    {loadingOlder ? t('loading') : t('chat.loadOlder')}
+                  </button>
+                </div>
+              )}
+              {entries.map((entry) => {
+                if (entry.kind === 'group') {
+                  return (
+                    <ChatGroupSeat
+                      key={entry.key}
+                      groupKey={entry.key}
+                      turnFolded={foldedTurns.has(groupTurnOf(entry.key) ?? -1)}
+                      foldedKeys={foldedKeys}
+                      presentation={presentationPolicy}
+                      deferCollapse={deferCollapse}
+                      latestTurn={latestTurn}
+                      useSession={useSession}
+                      selectedCallId={selectedCallId}
+                      cwd={cwd}
+                      openFile={requestOpenFile}
+                      openSkill={openSkill}
+                      openCallDetails={openCallDetails}
+                      inspectCall={inspectCall}
+                      forkAt={forkAt}
+                      renderMessageImages={renderMessageImages}
+                      fileMentions={fileMentions}
+                      renderSlot={renderSlot}
+                      t={t}
+                    />
+                  )
+                }
+                const nodeKey = entry.key
+                const node = nodeStore.get(nodeKey) as ChatNode | undefined
+                const turn = node === undefined ? undefined : nodeTurn(node)
+                const process = turn === undefined ? undefined : processByTurn.get(turn)
+                const folded = foldedKeys.has(nodeKey)
+                const turnLocation = node !== undefined
+                  && (node.location.kind === 'turn' || node.location.kind === 'step')
+                  ? node.location.turn
+                  : undefined
+                const turnProcess = node?.kind === 'turn-process' && turn !== undefined
+                  ? getTurnProcess(
+                    turn,
+                    !foldedTurns.has(turn),
+                    // The window exists once the Turn boundary is loaded; the
+                    // toggle's outcome gate lives on `turnProcessAlwaysOpen`.
+                    presentationPolicy.foldCompletedTurns
+                      && (turnLocation?.start !== undefined || turnLocation?.status === 'closed'),
+                    !openTurns.interleaved.has(turn)
+                      && ((contentfulTurns.get(turn) ?? 0) > 0 || process?.inlineReasoning === true),
+                  )
+                  : undefined
                 return (
-                  <ChatGroupSeat
-                    key={entry.key}
-                    groupKey={entry.key}
-                    turnFolded={foldedTurns.has(groupTurnOf(entry.key) ?? -1)}
-                    foldedKeys={foldedKeys}
-                    presentation={presentationPolicy}
-                    deferCollapse={deferCollapse}
-                    latestTurn={latestTurn}
+                  <ChatNodeSeat
+                    key={entry.groupPart === undefined ? nodeKey : `${nodeKey}:${entry.groupPart}`}
+                    nodeKey={nodeKey}
+                    folded={folded}
                     useSession={useSession}
                     selectedCallId={selectedCallId}
                     cwd={cwd}
@@ -1046,134 +1093,94 @@ export const ChatView = memo(function ChatView({
                     forkAt={forkAt}
                     renderMessageImages={renderMessageImages}
                     fileMentions={fileMentions}
+                    presentation={presentationPolicy}
+                    {...entry.groupPart === undefined ? {} : { groupPart: entry.groupPart }}
+                    {...turnProcess === undefined ? {} : { turnProcess }}
                     renderSlot={renderSlot}
                     t={t}
                   />
                 )
-              }
-              const nodeKey = entry.key
-              const node = nodeStore.get(nodeKey) as ChatNode | undefined
-              const turn = node === undefined ? undefined : nodeTurn(node)
-              const process = turn === undefined ? undefined : processByTurn.get(turn)
-              const folded = foldedKeys.has(nodeKey)
-              const turnLocation = node !== undefined
-                && (node.location.kind === 'turn' || node.location.kind === 'step')
-                ? node.location.turn
-                : undefined
-              const turnProcess = node?.kind === 'turn-process' && turn !== undefined
-                ? getTurnProcess(
-                  turn,
-                  !foldedTurns.has(turn),
-                  // The window exists once the Turn boundary is loaded; the
-                  // toggle's outcome gate lives on `turnProcessAlwaysOpen`.
-                  presentationPolicy.foldCompletedTurns
-                    && (turnLocation?.start !== undefined || turnLocation?.status === 'closed'),
-                  !openTurns.interleaved.has(turn)
-                    && ((contentfulTurns.get(turn) ?? 0) > 0 || process?.inlineReasoning === true),
-                )
-                : undefined
-              return (
-                <ChatNodeSeat
-                  key={entry.groupPart === undefined ? nodeKey : `${nodeKey}:${entry.groupPart}`}
-                  nodeKey={nodeKey}
-                  folded={folded}
-                  useSession={useSession}
-                  selectedCallId={selectedCallId}
-                  cwd={cwd}
-                  openFile={requestOpenFile}
-                  openSkill={openSkill}
-                  openCallDetails={openCallDetails}
-                  inspectCall={inspectCall}
-                  forkAt={forkAt}
+              })}
+              {/* No pending placeholders: questions (ui-user-questions) and approvals
+                  (ApprovalPanel) both take over the composer, so a flow card would
+                  double-render the same wait. */}
+              {/* Turn-level loading signal: rides the whole running turn (first-token
+                  wait, tool execution, streaming) so it never flickers per step. */}
+              {running && hoistFirstTranscript && transcriptSubmissions[0] !== undefined && (
+                <PendingSubmissionBubble
+                  key={transcriptSubmissions[0].requestId}
+                  submission={transcriptSubmissions[0]}
                   renderMessageImages={renderMessageImages}
-                  fileMentions={fileMentions}
-                  presentation={presentationPolicy}
-                  {...entry.groupPart === undefined ? {} : { groupPart: entry.groupPart }}
-                  {...turnProcess === undefined ? {} : { turnProcess }}
-                  renderSlot={renderSlot}
                   t={t}
                 />
-              )
-            })}
-            {/* No pending placeholders: questions (ui-user-questions) and approvals
-                (ApprovalPanel) both take over the composer, so a flow card would
-                double-render the same wait. */}
-            {/* Turn-level loading signal: rides the whole running turn (first-token
-                wait, tool execution, streaming) so it never flickers per step. */}
-            {running && hoistFirstTranscript && transcriptSubmissions[0] !== undefined && (
-              <PendingSubmissionBubble
-                key={transcriptSubmissions[0].requestId}
-                submission={transcriptSubmissions[0]}
-                renderMessageImages={renderMessageImages}
-                t={t}
-              />
-            )}
-            {running && <TurnStatus startTime={runningTurnStart} t={t} />}
-            {pendingSteering.map(item => (
-              <PendingSteeringBubble
-                key={item.id}
-                content={item.content}
-                renderMessageImages={renderMessageImages}
-                t={t}
-              />
-            ))}
-            {steeringSubmissions.map(submission => (
-              <PendingSubmissionBubble
-                key={submission.requestId}
-                submission={submission}
-                renderMessageImages={renderMessageImages}
-                t={t}
-              />
-            ))}
-            {transcriptSubmissions.slice(hoistFirstTranscript ? 1 : 0).map(submission => (
-              <PendingSubmissionBubble
-                key={submission.requestId}
-                submission={submission}
-                renderMessageImages={renderMessageImages}
-                t={t}
-              />
-            ))}
-          </div>
-          {!atBottom && (
-            <div className={css.toBottomSlot}>
-              <button
-                type="button"
-                className={css.toBottom}
-                aria-label={t('chat.toBottom')}
-                onClick={() => {
-                  const local = listRef.current
-                  /* v8 ignore next -- ref-null guard: the button only renders alongside the mounted list. */
-                  if (local !== null) toBottom(scrollerOf(local))
-                }}
-              >
-                <IconChevronDownOutline14 />
-              </button>
+              )}
+              {running && <TurnStatus startTime={runningTurnStart} t={t} />}
+              {pendingSteering.map(item => (
+                <PendingSteeringBubble
+                  key={item.id}
+                  content={item.content}
+                  renderMessageImages={renderMessageImages}
+                  t={t}
+                />
+              ))}
+              {steeringSubmissions.map(submission => (
+                <PendingSubmissionBubble
+                  key={submission.requestId}
+                  submission={submission}
+                  renderMessageImages={renderMessageImages}
+                  t={t}
+                />
+              ))}
+              {transcriptSubmissions.slice(hoistFirstTranscript ? 1 : 0).map(submission => (
+                <PendingSubmissionBubble
+                  key={submission.requestId}
+                  submission={submission}
+                  renderMessageImages={renderMessageImages}
+                  t={t}
+                />
+              ))}
             </div>
+            {!atBottom && (
+              <div className={css.toBottomSlot}>
+                <button
+                  type="button"
+                  className={css.toBottom}
+                  aria-label={t('chat.toBottom')}
+                  onClick={() => {
+                    const local = listRef.current
+                    /* v8 ignore next -- ref-null guard: the button only renders alongside the mounted list. */
+                    if (local !== null) toBottom(scrollerOf(local))
+                  }}
+                >
+                  <IconChevronDownOutline14 />
+                </button>
+              </div>
+            )}
+          </div>
+          {activeSkill !== undefined && renderSlot('conversation.chat.skill-preview', {
+            skillName: activeSkill, onClose: closeSkill,
+          }, {
+            fallback: <Modal
+              open
+              title={`/${activeSkill}`}
+              description={t('skillPreview.unavailable')}
+              closeLabel={t('close')}
+              onClose={closeSkill}
+            />,
+          })}
+          {fileOpenError !== null && (
+            <FileOpenErrorDialog
+              path={fileOpenError.path}
+              message={fileOpenError.message}
+              busy={fileOpenBusy}
+              onClose={closeFileOpenError}
+              onRetry={() => { requestOpenFile(fileOpenError.path, fileOpenError.options) }}
+              t={t}
+            />
           )}
         </div>
-        {activeSkill !== undefined && renderSlot('conversation.chat.skill-preview', {
-          skillName: activeSkill, onClose: closeSkill,
-        }, {
-          fallback: <Modal
-            open
-            title={`/${activeSkill}`}
-            description={t('skillPreview.unavailable')}
-            closeLabel={t('close')}
-            onClose={closeSkill}
-          />,
-        })}
-        {fileOpenError !== null && (
-          <FileOpenErrorDialog
-            path={fileOpenError.path}
-            message={fileOpenError.message}
-            busy={fileOpenBusy}
-            onClose={closeFileOpenError}
-            onRetry={() => { requestOpenFile(fileOpenError.path, fileOpenError.options) }}
-            t={t}
-          />
-        )}
-      </div>
-    </MarkdownDelegateProvider>
+      </MarkdownDelegateProvider>
+    </FileMentionContext.Provider>
   )
 })
 

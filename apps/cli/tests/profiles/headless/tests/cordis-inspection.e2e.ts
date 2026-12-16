@@ -7,7 +7,7 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 const binScript = fileURLToPath(new URL('../../../../../../packages/test-support/loader-smoke/tests/fixtures/headless-driver.ts', import.meta.url))
 const configPath = fileURLToPath(new URL('../../../../../../examples/headless-agent/tests/fixtures/extensions/tool-cordis/cordis.patch.yml', import.meta.url))
 
-it('executes three read-only tools and refuses every retired name through the real Loader profile', async () => {
+it('executes three read-only inspection calls and refuses every retired name through the real Loader profile', async () => {
   const { stdout, stderr } = await runLoaderSmoke({
     label: 'Cordis read-only inspection', tempDirPrefix: 'cordis-inspection-',
     binScript, libBinScript: binScript, configPath,
@@ -21,7 +21,7 @@ it('executes three read-only tools and refuses every retired name through the re
   const calls = events.filter(event => event.type === 'tool/call')
   const results = events.filter(event => event.type === 'tool/result')
   expect(calls.map(event => event.data.name)).toEqual([
-    'cordis_inspect_list', 'cordis_inspect_query', 'cordis_inspect_self',
+    'cordis_inspect', 'cordis_inspect', 'cordis_inspect_self',
     'cordis_define', 'cordis_run', 'cordis_stop', 'cordis_undefine',
   ])
   expect(results).toHaveLength(7)

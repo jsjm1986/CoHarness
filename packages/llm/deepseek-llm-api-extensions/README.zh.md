@@ -31,6 +31,8 @@ kind: "package-reference"
 
 注册表拥有字段添加与生命周期，不拥有字段语义。`@deepseek-ai/dsh-session-log-deepseek` 拥有 `dsh_session_log`；`@deepseek-ai/dsh-plugin-package-inventory-deepseek` 拥有 `dsh_plugin_packages`。提供方无关的 LLM seam 与 `llm-pi-ai` 都不消费该注册表。
 
+准备扩展时，适配器会传入实际解析出的 `endpoint`。字段可以提供同步的 `canSend()` 检查。发送前，`forDispatch()` 会移除已撤权或原注册已释放的字段。仅在实际发送的事务上调用 `accept()`。
+
 <a id="model-experience"></a>
 ## 模型体验
 

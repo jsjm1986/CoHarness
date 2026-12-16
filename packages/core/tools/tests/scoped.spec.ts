@@ -7,7 +7,7 @@ import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import type { PreToolDecision, ToolDefinition, ToolExecution, ToolExecutionInput, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import type { PreToolDecision, ToolDefinition, ToolExecution, ToolExecutionInput, ToolExecutionToken, ToolCallParent } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -195,12 +195,13 @@ describe('restrict()', () => {
     // is a caller error rather than a silent no-op.
     expect(() => scope.ctx.tools.restrict({ allow: ['local'] })).toThrow(/unknown global tool "local"/)
     expect(() => scope.ctx.tools.restrict({ allow: ['reall'] })).toThrow(/unknown global tool "reall".*known global tools: real/s)
-    expect(() => scope.ctx.tools.restrict({ deny: ['ghost', 'wraith'] })).toThrow(/unknown global tools "ghost", "wraith"/)
 
     const emptyCtx = await mount()
-    const { scope: emptyScope } = await mintAgentScope(emptyCtx, 'empty')
-    expect(() => emptyScope.ctx.tools.restrict({ deny: ['ghost'] }))
-      .toThrow(/known global tools: \(none\)/)
+    const { scope: emptyScope, key } = await mintAgentScope(emptyCtx, 'empty')
+    expect(() => emptyScope.ctx.tools.restrict({ allow: ['ghost'] })).toThrow(/known global tools: \(none\)/)
+    emptyScope.ctx.tools.restrict({ deny: ['ghost'] })
+    emptyCtx.tools.register(tool('ghost'))
+    expect(emptyCtx.tools.get('ghost', key)).toBeUndefined()
   })
 })
 
@@ -485,10 +486,10 @@ describe('scoped execution dispatch', () => {
       policyCalls += 1
       return next()
     })
-    let parent!: ToolExecutionToken
+    let parent!: ToolCallParent
     ctx.tools.register(tool('parent'))
     const stopCapture = ctx.on('tools/pre-execute', (exec, next) => {
-      if (exec.name === 'parent') parent = exec.token
+      if (exec.name === 'parent') parent = { token: exec.token, host: exec.host }
       return next()
     })
     await executeToolFixture(ctx, { signal: testToolSignal, callId: ToolCallId('parent'), name: 'parent', arguments: {} })
@@ -535,7 +536,7 @@ describe('scoped execution dispatch', () => {
 
   it('reads a stateful parent accessor once before policy, dispatch, and result observation', async () => {
     const ctx = await mount()
-    const observed: (ToolExecutionToken | undefined)[] = []
+    const observed: (ToolCallParent | undefined)[] = []
     ctx.tools.register({
       ...tool('t'),
       execute: (_args, exec) => {
@@ -552,14 +553,14 @@ describe('scoped execution dispatch', () => {
       return next()
     })
     ctx.on('tools/result', (exec) => { observed.push(exec.parent) })
-    const forged = { fake: true } as unknown as ToolExecutionToken
+    const forged = { fake: true } as unknown as ToolCallParent
     let parentReads = 0
     const input = {
       callId: ToolCallId('stateful-parent'),
       name: 't',
       arguments: {},
       signal: testToolSignal,
-      get parent(): ToolExecutionToken | undefined {
+      get parent(): ToolCallParent | undefined {
         parentReads += 1
         return parentReads === 1 ? undefined : forged
       },
@@ -578,16 +579,16 @@ describe('scoped execution dispatch', () => {
     const driftAgent = { id: 'drift' as SessionId } as Agent
     ctx.tools.register(tool('parent'))
     ctx.tools.register(tool('t'))
-    let parent!: ToolExecutionToken
+    let parent!: ToolCallParent
     const stopCapture = ctx.on('tools/pre-execute', (exec, next) => {
-      if (exec.name === 'parent') parent = exec.token
+      if (exec.name === 'parent') parent = { token: exec.token, host: exec.host }
       return next()
     })
     await executeToolFixture(ctx, { signal: testToolSignal, callId: ToolCallId('parent'), name: 'parent', arguments: {} })
     stopCapture()
     const acceptedSignal = new AbortController().signal
     const driftSignal = new AbortController().signal
-    const forged = { fake: true } as unknown as ToolExecutionToken
+    const forged = { fake: true } as unknown as ToolCallParent
     const reads = { callId: 0, name: 0, arguments: 0, agent: 0, parent: 0, signal: 0 }
     const input = {
       get callId() { reads.callId += 1; return ToolCallId('unstable-error') },

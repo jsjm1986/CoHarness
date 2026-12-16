@@ -201,6 +201,23 @@ describe('user terminal Remote admission', () => {
     expect(ctx.agents.get(sessionId)).toBeUndefined()
   })
 
+  it.each(['agentTerminals', 'agentOutput', 'agentInput', 'handBack'])(
+    'checks terminal access before resolving an Agent for %s and denies revoked creators',
+    async (method) => {
+      const { ctx } = await harness(readOnlyAuthority())
+      const authorizeSession = vi.fn(async () => {})
+      ctx.provide('terminalController', { authorizeSession } as never)
+      const agentId = SessionId('unloaded-agent-terminal')
+      const signal = new AbortController().signal
+      const request = { ...typertRequest(`terminal/${method}`, { agentId }), signal }
+      await authorizeTypertRemote(ctx, request)
+      expect(authorizeSession).toHaveBeenCalledWith(agentId, signal)
+      authorizeSession.mockRejectedValueOnce(new Error('Terminal qualification revoked'))
+      await expect(authorizeTypertRemote(ctx, request)).rejects.toThrow('Terminal qualification revoked')
+      expect(ctx.agents.get(agentId)).toBeUndefined()
+    },
+  )
+
   it('refuses missing admission and unknown terminal endpoints', async () => {
     const { ctx } = await harness(readOnlyAuthority())
     await expect(authorizeTypertRemote(ctx, typertRequest('terminal/create', { agentId: 'private' }))).rejects.toThrow('authorization is unavailable')
@@ -287,6 +304,24 @@ describe('project collaboration Typert Remote ACL', () => {
     expect(authorize.mock.calls).toEqual(cases.map(entry => [sessionId, entry.action]))
   })
 
+  it('separates Session lenses from personal code-host access, approvals and direct checkout writes', async () => {
+    const base = controlledAuthority().authority
+    const { ctx } = await harness({
+      ...base,
+      participant: {
+        ...base.participant,
+        scope: { kind: 'project', projectId: 41, projectName: 'Compiler', mode: 'rw', canManage: true },
+      },
+    })
+    for (const method of ['writeConfirmations', 'answerWrite', 'localWrite', 'reviewLists', 'reviewMerge', 'providerHosts']) {
+      const failure = await expectTypertCollaborationFailure(authorizeTypertRemote(
+        ctx, typertRequest(`forgePanel/${method}`, { sessionId: SessionId('project-session') }),
+      ))
+      expect(failure.failure).toMatchObject({ code: 'collaboration-forbidden' })
+    }
+    await authorizeTypertRemote(ctx, typertRequest('forgePanel/extensions', {}))
+  })
+
   it('returns the collaboration error branch for a denied session Remote', async () => {
     const { ctx } = await harness(readOnlyAuthority())
     const sessionId = SessionId('read-only-session')
@@ -326,6 +361,12 @@ describe('project collaboration Typert Remote ACL', () => {
     }
     const { ctx } = await harness(authority)
     const sessionId = SessionId('read-only-session')
+
+    for (const method of ['worktreeBases', 'changesLens', 'revisit']) {
+      await authorizeTypertRemote(ctx, typertRequest(`forgePanel/${method}`, { sessionId }))
+      await expectTypertCollaborationFailure(authorizeTypertRemote(ctx, typertRequest(`forgePanel/${method}`, {})))
+    }
+    await expectTypertCollaborationFailure(authorizeTypertRemote(ctx, typertRequest('forgePanel/setAutoMerge', { sessionId })))
 
     for (const endpoint of ['commands/list', 'fileReferences/list', 'sessionReferenceResolver/candidates']) {
       await expect(authorizeTypertRemote(
@@ -983,6 +1024,45 @@ describe('project collaboration streams', () => {
       expect(claim.mock.calls[1]).toEqual(claim.mock.calls[0])
     } finally {
       cancel.abort()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('routes verification prompts to their operator on replay and rejects a different signed responder', async () => {
+    const authority = controlledAuthority().authority
+    authority.readableSessionIds = ids => Promise.resolve(new Set(ids))
+    const claim = vi.fn<CollaborationAuthority['claimInteraction']>().mockResolvedValue(true)
+    authority.claimInteraction = claim
+    const { ctx, api } = await harness(authority)
+    const session = ctx.sessions.create(SessionId('private-approval'))
+    session.append('turn/start', { turn: 1 })
+    const cancel = new AbortController()
+    const agent = stubAgent(ctx, session)
+    const ask = (userId: number) => ctx.approval.request({
+      toolName: 'verify_on_host', agent, interactiveOnly: true, signal: cancel.signal, userId, reason: 'operator-' + String(userId),
+    })
+    const other = ask(8)
+    const own = ask(7)
+    const stream = new AbortController()
+    try {
+      for await (const { rpcId, payload } of api.events.mux(request({}), stream.signal)) {
+        if (payload.type !== 'approval/requested') continue
+        expect(payload.reason).toBe('operator-7')
+        const value = { sessionId: session.id, approvalId: payload.approvalId, outcome: 'allowed-once' }
+        const reply = () => api.respond({ type: 'client-response', rpcId, result: { ok: true, value } })
+        Object.assign(authority.participant, { userId: 8 })
+        expect(await reply()).toEqual({ accepted: false, reason: 'bad-response' })
+        expect(claim).not.toHaveBeenCalled()
+        Object.assign(authority.participant, { userId: 7 })
+        expect(await reply()).toEqual({ accepted: true })
+        break
+      }
+      expect(await own).toBe('allowed-once')
+      expect(claim).toHaveBeenCalledOnce()
+    } finally {
+      stream.abort()
+      cancel.abort()
+      await other
       await ctx.fiber.dispose()
     }
   })

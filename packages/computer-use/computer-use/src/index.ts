@@ -5,8 +5,8 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ComputerUseUnavailableReason, DesktopConfirmation } from './types.ts'
-export type { ComputerUseUnavailableReason, DesktopStatus, DesktopConfirmation, DesktopOccupancy } from './types.ts'
+import type { ComputerUseUnavailableReason, DesktopConfirmation, DesktopPreview } from './types.ts'
+export type { ComputerUseUnavailableReason, DesktopStatus, DesktopConfirmation, DesktopOccupancy, DesktopPreview } from './types.ts'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-execution-authority'
 import type { ComputerUseProviderName } from './brand.ts'
@@ -40,6 +40,14 @@ export function computerUseUnavailableReason(ctx: Context): ComputerUseUnavailab
 
 /** The desktop policy owns authorization and the lease for the complete driver call. */
 export interface ComputerUseAuthorization {
+  /**
+   * Hold the same desktop lease during an interactive preview frame.
+   * @param agent - live session that selected the window.
+   * @param signal - lifetime of the authorized request.
+   * @param operation - read one window under policy cancellation.
+   * @returns the frame only while the lease remains valid.
+   */
+  preview?<T>(agent: Agent, signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T>): Promise<T>
   /** Optional interactive confirmation owner; tools cannot impersonate its user. */
   readonly confirmation?: DesktopConfirmationController | undefined
   /**
@@ -83,11 +91,34 @@ export class ComputerUseUnavailableError extends Error {
   }
 }
 
+/** Private Web preview belonging to an explicitly installed provider. */
+export interface WindowPreview {
+  /**
+   * Read capabilities or capture one frame under the operator's current authority.
+   * @param agent - exact live pane owner.
+   * @param user - current interactive confirmation from the deployment.
+   * @param capture - whether the user has requested a frame.
+   * @param signal - principal and request lifetime.
+   * @returns preview data for this operator only.
+   */
+  read(agent: Agent, user: DesktopConfirmation, capture: boolean, signal: AbortSignal): Promise<DesktopPreview | undefined>
+  /**
+   * Forget the user's last selected window and cancel any pending capture.
+   * @param agent - exact live pane owner.
+   * @param userId - withdrawing operator.
+   */
+  clear(agent: Agent, userId: number): void
+}
+
 /** Owns one optional provider registration in the shared computer-use service. */
 export class ComputerUseRegistry extends Service {
   private registration: ComputerUseProviderName | undefined
   private unavailable: ComputerUseUnavailableReason | undefined
   private managed = false
+  private windowPreview: WindowPreview | undefined
+
+  /** Authenticated single-window preview, only while its provider is active. */
+  get preview(): WindowPreview | undefined { return this.windowPreview }
 
   constructor(ctx: Context) {
     super(ctx, 'computerUse')
@@ -139,18 +170,21 @@ export class ComputerUseRegistry extends Service {
    * A second registration fails even when it repeats the current name. Providers
    * must stop their tools and await owned work before releasing this registration.
    * @param name - provider-owned name used in registration diagnostics.
-   * @param options - optional environment limitation; unavailable providers publish no desktop effects.
+   * @param options - provider limitation or optional authenticated window preview.
    * @returns the effect disposer for this exact registration.
    */
-  register(name: ComputerUseProviderName, options?: { unavailableReason: ComputerUseUnavailableReason }): () => Promise<void> {
+  register(name: ComputerUseProviderName,
+    options?: { unavailableReason?: ComputerUseUnavailableReason; preview?: WindowPreview }): () => Promise<void> {
     if (this.registration !== undefined) {
       throw new Error(`computer use provider "${this.registration}" is already registered`)
     }
     return this.ctx.effect(() => {
       this.registration = name
       this.unavailable = options?.unavailableReason
+      this.windowPreview = options?.preview
       return () => {
         this.registration = undefined
+        this.windowPreview = undefined
         this.unavailable = undefined
       }
     }, 'computerUse.register()')

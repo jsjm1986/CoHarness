@@ -19,7 +19,7 @@ function scanText(text: string, onField: (field: string) => boolean): boolean {
 /** A streaming runner over the same git; it reads the output whole, then passes its fields in order. */
 const scan: GitScan = async (directory, args, onField) => scanText(await git(directory, ...args), onField)
 
-const commands: GitCommands = { read: run, scan }
+const commands: GitCommands = { policy: { mode: 'danger-full-access', workspaceRoot: process.cwd() }, read: run, scan }
 
 /** The inspection-and-removal step archive cleanup runs, with the pool the harness configures. */
 function remove(ctx: Context, _agent: Agent, request: RestoreWorktreeRequest, admit: () => boolean = () => true): Promise<boolean> {
@@ -56,6 +56,17 @@ describe('safe worktree removal', () => {
     expect(await git(root, 'worktree', 'list', '--porcelain')).not.toContain(worktree.path)
     expect(await ctx.worktrees.restore(agent, worktree)).toEqual({ path: worktree.path, branchRecreated: false })
     expect(await git(worktree.path, 'rev-parse', 'HEAD')).toBe(head)
+  })
+
+  it('retains the checkout when its Git pointer names a different registration', async () => {
+    const { ctx, agent, worktree, root } = await fixture()
+    const other = join(root, 'other')
+    await git(root, 'worktree', 'add', '-b', 'other', other)
+    await writeFile(join(worktree.path, '.git'), await readFile(join(other, '.git')))
+    const admit = vi.fn(() => true)
+    expect(await remove(ctx, agent, worktree, admit)).toBe(false)
+    expect(admit).not.toHaveBeenCalled()
+    await access(join(worktree.path, 'tracked.txt'))
   })
 
   it.each(['modified', 'staged', 'untracked'] as const)(
@@ -180,7 +191,7 @@ describe('safe worktree removal', () => {
       const listed: GitScan = async (directory, args, onField) => changed === 'registration' && args[0] === 'worktree'
         ? scanText(`worktree ${root}\0branch refs/heads/main\0\0`, onField)
         : await scan(directory, args, onField)
-      expect(await inspectRemoval(ctx, '.agents/worktrees', worktree, { read, scan: listed }, new AbortController().signal)).toBe(false)
+      expect(await inspectRemoval(ctx, '.agents/worktrees', worktree, { policy: commands.policy, read, scan: listed }, new AbortController().signal)).toBe(false)
       await access(worktree.path)
     },
   )

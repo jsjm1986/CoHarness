@@ -10,6 +10,8 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
 import { ScheduleRuntime } from './runtime.ts'
+import { SourceError } from './source-error.ts'
+import type { AutomationCandidate } from './source-types.ts'
 import { scheduleDomain } from './storage.ts'
 import { deliveryHistoryPage } from './delivery-history.ts'
 import { resolveScheduleUpdate } from './update.ts'
@@ -20,11 +22,13 @@ import {
 } from './domain.ts'
 import type {
   DeliveryRetentionBounds, ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeleteRequest, ScheduleDeleteResult,
-  ScheduleDeliveryHistoryRequest, ScheduleDeliveryHistoryResult, ScheduleListRequest, ScheduleRecord,
+  ScheduleDeliveryHistoryRequest, ScheduleDeliveryHistoryResult, ScheduleListRequest, ScheduleRecord, ScheduleId as ScheduleIdType,
   ScheduleUpdateRequest, ScheduleUpdateResult, SubagentSessionError,
 } from './types.ts'
 
 export type * from './types.ts'
+export { SourceError } from './source-error.ts'
+export type * from './source-types.ts'
 export { scheduleDomain } from './storage.ts'
 export type { ScheduleTask } from './storage.ts'
 export type { RecurringOccurrence } from './domain.ts'
@@ -222,6 +226,24 @@ export class ScheduleService extends TypertRemoteService {
 
   async [Service.init](): Promise<void> {
     await this.initialized
+  }
+
+  /**
+   * Deliver an observation to an existing task without consuming its scheduled occurrence.
+   * @param id - Task to deliver to.
+   * @param candidate - Observed text to send alongside the stored instruction; its JSON string must fit in 10 MiB of UTF-8.
+   * @returns Resolves when the Session inbox and task receipt are both persisted, not when the model responds.
+   * @throws SOURCE_INPUT_TOO_LARGE before delivery if the encoded text exceeds the limit.
+   * Submission also rejects if the caller is disposed, the runtime or task is unavailable, or delivery fails.
+   * A receipt write can fail after the inbox is persisted; submission does not retry.
+   */
+  async submit(id: ScheduleIdType, candidate: AutomationCandidate): Promise<void> {
+    this.ctx.fiber.assertActive()
+    const runtime = this.runtime
+    if (this.stopping || runtime === undefined) {
+      throw new SourceError('The Schedule runtime is unavailable.', 'SOURCE_TASK_RECEIVER_UNAVAILABLE')
+    }
+    await runtime.deliverSource(id, candidate)
   }
 
   /**
@@ -439,7 +461,12 @@ export class ScheduleService extends TypertRemoteService {
       // Swallows synchronous observer exceptions only: emit dispatches
       // listeners inline and nothing else runs in the try. The event is a
       // notification, not a transaction participant.
-      this.ctx.logger.warn(`schedule: schedule/changed listener failed: ${String(error)}`)
+      try {
+        const members = error instanceof AggregateError ? ` [${error.errors.map(String).join('; ')}]` : ''
+        this.ctx.logger.warn(`schedule: schedule/changed listener failed: ${String(error)}${members}`)
+      } catch {
+        // Formatting or logging a listener failure cannot cancel a committed task's timer update.
+      }
     }
   }
 

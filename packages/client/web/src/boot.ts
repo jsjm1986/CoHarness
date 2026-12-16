@@ -24,7 +24,10 @@ import './abort-signal.ts'
 import './base.css'
 
 /** Module transport hook replaced by jsdom tests. */
-export type BootSeams = Pick<ClientModuleCreateOptions, 'loadBundle'>
+export type BootSeams = Pick<ClientModuleCreateOptions, 'loadBundle' | 'resolveAsset'> & {
+  /** React modules supplied by a trusted carrier before the first plugin materializes. */
+  readonly reactRuntime?: import('./seed.ts').ReactRuntime
+}
 
 /** Target description handed to an in-process SPA runtime switch. */
 export interface SoftRuntimeSwitchRequest {
@@ -198,7 +201,7 @@ export class AppWebEntry {
       markBootStage('seed-ready')
       this.modules = moduleLoader.create({
         boot: win.__DSH_BOOT__,
-        staticModules: getStaticModules(),
+        staticModules: getStaticModules(this.seams?.reactRuntime),
         ...remoteIndex === undefined ? {} : { preloadedBundles: remoteIndex.preloadedBundles },
         ...transport?.loadBundle === undefined ? {} : { loadBundle: transport.loadBundle },
         ...this.seams,

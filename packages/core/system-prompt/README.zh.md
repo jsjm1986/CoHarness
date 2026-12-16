@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+章节名标识一个指令来源。先选最近的作用域，再选其中最后注册且仍有效的定义。卸载后恢复上一份定义。`replacement` 设置内容变更提示，空白值表示省略提示。`retirement` 设置最后一份定义卸载时发送的非空提示。
+
 在任何运行 agent 的地方挂载 `dsh-system-prompt`：它提供 `ctx.systemPrompt`，即每个提示词贡献所落入的注册表。贡献带作用域——通过 `agent.ctx` 注册只影响该 agent，并遮蔽同名全局项。
 
 <a id="configure-the-prompt"></a>
@@ -149,7 +151,7 @@ You are an AI agent powered by DeepSeek Harness.
 
 #### KV Cache 影响
 
-只要身份、persona、变量、段文本与顺序的渲染完全相同，前缀就保持稳定：渲染未变时系统节点保持不动，除非不支持该能力的路由或新请求序列必须归并保留的历史内提示词。没有 `systemPromptUpdate` 时，非空提示词文本通过有日志记录的逐节点替换归并到首个系统节点，因此头节点重写会从首个变化的 token 起失去前缀复用；当已准备调用声明 `systemPromptUpdate: 'in-history'` 时，agent loop（智能体循环）会在同一请求序列延续期间把变化后的非空提示词追加到已缓存历史之后，因此直到该历史末尾的前缀仍可复用（[决策规则](../agent-loop/README.zh.md)）。模型、persona 前缀、工具与前置指令一致时，不同源码路径、本地 Web URL 或 persona 后缀值不会改变可复用的第一方前缀。persona 前缀变化可能改变靠前的前缀。任何变更都可能从第一个变化的 token 起使复用失效；不保证提供方共享缓存或实际命中率。
+持续使用支持 `in-history` 的模型时，可只追加变化的来源。`source.sections` 中的 `contentIndex` 指向指令正文，`noticeIndex` 指向相关提示。`retired` 记录没有指令正文。回放在重置前保留先前的系统消息。模型仅支持首条系统提示、请求序列中断或旧历史缺少来源信息时，可能需要[合并系统消息](../agent-loop/README.zh.md)，从而影响前缀复用。
 
 ### 工具 schema
 

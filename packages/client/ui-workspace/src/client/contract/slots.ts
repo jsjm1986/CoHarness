@@ -263,6 +263,10 @@ export type WorkspaceBrowserInjected = {
   renameWorkspace: (workspaceId: WorkspaceId, title: string) => Promise<void>
   /** Delete only a Host Workspace registration; directory and Session logs remain. */
   deleteWorkspace: (workspaceId: WorkspaceId) => Promise<void>
+  /** Set or clear the in-document Session drag. Clearing reports whether another surface claimed it. */
+  trackDrag?: ((id: SessionId | undefined) => boolean) | undefined
+  /** Archive eligible inactive conversations only, leaving busy sessions untouched. */
+  archiveIdle?: (workspaceId: WorkspaceId) => Promise<import('../archive-idle.ts').ArchiveResult>
   /**
    * Reorder a Workspace in the durable registry display order.
    * Omitted anchor appends to the end.
@@ -436,6 +440,18 @@ export interface SessionRenameDialogInjected {
   settleSessionRename: (requestId: number) => void
   /** Rename a Session (explicit user title; resolves on host acceptance). */
   renameSession: (sessionId: SessionId, title: string) => Promise<void>
+}
+
+/** Per-user reading action for an idle row in the authorized list. */
+export interface ReadingSessionInjected {
+  hooks: {
+    /** Current list including transient completion reminders. */
+    reading: HostObservable<SessionListState>
+    /** Archived rows do not offer reading actions. */
+    archived: HostObservable<ReadonlySet<SessionId>>
+  }
+  /** Change only the caller's reading reminder. */
+  markUnread: (sessionId: SessionId, unread: boolean) => void
 }
 
 /** Session ID action share; copying does not open the Session. */

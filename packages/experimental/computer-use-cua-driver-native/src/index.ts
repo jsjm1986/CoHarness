@@ -13,6 +13,9 @@ import type { CuaDriver as NativeDriver } from '@trycua/cua-driver'
 import type {} from '@deepseek-ai/dsh-computer-use'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
+import { CuaDriverError } from './error.ts'
+
+export { CuaDriverError, type CuaDriverErrorCode } from './error.ts'
 
 /** Cordis plugin identity for the native Cua Driver provider. */
 export const name = 'experimental-computer-use-cua-driver-native'
@@ -134,10 +137,21 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         async call(args, execution) {
           const combined = AbortSignal.any([execution.signal, lifetime.signal])
           combined.throwIfAborted()
-          const result = await ctx.computerUse.run({ ...execution, signal: combined }, signal =>
-            activeDriver.callTool(tool.name, JSON.stringify(args), { signal }))
+          const result = await ctx.computerUse.run({ ...execution, signal: combined }, async (signal) => {
+            const payload = JSON.stringify(args)
+            try {
+              return await activeDriver.callTool(tool.name, payload, { signal })
+            } catch (error) {
+              signal.throwIfAborted()
+              throw new CuaDriverError(error instanceof Error ? error.message : String(error), 'CUA_DRIVER_FAILED', { cause: error })
+            }
+          })
           combined.throwIfAborted()
-          return JSON.parse(result.rawJson) as unknown
+          try {
+            return JSON.parse(result.rawJson) as unknown
+          } catch (error) {
+            throw new CuaDriverError(`Cua Driver tool "${tool.name}" returned a result that is not JSON`, 'CUA_DRIVER_INVALID_RESULT', { cause: error })
+          }
         },
       })
       inner.tools.register(definition)

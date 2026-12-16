@@ -1,16 +1,17 @@
-/** `forgePanel.changeRequestStates` over the Host's Session list, projection cache, and storage. */
+/** `forgePanel.changeRequestStates` over the Host's Session list, the projection's cached read, and storage. */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { SessionHeader } from '@deepseek-ai/dsh-session'
-import { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionHeader } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import { storedKey, type StoredStates } from '../src/states.ts'
 import type { ForgeChangeRequestListState, ForgeChangeRequestStatesFrame } from '../src/types.ts'
 import { bench, pullUrl, type Bench } from './harness.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 const cleanups: (() => Promise<void>)[] = []
 
@@ -32,32 +33,38 @@ function state(number: number): ForgeChangeRequestListState {
   }
 }
 
-/** A panel Remote with one loaded Session, the Sessions the Host lists, their cached summaries, and stored states. */
-async function composed(options: { readonly remoteAccess?: (id: SessionId) => boolean; readonly storage?: DomainFacility } = {}) {
+/** A panel Remote with one loaded Session, the listed Sessions, their cached summaries unless `cache` is false, and stored states. */
+async function composed(options: {
+  readonly remoteAccess?: (id: SessionId) => boolean
+  readonly storage?: DomainFacility
+  readonly cache?: boolean
+} = {}) {
   const cwd = await mkdtemp(join(tmpdir(), 'forge-states-'))
   cleanups.push(() => rm(cwd, { recursive: true, force: true }))
   const b = await bench(cwd)
   cleanups.push(() => b.ctx.fiber.dispose())
-  const cold: SessionHeader = { ...b.session.header, id: SessionId('cold') }
-  const unseen: SessionHeader = { ...b.session.header, id: SessionId('unseen') }
+  const cold: SessionHeader = { ...b.session.header, id: brandString<SessionId>('cold') }
+  const unseen: SessionHeader = { ...b.session.header, id: brandString<SessionId>('unseen') }
   const records = new Map<string, ForgeChangeRequestListState>()
   const put = vi.fn<StoredStates['put']>(async (key, value) => { records.set(key, value) })
   const remove = vi.fn<StoredStates['delete']>(async key => records.delete(key))
   const table: StoredStates = { get: key => records.get(key), entries: () => records.entries(), put, delete: remove }
   provide(b.ctx, 'sessionQuery', { listSessions: async () => [{ header: b.session.header }, { header: cold }, { header: unseen }] })
-  provide(b.ctx, 'sessionProjectionCache', {
-    cachedSnapshot: (header: SessionHeader) => header.id === cold.id
+  // The zero-I/O read of a Session that is not loaded: only the cold Session has stored bindings.
+  {
+    provide(b.ctx, 'sessionProjectionCache', { cachedSnapshot: (header: SessionHeader) => options.cache !== false && header.id === cold.id
       ? {
-        asOfSeq: 3,
+        asOfSeq: SessionSeq(3),
         values: {
           forgeChangeRequests: [
             { url: pullUrl(8), origin: 'tracked', dismissed: false },
             { url: pullUrl(10), origin: 'tracked', dismissed: true },
           ],
         },
+        meta: {},
       }
-      : undefined,
-  })
+      : undefined })
+  }
   provide(b.ctx, 'storageDomain', options.storage ?? { open: async () => ({ table: () => table, close: async () => {} }) })
   if (options.remoteAccess !== undefined) {
     const allows = options.remoteAccess
@@ -154,6 +161,20 @@ describe('forgePanel.changeRequestStates', () => {
     b.ctx.forgeSession.track(b.session, pullUrl(9))
     await vi.waitFor(() => { expect(b.provider.fetches.flat()).toEqual(expect.arrayContaining([7, 8, 9])) })
     expect([...states.keys()]).toEqual([pullUrl(8)])
+  })
+
+  it('treats the bindings of Sessions that are not loaded as unknown without stored bindings', async () => {
+    const { b, records } = await composed({ cache: false })
+    records.set(storedKey(pullUrl(8)), state(8))
+    b.ctx.forgeSession.track(b.session, pullUrl(7))
+    const r = reader(b)
+
+    const states = await r.until(seen => seen.has(pullUrl(7)))
+    // The cold Session's cached bindings are unreadable, so its request is neither streamed nor dropped from storage.
+    expect(states.has(pullUrl(8))).toBe(false)
+    await vi.waitFor(() => { expect(b.provider.fetches.flat()).toContain(7) })
+    expect(b.provider.fetches.flat()).not.toContain(8)
+    expect(records.get(storedKey(pullUrl(8)))).toEqual(state(8))
   })
 
   it('warns when storing a state fails and still sends it', async () => {

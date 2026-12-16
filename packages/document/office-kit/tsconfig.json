@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../../subprocess/subprocess"
+    },
+    {
       "path": "../../../vendor/cordis"
     },
     {

@@ -7,6 +7,7 @@ export type {} from './conversation-nodes/assistant.ts'
 export type {} from './conversation-nodes/command.ts'
 export type {} from './conversation-nodes/compaction.ts'
 export type {} from './conversation-nodes/fallback.ts'
+export type {} from './conversation-nodes/inherited-history.ts'
 export type {} from './conversation-nodes/message.ts'
 export type {} from './conversation-nodes/retry.ts'
 export type {} from './conversation-nodes/tool.ts'
@@ -17,6 +18,11 @@ export type {} from './conversation-nodes/system-prompt.ts'
 export type {} from './conversation-nodes/turn-process.ts'
 
 export { apply, inject } from './apply.ts'
+export type { UserActionOwnerProps } from './contract/slots.ts'
+export type {
+  SessionPanelActivities, SessionPanelActivity, SessionPanelActivityItem, SessionPanelActivityItemStatus,
+  SessionPanelActivityItemAction, SessionPanelActivityItemDetails, SessionPanelActivityItemUsage,
+} from './panel/activities.ts'
 export { ConversationController } from './service.ts'
 export type { IConversation } from './service.ts'
 export type {

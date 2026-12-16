@@ -7,6 +7,7 @@ import type { ChatViewSlotProps } from '../contract/slots.ts'
 import css from './TurnNavigator.module.css'
 
 interface TurnNavigatorProps {
+  readonly onHiddenBlur?: () => void
   readonly items: readonly TurnNavigationItem[]
   readonly activeTurn: number | null
   /** Turn whose jump is paging history in; its mark pulses. */
@@ -75,7 +76,7 @@ function sameRailScrollState(left: RailScrollState, right: RailScrollState): boo
     && left.canScrollDown === right.canScrollDown
 }
 
-function TurnNavigatorRail({ items, activeTurn, busyTurn = null, onNavigate, t }: TurnNavigatorProps) {
+function TurnNavigatorRail({ items, activeTurn, busyTurn = null, onNavigate, onHiddenBlur, t }: TurnNavigatorProps) {
   const [previewTurn, setPreviewTurn] = useState<number | null>(null)
   const [scrollState, setScrollState] = useState<RailScrollState>(RAIL_AT_REST)
   const scrollerRef = useRef<HTMLDivElement | null>(null)
@@ -132,6 +133,9 @@ function TurnNavigatorRail({ items, activeTurn, busyTurn = null, onNavigate, t }
     <div className={css.slot} data-turn-navigator="">
       <nav
         className={css.frame}
+        onBlur={(event) => {
+          if (event.relatedTarget === null && getComputedStyle(event.currentTarget).display === 'none') onHiddenBlur?.()
+        }}
         style={frameStyle(items.length, scrollState.top)}
         aria-label={t('chat.turnNavigation.label')}
         onClick={navigateAtPointer}

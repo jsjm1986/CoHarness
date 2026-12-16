@@ -665,7 +665,9 @@ it('isolates a failing notification listener and dispatches with a Context recei
   await update(fiber, { title: 'committed' })
   expect((fiber.config as ReturnType<typeof Config>).title.get()).toBe('committed')
   expect(receivers).toEqual([fiber])
-  expect(warning).toHaveBeenCalledWith(expect.objectContaining({ message: 'listener boom' }))
+  expect(warning).toHaveBeenCalledWith(expect.objectContaining({
+    name: 'AggregateError', errors: [expect.objectContaining({ message: 'listener boom' })],
+  }))
   await update(other, { title: 'unaffected' })
   expect((other.config as ReturnType<typeof Config>).title.get()).toBe('unaffected')
 })

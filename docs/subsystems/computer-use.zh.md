@@ -15,6 +15,8 @@
 
 各提供方提供上游工具目录。共享服务保留一个具名提供方，并拒绝第二次注册，包括相同名称。提供方通过部署授权回调执行实际操作；工具 schema 和驱动操作仍由提供方拥有。模型不能选择提供方。
 
+[单窗口试点](../../packages/experimental/cua-window/README.zh.md)占用同一个独占提供方位置。管理员须指定原生辅助程序摘要与允许的应用。Web 临时预览单独启用，画面不会写入会话历史。
+
 ## 生命周期和桌面共享
 
 提供方在关闭工具和自有资源期间保留注册。启动失败会释放此次尝试的注册。MCP 提供方在重连期间保留注册。
@@ -60,10 +62,10 @@ async run<T>(execution: ToolExecution, operation: (signal: AbortSignal) => Promi
  * A second registration fails even when it repeats the current name. Providers
  * must stop their tools and await owned work before releasing this registration.
  * @param name - provider-owned name used in registration diagnostics.
- * @param options - optional environment limitation; unavailable providers publish no desktop effects.
+ * @param options - provider limitation or optional authenticated window preview.
  * @returns the effect disposer for this exact registration.
  */
-register(name: ComputerUseProviderName, options?: { unavailableReason: ComputerUseUnavailableReason }): () => Promise<void>
+register(name: ComputerUseProviderName, options?: { unavailableReason?: ComputerUseUnavailableReason; preview?: WindowPreview }): () => Promise<void>
 ```
 
 Types: [ToolExecution](tools.zh.md)
@@ -78,6 +80,15 @@ The desktop policy owns authorization and the lease for the complete driver call
 
 ```ts cordis-catalog
 /**
+ * Hold the same desktop lease during an interactive preview frame.
+ * @param agent - live session that selected the window.
+ * @param signal - lifetime of the authorized request.
+ * @param operation - read one window under policy cancellation.
+ * @returns the frame only while the lease remains valid.
+ */
+preview?<T>(agent: Agent, signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T>): Promise<T>
+
+/**
  * Verify the actual actor, then hold desktop authority until the call settles.
  * @param execution - exact tool execution, including its live Agent and cancellation.
  * @param operation - driver effect; the supplied signal also carries revocation and lease loss.
@@ -86,7 +97,7 @@ The desktop policy owns authorization and the lease for the complete driver call
 run<T>(execution: ToolExecution, operation: (signal: AbortSignal) => Promise<T>): Promise<T>
 ```
 
-Types: [ToolExecution](tools.zh.md)
+Types: [Agent](core.zh.md) · [ToolExecution](tools.zh.md)
 
 Source: [`packages/computer-use/computer-use/src/index.ts`](../../packages/computer-use/computer-use/src/index.ts)
 

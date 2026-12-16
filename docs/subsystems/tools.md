@@ -209,7 +209,7 @@ interface ToolExecutionInput {
   /** Step admission shared by Native and PTC dispatch. Conditional tools require it. */
   readonly toolSet?: ResolvedToolSet
   /**
-   * Opaque token of the enclosing transport execution, when one exists. PTC
+   * Correlation token and host of the enclosing transport execution, when one exists. PTC
    * mode sets this on SDK sub-dispatches so commit-style observers can wait for
    * the outer `run_code` outcome without receiving its live mutable execution.
    * The token also marks the call as a transport sub-dispatch rather than a
@@ -217,7 +217,7 @@ interface ToolExecutionInput {
    * execute a native tool name — a model-direct call (no parent) is denied as
    * `UNKNOWN_TOOL` before the policy pipeline.
    */
-  readonly parent?: ToolExecutionToken
+  readonly parent?: ToolCallParent
   /** Required caller-owned cancellation for this invocation. */
   readonly signal: AbortSignal
 }
@@ -305,8 +305,12 @@ interface PtcDispatchLog {
 interface ToolExecution extends ToolExecutionInput {
   /** Root model-requested call, resolved for every root and nested execution. */
   readonly rootCallId: ToolCallId
-  /** Executor-assigned identity shared with nested calls only as their opaque `parent` token. */
+  /** Executor-assigned identity shared with nested calls as `parent.token`. */
   readonly token: ToolExecutionToken
+  /** Target inherited from the parent or supplied by the session's SSH binding. */
+  readonly host?: ToolHostTarget
+  /** Admitted definition captured before pre-execution policy. Absent for unknown or refused calls. */
+  readonly definition?: ToolDefinition
 }
 ```
 
@@ -522,25 +526,46 @@ Concrete tool registry and scoped executor dispatcher.
 register(definition: ToolDefinition, options: ToolRegistrationOptions = {}): () => void
 
 /**
- * Restrict global tools for the calling agent scope. Empty filters, unknown
- * names, scope-local names, and reserved transport names fail. Restrictions
- * intersect; scoped registrations remain visible.
+ * Include the live entries of a provider in the calling scope.
+ * @param source - registry contributing its entries for each viewing Agent.
+ * @returns the disposer for this inclusion.
+ */
+include(source: ToolSource): () => void
+
+/**
+ * Restrict inherited tools. An allow list names known inherited tools. A deny
+ * list may precede the registrations it masks. Restrictions intersect and the
+ * viewing scope's own registrations remain visible.
  * @param filter - global-tool mask: `allow` (keep only) and/or `deny` (remove).
  * @returns the exact disposer that lifts this restriction.
  */
 restrict(filter: ToolRestriction): () => void
 
 /**
- * Look up a tool as one scope sees it (scoped
- * shadows global; a restricted-away global reads as absent). Presenters pass
- * the calling agent so the rendered card matches the definition that
- * actually executed.
- * @param name - the tool name as registered.
- * @param scope - the viewing scope (the agent); omitted = the global view.
- * @param toolSet - step admission; omit only to inspect registered definitions.
- * @returns the definition the scope resolves, or undefined when none is visible.
+ * Resolve a directly callable entry. A program's private bindings are absent.
+ * @param name - model-facing entry name.
+ * @param scope - viewing Agent, or the unscoped catalog.
+ * @param toolSet - step admission when rendering a step.
+ * @returns the admitted direct entry, or undefined.
  */
 get(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined
+
+/**
+ * List the selected root's directly callable entries.
+ * @param scope - viewing Agent, or the unscoped catalog.
+ * @param toolSet - step admission when rendering a step.
+ * @returns visible direct entries in registry order.
+ */
+getAll(scope?: ScopeKey, toolSet?: ResolvedToolSet): readonly ToolDefinition[]
+
+/**
+ * Inspect a capability for guidance or presentation, including program bindings.
+ * @param name - capability name.
+ * @param scope - viewing Agent, or the unscoped catalog.
+ * @param toolSet - step admission when rendering a step.
+ * @returns visible definition, or undefined.
+ */
+getBinding(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined
 
 /**
  * Resolve the definition a call may execute. With a step's admitted set, the
@@ -586,6 +611,14 @@ schemas(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolSchema[]
  * @returns the executor's schemas and validation names; throws when no executor serves the scope.
  */
 describe(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolModelInput
+
+/**
+ * Install a registry whose direct entries receive the calling scope's tool batches.
+ * @param registry - root that receives the scope's visible registrations as a live inclusion.
+ * @param executor - custom scheduling or program support. Omit for direct native calls.
+ * @returns the Cordis disposer for this selection.
+ */
+setRoot(registry: ToolRegistry, executor?: ToolExecutor): Disposable<Promise<void>>
 
 /**
  * Provide the executor for the calling scope; an unscoped contribution is the deployment default.

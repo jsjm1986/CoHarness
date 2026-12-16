@@ -101,7 +101,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
-One line per member in stable pre-order: `<name> [<status>] — <description>` for the root and continuable descendants (`running` = executing a turn; `inactive` = no turn executing, whether loaded or stored), and `<name> [<status>]` for a member whose own descendants could not be read (`corrupt`, `unsupported`, or `unavailable`). The root is `lead` with the description `root agent`; a descendant's name is its path from the root, or its Session id when the member or an ancestor recorded no name. One-shot children are intentionally absent as rows.
+`list_agents` returns `{ running, limit, agents }`. The first line reports occupied slots and the shared limit for the caller’s tree. Starting and closing members hold slots. Each row’s status still describes turn activity. One line per member in stable pre-order: `<name> [<status>] — <description>` for the root and continuable descendants (`running` = executing a turn; `inactive` = no turn executing, whether loaded or stored), and `<name> [<status>]` for a member whose own descendants could not be read (`corrupt`, `unsupported`, or `unavailable`). The root is `lead` with the description `root agent`; a descendant's name is its path from the root, or its Session id when the member or an ancestor recorded no name. One-shot children are intentionally absent as rows.
 
 #### Token effect
 

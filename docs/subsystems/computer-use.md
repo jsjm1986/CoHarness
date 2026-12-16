@@ -15,6 +15,8 @@ Mount [`dsh-computer-use`](../../packages/computer-use/computer-use/README.md) a
 
 Each provider supplies its upstream tool catalog. The shared service reserves one named provider and rejects a second registration, including the same name. Providers route actual effects through its deployment authorization callback; tool schemas and driver operations remain provider-owned. The model cannot select a provider.
 
+The [single-window pilot](../../packages/experimental/cua-window/README.md) takes the same exclusive provider slot. It requires a pinned native helper and approved applications. The private Web preview has its own switch and never adds images to Session history.
+
 ## Lifetime and desktop sharing
 
 A provider retains its registration while it shuts down its tools and owned resources. Startup failure releases the attempted registration. The MCP provider keeps its registration during reconnects.
@@ -60,10 +62,10 @@ async run<T>(execution: ToolExecution, operation: (signal: AbortSignal) => Promi
  * A second registration fails even when it repeats the current name. Providers
  * must stop their tools and await owned work before releasing this registration.
  * @param name - provider-owned name used in registration diagnostics.
- * @param options - optional environment limitation; unavailable providers publish no desktop effects.
+ * @param options - provider limitation or optional authenticated window preview.
  * @returns the effect disposer for this exact registration.
  */
-register(name: ComputerUseProviderName, options?: { unavailableReason: ComputerUseUnavailableReason }): () => Promise<void>
+register(name: ComputerUseProviderName, options?: { unavailableReason?: ComputerUseUnavailableReason; preview?: WindowPreview }): () => Promise<void>
 ```
 
 Types: [ToolExecution](tools.md)
@@ -78,6 +80,15 @@ The desktop policy owns authorization and the lease for the complete driver call
 
 ```ts cordis-catalog
 /**
+ * Hold the same desktop lease during an interactive preview frame.
+ * @param agent - live session that selected the window.
+ * @param signal - lifetime of the authorized request.
+ * @param operation - read one window under policy cancellation.
+ * @returns the frame only while the lease remains valid.
+ */
+preview?<T>(agent: Agent, signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T>): Promise<T>
+
+/**
  * Verify the actual actor, then hold desktop authority until the call settles.
  * @param execution - exact tool execution, including its live Agent and cancellation.
  * @param operation - driver effect; the supplied signal also carries revocation and lease loss.
@@ -86,7 +97,7 @@ The desktop policy owns authorization and the lease for the complete driver call
 run<T>(execution: ToolExecution, operation: (signal: AbortSignal) => Promise<T>): Promise<T>
 ```
 
-Types: [ToolExecution](tools.md)
+Types: [Agent](core.md) · [ToolExecution](tools.md)
 
 Source: [`packages/computer-use/computer-use/src/index.ts`](../../packages/computer-use/computer-use/src/index.ts)
 

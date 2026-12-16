@@ -15,7 +15,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {
   ContinuableCreateRequest,
-  ContinuableCreateSpec,
   ResolvedSubagentStartRequest,
   SubagentCapabilities,
   SubagentProvider,
@@ -66,7 +65,7 @@ export interface Config {
   /** Termination-escalation grace (ms); must not exceed `MAX_TIMER_DELAY_MS`. */
   disposeGraceMs?: number
   /**
-   * Enable persistent members: the provider gains `prepareContinuable`, so
+   * Enable persistent members: the provider gains `prepareMember`, so
    * Team members run as in-process continuation-managed children whose model
    * calls drive durable ACP sessions through `session/load`. Requires the
    * configured agent to advertise `loadSession`; the provider probes that
@@ -150,20 +149,21 @@ class AcpProvider implements SubagentProvider {
         provider: member.route,
         model: ACP_MEMBER_MODEL,
       }
-      this.prepareContinuable = async (
+      this.continuable = true
+      this.prepareMember = async (
         request: ContinuableCreateRequest,
-      ): Promise<ContinuableCreateSpec> => {
+      ): Promise<void> => {
         // Probe once at member creation: a one-shot-only ACP agent is rejected
         // here, before the durable child exists.
         await member.prepare(request)
-        return {}
       }
     }
   }
 
-  declare prepareContinuable?: (
+  readonly continuable?: boolean
+  declare prepareMember?: (
     request: ContinuableCreateRequest,
-  ) => Promise<ContinuableCreateSpec>
+  ) => Promise<void>
 
   async start(request: ResolvedSubagentStartRequest) {
     assertExternalModelExecution(this.ctx)

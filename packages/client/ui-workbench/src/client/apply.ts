@@ -1,4 +1,5 @@
 /** Contributes workbench controls without importing the conversation renderer. */
+import { formatFileMention } from '@deepseek-ai/dsh-file-reference/grammar'
 import { WorkspaceResourceError, clientSessionKey, runtimeTargetKey, commitSessionNavigation, parseClientSessionKey, parseWorkspaceResourceAddress, resolveWorkspacePath, workspacePathForResource, workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
 import type { WorkspaceResourceOpenRequest, WorkspaceResourceSource, WorkspaceResourceTarget } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ClientContext, ConversationViewport, ProjectUiPolicySnapshot, SessionId, SessionRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
@@ -248,7 +249,9 @@ export function apply(ctx: ClientContext): void {
     connection?.isLoopback === false
     && ctx.get('workspaceResources')?.hasProvider(ctx.sessions.runtimeTargetFor?.(sessionId) ?? { kind: 'base' as const }) === true
   const openFiles = (sessionId: SessionId) => () => {
+    const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
     ctx.slots.bindStore(chooser).actions.openBrowser({
+      ...(cwd === undefined ? {} : { cwd }),
       sessionId,
       runtimeTarget: ctx.sessions.runtimeTargetFor?.(sessionId) ?? { kind: 'base' as const },
     })
@@ -441,6 +444,27 @@ export function apply(ctx: ClientContext): void {
         },
         openWorkspaceResource: (request: WorkspaceResourceOpenRequest) => {
           openResource(request)
+        },
+        insertWorkspaceFile: async (owner: WorkspaceBrowserOwner, entry: import('@deepseek-ai/dsh-api-remotes/client').WorkspaceFileEntry, signal: AbortSignal) => {
+          const { sessionId, runtimeTarget, cwd } = owner
+          const current = () => !signal.aborted && cwd !== undefined
+            && ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd === cwd
+            && sameResourceRuntime(ctx.sessions.runtimeTargetFor?.(sessionId) ?? { kind: 'base' }, runtimeTarget)
+          const binding = ctx.sessions.binding(sessionId)
+          if (binding === undefined || !current() || entry.type !== 'file') return false
+          const mention = formatFileMention({ path: entry.path, kind: entry.type }, false)
+          if (mention === undefined) return false
+          const input = ctx.get('conversation')?.input.for(binding.ctx)
+          if (input === undefined) return false
+          const { draft, draftRev } = input.state.getSnapshot()
+          const target = runtimeTarget.kind === 'base' ? connection : connection?.forTarget?.(runtimeTarget)
+          if (target === undefined) return false
+          const { result } = await target.api.workspaceFiles.stat({ sessionId, path: entry.path }, signal)
+          if (!result.ok || result.value.type !== 'file' || result.value.version !== entry.version
+            || !current() || ctx.sessions.binding(sessionId) !== binding) return false
+          return input.insertReference({
+            source: 'reference', label: entry.name, ref: mention, appearance: 'file', clipboardText: mention,
+          }, { start: draft.length, end: draft.length, draftRev })
         },
         listWorkspaceDirectory: async (owner: WorkspaceBrowserOwner, path: string, signal: AbortSignal) => {
           if (connection === undefined) throw new WorkspaceResourceError('access-revoked', 'Workspace connection is unavailable')

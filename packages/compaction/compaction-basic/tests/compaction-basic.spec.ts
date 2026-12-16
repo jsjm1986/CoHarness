@@ -1461,7 +1461,7 @@ describe('default one-shot summarizer', () => {
       purpose: 'compaction',
     })
     const instruction = adapter.lastOptions?.messages.at(-1)?.content[0]
-    expect(instruction?.type === 'text' ? instruction.text : '').toContain('## Primary Request and Intent')
+    expect(instruction?.type === 'text' ? instruction.text : '').toContain('Current progress and key decisions made')
   })
 
   it('replays the conversation prefix and appends the instruction as the final message', async () => {
@@ -1495,9 +1495,9 @@ describe('default one-shot summarizer', () => {
     expect(messages.slice(0, -1)).toEqual([system, prefix])
     const last = messages.at(-1)?.content[0]
     const lastText = last?.type === 'text' ? last.text : ''
-    expect(lastText).toContain('Write concise English engineering prose.')
-    expect(lastText).toContain('numeric values, function signatures, and syntax fragments.')
-    expect(lastText).toContain('## Primary Request and Intent')
+    expect(lastText).toContain('What remains to be done (clear next steps)')
+    expect(lastText).toContain('Output only the checkpoint text: do not call any tool.')
+    expect(lastText).toContain('Current progress and key decisions made')
   })
 
   it('applies the routed model policy without changing the replayed prefix', async () => {
@@ -1543,9 +1543,19 @@ describe('default one-shot summarizer', () => {
     expect(policyAdapter.lastOptions?.messages.slice(0, -1)).toEqual([system, prefix])
   })
 
-  it('resolves the latest routed provider/model before the AgentOptions pair', async () => {
-    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, 'routed')
+  it('keeps the last answering route when a later destination rejected the request', async () => {
+    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const session = conversation(1)
+    session.append('request/header', { header: { config: { provider: 'unanswered', model: 'smaller' } }, reason: 'initial' })
+    const restored = Session.create(session.id, session.snapshotEvents(), session.header)
+    const result = await compact.runSummarize(promptInput('history'), agent(restored, 'fallback'))
+    expect(result).toMatchObject({ provider: MODEL, model: MODEL })
+    expect(adapter.lastOptions).toMatchObject({ provider: MODEL, model: MODEL })
+  })
+
+  it('resolves the latest routed provider/model before the AgentOptions pair without an answer', async () => {
+    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, 'routed')
+    const session = Session.create(SessionId('unanswered-route'))
     session.append('request/header', {
       header: { config: { provider: 'routed', model: 'routed' } },
       reason: 'initial',

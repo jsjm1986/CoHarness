@@ -11,6 +11,7 @@ import {
 import { planReviewOf, type QuestionAnswer, type QuestionCardSnapshot, type QuestionComposerProps } from './contract/slots.ts'
 import type { PendingQuestion } from './contract/slots.ts'
 import type { QuestionDraftAnswer, QuestionDraftProgress } from './draft-store.ts'
+import { answerBlockText } from './question-reply.ts'
 import { PlanReviewPanel } from './PlanReviewPanel.tsx'
 import css from './QuestionComposer.module.css'
 
@@ -24,7 +25,7 @@ const REMOVED_CARD: QuestionCardSnapshot = {
 
 /**
  * Split the conventional recommendation suffix without changing the answer value.
- * @param label - Original option label returned if selected.
+ * @param label - Original option label from the question.
  * @returns Display label plus recommendation state.
  */
 export function parseRecommendedLabel(label: string): { label: string; recommended: boolean } {
@@ -144,15 +145,66 @@ export function QuestionComposer(props: QuestionComposerProps) {
         useStore={props.useStore}
         useQuestionCard={props.useQuestionCard}
         actions={props.actions}
+        appendToDraft={props.appendToDraft}
       />
     )
     : <PlanReviewPanel key={question.key} pending={question} review={review} t={props.t} renderSlot={props.renderSlot} />
 }
 
 type QuestionFlowProps =
-  { pending: PendingQuestion; active: boolean } & Pick<QuestionComposerProps, 't' | 'useStore' | 'useQuestionCard' | 'actions'>
+  { pending: PendingQuestion; active: boolean }
+  & Pick<QuestionComposerProps, 't' | 'useStore' | 'useQuestionCard' | 'actions' | 'appendToDraft'>
 
-function QuestionFlow({ pending, active, t, useStore, useQuestionCard, actions }: QuestionFlowProps) {
+function sameSelection(selected: readonly string[], initial: readonly string[] | undefined): boolean {
+  return selected.length === initial?.length && selected.every((label, index) => label === initial[index])
+}
+
+// A recommendation belongs to the presentation unless stripping it would merge distinct options.
+function submittedLabel(question: PendingQuestion['questions'][number], label: string): string {
+  const clean = parseRecommendedLabel(label).label
+  return clean.trim() === '' || (question.options ?? []).some(option =>
+    option.label !== label && parseRecommendedLabel(option.label).label === clean) ? label : clean
+}
+
+function recordedLabel(question: PendingQuestion['questions'][number], value: string): string {
+  const options = question.options ?? []
+  return options.find(option => option.label === value)?.label
+    ?? options.find(option => submittedLabel(question, option.label) === value)?.label
+    ?? value
+}
+
+/** A custom answer replaces a single choice and supplements a multi-selection. */
+function submittedAnswer(
+  question: PendingQuestion['questions'][number],
+  draft: QuestionDraftAnswer,
+): QuestionAnswer['answers'][number] {
+  if (draft.skipped) return { id: question.id, selected: [] }
+  const custom = draft.custom.trim()
+  return {
+    id: question.id,
+    selected: custom === '' || question.multiSelect === true ? draft.selected.map(label => submittedLabel(question, label)) : [],
+    ...(custom === '' ? {} : { custom }),
+  }
+}
+
+/** Keep completed questions and edited answers, excluding untouched suggestions and skipped questions. */
+function keptAnswersText(
+  questions: PendingQuestion['questions'],
+  progress: Pick<QuestionDraftProgress, 'index' | 'drafts'>,
+  initial: readonly QuestionDraftAnswer[],
+  t: QuestionFlowProps['t'],
+): string {
+  return questions.flatMap((question, index) => {
+    const draft = progress.drafts[index] as QuestionDraftAnswer
+    const changed = draft.custom.trim() !== '' || !sameSelection(draft.selected, initial[index]?.selected)
+    if (index >= progress.index && !changed) return []
+    const answer = submittedAnswer(question, draft)
+    const values = answer.custom === undefined ? answer.selected : [...answer.selected, answer.custom]
+    return values.length === 0 ? [] : [answerBlockText(question, values, t)]
+  }).join('\n\n')
+}
+
+function QuestionFlow({ pending, active, t, useStore, useQuestionCard, actions, appendToDraft }: QuestionFlowProps) {
   const questions = pending.questions
   // A read-only card built from a settled call's transcript: the same panel
   // over the recorded answers, with nothing left to submit.
@@ -172,7 +224,8 @@ function QuestionFlow({ pending, active, t, useStore, useQuestionCard, actions }
       const custom = answer?.custom ?? ''
       const recommended = review === undefined ? recommendedFirstOption(item) : undefined
       return {
-        selected: answer === undefined && recommended !== undefined ? [recommended] : [...answer?.selected ?? []],
+        selected: answer === undefined && recommended !== undefined ? [recommended]
+          : (answer?.selected ?? []).map(label => recordedLabel(item, label)),
         custom,
         // A recorded answer with no selection and no custom text was skipped.
         skipped: answer !== undefined && answer.selected.length === 0 && custom === '',
@@ -188,9 +241,7 @@ function QuestionFlow({ pending, active, t, useStore, useQuestionCard, actions }
   const drafts = storedProgress?.drafts ?? initialDrafts
   const restoredWait = storedProgress?.wait
     ?? (storedProgress?.drafts.some((item, itemIndex) =>
-      item.selected.length !== initialDrafts[itemIndex]?.selected.length
-      || item.selected.some((label, labelIndex) => label !== initialDrafts[itemIndex]?.selected[labelIndex])
-      || item.custom !== '' || item.skipped) === true
+      !sameSelection(item.selected, initialDrafts[itemIndex]?.selected) || item.custom !== '' || item.skipped) === true
       ? 'editing' : undefined)
   const [busy, setBusy] = useState<'answer' | 'cancel' | null>(null)
   const [error, setError] = useState<Feedback | null>(null)
@@ -212,8 +263,18 @@ function QuestionFlow({ pending, active, t, useStore, useQuestionCard, actions }
     setError({ key: 'error.resubmit' })
   }, [card.state])
   useEffect(() => {
-    if (card.closed) actions.clear(pending.key)
-  }, [actions, card.closed, pending.key])
+    if (card.closed && !pending.withdrawn()) actions.clear(pending.key)
+  }, [actions, card.closed, pending])
+  // A Session remount keeps the question draft. Only an authoritative close
+  // ends the request, even if two panels were showing the same question.
+  const progressRef = useRef({ index, drafts })
+  useEffect(() => { progressRef.current = { index, drafts } }, [index, drafts])
+  useEffect(() => () => {
+    if (!pending.snapshot().closed || !pending.withdrawn()) return
+    const text = keptAnswersText(questions, progressRef.current, initialDrafts, t)
+    pending.recoverAnswers(() => { if (text !== '') appendToDraft(text) })
+    actions.clear(pending.key)
+  }, [actions, appendToDraft, initialDrafts, pending, questions, t])
   useEffect(() => {
     actions.prune(pending.liveKeys())
   }, [actions, pending])
@@ -242,6 +303,7 @@ function QuestionFlow({ pending, active, t, useStore, useQuestionCard, actions }
   const hasOptions = (question.options?.length ?? 0) > 0
 
   const replaceProgress = (nextIndex: number, nextDrafts: QuestionDraftAnswer[]): void => {
+    progressRef.current = { index: nextIndex, drafts: nextDrafts }
     actions.replace(pending.key, {
       index: nextIndex,
       drafts: nextDrafts,
@@ -352,16 +414,7 @@ function QuestionFlow({ pending, active, t, useStore, useQuestionCard, actions }
       return
     }
     const answer: QuestionAnswer = {
-      answers: questions.map((item, itemIndex) => {
-        const value = values[itemIndex] as QuestionDraftAnswer
-        if (value.skipped) return { id: item.id, selected: [] }
-        const custom = value.custom.trim()
-        return {
-          id: item.id,
-          selected: custom === '' || item.multiSelect === true ? value.selected : [],
-          ...(custom === '' ? {} : { custom }),
-        }
-      }),
+      answers: questions.map((item, itemIndex) => submittedAnswer(item, values[itemIndex] as QuestionDraftAnswer)),
     }
     setBusy('answer')
     setError(null)

@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
   ToolCallId,
+  type SystemPromptMessageSource,
   boundContextSummary,
   CONTEXT_SUMMARY_MAX_CHARS,
   createAssistantMessage,
@@ -32,7 +33,7 @@ describe('message construction', () => {
   it('preserves system-prompt attribution on immutable system messages', () => {
     const expectedSource: { kind: 'system-prompt' } = { kind: 'system-prompt' }
     const message = createSystemMessage('rule')
-    expectTypeOf(message.source).toEqualTypeOf(expectedSource)
+    expectTypeOf(message.source).toEqualTypeOf<SystemPromptMessageSource>()
     expect(message.role).toBe('system')
     expect(message.content).toEqual([{ type: 'text', text: 'rule' }])
     expect(message.source).toEqual(expectedSource)

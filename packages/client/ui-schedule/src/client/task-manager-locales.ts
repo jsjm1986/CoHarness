@@ -1,4 +1,5 @@
 /** Copy for the retained-reminder task manager's `schedule.manager` namespace. */
+import { recommendationEn, recommendationZh } from './recommendation-locales.ts'
 import { frequencyEn, frequencyZh } from './frequency-locales.ts'
 
 /** English task-manager dictionary and key domain. */
@@ -73,6 +74,7 @@ export const en = {
   'delivery.label': 'Saved delivery record',
   'frequency.once': 'Once',
   'frequency.every': 'Every {value} {unit}',
+  ...recommendationEn,
   ...frequencyEn,
   'timing.date': 'Date',
   'timing.time': 'Time',
@@ -235,6 +237,7 @@ export const zh: Record<TaskManagerKey, string> = {
   'delivery.label': '已保存的任务运行记录',
   'frequency.once': '仅一次',
   'frequency.every': '每 {value} {unit}',
+  ...recommendationZh,
   ...frequencyZh,
   'timing.date': '日期',
   'timing.time': '时间',

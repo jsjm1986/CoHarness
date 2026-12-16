@@ -17,19 +17,28 @@ import * as UiDockkit from '@deepseek-ai/dsh-client-ui-dockkit'
 import * as UiPrimitives from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PlatformModule } from './platform.ts'
 
+/** A shell supplies one coherent React runtime for the lifetime of a mounted document. */
+export interface ReactRuntime {
+  readonly react: typeof React
+  readonly 'react/jsx-runtime': typeof ReactJsxRuntime
+  readonly 'react-dom': typeof ReactDom
+  readonly 'react-dom/client': typeof ReactDomClient
+}
+
 /**
  * Build the static table handed to the module loader at boot.
+ * @param runtime - optional shell-owned React modules resolved as one group.
  * @returns module specifier → exported entity (one entry per platform word).
  */
-export function getStaticModules(): Record<string, unknown> {
+export function getStaticModules(runtime?: ReactRuntime): Record<string, unknown> {
   // The satisfies pin is the projection contract: a word added to
   // PLATFORM_MODULES without a static import here (or vice versa) fails to
   // compile instead of drifting into a runtime require miss.
   return {
-    'react': React,
-    'react/jsx-runtime': ReactJsxRuntime,
-    'react-dom': ReactDom,
-    'react-dom/client': ReactDomClient,
+    'react': runtime === undefined ? React : runtime.react,
+    'react/jsx-runtime': runtime === undefined ? ReactJsxRuntime : runtime['react/jsx-runtime'],
+    'react-dom': runtime === undefined ? ReactDom : runtime['react-dom'],
+    'react-dom/client': runtime === undefined ? ReactDomClient : runtime['react-dom/client'],
     '@deepseek-ai/cordis': Cordis,
     'zod': Zod,
     '@deepseek-ai/dsh-client-ui-slots': UiSlots,

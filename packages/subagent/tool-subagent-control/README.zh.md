@@ -101,7 +101,7 @@ Use list_agents({}) to find your collaborator agents and their names.
 
 #### 模型看到什么
 
-按稳定 pre-order，每个成员占一行：root 与可继续后代为 `<name> [<status>] — <description>`（`running` 表示正在执行轮次，`inactive` 表示没有轮次在执行，无论已加载还是仅存于存储），自身后代无法被读取的成员为 `<name> [<status>]`（`corrupt`、`unsupported` 或 `unavailable`）。root 是 `lead`，描述为 `root agent`；后代的名称是其相对 root 的路径，当该成员或某个祖先未记录名称时为其会话 id。一次性子级会被有意排除在行之外。
+`list_agents` 返回 `{ running, limit, agents }`。首行显示调用者所在树已占用的并发槽和共享上限。启动中和收尾中的成员仍占用槽位。每行状态继续表示对应成员的轮次活动。按稳定 pre-order，每个成员占一行：root 与可继续后代为 `<name> [<status>] — <description>`（`running` 表示正在执行轮次，`inactive` 表示没有轮次在执行，无论已加载还是仅存于存储），自身后代无法被读取的成员为 `<name> [<status>]`（`corrupt`、`unsupported` 或 `unavailable`）。root 是 `lead`，描述为 `root agent`；后代的名称是其相对 root 的路径，当该成员或某个祖先未记录名称时为其会话 id。一次性子级会被有意排除在行之外。
 
 #### Token 影响
 

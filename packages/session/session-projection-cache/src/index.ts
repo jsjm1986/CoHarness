@@ -208,7 +208,10 @@ export class SessionProjectionCache extends Service {
     const record = this.storedRecord(meta.id)
     if (record === undefined || !predecessorIdentityMatches(record.identity, expected)) return undefined
     const title = this.viewRecord(record, [PREDECESSOR_TITLE_KEY])
-    return title === undefined ? undefined : { ...title, asOfSeq: -1 }
+    if (title === undefined) return undefined
+    const progress = title.meta[PREDECESSOR_TITLE_KEY]
+    if (progress === undefined) return undefined
+    return { ...title, asOfSeq: -1, meta: { [PREDECESSOR_TITLE_KEY]: { ...progress, seq: -1 } } }
   }
 
   /** View selected wire rows and bind them to their lowest served watermark. */
@@ -225,11 +228,13 @@ export class SessionProjectionCache extends Service {
     // higher-seq-wins; over-claiming would let a stale value outrank pushes).
     const firstKey = servedKeys[0] as string
     let asOfSeq = (record.rows[firstKey] as ProjectionCheckpoint[string]).seq
-    for (const key of servedKeys.slice(1)) {
+    const meta: ProjectionSnapshot['meta'] = {}
+    for (const key of servedKeys) {
       const row = record.rows[key] as ProjectionCheckpoint[string]
       if (row.seq < asOfSeq) asOfSeq = row.seq
+      meta[key] = { seq: row.seq, stateVersion: row.ver, registered: true, error: false }
     }
-    return { asOfSeq, values }
+    return { asOfSeq, values, meta }
   }
 
   /**

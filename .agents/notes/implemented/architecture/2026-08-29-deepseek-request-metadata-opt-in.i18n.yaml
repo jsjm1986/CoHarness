@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-29-deepseek-request-metadata-opt-in.md
 document:
-  en: f59e5f4c0a07a9f99185bbe942371f9cd52562d1
-  zh: ccf6cb89b9ac8c2bd119159ab82de1f8c836ef02
+  en: da72d0acb1263648271d982e0e8fbea9bdd9cb76
+  zh: c5feef890eb1a11e63a56068ac41ddfca17b2885
 /agent-note-deepseek-request-metadata-uses-opt-in-extension-providers:
   en: 051f7ebedc180d45
   zh: 647e35e7f7f55245
@@ -12,11 +12,11 @@ document:
   en: dc6467fe384b98ca
   zh: 142ef6cc7cc29c1a
 /agent-note-deepseek-request-metadata-uses-opt-in-extension-providers/decision:
-  en: ef42863a88070c00
-  zh: 9d6987b13777685c
+  en: 36f61054a9f8b1b5
+  zh: 41534e68de5312b5
 /agent-note-deepseek-request-metadata-uses-opt-in-extension-providers/alternatives-considered:
   en: af1dcfe848234b7b
   zh: 4404c6f4bec93a87
 /agent-note-deepseek-request-metadata-uses-opt-in-extension-providers/consequences:
-  en: 46e50412269646b6
-  zh: 0bfc523dcb471f09
+  en: eba2f155b0955956
+  zh: 39127a7393d71b8e

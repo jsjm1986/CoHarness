@@ -4,6 +4,7 @@ export { Tooltip } from '../../../packages/client/ui-primitives/src/Tooltip.tsx'
 export {
   IconChevronDownOutline14,
   IconChevronRightOutline14,
+  IconChevronUpOutline14,
   IconPlusOutline16,
   IconTrashOutline16,
 } from '../../../packages/client/ui-primitives/src/icons/index.tsx'

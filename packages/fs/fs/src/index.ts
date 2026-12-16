@@ -24,6 +24,7 @@ import type {
   FsTarget,
   FsVersion,
   FsWriteIntent,
+  FsWriteBytesOutcome,
   FsWriteOutcome,
 } from './types.ts'
 
@@ -69,6 +70,7 @@ export type {
   FsPathInspection,
   FsTarget,
   FsWriteIntent,
+  FsWriteBytesOutcome,
   FsWriteOutcome,
 } from './types.ts'
 
@@ -87,7 +89,7 @@ declare module '@deepseek-ai/cordis' {
      */
     'fs/authorize-target'(path: string, mode: 'read' | 'write'): void | Promise<void>
     /**
-     * Single-slot decision for the next {@link FileSystem.writeText}. Calling
+     * Single-slot decision for the next {@link FileSystem.writeText} or {@link FileSystem.writeBytes}. Calling
      * `next()` yields the bare provider's unconditional write; the first listener
      * that returns an intent owns the decision rather than composing with peers.
      * @param target - the resolved target about to be written.
@@ -361,6 +363,36 @@ export abstract class FileSystem extends Service {
     signal?: AbortSignal,
     sandboxPolicy?: SandboxExecutionPolicy,
   ): Promise<FsWriteOutcome>
+
+  /**
+   * Atomically create or replace one file from exact bytes: no decoding, no
+   * newline normalization, no diff basis. The bytes are stored as given, which
+   * is how a consumer materializes content it already holds — a downloaded
+   * attachment, a rendered document — inside this execution world. Backends
+   * that cannot store arbitrary bytes keep this default rejection.
+   * @param target - the resolved target to write.
+   * @param data - the exact bytes to store.
+   * @param expected - the write intent guarding the write; omit for unconditional.
+   * @param signal - aborts before atomic publication takes effect.
+   * @param sandboxPolicy - the per-call mode and workspace root this write
+   *   runs under; a sandboxing backend fences the write by it, the bare backend
+   *   ignores it. Omit to leave the backend its own default.
+   * @returns the outcome, including the version the write produced.
+   */
+  writeBytes(
+    target: FsTarget,
+    data: Uint8Array,
+    expected?: FsWriteIntent,
+    signal?: AbortSignal,
+    sandboxPolicy?: SandboxExecutionPolicy,
+  ): Promise<FsWriteBytesOutcome> {
+    void target
+    void data
+    void expected
+    void signal
+    void sandboxPolicy
+    return Promise.reject(new FsError('This filesystem provider cannot write bytes.', 'FS_IO_ERROR'))
+  }
 
   /**
    * Atomically edit literal text, keeping the source BOM outside the matching

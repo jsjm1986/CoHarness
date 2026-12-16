@@ -28,7 +28,7 @@
   - img
 - button "Commands":
   - img
-- 'button "Access mode, current: Custom"'
+- 'button "Access mode, current: Custom"': Custom
 - button "6% of context used": 6%
 - button "Send message" [disabled]
 - group "Session statistics":

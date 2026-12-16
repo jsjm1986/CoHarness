@@ -4,6 +4,7 @@ import type { ToolCallBlock, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type { PromptSection, ToolProviderResult } from '@deepseek-ai/dsh-system-prompt'
+import type { ToolRegistry } from './registry.ts'
 import type { ResolvedToolSet, ToolDefinition, ToolExecutionResult } from './contracts.ts'
 
 /** Model-call schemas produced by an executor. */
@@ -62,6 +63,8 @@ export interface ToolBatchResult {
 
 /** A plugin owns argument parsing, dispatch, scheduling, cancellation, and logging. */
 export interface ToolExecutor {
+  /** Direct entries selected with this executor. Older executors use the visible capabilities. */
+  readonly registry?: ToolRegistry
   /** Guidance registered and disposed with this executor; absent means no executor-owned sections. */
   readonly sections?: readonly ToolPromptSection[]
   /**

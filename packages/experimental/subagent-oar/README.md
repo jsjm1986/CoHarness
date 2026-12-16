@@ -97,6 +97,8 @@ OAR's pinned default registry includes `antigravity`, `claude`, `codex`, `grok`,
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+`OarFailure.code` distinguishes invalid input, runtime availability, startup, native turns, interruption, and disposal. A cancelled startup preserves cancellation. After `OAR_DISPOSE_FAILED`, check whether the runtime is still running before starting another task.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

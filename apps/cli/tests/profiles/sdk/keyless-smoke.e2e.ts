@@ -563,7 +563,7 @@ it.each(['unset', 'empty', 'bundled', 'full', 'python-only', 'python-only-no-cli
   expect(names).not.toContain('office_tools')
   expect(names).not.toContain('render_document')
   for (const name of ['office-docx', 'office-pptx', 'office-xlsx']) {
-    expect(JSON.stringify(requests[0]!.messages).includes(name)).toBe(enabled && mode !== 'missing-assets')
+    expect(JSON.stringify(requests[0]!.messages).includes(name)).toBe(mode === 'python-only-no-cli')
   }
   if (mode === 'wrong-type') {
     expect(requests).toHaveLength(2)
@@ -593,7 +593,11 @@ it.each(['unset', 'empty', 'bundled', 'full', 'python-only', 'python-only-no-cli
     ]))
   }
   if (mode === 'python-only') expect(stderr).not.toContain('ENOENT')
-  if (mode === 'missing-assets') expect(stderr).toContain('SKILL.md')
+  if (mode === 'missing-assets') {
+    // The provider stays active and reports unreadable assets through the Cordis logger.
+    expect(stderr).not.toContain('did not activate')
+    expect(JSON.stringify(requests[0]!.messages)).not.toContain('SKILL.md')
+  }
   await send(3, 'shutdown')
   const exit = await child
   expect(exit.timedOut).toBe(false)

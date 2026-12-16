@@ -27,7 +27,7 @@ create_goal may infer goal intent from a direct human request in any language. A
 
 # Harness runtime inspection
 
-Use cordis_inspect_list to discover Host and Client providers, then cordis_inspect_query to read exact Service, Event, Tool, Theme or Slot APIs. These tools are read-only; queries do not invoke business methods.
+Call cordis_inspect with {} to discover Host and Client providers. Pass { query: { platform, provider, method, input } } to read a Service, Event, Config, Tool, Theme or Slot API. Use the directory's exact names and omit input when the method takes no arguments. Inspection cannot invoke business methods.
 
 Use cordis_inspect_self to inspect existing session-owned Plugin summaries, version pointers, or an exact Package's source and diagnostics. An explicit @pluginId reference identifies an inspection target; it does not authorize execution or modification. Dynamic definitions remain process-local and may be unavailable after restart.
 

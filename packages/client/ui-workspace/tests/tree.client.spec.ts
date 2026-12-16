@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { archiveIdle } from '../src/client/archive-idle.ts'
 import { derive, derivePair } from '../src/client/session-actions/derived.ts'
 import type {
   SessionId, SessionListState, SessionSummary, WorkspaceId, WorkspaceView,
@@ -607,6 +608,14 @@ describe('deriveSearchResults archive filtering', () => {
     expect(result.items.map(item => item.id)).toEqual([hit.id])
   })
 
+  it('matches word starts across CJK and English in a local title', () => {
+    const hit = summary('hit', 1)
+    hit.title = hit.displayTitle = '环境预览 API'
+    expect(deriveSearchResults(
+      list(hit, summary('miss', 2)), [], '环预a', noArchive, 'default', { items: [], hasMore: false }, 10,
+    ).items.map(item => item.id)).toEqual([hit.id])
+  })
+
   it('matches archived sessions and flags them while the view shows them', () => {
     const gone = summary('gone', 1)
     gone.title = gone.displayTitle = 'Needle archived'
@@ -816,6 +825,25 @@ describe('createWorkspaceViewStore', () => {
     expect(store.getSnapshot().sessionUpdatedAtByAccount[orderKey]).toEqual({ second: 2 })
   })
 
+  it('places a manual fork beside its source before membership arrives without moving an already ordered child', () => {
+    const store = createWorkspaceViewStore().create()
+    const sessions = list(summary('one', 1), summary('parent', 2))
+    const source = {
+      members: { here: sessions.ids, other: sessions.ids }, summaries: sessions.byId,
+      rowState: { pinnedSessionIds: [], archivedSessionIds: [] },
+    }
+    store.actions.setSessionOrder('here', ['one', 'parent'])
+    store.actions.placeForkOrder('child', 'parent', ['here'], source)
+    expect(store.getSnapshot().sessionOrderByAccount.here).toEqual(['one', 'parent'])
+    store.actions.setOrderBy('manual')
+    store.actions.placeForkOrder('child', 'parent', ['here'], source)
+    expect(store.getSnapshot().sessionOrderByAccount.here).toEqual(['one', 'child', 'parent'])
+    expect(store.getSnapshot().sessionOrderByAccount.other).toBeUndefined()
+    store.actions.setSessionOrder('here', ['parent', 'one', 'child'])
+    store.actions.placeForkOrder('child', 'parent', ['here'], source)
+    expect(store.getSnapshot().sessionOrderByAccount.here).toEqual(['parent', 'one', 'child'])
+  })
+
   it('fronts a pinned Session in its accounts while reconciling every account', () => {
     const store = createWorkspaceViewStore().create()
     const sessions = list(
@@ -882,4 +910,41 @@ it('leaves unnamed history titles empty for locale-owned row labels', () => {
   item.displayTitle = 'Default workspace'
   const sessions = list(item)
   expect(deriveFlat(sessions, [item.id], noRows)[0]?.title).toBe('')
+})
+
+describe('workspace bulk archive', () => {
+  const members = ['first', 'active', 'refused', 'revoked', 'pinned', 'draft', 'readonly', 'current', 'blank', 'last']
+  const workspaces = () => ({
+    items: [workspace('here', members), workspace('other', ['elsewhere'])],
+    archivedSessionIds: [], pinnedSessionIds: [sid('pinned')], state: 'idle' as const,
+    phase: 'ready' as const, error: null, baselinesReady: true, recentWorkspaceId: undefined,
+  })
+
+  it('checks activity and visibility after each write, continuing after a Host refusal without disclosing details', async () => {
+    const sessions = list(...members.map(id => summary(id, 1)))
+    sessions.current = sid('current')
+    sessions.byId[sid('readonly')]!.executionRestriction = 'recovery-read-only'
+    sessions.byId[sid('blank')]!.blank = true
+    const calls: string[] = []
+    const result = await archiveIdle(wid('here'), {
+      workspaces, sessions: () => sessions, drafts: () => [sid('draft')], signal: new AbortController().signal,
+      archive: async (id) => {
+        calls.push(id)
+        sessions.byId[sid('active')]!.running = true
+        sessions.byId = Object.fromEntries(Object.entries(sessions.byId).filter(([id]) => id !== 'revoked'))
+        if (id === 'refused') throw new Error('private')
+      },
+    })
+    expect(calls).toEqual(['first', 'refused', 'last'])
+    expect(result).toEqual({ archived: 2, skipped: 7, failed: 1 })
+  })
+
+  it('stops issuing writes when the owner goes away', async () => {
+    const controller = new AbortController()
+    const result = await archiveIdle(wid('here'), {
+      workspaces, sessions: () => list(...members.map(id => summary(id, 1))), drafts: () => [],
+      signal: controller.signal, archive: async () => { controller.abort() },
+    })
+    expect(result).toEqual({ archived: 1, skipped: 9, failed: 0 })
+  })
 })

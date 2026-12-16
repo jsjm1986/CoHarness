@@ -228,7 +228,7 @@ describe.each([['English', en], ['Chinese', zh]] as const)('task tab body in %s'
     fireEvent.click(screen.getByRole('menuitem', { name: dictionary['delete.action'] }))
     const dialog = screen.getByRole('dialog', { name: dictionary['delete.title'] })
     expect(dialog.textContent).toContain(at.title)
-    expect(dialog.textContent).not.toContain(at.prompt)
+    expect(dialog.textContent).toContain(at.prompt)
     expect(h.props.onDelete).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: dictionary['delete.cancel'] }))
     expect(screen.queryByRole('dialog')).toBeNull()

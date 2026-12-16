@@ -5,6 +5,8 @@
   - tablist:
     - tab "Chat" [selected]
     - tab "Trajectory"
+  - button "Session status":
+    - img
 - img
 - text: plan Plan mode on. Use /plan off to leave.
 - button "System prompt":

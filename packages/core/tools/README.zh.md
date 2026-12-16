@@ -70,11 +70,13 @@ ctx.tools.register(defineTool({
 
 `resolve({ agent, modelSelection, signal })` 返回步骤拥有的 `ResolvedToolSet`。将它作为 `toolSet` 传给提示词组装以及该步骤的 `ctx.tools.execute()` 批次，批次结束后释放；同一步骤内的重试复用它。执行器把批次的集合应用到每次调用，包括 PTC 程序的子调用。注册仍由 effect 持有；每份集合只准入原 agent scope 中的原注册。注销、新的限制或同名替换会阻止尚未开始的调用继续使用它；取消之后，调用以共享 pipeline 的取消结果结束。已经开始的操作保留协作取消义务。批次没有已解析集合时，条件工具调用返回 `UNKNOWN_TOOL`。
 
-`get(name, scope, toolSet)`、`definitions(scope, toolSet)` 和 `schemas(scope, toolSet)` 读取已准入集合；省略 `toolSet` 时只查看已注册定义，不计算条件。`executable(name, scope, toolSet)` 是执行时的查找：它应用集合，没有集合时排除条件注册。执行器的描述与分区通过 `AssembleContext.toolSet` 接收同一集合。展示变换不能增删可调用工具。
+`get()` 和 `getAll()` 返回可直接调用的入口，PTC 仅公开 `run_code`。SDK 绑定与工具提示通过 `getBinding()`、`definitions()` 或 `schemas()` 获取。传入本步骤的 `toolSet` 可读取已准入的集合。省略时，`executable()` 会排除条件注册。`exec.definition` 在策略执行前保存已准入工具。嵌套调用携带外层的 `parent.token` 和 `parent.host`。
 
 ### 选择执行器
 
-在部署、预设或 Agent 作用域中挂载一个执行器。最近的作用域决定提供者，同一作用域的重复提供者会报错。原生执行器直接公开可见能力；PTC 执行器公开 `run_code` 和生成的 SDK。执行器注册和卸载不触发 `tools/change`；提示词组装和批次执行在运行时解析当前执行器。
+`ctx.tools.setRoot(registry)` 为每个作用域选择一个注册表。最近的根注册表实时接收可见工具。`ctx.tools.include(source)` 跟随提供方的注册变化。同名冲突和循环引用会触发 `ToolCompositionError`。选择或卸载根注册表会触发 `tools/change`。新注册表无法执行旧注册表准入的批次。
+
+如果两个定义在步骤中途占用同一名称，仅对该名称的调用会在审批前以 `INVALID_TOOL_COMPOSITION` 失败。部署日志记录冲突详情。在审批期间注册的同名工具不能继承原调用的授权。
 
 ```yaml
 - name: '@deepseek-ai/dsh-tools'
@@ -85,7 +87,7 @@ Agent 步骤的并发上限使用 [agent-loop 配置](../agent-loop/README.zh.md
 
 ### 按 agent 限制工具
 
-`ctx.tools.restrict(filter)` 对单个 agent 继承的全局工具应用允许或拒绝掩码；掩码取交集，作用域注册保持可见，限制在 dispose（资源释放）时解除。`ctx.tools.get(name, scope)` 按一个作用域的视角解析工具。使用 Host 本地展示转换器的消费方如需匹配实际执行的定义，会传入发起调用的 agent。`ctx.tools.schemas(scope)` 返回可见 schema（不含 `execute` 函数）。 只有当前读取作用域自己的注册项不受继承过滤器限制。提供提示词段落的执行器需要注入 `systemPrompt`。
+`ctx.tools.restrict(filter)` 对继承能力取各项限制的交集。`allow` 只接受已知的继承工具，`deny` 可在工具加载前先行屏蔽。当前作用域自行注册的工具仍受根注册表的策略约束。展示方将发起调用的 Agent 传给 `getBinding()`，以读取相应作用域的工具定义。
 
 ### 对调用实施策略
 

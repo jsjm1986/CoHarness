@@ -1,6 +1,7 @@
 /** Searchable editable shortcut reference and its General Settings row. */
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Button, IconChevronRightOutline14, IconCloseOutline16, IconRefreshOutline16, IconSearchOutline16, Modal, ShortcutKeys, Tooltip, Toast, focusWithoutRing, isBehindModal, rankByName } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronRightOutline14, IconCloseOutline16, IconRefreshOutline16, IconSearchOutline16, Modal, ShortcutKeys, Tooltip, Toast, focusWithoutRing, isBehindModal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ShortcutCatalogEntry, ShortcutPlatform, Shortcuts } from '@deepseek-ai/dsh-client-shortcuts/client'
@@ -147,8 +148,7 @@ export function ShortcutReference({
   ].sort((left, right) => Number(left.id === 'response.stop') - Number(right.id === 'response.stop')
     || (coreActionOrder.get(left.id) ?? coreActionOrder.size) - (coreActionOrder.get(right.id) ?? coreActionOrder.size)
     || Number(left.id > right.id) - Number(left.id < right.id))
-  const ranked = rankByName(entries.flatMap(row => row.names.map(name => ({ name, label: row.label, row }))), query.trim())
-  const matches = [...new Set(ranked.map(match => match.row))]
+  const matches = [...new TextSearchIndex(entries, row => ({ fuzzy: [row.label, ...row.names] })).search(query)]
   const editing = target && entries.find(row => row.id === target.id)
   if (editing && !matches.includes(editing)) matches.unshift(editing)
   const modifiedCount = Object.keys(config.document.profiles[`${runtime}:${platform}`] ?? {}).length

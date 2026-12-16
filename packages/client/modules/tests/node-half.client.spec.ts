@@ -125,6 +125,7 @@ function constructWithRoute(
   options: {
     contextBaseUrl?: string
     entryBaseUrl?: string
+    isolation?: string | null
     internal?: NonNullable<Context['loader']['internal']>
     config?: Config
   } = {},
@@ -138,7 +139,7 @@ function constructWithRoute(
     *entries() {
       for (const packageName of packageNames) {
         yield {
-          options: { name: packageName },
+          options: { name: packageName, __unstable_enable_client_isolation: options.isolation },
           fiber: {},
           disabled: false,
           parent: { tree: { ctx: { baseUrl: options.entryBaseUrl ?? ctx.baseUrl } } },
@@ -1622,6 +1623,15 @@ describe('shared module declarations', () => {
     writeBuiltPackage(packageName, {})
     const [row] = construct([packageName]).graph().entries
     expect(row).not.toHaveProperty('external')
+  })
+
+  it('does not silently activate a plugin requesting a separate script or style environment', () => {
+    const name = '@fixture/isolated'
+    writeBuiltPackage(name)
+    for (const isolation of ['script', 'style', 'scriptandstyle', 'unknown']) {
+      expect(() => constructWithRoute([name], { isolation })).toThrow('unsupported client isolation')
+    }
+    expect(constructWithRoute([name], { isolation: null }).service.graph().entries).toHaveLength(1)
   })
 
   it('rejects a non-array external', () => {

@@ -11,7 +11,7 @@ import type { ParsedInstallSpec } from './types.ts'
 /** The forms pnpm resolves through a git host: a host shorthand, a git URL, or a hosted repository URL. */
 const GIT_SHORTHAND = /^(?:github|gitlab|bitbucket|gist):/i
 const GIT_URL = /^git(?:\+[a-z]+)?:\/\/|^git@[^:]+:/i
-const HOSTED_REPOSITORY_URL = /^https?:\/\/[^/]+\/[^/]+\/[^/#]+(?:\.git)?(?:#.*)?$/i
+const HOSTED_REPOSITORY_URL = /^https?:\/\/[^/]+\/[^/]+\/(?:[^/#]+|(?:[^/#?]+\/)+[^/#?]+\.git(?:\?[^#]*)?)(?:#.*)?$/i
 /** The hosts pnpm's shorthands stand for. */
 const GIT_SHORTHAND_HOSTS: Readonly<Record<string, string>> = {
   github: 'github.com', gitlab: 'gitlab.com', bitbucket: 'bitbucket.org', gist: 'gist.github.com',

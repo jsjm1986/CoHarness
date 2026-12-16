@@ -639,13 +639,14 @@ defineAcpSnapshotSuite({
   hasPwsh,
 })
 
-it('cordis-inspect-jsdoc reports missing Host Service and Event providers', () => {
+it('cordis-inspect-jsdoc returns the Host tools service and pre-execution event', () => {
   const stdout = readFileSync(join(SNAPSHOTS_DIR, 'cordis-inspect-jsdoc', 'stdout.expected.jsonl'), 'utf8')
   const messages = stdout.trimEnd().split('\n').map((line): unknown => JSON.parse(line))
-  for (const [toolCallId, provider] of [['inspect-tools-api', 'Service'], ['inspect-tools-event', 'Event']] as const) {
+  for (const [toolCallId, target] of [['inspect-tools-api', '"key": "tools"'], ['inspect-tools-event', '"name": "tools/pre-execute"']] as const) {
+    const text: unknown = expect.stringContaining(target)
     const update: unknown = expect.objectContaining({
-      sessionUpdate: 'tool_call_update', toolCallId, status: 'failed',
-      content: [{ type: 'content', content: { type: 'text', text: `Error: Host Cordis inspect provider "${provider}" is not registered` } }],
+      sessionUpdate: 'tool_call_update', toolCallId, status: 'completed',
+      content: [{ type: 'content', content: { type: 'text', text } }],
     })
     const params: unknown = expect.objectContaining({ update })
     expect(messages).toContainEqual(expect.objectContaining({ params }))

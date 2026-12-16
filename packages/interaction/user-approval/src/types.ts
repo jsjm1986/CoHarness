@@ -65,6 +65,10 @@ export interface ApprovalRequestEvent {
   readonly agent: Agent
   /** Tool whose operation requires a decision. */
   readonly toolName: string
+  /** Require a direct human decision. Ordinary approval listeners cannot receive this request. */
+  readonly interactiveOnly?: true
+  /** Server-verified account that alone may answer a managed interactive request. Never supplied by a tool's arguments. */
+  readonly userId?: number
   /** Exact tool call being decided, when available. */
   readonly callId?: ToolCallId
   /** Human-readable reason supplied by the asker. */
@@ -77,6 +81,17 @@ export interface ApprovalRequestEvent {
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    /**
+     * Ask only interactive transports for a human decision, with no automatic answerer fallback.
+     * @param req - pending decision, optionally restricted to its authenticated account.
+     * @param next - delegate to the next interactive transport.
+     * @mode waterfall
+     */
+    'approval/interactive-request'(
+      this: Scoped<Agent>,
+      req: ApprovalRequestEvent,
+      next: () => Promise<ApprovalOutcome>,
+    ): Promise<ApprovalOutcome>
     /**
      * Ask composed answerers for one decision. Return an outcome to claim the
      * request or call `next()` to delegate. Scope-filtered dispatch

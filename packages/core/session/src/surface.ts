@@ -207,11 +207,58 @@ export function materializesSession(event: SessionEvent): boolean {
 }
 
 /**
- * Reject noncanonical request-header fields, developer roles/content, and contradictory tool failure metadata.
+ * Older system prompts omit sections. Indexed prompts give each block at most
+ * one owner, whether that block carries instructions or a change notice.
+ */
+function assertSystemSectionMetadata(source: Record<string, unknown>, content: unknown, subject: string): void {
+  for (const marker of ['complete', 'reset']) {
+    if (source[marker] !== undefined && source[marker] !== true) {
+      throw new Error(`${subject} has invalid ${marker} system prompt marker`)
+    }
+  }
+  const sections = source['sections']
+  if (sections === undefined) {
+    if (source['reset'] !== undefined) throw new Error(`${subject} requires system section attribution`)
+    return
+  }
+  const invalid = `${subject} has invalid system section attribution`
+  if (!Array.isArray(sections) || !Array.isArray(content)
+    || content.some((block: unknown) => !isRecord(block) || block.type !== 'text' || typeof block.text !== 'string')) {
+    throw new Error(invalid)
+  }
+  const names = new Set<string>()
+  const indices = new Set<number>()
+  const claim = (index: unknown): void => {
+    if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || index >= content.length || indices.has(index)) {
+      throw new Error(invalid)
+    }
+    indices.add(index)
+  }
+  const entries: readonly unknown[] = sections
+  for (const section of entries) {
+    if (!isRecord(section) || typeof section.name !== 'string' || section.name.length === 0 || names.has(section.name)) {
+      throw new Error(invalid)
+    }
+    names.add(section.name)
+    if (section.state === 'active') {
+      if (typeof section.order !== 'number' || !Number.isFinite(section.order)) throw new Error(invalid)
+      claim(section.contentIndex)
+    } else if (section.state !== 'retired' || section.contentIndex !== undefined) {
+      throw new Error(invalid)
+    }
+    if (section.noticeIndex !== undefined) {
+      if (!Array.isArray(section.noticeIndex)) throw new Error(invalid)
+      for (const index of section.noticeIndex) claim(index)
+    }
+  }
+}
+
+/**
+ * Check request headers, system section attribution, developer messages and tool failure metadata.
  * This does not validate complete event payloads or embedded provider streams.
  * @param event - event whose locally related payload fields are inspected.
  * @param subject - event location to include in validation errors.
- * @throws when request-header fields, developer roles/content, or tool failure metadata are invalid.
+ * @throws when the event carries invalid metadata or conflicting message fields.
  */
 export function validateSessionEventData(
   event: Pick<SessionEvent, 'type' | 'data'>,
@@ -221,6 +268,9 @@ export function validateSessionEventData(
   if (SESSION_SURFACE_EVENT_TYPES.has(event.type) && isRecord(data)) {
     const message = event.type === 'user/message' ? data : data['message']
     if (isRecord(message)) {
+      if (event.type === 'system/message' && isRecord(message.source)) {
+        assertSystemSectionMetadata(message.source, message.content, subject)
+      }
       if ((event.type === 'developer/message') !== (message['role'] === 'developer')) {
         throw new Error(`${subject} developer/message and developer role must occur together`)
       }

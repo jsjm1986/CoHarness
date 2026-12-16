@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/core/agent-loop/README.md
 document:
-  en: 922160ed72827582aa82f0bb16cdf23c184b0747
-  zh: cebb0bcea6b879df038c978eb2ae41d6cddad6b7
+  en: 0395570c1ec5ac5032b216d5112ac6d440bf5cc0
+  zh: 954e2beba13ba471bcf2626b0ea0073bbfee3f01
 /:
   en: c66a79e8f336e414
   zh: 61495d48365178df
@@ -18,8 +18,8 @@ document:
   en: cc3ecaff83d86bd3
   zh: dbbaa77042c26abd
 /dsh-agent-loop/service-agentloop-ctx-key-agentloop:
-  en: 84ddef3e30b22560
-  zh: 324d4a65ec82c114
+  en: e67342d31b58bb6b
+  zh: afa68c2241a0c479
 /dsh-agent-loop/service-agentloop-ctx-key-agentloop/public-api:
   en: 292845b483bf8132
   zh: c2cdd60ad916abc6
@@ -48,8 +48,8 @@ document:
   en: 5507d83eb979c737
   zh: 0ffde85d627b3933
 /dsh-agent-loop/model-experience/complete-conversation-request/what-the-model-sees:
-  en: f5da4e729c4db412
-  zh: 4a3f13f075b89b6d
+  en: c7a7ca3402b64d5d
+  zh: d202221cf425145a
 /dsh-agent-loop/model-experience/complete-conversation-request/token-effect:
   en: ad93d8d61968a25d
   zh: 268ff858b0fa96e8

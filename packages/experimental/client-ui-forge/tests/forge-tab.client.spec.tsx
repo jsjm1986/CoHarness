@@ -317,7 +317,7 @@ describe('ForgeTab local changes', () => {
 
 describe('ForgeTab sign-in banner', () => {
   it('offers the GitHub CLI sign-in command for an unauthenticated GitHub host', () => {
-    const b = tab(ready({ readiness: { state: 'unauthenticated', message: 'not logged in' } }))
+    const b = tab(ready({ readiness: { signIn: null, state: 'unauthenticated', message: 'not logged in' } }))
     const banner = b.view.getByRole('status')
     expect(within(banner).getByText('Sign in to github.com to show change request status')).toBeTruthy()
     expect(within(banner).getByText('gh auth login --hostname github.com').tagName).toBe('CODE')
@@ -326,13 +326,24 @@ describe('ForgeTab sign-in banner', () => {
     expect(b.copyText).toHaveBeenCalledWith('gh auth login --hostname github.com')
   })
 
+  it('copies the provider sign-in command only when a CLI is available', () => {
+    const repository = { forge: 'gitlab', host: 'gitlab.example.test', owner: 'team', name: 'demo' }
+    const signIn = { command: 'glab auth login --hostname gitlab.example.test' }
+    const b = tab(ready({ repository, readiness: { signIn, state: 'unauthenticated', message: null } }))
+    fireEvent.click(b.view.getByRole('button', { name: en['signin.copy'] }))
+    expect(b.copyText).toHaveBeenCalledExactlyOnceWith(signIn.command)
+    act(() => { b.panel.set({ state: ready({ repository, readiness: { signIn: null, state: 'tool-missing', message: 'glab unavailable' } }), disconnected: false }) })
+    expect(b.view.getByRole('status').textContent).toContain('glab unavailable')
+    expect(b.view.queryByRole('button', { name: en['signin.copy'] })).toBeNull()
+  })
+
   it.each([
     ['with its message', 'token expired', ['Sign in to gitlab.example.test to show change request status', 'token expired']],
     ['without a message', null, ['Sign in to gitlab.example.test to show change request status']],
   ])('asks to sign in to another code host %s', (_label, message, texts) => {
     const b = tab(ready({
       repository: { forge: 'gitlab', host: 'gitlab.example.test', owner: 'octo', name: 'demo' },
-      readiness: { state: 'unauthenticated', message },
+      readiness: { signIn: null, state: 'unauthenticated', message },
     }))
     const banner = b.view.getByRole('status')
     expect([...banner.children].map(child => child.textContent)).toEqual(texts)
@@ -343,14 +354,14 @@ describe('ForgeTab sign-in banner', () => {
     ['with its message', 'spawn gh ENOENT', 'Change requests on github.com could not be read: spawn gh ENOENT'],
     ['without a message', null, 'Change requests on github.com could not be read: '],
   ])('explains an unreachable host %s', (_label, message, text) => {
-    const b = tab(ready({ readiness: { state: 'unavailable', message } }))
+    const b = tab(ready({ readiness: { signIn: null, state: 'unavailable', message } }))
     expect(b.view.getByRole('status').textContent).toBe(text)
   })
 
   it.each([
     ['sign-in is unknown', ready({ readiness: null })],
     ['the host is signed in', ready()],
-    ['no provider serves the repository', ready({ repository: null, readiness: { state: 'unauthenticated', message: 'not logged in' } })],
+    ['no provider serves the repository', ready({ repository: null, readiness: { signIn: null, state: 'unauthenticated', message: 'not logged in' } })],
   ])('shows no banner while %s', (_label, state) => {
     const b = tab(state)
     expect(b.view.queryByRole('status')).toBeNull()

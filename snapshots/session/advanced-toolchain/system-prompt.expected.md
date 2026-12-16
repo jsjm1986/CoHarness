@@ -27,7 +27,7 @@ create_goal may infer goal intent from a direct human request in any language. A
 
 # Harness runtime inspection
 
-Use cordis_inspect_list to discover Host and Client providers, then cordis_inspect_query to read exact Service, Event, Tool, Theme or Slot APIs. These tools are read-only; queries do not invoke business methods.
+Call cordis_inspect with {} to discover Host and Client providers. Pass { query: { platform, provider, method, input } } to read a Service, Event, Config, Tool, Theme or Slot API. Use the directory's exact names and omit input when the method takes no arguments. Inspection cannot invoke business methods.
 
 Use cordis_inspect_self to inspect existing session-owned Plugin summaries, version pointers, or an exact Package's source and diagnostics. An explicit @pluginId reference identifies an inspection target; it does not authorize execution or modification. Dynamic definitions remain process-local and may be unavailable after restart.
 
@@ -70,7 +70,7 @@ create_goal may infer goal intent from a direct human request in any language. A
 
 # Harness runtime inspection
 
-Use cordis_inspect_list to discover Host and Client providers, then cordis_inspect_query to read exact Service, Event, Tool, Theme or Slot APIs. These tools are read-only; queries do not invoke business methods.
+Call cordis_inspect with {} to discover Host and Client providers. Pass { query: { platform, provider, method, input } } to read a Service, Event, Config, Tool, Theme or Slot API. Use the directory's exact names and omit input when the method takes no arguments. Inspection cannot invoke business methods.
 
 Use cordis_inspect_self to inspect existing session-owned Plugin summaries, version pointers, or an exact Package's source and diagnostics. An explicit @pluginId reference identifies an inspection target; it does not authorize execution or modification. Dynamic definitions remain process-local and may be unavailable after restart.
 
@@ -116,18 +116,18 @@ interface ToolArgsMap {
     /** Required with sandbox_permissions: one sentence for the user explaining why this exact command needs the wider access. Use the language of the user’s current request. */
     justification?: string;
   } & Record<string, JsonValue>;
-  /** List every Cordis Inspect Provider currently known to the Host, including local Host Providers and the latest manifests synchronized from the Client. Each entry includes its platform, purpose, read-only methods, and input/output schemas. Call this Tool before writing or configuring a plugin, then select the provider and method for cordis_inspect_query from its result. Do not guess names or treat an Inspect method as a business Service that Plugin code can call. */
-  cordis_inspect_list: Record<string, JsonValue>;
-  /** Run a read-only query declared by an Inspect Provider. platform, provider, and method must come from cordis_inspect_list, and input must satisfy that method's schema. Use this Tool before writing plugin code to read exact Service methods, Event modes, plugin Config schemas, Tool schemas, theme tokens, or live Slot trees and props. Host queries run locally. A Client query waits for the first valid page response within the configured timeout; otherwise it reports a Client failure or asks you to reconnect and retry. This Tool cannot invoke business Service methods or modify the runtime. For Service.listService and Event.listEvents, query without input to navigate the compact signature directory, then query the exact service or event for its structured contract and referenced types. For Config.listConfigs, query without input to page the live entry directory, then query the exact entry for its projected JSON Schema. For Slots.listSubTree, query without root to navigate the compact tree, then query an exact Slot root for its complete registration contract and props; an exact Factory root returns its identity, scope, and registrant. */
-  cordis_inspect_query: {
-    /** Runtime platform that owns the Provider. */
-    platform: "host" | "client";
-    /** Exact Provider ID returned by cordis_inspect_list. */
-    provider: string;
-    /** Exact method name declared by the Provider manifest. */
-    method: string;
-    /** Optional query input; it must satisfy the method input schema. */
-    input?: JsonValue;
+  /** Inspect runtime APIs before writing or configuring plugins. Omit query to discover providers, methods, and input schemas. Then query an exact entry from that directory. Inspection cannot invoke business Service methods or modify the runtime. Client queries require a connected page. */
+  cordis_inspect: {
+    query?: {
+      /** Provider platform. */
+      platform: "host" | "client";
+      /** Provider ID from the directory. */
+      provider: string;
+      /** Method name from the directory. */
+      method: string;
+      /** Arguments matching the method's input schema. */
+      input?: JsonValue;
+    };
   } & Record<string, JsonValue>;
   /** Inspect dynamic Cordis objects owned by the current Session at increasing levels of detail. With no IDs, list only Plugin summaries. With pluginId alone, return version pointers, the latest Run, and every Package summary. Only pluginId plus packageId returns that immutable Package's Host/Client source and runtime diagnostics. packageId cannot be supplied alone. Query an exact Package before handling @pluginId, repairing a recorded runtime failure. This Tool is read-only: it neither executes code nor changes version pointers. */
   cordis_inspect_self: {
@@ -395,8 +395,7 @@ interface ToolOutputMap {
       runnerFailed?: boolean;
     };
   };
-  cordis_inspect_list: JsonValue;
-  cordis_inspect_query: JsonValue;
+  cordis_inspect: JsonValue;
   cordis_inspect_self: JsonValue;
   create_goal: {
     goal: null;
@@ -441,6 +440,8 @@ interface ToolOutputMap {
   glob: {
     root: string;
     paths: string[];
+    /** Ripgrep's diagnostics for what it could not search, present only when part of the search failed; the paths are everything ripgrep found in the paths it could search. Empty when ripgrep printed no diagnostics. */
+    incomplete?: string;
   };
   grep: {
     matches: {
@@ -448,6 +449,8 @@ interface ToolOutputMap {
       lineNumber: number;
       line: string;
     }[];
+    /** Ripgrep's diagnostics for what it could not search, present only when part of the search failed; the matches are everything ripgrep found in the paths it could search. Empty when ripgrep printed no diagnostics. */
+    incomplete?: string;
   };
   interrupt_agent: {
     accepted: boolean;
@@ -485,11 +488,15 @@ interface ToolOutputMap {
       finishedAt?: number;
     };
   };
-  list_agents: ({
-    name: string;
-    status: "running" | "inactive" | "corrupt" | "unsupported" | "unavailable";
-    description?: string;
-  })[];
+  list_agents: {
+    running: number;
+    limit: number;
+    agents: ({
+      name: string;
+      status: "running" | "inactive" | "corrupt" | "unsupported" | "unavailable";
+      description?: string;
+    })[];
+  };
   present: {
     turn: number;
     files: {
@@ -680,7 +687,7 @@ create_goal may infer goal intent from a direct human request in any language. A
 
 # Harness runtime inspection
 
-Use cordis_inspect_list to discover Host and Client providers, then cordis_inspect_query to read exact Service, Event, Tool, Theme or Slot APIs. These tools are read-only; queries do not invoke business methods.
+Call cordis_inspect with {} to discover Host and Client providers. Pass { query: { platform, provider, method, input } } to read a Service, Event, Config, Tool, Theme or Slot API. Use the directory's exact names and omit input when the method takes no arguments. Inspection cannot invoke business methods.
 
 Use cordis_inspect_self to inspect existing session-owned Plugin summaries, version pointers, or an exact Package's source and diagnostics. An explicit @pluginId reference identifies an inspection target; it does not authorize execution or modification. Dynamic definitions remain process-local and may be unavailable after restart.
 

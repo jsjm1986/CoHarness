@@ -88,12 +88,12 @@ it.each([false, true])('releases the model transport after process startup fails
 
 it('prepares an explicit managed persistent member without allocating a process or model listener', async () => {
   const f = await fixture()
-  if (f.provider.prepareContinuable === undefined || f.provider.agentRouteDefaults === undefined) {
+  if (f.provider.prepareMember === undefined || f.provider.agentRouteDefaults === undefined) {
     throw new Error('An LLM-enabled Codex provider must expose its persistent route.')
   }
   const sessionId = SessionId('managed-persistent-child')
-  await expect(f.provider.prepareContinuable({ parent: f.request.parent, signal: f.request.signal,
-    cwd: f.request.cwd, sessionId })).resolves.toEqual({})
+  await expect(f.provider.prepareMember({ parent: f.request.parent, signal: f.request.signal,
+    cwd: f.request.cwd, sessionId })).resolves.toBeUndefined()
   expect(startManagedCodexModel).not.toHaveBeenCalled()
   expect(startCodexRun).not.toHaveBeenCalled()
 })
@@ -103,9 +103,9 @@ it('inherits a managed member upstream across a nested member alias', async () =
   f.ctx.provide('modelAccess', { decide: () => ({ allowed: true }) })
   const parent = { ...f.request.parent, options: { provider: 'parent-responses', model: 'm' } }
   const member = parentAgent(f.request.cwd, 'nested-parent', f.ctx)
-  await f.provider.prepareContinuable!({ parent, sessionId: member.id, cwd: f.request.cwd, signal: f.request.signal })
+  await f.provider.prepareMember!({ parent, sessionId: member.id, cwd: f.request.cwd, signal: f.request.signal })
   const child = SessionId('nested-child')
-  await f.provider.prepareContinuable!({ parent: { ...member, options: f.provider.agentRouteDefaults! },
+  await f.provider.prepareMember!({ parent: { ...member, options: f.provider.agentRouteDefaults! },
     sessionId: child, cwd: f.request.cwd, signal: f.request.signal })
   const store = new ExternalBindingStore(join(f.request.cwd, 'codex.jsonl'))
   expect(store.modelSelection(child)).toEqual({ mode: 'managed', provider: 'parent-responses', model: 'm' })
@@ -118,7 +118,7 @@ it('inherits a managed member upstream when the member delegates a one-shot run'
   const parent = { ...f.request.parent, options: { provider: 'parent-responses', model: 'm' } }
   const member = { ...parentAgent(f.request.cwd, 'one-shot-delegating-member', f.ctx),
     options: f.provider.agentRouteDefaults! }
-  await f.provider.prepareContinuable!({ parent, sessionId: member.id, cwd: f.request.cwd, signal: f.request.signal })
+  await f.provider.prepareMember!({ parent, sessionId: member.id, cwd: f.request.cwd, signal: f.request.signal })
   const run = await f.ctx.subagents.start('codex', { parent: member, prompt: [{ type: 'text', text: 'Nested task' }],
     signal: f.request.signal })
   try {
@@ -138,7 +138,7 @@ it.each(['prepare', 'turn'] as const)('refuses managed remote member %s before a
   })
   try {
     if (phase === 'prepare') {
-      await expect(f.provider.prepareContinuable!({ parent: f.request.parent, sessionId: SessionId('remote-member'),
+      await expect(f.provider.prepareMember!({ parent: f.request.parent, sessionId: SessionId('remote-member'),
         cwd: f.request.cwd, signal: f.request.signal })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' })
     } else {
       const chunks = []
@@ -170,8 +170,8 @@ async function remoteFixture() {
 
 it('prepares managed SSH members with no listener or forwarding allocation', async () => {
   const f = await remoteFixture()
-  await expect(f.provider.prepareContinuable!({ parent: f.request.parent, sessionId: SessionId('remote-child'),
-    cwd: f.request.cwd, signal: f.request.signal })).resolves.toEqual({})
+  await expect(f.provider.prepareMember!({ parent: f.request.parent, sessionId: SessionId('remote-child'),
+    cwd: f.request.cwd, signal: f.request.signal })).resolves.toBeUndefined()
   expect(f.forward).not.toHaveBeenCalled()
   expect(startManagedCodexModel).not.toHaveBeenCalled()
   expect(startCodexRun).not.toHaveBeenCalled()

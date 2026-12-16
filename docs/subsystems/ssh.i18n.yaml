@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/ssh.md
 document:
-  en: a0585246bda7db7183ce0f3938d4f1975fff18c8
-  zh: 01de02483366af7696dab1b57af63290191d2283
+  en: 4c4ad3a55ddfed22b032d014f244635c8cf074d2
+  zh: 782b9482f43a369c4e490fc81b02e5f24e05cba3
 /ssh:
   en: 847a37e7a77c8a3f
   zh: 33f4de7837ec2faa

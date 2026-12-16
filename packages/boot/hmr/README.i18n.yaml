@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/boot/hmr/README.md
 document:
-  en: 182590ba7a9c7e10234b155fb0832659b392575d
-  zh: 868cc97404fac48ee979e9668bc8540f57e4e069
+  en: 157b5261e237befc138384b2c549d62c8c0117f8
+  zh: db93dc490e9277072aca9cceef98cd651fa4c617
 /:
   en: 0d369858959a42ab
   zh: aed78464c165f6bd
@@ -24,8 +24,8 @@ document:
   en: 11ef18c6d08f39f3
   zh: 2911cdd03ff3747d
 /deepseek-ai-dsh-hmr/understand-the-implementation:
-  en: bd4bdd2b51066d7a
-  zh: ba23ab3bdd4de8f2
+  en: cb8c6cc8b7e6bb2c
+  zh: f331e13f2379d962
 /deepseek-ai-dsh-hmr/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

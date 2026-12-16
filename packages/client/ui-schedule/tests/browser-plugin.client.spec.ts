@@ -383,9 +383,11 @@ describe('ui-schedule browser half', () => {
       ctx.provide('conversationIntents', {} as never)
       await panel.onNewTask(controller.signal)
       expect(startRuntimeSession).toHaveBeenLastCalledWith(target, undefined, undefined)
+      await panel.onNewTask(controller.signal, 'Prepare a weekly report')
+      expect(startRuntimeSession).toHaveBeenLastCalledWith(target, undefined, undefined, 'Prepare a weekly report')
       controller.abort()
       expect(() => panel.onNewTask(controller.signal)).toThrow(controller.signal.reason)
-      expect(startRuntimeSession).toHaveBeenCalledTimes(2)
+      expect(startRuntimeSession).toHaveBeenCalledTimes(3)
       expect(startSession).not.toHaveBeenCalled()
     } finally { await fiber.dispose(); owner(); await ctx.fiber.dispose() }
   })

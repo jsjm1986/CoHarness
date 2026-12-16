@@ -137,7 +137,11 @@
     "src/worker/realms/host/scripts.ts",
     "src/worker/realms/host/sources.ts",
     "src/worker/realms/host/values.ts",
-    "src/worker/server.ts"
+    "src/worker/server.ts",
+    "src/host/bridge/captures.ts",
+    "src/worker/inspection/stall-profiler.ts",
+    "src/worker/inspection/stall-tracker.ts",
+    "src/shared/stalls.ts"
   ],
   "references": [
     {
@@ -166,6 +170,9 @@
     },
     {
       "path": "../../context/execution-authority"
+    },
+    {
+      "path": "../../context/collaboration"
     }
   ]
 }

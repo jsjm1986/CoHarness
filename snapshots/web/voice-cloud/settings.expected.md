@@ -1,0 +1,14 @@
+- button "Back to plugins": Plugins
+- switch "Enable component Read aloud" [checked]
+- heading "Read aloud" [level=3]
+- paragraph: Read replies, choose a voice and hear a sample
+- text: Voice
+- combobox "Voice":
+  - option "Stella (female)"
+  - option "Tide (male)" [selected]
+- button "Listen":
+  - img
+- paragraph:
+  - text: After confirmation the reply is sent in segments. Reading and samples may incur charges. Stopping prevents further submissions. Reading supports Mandarin, Cantonese, English, Japanese, Korean, Malay, Arabic, Indonesian, Thai, and Vietnamese. The language is detected from the text of the reply.
+  - link "Speech synthesis guide":
+    - /url: https://api-docs.deepseek.com/guides/tts

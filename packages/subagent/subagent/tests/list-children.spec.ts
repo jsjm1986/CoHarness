@@ -464,6 +464,7 @@ describe('SubagentRuntime.listChildren', () => {
     // and the log is never re-read — the
     // divergent label proves the row, not the log, produced the entry.
     ctx.sessionProjectionCache.cachedSnapshot = () => ({
+      meta: {},
       asOfSeq: SessionSeq(2),
       values: { subagent: { mode: 'continuable', label: 'cached own', seq: SessionSeq(2) } },
     })
@@ -494,6 +495,7 @@ describe('SubagentRuntime.listChildren', () => {
     // A seeded header does not expose the integer cut, so a misleading cached
     // ANCESTOR identity is bypassed and authoritative preparation rules.
     ctx.sessionProjectionCache.cachedSnapshot = () => ({
+      meta: {},
       asOfSeq: SessionSeq(2),
       values: { subagent: { mode: 'continuable', label: 'ancestor label', seq: SessionSeq(2) } },
     })
@@ -542,7 +544,7 @@ describe('SubagentRuntime.listChildren', () => {
       origin: 'subagent',
     }, childEvents(descriptorPayload('actually valid')))
     // A stale cached sentinel must not out-rank the authoritative re-fold.
-    ctx.sessionProjectionCache.cachedSnapshot = () => ({ asOfSeq: SessionSeq(0), values: { subagent: null } })
+    ctx.sessionProjectionCache.cachedSnapshot = () => ({ meta: {}, asOfSeq: SessionSeq(0), values: { subagent: null } })
     const inspect = vi.spyOn(ctx.sessionPersistence, 'inspect')
     await expect(ctx.subagents.listChildren(parent.id)).resolves.toEqual([{
       kind: 'child', id: healthy, label: 'actually valid', mode: 'continuable',
@@ -835,7 +837,7 @@ describe('SubagentRuntime.listChildren', () => {
     expect(inspect).toHaveBeenCalledTimes(1)
     // A stored row whose cut predates the descriptor: the subagent key is
     // absent from the served values, and preparation still rules.
-    ctx.sessionProjectionCache.cachedSnapshot = () => ({ asOfSeq: SessionSeq(0), values: {} })
+    ctx.sessionProjectionCache.cachedSnapshot = () => ({ meta: {}, asOfSeq: SessionSeq(0), values: {} })
     await expect(ctx.subagents.listChildren(parent.id)).resolves.toEqual(expected)
     expect(inspect).toHaveBeenCalledTimes(2)
   })

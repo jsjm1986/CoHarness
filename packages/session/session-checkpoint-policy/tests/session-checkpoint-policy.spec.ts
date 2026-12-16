@@ -229,7 +229,7 @@ describe('session-checkpoint-policy tool and step boundaries', () => {
     })
     await executeToolFixture(ctx, {
       callId: ToolCallId('nested-1'), name: 'nested', arguments: {}, agent,
-      parent: Symbol('outer') as never,
+      parent: { token: Symbol('outer') as never, host: undefined },
       signal: new AbortController().signal,
     })
     expect(flushes).toBe(0)

@@ -13,6 +13,7 @@ import {
 import type { Agent, AgentHandle, AgentOptions, AgentStatus, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, errorChain, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { type Session, type SessionEvent, type SessionId, type TurnEndReason } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-fs'
 import { AcpContentError, admitAcpPrompt } from './content.ts'
 import { turnEndToStopReason } from './codec.ts'
 import { mountAcpMcpServers } from './mcp.ts'
@@ -50,7 +51,7 @@ export interface ResumeAcpSessionOptions extends AcpSessionBuildOptions {
 interface InflightPrompt {
   resolve: (reason: StopReason) => void
   reject: (error: Error) => void
-  messageId: string | undefined
+  messageId: UserMessage['id'] | undefined
   messageQueued: boolean
   turn: number | undefined
   endReason: TurnEndReason | undefined
@@ -130,9 +131,11 @@ export class AcpSession {
    */
   static async create(ctx: Context, options: CreateAcpSessionOptions): Promise<AcpSession> {
     const modelControl = new AcpModelControl(ctx.llm, options.fallbackSelection)
+    const fs = ctx.get('fs')
+    const cwd = fs === undefined ? options.cwd : fs.processPath(await fs.resolve(options.cwd, { signal: options.signal }))
     const handle = await ctx.agents.create({
       sessionId: options.sessionId,
-      meta: { cwd: options.cwd },
+      meta: { cwd },
       agentOptions: options.agentOptions,
       signal: options.signal,
       setup: async (agentCtx, _agent) => {
@@ -549,6 +552,12 @@ export class AcpSession {
       }
       /* v8 ignore next -- this prompt owns the slot until this exact settlement clears it. */
       if (this.inflight !== inflight) return
+      // An ACP request owns its prompt through settlement. A failed admission
+      // can return that exact message to the inbox ahead of unrelated work.
+      if (inflight.messageId !== undefined && this.ctx.agents.get(this.agent.id) === this.agent) {
+        this.pendingSelections.delete(inflight.messageId)
+        this.agent.inbox.remove(inflight.messageId)
+      }
       this.inflight = undefined
       if (inflight.admissionController.signal.aborted) {
         inflight.resolve('cancelled')

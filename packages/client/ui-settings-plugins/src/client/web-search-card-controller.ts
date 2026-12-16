@@ -48,6 +48,8 @@ const API_KEY_FIELD = 'apiKey'
 export interface WebProviderSelection {
   /** Search provider id. */
   searchProvider?: string
+  /** Project administrator opt-in. The manual selection remains stored while routing is active. */
+  routeSearchByModel?: boolean
   /** Fetch provider id. */
   fetchProvider?: string
 }
@@ -94,6 +96,8 @@ export interface WebSearchCardState extends CardShell {
   apiSwitchBlocked: boolean
   /** Staged switch position: true selects the Search and Fetch APIs. */
   useSearchApi: boolean
+  /** Whether search routing follows the model request instead of the saved manual selection. */
+  routeSearchByModel: boolean
   /** Staged choice for the Search API, retained across provider switches. */
   sendOriginalQuestion: boolean
   /** Endpoint of the selected API. */
@@ -172,7 +176,11 @@ export class WebSearchCardController {
   ) {
     this.selection = new CardForm(
       scopes.web,
-      [textField('searchProvider'), textField('fetchProvider')],
+      [textField('searchProvider'), textField('fetchProvider'), {
+        field: 'routeSearchByModel',
+        format: value => String(value === true),
+        parse: text => text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined,
+      }],
       [{ field: API_KEY_FIELD, write: text => this.writeKey(text) }],
       ops => scopes.web.mutate(ops),
     )
@@ -225,6 +233,7 @@ export class WebSearchCardController {
       apiSwitchAvailable: this.switchAvailable(),
       apiSwitchBlocked: shell.invalid || shell.failed,
       useSearchApi: searchApi,
+      routeSearchByModel: this.selection.field('routeSearchByModel').text === 'true',
       sendOriginalQuestion: this.api.field('sendOriginalQuestion').text === 'true',
       baseURL: (searchApi ? this.api : this.messages).field('baseURL'),
       maxUses: this.messages.field('maxUses'),
@@ -345,7 +354,7 @@ export class WebSearchCardController {
    */
   inject(): WebSearchCardFace {
     const formOf = (field: string): CardForm<never> => {
-      if (field === API_KEY_FIELD) return this.selection as CardForm<never>
+      if (field === API_KEY_FIELD || field === 'routeSearchByModel') return this.selection as CardForm<never>
       if (field === 'maxUses') return this.messages as CardForm<never>
       if (field === 'count' || field === 'sendOriginalQuestion') return this.api as CardForm<never>
       return (this.searchApi() ? this.api : this.messages) as CardForm<never>

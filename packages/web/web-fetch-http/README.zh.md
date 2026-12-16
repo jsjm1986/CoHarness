@@ -40,6 +40,8 @@ DNS64 探测失败时，直连可使用已经通过检查的 IPv4 候选。仅 I
 <a id="transport-hygiene"></a>
 ## 传输卫生
 
+传输错误区分 DNS、TLS、连接被拒绝、连接中断、超时和网络不可达。取消和调用方截止时间优先。已收到的 HTTP 响应保留原状态码，包括非成功状态码。
+
 - 只接受 `http:` 和 `https:` URL；拒绝 URL 中的凭据（`WEB_BLOCKED_URL`）以及过长／格式错误的 URL（`WEB_INVALID_URL`）。
 - 强制执行 URL 最大长度、响应字节上限（`WEB_FETCH_TOO_LARGE`）、解码主体字符上限、超时（`WEB_FETCH_TIMEOUT`）和重定向跳数上限。字节或文本上限处未能容纳的尾字符会被省略。
 - 把调用方的中止信号（`WEB_ABORTED`）传播到网络请求与流式读取。

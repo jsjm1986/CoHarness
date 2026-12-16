@@ -318,6 +318,29 @@ describe('apply', () => {
     }
   })
 
+  it.each([true, false])('waits for the local receipt after a wait leaves (accepted = %s)', async (accepted) => {
+    const b = await bench()
+    const reply = Promise.withResolvers<RpcReceipt>()
+    const { wait, respond } = wireWait()
+    respond.mockImplementationOnce(() => reply.promise)
+    try {
+      b.setPending([wait])
+      await b.flush()
+      const card = b.session.publishInteraction.mock.calls[0]?.[0] as PendingQuestion
+      const pending = card.answer(ANSWER)
+      b.setPending([])
+      const recover = vi.fn()
+      card.recoverAnswers(recover)
+      card.recoverAnswers(recover)
+      expect(recover).not.toHaveBeenCalled()
+      reply.resolve(accepted ? { accepted: true } : { accepted: false, reason: 'not-pending' })
+      if (accepted) await expect(pending).resolves.toBeUndefined()
+      else await expect(pending).rejects.toBeInstanceOf(Error)
+      await b.flush()
+      expect(recover).toHaveBeenCalledTimes(accepted ? 0 : 1)
+    } finally { await b.fiber.dispose() }
+  })
+
   it('a call-less card ends when its wait leaves the pending feed', async () => {
     const b = await bench()
     try {

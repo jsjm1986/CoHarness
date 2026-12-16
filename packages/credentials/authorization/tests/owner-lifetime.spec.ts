@@ -174,7 +174,9 @@ it('reports a settlement dispatch observer failure after draining a cancelled fl
     f.service.cancel(key)
     await expect(pending).resolves.toEqual({ status: 'cancelled' })
     release.resolve(undefined)
-    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(failure) })
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ name: 'AggregateError', errors: [failure] }))
+    })
     expect(f.service.describe(key)?.inFlight).toBe(false)
   } finally { release.resolve(undefined); await pending; warn.mockRestore() }
 })

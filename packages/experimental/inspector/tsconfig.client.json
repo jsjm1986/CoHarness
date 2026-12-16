@@ -7,6 +7,7 @@
   },
   "files": [
     "src/css-modules.d.ts",
+    "src/client/contract.ts",
     "src/client/bottom/page.tsx",
     "src/client/bottom/resize.tsx",
     "src/client/bottom/locales.ts",

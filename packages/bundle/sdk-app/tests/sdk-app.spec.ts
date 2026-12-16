@@ -28,6 +28,13 @@ describe('dsh-sdk-app bundle', () => {
     })
     const rows = patches.flatMap(patch => patch.insert ?? [])
     expect(rows.find(row => row.id === 'sdk-app-startup')?.name).toBe('@deepseek-ai/dsh-sdk-app')
-    expect(rows.find(row => row.id === 'sdk-jsonrpc-server')?.inject).toEqual(['sdkAppStartup', 'loader'])
+    expect(rows.find(row => row.id === 'sdk-jsonrpc-server')).toMatchObject({
+      inject: ['sdkAppStartup', 'loader'], config: { startupWaitMs: 5000 },
+    })
+    expect(rows.find(row => row.id === 'mcp-manager')).toMatchObject({
+      name: '@deepseek-ai/dsh-mcp-manager', inject: ['credentials'],
+    })
+    expect(rows.find(row => row.id === 'cordis-host-runner')?.name).toBe('@deepseek-ai/dsh-cordis-host-runner')
+    expect(rows.find(row => row.id === 'tool-cordis')?.name).toBe('@deepseek-ai/dsh-tool-cordis')
   })
 })

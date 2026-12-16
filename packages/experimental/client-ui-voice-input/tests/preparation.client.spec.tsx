@@ -141,6 +141,15 @@ it('persists settings and reports disconnection in the detail card', async () =>
   configure.mockRejectedValueOnce('settings are locked')
   fireEvent.change(screen.getByLabelText(zh.language), { target: { value: 'ja' } })
   await screen.findByText('保存语音设置失败：settings are locked')
+  act(() => { store.set({ ...current, catalog: {
+    ...current.catalog!, providers: current.catalog!.providers.slice(0, 1),
+    selection: { providerId: 'cloud' as SpeechProviderId, language: 'auto' },
+  } }) })
+  expect(screen.getByRole<HTMLOptionElement>('option', { name: zh.providerUnavailable }).selected).toBe(true)
+  expect(screen.getByLabelText<HTMLSelectElement>(zh.language).disabled).toBe(true)
+  expect(screen.queryByText(zh.local)).toBeNull()
+  fireEvent.change(screen.getByLabelText(zh.provider), { target: { value: id } })
+  await waitFor(() => { expect(configure).toHaveBeenLastCalledWith({ providerId: id }) })
   act(() => { store.set({ catalog: null, connected: false, error: null }) })
   view.rerender(<VoicePreparation {...props} />)
   expect(screen.getByText(zh.loading)).toBeTruthy()

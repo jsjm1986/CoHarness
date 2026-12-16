@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-[Web bundle](../../bundle/web-app/README.zh.md)和 [SDK bundle](../../bundle/sdk-app/README.zh.md)以 `office-kit` 条目挂载此提供方。独立组合通过 `cordis.yml` 条目挂载 `@deepseek-ai/dsh-office-kit`。
+[Web 组合](../../bundle/web-app/README.zh.md) 挂载 `office-kit`，用于已授权的文件预览。[SDK](../../bundle/sdk-app/README.zh.md) 在启用 Office 资源时挂载该服务。独立组合可向 `cordis.yml` 添加 `@deepseek-ai/dsh-office-kit`。
 
 调用方提交已授权源的标识、版本、可选字节数、延迟的有界读取、输入扩展名；PDF 转换还指定调度优先级，图片渲染、格式转换和重算以前台优先级运行。源版本变化会拒绝操作。取消以原因为拒绝值，失败使用 `OfficeKitError`。每个结果都携带缺失字体；PDF 结果还携带转换 generation（配置替换后随之改变）。
 
@@ -36,11 +36,13 @@ kind: "package-reference"
 | `convertTo()` | 转换为 `format` 指定的格式。`sheet` 仅用于 CSV 导出。工作簿有多个工作表时必须指定确切的工作表名称，只有一个工作表时可省略。 | 已保存文件的 Host 路径、大小和 PDF 页数 |
 | `recalculate()` | 把 XLS、XLSX 或 ODS 重算为 XLSX 或 ODS | 已保存工作簿的 Host 路径和大小 |
 
-`renderImages()` 要求提供 `maxImages`、`maxPixels`、`maxDimension` 和 `maxBytes`。图片数超过 `maxImages`，或单张图片超过像素或尺寸上限时，引擎拒绝该选择；图片 PNG 总字节数超过 `maxBytes` 时，提供方在读取前和读取过程中以 `output-too-large` 拒绝。引擎拒绝的页、工作表、区域、分辨率或格式选择以 `invalid-request` 失败，并附带引擎的说明。转换和重算的文件受 `maxOutputBytes` 限制。提供方从不写入工作区：它把每个输出保存在 `outputDirectory` 下各自仅属主可访问的目录中，按请求的 `output.owner`（`office_convert` 和 `office_recalculate` 传入调用方 subagent 树的根 Session）分组，并返回绝对 Host 路径。文件在 `outputRetentionMs` 到期、较新的输出需要 `maxOutputStoreBytes` 内的空间（最旧的先删）、id 等于 owner 的 Session 卸载或提供方卸载时删除；单个文件超过 `maxOutputStoreBytes` 时以 `output-too-large` 失败。文件在删除成功之前一直计入 `maxOutputStoreBytes`；删除失败时记录日志，并在之后的淘汰、释放和卸载时重试，腾不出足够空间的保存以 `unavailable` 失败。卸载会等待进行中的删除结束。启动时还会删除之前进程留下的、超过保留期的输出目录，但只处理名字符合提供方生成格式的真实目录，不处理链接或 junction：`outputDirectory` 下一级为 `session-` 加 24 位小写十六进制数字，其下为小写 UUID v4 的输出目录。其他条目保持不动。服务公开 `outputDirectory`，供消费方检查其执行环境能否读取。
+`renderImages()` 要求提供 `maxImages`、`maxPixels`、`maxDimension` 和 `maxBytes`。图片数超过 `maxImages`，或单张图片超过像素或尺寸上限时，引擎拒绝该选择；图片 PNG 总字节数超过 `maxBytes` 时，提供方在读取前和读取过程中以 `output-too-large` 拒绝。引擎拒绝的页、工作表、区域、分辨率或格式选择以 `invalid-request` 失败，并附带引擎的说明。转换和重算的文件受 `maxOutputBytes` 限制。提供方从不写入工作区：它把每个输出保存在 `outputDirectory` 下各自仅属主可访问的目录中，按请求的 `output.owner`（文档工具和兼容工具均传入调用方 subagent 树的根 Session）分组，并返回绝对 Host 路径。文件在 `outputRetentionMs` 到期、较新的输出需要 `maxOutputStoreBytes` 内的空间（最旧的先删）、id 等于 owner 的 Session 卸载或提供方卸载时删除；单个文件超过 `maxOutputStoreBytes` 时以 `output-too-large` 失败。文件在删除成功之前一直计入 `maxOutputStoreBytes`；删除失败时记录日志，并在之后的淘汰、释放和卸载时重试，腾不出足够空间的保存以 `unavailable` 失败。卸载会等待进行中的删除结束。启动时还会删除之前进程留下的、超过保留期的输出目录，但只处理名字符合提供方生成格式的真实目录，不处理链接或 junction：`outputDirectory` 下一级为 `session-` 加 24 位小写十六进制数字，其下为小写 UUID v4 的输出目录。其他条目保持不动。服务公开 `outputDirectory`，供消费方检查其执行环境能否读取。
 
-此 provider 依赖独立发布的 [`@deepseek-ai/libreoffice-kit`](https://github.com/deepseek-ai/dsh-libreoffice-kit) npm API，kit 版本为 `0.2.3`。应用打包选择 kit 的 `optionalDependencies` 中声明的匹配原生包；目标没有声明原生包时选择 WASM。已声明的原生引擎缺失时拒绝打包，不会选择 WASM。[发布归属决策](../../../.agents/notes/implemented/architecture/2026-09-14-independent-libreoffice-kit.zh.md)定义独立 kit 与 Harness 各自的职责。
+此服务使用 [LibreOffice Kit](https://github.com/deepseek-ai/dsh-libreoffice-kit) 0.2.5。打包时选择已声明的原生引擎，在 Linux x64 和 arm64 上优先选择 glibc 版本。未声明原生引擎时可使用 WASM。缺少已声明的引擎会导致构建失败。
 
 Kit 缺失时提供方照常注册，例如未下载 Office sidecar 就启动的 Python SDK 可执行程序。此时需要新转换器的转换以代码为 `unavailable` 的 `OfficeKitError` 拒绝，提供方通过 `ctx.logger` 对每种不同的失败只报告一次。Kit 入口导入失败时行为相同。提供方只保留成功的导入，因此之后的转换会重新定位并导入 Kit。Office 预览在转换报告该代码时显示本地化的 `unavailable` 提示。
+
+对于 PDF 输入，`renderImages()` 可使用宿主机上的 Poppler 命令 `pdfinfo` 和 `pdftoppm`。自动选择时仅在 Poppler 不可用时回退到 LibreOffice Kit。显式选择引擎、输入损坏、超时或超限时均不重试。两种引擎都会执行调用方设置的页面、图片和字节限制。
 
 本部署中 Session 文件授权位于 `host/apiproxy`：其 workspace-files 域先完成授权读取，再以源标识与延迟有界 `source.read` 调用进程内 `officeKit.convert()`。上游 `officeKit.render`/`generation` Remote 端点未移植——本地没有经 Typert Remote seam 渲染的消费方。
 
@@ -101,7 +103,7 @@ Kit 缺失时提供方照常注册，例如未下载 Office sidecar 就启动的
 <a id="model-experience"></a>
 ## 模型体验
 
-组合装配 [`tool-office`](../tool-office/README.zh.md) 后，模型可间接使用该服务。释放 Session 会取消仍在处理的输出请求，并清理该 Session 已保存的输出文件。调用方可在保存开始前取消。保存成功后，即使调用方已发出取消请求，回执仍会返回已保存的结果。
+组合装配 [`tool-document`](../tool-document/README.zh.md) 或 [`tool-office`](../tool-office/README.zh.md) 后，模型可间接使用该服务。释放 Session 会取消仍在处理的输出请求，并清理该 Session 已保存的输出文件。调用方可在保存开始前取消。保存成功后，即使调用方已发出取消请求，回执仍会返回已保存的结果。
 
 #### KV Cache effect
 

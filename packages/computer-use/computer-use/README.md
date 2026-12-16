@@ -45,6 +45,8 @@ A deployment can publish `computerUseEnvironment` without registering a driver. 
 
 -----
 
+The optional `preview` controller exposes a selected window under a fresh desktop lease. The caller must provide the current operator’s confirmation. Provider disposal removes the controller.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

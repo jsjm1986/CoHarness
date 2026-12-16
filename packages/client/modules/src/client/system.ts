@@ -83,7 +83,8 @@ export class ClientModuleSystem implements ClientModuleLoader {
 
   private readonly lifetime = new AbortController()
   private readonly seed: Map<string, unknown>
-  private readonly factories = new Map<string, { factory: ClientBundleRegistration['factory']; rev: string | undefined }>()
+  private readonly resolveAsset: (reference: string) => string
+  private readonly factories = new Map<string, ClientBundleRegistration & { rev: string | undefined }>()
   private readonly bootstrapIds = new Set<string>()
   /** In-flight script transport per URL; every row in one batch shares it. */
   private readonly pendingArrival = new Map<string, { promise: Promise<void>; controller: AbortController; waiters: number }>()
@@ -111,6 +112,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
    */
   constructor(options: ClientModuleSystemOptions) {
     this.manifest = options.manifest
+    this.resolveAsset = options.resolveAsset ?? (reference => reference)
     this.entries = this.createEntries()
     this.seed = new Map(Object.entries(options.staticModules))
     const transport = options.loadBundle
@@ -168,7 +170,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
       throw new Error(`client-modules: duplicate factory registration for "${registrationName}" (bundle executed twice without invalidate?)`)
     }
     this.factories.set(id, {
-      factory: registration.factory,
+      ...registration,
       rev: this.reloadTargets.get(ownerId)?.rev ?? this.graphRows.get(ownerId)?.rev,
     })
   }
@@ -351,6 +353,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
     try {
       const edges = new Set<string>()
       const exports = registered.factory(this.makeRequire(ownerId, edges))
+      this.installStyles(ownerId, registered.meta)
       const record: ClientModuleRecord = { id, exports, styles: claimStyles(ownerId, before), edges }
       this.loadCache.set(id, record)
       return record
@@ -363,6 +366,23 @@ export class ClientModuleSystem implements ClientModuleLoader {
       throw error
     } finally {
       this.materializing.delete(id)
+    }
+  }
+
+  /** Legacy injectors and deferred metadata share one owner and path per live stylesheet. */
+  private installStyles(ownerId: string, meta: ClientBundleRegistration['meta']): void {
+    if (meta === undefined || typeof document === 'undefined') return
+    const installed = new Set([...document.querySelectorAll('style[data-plugin]')]
+      .filter(node => node.getAttribute('data-plugin') === ownerId)
+      .map(node => node.getAttribute('data-path') ?? node.getAttribute('data-plugin-css')?.slice(ownerId.length + 1)))
+    for (const [path, descriptor] of Object.entries(meta().stylesheets ?? {})) {
+      if (installed.has(path)) continue
+      const tag = document.createElement('style')
+      tag.dataset.plugin = ownerId
+      tag.dataset.path = path
+      tag.dataset.pluginCss = ownerId + '/' + path
+      tag.textContent = descriptor.text({ asset: this.resolveAsset })
+      document.head.appendChild(tag)
     }
   }
 
@@ -387,6 +407,7 @@ export class ClientModuleSystem implements ClientModuleLoader {
         + 'and no registered package factory (a build-time externals drift, or a dynamic dependency that did not arrive)',
       )
     }
+    require.asset = this.resolveAsset
     require.async = async (spec: string): Promise<unknown> => {
       edges.add(spec)
       if (!spec.startsWith('./')) return await this.import(spec)

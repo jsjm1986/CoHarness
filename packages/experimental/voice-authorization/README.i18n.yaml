@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/voice-authorization/README.md
+document:
+  en: 837a9ac9edafb5d2d6385579bbdc95cee0f09c1b
+  zh: 05745b92a8979c9cdcf53c9951078e862bca918c
+/:
+  en: 1891d4314e4172d9
+  zh: fdf4bd779b81082e
+/deepseek-ai-dsh-experimental-voice-authorization:
+  en: 3bd5f36a5e69e286
+  zh: 024722b03306aca6
+/deepseek-ai-dsh-experimental-voice-authorization/summary:
+  en: 78043549dc64a623
+  zh: ada1c54b56474dc3
+/deepseek-ai-dsh-experimental-voice-authorization/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 364c80ee00a374ff
+/deepseek-ai-dsh-experimental-voice-authorization/use-this-package:
+  en: b00a4c4b3355abf9
+  zh: f56e679655a7aa90
+/deepseek-ai-dsh-experimental-voice-authorization/understand-the-implementation:
+  en: e9a9995005f1e854
+  zh: 4a9d2c943f533660
+/deepseek-ai-dsh-experimental-voice-authorization/further-exploration:
+  en: 5c64426add9d79d6
+  zh: 4e06aa2ead8d2ccd
+/deepseek-ai-dsh-experimental-voice-authorization/model-experience:
+  en: d802fc5d7bb8502d
+  zh: 13ca997393f706ff
+/deepseek-ai-dsh-experimental-voice-authorization/model-experience/kv-cache-effect:
+  en: df65097c38781cd4
+  zh: 4cb951c41885768e
+/deepseek-ai-dsh-experimental-voice-authorization/known-limitations-and-deferred-work:
+  en: 1edfdcac1b8d0610
+  zh: 81092dce12635c00
+/deepseek-ai-dsh-experimental-voice-authorization/known-limitations-and-deferred-work/dev-note:
+  en: 0225ba087c5266f3
+  zh: 4e706f1b2b984e63

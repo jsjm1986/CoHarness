@@ -15,7 +15,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, SearchResultView, ToolResult } from '@deepseek-ai/dsh-tools'
 import type { SpillRef } from '@deepseek-ai/dsh-spill'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import { runRipgrep, toWorkdirRelative, trySaveFormattedResult } from './search-core.ts'
+import { classifySearchRun, runRipgrep, toWorkdirRelative, trySaveFormattedResult, withPartialDiagnostics } from './search-core.ts'
 import { globSearchMeta, MIN_SEARCH_META_BYTES, searchViewFromMeta, type SearchMeta } from './presentation.ts'
 import { acceptedDirectCallValue } from './direct-call.ts'
 
@@ -59,6 +59,14 @@ export interface GlobToolCaps {
 export interface GlobInput {
   pattern: string
   path?: string
+}
+
+/** The canonical `glob` value a direct call produced, read back for over-cap staging. */
+interface GlobValue {
+  root: string
+  paths: string[]
+  /** Diagnostics of a partial search; absent when every path was searched. */
+  incomplete?: string
 }
 
 /**
@@ -324,7 +332,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
   ctx.systemPrompt.section({
     name: 'tool:glob',
     order: ctx.systemPrompt.getSectionOrder('TOOL_GLOB'),
-    text: ({ scope }) => ctx.tools.get('glob', scope) === undefined
+    text: ({ scope }) => ctx.tools.getBinding('glob', scope) === undefined
       ? ''
       : 'Use the glob tool — not shell find — to discover files by path pattern.',
   })
@@ -352,11 +360,22 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
         properties: {
           root: { type: 'string', required: true },
           paths: { type: 'array', required: true, items: { type: 'string' } },
+          incomplete: {
+            type: 'string',
+            description: "Ripgrep's diagnostics for what it could not search, present only when part of the search "
+              + 'failed; the paths are everything ripgrep found in the paths it could search. Empty when ripgrep '
+              + 'printed no diagnostics.',
+          },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: renderGlobPaths(value.paths, caps, value.root) }],
+      render: (_args, value) => [{
+        type: 'text',
+        text: withPartialDiagnostics(renderGlobPaths(value.paths, caps, value.root), value.incomplete),
+      }],
       ...caps.maxMetaBytes >= MIN_SEARCH_META_BYTES.paths ? {
-        presentationMeta: (_args: unknown, value: { paths: string[]; root: string }) => {
+        presentationMeta: (_args: unknown, value: GlobValue) => {
+          // A path-only card would hide the search failure and its diagnostics.
+          if (value.incomplete !== undefined) return null
           const page = globCardPage(value.paths, caps, value.root)
           return globSearchMeta({ items: page.items, truncated: page.truncated, seen: value.paths.length }, caps.maxMetaBytes) as SearchMeta
         },
@@ -367,14 +386,15 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
       const run = await runRipgrep(ctx, exec, 'glob', path => buildGlobCommand(path === undefined ? input : { ...input, path }),
         caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes, input.path)
       const root = run.searchPath === undefined ? '.' : toWorkdirRelative(run.searchPath, run.workdir)
-      if (run.noMatches) return { root, paths: [] }
 
       const all: string[] = []
       for (const path of run.stdout.split('\0')) {
         if (path.length === 0) continue
         all.push(toWorkdirRelative(path, run.workdir))
       }
-      return { root, paths: all }
+      const outcome = classifySearchRun('glob', run, all.length)
+      if (outcome.error !== undefined) throw outcome.error
+      return { root, paths: all, ...outcome.incomplete !== undefined ? { incomplete: outcome.incomplete } : {} }
     },
     presentCall: presentGlobCall,
     presentResult: presentGlobResult,
@@ -383,14 +403,17 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
-    const value = acceptedDirectCallValue(ctx, tool, exec, result, decision) as { root: string; paths: string[] } | undefined
+    const value = acceptedDirectCallValue(ctx, tool, exec, result, decision) as GlobValue | undefined
     if (value === undefined) return decision
     const paths = value.paths
     if (paths.length <= caps.maxResults) return decision
     const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', paths.map(displayGlobPath).join('\n'))
     return {
       kind: 'accept',
-      content: [{ type: 'text', text: renderGlobPaths(paths, caps, value.root, spillRef) }],
+      content: [{
+        type: 'text',
+        text: withPartialDiagnostics(renderGlobPaths(paths, caps, value.root, spillRef), value.incomplete),
+      }],
       ...decision.additionalContexts !== undefined ? { additionalContexts: decision.additionalContexts } : {},
     }
   })

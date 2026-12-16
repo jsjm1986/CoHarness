@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Save plugin configuration in the active profile’s patch and apply it immediately. Writes validate the complete candidate before touching disk and serialize with profile changes and HMR. Invalid values and higher-layer overrides leave the file unchanged.
+Save the active plugin configuration to its profile or an existing home override. The editor validates the candidate and reconciles it with Loader under the profile and home locks.
 
 ## Table of Contents
 
@@ -38,9 +38,9 @@ Use [settings](../../settings/settings/README.md) for forms restricted to live f
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The [editor](src/index.ts) reconciles external changes before deriving a candidate, locks the profile manifest alongside other profile operations, and atomically replaces its config override. It preserves YAML comments and `!!js` expressions outside replaced values. A failed reconciliation restores the prior document and reloads the prior patches.
+The [editor](src/index.ts) checks the ordered layers again before writing. It preserves unrelated YAML comments, expressions and home symlinks. When activation fails, the editor restores the old file unless another writer has replaced it.
 
-Configuration reads share one composition for entries without profile config overrides. Overridden entries are composed separately with only their own override removed; profile inserts and other entries' overrides remain effective. Returned configs are detached, and compositions are not cached between reads.
+The inherited value is composed without the matching config overrides from the selected file. Clearing a home override reveals the profile value. Names for other modules and inserted declarations are preserved.
 
 </details>
 
@@ -64,8 +64,8 @@ Consumers that change request prefixes determine cache effects.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- Edits target the active profile patch. Home patches and command-line overlays are read for precedence but are not write targets.
-- A complete config override preserves ordinary fields but pins their current raw values at the profile layer.
+- Only config overrides of profile or bundle entries can select the shared home file. Rows introduced by the home file and command-line overrides are read-only.
+- A complete override pins ordinary fields at the selected layer.
 - Only uniquely addressed entries owned by the profile’s root Include are editable.
 
 <a id="dev-note"></a>

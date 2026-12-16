@@ -33,6 +33,10 @@ The deferred entry sends `x-dsh-bootstrap-preload: 1` to request application pre
 
 A full-index response is an ordinary continuation, not a plugin failure. With an empty draft, the browser replaces the current page with the full index for the exact selected target. With a nonempty draft, the editor retains focus and stays editable in the original page, and its full-workspace link opens that same target separately. A same-principal Runtime switch can reuse the shell when both indexes declare only recognized globals and bootstrap effects and the release and module loader match. Custom scripts, markup, raw transforms, and unverified source documents require full navigation. A newer navigation cancels the earlier probe. A draft entered during the probe keeps its document, including on browser Back. If the application chunk fails to load, the thin entry cancels its early request and displays a reload message.
 
+A shell may pass `BootSeams.reactRuntime` for a single boot. It supplies React, its JSX runtime and both React DOM entry points together. The standard Web shell uses its bundled React 19 modules.
+
+The Web build uses the selected profile’s mark for the browser favicon, the 180 px Apple touch icon, the 192 px and 512 px install icons and a separate 512 px maskable icon. Content hashes in the PNG paths keep cached icons specific to their artwork.
+
 ## Summary
 
 `dsh-client-web` boots the web GUI from the Host-provided graph. A framework-free page reports required entry activation. Optional plugins load after the renderer mounts, and their errors appear in the sidebar Plugins page. Settlement of their startup, including per-entry failures, sets the document's `data-dsh-optional-settled` attribute. Dynamic bundles resolve shared dependencies against `PLATFORM_MODULES`. The model never sees this package.

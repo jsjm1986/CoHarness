@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/bundle/sdk-app/README.md
 document:
-  en: adbb0937aa5880c856b5b92f64133ff57e463c8d
-  zh: 41a52f3e3710c918ecab110e404388c069929d9b
+  en: b31632dab69c1b78b975b696424bf80c71286d72
+  zh: 8ab423d3c22d46fbf478ab8145e9d1003cf22c75
 /:
   en: 8148fef9eb6f852e
   zh: f4419bed153c9760
@@ -18,8 +18,8 @@ document:
   en: 4e53164159b5ce41
   zh: 89582dc0294d0776
 /deepseek-ai-dsh-sdk-app/use-this-package:
-  en: 9909f4913dc8fbef
-  zh: 83abd0db8e8e19c9
+  en: e3a894f53ce20a90
+  zh: 6c9d497c246a2c86
 /deepseek-ai-dsh-sdk-app/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -30,8 +30,8 @@ document:
   en: 8896a7ad1bd5f124
   zh: e446cc165cb28dd6
 /deepseek-ai-dsh-sdk-app/model-experience/sdk-model-context/token-effect:
-  en: 4a0cdca06d358f53
-  zh: d27080dcb68c661c
+  en: ff1a237febb25527
+  zh: 9fcc4925ee844a9b
 /deepseek-ai-dsh-sdk-app/model-experience/sdk-model-context/kv-cache-effect:
   en: 5b0e33295fb90e19
   zh: 583eb8543657ae66

@@ -59,8 +59,10 @@ it.each(['stream', 'stream-settlement', 'message-settlement'] as const)(
       await agent.whenIdle()
       expect(agent.status).toBe('idle')
       expect(errors).toHaveLength(1)
-      if (kind === 'stream-settlement') expect(errors[0]).toMatchObject({ cause: failure, errors: [failure, settlement] })
-      else expect(errors[0]).toBe(kind === 'stream' ? failure : settlement)
+      const dispatchError = { name: 'AggregateError', errors: [settlement] }
+      if (kind === 'stream-settlement') expect(errors[0]).toMatchObject({ cause: failure, errors: [failure, dispatchError] })
+      else if (kind === 'stream') expect(errors[0]).toBe(failure)
+      else expect(errors[0]).toMatchObject(dispatchError)
       expect(agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error' } } })
       expect(agent.session.snapshotEvents().filter(event => event.type === 'assistant/attempt')).toHaveLength(kind === 'stream' ? 1 : 0)
     } finally { stopStream?.(); stopPublication() }

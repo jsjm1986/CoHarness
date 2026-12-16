@@ -49,7 +49,7 @@ subagent seam 允许一个 agent（智能体）通过具名提供方把工作委
 | `list()` | 按插入顺序返回提供方名称。 |
 | `start(name, request)` | 校验普通调用方请求，解析其已分离的 `one-shot` 描述符，然后等待提供方发布真正的一次性子 agent。兑现时返回由持有方拥有的 `SubagentRun`；提供方负责拒绝发布时的启动回滚，发布后的轮次故障或基础设施故障则通过该 run 结算。可继续子 agent 绝不通过此操作进入。 |
 | `retainFailedCleanup(parent, run)` | 把前台失败清理移交给原服务与确切父级。后续准入与服务释放会等待它；持有者拥有的后台 run 保留原控制。拒绝其他运行时或父级的句柄。异步观察返回的释放确认。 |
-| `startContinuable(spec)` | 建立一个持久化的可继续子 agent，并投递其初始提示词。子 agent 的 inbox 一接受该提示词，调用就会兑现为 `{ childId, name, messageId }`，无需等待轮次开始，也无需等待消息写入会话日志。在此之前发生的任何失败都会使调用被拒绝，不返回任何 id，并完全回滚该子 agent，包括其同级名称预留。`spec.name` 申请一个在创建者的子级中唯一的持久化名称——以字母开头的 1–32 个小写字母、数字或连字符，且不得为 `lead`——省略时选择第一个空闲的 `agent-N`；兑现的 `name` 是面向模型的、相对树 root 的路径，当 root 之下任一环节未命名时则为子级会话 id。如果在线注册表或已配置的持久化已经占用调用方预留的 `childId`，则拒绝该身份。要求 `ctx.agents`、会话持久化以及具备 `prepareContinuable` 能力的提供方。准备期间更换注册会使启动以 `PROVIDER_CHANGED` 失败。 |
+| `startContinuable(spec)` | 建立一个持久化的可继续子 agent，并投递其初始提示词。子 agent 的 inbox 一接受该提示词，调用就会兑现为 `{ childId, name, messageId }`，无需等待轮次开始，也无需等待消息写入会话日志。在此之前发生的任何失败都会使调用被拒绝，不返回任何 id，并完全回滚该子 agent，包括其同级名称预留。`spec.name` 申请一个在创建者的子级中唯一的持久化名称——以字母开头的 1–32 个小写字母、数字或连字符，且不得为 `lead`——省略时选择第一个空闲的 `agent-N`；兑现的 `name` 是面向模型的、相对树 root 的路径，当 root 之下任一环节未命名时则为子级会话 id。如果在线注册表或已配置的持久化已经占用调用方预留的 `childId`，则拒绝该身份。要求 `ctx.agents`、会话持久化以及具备 `continuable: true` 能力的提供方。准备期间更换注册会使启动以 `PROVIDER_CHANGED` 失败。 |
 | `sendMessage(sender, targetId, content, { signal })` | 把一条模型撰写的消息从确切在线的 `sender` steer 到其 subagent 树中的另一个成员——root、同级、更深的后代或发送方自己的父级——并返回被接受的 `MessageId`。发送方必须是在线的树 root 或驻留的可继续成员；目标必须属于同一棵树且不能是发送方自身。运行中的目标在最近的 step 边界准入该消息；空闲目标开启新轮次；不驻留的成员在共享树 root 之下冷恢复，而不要求其自身创建者在线。服务从发送方推导持久化的 `{ kind: 'agent-message', form: 'relay', senderSessionId }` 归属，绝不把它当作权限。宿主协议（浏览器 prompt、Teams）通过 `src/internal.ts` 中符号键的内部适配器（`queueHostSubagentPrompt`）把消息排成独立的直接子级轮次，而不是伪装成 Agent 发送方；该路径在投递前准入上传形态的图片，已解析为纯文本的子级模型会在不创建部分用户消息的情况下拒绝图片。要求 `ctx.agents`；冷恢复还要求会话持久化。 |
 | `rootOf(caller)` | 解析调用方 subagent 树根部的确切在线 Agent。从未成为 subagent 成员的调用方自身就是 root；成员的 root 只在该确切 root Agent 在线时保持可达。调用方陈旧、或成员的树 root 不在线时以 `UNAUTHORIZED` 拒绝。 |
 | `namesOf(agent)` | 报告一个在线成员及其直接创建者的面向模型名称：root 报告 `lead` 且无父级；成员报告其以斜杠分隔的路径——历史目录环节未命名时为其原始会话 id——其创建者的名称按同一规则报告。 |
@@ -107,7 +107,7 @@ Agent 消息的权限是共享的树成员关系：发送方必须是确切在�
 
 进程内 spawn 接受独立的 `agentPreset`；fork 与外部后端会拒绝该选项。未做选择时，本地子级加入父级当前的 preset 修订版；显式给出 id 时会挂载当前已挂载的修订版，即使该 id 与父级相同。模型选项通过 [`dsh-tool-subagent`](../tool-subagent/README.zh.md) 配置，persona 与工具在 [preset 组合](../../preset/agent-preset-registry/README.zh.md)中配置。冷恢复会保留历史子级描述符中记录的 persona 与工具限制。
 
-可继续创建对应可选的 `SubagentProvider.prepareContinuable?()` 方法：方法是否存在就是能力检查，因此服务会在没有该方法的提供方上拒绝已配置的可继续启动，而具备该方法的提供方仍可服务普通一次性委派。该方法只返回已分离的 `ContinuableCreateSpec`（`{ seed? }`）。它只是数据，不携带任何能力：不包含 Agent、`AgentHandle`、提示词投递、结果、dispose 或恢复操作。准备完成后，身份预留、组合、Agent 创建、提示词投递、冷恢复、所有权和 dispose 均由继续执行管理器负责。一次性 `SubagentRun` 表示一次可 dispose 的前台委派，只有一个结果，且没有冷恢复操作。服务可以针对不同的同级子 agent 并发调用同一提供方：每次启动或准备都拥有各自的可变状态和取消路径，一项操作的失败、结果或清理不得使另一项操作结算或释放。提供方可以在内部按自身容量排队，但不得改变这项独立性约定。
+提供方声明 `continuable: true` 即可支持持久子会话。外部提供方可实现 `prepareMember(request)` 检查路由并预留模型绑定。管理器选择父会话已完成的前缀，核对来源会话和事件范围，创建子会话，准入提示词并负责清理。`ctx.subagents.capacityOf(agent)` 返回当前子树共享的已占槽位和上限。
 
 当提供方声明该能力时，可继续启动也可以携带 `outputSchema`：管理器会附加进程内一次性运行使用的同一套作用域 `structured_output` 捕获（`src/structured.ts` 中的 `attachStructuredRuntime`，与 in-process driver 包共享）。该 schema 限定单次 Activation 的结果约定，因此持久化描述符不含它，冷恢复也不会恢复它。只有当权威工具结果接受了 schema 合法的调用、且子级的 inbox 队列与其拥有的后代均为空时，捕获才会提交；子级输入从捕获暂存到该结果期间保持关闭，调用被拒时重新开放。结束时没有已提交捕获的子级按 `error` 结算，已提交的值以 `Structured result: <JSON>` 随结算通知送达。
 
@@ -171,7 +171,7 @@ Agent 消息的权限是共享的树成员关系：发送方必须是确切在�
 
 ### 外部运行时成员
 
-运行时位于 harness 之外的提供方（Claude Agent SDK、Codex app-server、具备续接能力的 ACP agent）也可以承载可继续子级：`prepareContinuable` 标记该能力且只提供 detached 数据，continuation 管理器仍然拥有进程内子 Agent。提供方再注册一条 `LlmAdapter` 路由并声明 `agentRouteDefaults`，使成员的每次模型调用都成为外部耐用会话上的一个轮次，按子级的 Session id 经 `GenerateOptions.sessionId` 寻址。
+运行时位于 harness 之外的提供方（Claude Agent SDK、Codex app-server、具备续接能力的 ACP agent）也可以承载可继续子级：`continuable: true` 声明支持，`prepareMember` 检查路由，continuation 管理器仍然拥有进程内子 Agent。提供方再注册一条 `LlmAdapter` 路由并声明 `agentRouteDefaults`，使成员的每次模型调用都成为外部耐用会话上的一个轮次，按子级的 Session id 经 `GenerateOptions.sessionId` 寻址。
 
 `@deepseek-ai/dsh-subagent/external` 承载共享成员机制：仅追加的 JSONL 绑定存储（子会话 ↔ 外部会话，含待决提示词与已消费游标）、尾随用户提示词窗口，以及恢复规则——已完结的外部答案直接重放不重发，可证未送达的提示词重发一次，不可证的结果以 `EXTERNAL_TURN_OUTCOME_UNKNOWN` 丢弃而不冒重复投递的风险。
 
@@ -204,6 +204,8 @@ Agent 消息的权限是共享的树成员关系：发送方必须是确切在�
 
 <a id="agent-names"></a>
 ## Agent 名称
+
+父会话出现无效目录事件时，目录投影停在最后一条已接受的记录。Host 保留此前的值和序号以便诊断。完整重放成功前，名称查询、同级名称申领和祖先身份校验均拒绝使用这个目录。
 
 第 3 版目录条目随子级记录保存 `name`。第 0 至 2 版条目可以没有该字段。名称在同级中唯一，由 1–32 个小写字母、数字或连字符组成，以字母开头。`lead` 为根节点保留。`startContinuable()` 在启动流程首个 await 之前同步申领 `spec.name`，因此并发创建的同级不可能共用同一名称；非法名称以 `INVALID_AGENT_NAME` 拒绝，已占用名称以 `DUPLICATE_AGENT_NAME` 拒绝，省略时选择第一个空闲的 `agent-N`。回滚释放申领；目录提交使其持久化。成员的完整面向模型名称是从 root 起的同级名称以斜杠连接的路径——`reviewer/checker`——而位于历史未命名环节或之下的成员则报告其会话 id。会话 id 仍是路由、持久化与鉴权所用的执行身份；名称只是成员相互寻址的方式，因此 `resolveName()` 从在线 root 读取已提交目录，且不授予权限。
 
@@ -274,7 +276,7 @@ You are a delegated subagent: your permission scope was fixed when you were star
 ## 已知限制与暂缓事项
 
 - 设置 `DSH_MANAGED_DATA_MANIFEST` 的受管启动会在写入数据前登记共享的外部成员绑定文件。清单无效时拒绝初始化；保留旧根和部署批准遵循[清单与备份规则](../../util/managed-data/README.zh.md)。
-- **ACP 子 agent 仍为一次性，且无法通过追踪枚举**：ACP 运行在 parent 会话语料中没有本地 child 会话。ACP 的 `prepareContinuable` 需要在提供方专用描述符数据中持久化远端会话 id，以及逐子 agent 的继续执行能力声明，因为 ACP 的 `loadSession` 支持按子 agent 协商，而不是通过方法是否存在来确定。远程提供方还需要一份独立的 Activation 所有权约定，具备等效的经认证控制和子先于父的完全停稳保证，才能支持可继续子 agent。
+- **ACP 成员**要求配置 `resume: true`，且 ACP 端支持 `loadSession`。未启用恢复时，提供方仅处理一次性运行。
 - **模型消息只在同一棵树内流转，并随树 root 消亡**：`sendMessage()` 要求确切在线的树 root 或驻留可继续成员作为发送方，目标必须是同一棵树中的另一个成员。root 本身是合法目标但无法冷恢复：root 离场后，仍存活的成员失去树访问权，其持久化会话仍可被列出。浏览器与 Team 的 prompt 走独立的内部 Queue 适配器；只有 `interrupt()` 接受持久化 parent 地址形式的用户授权，因为停止一个轮次是幂等的且不投递任何内容。
 - **只有缺席的成员才能冷恢复**：缺席的成员目标依据其持久化创建祖先链在共享树 root 之下物化，不要求其自身创建者在线；持久化会话保留完整创建谱系，但驻留始终属于在线 root 所在进程。
 - **取消收敛期间存在唤醒缺口**：中断信号发出后、活动 driver 进入 idle 前被接受的唤醒型消息会保持排队，直到另一条唤醒发送到达。Issue #1838 负责 agent-loop 的唤醒锁存；普通会话取消也受此影响。

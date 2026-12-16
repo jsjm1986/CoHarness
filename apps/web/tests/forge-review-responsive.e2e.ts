@@ -97,7 +97,7 @@ beforeAll(async () => {
     closingIssues: [{ repository: ref.repository, number: 7, title: 'Make every phone action reachable', state: 'open', url: 'https://review.example.invalid/project/controls/issues/7' }],
     closingIssuesTruncated: false, updatedAt: '2026-01-01T00:00:00Z', closedAt: null,
   }
-  review = { headSha: head, viewer: 'reviewer', truncated: false, pendingReview: null, viewerCanReview: true, threads: [{
+  review = { headSha: head, viewer: 'reviewer', truncated: false, pendingReview: null, viewerCanReview: true, reviewEvents: ['comment', 'approve', 'request-changes'], threads: [{
     id: 'responsive-thread' as ForgeThreadId, path: 'controls.ts', side: 'R', subject: 'line',
     current: { commit: head, startLine: 2, endLine: 2 }, original: { commit: head, startLine: 2, endLine: 2 },
     diffHunk: '@@ -1,2 +1,3 @@\n export const title = "Shared controls"\n-export const target = 28\n+export const target = 44',
@@ -107,13 +107,21 @@ beforeAll(async () => {
       pending: false, url: `${url}#discussion`, viewerCanEdit: true, viewerCanDelete: true }],
   }] }
   const provider: ForgeProvider = {
-    forge: 'responsive', repositoryFromRemote: remote => remote.includes('review.example.invalid') ? ref.repository : undefined,
+    forge: 'responsive', hosts: ['review.example.invalid'], label: 'Review', changeRequestNoun: 'pull-request', repositoryFromRemote: remote => remote.includes('review.example.invalid') ? ref.repository : undefined,
     changeRequestFromUrl: target => target === url ? ref : undefined, changeRequestUrl: () => url,
     fetch: async refs => new Map(refs.map(target => [changeRequestKey(target), refuseRead
       ? { code: 'unavailable' as const, message: 'Review host is temporarily unavailable.' } : snapshot])),
     findByHead: async () => [], readiness: async () => refuseRead
-      ? { state: 'unavailable', message: 'Review host is temporarily unavailable.' } : { state: 'ready', message: null },
-    markReady: async () => { snapshot = { ...snapshot, draft: false }; actions.push('ready') },
+      ? { state: 'unavailable', signIn: null, message: 'Review host is temporarily unavailable.' } : { state: 'ready', signIn: null, message: null },
+    markReady: async (target, signal) => {
+      const confirmed = await scaffold.ctx.forge.confirmWrite({
+        host: target.repository.host, account: 'reviewer', accountId: 31,
+        args: ['--method', 'PUT', 'projects/controls/merge_requests/42'], body: '{"draft":false}',
+      }, signal)
+      if (!confirmed) return { code: 'failed', message: 'Draft retained.' }
+      snapshot = { ...snapshot, draft: false }
+      actions.push('ready')
+    },
     merge: async (_target, request) => {
       snapshot = { ...snapshot, state: 'merged', closedAt: '2026-01-01T00:02:00Z' }
       actions.push(`merge:${request.method}:${request.headSha}`)
@@ -233,6 +241,14 @@ it('reviews commits, resolves threads and submits or discards reviews through th
     await card.getByRole('button', { name: /Expand/u }).click()
     await auditWorkflowState(page, 'forge-review', 'draft-change', card, [], undefined, async () => { await assertTouchCardLayout(card) })
     await card.getByRole('button', { name: 'Ready for review', exact: true }).click()
+    const write = page.getByRole('dialog', { name: 'Confirm this GitLab write' })
+    await write.waitFor({ timeout: 5_000 })
+    expect(await write.innerText()).toContain('reviewer (#31)')
+    expect(await write.innerText()).toContain(url)
+    expect(await write.innerText()).toContain('projects/controls/merge_requests/42')
+    expect(await write.innerText()).toContain('{"draft":false}')
+    expect(snapshot.draft).toBe(true)
+    await write.getByRole('button', { name: 'Allow once' }).click()
     await expect.poll(() => snapshot.draft, { timeout: 10_000 }).toBe(false)
     await card.getByRole('button', { name: 'Merge', exact: true }).waitFor()
     await auditWorkflowState(page, 'forge-review', 'expanded-change', card)

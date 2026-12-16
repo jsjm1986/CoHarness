@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/api/gateway/README.md
 document:
-  en: 64478413e8f42d9c073441dc7e547ce5f49c1c9f
-  zh: 0be11fd9396ecd160363ee444873c6554c5b946b
+  en: c4ca67ea7cf4758d894c90bdfd449930888ba8c3
+  zh: 11216b4298759c878f632d5f3e1b955c200348d6
 /:
   en: d4c7e810df6f3279
   zh: 61495d48365178df
@@ -24,8 +24,8 @@ document:
   en: 8c71db9fe6373f6b
   zh: 70f91f6882238d4e
 /deepseek-ai-dsh-api-gateway/client-service-clientremote-ctx-key-remote:
-  en: 5011b412748c37bf
-  zh: 3a6fc90b2e486639
+  en: fd81ee093474a63e
+  zh: cd31b4b24878ca23
 /deepseek-ai-dsh-api-gateway/model-experience:
   en: 6cb309d3378f035d
   zh: 998042a02ee32850

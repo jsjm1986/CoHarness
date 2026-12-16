@@ -15,6 +15,7 @@ import { ChangeRequestCard, type ChangeRequestActions } from './ChangeRequestCar
 import { checkoutLabel } from './checkout.ts'
 import { LocalChangesCard } from './LocalChangesCard.tsx'
 import type { NS } from './locales.ts'
+import { ReviewInbox, type ReviewActions } from './ReviewInbox.tsx'
 import { RefreshGlyph } from './RefreshGlyph.tsx'
 import type { PanelSnapshot } from './source.ts'
 import { defaultExpanded, openChangeRequestOf } from './status.ts'
@@ -22,6 +23,8 @@ import css from './ForgeTab.module.css'
 
 /** Business face of the tab body. */
 export interface ForgeTabInjected {
+  /** Interactive review lists supplied by the mounted Host. */
+  readonly reviews?: ReviewActions
   /** Panel snapshot of the Session and the Host facts; the renderer binds them as `usePanel` and `useHost`. */
   readonly hooks: {
     readonly panel: HostObservable<PanelSnapshot>
@@ -135,10 +138,10 @@ function SignIn({ state, copyText, t }: {
   const { repository, readiness } = state
   if (repository === null || readiness === null || readiness.state === 'ready') return null
   const host = repository.host
-  if (readiness.state === 'unavailable') {
+  if (readiness.state !== 'unauthenticated') {
     return <div className={css.banner} role="status">{t('signin.unavailable', { host, message: readiness.message ?? '' })}</div>
   }
-  const command = repository.forge === 'github' ? `gh auth login --hostname ${host}` : undefined
+  const command = readiness.signIn?.command ?? (repository.forge === 'github' ? `gh auth login --hostname ${host}` : undefined)
   return (
     <div className={css.banner} role="status">
       <span>{t('signin.title', { host })}</span>
@@ -167,7 +170,7 @@ function SignIn({ state, copyText, t }: {
 export function ForgeTab({
   useTabInfo, sessionId, usePanel, useHost, useLocale, reconnect, refresh, remove, markReady, merge, readChecks, restore,
   rerunChecks, requestReviews, reviewerCandidates, updateBranch, openLink, copyText, copyPath,
-  reportVisible, createChangeRequest, t,
+  reportVisible, createChangeRequest, reviews, t,
 }: ForgeTabProps): ReactNode {
   const snapshot = usePanel(current => current)
   const home = useHost(facts => facts?.home)
@@ -214,6 +217,7 @@ export function ForgeTab({
   return (
     <div className={css.root} data-forge-panel="">
       {disconnected}
+      {visible && reviews !== undefined && <ReviewInbox reviews={reviews} repository={state.repository} openLink={openLink} t={t} />}
       <Checkout state={state} home={home} restore={restore} copyPath={copyPath} t={t} />
       {state.checkout.state === 'ready' && state.local === null && (
         <Button size="sm" variant="outline" onClick={() => {

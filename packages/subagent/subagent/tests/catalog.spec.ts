@@ -14,6 +14,7 @@ import {
   subagentCatalogProjectionDefinition,
 } from '../src/catalog.ts'
 import type { SubagentCatalogState } from '../src/catalog.ts'
+import { resolveAgentPath } from '../src/list-children.ts'
 
 const header: SessionHeader = {
   version: SESSION_FORMAT_VERSION,
@@ -37,7 +38,8 @@ function fact(
     | { readonly version: 0; readonly mode: 'one-shot'; readonly label?: string }
     | { readonly version: 0; readonly mode: 'continuable'; readonly label: string }
     | { readonly version: 1; readonly mode: 'unknown'; readonly label?: string }
-    | { readonly version: 2; readonly mode: 'external'; readonly label?: string } = { version: 0, mode: 'one-shot' },
+    | { readonly version: 2; readonly mode: 'external'; readonly label?: string }
+    | { readonly version: 3; readonly mode: 'external'; readonly name: string } = { version: 0, mode: 'one-shot' },
 ): SessionEvent<'subagent/catalog'> {
   return {
     type: 'subagent/catalog',
@@ -144,17 +146,30 @@ describe('subagent catalog projection', () => {
     { version: 9, childId: 'child', childCreatedAt: 0, mode: 'one-shot' },
     { version: 0, childId: 'child', childCreatedAt: 0, mode: 'continuable' },
     { version: 0, childId: 'child', childCreatedAt: -1, mode: 'one-shot' },
-  ])('refuses to restore a catalog containing an invalid fact: %j', async (data) => {
+  ])('stops at the accepted prefix and refuses name lookup after an invalid fact: %j', async (data) => {
     const ctx = new Context()
     try {
       await ctx.plugin(SessionStore)
       await ctx.plugin(SessionProjectionRegistry)
       ctx.sessionProjections.register(subagentCatalogProjectionDefinition)
       const events = [
-        fact(0, 'valid-child', 0, { version: 0, mode: 'one-shot' }),
+        fact(0, 'valid-child', 0, { version: 3, mode: 'external', name: 'first' }),
         { type: 'subagent/catalog', seq: SessionSeq(1), time: 0, data } as unknown as SessionEvent,
+        fact(2, 'later-child', 2, { version: 3, mode: 'external', name: 'later' }),
       ]
-      expect(() => ctx.sessionProjections.restore({}, events, SessionLogOffset(0), header, SessionLogOffset(0))).toThrow(z.ZodError)
+      expect(() => fold(events)).toThrow(z.ZodError)
+      const { checkpoint, snapshot } = ctx.sessionProjections.restore({}, events, SessionLogOffset(0), header, SessionLogOffset(0))
+      expect(snapshot.error).toBeInstanceOf(z.ZodError)
+      expect(snapshot.asOfSeq).toBe(2)
+      expect(snapshot.meta.subagentCatalog).toMatchObject({ error: true, seq: 0 })
+      expect(checkpoint.subagentCatalog).toEqual({ ver: 4, seq: 0, val: fold(events.slice(0, 1)) })
+      expect(snapshot.values.subagentCatalog).toEqual([{ id: 'valid-child', createdAt: 0, mode: 'external', name: 'first' }])
+      const session = ctx.sessions.create(header.id)
+      session.append('subagent/catalog', fact(0, 'valid-child', 0, { version: 3, mode: 'external', name: 'first' }).data)
+      expect(await resolveAgentPath(ctx, header.id, 'first')).toBe('valid-child')
+      session.append('subagent/catalog', data as never)
+      expect(() => ctx.sessionProjections.stateOf(session, 'subagentCatalog')).toThrow(z.ZodError)
+      expect(await resolveAgentPath(ctx, header.id, 'first')).toBeUndefined()
     } finally {
       await ctx.fiber.dispose()
     }

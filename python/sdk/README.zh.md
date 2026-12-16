@@ -43,7 +43,11 @@ print(result.final_response)
 
 `DeepSeekHarness` 延迟启动运行时，并在调用 `close()` 或退出上下文管理器前复用该进程。首次 profile 握手通过 `initialize_timeout_seconds` 使用独立的 30 秒默认上限；普通轮次在未设置 `request_timeout_seconds` 时仍不设上限。设置该参数后，`Session.run()` 对查询回执和完成通知使用同一个本地等待期限。超时会释放订阅和会话锁。超时信息包含保留的运行时诊断。`cwd` 是 agent workspace；`runtime_cwd` 独立选择子进程工作目录。两者都会在启动前转成绝对路径。`provider`、`model`、可选的 `reasoning_effort` 和可选的正整数 `max_tokens` 通过 JSON-RPC 初始化发送。子进程环境继承启动进程的环境；`base_url` 与 `api_key` 会显式覆盖其中的 `DEEPSEEK_BASE_URL` 与 `DEEPSEEK_API_KEY`。输入行、挂起请求、入站请求、通知和输出都受 `HarnessConfig` 限制；初始化、请求和关闭超时必须是 SDK 计时器范围内的正有限秒数。
 
+要将运行时诊断与客户端对应起来，可将 `deepseek_harness.runtime` 日志级别设为 `INFO`。每行标准错误日志都带有运行时进程 ID。客户端也会保留最近的标准错误输出供故障排查。
+
 `harness.resume_session(saved_session_id)` 恢复持久化历史，并返回可调用 `run()` 的 `Session`。请保存原会话 id，并沿用其 `dsh_home` 和工作区。恢复会保留存储的目录、修复最后一个被中断的轮次，且不发送新输入。会话缺失、不可读、不兼容或被占用时会抛出异常，不创建替代会话。`start_session(id)` 只打开惰性句柄，不会请求持久化恢复。此 API 不恢复 shell、浏览器或其他外部进程。
+
+使用 `harness.resume_session(saved_session_id, {"permission_mode": "read-only"})` 可在恢复的工作运行前切换权限预设。省略该选项时保留原权限。指定 `profile="sdk-preset"` 可沿用[会话级智能体预设](../../packages/bundle/sdk-preset/README.zh.md)。
 
 ```py
 with DeepSeekHarness(dsh_home="/absolute/path/to/saved-home") as harness:
@@ -81,6 +85,8 @@ with DeepSeekHarness(
 使用 `profile="sdk-minimal"` 选择独立的精简配置。由 `model` 参数指定运行时模型，也可以使用适配器建议目录之外的模型 ID。该配置包含按平台选择的持久 shell、本地执行、JSONL 会话、本地文件系统服务与工作目录控制。文件工具启用图片读取，关闭文本读取、写入和编辑。完整的 `sdk` 和 `web` 配置另提供更多工具、设置、托管凭据及遥测。
 
 ## 结果与通知
+
+向 `harness.run`、`session.run` 或 `client.session_prompt` 传入 `time_zone="Asia/Singapore"`，可为本次提示指定 UTC 或 IANA 区域时区。省略时不发送时区，原生命令也不记录提示时区。
 
 即使响应已经到达，通知回调抛出的异常也会传给调用方，包括回调抛出的 `queue.Empty`。
 

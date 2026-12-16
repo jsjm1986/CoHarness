@@ -1,4 +1,5 @@
 /** Right-Sidebar presentation of an existing subagent Conversation. */
+import { canShareSession } from '@deepseek-ai/dsh-client-runtime/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type {
   ISessions, SessionId,
@@ -18,6 +19,32 @@ export const SUBAGENT_CHAT_ID = '@deepseek-ai/dsh-client-ui-subagent'
 
 /** Resource-address prefix for an embedded Session chat. */
 export const SUBAGENT_CHAT_ADDRESS = 'dsh-resource://subagentchat/session/'
+
+/**
+ * Identify an ordinary Session in one right sidebar without assigning it a
+ * synthetic subagent address. The owner is checked again when the tab mounts.
+ * @param sessionId - ordinary Session to retain.
+ * @param hostSessionId - Session whose sidebar owns the tab.
+ * @returns canonical resource within the existing chat tab type.
+ */
+export function sessionChatAddress(sessionId: SessionId, hostSessionId: SessionId): string {
+  return `${SUBAGENT_CHAT_ADDRESS}${encodeURIComponent(sessionId)}?${new URLSearchParams({ mode: 'ordinary', host: hostSessionId })}`
+}
+
+function ordinaryTarget(value: string) {
+  if (!value.startsWith(SUBAGENT_CHAT_ADDRESS)) return
+  const url = new URL(value)
+  const host = url.searchParams.get('host') as SessionId | null
+  if (!host || url.searchParams.get('mode') !== 'ordinary') return
+  let id: SessionId
+  try {
+    id = decodeURIComponent(url.pathname.slice('/session/'.length)) as SessionId
+  } catch {
+    // Invalid percent escapes cannot address a tab.
+    return
+  }
+  if (id && id !== host && sessionChatAddress(id, host) === value) return { id, host }
+}
 
 /** Parsed Sidebar chat resource address: the chat target and the Session hosting the tab. */
 export interface SubagentChatTarget {
@@ -113,6 +140,13 @@ export interface SidebarChatTabInjected {
  * @param signal - the tab occurrence lifetime.
  */
 async function pinSubagentChat(sessions: ISessions, contentId: string, signal: AbortSignal): Promise<void> {
+  const ordinary = ordinaryTarget(contentId)
+  if (ordinary !== undefined) {
+    if (!canShareSession(sessions, ordinary.id, ordinary.host)) throw new Error('Sidebar session unavailable')
+    const reference = sessions.retain(ordinary.id, { source: 'sidebarChat', signal })
+    signal.addEventListener('abort', () => { reference.release() }, { once: true })
+    return
+  }
   const target = parseSubagentChatAddress(contentId)
   if (target === undefined) return
   await sessions.refreshSubagents(target.address.parentSessionId)
@@ -145,16 +179,16 @@ export type SidebarChatTabProps =
 /** Bind a chat address's child Session around its Conversation slot. */
 export function SidebarChatTab({ useTabInfo, pinSubagentChat, SessionProvider, renderSlot }: SidebarChatTabProps) {
   const { tab } = useTabInfo()
-  const [ready, setReady] = useState(false)
+  const [ready, setReady] = useState<string>()
   const address = tab.navigation.address
   useEffect(() => {
     let live = true
     void pinSubagentChat(address, tab.signal).then(() => {
-      if (live) setReady(true)
-    })
+      if (live && !tab.signal.aborted) setReady(address)
+    }).catch(() => { if (live) setReady(undefined) })
     return () => { live = false }
   }, [address, tab.signal, pinSubagentChat])
-  const child = ready ? parseSubagentChatAddress(address)?.address.childSessionId : undefined
+  const child = ready === address ? ordinaryTarget(address)?.id ?? parseSubagentChatAddress(address)?.address.childSessionId : undefined
   return (
     <div className={css.root} data-sidebar-chat="">
       {child === undefined
@@ -194,9 +228,14 @@ export function registerSidebarChat(ctx: Context, t: TranslateNS<typeof NS>): vo
     kind: 'subagentchat',
     patterns: [`${SUBAGENT_CHAT_ADDRESS}**`],
     priority: 'builtin',
-    canOpen: address => parseSubagentChatAddress(address) !== undefined,
-    resourceSession: address => parseSubagentChatAddress(address)?.hostSessionId,
+    canOpen: address => ordinaryTarget(address) !== undefined || parseSubagentChatAddress(address) !== undefined,
+    resourceSession: address => ordinaryTarget(address)?.host ?? parseSubagentChatAddress(address)?.hostSessionId,
     title: (address) => {
+      const ordinary = ordinaryTarget(address)
+      if (ordinary !== undefined) {
+        const row = canShareSession(sessions, ordinary.id, ordinary.host) ? sessions.list.getSnapshot().byId[ordinary.id] : undefined
+        return row?.displayTitle ?? t('sidebar.chat')
+      }
       const child = parseSubagentChatAddress(address)?.address.childSessionId
       return child === undefined
         ? t('sidebar.chat')

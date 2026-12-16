@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/tool-catalog.md
 document:
-  en: 72735897c1b8eb8c84db27b3e2ba1cd8b144218f
-  zh: 0fc61f1c198e215f096fb93ed75227e67be2027f
+  en: 70fbfcaad2becd8bb2adb85ceec4847d5fa65b05
+  zh: b4419dd74bd7f427ade382a9ae541ae6f80c9a0e
 /:
   en: 0be8ffbf23193557
   zh: ce2c69aa86875171
@@ -12,8 +12,8 @@ document:
   en: ddbe8316ec6b1363
   zh: b2d705c03641df84
 /tool-schema-catalog/tool-package-map:
-  en: b0de7df5f2ac8dc8
-  zh: f865410b4636b024
+  en: d20d678359312b43
+  zh: 65dbd81026b45217
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762
@@ -69,8 +69,8 @@ document:
   en: 8c8643ef46fd075f
   zh: 8c8643ef46fd075f
 /tool-schema-catalog/deepseek-ai-dsh-tool-executor-ptc/run-code:
-  en: 9c6691443b5472da
-  zh: e8e0f71a23495620
+  en: 92335720bb8ac84a
+  zh: 207f9d9b38e86746
 /tool-schema-catalog/deepseek-ai-dsh-plan-mode:
   en: b500b530845e26a9
   zh: b500b530845e26a9
@@ -98,12 +98,9 @@ document:
 /tool-schema-catalog/deepseek-ai-dsh-tool-cordis:
   en: 76c7c62f9029b6f5
   zh: 76c7c62f9029b6f5
-/tool-schema-catalog/deepseek-ai-dsh-tool-cordis/cordis-inspect-list:
-  en: 594e5b42047969cc
-  zh: 72189ca21345c210
-/tool-schema-catalog/deepseek-ai-dsh-tool-cordis/cordis-inspect-query:
-  en: f9c7ed137a044ae3
-  zh: 38fc97e9787f189b
+/tool-schema-catalog/deepseek-ai-dsh-tool-cordis/cordis-inspect:
+  en: 603d2239fe6c2128
+  zh: e78fe04c55d17217
 /tool-schema-catalog/deepseek-ai-dsh-tool-cordis/cordis-inspect-self:
   en: 355ee1750a66d15c
   zh: 9932bbecfdffbc83
@@ -225,8 +222,20 @@ document:
   en: 9bd3dd4c02b5c8b1
   zh: aeb2e9e69618060d
 /tool-schema-catalog/deepseek-ai-dsh-tool-memory/memory-search:
-  en: dcbbeef359afb491
-  zh: bf2fb0a197afe1c1
+  en: 44010e7d81c6f9c2
+  zh: 94042f6417ceeba0
+/tool-schema-catalog/deepseek-ai-dsh-tool-document:
+  en: aa478f8af83beda6
+  zh: aa478f8af83beda6
+/tool-schema-catalog/deepseek-ai-dsh-tool-document/document-convert:
+  en: 5151990d020481ad
+  zh: 2e470caa3605244a
+/tool-schema-catalog/deepseek-ai-dsh-tool-document/document-recalculate:
+  en: ef9a10084bff2772
+  zh: f66a1b23a60203b4
+/tool-schema-catalog/deepseek-ai-dsh-tool-document/document-render:
+  en: 6a0430470f18cf94
+  zh: b5ee06644a7b217d
 /tool-schema-catalog/deepseek-ai-dsh-tool-office:
   en: 8b0373f31520efe7
   zh: 8b0373f31520efe7
@@ -237,8 +246,8 @@ document:
   en: 27a0ac973b1b9387
   zh: 6d9ae04d814db209
 /tool-schema-catalog/deepseek-ai-dsh-tool-office/office-render:
-  en: 3f08fa859bc35c71
-  zh: 13e259d3621b97d5
+  en: 200d155c2fe01837
+  zh: 8331aef5fd136912
 /tool-schema-catalog/deepseek-ai-dsh-tool-ralph:
   en: 45bd083870e2c92d
   zh: 45bd083870e2c92d
@@ -336,14 +345,23 @@ document:
   en: 1bdc4627ca4fff29
   zh: 1bdc4627ca4fff29
 /tool-schema-catalog/deepseek-ai-dsh-tool-working-directory/working-directory:
-  en: a6bf27cadbb37a2e
-  zh: ad59922fd0f37d00
+  en: 2a1188b2f3d0ea48
+  zh: 4603b1d9b2725907
+/tool-schema-catalog/deepseek-ai-dsh-experimental-tool-verify-host:
+  en: 9894925ead6321f7
+  zh: 9894925ead6321f7
+/tool-schema-catalog/deepseek-ai-dsh-experimental-tool-verify-host/verify-on-host:
+  en: cd4ff0120ab66a56
+  zh: 1714addedad34b97
 /tool-schema-catalog/deepseek-ai-dsh-experimental-tool-worktree:
   en: d5f5679abe86e316
   zh: d5f5679abe86e316
-/tool-schema-catalog/deepseek-ai-dsh-experimental-tool-worktree/create-worktree:
-  en: 3cf89e31f011ae9b
-  zh: e4fa627b78435d71
+/tool-schema-catalog/deepseek-ai-dsh-experimental-tool-worktree/enter-worktree:
+  en: fb9a393b6fe3523f
+  zh: 02de205e99537ef2
+/tool-schema-catalog/deepseek-ai-dsh-experimental-tool-worktree/exit-worktree:
+  en: 83c97e1fb7f1f727
+  zh: 338d477a96a64472
 /tool-schema-catalog/deepseek-ai-dsh-tool-workflow:
   en: bb38a9d29f46563c
   zh: bb38a9d29f46563c

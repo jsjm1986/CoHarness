@@ -12,6 +12,7 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import type { AgentCancelCause, Session, SessionEvent, SessionSeq, UserMessage } from '@deepseek-ai/dsh-session'
 export type { AgentCancelCause } from '@deepseek-ai/dsh-session'
+import type { ModelSelection } from './model-selection.ts'
 import type { Agent, InboxTarget } from './types.ts'
 export type { Agent } from './types.ts'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -345,6 +346,7 @@ declare module '@deepseek-ai/cordis' {
      * `next()` preserves the current messages.
      * @param payload.agent - the agent proposing the step.
      * @param payload.messages - messages removed from the inbox for this step.
+     * @param payload.modelSelection - route captured before step admission, absent on standalone hook calls.
      * @param payload.fromHistory - true when admission uses committed history and leaves the inbox untouched.
      * @param payload.turn - the turn that will own the step.
      * @param payload.step - the step proposed by the loop.
@@ -352,7 +354,7 @@ declare module '@deepseek-ai/cordis' {
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
      * @mode waterfall
      */
-    'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; fromHistory?: true; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
+    'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; modelSelection?: Readonly<ModelSelection>; fromHistory?: true; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
     /**
      * Decide whether the proposed step may consume its inbox. A parked step leaves
      * both inboxes intact. History enters the step using already committed inputs.

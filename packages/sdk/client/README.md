@@ -28,6 +28,8 @@ The public launch options select `dshBin`, a runtime `profile` (default `sdk`), 
 <a id="deepseekharness"></a>
 ## DeepSeekHarness
 
+Call `session.run(input, { timeZone: "Asia/Singapore" })` to report the user’s zone for one prompt. `harness.run` accepts the same option and `client.prompt` takes it in the third argument. The SDK sends no zone by default and does not reuse an earlier value.
+
 ```ts
 import { DeepSeekHarness } from '@deepseek-ai/dsh-sdk-client'
 
@@ -45,6 +47,8 @@ console.log(result.finalResponse)
 The subprocess starts lazily on first use and stays owned by the instance across `run()` calls; `close()` (or `await using`) is required so the child is always reaped. `start()` memoizes the `initialize` handshake (the workspace cwd — resolved absolute before it crosses the wire — plus the provider/model route and optional positive `maxTokens` output cap); a failed handshake reaps the runtime and swaps in a fresh client, so a later call retries with a new subprocess (until `close()`, which is terminal). The cap applies to each root-agent request and is inherited by in-process descendants; compaction plugins own their separate summary limits. `session(id?)` opens a named or fresh session handle.
 
 `await harness.resumeSession(savedId)` restores a persisted session from the configured `dshHome` and returns a `HarnessSession` ready for `run()`. Save the original session id and reuse its home and workspace. Restoration preserves conversation history and its directory, repairs an interrupted final turn, and sends no new input. Missing, unreadable, incompatible, or occupied sessions reject without creating a replacement. `session(id)` remains a lazy handle for an in-process session; it does not request persisted restoration. Shell, browser, and other external processes are not restored by this API.
+
+To change permissions before any restored work runs, pass `await harness.resumeSession(savedId, { permissionMode: "read-only" })`. Omit the option to preserve the saved permission preset. Use `profile: "sdk-preset"` for [per-session tools and instructions](../../bundle/sdk-preset/README.md).
 
 `run(input, { sessionId?, onNotification? })` accepts text or `SdkPromptContentBlock[]` and routes both through `session/query`. Text whose first block opens with a registered command executes it natively and returns its command result at `session.query.completed`; other input owns one activity interval — it queues the prompt, waits until its `MessageId` appears in an `agent/inbox/spliced` notification confirming inbox admission, then collects through the next whole-agent `idle`. The Session checkpoint policy controls when an admitted prompt reaches storage. Both paths return `RunResult { sessionId, finalResponse, finishReason, events, notifications }`. `finalResponse` is the last committed root-session assistant text in that interval, not a response causally assigned to the prompt; steering, injected context, and other queued work may contribute before idle. `events` contains root-session events, while `notifications` also contains descendants discovered from `subagent.started`, all in wire order. A command completion without its matching `command/run`/`command/done` lifecycle raises `SdkProtocolError`; routing, transport loss, timeout, and protocol violations reject without retrying as prompts, while model outcomes remain observable in the event stream without being attributed to one input. For literal slash text, `HarnessClient.prompt()` still queues an ordinary prompt.
 

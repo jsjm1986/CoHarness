@@ -131,6 +131,35 @@ function throwUnknown(value: unknown): never {
 }
 
 describe('the session-persistence Agent Note: AgentLoop factory create/resume', () => {
+  it('creates through the caller registry and refuses a stale prepared restore before publishing', async () => {
+    const { ctx } = await persistentHarness(new MockAdapter([]))
+    try {
+      const sessionId = SessionId('prepared-data')
+      const data = ctx.sessionData.create(sessionId)
+      await expect(ctx.agents.createFromData(data, { mode: 'restore' })).rejects.toThrow('does not match')
+      const first = await ctx.agents.createFromData(data, { mode: 'create' })
+      first.agent.inject(createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'test' } }))
+      await first.dispose()
+      const reader = await ctx.sessionPersistence.open(sessionId, 'read')
+      const { events, eventState } = await reader.read()
+      await reader.close()
+      const prepared = ctx.sessionData.restore(sessionId, {
+        seed: [...events], eventState, inheritedEventCount: reader.inheritedEventCount, meta: structuredClone(reader.header),
+      })
+      const resumed = await ctx.agents.createFromData(prepared, { mode: 'restore' })
+      resumed.agent.inject(createUserMessage({ content: [{ type: 'text', text: 'later' }], source: { kind: 'test' } }))
+      await resumed.dispose()
+      const committed = await readStoredEvents(ctx, sessionId)
+      await expect(ctx.agents.createFromData(prepared, { mode: 'restore' })).rejects.toThrow('changed after')
+      expect(ctx.agents.get(sessionId)).toBeUndefined()
+      expect(ctx.sessions.get(sessionId)).toBeUndefined()
+      expect(await readStoredEvents(ctx, sessionId)).toEqual(committed)
+      await (await ctx.agents.resume({ resumeSessionId: sessionId })).dispose()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('normalizes a non-Error resume publication failure for rollback and releases the write handle', async () => {
     const sessionId = SessionId('unknown-resume-failure-s')
     const root = await persistSession(sessionId)

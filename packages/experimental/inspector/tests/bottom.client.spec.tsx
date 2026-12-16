@@ -37,7 +37,10 @@ async function setup(hostOnly = false) {
   await expect.poll(() => runtime.ctx.shortcuts.config.getSnapshot().status).toBe('ready')
   await runtime.declare({ 'shell.bottom': { kind: 'single', scope: 'root' } })
   const plugin = hostOnly ? { apply: applyInspector }
-    : { inject: ['locale', 'shortcuts', 'slots'], apply: (ctx: typeof runtime.ctx) => { registerInspectorPage(ctx, sourceId) } }
+    : {
+      inject: ['locale', 'shortcuts', 'slots'],
+      apply: (ctx: typeof runtime.ctx) => { registerInspectorPage(ctx, sourceId, 'api/experimental-inspector/bootstrap') },
+    }
   const provider = await runtime.mount(plugin)
   await expect.poll(() => runtime.ctx.shortcuts.catalog.getSnapshot().find(row => row.id === ID)).toBeDefined()
   const body = runtime.renderSlot('shell.bottom', {})
@@ -74,6 +77,45 @@ function press(target: EventTarget = window, options: KeyboardEventInit = {}) {
   act(() => { target.dispatchEvent(event) })
   return event
 }
+
+it('offers only validated local CPU profile links in the explicitly enabled tab', async () => {
+  vi.stubGlobal('__DSH_INSPECTOR_STALLS__', true)
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json([{ id: '1', durationMs: 120, capturedAt: 123456 }]))
+    .mockResolvedValueOnce(Response.json([{ id: '../invalid', durationMs: 120, capturedAt: 123456 }]))
+  vi.stubGlobal('fetch', fetch)
+  const { body } = await setup()
+  press()
+  const tab = await body.view.findByRole('button', { name: 'Main thread stalls' })
+  act(() => { tab.click() })
+  const link = await body.view.findByRole('link')
+  expect(link.getAttribute('href')).toBe('api/experimental-inspector/bootstrap/stalls/1')
+  expect(link.getAttribute('download')).toBe('stall-1.cpuprofile')
+  act(() => { body.view.getByRole('button', { name: 'Refresh captures' }).click() })
+  await body.view.findByText('Capture records require an authenticated local browser.')
+  expect(body.view.queryByRole('link')).toBeNull()
+})
+
+it('mounts only the selected extension tab, and releases it on collapse and unload', async () => {
+  const { runtime, body } = await setup()
+  const remove = runtime.slots.register({
+    name: 'devtools.bottom.tab', id: 'slots', label: 'Slots',
+  }, () => <div data-slot-body="">Details</div>)
+  press()
+  const selector = '[data-slot-body]'
+  expect(body.container.querySelector(selector)).toBeNull()
+  const tab = await body.view.findByRole('button', { name: 'Slots' })
+  act(() => { tab.click() })
+  expect(body.container.querySelector(selector)?.textContent).toBe('Details')
+  expect(body.container.querySelector('iframe')?.hidden).toBe(true)
+  press()
+  expect(body.container.querySelector(selector)).toBeNull()
+  press()
+  expect(body.container.querySelector(selector)).not.toBeNull()
+  await act(async () => { remove(); await Promise.resolve() })
+  expect(body.container.querySelector(selector)).toBeNull()
+  expect(body.container.querySelector('iframe')?.hidden).toBe(false)
+})
 
 it('opens on Mod+Shift+Period without a Session or Sidebar and retains the iframe while collapsed', async () => {
   const { runtime, body } = await setup()

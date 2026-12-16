@@ -6,7 +6,7 @@
  * region-slot content) ride the owner props. Session facts
  * (running/removed/promptError) are self-selected via useSession. */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
@@ -238,7 +238,7 @@ function observeToolRow(element: HTMLDivElement | null): (() => void) | undefine
 export type InputBarProps = ComposerBarProps
 
 export const InputBar = memo(function InputBar({
-  useSession, useInput, inputActions, keyboard, onFirstEditablePaint,
+  useSession, useInput, inputActions, renderSlotChain, keyboard, onFirstEditablePaint, dropSession,
   addImages, addDocuments, removeImage, removeDocument, retryDocument, draftImages,
   toggleCommandMenu, stop, command, t,
   renderSlot, useBusyEnter, useNotices, useLexicon, useMenuLauncher, useDocuments,
@@ -602,8 +602,30 @@ export const InputBar = memo(function InputBar({
         }
       }
     }
+    const plainNavigation = !composing && !machineBusy && !locked && !e.ctrlKey && !e.altKey && !e.metaKey
+    if (plainNavigation && (e.key === 'Home' || e.key === 'End') && /^Mac/.test(navigator.platform)) {
+      e.preventDefault()
+      const el = e.currentTarget
+      const backwards = el.selectionDirection === 'backward'
+      const focus = backwards ? el.selectionStart : el.selectionEnd
+      const anchor = backwards ? el.selectionEnd : el.selectionStart
+      const end = draft.indexOf('\n', focus)
+      const caret = e.key === 'Home' ? draft.slice(0, focus).lastIndexOf('\n') + 1 : end < 0 ? draft.length : end
+      const from = e.shiftKey ? anchor : caret
+      el.setSelectionRange(Math.min(from, caret), Math.max(from, caret), from > caret ? 'backward' : 'forward')
+      revealCaret(caret)
+      keyboard.track(draft, caret)
+      return
+    }
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-      if (keyboard.arbitrate(e.key === 'ArrowUp' ? 'up' : 'down', composing) === 'consumed') e.preventDefault()
+      const decision = keyboard.arbitrate(e.key === 'ArrowUp' ? 'up' : 'down', composing)
+      if (decision === 'consumed') e.preventDefault()
+      const el = e.currentTarget
+      if (decision === 'pass' && plainNavigation && !e.shiftKey && el.selectionStart === draft.length
+        && el.selectionEnd === draft.length && keyboard.recallHistory(e.key === 'ArrowUp' ? 'older' : 'newer')) {
+        e.preventDefault()
+        restoreCaret(el, keyboard.snapshot.draft.length)
+      }
       return
     }
     if (e.key === 'Tab') {
@@ -791,6 +813,22 @@ export const InputBar = memo(function InputBar({
     intakeFiles(files)
   }
 
+  const hintId = useId()
+  const hintRef = useRef<HTMLDivElement>(null)
+  const [customHint, setCustomHint] = useState(false)
+  const hintSession = !locked && !machineBusy && !canSteerQueue && draft === '' ? sessionId : undefined
+  useLayoutEffect(() => {
+    const node = hintRef.current
+    if (!node) return
+    const sync = () => { setCustomHint(node.textContent.trim() !== '') }
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(node, { childList: true, subtree: true, characterData: true })
+    return () => { observer.disconnect() }
+  }, [hintSession])
+  const sessionDrop = useRef<AbortController | null>(null)
+  useEffect(() => () => { sessionDrop.current?.abort() }, [active, locked, sessionId, machineBusy])
+  const sessionMime = 'application/x-dsh-session'
   const canAcceptDrop = active && (subagent === null || continuable) && !locked && !machineBusy
     && (addImages !== undefined || addDocuments !== undefined)
 
@@ -1028,6 +1066,24 @@ export const InputBar = memo(function InputBar({
       <div
         ref={cardRef}
         className={clsx(css.card, workspaceTrigger && css.cardWorkspaceTrigger)}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes(sessionMime)) return
+          event.preventDefault()
+          event.stopPropagation()
+          event.dataTransfer.dropEffect = active && !locked && !machineBusy && dropSession !== undefined ? 'copy' : 'none'
+        }}
+        onDrop={(event) => {
+          if (!event.dataTransfer.types.includes(sessionMime)) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (!active || locked || machineBusy || dropSession === undefined) return
+          sessionDrop.current?.abort()
+          const controller = new AbortController()
+          sessionDrop.current = controller
+          const editor = inputRef.current
+          const offset = editor !== null && document.activeElement === editor ? editor.selectionEnd : input.draft.length
+          void dropSession(event.dataTransfer.getData(sessionMime), offset, controller.signal)
+        }}
         data-composer-card
         onClick={workspaceTrigger ? onRequestWorkspace : undefined}
         onPointerDown={workspaceTrigger ? (e) => { e.stopPropagation() } : undefined}
@@ -1071,6 +1127,9 @@ export const InputBar = memo(function InputBar({
             >
               {backdrop}
             </div>
+            {hintSession !== undefined && <div ref={hintRef} id={hintId} className={css.placeholder} data-composer-placeholder="">
+              {renderSlotChain('conversation.input.placeholder', { sessionId: hintSession }, { fallback: null })}
+            </div>}
             <textarea
               ref={inputRef}
               className={css.input}
@@ -1079,6 +1138,7 @@ export const InputBar = memo(function InputBar({
               readOnly={machineBusy || workspaceTrigger}
               enterKeyHint={landscapeSendKey && !workspaceTrigger ? 'send' : undefined}
               aria-label={workspaceTrigger ? t('hero.chooseWorkspace') : undefined}
+              aria-labelledby={hintSession !== undefined && customHint ? hintId : undefined}
               aria-haspopup={workspaceTrigger ? 'menu' : undefined}
               aria-expanded={workspaceTrigger ? workspacePickerOpen : undefined}
               data-phase={input?.phase ?? 'inert'}

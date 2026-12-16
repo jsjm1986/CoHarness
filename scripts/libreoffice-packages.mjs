@@ -12,6 +12,9 @@ import { isAbsolute, join, relative, sep } from 'node:path'
  */
 export function selectOfficeEngine(manifest, target) {
   const native = `${target.platform}-${target.arch}`
+  if (target.platform === 'linux' && Object.hasOwn(manifest.optionalDependencies ?? {}, `@deepseek-ai/libreoffice-kit-${native}-glibc`)) {
+    return `${native}-glibc`
+  }
   return Object.hasOwn(manifest.optionalDependencies ?? {}, `@deepseek-ai/libreoffice-kit-${native}`) ? native : 'wasm'
 }
 

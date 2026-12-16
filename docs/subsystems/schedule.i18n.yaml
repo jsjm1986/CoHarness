@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/schedule.md
 document:
-  en: 8d8b965e3f06dc0c2e7872d917e832bedad6d716
-  zh: 5f99eb058c0a70ec1d8bd549a8307a4aa3f5277f
+  en: c8cb359fdc4a5918a39fc85151a858f47fb9c557
+  zh: 65bfd6e18d974550c45b3e268295f811f27d7b79
 /host-wide-schedule:
   en: 71c4686e65a7c7f9
   zh: dfba124c28db2f63

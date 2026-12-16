@@ -33,6 +33,9 @@
       "path": "../../session/session-persistence"
     },
     {
+      "path": "../../fs/fs"
+    },
+    {
       "path": "../../../vendor/cordis"
     },
     {

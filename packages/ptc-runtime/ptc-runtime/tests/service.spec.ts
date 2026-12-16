@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { PtcRuntime, PtcRuntimeError } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcRunRequest, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
 
 /**
@@ -39,6 +40,13 @@ async function setup() {
 }
 
 describe('PtcRuntime service seam', () => {
+  it('keeps the rejection code and cause on the error used by tool results', () => {
+    const cause = new Error('state owner is active')
+    const error = new PtcRuntimeError('conflict', 'PTC_RUNTIME_CONFLICT', { cause })
+    expect(error).toBeInstanceOf(HarnessError)
+    expect(error).toMatchObject({ name: 'PtcRuntimeError', code: 'PTC_RUNTIME_CONFLICT', cause })
+  })
+
   it('registers as ctx.ptcRuntime and serves the abstract API', async () => {
     const { runtime } = await setup()
     expect(runtime.language).toBe('typescript')

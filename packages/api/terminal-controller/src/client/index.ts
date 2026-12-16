@@ -8,7 +8,7 @@ import { TerminalView, terminalIssueOf, type TerminalInputChannelFactory, type T
 import { openWebSocketTerminalInputChannel } from './input-channel.ts'
 import { createSnapshotStore, parseClientSessionKey, sessionPersistenceKey, type SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import type { TerminalShell, WebTerminalId, WebTerminalInfo } from '../types.ts'
+import type { AgentTerminalId, AgentTerminalInfo, TerminalShell, WebTerminalId, WebTerminalInfo } from '../types.ts'
 import { preferredShell, rememberShell } from './shell-preference.ts'
 import { TerminalCloseRequests, type TerminalCloseRequest } from './close-requests.ts'
 import { TerminalWindowHold } from './retention.ts'
@@ -30,6 +30,20 @@ export interface TerminalIdentitySource {
   key(sessionId: SessionId): string | undefined
   /** Observe ownership changes; callbacks also run when previously unknown identity becomes available. */
   subscribe(listener: () => void): () => void
+}
+
+/** Session- and account-bound operations on persistent Agent PTYs. No input is stored or retried. */
+export interface AgentTerminalControls {
+  /** Notify the surface when its account no longer owns this Session. */
+  readonly onRevoke: (close: () => void) => () => void
+  /** Read available Agent terminals. */
+  readonly list: (signal: AbortSignal) => Promise<readonly AgentTerminalInfo[]>
+  /** Read one terminal's bounded output. */
+  readonly read: (id: AgentTerminalId, signal: AbortSignal) => Promise<string>
+  /** Send operator input and retain control. */
+  readonly write: (id: AgentTerminalId, data: string, signal: AbortSignal) => Promise<void>
+  /** Explicitly relinquish control of this terminal. */
+  readonly handBack: (id: AgentTerminalId, signal: AbortSignal) => Promise<boolean>
 }
 
 /** Host-discovered shell menu with the browser's remembered available choice. */
@@ -120,6 +134,37 @@ export class ClientTerminals extends Service {
       void view.refresh()
     }
     return view
+  }
+
+  /**
+   * Open the Agent terminal controls for the currently verified account.
+   * @param sessionId - Session containing the Agent's terminal.
+   * @returns operations bound to that account, or undefined when unavailable.
+   */
+  agentControls(sessionId: SessionId): AgentTerminalControls | undefined {
+    const identity = this.identity.key(sessionId)
+    const { agentTerminals, agentOutput, agentInput, handBack } = this.remote
+    if (identity === undefined || agentTerminals === undefined || agentOutput === undefined
+      || agentInput === undefined || handBack === undefined) return undefined
+    const owns = (): boolean => !this.disposed && this.identity.key(sessionId) === identity
+    const current = async <T>(
+      signal: AbortSignal, send: () => Promise<{ ok: true; value: T } | { ok: false; error: unknown }>,
+    ): Promise<T> => {
+      signal.throwIfAborted()
+      if (!owns()) throw new Error('Terminal ownership changed')
+      const result = await send()
+      signal.throwIfAborted()
+      if (!owns()) throw new Error('Terminal ownership changed')
+      if (!result.ok) throw result.error
+      return result.value
+    }
+    return {
+      onRevoke: close => this.identity.subscribe(() => { if (!owns()) close() }),
+      list: signal => current(signal, () => agentTerminals(sessionId, signal)),
+      read: (id, signal) => current(signal, () => agentOutput(sessionId, id, signal)),
+      write: (id, data, signal) => current(signal, () => agentInput(sessionId, id, data, signal)),
+      handBack: (id, signal) => current(signal, () => handBack(sessionId, id, signal)),
+    }
   }
 
   /**

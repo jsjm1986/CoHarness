@@ -13,7 +13,7 @@ import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { turnBoundaryProjectionDefinition } from '@deepseek-ai/dsh-agent-loop'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
@@ -28,7 +28,7 @@ import * as ToolBash from '@deepseek-ai/dsh-tool-bash'
 import * as BashEnvPlugin from '@deepseek-ai/dsh-shell-env'
 import { processOutcome } from '../src/background.ts'
 import { renderJobRead, renderResult } from '../src/render.ts'
-import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { provideWorkingDirectoryFixture, unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 
 /** Empty offset readers for fakes that never produce output. */
 const silentReader = { readFrom: (fromByte: number) => ({ text: '', nextOffset: fromByte, lossy: false }) }
@@ -82,19 +82,18 @@ async function setupWithJobs() {
   return ctx
 }
 
-/**
- * Build a fake {@link Agent} with the shared agent/session identity, give it a
- * dedicated lifecycle fiber for `Agent.ctx`, and register it in `ctx.agents`.
- */
-async function registerFakeAgent(ctx: Context, sessionId: string, inject: (...args: unknown[]) => void = () => {}): Promise<Agent> {
-  const scopeFiber = ctx.plugin(() => {})
-  const id = SessionId(sessionId)
-  const agent = {
-    id,
-    ctx: scopeFiber.ctx,
-    inject,
-    session: { id, header: { version: 0, id, createdAt: 0 } },
-  } as unknown as Agent
+function toolAgent(ctx: Context, session: Session, inject: Agent['inject'] = () => {}): Agent {
+  return {
+    id: session.id, options: {}, session, inbox: unsupportedInbox(),
+    status: 'idle', ctx: ctx.plugin(() => {}).ctx,
+    send() {}, followup() {}, steer() {}, inject, cancel() {},
+    runMaintenance: task => task(new AbortController().signal),
+    whenIdle: () => Promise.resolve(),
+  }
+}
+
+async function registerFakeAgent(ctx: Context, sessionId: string, inject: Agent['inject'] = () => {}): Promise<Agent> {
+  const agent = toolAgent(ctx, Session.create(SessionId(sessionId)), inject)
   await ctx.agents.register(agent)
   return agent
 }
@@ -220,6 +219,7 @@ async function setupSandboxed(withApproval = false) {
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(SessionStore)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalJobRegistry)
   await ctx.plugin(ToolJobs)
@@ -233,31 +233,11 @@ async function setupSandboxed(withApproval = false) {
   return { ctx, bash: ctx.shell as RecordingSandboxExecutor }
 }
 
-function sandboxAgent(
-  mode?: 'read-only' | 'workspace-write' | 'danger-full-access',
-  ctx?: Context,
-  onAppend?: (type: string) => void,
-): Agent {
-  const events: Array<{ type: string; data?: Record<string, unknown>; seq: number }> = [{ type: 'turn/start', seq: 0, data: { turn: 1 } }]
-  if (mode !== undefined) events.push({ type: 'sandbox/mode', seq: events.length, data: { mode } })
-  const id = SessionId('sandbox-session')
-  return {
-    id,
-    ...ctx === undefined ? {} : { ctx: ctx.plugin(() => {}).ctx },
-    session: {
-      id,
-      header: { version: 0, id, createdAt: 0 },
-      get seq() { return events.length },
-      eventAt: (seq: number) => events[seq],
-      snapshotEvents: () => events,
-      append: (type: string, data: Record<string, unknown>) => {
-        const event = { type, data, seq: events.length }
-        events.push(event)
-        onAppend?.(type)
-        return event
-      },
-    },
-  } as unknown as Agent
+function sandboxAgent(ctx: Context, mode?: 'read-only' | 'workspace-write' | 'danger-full-access'): Agent {
+  const session = ctx.sessions.create()
+  session.append('turn/start', { turn: 1 })
+  if (mode !== undefined) session.append('sandbox/mode', { mode })
+  return toolAgent(ctx, session)
 }
 
 describe('bash tool', () => {
@@ -763,7 +743,7 @@ describe('sandbox escalation through the generic task producer', () => {
       ctx.on('approval/request', () => { prompted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
       const result = await call(ctx, 'bash', {
         command: 'true', description: 'ordinary',
-      }, sandboxAgent('workspace-write'))
+      }, sandboxAgent(ctx, 'workspace-write'))
       expect(result.isError, text(result)).toBe(false)
       expect(text(result)).toBe('ok')
       expect(bash.modes).toEqual(['workspace-write'])
@@ -781,7 +761,7 @@ describe('sandbox escalation through the generic task producer', () => {
         ctx.on('approval/request', () => { prompted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
         const result = await call(ctx, 'bash', {
           command: 'true', description: 'ordinary', justification,
-        }, sandboxAgent('workspace-write'))
+        }, sandboxAgent(ctx, 'workspace-write'))
         expect(result.isError).toBe(true)
         expect(text(result)).toContain('invalid escalation: justification is only valid together with sandbox_permissions')
         expect(bash.modes).toEqual([])
@@ -797,7 +777,7 @@ describe('sandbox escalation through the generic task producer', () => {
     try {
       const prompted = vi.fn()
       ctx.on('approval/request', () => { prompted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
-      const result = await call(ctx, 'bash', { ...escalate, justification }, sandboxAgent())
+      const result = await call(ctx, 'bash', { ...escalate, justification }, sandboxAgent(ctx))
       expect(text(result)).toContain('invalid justification: expected a non-empty sentence')
       expect(result.isError).toBe(true)
       expect(bash.modes).toEqual([])
@@ -814,22 +794,19 @@ describe('sandbox escalation through the generic task producer', () => {
     const { ctx } = await setupSandboxed(true)
     const prompted = vi.fn()
     ctx.on('approval/request', () => { prompted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
-    const result = await call(ctx, 'bash', { ...escalate, sandbox_permissions: 'workspace-write' }, sandboxAgent('danger-full-access'))
+    const result = await call(ctx, 'bash', { ...escalate, sandbox_permissions: 'workspace-write' }, sandboxAgent(ctx, 'danger-full-access'))
     expect(text(result)).toContain('not strictly wider')
     expect(prompted).not.toHaveBeenCalled()
 
-    const malformed = sandboxAgent()
-    ;(malformed.session.snapshotEvents() as unknown as Array<{ type: string; data: { mode: string }; seq: number }>).push({
-      type: 'sandbox/mode',
-      data: { mode: 'unknown-mode' },
-      seq: malformed.session.seq,
-    })
+    const malformed = sandboxAgent(ctx)
+    // @ts-expect-error A historical log may carry an unrecognized sandbox mode.
+    malformed.session.append('sandbox/mode', { mode: 'unknown-mode' })
     expect(text(await call(ctx, 'bash', escalate, malformed))).toContain('not strictly wider')
   })
 
   it.each(['workspace-write', 'danger-full-access'] as const)('runs a repeated %s request without approval', async (mode) => {
     const { ctx, bash } = await setupSandboxed()
-    const result = await call(ctx, 'bash', { ...escalate, sandbox_permissions: mode }, sandboxAgent(mode))
+    const result = await call(ctx, 'bash', { ...escalate, sandbox_permissions: mode }, sandboxAgent(ctx, mode))
     expect(result.isError).toBe(false)
     expect(bash.modes).toEqual([mode])
   })
@@ -842,7 +819,7 @@ describe('sandbox escalation through the generic task producer', () => {
       for (const justification of ['', ' \t\n']) {
         const result = await call(ctx, 'bash', {
           command: 'true', description: 'repeat current mode', sandbox_permissions: mode, justification,
-        }, sandboxAgent(mode))
+        }, sandboxAgent(ctx, mode))
         expect(result.isError).toBe(true)
         expect(text(result)).toContain('invalid justification: expected a non-empty sentence')
       }
@@ -860,7 +837,7 @@ describe('sandbox escalation through the generic task producer', () => {
       ctx.on('approval/request', () => { prompted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
       const result = await call(ctx, 'bash', {
         command: 'true', description: 'repeat current mode', sandbox_permissions: mode,
-      }, sandboxAgent(mode))
+      }, sandboxAgent(ctx, mode))
       expect(result.isError, text(result)).toBe(false)
       expect(bash.modes).toEqual([mode])
       expect(prompted).not.toHaveBeenCalled()
@@ -871,11 +848,11 @@ describe('sandbox escalation through the generic task producer', () => {
 
   it('fails closed when approval cannot be routed', async () => {
     const withoutService = await setupSandboxed()
-    expect(text(await call(withoutService.ctx, 'bash', escalate, sandboxAgent()))).toContain('no approval service')
+    expect(text(await call(withoutService.ctx, 'bash', escalate, sandboxAgent(withoutService.ctx)))).toContain('no approval service')
 
     const withService = await setupSandboxed(true)
     expect(text(await call(withService.ctx, 'bash', escalate))).toContain('no agent to route')
-    expect(text(await call(withService.ctx, 'bash', escalate, sandboxAgent()))).toContain('no approval channel')
+    expect(text(await call(withService.ctx, 'bash', escalate, sandboxAgent(withService.ctx)))).toContain('no approval channel')
   })
 
   it.each([
@@ -884,7 +861,7 @@ describe('sandbox escalation through the generic task producer', () => {
   ] as const)('maps an approval %s to its distinct failure', async (outcome, message) => {
     const { ctx, bash } = await setupSandboxed(true)
     ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>(outcome))
-    const result = await call(ctx, 'bash', escalate, sandboxAgent())
+    const result = await call(ctx, 'bash', escalate, sandboxAgent(ctx))
     expect(text(result)).toContain(message)
     expect(bash.modes).toEqual([])
   })
@@ -892,7 +869,7 @@ describe('sandbox escalation through the generic task producer', () => {
   it('runs a granted foreground or background call under the approved mode', async () => {
     const { ctx, bash } = await setupSandboxed(true)
     ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
-    const agent = sandboxAgent(undefined, ctx)
+    const agent = sandboxAgent(ctx)
     await ctx.agents.register(agent)
     const foreground = await executeToolFixture(ctx, {
       callId: ToolCallId('sandbox-signal'),
@@ -913,8 +890,9 @@ describe('sandbox escalation through the generic task producer', () => {
   it('does not publish detached work when cancellation follows the escalation grant', async () => {
     const { ctx, bash } = await setupSandboxed(true)
     const controller = new AbortController()
-    const agent = sandboxAgent(undefined, ctx, (type) => {
-      if (type === 'approval/decided') controller.abort()
+    const agent = sandboxAgent(ctx)
+    ctx.on('session/event', (session, event) => {
+      if (session === agent.session && event.type === 'approval/decided') controller.abort()
     })
     await ctx.agents.register(agent)
     ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
@@ -938,7 +916,7 @@ describe('sandbox escalation through the generic task producer', () => {
 
   it('uses the session override for ordinary calls and evaluates widening against it', async () => {
     const { ctx, bash } = await setupSandboxed(true)
-    const agent = sandboxAgent('workspace-write')
+    const agent = sandboxAgent(ctx, 'workspace-write')
     await call(ctx, 'bash', { command: 'true', description: 'ordinary' }, agent)
     ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
     await call(ctx, 'bash', { ...escalate, sandbox_permissions: 'danger-full-access' }, agent)
@@ -979,7 +957,7 @@ describe('sandbox escalation through the generic task producer', () => {
   it('keeps the exhaustiveness backstop for a rogue approval implementation', async () => {
     const { ctx } = await setupSandboxed(true)
     ctx.approval.request = () => Promise.resolve('rogue' as ApprovalOutcome)
-    const result = await call(ctx, 'bash', escalate, sandboxAgent())
+    const result = await call(ctx, 'bash', escalate, sandboxAgent(ctx))
     expect(text(result)).toContain('unreachable variant in EscalationOutcome')
   })
 })

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/compaction/compaction-basic/README.md
 document:
-  en: 40b541e3589af1e5b056892c96fc47db065f63f5
-  zh: 1be58521d7cbb4a1c7cc2f5d4015529c22ce41ff
+  en: b95f9f5921e05932f88df0ba8939b463e139cda2
+  zh: fbc76da6773100d2f37bcd0c92e4a5505cbee872
 /:
   en: 4c3172f95eb524e1
   zh: dd92ec1300ad9cbe
@@ -27,11 +27,11 @@ document:
   en: 4cb73d7a57908948
   zh: 7ba2ddc4c76e4957
 /deepseek-ai-dsh-compaction-basic/use-this-package/tuning-when-condensation-starts:
-  en: 3446c54c062d7e34
-  zh: fb502c941e508ae0
+  en: 2970cd17687c925d
+  zh: b9228fbe41413647
 /deepseek-ai-dsh-compaction-basic/use-this-package/what-happens-when-condensation-runs:
-  en: c872a8ef069596f0
-  zh: b3a48e309ae830d4
+  en: 879f63f5c79b34d9
+  zh: dd8d7bd9230e90a8
 /deepseek-ai-dsh-compaction-basic/use-this-package/on-demand-condensation-with-compact:
   en: 4c5067e4c57ca708
   zh: 1c0e70319b9b2112
@@ -39,8 +39,8 @@ document:
   en: 1d6a74c0dc874dc8
   zh: bcfa95549308c030
 /deepseek-ai-dsh-compaction-basic/understand-the-implementation:
-  en: deb655b3b1860576
-  zh: 79f56e41a9dfe01f
+  en: f54879f6f0f158cb
+  zh: c95f59c7833b06b4
 /deepseek-ai-dsh-compaction-basic/understand-the-implementation/design-philosophy:
   en: 9e606a52f5860482
   zh: 427b5c0ce0308b46

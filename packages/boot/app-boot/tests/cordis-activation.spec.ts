@@ -50,7 +50,9 @@ it('withdraws a failed registration before retrying after a service observer thr
   const stop = ctx.on('internal/service', (name, value) => {
     if (name === service) throw value === undefined ? new Error('withdrawal failed') : failed
   })
-  expect(() => provider.ctx.provide(service, 'rejected')).toThrow(failed)
+  expect(() => provider.ctx.provide(service, 'rejected')).toThrow(expect.objectContaining({
+    name: 'AggregateError', errors: [failed],
+  }))
   stop()
   expect(ctx.get(service, false)).toBeUndefined()
   expect(provider.store?.[service]).toBeUndefined()

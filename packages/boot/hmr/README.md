@@ -84,6 +84,8 @@ The module replacement implementation derives from `@cordisjs/plugin-hmr` 1.0.15
 
 </details>
 
+When checking cached package exports, HMR reads namespaces only for modules whose evaluation started or completed successfully. A module that linked without running after a dependency failed cannot supply a plugin.
+
 <a id="model-experience"></a>
 ## Model Experience
 

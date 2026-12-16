@@ -75,7 +75,7 @@ export interface Config extends PresetSelectionConfig {
   /**
    * Background execution policy (default `one-shot`). `one-shot` defaults calls
    * to foreground; `continuable` defaults them to background, requires a provider
-   * with the `prepareContinuable` capability, and returns the durable child id.
+   * with the `continuable` capability, and returns the durable child id.
    * Follow-up adapters remain independently optional.
    */
   backgroundMode?: 'one-shot' | 'continuable'
@@ -366,7 +366,7 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
         `tool-subagent: provider "${subagentProvider.name}" does not support child model selection`,
       )
     }
-    if (continuable && subagentProvider.prepareContinuable === undefined) {
+    if (continuable && !subagentProvider.continuable) {
       throw new Error(
         `tool-subagent: provider "${subagentProvider.name}" does not support \`backgroundMode: continuable\``,
       )
@@ -657,7 +657,7 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
       runtimeCtx.systemPrompt.section({
         name: `tool:${toolName}`,
         order: runtimeCtx.systemPrompt.getSectionOrder(SUBAGENT_SECTION_ORDER),
-        text: context => mounted === undefined || runtimeCtx.tools.get(toolName, context.scope) === undefined
+        text: context => mounted === undefined || runtimeCtx.tools.getBinding(toolName, context.scope) === undefined
           ? ''
           : `Use ${toolName} in the background by default. Start independent delegations together in one assistant message and continue useful work while they run. Set \`run_in_background: false\` only when your next action depends on that subagent's result. When a background run settles, the runtime sends you a notice containing its outcome and any final assistant message. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn.`,
       })
@@ -667,7 +667,7 @@ export async function apply(ctx: Context, config: Config, session?: Session): Pr
       order: runtimeCtx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION'),
       text: (context) => {
         if (context.agent === undefined || mounted === undefined
-          || runtimeCtx.tools.get(toolName, context.scope) !== mounted.definition) return ''
+          || runtimeCtx.tools.getBinding(toolName, context.scope) !== mounted.definition) return ''
         const maxDepth = runtimeCtx.subagents.resolveMaxDepth(config.maxDepth)
         if (maxDepth === undefined) return ''
         const depth = delegationDepthOf(context.agent)

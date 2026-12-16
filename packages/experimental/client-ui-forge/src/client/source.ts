@@ -26,6 +26,8 @@ export type PanelStream = HostStream<ForgePanelState>
 
 /** Stream opener and connection-reset subscription of a source. */
 export interface StreamSourceDeps<F> {
+  /** Drop connection-specific values when their stream is closed or reset. */
+  readonly connectionLocal?: boolean
   /**
    * Open the Host stream.
    * @param signal - aborts the stream.
@@ -87,6 +89,7 @@ export function createStreamSource<F, S>(deps: StreamSourceDeps<F>, initial: S, 
     const stopped = running
     running = undefined
     stopped?.controller.abort()
+    if (deps.connectionLocal) publish({ state: initial, disconnected: false })
   }
   const start = (): void => {
     const controller = new AbortController()
@@ -104,7 +107,7 @@ export function createStreamSource<F, S>(deps: StreamSourceDeps<F>, initial: S, 
       }
       if (running !== opened) return
       running = undefined
-      publish({ ...snapshot, disconnected: true })
+      publish({ state: deps.connectionLocal ? initial : snapshot.state, disconnected: true })
     })()
   }
   const reconnect = (): void => {

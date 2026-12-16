@@ -8,11 +8,11 @@ import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { CompactionEngine, ManualCompactionError, ToolPairingIndex } from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
-import type { EpochHeader, Session, SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionSeq, type EpochHeader, type Session } from '@deepseek-ai/dsh-session'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
-import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { Agent, ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
 // Type-only: makes the optional sibling service available to `ctx.get()`.
 import type {} from '@deepseek-ai/dsh-compaction-tool-result-pruner'
@@ -46,6 +46,32 @@ export type {
   ResolvedTargetPolicy,
 } from './types.ts'
 
+type SummaryRoute = Pick<LlmCallConfig, 'provider' | 'model'>
+
+/** Detach a route that names both provider and model; any other value is no route. */
+function completeRoute(route: { provider?: string; model?: string } | undefined): SummaryRoute | undefined {
+  if (route?.provider === undefined || route.provider.length === 0
+    || route.model === undefined || route.model.length === 0) return undefined
+  return { provider: route.provider, model: route.model }
+}
+
+/**
+ * The header a step on a newly selected route will request under, or undefined
+ * when the selection keeps the latest durable route. The previous reasoning
+ * effort never carries over; a previous output cap carries over only when the
+ * caller set it, so the destination adapter materializes its own defaults.
+ */
+function switchedHeader(previous: EpochHeader | undefined, selection: Readonly<ModelSelection>): EpochHeader | undefined {
+  if (previous === undefined || completeRoute(previous.config) === undefined || completeRoute(selection) === undefined) return undefined
+  if (previous.config.provider === selection.provider && previous.config.model === selection.model) return undefined
+  const config: LlmCallConfig = { ...previous.config, ...selection }
+  if (selection.reasoningEffort === undefined) delete config.reasoningEffort
+  if (previous.adapterDefaults?.maxTokens === true) delete config.maxTokens
+  const header: EpochHeader = { ...previous, config }
+  delete header.adapterDefaults
+  return header
+}
+
 /** Resolve the exact provider/model durably routed for the latest request. */
 function routedTarget(
   session: Session,
@@ -67,15 +93,19 @@ function reservedCompletionTokens(header: EpochHeader, defaultMaxTokens: number 
   return header.config.maxTokens ?? defaultMaxTokens ?? 0
 }
 
-/** Resolve the conversation target used to select an optional policy override. */
-function conversationTarget(
-  agent: Agent,
-): Pick<LlmCallConfig, 'provider' | 'model'> | undefined {
-  const routed = routedTarget(agent.session)
-  if (routed !== undefined) return routed
-  if (agent.options.provider === undefined || agent.options.provider.length === 0
-    || agent.options.model === undefined || agent.options.model.length === 0) return undefined
-  return { provider: agent.options.provider, model: agent.options.model }
+/** A newer request header may identify a destination that rejected the entire prompt. */
+function conversationTarget(agent: Agent, answered: SummaryRoute | undefined): SummaryRoute | undefined {
+  const request = completeRoute(answered)
+  if (request !== undefined) return request
+  // Older imported transcripts can record an assistant source without a matching request header.
+  const view = agent.session.readonlyView()
+  for (let seq = view.seq - 1; seq >= 0; seq--) {
+    const event = view.eventAt(SessionSeq(seq))
+    if (event?.type === 'assistant/message') {
+      return completeRoute(event.data.message.source) ?? routedTarget(agent.session) ?? completeRoute(agent.options)
+    }
+  }
+  return routedTarget(agent.session) ?? completeRoute(agent.options)
 }
 
 const thresholdRatioSchema = z.number()
@@ -175,11 +205,41 @@ export class BasicCompactionEngine extends CompactionEngine {
       )
     }
 
+    const selected = new WeakMap<Agent, Readonly<ModelSelection>>()
+    const overridden = new WeakMap<Agent, Readonly<ModelSelection>>()
+    const preflight = new WeakMap<Agent, { turn: number; step: number; header: EpochHeader }>()
+    const compactSwitch = async (agent: Agent, header: EpochHeader, signal: AbortSignal): Promise<void> => {
+      try {
+        const result = await this.runOwned(signal, active => this.compactPressure(agent, header, active, true))
+        if (result !== null) logResult(result, 'model switch')
+      } catch (error: unknown) {
+        signal.throwIfAborted()
+        const message = error instanceof Error ? error.message : String(error)
+        throw new LlmError(
+          `Cannot switch to ${header.config.provider}/${header.config.model}: context compaction failed: ${message}. `
+          + 'The previous request model is preserved; retry or select a model with a larger context window.',
+          'MODEL_SWITCH_COMPACTION_FAILED',
+          { cause: error },
+        )
+      }
+    }
     ctx.on('agent/pre-step', async (
-      { agent, signal },
+      { agent, signal, modelSelection, turn, step },
       next,
     ): Promise<PreStepDecision> => {
+      preflight.delete(agent)
       if (!signal.aborted) {
+        // A stable local request override wins over the same declared fallback on later steps.
+        if (modelSelection !== undefined) selected.set(agent, modelSelection)
+        const prior = overridden.get(agent)
+        const switched = modelSelection === undefined
+          || (prior?.provider === modelSelection.provider && prior.model === modelSelection.model)
+          ? undefined : switchedHeader(agent.session.requestHeader(), modelSelection)
+        if (switched !== undefined) {
+          await compactSwitch(agent, switched, signal)
+          preflight.set(agent, { turn, step, header: switched })
+          return next()
+        }
         try {
           const result = await this.compactIfNeeded(agent, 'pressure', signal)
           if (result !== null) logResult(result, 'step pressure')
@@ -199,25 +259,23 @@ export class BasicCompactionEngine extends CompactionEngine {
       if (status === 'idle') this.overflowRetries.delete(agent)
     })
 
-    ctx.on('agent/request', async ({ agent, signal }, next) => {
+    // A local request waterfall may override the pre-step selection or its output budget.
+    ctx.on('agent/request', async ({ agent, signal, turn, step }, next) => {
       const config = await next()
       const previous = agent.session.requestHeader()
+      const proposal = selected.get(agent)
+      if (proposal !== undefined && (proposal.provider !== config.provider || proposal.model !== config.model)) {
+        overridden.set(agent, proposal)
+      } else {
+        overridden.delete(agent)
+      }
       if (signal.aborted || previous === undefined || config.provider === '' || config.model === ''
         || (previous.config.provider === config.provider && previous.config.model === config.model)) return config
-      try {
-        const header = { ...previous, config }
-        const result = await this.runOwned(signal, active => this.compactPressure(agent, header, active, true))
-        if (result !== null) logResult(result, 'model switch')
-      } catch (error: unknown) {
-        signal.throwIfAborted()
-        const message = error instanceof Error ? error.message : String(error)
-        throw new LlmError(
-          `Cannot switch to ${config.provider}/${config.model}: context compaction failed: ${message}. `
-          + 'The previous request model is preserved; retry or select a model with a larger context window.',
-          'MODEL_SWITCH_COMPACTION_FAILED',
-          { cause: error },
-        )
-      }
+      const checked = preflight.get(agent)
+      if (checked?.turn === turn && checked.step === step
+        && checked.header.config.provider === config.provider && checked.header.config.model === config.model
+        && checked.header.config.maxTokens === config.maxTokens) return config
+      await compactSwitch(agent, { ...previous, config }, signal)
       return config
     }, { prepend: true })
 
@@ -291,11 +349,11 @@ export class BasicCompactionEngine extends CompactionEngine {
     agent: Agent,
     signal?: AbortSignal,
   ): Promise<SummaryResult> {
-    const target = conversationTarget(agent)
+    const target = conversationTarget(agent, this.ctx.tokenMeter.answeredRoute(agent.session))
     const config = target === undefined
       ? this.config
       : resolveTargetPolicy(this.config, target)
-    return summarizeWithLlm(this.ctx, config, input, agent, signal)
+    return summarizeWithLlm(this.ctx, config, input, agent, target, signal)
   }
 
   /**

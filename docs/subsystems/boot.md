@@ -81,7 +81,7 @@ Persist complete raw configs and apply them through the normal Loader path.
  */
 entries(): Entry[]
 
-/** Read inherited and explicit profile values for the active entries.
+/** Read inherited and explicit values of each entry's written layer.
  * @returns Detached layer values alongside their Loader entries.
  */
 configuration(): Array<{ entry: Entry; inherited: Record<string, unknown>; override: Record<string, unknown> }>
@@ -290,8 +290,8 @@ approvedMarketIndexes(): readonly string[] | undefined
  */
 @Remote async describePluginConfig(id: PluginEntryId): Promise<PluginConfigDescription>
 
-/** Replace one plugin row's config in the profile patch, validated against its schema.
- * `config: null` clears all matching profile config overrides so composition defaults apply. The loader
+/** Validate and replace the effective plugin config. Only a local host can edit a shared home override.
+ * `config: null` clears matching overrides in the selected file so composition defaults apply. The loader
  * rejects a failing schema at reload as well; validating here first reports a
  * readable error instead of a broken reload.
  * @param id Loader entry identity returned by listPlugins.

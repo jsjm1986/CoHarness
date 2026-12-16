@@ -25,6 +25,8 @@ List the pull requests a Session is working on without a separate registry. A pr
 <a id="use-this-package"></a>
 ## Use this package
 
+Bindings also recognize shell calls nested in PTC. CLI parsing follows the currently registered provider rules. Existing recorded bindings and explicit dismissals remain in the Session log. Unloading a provider withdraws its rules without rewriting historical events.
+
 Mount the service with the forge registry, a provider, and the Session projection registry.
 
 ```yaml

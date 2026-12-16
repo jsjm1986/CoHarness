@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/core/system-prompt/README.md
 document:
-  en: 2b19b274e38559ab1ddf9a5ec0dac42f57e07a21
-  zh: a65fa8a06efa283369ddb3d80c8dba22ebd58f1d
+  en: fab819bf5f2bafd920e6bd38bc6460e02b92f6f2
+  zh: 56fc717563da0d674ccc9b5ac3b3dc3dfa8975cc
 /:
   en: 51d99b2500db958f
   zh: 91f2b113ba7989fd
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-system-prompt/use-this-package:
-  en: 7bea567207cd7e00
-  zh: ffc050b05f07ba7f
+  en: 2581208c668bad4c
+  zh: 14e2665327ae2681
 /deepseek-ai-dsh-system-prompt/use-this-package/configure-the-prompt:
   en: 87e28893e6cf58d7
   zh: 06f476b38c4d2038
@@ -69,8 +69,8 @@ document:
   en: 29722e212137deaa
   zh: 92cd0f1a16b10315
 /deepseek-ai-dsh-system-prompt/model-experience/system-prompt/kv-cache-effect:
-  en: 5c013ce3fafb4bf6
-  zh: 6b6e68da8489cb01
+  en: 6eaf0ef615845158
+  zh: 9801db3b93fd3187
 /deepseek-ai-dsh-system-prompt/model-experience/tool-schemas:
   en: 3039bc5e7a796b21
   zh: 6b7a9eaf69c9ea53

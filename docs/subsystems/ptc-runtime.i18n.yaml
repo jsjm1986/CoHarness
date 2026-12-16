@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/ptc-runtime.md
 document:
-  en: bb15ec01a611ad13fc33779505913d106efa14f8
-  zh: 693ba7e6ac3a4e5310265b13f465d04bc14d330d
+  en: ef358ff4795da86ae681bc4177efae676b3c9383
+  zh: d24b559fa32872325861a3daa2c7b03d33094555
 /ptc-runtime:
   en: 337a6580d7571274
   zh: f4ae98899120d122
 /ptc-runtime/the-run-request-in-result-out:
-  en: 0305ed1d4f8bc618
-  zh: fcfeb156574b5779
+  en: 07880e5d5159d341
+  zh: 648c9847ec856d9e
 /ptc-runtime/bindings-host-functions-as-program-globals:
-  en: 182147ddf388c600
-  zh: c0a7d77602c78bcd
+  en: 158cd3f93e5d5cd3
+  zh: 40e1a76d520b9be8
 /ptc-runtime/captured-output-and-the-failure-taxonomy:
-  en: 8eb1607888ab6efc
-  zh: 580c852d17b9413f
+  en: 5c53e91573bdf5f4
+  zh: 8af27d5ddd964fea
 /ptc-runtime/the-service:
   en: a82f828fa006c7e9
   zh: 2279d36867335b57

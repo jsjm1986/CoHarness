@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 Read GitHub and GitHub Enterprise pull requests for `ctx.forge` with the GitHub CLI that is already signed in on the host. Each poll batches pull requests by host to read state, changed lines, checks, review decision, mergeability, and unresolved review threads for every due pull request.
 
+GitHub publishes its own `gh` command rules while the Session binding service is active. The review lists support requested, authored and involved pull requests, with independent host filters. Sign-in, CLI availability and rate-limit failures are reported separately.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

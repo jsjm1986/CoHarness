@@ -21,9 +21,6 @@
       "path": "../../../vendor/timer"
     },
     {
-      "path": "../../boot/app-boot"
-    },
-    {
       "path": "../../core/agent"
     },
     {

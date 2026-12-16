@@ -66,6 +66,14 @@ export class GatewayDesktopPolicy implements ComputerUseAuthorization {
    * @returns the result only if cancellation and current authority still permit delivery.
    */
   async run<T>(execution: ToolExecution, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    return this.withLease(execution, operation)
+  }
+
+  preview<T>(agent: Agent, signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    return this.withLease({ agent, signal }, operation)
+  }
+
+  private async withLease<T>(execution: Pick<ToolExecution, 'signal' | 'agent'>, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
     if (this.stopped || execution.agent === undefined) throw new Error('Desktop execution policy is unavailable.')
     execution.signal.throwIfAborted()
     const actor = execution.agent, root = this.host.root(actor)
@@ -73,7 +81,7 @@ export class GatewayDesktopPolicy implements ComputerUseAuthorization {
     let workflow = this.workflows.get(root)
     if (workflow?.closing !== undefined) {
       await workflow.closing
-      return binding(() => this.run(execution, operation))
+      return binding(() => this.withLease(execution, operation))
     }
     if (workflow === undefined) {
       workflow = { root, actor, binding, actorGeneration: 0, requestId: randomUUID(),

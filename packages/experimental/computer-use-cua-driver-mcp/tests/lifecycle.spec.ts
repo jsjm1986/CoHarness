@@ -28,6 +28,7 @@ vi.mock('@deepseek-ai/dsh-mcp-client', async (importOriginal) => {
       const result = fake.closeResult()
       return result === undefined ? undefined : {
         closure: () => result,
+        registers: () => false,
         current: () => ({ state: 'closed', result }),
         onChange: () => () => {},
       }

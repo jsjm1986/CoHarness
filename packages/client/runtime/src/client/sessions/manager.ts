@@ -14,6 +14,7 @@ import { mergeOrderedBaseline } from '../ordered-baseline.ts'
 import type { ConversationRuntime } from './conversation-assembler.ts'
 import type { SessionListEntry, TitledSessionSummary } from './lineage.ts'
 import { flattenLineage } from './lineage.ts'
+import { SessionReading } from './reading.ts'
 import type { PendingInteractionStatus } from './pending.ts'
 // Type-only merge edge: the title domain's client-namespace outlet declares
 // the 'title' projection key this manager projects into list rows (and any
@@ -176,14 +177,7 @@ export class SessionManager {
    *  sessions never instantiated. Cleared per connection generation — the reopen replay re-adds
    *  still-pending requests — and on session-removed. */
   private readonly pendingInteractions = new Map<SessionId, Map<string, PendingInteractionStatus>>()
-  /**
-   * Sessions that finished running while not selected — the sidebar's green
-   * "done" reminder (manager-owned, survives connection generations; cleared
-   * on select and session-removed, re-armed by the next completion).
-   */
-  private readonly completedNotifications = new Set<SessionId>()
-  /** Last-observed running bits per session; the true→false edge here arms {@link completedNotifications}. */
-  private readonly prevRunning = new Map<SessionId, boolean>()
+  private readonly reading: SessionReading
   /** Per-session projection value stores, retained independently of instance arrival (the
    *  title-snapshot precedent, generalized): push frames land here whether or not the Session
    *  is instantiated (list rows read the 'title' key), and an instantiated Session adopts the
@@ -268,7 +262,9 @@ export class SessionManager {
     restoredAddress?: SubagentAddress,
     private readonly conversation?: ConversationRuntime,
     private readonly admission?: (forRecovery?: boolean) => import('../prepare-runtime.ts').PreparedSessionApi | undefined,
+    readingScope?: () => string | undefined,
   ) {
+    this.reading = new SessionReading(readingScope)
     this.selected = restoredSelection
     if (restoredAddress !== undefined) this.addresses.set(restoredAddress.childSessionId, restoredAddress)
     this.listSnapshotCache = this.buildListSnapshot()
@@ -318,7 +314,7 @@ export class SessionManager {
     this.selected = sessionId
     this.selectionValidated = true
     // Looking at the session consumes its completion reminder (dot clears).
-    this.completedNotifications.delete(sessionId)
+    this.markUnread(sessionId, false, false)
     void this.ensureSubagents(sessionId)
     this.notifier.notifyNow()
   }
@@ -376,7 +372,7 @@ export class SessionManager {
     this.sessions.get(address.childSessionId)?.configureSubagent(address, catalog?.parentAvailable ?? false)
     this.selected = address.childSessionId
     this.selectionValidated = true
-    this.completedNotifications.delete(address.childSessionId)
+    this.markUnread(address.childSessionId, false, false)
     void this.ensureSubagents(address.childSessionId)
     this.notifier.notifyNow()
   }
@@ -879,9 +875,7 @@ export class SessionManager {
           // replayed mutation: an edge that happens entirely between mutations
           // (baseline idle → running → idle) must still arm, which a single
           // sync on the folded result would collapse away.
-          for (const s of baseline) {
-            if (!this.prevRunning.has(s.sessionId)) this.prevRunning.set(s.sessionId, s.running)
-          }
+          this.reading.sync(baseline, this.selected, true)
           let summaries = baseline
           for (const mutation of mutations) {
             summaries = applyMutation(summaries, mutation)
@@ -1032,13 +1026,14 @@ export class SessionManager {
    * @returns the fork result (the child session id).
    */
   async fork(
-    opts: { sessionId: SessionId; atSeq?: number },
+    opts: { sessionId: SessionId; atSeq?: number; forkPurpose?: 'sidechat' },
   ): Promise<RpcResult<{ sessionId: SessionId }>> {
     try {
       const source = this.summaries.find(s => s.sessionId === opts.sessionId)
       const { result } = await this.api.sessions.fork({
         sessionId: opts.sessionId,
         ...opts.atSeq === undefined ? {} : { atSeq: opts.atSeq },
+        ...opts.forkPurpose === undefined ? {} : { forkPurpose: opts.forkPurpose },
       })
       const childId = result.ok
         ? result.value.sessionId
@@ -1204,6 +1199,10 @@ export class SessionManager {
   handleMuxEnvelope(envelope: RpcRequest<MuxFrame>): void {
     const frame = envelope.payload
     if (frame.type === 'stream/error') return // Controller already treats this as stream failure
+    if (frame.type === 'session/event' && frame.event.type === 'turn/end') {
+      this.reading.finish(frame.sessionId, frame.event.data.reason.kind === 'error')
+      if (this.reading.unread.has(frame.sessionId)) this.notifier.notifyNow()
+    }
     if (
       frame.type === 'session/event'
       && hasConversationContent(frame.event)
@@ -1396,6 +1395,7 @@ export class SessionManager {
           // keep its lineage and conversation while returning it to idle.
           this.sessions.get(frame.sessionId)?.handleRunning(false)
         } else {
+          this.reading.remove(frame.sessionId)
           this.warmTailCache.delete(frame.sessionId)
           this.cancelPrefetch(frame.sessionId)
           this.localTailHooks?.onSessionRemoved(frame.sessionId)
@@ -1622,36 +1622,20 @@ export class SessionManager {
     })
   }
 
-  /**
-   * Reconcile completion reminders against the latest summaries, eagerly after
-   * every mutation and pull (a snapshot-build-time pass would collapse
-   * consecutive status frames into one observation). A running→idle edge of a
-   * non-selected session arms its reminder; running disarms it; removal drops
-   * it. First observation only records the running bit — sessions already
-   * idle at load get no reminder.
+  /** Mark a listed session without changing the open view.
+   * @param id - runtime-local session.
+   * @param unread - reminder state.
+   * @param notify - publish now when the caller does not already publish a selection.
    */
+  markUnread(id: SessionId, unread: boolean, notify = true): void {
+    const row = this.summaries.find(item => item.sessionId === id)
+    if (row === undefined || (unread && row.running)) return
+    this.reading.mark(row, unread)
+    if (notify) this.notifier.notifyNow()
+  }
+
   private syncCompletedNotifications(): void {
-    const seen = new Set<SessionId>()
-    for (const s of this.summaries) {
-      seen.add(s.sessionId)
-      const prev = this.prevRunning.get(s.sessionId)
-      if (prev === undefined) {
-        this.prevRunning.set(s.sessionId, s.running)
-        continue
-      }
-      if (prev && !s.running) {
-        if (s.sessionId !== this.selected) this.completedNotifications.add(s.sessionId)
-      } else if (s.running) {
-        this.completedNotifications.delete(s.sessionId)
-      }
-      this.prevRunning.set(s.sessionId, s.running)
-    }
-    for (const id of this.prevRunning.keys()) {
-      if (!seen.has(id)) this.prevRunning.delete(id)
-    }
-    for (const id of this.completedNotifications) {
-      if (!seen.has(id)) this.completedNotifications.delete(id)
-    }
+    this.reading.sync(this.summaries, this.selected)
   }
 
   /**
@@ -1793,7 +1777,7 @@ export class SessionManager {
       const status = statuses.find(candidate => candidate !== 'approval') ?? statuses[0]
       if (status !== undefined) pendingInteractions.set(sessionId, status)
     }
-    const fresh = flattenLineage(merged, pendingInteractions, this.completedNotifications)
+    const fresh = flattenLineage(merged, pendingInteractions, this.reading.unread, { failures: this.reading.failed })
     const items = fresh.map((entry) => {
       const prev = this.entryCache.get(entry.sessionId)
       if (
@@ -1808,6 +1792,7 @@ export class SessionManager {
         && prev.pendingInteraction === entry.pendingInteraction
         && prev.projectionValues === entry.projectionValues
         && prev.completed === entry.completed
+        && prev.completionFailed === entry.completionFailed
       ) return prev
       this.entryCache.set(entry.sessionId, entry)
       return entry

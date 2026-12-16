@@ -20,6 +20,8 @@ import css from './QueueDock.module.css'
 /** Queue operations injected by the session-scoped registration. */
 export interface QueueDockInjected {
   updateQueue: (itemId: QueueItemId, action: QueueAction) => Promise<void>
+  /** Append unsent text to this editor's original Session while it remains writable. */
+  appendToDraft: (text: string) => boolean
   notify: (level: 'info' | 'error', text: string) => void
   /** Resolve one durable queued image through the session authorization scope. */
   loadImage: MessageImageLoader
@@ -68,7 +70,7 @@ export type QueueDockProps = PropsRuntime<'conversation.input.dock'> & QueueDock
  * Queue strip: one item renders directly; multiple items default to a
  * collapsible count header; an empty queue renders nothing.
  */
-export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: QueueDockProps) {
+export function QueueDock({ sessionId, useSession, updateQueue, appendToDraft, notify, loadImage, t }: QueueDockProps) {
   const inbox = useSession(s => s.queue)
   const pendingSubmissions = useSession(s => s.pendingSubmissions ?? EMPTY_PENDING_SUBMISSIONS)
   const queue = useMemo(() => {
@@ -89,8 +91,15 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
   }, [pendingSubmissions, queue])
   const rowCount = queue.length + pendingQueue.length
   const running = useSession(s => s.running)
-  const queueMutable = useSession(s => s.subagent === null || s.subagent.address.mode === 'continuable')
-  const [editing, setEditing] = useState<{ id: QueueItemId; text: string } | null>(null)
+  const queueMutable = useSession(s => !s.removed && (s.subagent === null || s.subagent.address.mode === 'continuable'))
+  const [edit, setEditing] = useState<{
+    sessionId: SessionId
+    id: QueueItemId
+    original: string
+    text: string
+    appendToDraft: QueueDockInjected['appendToDraft']
+  } | null>(null)
+  const editing = edit?.sessionId === sessionId ? edit : null
   const [busy, setBusy] = useState(false)
   const actionInFlight = useRef(false)
   const [collapsed, setCollapsed] = useState(true)
@@ -98,8 +107,19 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
 
   useEffect(() => {
     if (rowCount === 0 && !collapsed) setCollapsed(true)
-    if (editing !== null && (!queueMutable || !queue.some(row => row.id === editing.id))) setEditing(null)
-  }, [collapsed, editing, queue, queueMutable, rowCount])
+    if (edit === null) return
+    if (editing === null || !queueMutable) {
+      setEditing(null)
+      return
+    }
+    // A row may leave before its edit receipt arrives. Only a failed save
+    // or text typed after the submitted revision still belongs in the draft.
+    if (busy || queue.some(row => row.id === editing.id)) return
+    setEditing(null)
+    if (editing.text !== editing.original && editing.text.trim() !== '' && !editing.appendToDraft(editing.text)) {
+      notify('error', t('queue.editFailed'))
+    }
+  }, [busy, collapsed, edit, editing, notify, queue, queueMutable, rowCount, t])
 
   if (rowCount === 0) return null
 
@@ -111,17 +131,17 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
     itemId: QueueItemId,
     action: QueueAction,
     failure: string,
-  ): Promise<boolean> => {
+    saved?: () => void,
+  ): Promise<void> => {
     // Another Enter can arrive before the disabled buttons have rendered.
-    if (actionInFlight.current) return false
+    if (actionInFlight.current) return
     actionInFlight.current = true
     setBusy(true)
     try {
       await updateQueue(itemId, action)
-      return true
+      saved?.()
     } catch {
       notify('error', failure)
-      return false
     } finally {
       actionInFlight.current = false
       setBusy(false)
@@ -130,11 +150,12 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
 
   const saveEdit = async (): Promise<void> => {
     if (editing === null || editing.text.trim() === '') return
-    if (await applyAction(
+    await applyAction(
       editing.id,
       { kind: 'edit', content: [{ type: 'text', text: editing.text }] },
       t('queue.editFailed'),
-    )) setEditing(current => current === editing ? null : current)
+      () => { setEditing(current => current === editing ? null : current) },
+    )
   }
 
   return (
@@ -168,7 +189,7 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                     <InlineEditor
                       value={editing.text}
                       label={t('queue.edit')}
-                      onChange={(text) => { setEditing({ id: row.id, text }) }}
+                      onChange={(text) => { setEditing({ ...editing, text }) }}
                       onSave={() => { void saveEdit() }}
                       onCancel={() => { setEditing(null) }}
                     />
@@ -230,7 +251,9 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                             title={row.text === null ? t('queue.edit.unsupported') : undefined}
                             disabled={busy || row.text === null}
                             onClick={() => {
-                              if (row.text !== null) setEditing({ id: row.id, text: row.text })
+                              if (row.text !== null) {
+                                setEditing({ sessionId, id: row.id, text: row.text, original: row.text, appendToDraft })
+                              }
                             }}
                           >
                             <IconEditOutline16 size={14} />
@@ -326,7 +349,10 @@ export const queueDockEntry = {
         if (conversation === undefined) throw new Error('queue dock: conversation service unavailable')
         return {
           updateQueue: (itemId, action) => conversation.updateQueue(itemId, action),
-          notify: (level, text) => { conversation.input.for(actx).notify(level, text) },
+          appendToDraft: conversation.captureDraftAppender(sessionId),
+          notify: (level, text) => {
+            if (ctx.sessions.scope(sessionId) === actx) conversation.input.for(actx).notify(level, text)
+          },
           loadImage: Object.assign(
             (attachment: ImageAttachmentRef) => conversation.resolveImage(sessionId, attachment),
             { peek: (attachment: ImageAttachmentRef) => conversation.peekImage(sessionId, attachment) },

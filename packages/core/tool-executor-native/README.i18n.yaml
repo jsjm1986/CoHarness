@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/core/tool-executor-native/README.md
 document:
-  en: 0841540ba6d5024aaa5e2fa57da5a73d2565df60
-  zh: 4c9ea6ee199a494bf4466441e696e0136deb12ab
+  en: 71d833d6432e62f3eab28f6fd983abf40fbcf211
+  zh: 005d81e0fd986916f793d2ca04e62e8a9390c583
 /:
   en: a167e9f03780ad63
   zh: 2e5dc0bd2d08c46e
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-tool-executor-native/use-this-package:
-  en: 0e73b1a49308a0f6
-  zh: 968b3ee68284d849
+  en: 909244698cdaddb3
+  zh: 1d3a57b5b447dc0f
 /deepseek-ai-dsh-tool-executor-native/understand-the-implementation:
   en: 6a06c6b318f58436
   zh: 4f572feca095e3a6

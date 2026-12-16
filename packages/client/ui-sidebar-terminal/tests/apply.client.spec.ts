@@ -18,7 +18,7 @@ import { LazyTerminalBody } from '../src/client/LazyTerminalBody.tsx'
 import { TerminalTitle, TerminalRenameItem } from '../src/client/TerminalTitle.tsx'
 import { TerminalRecovery, type TerminalRecoveryInjected } from '../src/client/TerminalRecovery.tsx'
 import { TerminalCleanup, type TerminalCleanupInjected } from '../src/client/TerminalCleanup.tsx'
-import type { TerminalBodyInjected, TerminalRenameInjected, TerminalTitleInjected } from '../src/client/face.ts'
+import type { TerminalInjected, TerminalRenameInjected, TerminalTitleInjected } from '../src/client/face.ts'
 import { en, zh } from '../src/client/locales.ts'
 
 vi.mock('@xterm/xterm', () => ({ Terminal: vi.fn() }))
@@ -77,9 +77,8 @@ async function mountPlugin() {
   ctx.provide('theme', { getTheme: () => theme } as never)
   const fiber = await ctx.plugin({ inject, apply })
   return {
-    tabs, entries, dictionaries, terminals, model, occurrence, openTabIn, tabsIn, openTabs, theme,
+    tabs, entries, dictionaries, terminals, model, occurrence, openTabIn, tabsIn, openTabs,
     sessionList, hostDescription, projectPolicy,
-    emitTheme() { ctx.emit('theme/change', theme) },
     get closeHandler() { return closeHandler },
     setParams(next: typeof params) { params = next },
     async dispose() { await fiber.dispose(); await ctx.fiber.dispose() },
@@ -117,15 +116,8 @@ it('registers terminal views, recovery and cleanup, then releases every contribu
     expect(h.terminals.issueOf).toHaveBeenCalledWith(denial)
     launcher.selectShell('/bin/bash')
     expect(h.terminals.selectShell).toHaveBeenCalledWith(sessionId, '/bin/bash')
-    const face = h.entries[1]!.inject(sessionId) as TerminalBodyInjected
-    expect(face.hooks.theme.getSnapshot()).toBe(h.theme)
-    const changed = vi.fn()
-    const unsubscribe = face.hooks.theme.subscribe(changed)
-    h.emitTheme()
-    expect(changed).toHaveBeenCalledOnce()
-    unsubscribe()
-    h.emitTheme()
-    expect(changed).toHaveBeenCalledOnce()
+    const face = h.entries[1]!.inject(sessionId) as TerminalInjected
+    expect(face).not.toHaveProperty('hooks.theme')
     expect(face.view('tab')).toBe(h.model)
     expect(h.terminals.view).toHaveBeenLastCalledWith(sessionId, 'tab', 'sidebar://terminal/content', undefined, undefined)
     const terminalId = 'retained' as WebTerminalId
@@ -185,7 +177,7 @@ it('owns title commands per Session and keeps a replacement registration after t
 })
 
 it('loads the terminal body implementation when its registered wrapper mounts', async () => {
-  render(createElement(LazyTerminalBody, {} as never))
+  render(createElement(LazyTerminalBody, { useTheme: vi.fn() } as never))
   await waitFor(() => { expect(renderedTerminal).toHaveBeenCalledOnce() })
 })
 

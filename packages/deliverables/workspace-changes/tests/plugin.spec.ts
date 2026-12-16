@@ -13,6 +13,12 @@ import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { PosixRecorderExecution } from '../src/execution.ts'
 import { changes, endTurn, git, mutate, scratchDir, settle, startTurn, toolCall } from './support.ts'
 
+it('uses a three-second Git deadline by default and honors a configured deadline', async () => {
+  const config = WorkspaceChanges.Config['~standard']
+  expect(await config.validate({ storageRoot: '/test' })).toMatchObject({ value: { timeoutMs: 3_000 } })
+  expect(await config.validate({ storageRoot: '/test', timeoutMs: 30_000 })).toMatchObject({ value: { timeoutMs: 30_000 } })
+})
+
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup()

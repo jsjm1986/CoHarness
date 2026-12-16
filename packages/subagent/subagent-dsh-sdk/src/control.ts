@@ -118,7 +118,7 @@ export function controlOptions(value: unknown): GenerateOptions {
     throw new TypeError('Invalid SDK reasoning effort.')
   }
   if (row.purpose !== undefined && (typeof row.purpose !== 'string'
-    || !['compaction', 'session-title', 'auto-review', 'memory', 'session-handoff', 'web-search', 'translation'].includes(row.purpose))) {
+    || !['compaction', 'session-title', 'auto-review', 'memory', 'session-handoff', 'web-search', 'translation', 'timeline-report'].includes(row.purpose))) {
     throw new TypeError('Invalid SDK model purpose.')
   }
   if (row.tools !== undefined) {

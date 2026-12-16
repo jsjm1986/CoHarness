@@ -101,7 +101,7 @@ try {
             prompt: [{ type: 'text', text: 'Verify opaque execution admission.' }], signal })
           await run.dispose()
         })
-        const prepared = await refused(() => provider.prepareContinuable({ parent, sessionId: child.id, cwd: process.cwd(), signal }))
+        const prepared = await refused(() => provider.prepareMember({ parent, sessionId: child.id, cwd: process.cwd(), signal }))
         const chunks = []
         for await (const chunk of ctx.llm.stream({ ...provider.agentRouteDefaults, sessionId: child.id, messages: [] })) chunks.push(chunk)
         const finish = chunks.at(-1)

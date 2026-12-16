@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-将插件配置保存到当前 profile 的 patch 并立即应用。写入在改动磁盘前验证完整候选值，并与 profile 更改及 HMR 串行执行。无效值和更高层覆盖不会改动文件。
+将当前插件配置保存到 profile 或已有的主目录覆盖项。编辑器在 profile 和主目录文件锁保护下验证候选配置并通过 Loader 应用。
 
 ## 目录
 
@@ -38,9 +38,9 @@ kind: "package-reference"
 <details>
 <summary>实现内部细节——点击展开</summary>
 
-[编辑器](src/index.ts) 在派生候选配置前应用外部更改，与其他 profile 操作共同锁定 profile manifest，并原子替换配置覆盖项。它保留替换值以外的 YAML 注释和 `!!js` 表达式。应用失败时恢复之前的文档并重新加载之前的 patch。
+[编辑器](src/index.ts) 在写入前再次核对各配置层，保留无关的 YAML 注释、表达式及主目录文件的符号链接。激活失败时恢复旧文件。若其他写入方已替换该文件，则保留外部更改。
 
-读取配置时，没有 profile config 覆盖项的条目共用一次组合结果。有覆盖项的条目分别组合，仅移除自身的覆盖项；profile 插入的条目和其他条目的覆盖项仍然生效。返回的配置为独立副本，组合结果不跨读取缓存。
+继承值由移除目标文件中匹配的配置覆盖项后重新组合得到。清除主目录覆盖项后显示 profile 中的值。其他模块的同名条目和插入声明保持不变。
 
 </details>
 
@@ -64,8 +64,8 @@ kind: "package-reference"
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- 编辑写入当前 profile patch。Home patch 和命令行 overlay 参与优先级解析，但不作为写入目标。
-- 完整配置覆盖保留普通字段，但会在 profile 层固定其当前原始值。
+- 只有覆盖 profile 或组合包已有条目配置时才能写入共享的主目录文件。主目录新增的条目和命令行覆盖项只读。
+- 完整覆盖会将普通字段固定在所选配置层。
 - 仅可编辑 profile 根 Include 拥有且可唯一定位的条目。
 
 <a id="dev-note"></a>

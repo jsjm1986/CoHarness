@@ -36,6 +36,8 @@ export type { ExecutionCapability, ExecutionInheritance, ExecutionInputId, Execu
 export interface Config {
   /** Delay before reconnecting a lost Gateway authorization stream, in milliseconds. */
   reconnectDelayMs?: number
+  /** Negotiate separate verification grants and revocations on a standard project. */
+  verificationHosts?: boolean
   /** Maximum wait for a revoked background job or detached tool call to release its resources, in milliseconds. */
   jobStopTimeoutMs?: number
   /** Node-local interactive desktop identifier; absent disables managed desktop effects. */
@@ -105,6 +107,7 @@ interface PendingAuthorization {
 export class GatewayExecution extends ExecutionAuthority {
   static inject = ['gatewayRuntime', 'agents', 'sessions', 'sessionQuery', 'permissionPresets', 'sandboxPolicy', 'sessionProjections']
   static Config: Schema<Config> = Schema.object({
+    verificationHosts: Schema.boolean().default(false),
     reconnectDelayMs: Schema.natural().min(1).max(2_147_483_647).default(1000),
     jobStopTimeoutMs: Schema.natural().min(1).max(2_147_483_647).default(30_000),
     desktop: Schema.string().min(1).max(256),
@@ -135,6 +138,8 @@ export class GatewayExecution extends ExecutionAuthority {
   private readonly dependencies: { readonly ctx: Context }
   private readonly userTerminals: GatewayUserTerminalAuthorization
   private readonly ssh: GatewaySshAuthorization
+  private readonly verification?: GatewaySshAuthorization
+  private verificationWatching = false
   private watching = false
   private watchGeneration = 0
 
@@ -146,6 +151,22 @@ export class GatewayExecution extends ExecutionAuthority {
     ctx.provide('userTerminalAuthorization', this.userTerminals)
     ctx.provide('userTerminalAdministration', this.userTerminals)
     ctx.provide('sshAuthorization', this.ssh)
+    if (config.verificationHosts && ctx.gatewayRuntime.identity.kind === 'project') {
+      const verification = new GatewaySshAuthorization(ctx.gatewayRuntime, () => this.watching && this.verificationWatching)
+      this.verification = verification
+      ctx.provide('verificationAuthorization', {
+        onInvalidated: listener => verification.onInvalidated(listener),
+        resolveForTool: (targetId, request, signal) => verification.verification(targetId, request, signal, async (input, abort) => {
+          const scope = await this.authorize('execute', request.agent, abort)
+          if (!scope.scopeId || !scope.primaryActorUserId || scope.unverifiedHistory || scope.actors.length !== 1
+            || scope.actors[0]?.userId !== scope.primaryActorUserId) {
+            throw this.denied('execute', 'Verification requires one verified project operator.')
+          }
+          const response = await this.post('/verification-host', { ...input, scopeId: scope.scopeId }, undefined, abort)
+          return { actor: scope.primaryActorUserId, response }
+        }),
+      })
+    }
     ctx.on('agent/background', (_payload, next) => this.webhookAdmission.exit(next), { prepend: true })
     registerWebhookDispatch(ctx, this.lifetime.signal, (principal, operation) => {
       const admission = { principal, active: true }
@@ -156,6 +177,7 @@ export class GatewayExecution extends ExecutionAuthority {
     ctx.effect(() => async () => {
       this.userTerminals.dispose()
       this.ssh.dispose()
+      this.verification?.dispose()
       await ctx.get('terminalController')?.drainRevoked()
     }, 'gateway-execution: user terminal authority')
     ctx.sessionProjections.register(EXECUTION_PROJECTION)
@@ -512,7 +534,7 @@ export class GatewayExecution extends ExecutionAuthority {
       if (previous.agent !== agent) throw this.denied('execute', 'The tool execution owner changed.')
       return previous.scope
     }
-    const parent = exec.parent === undefined ? undefined : this.toolScopes.get(exec.parent)
+    const parent = exec.parent === undefined ? undefined : this.toolScopes.get(exec.parent.token)
     if (exec.parent !== undefined && (parent === undefined || parent.agent !== agent)) {
       throw this.denied('execute', 'The parent tool execution identity is unavailable.')
     }
@@ -1111,6 +1133,7 @@ export class GatewayExecution extends ExecutionAuthority {
       await this.dependencies.ctx.get('terminalController')?.drainRevoked()
     })
     this.ssh.invalidate(subject)
+    this.verification?.invalidate(subject)
     this.checks.add(terminals)
     void terminals.catch((error: unknown) => { this.dependencies.ctx.logger.error('Revoked user terminal cleanup failed', error) })
       .finally(() => { this.checks.delete(terminals) })
@@ -1207,7 +1230,8 @@ export class GatewayExecution extends ExecutionAuthority {
       try {
         const ctx = this.dependencies.ctx
         const project = ctx.gatewayRuntime.identity.kind === 'project'
-        const response = await ctx.gatewayRuntime.request('/internal/runtime/execution/watch' + (project ? '?projectQuestions=1' : ''), { signal })
+        const query = project ? '?projectQuestions=1' + (this.verification ? '&verification=1' : '') : ''
+        const response = await ctx.gatewayRuntime.request('/internal/runtime/execution/watch' + query, { signal })
         if (!response.ok || response.body === null) {
           discardGatewayRead(response.body)
           throw new Error('Gateway execution updates unavailable')
@@ -1227,8 +1251,11 @@ export class GatewayExecution extends ExecutionAuthority {
               if (typeof update !== 'object' || update === null || !('type' in update)) throw new Error('invalid execution update')
               if (update.type === 'ready') {
                 this.watchGeneration++
+                this.verificationWatching = !!this.verification && 'verification' in update && update.verification === true
                 this.watching = true
                 if (project) ctx.emit('project-questions/changed')
+              } else if (this.verificationWatching && update.type === 'verification/changed') {
+                this.verification?.invalidate()
               } else if (project && this.watching && update.type === 'project-questions/changed') {
                 ctx.emit('project-questions/changed')
               }
@@ -1250,6 +1277,7 @@ export class GatewayExecution extends ExecutionAuthority {
         }
       } catch {
         this.watchGeneration++
+        this.verificationWatching = false
         this.watching = false
         this.invalidate()
         if (this.stopped()) break

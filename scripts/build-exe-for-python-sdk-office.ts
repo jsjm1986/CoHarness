@@ -11,7 +11,7 @@ export const OFFICE_ASSET_IGNORES = [
 
 /**
  * Copy the installed Office dependency tree without changing package contents or executable modes.
- * Harness sidecars require the kit's declared target native engine, or WASM for other targets.
+ * Linux sidecars prefer the declared glibc engine. Other targets use the declared native engine or WASM.
  * Missing target engines fail with their package name; missing required dependencies or paths outside the deployed closure also fail.
  * @param staging - Symlink-free deployed Node closure.
  * @param destination - Target-specific Office directory beside the executable; replaced when present.

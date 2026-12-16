@@ -274,8 +274,8 @@ export function apply(ctx: Context, config: Config): void {
     const existing = catalogMessage(decision.messages)
     const first = !history.published
     const visibility: RenderContext = {
-      searchVisible: ctx.tools.get('memory_search', agent) !== undefined,
-      readVisible: ctx.tools.get('memory_read', agent) !== undefined,
+      searchVisible: ctx.tools.getBinding('memory_search', agent) !== undefined,
+      readVisible: ctx.tools.getBinding('memory_read', agent) !== undefined,
       multiScope: currentScopes.length > 1,
     }
     // Fit on the exact frame that will publish: the first-publication and

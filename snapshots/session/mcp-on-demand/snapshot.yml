@@ -1,0 +1,9 @@
+version: 1
+scenario: mcp-on-demand
+profile: headless
+composition: mcp-on-demand
+recording: authored
+header:
+  class: mcp-on-demand
+  pin: true
+  changes: 1

@@ -25,6 +25,8 @@ Define an Agent’s child plugins in ordinary Cordis YAML. Declare several prese
 <a id="use-this-package"></a>
 ## Use this package
 
+The bundled `dsh-upgrade-plugin` skill checks the selected and loaded versions of installed plugins. It distinguishes a release change from a local rebuild and keeps version exemptions and build-script approval separate.
+
 ```yaml
 - id: agent-preset-registry
   name: '@deepseek-ai/dsh-agent-preset-registry'

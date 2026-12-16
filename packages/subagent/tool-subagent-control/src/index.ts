@@ -92,11 +92,11 @@ export function apply(ctx: Context): void {
             + `Your name is ${JSON.stringify(names.self)}.\n`
             + `The root agent of your collaboration tree is ${JSON.stringify(ROOT_AGENT_NAME)}.`
         const guidance: string[] = []
-        if (ctx.tools.get(sendMessage.name, scope, toolSet) === sendMessage) {
+        if (ctx.tools.getBinding(sendMessage.name, scope, toolSet) === sendMessage) {
           guidance.push('To message other agents, use send_message({ agent: "<agent-name>", message: "..." }).')
         }
         // list_agents lives in a sibling plugin, so availability checks key by name.
-        if (ctx.tools.get('list_agents', scope, toolSet) !== undefined) {
+        if (ctx.tools.getBinding('list_agents', scope, toolSet) !== undefined) {
           guidance.push('Use list_agents({}) to find your collaborator agents and their names.')
         }
         if (guidance.length > 0) identity += '\n\n' + guidance.join('\n')

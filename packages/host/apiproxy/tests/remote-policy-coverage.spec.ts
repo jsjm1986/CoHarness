@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { SERVICE_API } from '@deepseek-ai/dsh-tool-cordis/src/api-catalog.ts'
+import { SERVICE_API } from '@deepseek-ai/dsh-cordis-host-runner/src/api-catalog.ts'
 import { REMOTE_SESSION_POLICIES } from '../src/api/remote-session-routing.ts'
 import {
   ADMIN_TERMINAL_ENDPOINTS,

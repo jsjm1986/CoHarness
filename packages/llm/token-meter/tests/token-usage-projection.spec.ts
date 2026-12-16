@@ -144,7 +144,7 @@ describe('tokenUsage session projection', () => {
       cacheReadTokens: 7,
       cacheWriteTokens: 2,
     })
-    expect(changes).toHaveLength(1)
+    expect(changes).toEqual([ZERO, projected(ctx, session)])
   })
 
   it('replaces an earlier same-step chunk sample with the final usage', async () => {
@@ -465,6 +465,9 @@ describe('contextPressure session projection', () => {
     ctx.sessionProjections.onChanged((_session, key) => { changed.push(key) })
 
     session.append('todo/write', { todos: [] })
+    expect(changed).toContain('contextPressure')
+    changed.length = 0
+    session.append('todo/write', { todos: [] })
     expect(changed).not.toContain('contextPressure')
     // A repeated capacity record for the same window is also a no-op.
     recordContext(session, 'small', 64_000)
@@ -535,11 +538,16 @@ describe('contextPressure session projection', () => {
       const first = appendUser(session, 'first')
       const last = appendUser(session, 'last')
       appendSummaryMeter(ctx, session, first, last)
+      const before = pressure(ctx, session)
       const target = endpoint === 'start' ? last : first
       session.append('user/message', createUserMessage({
         content: [{ type: 'text', text: 'summary' }], source: { kind: 'test' },
       }), { surfaceOp: { op: 'replace', startSeq: target, endSeq: target }, sourceEventSeqs: [target] })
-      expect(() => pressure(ctx, session)).toThrow('has no adjacent shadow price')
+      const snapshot = ctx.sessionProjections.snapshot(session)
+      expect(snapshot.meta.contextPressure).toMatchObject({ error: true, seq: session.seq - 2 })
+      expect(snapshot.error).toBeInstanceOf(Error)
+      expect(String(snapshot.error)).toContain('has no adjacent shadow price')
+      expect(snapshot.values.contextPressure).toEqual(before)
     } finally {
       await ctx.fiber.dispose()
     }

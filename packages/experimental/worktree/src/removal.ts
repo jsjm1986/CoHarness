@@ -1,6 +1,8 @@
 /** Identity validation shared by restoration and removal, and the conservative inspection before a checkout is removed. */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-fs'
+import type { FsTarget } from '@deepseek-ai/dsh-fs'
+import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
+import { admittedRepository, checkoutRepository } from './metadata.ts'
 import type { RestoreWorktreeRequest } from './types.ts'
 
 /** Runs one Git command in the owner's confinement and reports its complete bounded output. */
@@ -15,6 +17,7 @@ export type GitScan = (directory: string, args: string[], onField: (field: strin
 
 /** The confined Git runners inspection and removal use. */
 export interface GitCommands {
+  readonly policy: SandboxExecutionPolicy
   /** Commands whose output stays small, read whole. */
   readonly read: GitRead
   /** Commands whose output grows with the repository or its worktrees, read as it arrives. */
@@ -23,8 +26,9 @@ export interface GitCommands {
 
 /** Resolved canonical locations of a recorded checkout that validation confirmed. */
 export interface CheckoutIdentity {
-  readonly root: Awaited<ReturnType<Context['fs']['resolve']>>
-  readonly target: Awaited<ReturnType<Context['fs']['resolve']>>
+  readonly root: FsTarget
+  readonly target: FsTarget
+  readonly common: FsTarget
 }
 
 /**
@@ -54,11 +58,12 @@ export async function checkoutPool(ctx: Context, directory: string, root: Checko
  * @param directory - configured relative worktree pool.
  * @param request - saved checkout identity.
  * @param run - bounded Git runner with the owner's policy.
+ * @param policy - same policy used to check the source and Git directories.
  * @param signal - cancellation of the lookups.
  * @returns the resolved root and target, or null when any identity check fails.
  */
 export async function checkoutIdentity(
-  ctx: Context, directory: string, request: RestoreWorktreeRequest, run: GitRead, signal: AbortSignal,
+  ctx: Context, directory: string, request: RestoreWorktreeRequest, run: GitRead, policy: SandboxExecutionPolicy, signal: AbortSignal,
 ): Promise<CheckoutIdentity | null> {
   const { path, repositoryRoot } = request
   const root = await ctx.fs.resolve(repositoryRoot, { signal })
@@ -66,10 +71,12 @@ export async function checkoutIdentity(
   const target = await ctx.fs.resolve(path, { cwd: repositoryRoot, signal })
   if (ctx.fs.processPath(root) !== repositoryRoot || ctx.fs.processPath(target) !== path
     || pool === null || !ctx.fs.contains(pool, target) || pool.targetKey === target.targetKey) return null
+  const common = await admittedRepository(ctx.fs, policy, root, signal)
+  if (common === undefined) return null
   const top = await run(repositoryRoot, ['rev-parse', '--show-toplevel'])
   const actualRoot = await ctx.fs.resolve(top.stdout.replace(/\r?\n$/, ''), { cwd: repositoryRoot, signal })
   if (actualRoot.targetKey !== root.targetKey) return null
-  return { root, target }
+  return { root, target, common }
 }
 
 /**
@@ -77,19 +84,19 @@ export async function checkoutIdentity(
  * The listing grows with the number of worktrees; it is streamed without an
  * output limit, and its entries are kept in memory while `target` is resolved.
  * @param ctx - execution-world filesystem provider.
- * @param request - saved checkout identity.
+ * @param repositoryRoot - a checkout of the repository whose worktrees are listed.
  * @param target - resolved checkout directory.
  * @param scan - streaming Git runner with the owner's policy.
  * @param signal - cancellation of the lookups.
  * @returns the porcelain fields of the matching entry, or undefined when none is registered.
  */
 export async function registration(
-  ctx: Context, request: RestoreWorktreeRequest, target: CheckoutIdentity['target'], scan: GitScan, signal: AbortSignal,
+  ctx: Context, repositoryRoot: string, target: CheckoutIdentity['target'], scan: GitScan, signal: AbortSignal,
 ): Promise<readonly string[] | undefined> {
   const entries: { path: string; fields: string[] }[] = []
   // Each entry of the -z porcelain listing starts with its worktree line and ends with an empty field.
   let fields: string[] = []
-  await scan(request.repositoryRoot, ['worktree', 'list', '--porcelain', '-z'], (field) => {
+  await scan(repositoryRoot, ['worktree', 'list', '--porcelain', '-z'], (field) => {
     if (field.startsWith('worktree ')) {
       fields = [field]
       entries.push({ path: field.slice('worktree '.length), fields })
@@ -97,7 +104,7 @@ export async function registration(
     return true
   })
   for (const entry of entries) {
-    const recorded = await ctx.fs.resolve(entry.path, { cwd: request.repositoryRoot, signal })
+    const recorded = await ctx.fs.resolve(entry.path, { cwd: repositoryRoot, signal })
     if (recorded.targetKey === target.targetKey) return entry.fields
   }
   return undefined
@@ -110,7 +117,7 @@ export async function registration(
  * @param ctx - execution-world filesystem provider.
  * @param directory - configured relative worktree pool.
  * @param request - saved checkout identity.
- * @param git - confined Git runners with the owner's policy.
+ * @param git - Git runners under the policy the caller chose.
  * @param signal - cancellation before or during removal.
  * @param admit - synchronous final admission after inspection; false retains the checkout.
  * @returns true when removed; false when inspection or admission retains it; Git failures reject.
@@ -135,7 +142,7 @@ export async function removeCheckout(
  * @param ctx - execution-world filesystem provider.
  * @param directory - configured relative worktree pool.
  * @param request - saved checkout identity.
- * @param git - confined Git runners with the owner's policy.
+ * @param git - Git runners under the policy the caller chose.
  * @param signal - cancellation of inspection.
  * @returns false for an ineligible checkout; inspection failures reject.
  */
@@ -143,10 +150,11 @@ export async function inspectRemoval(
   ctx: Context, directory: string, request: RestoreWorktreeRequest, git: GitCommands, signal: AbortSignal,
 ): Promise<boolean> {
   const { path, branch } = request
-  const identity = await checkoutIdentity(ctx, directory, request, git.read, signal)
+  const identity = await checkoutIdentity(ctx, directory, request, git.read, git.policy, signal)
   if (identity === null) return false
   if ((await ctx.fs.lstat(path, undefined, signal))?.type !== 'directory') return false
-  const fields = await registration(ctx, request, identity.target, git.scan, signal)
+  if (await checkoutRepository(ctx.fs, identity.target, signal, identity.common) === undefined) return false
+  const fields = await registration(ctx, request.repositoryRoot, identity.target, git.scan, signal)
   // The primary registration is excluded even when the configured pool contains it.
   if (fields === undefined || !fields.includes(`branch refs/heads/${branch}`)
     || fields.some(field => field === 'detached' || field.startsWith('locked') || field.startsWith('prunable'))) return false

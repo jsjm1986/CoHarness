@@ -1,13 +1,20 @@
 /** Panel state builders shared by the browser-side tests. */
 
+import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { en } from '../src/client/locales.ts'
 import type {
-  ChangeRequestCheck, ChangeRequestKey, ChangeRequestRef, ChangeRequestSnapshot, ForgeFailure,
+  ChangeRequestCheck, ChangeRequestKey, ChangeRequestRef, ChangeRequestSnapshot, ForgeDescription, ForgeFailure,
 } from '@deepseek-ai/dsh-experimental-forge/types'
 import type { BindingOrigin } from '@deepseek-ai/dsh-experimental-forge-session/types'
 import type {
   ForgeChangeRequestListState, ForgeCheckout, ForgePanelChangeRequest, ForgePanelState, ForgePanelWorktree, ForgeSessionWorktree,
   ForgeWorktreeCreation, ForgeWorktreeFailure,
 } from '../src/types.ts'
+
+const translate = makeTranslate(en)
+
+/** English change-view copy of the GitHub fixture. */
+export const githubText = (key: string, params?: Record<string, unknown>): string => translate(key, { forge: 'GitHub', noun: 'PR', ...params })
 
 /** Pull request reference in `octo/demo` on github.com. */
 export function ref(number: number): ChangeRequestRef {
@@ -88,7 +95,12 @@ export interface EntryOptions {
   readonly origin?: BindingOrigin
   /** Snapshot an earlier poll returned, kept by a binding whose latest poll failed. */
   readonly kept?: ChangeRequestSnapshot
+  /** Review changes announced for the change request; defaults to none. */
+  readonly reviewRevision?: number
 }
+
+/** How the GitHub provider names itself and its pull requests. */
+const GITHUB: ForgeDescription = { forge: 'github', label: 'GitHub', changeRequestNoun: 'pull-request' }
 
 /** Binding of pull request `number` whose latest poll returned `status`, or that has not been polled yet. */
 export function entry(
@@ -97,7 +109,10 @@ export function entry(
   options: EntryOptions = {},
 ): ForgePanelChangeRequest {
   const key = `github:github.com/octo/demo#${number}` as ChangeRequestKey
-  const binding = { url: `https://github.com/octo/demo/pull/${number}`, origin: options.origin ?? 'created', ref: ref(number) }
+  const binding = {
+    url: `https://github.com/octo/demo/pull/${number}`, origin: options.origin ?? 'created', ref: ref(number), forge: GITHUB,
+    reviewRevision: options.reviewRevision ?? 0,
+  }
   if (status === null) return { ...binding, update: null, snapshot: null }
   if ('code' in status) return { ...binding, update: { key, fetchedAt: 1, failure: status }, snapshot: options.kept ?? null }
   return { ...binding, update: { key, fetchedAt: 1, snapshot: status }, snapshot: status }
@@ -105,7 +120,7 @@ export function entry(
 
 /** Binding of a URL that no provider serves. */
 export function unserved(url: string): ForgePanelChangeRequest {
-  return { url, origin: 'created', ref: null, update: null, snapshot: null }
+  return { url, origin: 'created', ref: null, forge: null, update: null, snapshot: null, reviewRevision: 0 }
 }
 
 /** Checkout of `/work/repo` on `main`. */
@@ -120,12 +135,12 @@ export function created(overrides: Partial<ForgeSessionWorktree> = {}): ForgeSes
 
 /** Running creation of the branch `dsh/0a1b2c3d` from `main`, in its preparation step, that a message waits for. */
 export function creation(overrides: Partial<ForgeWorktreeCreation> = {}): ForgeWorktreeCreation {
-  return { phase: 'prepare', branch: 'dsh/0a1b2c3d', from: 'main', held: true, ...overrides }
+  return { phase: 'prepare', branch: 'dsh/0a1b2c3d', from: 'main', fetch: false, held: true, ...overrides }
 }
 
 /** Failed attempt to create the branch `dsh/0a1b2c3d` from `main`, in its preparation step. */
 export function failure(overrides: Partial<ForgeWorktreeFailure> = {}): ForgeWorktreeFailure {
-  return { branch: 'dsh/0a1b2c3d', from: 'main', phase: 'prepare', message: 'fatal: invalid reference: main', ...overrides }
+  return { branch: 'dsh/0a1b2c3d', from: 'main', fetch: false, phase: 'prepare', message: 'fatal: invalid reference: main', exists: false, ...overrides }
 }
 
 /**
@@ -134,8 +149,8 @@ export function failure(overrides: Partial<ForgeWorktreeFailure> = {}): ForgeWor
  */
 export function worktree(overrides: Partial<ForgePanelWorktree> = {}): ForgePanelWorktree {
   return {
-    editable: false, blocker: null, request: null, created: null, creation: null, failure: null, missing: null, restoration: null,
-    waiting: null, ...overrides,
+    editable: false, blocker: null, namePrefix: 'dsh-', request: null, created: null, creation: null, failure: null, missing: null,
+    restoration: null, waiting: null, ...overrides,
   }
 }
 
@@ -145,7 +160,7 @@ export function ready(overrides: Partial<ForgePanelState> = {}, checkoutOverride
     directory: '/work/repo',
     checkout: { state: 'ready', checkout: checkout(checkoutOverrides) },
     repository: { forge: 'github', host: 'github.com', owner: 'octo', name: 'demo' },
-    readiness: { state: 'ready', message: null },
+    readiness: { state: 'ready', message: null, signIn: null },
     changeRequests: [],
     worktree: worktree(),
     local: null,
@@ -153,9 +168,12 @@ export function ready(overrides: Partial<ForgePanelState> = {}, checkoutOverride
   }
 }
 
-/** Ready panel state of a Session that waits to start in a worktree requested from `from`, with further worktree facts. */
-export function requested(from: string | null = 'main', overrides: Partial<ForgePanelWorktree> = {}): ForgePanelState {
-  return ready({ worktree: worktree({ editable: true, request: { from }, ...overrides }) })
+/**
+ * Ready panel state of a Session that waits to start in a worktree requested from `from` on the branch `name`, or on a
+ * generated branch for null, with further worktree facts.
+ */
+export function requested(from: string | null = 'main', overrides: Partial<ForgePanelWorktree> = {}, name: string | null = null): ForgePanelState {
+  return ready({ worktree: worktree({ editable: true, request: { from, name }, ...overrides }) })
 }
 
 /**

@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/forge-gitlab/README.md
+document:
+  en: fdee46605c4e3db64ffde4d16cf982164570253a
+  zh: e743b03d805230dd8690aa58efccbbfe9a4d21dc
+/:
+  en: af200945b8d83bb4
+  zh: 2a2cb5f819e3c0f5
+/deepseek-ai-dsh-experimental-forge-gitlab:
+  en: afbf15b0cdc2f012
+  zh: fa287225d6c2bce1
+/deepseek-ai-dsh-experimental-forge-gitlab/summary:
+  en: 17d9d317d87b7f12
+  zh: 33c06b2b60a19044
+/deepseek-ai-dsh-experimental-forge-gitlab/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 2f8a621b991260a1
+/deepseek-ai-dsh-experimental-forge-gitlab/use-this-package:
+  en: 8157dd1ea2e64f8b
+  zh: 32dbdc5da5eba7e7
+/deepseek-ai-dsh-experimental-forge-gitlab/understand-the-implementation:
+  en: 5fe50b0da784d065
+  zh: e7ab5459c89cb1a9
+/deepseek-ai-dsh-experimental-forge-gitlab/further-exploration:
+  en: c281ce669b4d88f8
+  zh: 520e7de0da749b8e
+/deepseek-ai-dsh-experimental-forge-gitlab/model-experience:
+  en: f1433aae6dad8b86
+  zh: 749449ea74ee4130
+/deepseek-ai-dsh-experimental-forge-gitlab/model-experience/kv-cache-effect:
+  en: 26b946af4b742e17
+  zh: 00b34f0721ac72f6
+/deepseek-ai-dsh-experimental-forge-gitlab/known-limitations-and-deferred-work:
+  en: 87d68d3f36dbf479
+  zh: d79a20bc6fd2adb4
+/deepseek-ai-dsh-experimental-forge-gitlab/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 3bb0c20c93f16f98

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/deliverables.md
 document:
-  en: 5043163be18f68125bc3df3ad822fc8c1573ff27
-  zh: 6cfdd37cb0e1b988efc388f5f91d40fab0927c7a
+  en: 542f6a91c9dbb335d33b5fc7e5e536b3ecc2eb24
+  zh: f1182f940ffed2a3a72c31388640d061d97ad062
 /deliverables:
   en: 97667554446b8bb5
   zh: 0ca504383ac85850
@@ -24,8 +24,8 @@ document:
   en: f46c513203b5c4b3
   zh: 5462c4ab3370d719
 /deliverables/workspacechanges-the-host-service-serving-summaries-and-comparisons:
-  en: d83ba5599b57425a
-  zh: 23fdbccf9173221d
+  en: 0b2b2c3e6cc0652d
+  zh: fb71f2fb4320845f
 /deliverables/durable-events-and-the-served-summary:
   en: 839956a17929dc5a
   zh: 64e2ab5ebf4e10fa

@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/subagent.md
 document:
-  en: cbd58df81dadcf21f8dc36c2ad0414e2b3d1f60a
-  zh: 1d3570b58c749ede9c6d60474ca8873d4bea7c39
+  en: 499a16ed6dba84f9a9545c2a4f1a6d982975d218
+  zh: 1658143440ccc9b3f11381b0d8b34c30df8974e6
 /subagent:
   en: 2f7537253a02c8af
   zh: 24069c7a0f54132d
 /subagent/two-kinds-of-capability-discovered-two-ways:
-  en: 7be7cbc224948ed1
-  zh: 6da4f61394ed900e
+  en: 6b8c73db1751899d
+  zh: 445574eb9a32cafc
 /subagent/the-one-shot-start-request:
   en: ca7e0c9353bc6e13
   zh: 7b8ffaf58a180efd
 /subagent/continuable-children-and-activations:
-  en: 83ff4ce218db565f
-  zh: 79482f0bc1af8871
+  en: 24ebcbfb2f2fe188
+  zh: 4ed6be25ab9f1400
 /subagent/durable-enumeration-listchildren-listdescendants-and-their-entries:
   en: 71e093a23ec21327
   zh: dded7d68041a42cb
@@ -27,8 +27,8 @@ document:
   en: 39df94dd1343ffde
   zh: 047605d7f5ba91ae
 /subagent/the-provider-contract-subagentprovider:
-  en: cc56de313399c6f3
-  zh: 8099fedacd259347
+  en: 6fee3f092b070c0b
+  zh: 39f2c5c1f4b033a0
 /subagent/in-process-backends-depth-and-seed:
   en: 74dc794c8d058cb3
   zh: ba1776736fe80f6b

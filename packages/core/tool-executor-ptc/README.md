@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+Direct calls to private bindings fail before approval. A program invokes the admitted SDK bindings with the enclosing call’s token and host. Nested tools keep their own timeout and permission checks.
+
 Use this executor when models should call tools through `run_code` programs. Mount a compatible PTC runtime and tool registry first. Scoped restrictions determine the generated SDK; only `run_code` is directly callable. Configure the total tool-call limit per program and concurrency for parallel-safe subcalls.
 
 ## Table of Contents
@@ -55,6 +57,8 @@ Shared dispatch events and the `ptc-mode` message-source declaration live in `@d
 The executor owns parsing, policy, scheduling, cancellation, and optional step records for the raw call batch. An unload cancels all accepted programs and waits for their started nested tools. A failed ordered dispatch stops new work and surfaces the recording or scheduling failure after the started work settles. Queued calls cancelled before dispatch settle in submission order.
 
 ### PTC mode
+
+Binding cancellation stops queued and running nested calls before worker cleanup finishes. `run_code` preserves the outcome when logs are truncated and reports the missing output to the model.
 
 The PTC executor exposes the reserved `run_code` transport and a deterministic SDK generated in the loaded runtime's language. Each SDK binding captures a frozen ToolSchema and passes it through the scheduler to its execution context. Before policy, a started call records only pairing ids, name, and normalized arguments; its settle event preserves the rendered result, optional presentation metadata, and structured error. Metadata is projected from that call’s canonical value and frozen; it changes neither the program value nor model content. Description and parameters remain transient and never enter Session events or SDK output. Calls are scheduled through a per-run pool that reuses the native concurrency contract. Under `ptc` alone, a model-direct call naming a program-only SDK tool resolves to `UNKNOWN_TOOL` before policy — the announced surface and the callable surface stay the same. Intermediate binding values are execution-local; only the outer `run_code` result has a hard size cap.
 

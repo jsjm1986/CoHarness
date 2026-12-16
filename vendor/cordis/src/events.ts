@@ -2,7 +2,7 @@ import { defineProperty } from '@deepseek-ai/cosmokit'
 import type { Promisify } from '@deepseek-ai/cosmokit'
 import { Context } from './context.ts'
 import { Fiber, FiberState } from './fiber.ts'
-import { DisposableList, symbols } from './utils.ts'
+import { DisposableList, isObject, symbols } from './utils.ts'
 
 /**
  * Return whether an event result should stop a bail-style dispatch.
@@ -12,6 +12,12 @@ import { DisposableList, symbols } from './utils.ts'
  */
 export function isBailed(value: any) {
   return value !== null && value !== false && value !== undefined
+}
+
+function aggregate(name: string | symbol, errors: any[]) {
+  if (!errors.length) return
+  const label = typeof name === 'symbol' ? String(name) : `"${name}"`
+  throw new AggregateError(errors, `one or more listeners of event ${label} failed`)
 }
 
 /** Extract the parameter tuple from a function type. */
@@ -45,7 +51,8 @@ declare module './context.ts' {
     /** Same as above, with an explicit `this` for listeners (also used for filtering). */
     parallel<K extends keyof Events>(thisArg: NoInfer<ThisType<Events[K]>>, name: K, ...args: Parameters<Events[K]>): Promise<void>
     /**
-     * Dispatch an event synchronously, ignoring listener return values.
+     * Run all active listeners synchronously. Throw their synchronous failures together as an
+     * AggregateError after dispatch. Log rejected promises through the listener's logger.
      *
      * @param name — the event name.
      * @param args — arguments passed to every listener.
@@ -120,6 +127,8 @@ export interface EventOptions {
 export interface Hook extends EventOptions {
   ctx: Context
   callback: (...args: any[]) => any
+  /** Dispatch skips listeners unregistered after the snapshot was taken. */
+  removed?: boolean
 }
 
 /**
@@ -129,7 +138,7 @@ export interface Hook extends EventOptions {
  * dispatch and automatically disposes listeners with their owning fiber.
  */
 export class EventsService {
-  _hooks: Record<keyof any, Hook[]> = {}
+  _hooks: Record<keyof any, Hook[]> = Object.create(null)
 
   constructor(private ctx: Context) {
     defineProperty(this, symbols.tracker, {
@@ -140,7 +149,21 @@ export class EventsService {
     this.on('internal/listener', function (this: Context, name, listener, options: EventOptions) {
       if (name === 'internal/update' && !options.global) {
         const hooks = this.fiber._hooks['internal/update'] ??= new DisposableList()
-        return hooks.push(listener, options.prepend)
+        let removed = false
+        const unregister = this.fiber.effect(() => {
+          const dispose = hooks.push(function (this: Fiber, config: any, noSave: boolean, next: () => any) {
+            return removed ? next() : listener.call(this, config, noSave, next)
+          }, options.prepend)
+          return () => {
+            removed = true
+            return dispose()
+          }
+        }, 'ctx.on("internal/update")')
+        return () => {
+          if (removed) return false
+          unregister()
+          return true
+        }
       }
     })
 
@@ -154,23 +177,38 @@ export class EventsService {
     }, { global: true, prepend: true })
   }
 
-  /**
-   * Resolve listeners for one dispatch and apply context filtering.
-   *
-   * @param type — the dispatch mode, reported on `internal/dispatch`.
-   * @param args — the raw dispatch arguments; consumed up to the event name.
-   * @returns the matching listener callbacks, bound to the dispatch `this`.
-   */
-  dispatch(type: string, args: any[]) {
+  private _resolve(type: string, args: any[]) {
     const thisArg = typeof args[0] === 'object' || typeof args[0] === 'function' ? args.shift() : null
     const name: string | symbol = args.shift()
-    if (typeof name !== 'string' || !name.startsWith('internal/')) {
+    if ((typeof name !== 'string' || !name.startsWith('internal/')) && this._hooks['internal/dispatch']?.length) {
       this.emit('internal/dispatch', type, name, args, thisArg)
     }
     const filter = thisArg?.[Context.filter]
-    return (this._hooks[name] || [])
+    const hooks = (this._hooks[name] || [])
       .filter(hook => hook.global || !filter || filter.call(thisArg, hook.ctx))
-      .map(hook => hook.callback.bind(thisArg))
+    return [thisArg, hooks, name] as const
+  }
+
+  /**
+   * Resolve bound callbacks using the event's context filter.
+   *
+   * DSH retains callback enumeration so a caller can contain each observer
+   * failure separately. A callback whose listener was unregistered before it
+   * is called does not run; in `waterfall` mode it calls `next` instead.
+   *
+   * @param type Dispatch mode reported to observers.
+   * @param args Dispatch arguments, consumed through the event name.
+   * @returns Matching callbacks bound to the dispatch receiver.
+   */
+  dispatch(type: string, args: any[]) {
+    const [thisArg, hooks] = this._resolve(type, args)
+    return hooks.map(hook => (...args: any[]) => {
+      if (hook.removed) {
+        if (type === 'waterfall') return args.at(-1)()
+        return
+      }
+      return Reflect.apply(hook.callback, thisArg, args)
+    })
   }
 
   /**
@@ -180,18 +218,38 @@ export class EventsService {
    * @returns a promise resolving once every listener has settled.
    */
   async parallel(...args: any[]) {
-    const results = await Promise.allSettled(this.dispatch('parallel', args).map(async cb => cb(...args)))
+    const [thisArg, hooks, name] = this._resolve('parallel', args)
+    const results = await Promise.allSettled(hooks.map(async (hook) => {
+      if (!hook.removed) return Reflect.apply(hook.callback, thisArg, args)
+    }))
     const errors = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
-    if (errors.length) throw new AggregateError(errors.map(error => error.reason))
+    aggregate(name, errors.map(error => error.reason))
   }
 
   /**
    * Run listeners synchronously without waiting for returned promises.
    *
+   * Every listener runs: a synchronous throw is collected and rethrown as one
+   * {@link AggregateError} after the remaining listeners, while a rejected
+   * promise returned by a listener is logged through that listener's logger.
+   *
    * @param args — optional `this`, the event name, then listener arguments.
    */
   emit(...args: any[]) {
-    this.dispatch('emit', args).map(cb => cb(...args))
+    const [thisArg, hooks, name] = this._resolve('emit', args)
+    const errors: any[] = []
+    for (const hook of hooks) {
+      if (hook.removed) continue
+      try {
+        const result = Reflect.apply(hook.callback, thisArg, args)
+        if (isObject(result)) {
+          Promise.resolve(result).catch((error) => hook.ctx.logger.error(error))
+        }
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+    aggregate(name, errors)
   }
 
   /**
@@ -201,8 +259,10 @@ export class EventsService {
    * @returns the first bail value (see {@link isBailed}), if any.
    */
   async serial(...args: any[]) {
-    for (const cb of this.dispatch('serial', args)) {
-      const result = await cb(...args)
+    const [thisArg, hooks] = this._resolve('serial', args)
+    for (const hook of hooks) {
+      if (hook.removed) continue
+      const result = await Reflect.apply(hook.callback, thisArg, args)
       if (isBailed(result)) return result
     }
   }
@@ -214,8 +274,10 @@ export class EventsService {
    * @returns the first bail value (see {@link isBailed}), if any.
    */
   bail(...args: any[]) {
-    for (const cb of this.dispatch('bail', args)) {
-      const result = cb(...args)
+    const [thisArg, hooks] = this._resolve('bail', args)
+    for (const hook of hooks) {
+      if (hook.removed) continue
+      const result = Reflect.apply(hook.callback, thisArg, args)
       if (isBailed(result)) return result
     }
   }
@@ -231,44 +293,42 @@ export class EventsService {
    * @returns the outermost listener's return value.
    */
   waterfall(...args: any[]) {
-    const cbs = this.dispatch('waterfall', args)
+    const [thisArg, hooks] = this._resolve('waterfall', args)
     const inner = args.pop()
-    const next = () => {
-      const cb = cbs.shift() ?? inner
-      return cb(...args)
+    let index = 0
+    const dispatch = () => {
+      while (hooks[index]?.removed) index++
+      const hook = hooks[index++]
+      if (!hook) return inner()
+      let called = false
+      const next = () => {
+        if (called) throw new Error('next() called multiple times')
+        called = true
+        return dispatch()
+      }
+      return Reflect.apply(hook.callback, thisArg, [...args, next])
     }
-    args.push(next)
-    return next()
+    return dispatch()
   }
 
-  /**
-   * Store a listener record as an effect on the current fiber.
-   *
-   * @param label — effect label shown in fiber diagnostics.
-   * @param hooks — the listener list for one event.
-   * @param callback — the listener to store.
-   * @param options — placement and filtering options.
-   * @returns a disposer that unregisters the listener.
-   */
-  register(label: string, hooks: Hook[], callback: any, options: EventOptions): () => void {
+  private register(label: string, name: string | symbol, callback: any, options: EventOptions): () => void {
     const method = options.prepend ? 'unshift' : 'push'
     return this.ctx.fiber.effect(() => {
-      hooks[method]({ ctx: this.ctx, callback, ...options })
-      return () => this.unregister(hooks, callback)
+      const hooks = this._hooks[name] ??= []
+      const hook = { ctx: this.ctx, callback, ...options }
+      hooks[method](hook)
+      return () => this.unregister(name, hook)
     }, label)
   }
 
-  /**
-   * Remove a stored listener record.
-   *
-   * @param hooks — the listener list for one event.
-   * @param callback — the listener to remove.
-   * @returns `true` if the listener was found and removed.
-   */
-  unregister(hooks: Hook[], callback: any) {
-    const index = hooks.findIndex(hook => hook.callback === callback)
+  private unregister(name: string | symbol, hook: Hook) {
+    hook.removed = true
+    const hooks = this._hooks[name]
+    if (!hooks) return
+    const index = hooks.indexOf(hook)
     if (index >= 0) {
       hooks.splice(index, 1)
+      if (!hooks.length) delete this._hooks[name]
       return true
     }
   }
@@ -295,9 +355,8 @@ export class EventsService {
     const result = this.bail(this.ctx, 'internal/listener', name, listener, options)
     if (result) return result
 
-    const hooks = this._hooks[name] ||= []
     const label = `ctx.on(${typeof name === 'string' ? JSON.stringify(name) : name.toString()})`
-    return this.register(label, hooks, listener, options)
+    return this.register(label, name, listener, options)
   }
 
   /**
@@ -309,11 +368,7 @@ export class EventsService {
    * @returns a disposer removing the listener; `true` if it was still registered.
    */
   once(name: string | symbol, listener: (...args: any) => any, options?: boolean | EventOptions) {
-    let called = false
     const dispose = this.on(name, function (...args: any[]) {
-      // Reentrant dispatch may already have called this listener from another snapshot.
-      if (called) return
-      called = true
       dispose()
       return listener.apply(this, args)
     }, options)

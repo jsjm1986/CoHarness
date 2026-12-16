@@ -34,6 +34,7 @@ import type { ComposerBlock } from './input/blocks.ts'
 import { InputHub } from './input/hub.ts'
 import { readPersistedDraft } from './input/persisted-draft.ts'
 import { ComposerSubmissionPolicy } from './input/submission-policy.ts'
+import { SessionPanelActivityHub } from './panel/activities.ts'
 import { InputBar } from './skeleton/InputBar.tsx'
 import { EnterBehaviorRow } from './settings/EnterBehaviorRow.tsx'
 import type { EnterBehaviorRowInjected } from './settings/EnterBehaviorRow.tsx'
@@ -761,6 +762,12 @@ export function apply(ctx: Context): void {
     },
   }, ConversationSession)
 
+  const activityHub = new SessionPanelActivityHub()
+  ctx.effect(function* () {
+    yield () => { activityHub.dispose() }
+    yield ctx.reflect.provide('sessionPanelActivities', activityHub)
+  }, 'ui-conversation: Session activity providers')
+
   // Header chrome sits above the resident scrollport but shares the same
   // per-session chat store (active view) as its body and view entries.
   slots.register({
@@ -775,6 +782,11 @@ export function apply(ctx: Context): void {
     },
     store: chatStore,
     inject: (): ConversationSessionHeaderInjected => ({
+      panel: {
+        hub: activityHub,
+        preferenceKey: connection.documentIdentity === undefined ? undefined
+          : `dsh.sessionPanel.v1.${String(connection.documentIdentity.principalId)}`,
+      },
       views,
       open: (id) => { sessions.open(id) },
     }),
@@ -792,6 +804,7 @@ export function apply(ctx: Context): void {
     locale: NS,
     children: {
       'conversation.input.attachments': { kind: 'single', scope: 'session-maybe' },
+      'conversation.input.placeholder': { kind: 'chain', scope: 'session' },
       'conversation.input.plan': { kind: 'single', scope: 'session' },
       'conversation.input.model': { kind: 'single', scope: 'session' },
       'conversation.input.status': { kind: 'single', scope: 'session' },
@@ -829,6 +842,21 @@ export function apply(ctx: Context): void {
       )
       return {
         keyboard: shell,
+        dropSession: async (id, offset, signal) => {
+          const source = ctx.bail('workspace/take-session', id)
+          if (source === undefined || source === sessionId) return
+          const { draftRev } = shell.snapshot
+          const cite = await ctx.bail('conversation/reference-session', { source, target: sessionId, signal })
+            ?.catch(() => undefined)
+          if (signal.aborted || inputHub.peek(sessionId) !== shell || shell.snapshot.draftRev !== draftRev) return
+          if (cite === undefined) {
+            shell.notify('error', t('message.cannotReference'))
+            return
+          }
+          shell.insertReference({
+            source: 'reference', ref: cite.mention, label: cite.label, appearance: 'session', clipboardText: cite.mention,
+          }, { start: offset, end: offset, draftRev })
+        },
         ...(conversation.firstEditableComposer.getSnapshot() ? {} : { onFirstEditablePaint }),
         addImages: (files) => {
           try {
@@ -945,6 +973,7 @@ export function apply(ctx: Context): void {
         { peek: (attachment: import('@deepseek-ai/dsh-attachment').ImageAttachmentRef) => conversation.peekImage(sessionId, attachment) },
       )
       return {
+        quote: conversation.captureDraftAppender(sessionId),
         openDetails: (target) => {
           actions.select(target)
           layout.openDetails(sessionId, target)
@@ -967,6 +996,32 @@ export function apply(ctx: Context): void {
           catch { return undefined } // The browser identity fence can close before the view unmounts.
         },
         fileMentions: owner => ctx.get('chatFileMentions')?.forClosing(owner),
+        filePresence: (path, cwd) => {
+          const registry = ctx.get('workspaceResources')
+          const runtimeTarget = sessions.runtimeTargetFor?.(sessionId) ?? { kind: 'base' as const }
+          const hidden = { getSnapshot: () => false, subscribe: () => () => {} }
+          if (registry === undefined || !registry.hasProvider(runtimeTarget)) {
+            return connection.isLoopback ? { ...hidden, getSnapshot: () => true } : hidden
+          }
+          let relative: string
+          let address: ReturnType<typeof workspaceResourceAddress>
+          try {
+            relative = workspacePathForResource(cwd, path)
+            address = workspaceResourceAddress(sessionId, relative)
+          } catch {
+            // Parent escapes, unsupported schemes and paths outside this workspace stay literal.
+            return hidden
+          }
+          const source = registry.source({ runtimeTarget, sessionId, path: relative, address })
+          return {
+            subscribe: source.subscribe,
+            getSnapshot: () => {
+              const state = source.getSnapshot()
+              return state.value?.type === (path.endsWith('/') ? 'directory' : 'file')
+                && sessions.list.getSnapshot().byId[sessionId]?.cwd === cwd
+            },
+          }
+        },
         openFile: async (path, options) => {
           const cwd = sessions.list.getSnapshot().byId[sessionId]?.cwd
           const runtimeTarget = sessions.runtimeTargetFor?.(sessionId) ?? { kind: 'base' as const }

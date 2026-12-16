@@ -45,6 +45,7 @@ export function createClientModuleSystem(
   return new ClientModuleSystem({
     manifest: parseBootManifest(options.boot),
     staticModules: options.staticModules,
+    ...(options.resolveAsset === undefined ? {} : { resolveAsset: options.resolveAsset }),
     registrationTarget: target,
     bootstrapModule,
     ...(options.preloadedBundles === undefined ? {} : { preloadedBundles: options.preloadedBundles }),

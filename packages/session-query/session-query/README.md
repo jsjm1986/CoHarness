@@ -109,6 +109,8 @@ The decision history lives in the [unified service decision](../../../.agents/no
 
 `observeSession` prefers a live Session and fixes the event prefix at its current log length. It copies events only when a caller reads them. A cold observation reuses a prepared Session when the persistence instance and stored revision match. On a cache miss, the read handle supplies the revision for the returned events. If it omits that revision, `stat` must report the same revision before and after the read. A mismatch raises `SESSION_QUERY_SOURCE_CONFLICT` and leaves the read uncached. The cache evicts the least recently used unpinned entries above `preparedSessionCacheSize`. Active leases retain their original events.
 
+`SessionObservation.data` retains that same cut for event and state reads. On a cold observation its `persistedEventCount` excludes synthetic interrupted-turn closers and the constructor’s private resume marker. A retained lease cannot fork beyond its original cursor.
+
 ### Reads and traces
 
 `readSession` replays the log through `Session.create` to reuse resume validation. Exact replay and surface analysis use the mounted message interpreters and supplement them with interpreters from the released format catalog. `readSurface`, `listEvents`, and `traceEvent` share one `foldSurface` pass that classifies events as `current`, `shadowed`, or `log-only` and validates zero-based contiguous seqs, surface-marker eligibility, and replacement or citation integrity; any violation fails with `SESSION_QUERY_INVALID_SURFACE`. Traces are one-shot: session lineage reads the corpus once and walks parents and descendant trees deterministically, and event traces follow positional replacers to the final node while keeping cited-source links non-transitive.

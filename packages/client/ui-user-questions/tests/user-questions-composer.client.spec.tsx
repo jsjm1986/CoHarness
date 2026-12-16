@@ -89,6 +89,7 @@ const inputState: InputState = {
  *  the composed props type mandates delivery of the rest (framework hooks are
  *  plain stubs per the client testing discipline). */
 const kitBase: Omit<QuestionComposerProps, 'matched' | 'useStore' | 'useQuestionCard' | 'actions'> = {
+  appendToDraft: () => false,
   renderSlot: () => null,
   SessionProvider: () => null,
   interactions: [],
@@ -138,7 +139,7 @@ beforeEach(() => {
     () => selector(instance.getSnapshot()),
     () => selector(instance.getSnapshot()),
   )
-  kit = { ...kitBase, useStore, actions: instance.actions }
+  kit = { ...kitBase, useStore, actions: instance.actions, appendToDraft: vi.fn(() => true) }
 })
 
 const QUESTIONS: PendingQuestion['questions'] = [
@@ -173,6 +174,29 @@ function wait(questions: PendingQuestion['questions'] = QUESTIONS, deadline?: nu
 const answerBatch = (answers: object[]) => ({ answers })
 
 describe('QuestionComposer', () => {
+  it('recovers unsent responses once after the Host withdraws a question shown in two places', () => {
+    const carrier = new PendingQuestion(SID, QUESTIONS)
+    const controller = new AbortController()
+    const request = createWaterfallRequest(undefined, controller.signal,
+      (channel, withdrawn) => { carrier.detachWaterfall(channel, withdrawn) })
+    void request.result.catch(() => {})
+    carrier.attachWaterfall(request.channel)
+    const view = render(<><QuestionComposer matched={carrier} {...kit} /><QuestionComposer matched={carrier} {...kit} /></>)
+    fireEvent.click(screen.getAllByRole('radio', { name: /研究潜力型/ })[0]!)
+    fireEvent.change(screen.getAllByPlaceholderText('输入你的答案')[0]!, { target: { value: '  条件一\n条件二  ' } })
+    fireEvent.click(screen.getAllByLabelText('下一题')[0]!)
+    fireEvent.click(screen.getAllByRole('checkbox', { name: '系统设计' })[0]!)
+    fireEvent.change(screen.getAllByPlaceholderText('输入你的答案')[0]!, { target: { value: '沟通能力' } })
+    act(() => { controller.abort(); carrier.close() })
+    view.unmount()
+    expect(kit.appendToDraft).toHaveBeenCalledExactlyOnceWith([
+      '偏好 — 选择候选人类型\n回答：研究潜力型',
+      '补充你的要求\n回答：条件一\n条件二',
+      '选择重要信号（可多选）\n回答：系统设计, 沟通能力',
+    ].join('\n\n'))
+    expect(draftInstance.getSnapshot().progressByRequest[carrier.key]).toBeUndefined()
+  })
+
   it('a blocking request shows no wait status before or after the first edit, exactly as before timed questions', () => {
     // The blocking card never carried a countdown, so there is nothing for a
     // held or frozen label to describe; the header keeps only the question and its two controls.
@@ -222,6 +246,17 @@ describe('QuestionComposer', () => {
     expect(answer).not.toHaveBeenCalled()
   })
 
+  it('keeps recommendation text only where the bare label names another option', () => {
+    const { carrier, answer } = wait([{
+      id: 'release', question: '版本', multiSelect: true,
+      options: [{ label: 'Beta (Recommended)' }, { label: 'Beta' }, { label: 'Stable（推荐）' }],
+    }])
+    render(<QuestionComposer matched={carrier} {...kit} />)
+    fireEvent.click(screen.getByRole('checkbox', { name: /Stable/ }))
+    fireEvent.click(screen.getByRole('button', { name: '提交' }))
+    expect(answer).toHaveBeenCalledWith(answerBatch([{ id: 'release', selected: ['Beta (Recommended)', 'Stable'] }]))
+  })
+
   it('collects single, custom, and multi-select answers before one batch submit', () => {
     const { carrier, answer } = wait()
     render(<QuestionComposer matched={carrier} {...kit} />)
@@ -263,7 +298,7 @@ describe('QuestionComposer', () => {
 
     // The domain face encoded the whole batch into one carrier envelope.
     expect(answer).toHaveBeenCalledWith(answerBatch([
-      { id: 'profile', selected: ['工程落地型 (Recommended)'] },
+      { id: 'profile', selected: ['工程落地型'] },
       { id: 'detail', selected: [], custom: '要能独立排查线上问题' },
       { id: 'signals', selected: ['系统设计', '代码质量', '产品判断'], custom: '沟通能力' },
     ]))
@@ -423,7 +458,7 @@ describe('QuestionComposer', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: '系统设计' }))
     fireEvent.click(screen.getByRole('button', { name: '提交' }))
     expect(second.answer).toHaveBeenNthCalledWith(1, answerBatch([
-      { id: 'profile', selected: ['工程落地型 (Recommended)'] },
+      { id: 'profile', selected: ['工程落地型'] },
       { id: 'detail', selected: [], custom: 'x' },
       { id: 'signals', selected: ['系统设计'] },
     ]))
@@ -504,7 +539,7 @@ describe('PendingQuestion domain face', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: '系统设计' }))
     fireEvent.click(screen.getByRole('button', { name: '提交' }))
     expect(answer).toHaveBeenCalledWith(answerBatch([
-      { id: 'profile', selected: ['工程落地型 (Recommended)'] },
+      { id: 'profile', selected: ['工程落地型'] },
       { id: 'detail', custom: '要能独立排查线上问题', selected: [] },
       { id: 'signals', selected: ['系统设计'] },
     ]))

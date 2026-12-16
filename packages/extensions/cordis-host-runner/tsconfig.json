@@ -49,6 +49,12 @@
     },
     {
       "path": "../../boot/plugin-manager"
+    },
+    {
+      "path": "../../boot/app-boot"
+    },
+    {
+      "path": "../../../vendor/loader"
     }
   ]
 }

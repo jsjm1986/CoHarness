@@ -11,7 +11,7 @@ kind: "package-group"
 
 | 包 | 角色 | ctx 键 |
 |---|---|---|
-| [`tool-cordis/`](tool-cordis/README.zh.md) | 供模型只读发现 API 的 `cordis_inspect_list`、`cordis_inspect_query` 和 `cordis_inspect_self` | 注册到 `ctx.tools` |
+| [`tool-cordis/`](tool-cordis/README.zh.md) | 供模型只读发现 API 的 `cordis_inspect` 和 `cordis_inspect_self` | 注册到 `ctx.tools` |
 | [`cordis-host-runner/`](cordis-host-runner/README.zh.md) | 定义注册表、host 半的 `node:vm` 沙箱，以及 request-run 往返 | 提供 `ctx.dynamicCordisRunner` |
 | [`cordis-client-runner/`](cordis-client-runner/README.zh.md) | 双半包的浏览器半：把定义求值成活的浏览器插件，并应答运行请求 | client 面；提供浏览器侧 `ctx.dynamicCordisRunner` |
 | [`ui-cordis/`](ui-cordis/README.zh.md) | 浏览器面：操作全部定义的全局面板，与只读的 define 卡片 | client 面；注册 slot |

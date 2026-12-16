@@ -25,6 +25,10 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+当前宿主使用共享文档。Loader 条目通过 `__unstable_enable_client_isolation` 或启动行通过 `isolation` 请求独立环境时，会在求值前返回错误。使用共享文档时可省略字段或传入 null。
+
+包可以用源路径作为键，通过 `meta().stylesheets` 声明样式。模块求值时按插件和路径跨分块去重并安装。模块失效时加载器移除所属样式，求值失败则回滚。仍支持自行插入带标记样式的旧包。归属标记不提供插件代码沙箱。
+
 声明类型使用 [`DshClientManifest`](../../util/package-manifest/README.zh.md)。Client-modules 校验 JSON，并持有归一化后的启动图。
 
 组合或构建浏览器客户端插件时使用它：本包把包的 `dsh.client` 声明变成可加载的浏览器 bundle，无需任何逐插件接线。它随 web 组合激活；外壳在任何插件运行前启动它。

@@ -838,6 +838,16 @@ describe('remaining branches', () => {
     expect(manager.getListSnapshot().items[0]).not.toHaveProperty('cwd')
   })
 
+  it('forwards the selected fork purpose without changing ordinary requests', async () => {
+    const api = new FakeApiClient()
+    const fork = vi.fn(() => Promise.resolve(ok({ sessionId: S2 })))
+    api.onFork = fork
+    const manager = new SessionManager(api, fakeRemote(api))
+    await manager.fork({ sessionId: S1, forkPurpose: 'sidechat' })
+    await manager.fork({ sessionId: S1 })
+    expect(fork.mock.calls).toEqual([[{ sessionId: S1, forkPurpose: 'sidechat' }], [{ sessionId: S1 }]])
+  })
+
   it('reconciles a fork child published before workspace attachment fails', async () => {
     const api = new FakeApiClient()
     api.onFork = () => Promise.resolve(err({

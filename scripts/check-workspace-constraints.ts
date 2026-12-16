@@ -204,7 +204,7 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   // Workbench loads its PDF renderer and spreadsheet parser/renderer on demand, including licensed Worker assets.
   '@deepseek-ai/dsh-client-ui-workbench': [
     'lib/client.cmaps.js', 'lib/client.excel.js', 'lib/client.fonts.js',
-    'lib/client.frontmatter-fields.js', 'lib/client.pdf.js', 'lib/client.wasm.js',
+    'lib/client.frontmatter-fields.js', 'lib/client.pdf.js', 'lib/client.source.js', 'lib/client.wasm.js',
   ],
   // TODO(alpha.2): restore 'lib/apply-injections.js' when the worker-page
   // index-injection interpreter is ported with its first consumer.
@@ -240,6 +240,8 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-gateway-execution': ['lib/desktop-availability.js'],
   // SDK children load their independent control plugin before profile entries.
   '@deepseek-ai/dsh-subagent-dsh-sdk': ['lib/managed.js'],
+  '@deepseek-ai/dsh-llm-pi-ai': ['lib/provider-row.js'],
+  '@deepseek-ai/dsh-mcp-manager': ['lib/server-row.js'],
   // The JSONL backend resolves its private verification Worker relative to
   // import.meta.url; it is shipped without a public package subpath.
   '@deepseek-ai/dsh-session-persistence-jsonl': ['lib/worker.cjs'],
@@ -562,6 +564,22 @@ export function checkWorkspaceManifest({ dir, manifest }: WorkspaceManifest): st
     }
     if (rootEntry?.default !== './lib/index.js') {
       errors.push(`${label}: package.json exports["."].default must be "./lib/index.js"`)
+    }
+    if (manifest.name === '@deepseek-ai/dsh-llm-pi-ai') {
+      if (!hasExportPair(manifest, './provider', './lib/types/provider-row.d.ts', './lib/provider-row.js')) {
+        errors.push(`${label}: exports["./provider"] must expose lib/types/provider-row.d.ts and lib/provider-row.js`)
+      }
+      if (manifest.exports?.['./provider/locale/*.json'] !== './locale/provider/*.json') {
+        errors.push(`${label}: exports["./provider/locale/*.json"] must be "./locale/provider/*.json"`)
+      }
+    }
+    if (manifest.name === '@deepseek-ai/dsh-mcp-manager') {
+      if (!hasExportPair(manifest, './server', './lib/types/server-row.d.ts', './lib/server-row.js')) {
+        errors.push(`${label}: exports["./server"] must expose lib/types/server-row.d.ts and lib/server-row.js`)
+      }
+      if (manifest.exports?.['./server/locale/*.json'] !== './locale/server/*.json') {
+        errors.push(`${label}: exports["./server/locale/*.json"] must be "./locale/server/*.json"`)
+      }
     }
     const expectedFiles = expectedDshPackageFiles(manifest)
     if (!sameStringList(manifest.files, expectedFiles)) {

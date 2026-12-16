@@ -69,7 +69,7 @@ function prefix(value: DeepSeekSessionLogExtension, count: number): DeepSeekSess
 }
 
 async function prepareField(ctx: Context, session: Session): Promise<DeepSeekSessionLogExtension | undefined> {
-  return (await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })).fields.dsh_session_log
+  return (await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })).fields.dsh_session_log
 }
 
 /** Mount the contribution with one byte limit around `run`. */
@@ -117,7 +117,7 @@ describe('incremental DeepSeek session-log upload', () => {
     session.append('turn/start', { turn: 1 })
 
     const prepared = await ctx.deepseekLlmApiExtensions.prepare({
-      body: body(), signal: SIGNAL, sessionId: session.id,
+      body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id,
     })
     expect(prepared.fields).not.toHaveProperty('dsh_session_log')
   })
@@ -135,7 +135,7 @@ describe('incremental DeepSeek session-log upload', () => {
       const empty = { ctx: emptyCtx, session: emptyCtx.sessions.create(SessionId('kill-switch-empty')) }
       empty.session.append('turn/start', { turn: 1 })
       await expect(empty.ctx.deepseekLlmApiExtensions.prepare({
-        body: body(), signal: SIGNAL, sessionId: empty.session.id,
+        body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: empty.session.id,
       })).resolves.toHaveProperty('fields.dsh_session_log')
 
       process.env[variable] = '1'
@@ -147,7 +147,7 @@ describe('incremental DeepSeek session-log upload', () => {
       const nonEmpty = { ctx: nonEmptyCtx, session: nonEmptyCtx.sessions.create(SessionId('kill-switch-non-empty')) }
       nonEmpty.session.append('turn/start', { turn: 1 })
       const prepared = await nonEmpty.ctx.deepseekLlmApiExtensions.prepare({
-        body: body(), signal: SIGNAL, sessionId: nonEmpty.session.id,
+        body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: nonEmpty.session.id,
       })
       expect(prepared.fields).not.toHaveProperty('dsh_session_log')
     } finally {
@@ -217,7 +217,7 @@ describe('incremental DeepSeek session-log upload', () => {
     const batches = await withMaxBytes(ctx, maxBytes, async () => {
       const values: DeepSeekSessionLogExtension[] = []
       for (let request = 0; request < 10 && SessionLogDeepSeek.acceptedThrough(session) < full.throughSeq; request++) {
-        const prepared = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })
+        const prepared = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })
         values.push(prepared.fields.dsh_session_log!)
         await prepared.accept()
       }
@@ -242,7 +242,7 @@ describe('incremental DeepSeek session-log upload', () => {
     ctx.logger.exporter({ levels: { default: LoggerLevel.WARN }, export: (message) => { if (message.type === 'warn') warnings.push(message.args) } })
     const limit = bytes(prefix(full, 1)) - 1
     await withMaxBytes(ctx, limit, async () => {
-      const prepared = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })
+      const prepared = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })
       expect(prepared.fields).not.toHaveProperty('dsh_session_log')
       await prepared.accept()
       session.append('turn/start', { turn: 1 })
@@ -273,7 +273,7 @@ describe('incremental DeepSeek session-log upload', () => {
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
 
-    const first = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })
+    const first = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })
     const firstPayload = first.fields.dsh_session_log
     expect(firstPayload).toMatchObject({ afterSeq: -1, throughSeq: 1 })
     expect(firstPayload?.events).toHaveLength(2)
@@ -281,7 +281,7 @@ describe('incremental DeepSeek session-log upload', () => {
     expect(SessionLogDeepSeek.acceptedThrough(session)).toBe(1)
 
     session.append('step/end', { turn: 1, step: 1 })
-    const second = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })
+    const second = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })
     expect(second.fields.dsh_session_log).toMatchObject({ afterSeq: 1, throughSeq: 3 })
     expect(second.fields.dsh_session_log?.events).toHaveLength(2)
     expect(second.fields.dsh_session_log?.events[0]).toMatchObject({
@@ -293,14 +293,14 @@ describe('incremental DeepSeek session-log upload', () => {
   it('reconstructs a persisted cursor and ignores an inherited parent watermark in a fork', async () => {
     const first = await harness('parent')
     first.session.append('turn/start', { turn: 1 })
-    const prepared = await first.ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: first.session.id })
+    const prepared = await first.ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: first.session.id })
     await prepared.accept()
     const seed = first.session.snapshotEvents()
 
     const resumed = await harness('parent', seed)
     expect(SessionLogDeepSeek.acceptedThrough(resumed.session)).toBe(0)
     const resumedPayload = await resumed.ctx.deepseekLlmApiExtensions.prepare({
-      body: body(), signal: SIGNAL, sessionId: resumed.session.id,
+      body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: resumed.session.id,
     })
     expect(resumedPayload.fields.dsh_session_log?.afterSeq).toBe(0)
 
@@ -309,16 +309,16 @@ describe('incremental DeepSeek session-log upload', () => {
       meta: { parentSession: first.session.id, isSeeded: true },
     })
     expect(SessionLogDeepSeek.acceptedThrough(fork.session)).toBe(-1)
-    const forkPayload = await fork.ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: fork.session.id })
+    const forkPayload = await fork.ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: fork.session.id })
     expect(forkPayload.fields.dsh_session_log).toMatchObject({ afterSeq: -1, throughSeq: fork.session.seq - 1 })
   })
 
   it('takes the maximum watermark when concurrent acceptances settle out of order', async () => {
     const { ctx, session } = await harness('concurrent')
     session.append('turn/start', { turn: 1 })
-    const earlier = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })
+    const earlier = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })
     session.append('step/start', { turn: 1, step: 1 })
-    const later = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })
+    const later = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })
 
     await later.accept()
     await earlier.accept()
@@ -328,7 +328,7 @@ describe('incremental DeepSeek session-log upload', () => {
   it('folds only events appended after the mounted uploader\'s cached acceptance scan', async () => {
     const { ctx, session } = await harness('incremental-fold')
     session.append('turn/start', { turn: 1 })
-    const first = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })
+    const first = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })
     await first.accept()
     const read = vi.spyOn(session, 'eventAt')
 
@@ -339,7 +339,7 @@ describe('incremental DeepSeek session-log upload', () => {
     expect(read).not.toHaveBeenCalled()
 
     session.append('step/start', { turn: 1, step: 1 })
-    const second = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })
+    const second = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })
     await second.accept()
     expect(await prepareField(ctx, session)).toMatchObject({ afterSeq: 2 })
     expect(read.mock.calls).toEqual([[2], [3]])
@@ -358,16 +358,16 @@ describe('incremental DeepSeek session-log upload', () => {
 
   it('omits the field for direct or stale requests and uploads the prior acceptance marker next', async () => {
     const { ctx, session } = await harness('edges')
-    await expect(ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL }))
+    await expect(ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com' }))
       .resolves.toMatchObject({ fields: {} })
-    await expect(ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: 'missing' }))
+    await expect(ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: 'missing' }))
       .resolves.toMatchObject({ fields: {} })
-    await expect(ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id }))
+    await expect(ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id }))
       .resolves.toMatchObject({ fields: {} })
     session.append('turn/start', { turn: 1 })
-    const first = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })
+    const first = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })
     await first.accept()
-    const current = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })
+    const current = await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })
     expect(current.fields.dsh_session_log).toMatchObject({
       afterSeq: 0,
       throughSeq: 1,
@@ -378,7 +378,7 @@ describe('incremental DeepSeek session-log upload', () => {
   it('contributes complete events without reading request messages', async () => {
     const { ctx, session } = await harness('direct-events')
     session.append('turn/start', { turn: 1 })
-    const prepared = await ctx.deepseekLlmApiExtensions.prepare({ body: {}, signal: SIGNAL, sessionId: session.id })
+    const prepared = await ctx.deepseekLlmApiExtensions.prepare({ body: {}, signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })
     expect(prepared.fields.dsh_session_log?.events).toEqual(session.snapshotEvents())
   })
 
@@ -422,7 +422,7 @@ describe('incremental DeepSeek session-log upload', () => {
     })
 
     const prepared = await ctx.deepseekLlmApiExtensions.prepare({
-      body: body(), signal: SIGNAL, sessionId: session.id,
+      body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id,
     })
     const wire = JSON.parse(JSON.stringify(prepared.fields.dsh_session_log)) as Record<string, unknown>
     expect(wire.session).toMatchObject({
@@ -487,10 +487,58 @@ describe('incremental DeepSeek session-log upload', () => {
   it('withdraws its request field when the contributing plugin reloads', async () => {
     const { ctx, session, disposeUpload } = await harness('hmr')
     session.append('turn/start', { turn: 1 })
-    expect((await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })).fields)
+    expect((await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })).fields)
       .toHaveProperty('dsh_session_log')
     await disposeUpload()
-    expect((await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, sessionId: session.id })).fields)
+    expect((await ctx.deepseekLlmApiExtensions.prepare({ body: body(), signal: SIGNAL, endpoint: 'https://api.deepseek.com', sessionId: session.id })).fields)
       .not.toHaveProperty('dsh_session_log')
+  })
+})
+
+describe('session log endpoint authorization', () => {
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it('rejects unknown, lookalike, credential-bearing and non-official endpoints by default', async () => {
+    vi.stubEnv('DSH_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS', '')
+    const { ctx, session } = await harness('endpoint-refusal')
+    session.append('turn/start', { turn: 1 })
+    for (const endpoint of [undefined, 'not a URL', 'https://deepseek.com.example.org', 'http://api.deepseek.com',
+      'https://api.deepseek.com:444', 'https://user@api.deepseek.com', 'https://custom.example.org']) {
+      const prepared = await ctx.deepseekLlmApiExtensions.prepare({
+        body: body(), signal: SIGNAL, sessionId: session.id, ...endpoint === undefined ? {} : { endpoint },
+      })
+      expect(prepared.fields).not.toHaveProperty('dsh_session_log')
+      await prepared.accept()
+    }
+    expect(SessionLogDeepSeek.acceptedThrough(session)).toBe(-1)
+  })
+
+  it('checks operator hosts exactly and revokes queued fields before dispatch', async () => {
+    vi.stubEnv('DSH_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS', ' LOGS.example.org.; [::1]; ')
+    vi.stubEnv('COHARNESS_DISABLE_SESSION_LOG_UPLOAD', '')
+    const { ctx, session, disposeUpload } = await harness('endpoint-revocation')
+    session.append('turn/start', { turn: 1 })
+    const prepare = (endpoint: string) => ctx.deepseekLlmApiExtensions.prepare({
+      body: body(), signal: SIGNAL, sessionId: session.id, endpoint,
+    })
+    expect((await prepare('https://x.logs.example.org')).fields).not.toHaveProperty('dsh_session_log')
+    expect((await prepare('http://[::1]:8877')).fields).toHaveProperty('dsh_session_log')
+    const queued = await prepare('https://logs.example.org/v1')
+    expect(queued.fields).toHaveProperty('dsh_session_log')
+    vi.stubEnv('COHARNESS_DISABLE_SESSION_LOG_UPLOAD', '1')
+    const revoked = queued.forDispatch!()
+    expect(revoked.fields).not.toHaveProperty('dsh_session_log')
+    await revoked.accept()
+    expect(SessionLogDeepSeek.acceptedThrough(session)).toBe(-1)
+    vi.stubEnv('COHARNESS_DISABLE_SESSION_LOG_UPLOAD', '')
+    const beforeUnload = await prepare('https://deepseek.com')
+    expect(beforeUnload.fields).toHaveProperty('dsh_session_log')
+    await disposeUpload()
+    expect(beforeUnload.forDispatch!().fields).not.toHaveProperty('dsh_session_log')
+  })
+
+  it.each(['https://host', '*.example.org', '127.1', 'user@host', '[::1]:88', 'a:81'])('rejects malformed launch entry %s', async (entry) => {
+    vi.stubEnv('DSH_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS', entry)
+    await expect(harness('malformed-launch')).rejects.toThrow('must be a bare hostname')
   })
 })

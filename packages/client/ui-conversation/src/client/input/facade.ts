@@ -6,8 +6,9 @@
  * sink). Package-private; the hub alone constructs it and wires the scoped
  * event listeners onto it.
  */
-import type { ClientContext, ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ClientContext, ObservableSnapshot, SessionEventSource, SessionEventLikeEntry, SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import type { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type {
   ArbitrateKey, ArbitrateOutcome, CommandClaim, ConsumeTokenRequest, PickOutcome,
   ReferenceInsert, InputTriggerController, SubmitImageAttachment, SubmitOutcome, TokenSpan,
@@ -32,6 +33,8 @@ export interface PopupDismissFace {
  * cannot resolve yet — resolution defers to first interactive use.
  */
 export interface SessionInputDeps {
+  /** Only the loaded window of this session contributes history to its composer. */
+  events?: SessionEventSource | undefined
   /** Session-scope ctx handed to claim.submit transactions. */
   actx: ClientContext
   /** Enter adjudication face resolver; absent/undefined answer = every '/' line falls to the default sink. */
@@ -80,6 +83,34 @@ const EMPTY_QUEUE: readonly QueuedMessage[] = []
 /** No-pipeline lexicon: zero text-ref decorations. */
 const EMPTY_LEXICON: ReadonlyMap<'/' | '@', readonly string[]> = new Map()
 
+/** One recallable prompt; a run of consecutive identical prompts folds into one, spanning `oldest`..`newest`. */
+interface LoadedPrompt {
+  readonly text: string
+  readonly newest: SessionSeq
+  oldest: SessionSeq
+}
+
+/**
+ * The recallable human prompts of a loaded event window, newest first:
+ * their joined text blocks, skipping prompts without text and folding
+ * consecutive repeats.
+ * @param entries - the loaded window, oldest first.
+ * @returns prompts newest first.
+ */
+function loadedPrompts(entries: readonly SessionEventLikeEntry[]): readonly LoadedPrompt[] {
+  const prompts: LoadedPrompt[] = []
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]
+    if (entry?.type !== 'event' || entry.event.type !== 'user/message' || entry.event.data.source.kind !== 'user') continue
+    const text = entry.event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+    if (text.trim() === '') continue
+    const last = prompts.at(-1)
+    if (last?.text === text) last.oldest = entry.event.seq
+    else prompts.push({ text, newest: entry.event.seq, oldest: entry.event.seq })
+  }
+  return prompts
+}
+
 /**
  * The per-session input facade: scoped-event application verbs +
  * setDraft/submit + the published InputState store.
@@ -122,6 +153,7 @@ export class SessionInputShell implements SessionInput {
     readonly documentIds: readonly DraftDocumentId[]
   } | undefined
   private disposed = false
+  private recallPosition: { seq: SessionSeq; rev: number } | undefined
   /** Last shell-reported caret (track()); undefined until the composer binds. */
   private lastCaret: number | undefined
   /** Queue projection subscription owned by this shell's lifetime. */
@@ -370,6 +402,28 @@ export class SessionInputShell implements SessionInput {
   track(draft: string, caret: number): void {
     this.lastCaret = caret
     this.deps.inputTriggers?.()?.track(draft, caret, { tier: guardOf(this.snapshot.phase) }, this.snapshot.draftRev)
+  }
+
+  /**
+   * Recall consecutive distinct human prompts while the draft remains unedited.
+   * @param direction - step towards older history or back to the empty draft.
+   * @returns whether an adjacent prompt replaced the draft.
+   */
+  recallHistory(direction: 'older' | 'newer'): boolean {
+    const { phase, draft, draftRev } = this.snapshot
+    if (this.disposed || phase !== 'plain') return false
+    const position = this.recallPosition?.rev === draftRev ? this.recallPosition : undefined
+    if (position === undefined && (draft !== '' || direction === 'newer')) return false
+    const prompts = loadedPrompts(this.deps.events?.getSnapshot().entries ?? [])
+    const current = position === undefined ? -1
+      : prompts.findIndex(prompt => prompt.oldest <= position.seq && position.seq <= prompt.newest)
+    if (position !== undefined && current < 0) return false
+    const next = current + (direction === 'older' ? 1 : -1)
+    if (next < -1 || next >= prompts.length) return false
+    const target = prompts[next]
+    this.setDraft(target?.text ?? '')
+    this.recallPosition = target === undefined ? undefined : { seq: target.newest, rev: this.snapshot.draftRev }
+    return true
   }
 
   /**

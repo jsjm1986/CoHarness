@@ -12,7 +12,7 @@
  */
 import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { act, cleanup, render } from '@testing-library/react'
 import { useAnchoredPosition } from '../src/useAnchoredPosition.ts'
 
 afterEach(() => {
@@ -70,12 +70,22 @@ describe('useAnchoredPosition', () => {
     const ui = render(<Host open />)
 
     expect(made).toHaveLength(1)
-    expect(made[0]?.observed).toEqual([ui.getByTestId('panel')])
+    expect(made[0]?.observed).toEqual([ui.getByTestId('panel'), ui.getByText('anchor')])
     expect(made[0]?.disconnected).toBe(false)
 
     ui.rerender(<Host open={false} />)
 
     expect(made[0]?.disconnected).toBe(true)
+  })
+
+  it('follows a trigger displaced by streamed content without a scroll or resize', () => {
+    const made = stubResizeObserver()
+    const ui = render(<div data-chat-flow=""><Host open /></div>)
+    const anchor = ui.getByText('anchor')
+    expect(made[0]?.observed).toContain(anchor.parentElement)
+    vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(30, 50, 20, 12))
+    act(() => { made[0]?.callback([], {} as ResizeObserver) })
+    expect(ui.getByTestId('panel').style.top).toBe('66px')
   })
 
   it('replaces the panel when its own size changes', () => {

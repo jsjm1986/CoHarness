@@ -71,14 +71,36 @@ export function createDesktopApi(ctx: Context, options: Options): DesktopApi {
     status: (request, signal) => invoke<DesktopStatus>(request, signal, async (agent, abort) => {
       const unavailableReason = computerUseUnavailableReason(ctx)
       if (unavailableReason !== undefined) return { unavailableReason }
-      return await ctx.get('computerUseAuthorization')?.confirmation?.read(agent, abort) ?? null
+      const policy = ctx.get('computerUseAuthorization')?.confirmation
+      if (!policy) return null
+      const user = await policy.read(agent, abort)
+      const provider = ctx.get('computerUse')?.preview
+      if (!provider) return user
+      if (!user.eligible || !user.confirmed || !user.occupancy.available) {
+        provider.clear(agent, user.userId)
+        return user
+      }
+      const capture = request.payload.capturePreview === true
+      const preview = await provider.read(agent, user, capture, abort)
+      if (!preview) return user
+      if (!capture) return { ...user, preview: { intervalMs: preview.intervalMs } }
+      const current = await policy.read(agent, abort)
+      if (current.userId !== user.userId || current.nodeId !== user.nodeId || current.desktop !== user.desktop
+        || current.rootSessionId !== user.rootSessionId || !current.confirmed || !current.eligible
+        || !current.occupancy.available || ctx.get('computerUse')?.preview !== provider) {
+        provider.clear(agent, user.userId)
+        throw new Error('Desktop preview authorization changed.')
+      }
+      return { ...current, preview }
     }, true),
     confirm: (request, signal) => invoke(request, signal, async (agent, abort) => {
       const unavailableReason = computerUseUnavailableReason(ctx)
       if (request.payload.confirmed && unavailableReason !== undefined) throw new ComputerUseUnavailableError(unavailableReason)
       const policy = ctx.get('computerUseAuthorization')?.confirmation
       if (policy === undefined) throw new Error('Managed desktop confirmation is not configured.')
-      return policy.set(agent, request.payload, request.payload.confirmed, abort)
+      const updated = await policy.set(agent, request.payload, request.payload.confirmed, abort)
+      if (!request.payload.confirmed) ctx.get('computerUse')?.preview?.clear(agent, updated.userId)
+      return updated
     }),
   }
 }

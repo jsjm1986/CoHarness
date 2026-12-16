@@ -30,6 +30,8 @@ agent（智能体）的唯一具体实现插件和循环驱动器。其包内部
 <a id="service-agentloop-ctx-key-agentloop"></a>
 ## 服务：`AgentLoop`（ctx 键：`agentLoop`）
 
+启动配置和兼容入口 `ctx.agentLoop.create` 都通过调用方作用域的 `ctx.agents` 注册表创建或恢复 Agent。若在 `step/start` 前准备失败，驱动器将尚未进入历史的消息放回原队列。取消时仅在设有 `keepInbox` 时归还，明确拒绝会消费本批输入。
+
 ### 公开 API
 
 驱动器在准备或加载 Session 前检查根作用域持有的[执行准入](../agent/README.zh.md#create-or-resume-an-agent)。恢复的历史身份不能通过配置式或编程式 Agent 消费保留的 inbox 消息；新身份继续遵循普通循环与权限检查。
@@ -137,7 +139,7 @@ AgentLoop 要求挂载 session-projection 注册表（`sessionProjections` 在�
 
 #### 模型看到什么
 
-每个步骤中，循环会发送会话的派生消息与可见工具 schema。非空的 `system/message` 节点承载提示词，最新一条是有效版本；空渲染文本会从派生历史中清除所有提示词版本。它提供 `provider`、`model` 与 `cwd` 变量值，但不添加固定文案。`cwd` 变量指向 Session 的原始项目目录；当前生效目录由 `working-directory:current` 运行时上下文承载。
+每个步骤中，循环会发送会话的派生消息与可见工具 schema。非空的 `system/message` 节点承载提示词。存在 `source.sections` 时，循环用空行连接文本块再比较，首次请求由此保留原始来源信息。空渲染文本会从派生历史中清除所有提示词版本。它提供 `provider`、`model` 与 `cwd` 变量值，但不添加固定文案。`cwd` 变量指向 Session 的原始项目目录；当前生效目录由 `working-directory:current` 运行时上下文承载。
 
 #### Token 影响
 

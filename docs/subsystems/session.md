@@ -634,6 +634,26 @@ declare class Session {
       projections?: readonly SessionMessageProjection[],
     ): Session;
   /**
+     * Prepare a session without entering its owner's store.
+     * @param data - checked creation or restoration inputs from the Session data service.
+     * @param projections - message projections active for this Session, omitted for detached replay.
+     * @returns an unpublished Session with its own append-only log.
+     */
+  static fromData(data: SessionData, projections?: readonly SessionMessageProjection[]): Session;
+  /**
+     * Share the log with readers without granting mutation or lifecycle ownership.
+     * @returns a stable, read-only view of this Session.
+     */
+  readonlyView(): ReadonlySessionData;
+  /**
+     * Pin a read-only observation. Subsequent commits cannot change its length,
+     * projected state, fork boundary or visible history.
+     * @param length - number of observed events, defaulting to the current length.
+     * @param persistedEventCount - stored prefix before in-memory repairs, omitted on live reads.
+     * @returns read access to that immutable cut.
+     */
+  snapshotData(length: SessionLogOffset = this.seq, persistedEventCount?: SessionLogOffset): ReadonlySessionData;
+  /**
      * An immutable snapshot of the whole append-only event log — the same cached
      * array {@link snapshotEvents} returns for the full range, so reading it costs
      * nothing beyond the first materialization after each append.
@@ -943,6 +963,33 @@ The backends that consume this contract are on [persistence.md](persistence.md).
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxsessionautoresume--sessionautoresume"></a>
+
+### `ctx.sessionAutoResume` — `SessionAutoResume`
+
+Host service behind the `sessionAutoResume` Remote namespace.
+
+```ts cordis-catalog
+/**
+ * Stream the current startup candidates: one view on open, then one after
+ * each coalesced change, until the carrier closes the stream or the service stops.
+ * @param signal - cancellation owned by the Remote stream carrier.
+ * @returns whole-view frames.
+ */
+@Remote({ mode: 'stream' }) async *watch(signal: AbortSignal): AsyncIterable<SessionAutoResumeView>
+
+/**
+ * Apply one user decision. Resumed Sessions join the restoration queue;
+ * dismissed undecided Sessions are forgotten durably; dismissed settled
+ * items leave this run's report; acknowledged earlier runs' reports are
+ * deleted. Ids in any other state are ignored.
+ * @param decision - Sessions to resume and to clear, and earlier runs to close.
+ */
+@Remote decide(decision: SessionAutoResumeDecision): void
+```
+
+Source: [`packages/experimental/session-auto-resume/src/index.ts`](../../packages/experimental/session-auto-resume/src/index.ts)
+
 <a id="ctxsessioncontroller--apisessioncontroller"></a>
 
 ### `ctx.sessionController` — `ApiSessionController`
@@ -961,6 +1008,50 @@ resolveAgent(sessionId: SessionId): Promise<ApiRemoteAgentResult>
 Types: [SessionId](core.md)
 
 Source: [`packages/api/remotes/src/session-controller.ts`](../../packages/api/remotes/src/session-controller.ts)
+
+<a id="ctxsessiondata--sessiondataservice"></a>
+
+### `ctx.sessionData` — `SessionDataService`
+
+The data owner validates construction inputs and folds host states independently of live publication.
+
+```ts cordis-catalog
+/**
+ * Register a synchronous state unit for Session logs owned by this service.
+ * @param definition - host-only fold to drive over committed events.
+ * @returns an effect disposer tied to the calling plugin.
+ */
+register<S>(definition: SessionStateDefinition<S>): () => Promise<void>
+
+/**
+ * Validate and freeze creation metadata and any borrowed seed events.
+ * @param id - new Session identity.
+ * @param options - caller-owned seed, lineage and creation metadata.
+ * @returns detached, frozen inputs that can be prepared without publishing a Session.
+ */
+create(id: SessionId, options?: CreateSessionOptions): SessionData
+
+/**
+ * Recover the original Session identity and adopt an ordered log from persistence.
+ * @param id - identity requested from storage.
+ * @param options - detached or shared-frozen storage objects transferred to this data owner.
+ * @returns immutable restore inputs without a live attachment or storage write.
+ */
+restore(id: SessionId, options: RestoredSessionOptions): SessionData
+
+/**
+ * Reject records from a different data provider before acquiring a writer.
+ * @param data - prepared input for this store.
+ */
+assertOwned(data: SessionData): void
+
+/** Refuse work retained across provider withdrawal. */
+assertActive(): void
+```
+
+Types: [CreateSessionOptions](persistence.md) · [SessionId](core.md)
+
+Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
 
 <a id="ctxsessions--sessionstore"></a>
 
@@ -1036,6 +1127,13 @@ create(id?: SessionId, options?: CreateSessionOptions): Session
  *   non-absolute path.
  */
 prepare(id?: SessionId, options?: PrepareSessionOptions): Session
+
+/**
+ * Construct a Session without entering it in the store or announcing it.
+ * @param data - Session input created or restored by this store's data service.
+ * @returns an unpublished Session with the store's message projections.
+ */
+prepare(data: SessionData): Session
 
 /**
  * Enter a {@link prepare}d session into the store: install the module-private
@@ -1229,4 +1327,68 @@ Awaited parallel durability checkpoint: every listener runs and the caller await
 Types: [Scoped](scope.md)
 
 Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
+
+<a id="sessionfork-setup--bail"></a>
+
+#### `session/fork-setup` — bail
+
+Resolve the optional initializer for a permitted Session fork. It runs after the original preset and execution scope are installed, before publication.
+
+```ts cordis-catalog
+/**
+ * Resolve the optional initializer for a permitted Session fork. It runs after
+ * the original preset and execution scope are installed, before publication.
+ * @mode bail
+ * @param purpose - wire-validated fork purpose.
+ * @returns initializer for a mounted extension, or undefined when unavailable.
+ */
+'session/fork-setup'(purpose: 'sidechat'): ((agent: Agent) => void) | undefined
+```
+
+Types: [Agent](core.md)
+
+Source: [`packages/api/remotes/src/session-controller.ts`](../../packages/api/remotes/src/session-controller.ts)
+
+<a id="timeline-events"></a>
+
+### `timeline/*` events
+
+<a id="timelineinstallation--emit"></a>
+
+#### `timeline/installation` — emit
+
+Collect the Timeline installations that can manage one Agent; the nearest one in the Agent's scope chain owns its planning tools. Each installation answers with its own record. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): an installation in a preset or Agent scope answers only for Agents in that scope.
+
+```ts cordis-catalog
+/**
+ * Collect the Timeline installations that can manage one Agent; the
+ * nearest one in the Agent's scope chain owns its planning tools. Each
+ * installation answers with its own record.
+ * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): an installation in a preset or Agent scope answers only for Agents in that scope.
+ * @param installations - receives each answering installation's record.
+ * @mode emit
+ */
+'timeline/installation'(this: Scoped<Agent>, installations: TimelineInstallation[]): void
+```
+
+Types: [Agent](core.md) · [Scoped](scope.md)
+
+Source: [`packages/experimental/timeline/src/delegation.ts`](../../packages/experimental/timeline/src/delegation.ts)
+
+<a id="timelinepriority--emit"></a>
+
+#### `timeline/priority` — emit
+
+A saved user edit entered or left P0. Model task patches do not emit it.
+
+```ts cordis-catalog
+/**
+ * A saved user edit entered or left P0. Model task patches do not emit it.
+ * @mode emit
+ * @param session - the session that owns the task.
+ */
+'timeline/priority'(session: Session): void
+```
+
+Source: [`packages/experimental/timeline/src/storage.ts`](../../packages/experimental/timeline/src/storage.ts)
 <!-- END GENERATED cordis-surface -->

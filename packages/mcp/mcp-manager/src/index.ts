@@ -22,9 +22,9 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Fiber, Volatile, VolatileSnapshot } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import * as McpClient from '@deepseek-ai/dsh-mcp-client'
-import { ReconnectSchema, SERVER_NAME_PATTERN, connectionStatusOf, probeServer, resolveReconnectPolicy } from '@deepseek-ai/dsh-mcp-client'
-import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
-import type { McpCloseResult, McpProbeOptions, McpProbeResult, ReconnectConfig } from '@deepseek-ai/dsh-mcp-client'
+import { SERVER_NAME_PATTERN, connectionStatusOf, probeServer, resolveReconnectPolicy } from '@deepseek-ai/dsh-mcp-client'
+import { ServerEntrySchema, type McpManagedServerEntry, type McpServerRegistration } from './entry.ts'
+import type { McpCloseResult, McpProbeOptions, McpProbeResult } from '@deepseek-ai/dsh-mcp-client'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import { assertTemplateSyntax } from '@deepseek-ai/dsh-mcp-client'
 import type { McpManagedServerStatus, McpManagedServerView } from './types.ts'
@@ -34,38 +34,7 @@ import type {} from '@deepseek-ai/cordis-plugin-loader'
 
 export type { McpManagedServerStatus, McpManagedServerView } from './types.ts'
 
-/**
- * One managed server entry. Deliberately flat rather than a per-transport
- * union: {@link validateEntries} owns the per-transport field rules, and its
- * write-time refusals name the offending field where a union's shape error
- * would not.
- */
-export interface McpManagedServerEntry {
-  /** Which transport the instance uses. */
-  transport: 'stdio' | 'streamable-http'
-  /** stdio: executable used to start the server; `''` while unset. */
-  command: string
-  /** stdio: arguments passed without shell interpolation. */
-  args: string[]
-  /** stdio: extra child environment; values may use `${credential:…}` templates. */
-  env: Record<string, string>
-  /** stdio: working directory for the child process. */
-  cwd: string
-  /** streamable-http: MCP endpoint URL; `''` while unset. */
-  url: string
-  /** streamable-http: extra request headers; values may use templates. */
-  headers: Record<string, string>
-  /** Durable intent: whether the entry asks for a running instance. */
-  enabled: boolean
-  /** Per-tool-call timeout override in milliseconds; omission uses the mcp-client default. */
-  toolCallTimeoutMs?: number
-  /** Per-attempt startup budget in milliseconds; the manager schema defaults to 30000. */
-  startupTimeoutMs: number
-  /** Cleanup budget override in milliseconds; omission uses the mcp-client default. */
-  closeTimeoutMs?: number
-  /** Reconnect policy; the schema fills the mcp-client defaults. */
-  reconnect: ReconnectConfig
-}
+export type { McpManagedServerEntry, McpServerRegistration } from './entry.ts'
 
 /** Manager configuration with live server entries. */
 export interface Config {
@@ -73,32 +42,11 @@ export interface Config {
   servers: Volatile<Record<string, McpManagedServerEntry>>
 }
 
-type EntryInput = Omit<McpManagedServerEntry, 'command' | 'url' | 'args' | 'env' | 'cwd' | 'headers' | 'enabled' | 'reconnect' | 'startupTimeoutMs'>
-  & Partial<Pick<McpManagedServerEntry, 'command' | 'url' | 'args' | 'env' | 'cwd' | 'headers' | 'enabled' | 'reconnect' | 'startupTimeoutMs'>>
 interface ConfigInput {
-  servers?: Record<string, EntryInput>
+  servers?: Record<string, McpServerRegistration & { enabled?: boolean }>
 }
 
-/** One server a plugin contributes for its own lifetime; it is enabled while registered. */
-export type McpServerRegistration = Omit<EntryInput, 'enabled'>
-
 type ResolvedEntry = VolatileSnapshot<McpManagedServerEntry>
-
-const ServerEntrySchema = z.object({
-  transport: z.union(['stdio', 'streamable-http']).required(),
-  command: z.string().default(''),
-  args: z.array(String).default([]),
-  env: z.dict(String).default({}),
-  cwd: z.string().default(''),
-  url: z.string().default(''),
-  headers: z.dict(String).default({}),
-  enabled: z.boolean().default(true),
-  toolCallTimeoutMs: z.number(),
-  startupTimeoutMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(30_000),
-  closeTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
-  reconnect: ReconnectSchema,
-}) as z<EntryInput, McpManagedServerEntry>
-
 
 /** Fields of one entry that may carry template tokens, with their config paths. */
 function templatedStrings(name: string, entry: ResolvedEntry): Array<[value: string, where: string]> {
@@ -340,6 +288,25 @@ export default class McpServerManager extends TypertRemoteService {
   }
 
   /**
+   * Wait until no listed server is in the first attempt of a connection: `list()` reports none as `connecting` with
+   * `attempt: 0`. Every later state counts, including failures, reconnect attempts, and waiting for credentials or
+   * authorization. Servers that join while the wait runs are included. Host callers only; this is not a Remote method.
+   * @param signal - ends the wait before every server leaves its first attempt.
+   * @returns the names still in their first attempt when the signal or manager disposal ended the wait; empty once settled.
+   */
+  async whenSettled(signal: AbortSignal): Promise<string[]> {
+    const firstAttempts = (servers: readonly McpManagedServerView[]): string[] => servers
+      .filter(({ status }) => status.state === 'connecting' && status.attempt === 0)
+      .map(({ name }) => name)
+    let pending = firstAttempts(this.list())
+    for await (const servers of this.watch(signal)) {
+      pending = firstAttempts(servers)
+      if (pending.length === 0) break
+    }
+    return pending
+  }
+
+  /**
    * Rebuild one server from its current entry: dispose the live instance (if
    * any) and mount a fresh one with a fresh reconnect budget. Incomplete
    * cleanup blocks replacement until the Host restarts.
@@ -576,6 +543,7 @@ export default class McpServerManager extends TypertRemoteService {
   private toClientConfig(name: string, entry: ResolvedEntry): McpClient.Config {
     const shared = {
       serverName: name,
+      toolLoading: entry.toolLoading,
       failOnStartupError: false as const,
       expandTemplates: true,
       ...entry.closeTimeoutMs === undefined ? {} : { closeTimeoutMs: entry.closeTimeoutMs },

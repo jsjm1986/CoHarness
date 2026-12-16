@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Voice input",
-    "description": "Transcribe locally with SenseVoice. The native runtime is included. If models are missing, choose Download and prepare in Voice settings."
+    "description": "Use local SenseVoice by default. Choose Download and prepare in Voice settings to install models. Cloud dictation requires separate activation and confirmation for each recording."
   }
 }

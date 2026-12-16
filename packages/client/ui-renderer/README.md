@@ -15,6 +15,10 @@ An explicit Session binding updates when its retained generation or provider ros
 
 An authenticated account change immediately unmounts all owned application roots before the Connection reloads the document. Failed component cleanup still clears private DOM content; it cannot leave another account’s view displayed while teardown continues.
 
+Root slots share media query subscriptions by query string. The renderer releases a browser listener after the last subscriber leaves. List entries and factory instances expose `data-slot-item` and `data-slot-factory` for inspection, with `data-slot-factory-children` marking the selected local children.
+
+The optional `useDocumentPortal` and `useDocumentViewport` hooks share the Web document. Portals retain their nearest plugin marker, even across rerenders. Viewport subscribers receive width and height in CSS pixels.
+
 ## Summary
 
 `dsh-client-ui-renderer` mounts the assembled dsh web client GUI: after the complete client plugin roster settles, the boot kernel calls `ctx.uiRenderer.mount(container)`, which hydrates the framework-free boot page and switches to the full React application before the next paint. Business plugins stay plain React components that receive session and workspace data through typed props and never wire subscriptions themselves — the renderer binds the runtime's bare observable sources into selector hooks at the slot outlets. The web shell and the boot kernel are its only direct consumers, so a composition needs it exactly when it wants a React-rendered GUI.

@@ -2,7 +2,7 @@
 import type { ReactNode, RefObject } from 'react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type {
-  FactoryComponentPropsOf, FactoryLocalComponentPropsOf, InjectFace, MaybeSnapshotSelectorHook,
+  FactoryComponentPropsOf, FactoryLocalComponentPropsOf, HostObservable, InjectFace, MaybeSnapshotSelectorHook,
   PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, PropsStore,
   SlotHookFactory, SnapshotSelectorHook,
 } from '@deepseek-ai/dsh-client-ui-slots'
@@ -192,6 +192,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       hookContext: ChatNodeHookContext
       inject: ChatNodeInjected
     }
+    /** Session actions next to Copy on a durable user prompt. */
+    'conversation.chat.user-actions': { kind: 'list'; scope: 'session'; owner: UserActionOwnerProps }
     /** Optional renderer for one consecutive group of durable message images. */
     'conversation.message.images': { kind: 'single'; scope: 'session'; owner: MessageImagesOwnerProps }
     /** Current instructions for a skill named in a sent user message. */
@@ -351,6 +353,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       scope: 'session-maybe'
       owner: ComposerAttachmentsOwnerProps
     }
+    /** Localized inline hint for the current writable Session. */
+    'conversation.input.placeholder': { kind: 'chain'; scope: 'session'; owner: { sessionId: SessionId } }
     /**
      * The named plan-status seat in the composer tool row, immediately right
      * of the access-mode control — one occupant, so taking it means rendering
@@ -613,6 +617,18 @@ export interface ChatNodeInjected {
   }
 }
 
+/** Durable user prompt supplied to each registered message action. */
+export interface UserActionOwnerProps {
+  /** Durable identity when the projection carries one. */
+  messageId?: MessageId | undefined
+  /** Plain text used by Copy. */
+  text: string
+  /** Images and files attached to the prompt. */
+  attachmentCount: number
+  /** Sequence of the owning turn/start event. */
+  turnStartSeq: number
+}
+
 /** Stable owner currency delivered to one keyed Chat business renderer. */
 export interface ChatNodeOwnerProps {
   /** Open an independent auxiliary detail tab when the shell provides one. */
@@ -750,6 +766,11 @@ export interface ConversationSessionInjected {
 
 /** Business callbacks injected into the strict session header seat. */
 export interface ConversationSessionHeaderInjected {
+  /** Live per-Session activity providers and an optional authenticated preference namespace. */
+  panel?: {
+    hub: import('../panel/activities.ts').SessionPanelActivityHub
+    preferenceKey: string | undefined
+  }
   /** Views projected from the `conversation.view` slot ledger. */
   views: {
     list: () => readonly ViewTab[]
@@ -803,6 +824,8 @@ export interface ComposerBarOwnerProps {
 
 /** Injected share of the composer-bar entry (package-internal faces). */
 export interface ComposerBarInjected {
+  /** Resolve one in-document Session row into a reference at the current insertion point. */
+  dropSession?: (id: string, offset: number, signal: AbortSignal) => Promise<void>
   /** The InputBar-exclusive keyboard/DOM command face (private plane); absent with the session. */
   keyboard: ComposerKeyboard | undefined
   /** Report the first painted editable textarea; omitted after readiness and without a session. */
@@ -875,7 +898,7 @@ export interface InputControlOwnerProps {
 export type ComposerBarProps =
   PropsRuntime<'conversation.composer.bar'>
   & PropsRenderSlots<
-    'conversation.input.attachments' | 'conversation.input.plan' | 'conversation.input.model' | 'conversation.input.status'
+    'conversation.input.attachments' | 'conversation.input.placeholder' | 'conversation.input.plan' | 'conversation.input.model' | 'conversation.input.status'
   >
   & InjectFace<ComposerBarInjected>
   & PropsLocale<'conversation'>
@@ -1151,6 +1174,8 @@ export interface ChatScrollPosition {
  * outside the view (layout orchestration; the session object layer).
  */
 export interface ChatViewInjected {
+  /** Append selected visible message text to the owning unsent draft if still editable. */
+  quote?: (text: string) => boolean
   /** Address a local file preview to the Runtime and Session that own the transcript. */
   fileMediaAddress?: (url: string) => string | undefined
   /** Open an HTTP(S) link beside this Session; absent delegates preserve native navigation. */
@@ -1164,6 +1189,8 @@ export interface ChatViewInjected {
    * by the chat view and preserved for retry.
    */
   openFile: (path: string, options?: { line?: number }) => Promise<void>
+  /** Observe the path against the same Session and runtime that own preview reads. */
+  filePresence?: (path: string, cwd: string | undefined) => HostObservable<boolean>
   loadOlder: () => void
   /** Materialize older pages for an index-only turn marker before scrolling. */
   loadHistoryUntil?: (targetSeq: number) => Promise<boolean>

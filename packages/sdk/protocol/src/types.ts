@@ -73,6 +73,8 @@ export interface SessionPromptParams {
   sessionId: string
   /** The prompt content blocks, sent verbatim as the user message. */
   contentBlocks: SdkPromptContentBlock[]
+  /** Optional UTC or IANA Area/Location zone for this prompt only. Omit it to leave the message unzoned. */
+  timeZone?: string
 }
 
 /** Inline raster input admitted into the runtime's durable attachment store. */
@@ -101,6 +103,8 @@ export interface SessionQueryParams {
   sessionId: SessionId
   /** Ordered prompt blocks; a native command occupies its only text block and may accompany encoded images. */
   contentBlocks: SdkPromptContentBlock[]
+  /** Optional UTC or IANA Area/Location zone for this prompt only. Omit it to leave the message unzoned. */
+  timeZone?: string
 }
 
 /**
@@ -119,6 +123,8 @@ export type { CommandExecution }
 export interface SessionResumeParams {
   /** Persisted session identity; missing or already owned sessions are rejected. */
   sessionId: string
+  /** Configured permission preset to persist before execution; omission retains saved permissions. */
+  permissionMode?: string
 }
 
 /** Wait for an existing SDK session and its managed descendants to finish. */

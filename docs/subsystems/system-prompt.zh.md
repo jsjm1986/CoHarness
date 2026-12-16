@@ -44,7 +44,7 @@ interface ToolProviderResult {
 ```ts type-equiv
 /** One contributed section of the system prompt (registry input). */
 interface PromptSection {
-  /** Unique name — a duplicate registration throws (see {@link SystemPrompt.section}). */
+  /** Stable source name. The last visible registration in the nearest scope wins. */
   readonly name: string
   /**
    * Sections are concatenated in ascending order. Equal orders use code-unit
@@ -66,6 +66,10 @@ interface PromptSection {
    * More than one effective complete section makes assembly fail.
    */
   readonly complete?: boolean
+  /** Optional notice for changing an active source. Blank text suppresses the notice. */
+  readonly replacement?: string
+  /** Literal notice for retiring the source after the final registration is disposed. */
+  readonly retirement?: string
 }
 ```
 
@@ -119,10 +123,9 @@ Registry service for the prompt inputs assembled before each model step.
 
 ```ts cordis-catalog
 /**
- * Register an ordered prompt section in the calling context's scope. A scoped
- * section shadows a global section with the same name; duplicates within one
- * layer and non-finite orders throw. Registration and disposal emit
- * `system-prompt/change`.
+ * Register a section in this scope. The newest visible owner wins, and
+ * disposing it restores the prior definition. Registration and disposal
+ * emit `system-prompt/change`.
  * @param section - the section to register.
  * @returns the exact Cordis effect disposer.
  */

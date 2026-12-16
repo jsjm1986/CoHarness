@@ -29,6 +29,8 @@ Use `dsh-agent` to create or resume live agents, send follow-up or steering inpu
 <a id="use-this-package"></a>
 ## Use this package
 
+Use `ctx.agents.createFromData(data, { mode })` for prepared Session data. The mode must match `data.mode`. Restore checks the stored revision under the writer lease before publication. A stale revision or mismatched owner fails without replacing history.
+
 Mount `dsh-agent` wherever live agents exist: it provides `ctx.agents` and the `Agent` handle that plugins, UI, hooks, and orchestrators work against. The service is inert until a driver registers a factory — the shipped driver is `dsh-agent-loop`, so the smallest useful composition loads both.
 
 ### Create or resume an agent

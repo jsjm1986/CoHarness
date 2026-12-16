@@ -12,6 +12,7 @@ import { isAbsolute, join } from 'node:path'
 import {
   SESSION_FORMAT_VERSION,
   KNOWN_SESSION_EVENT_TYPES,
+  validateSessionEventData,
   SessionLogOffset,
 } from '@deepseek-ai/dsh-session'
 import type {
@@ -428,7 +429,12 @@ export class SessionLogScanner {
     this.meta = parsed.meta
     this.restore = parsed.restore
     this.assertRowAdmission = expectedVersion === sessionFormatCatalog.currentVersion
-      ? assertV7RowAdmission
+      ? (row) => {
+        assertV7RowAdmission(row)
+        if (typeof row === 'object' && row !== null && 'type' in row && row.type === 'system/message') {
+          validateSessionEventData(row as SessionEvent, 'format v7 system/message')
+        }
+      }
       : expectedVersion === 3 ? assertV3RowAdmission : (): void => {}
     this.inputBytes = headerRecord.length
     this.committedBytes = headerRecord.length

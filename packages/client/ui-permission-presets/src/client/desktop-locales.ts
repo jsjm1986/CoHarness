@@ -1,5 +1,7 @@
 /** Current-account desktop confirmation text. */
 export const desktopZh = {
+  startPreview: '预览当前窗口', stopPreview: '停止预览', previewImage: '仅本人可见的窗口预览',
+  previewFailed: '窗口预览已停止，请重新检查桌面权限。',
   title: '桌面使用确认', open: '桌面权限', close: '关闭', refresh: '重新检查', loading: '正在核验桌面权限…',
   description: '确认后，此根会话内的子智能体和 PTC 可以共享你的确认。新增参与者、另一根会话或桌面变化时需要重新确认。',
   root: '根会话', node: '运行节点', desktop: '桌面', account: '当前账户',
@@ -13,6 +15,8 @@ export const desktopZh = {
 }
 /** English keys match the current-account confirmation text. */
 export const desktopEn: Record<keyof typeof desktopZh, string> = {
+  startPreview: 'Preview current window', stopPreview: 'Stop preview', previewImage: 'Private window preview',
+  previewFailed: 'Preview stopped. Check desktop access again.',
   title: 'Desktop confirmation', open: 'Desktop access', close: 'Close', refresh: 'Check again', loading: 'Checking desktop access…',
   description: 'Your confirmation is shared with child agents and PTC within this root session. New participants, another root or a changed desktop require confirmation again.',
   root: 'Root session', node: 'Execution node', desktop: 'Desktop', account: 'Current account',

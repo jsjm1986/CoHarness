@@ -182,6 +182,8 @@ class GlobArgs(TypedDict):
 class GlobOutput(TypedDict):
     root: str
     paths: list[str]
+    # Ripgrep's diagnostics for what it could not search, present only when part of the search failed; the paths are everything ripgrep found in the paths it could search. Empty when ripgrep printed no diagnostics.
+    incomplete: NotRequired[str]
 
 class GrepArgs(TypedDict):
     # Regular expression to search for (ripgrep syntax).
@@ -199,6 +201,8 @@ class GrepOutputMatches(TypedDict):
 
 class GrepOutput(TypedDict):
     matches: list[GrepOutputMatches]
+    # Ripgrep's diagnostics for what it could not search, present only when part of the search failed; the matches are everything ripgrep found in the paths it could search. Empty when ripgrep printed no diagnostics.
+    incomplete: NotRequired[str]
 
 class InterruptAgentArgs(TypedDict):
     # The name of an agent created under you: your direct child or a deeper descendant.
@@ -259,10 +263,15 @@ class JobOutputOutput(TypedDict):
     text: str
     job: JobOutputOutputJob
 
-class ListAgentsOutput(TypedDict):
+class ListAgentsOutputAgents(TypedDict):
     name: str
     status: Literal["running", "inactive", "corrupt", "unsupported", "unavailable"]
     description: NotRequired[str]
+
+class ListAgentsOutput(TypedDict):
+    running: int
+    limit: int
+    agents: list[ListAgentsOutputAgents]
 
 class PresentArgsFiles(TypedDict):
     # Path of an existing regular file. Relative paths use the Session working directory.
@@ -566,7 +575,7 @@ class Tools(Protocol):
         """List your background jobs (running and finished) with their ids, kinds, and statuses."""
     async def job_output(self, args: JobOutputArgs) -> JobOutputOutput:
         """Read a background job: output since the previous read for stream jobs, or the result of a finished final-output job."""
-    async def list_agents(self, args: dict[str, Any]) -> list[ListAgentsOutput]:
+    async def list_agents(self, args: dict[str, Any]) -> ListAgentsOutput:
         """List your entire subagent tree: the root agent and all reachable continuable descendants, including yourself. Each row shows a name and status. Diagnostic rows omit the description. A descendant's name is its path from the root (such as reviewer/checker) or its session ID if no path is available. You can message any other agent in the subagent tree. running means it is working; inactive means no turn is executing; it does not indicate task completion, success, or failure. corrupt, unsupported, or unavailable means this row's own descendants could not be read; the row itself is still a member you can message. While you remain active, you will be notified when a direct child finishes; there is no need to keep checking its status. Use send_message to continue the conversation."""
     async def present(self, args: PresentArgs) -> PresentOutput:
         """Declare existing files as final deliverables for the user. Hosts may show presented files only after your turn ends, so call it once the files are final. If the user needs to review files earlier, such as before a tool call that waits for their answer, link them in your message instead. Use it when the user needs a separate file, especially Office documents, spreadsheets, and slide decks; prefer your final response when that suffices. The user opens the current files; their contents are not copied."""

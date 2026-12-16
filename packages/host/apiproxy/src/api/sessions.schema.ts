@@ -193,6 +193,7 @@ export const sessionRenameValueSchema = z.object({
 
 /** session.fork request payload (atSeq anchors the completed-turn cut). */
 export const sessionForkRequestSchema = z.object({
+  forkPurpose: z.literal('sidechat').optional(),
   sessionId: sessionIdSchema,
   atSeq: z.number().int().nonnegative().optional(),
 }) satisfies z.ZodType<Wire<RequestPayload<'session.fork'>>>

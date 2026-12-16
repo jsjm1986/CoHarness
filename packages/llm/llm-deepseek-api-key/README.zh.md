@@ -11,7 +11,7 @@ kind: "package-reference"
 
 为 `deepseek-official` 注册独立的鉴权和模型发现插件。通过 [llm-deepseek](../llm-deepseek/README.zh.md) 共用 Messages 请求实现；本包拥有凭据解析和目录可用性判断。
 
-鉴权解析将验证后的 API key 放入 `x-api-key`，供 Messages 和 Files 请求共同使用。
+提供方仅为配置的源解析密钥。Messages 与 Files 请求都通过 `x-api-key` 发送已验证的密钥。
 
 鉴权在验证密钥时同时保留解析出的凭据来源。适配器把来源附到实际用量上，使治理能区分个人文件凭据与部署环境或组织凭据。
 

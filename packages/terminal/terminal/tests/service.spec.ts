@@ -868,3 +868,48 @@ describe('TerminalSessionService ownership and lifecycle', () => {
     expect(last).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('explicit operator control', () => {
+  it('lets the owning Agent keep reading until the same user returns input, signals and closure', async () => {
+    const ctx = await harness()
+    try {
+      const owner = stubAgent(ctx, 'interactive')
+      const foreign = stubAgent(ctx, 'other')
+      await ctx.agents.register(owner)
+      await ctx.agents.register(foreign)
+      const operator = 'session-operator' as import('@deepseek-ai/dsh-terminal').TerminalUserId
+      const stranger = 'other-operator' as import('@deepseek-ai/dsh-terminal').TerminalUserId
+      const stub = new StubSession()
+      const gate = Promise.withResolvers<true>()
+      const input = vi.fn(async (_text: string) => { await gate.promise })
+      await ctx.plugin({ inject: ['terminals'], apply(scope: Context) {
+        scope.terminals.registerBackend({ type: 'interactive', async spawn() { return Object.assign(stub, { userInput: input }) } })
+      } })
+      const { sessionId } = await ctx.terminals.spawn(owner, { type: 'interactive' })
+      expect(ctx.terminals.interactive(foreign, operator)).toEqual([])
+      expect(ctx.terminals.interactive(owner, operator)).toMatchObject([{ control: 'agent' }])
+      expect(ctx.terminals.handBack(owner, sessionId, operator)).toBe(false)
+      const sending = ctx.terminals.userInput(owner, sessionId, operator, 'hello\r')
+      expect(input).toHaveBeenCalledExactlyOnceWith('hello\r')
+      expect(ctx.terminals.list(owner)[0]?.control).toBe('user')
+      expect(ctx.terminals.interactive(owner, stranger)).toEqual([])
+      expect(() => ctx.terminals.handBack(owner, sessionId, stranger)).toThrow('not available')
+      expect(() => ctx.terminals.handBack(owner, sessionId, operator)).toThrow('pending')
+      expect(() => ctx.terminals.startSend(owner, sessionId, { text: 'next', submit: true })).toThrow('user control')
+      expect(() => ctx.terminals.signal(owner, sessionId, 'SIGINT')).toThrow('user control')
+      await expect(ctx.terminals.kill(owner, sessionId)).rejects.toMatchObject({ code: 'USER_CONTROL' })
+      expect(ctx.terminals.read(owner, sessionId).text).toBe('0:0')
+      gate.resolve(true)
+      await sending
+      expect(ctx.terminals.handBack(owner, sessionId, operator)).toBe(true)
+      await expect(ctx.terminals.signal(owner, sessionId, 'SIGINT')).resolves.toMatchObject({ delivered: true })
+      const running = ctx.terminals.startSend(owner, sessionId, { text: 'next', submit: true })
+      await expect(ctx.terminals.userInput(owner, sessionId, operator, 'racing')).rejects.toMatchObject({ code: 'SEND_ACTIVE' })
+      running.cancel()
+      await running.done
+      await expect(ctx.terminals.kill(owner, sessionId)).resolves.toBe(true)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})

@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/experimental-persistence-catalog.md
 document:
-  en: 5efe67115d9eba402152c7f80e9336e69c2a9601
-  zh: 2caaf8d4b028f33232bf18c900f3590cba61a276
+  en: 1f676ab2961813f8fff8e950bb08b612d11f637b
+  zh: cc2b62930e97727f76a6bf8f4705fff199083a64
 /:
   en: a11f106978c9dce7
   zh: a11f106978c9dce7
 /experimental-plugin-record-catalog:
-  en: a6292b8b158174c7
-  zh: 77cb7ad3970dbeb4
+  en: 2c7781ce54f0d156
+  zh: d0ea321a4d192e7e

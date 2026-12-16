@@ -28,12 +28,14 @@ kind: "package-reference"
 | 配置键 | 默认值 | 含义 |
 |---|---:|---|
 | `enabled` | `false` | 发送 `dsh_session_log` 贡献。改动对下一次请求生效；设为 `true` 可选择启用会话日志上传。 |
-| `allowedEndpoints` | `[]` | 精确的 `http(s)` 端点白名单；空列表保留适配器配置的端点。 |
+| `allowedEndpoints` | `[]` | 精确的 HTTP 或 HTTPS 基础 URL。空列表采用下文的官方主机与运维授权主机。 |
 | `killSwitchEnv` | `COHARNESS_DISABLE_SESSION_LOG_UPLOAD` | 非空值立即抑制新交付的环境变量名。 |
 | `audit` | `true` | 通过宿主 logger 输出仅含元数据的交付审计记录。 |
 | `maxBytes` | 8 MiB | 单个请求可携带的 `dsh_session_log` 字段序列化 UTF-8 字节数上限。 |
 
 随附 profile 会挂载该插件，让 overlay 可以启用它；默认配置不提供请求字段，也不追加接受水位。重新启用后会续传未被接受的后缀，包括停用期间记录的事件。
+
+适配器提供实际生效的基础 URL。端点未指定、格式无效或带有用户凭据时均不上传。列表为空时，仅默认端口的 HTTPS 官方域名 `deepseek.com` 及其子域符合条件。运维人员可用启动进程的 `DSH_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS` 增加精确主机名或 IP 字面量，以分号分隔，适用于任意端口。非空的 `allowedEndpoints` 会覆盖这两组授权，匹配时忽略查询串、片段和末尾斜杠。适配器拒绝重定向，并在实际发送前复核开关、紧急停用、插件生命周期和会话归属。撤权无法收回已发送的请求。
 
 <a id="request-field"></a>
 ## 请求字段

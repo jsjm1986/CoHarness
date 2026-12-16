@@ -67,8 +67,9 @@ The provider reserves the shared computer-use registration before loading native
 | File | Role |
 |---|---|
 | [src/index.ts](src/index.ts) | Native runtime ownership, catalog validation, tool registration, and provider guidance |
+| [src/error.ts](src/error.ts) | Native SDK error codes |
 
-Tool definitions reuse the existing MCP result adapter. Cua Driver's JSON catalog determines the schemas; its raw result supplies canonical text, structured output, and image bytes. The computer-use service carries only the provider name and exclusive registration.
+Tool definitions reuse the existing MCP result adapter. Cua Driver's JSON catalog determines the schemas; its raw result supplies canonical text, structured output, and image bytes. The computer-use service enforces desktop authorization for each call. If cancellation or lease revocation interrupts the SDK, the caller receives the cancellation reason. Other SDK failures carry `CUA_DRIVER_FAILED`. Malformed JSON carries `CUA_DRIVER_INVALID_RESULT`. The provider preserves the original cause and the driver’s own tool refusals.
 
 </details>
 

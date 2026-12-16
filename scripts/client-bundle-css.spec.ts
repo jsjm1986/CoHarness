@@ -11,6 +11,7 @@ import { clientBundle } from '../packages/client/tsdown.client.ts'
 
 interface CssPlugin {
   name: string
+  metadata?: (id: string) => string
   resolveId?: (source: string, importer?: string) => string | null
   load?: (this: { addWatchFile(id: string): void }, id: string) => Promise<string | null>
 }
@@ -28,7 +29,8 @@ function cssPlugin(
   const plugins = (client as { plugins: CssPlugin[] }).plugins
   const plugin = plugins.find(candidate => candidate.name === name)
   if (plugin === undefined) throw new Error(`${name} missing from client config`)
-  return plugin
+  const { banner } = client.outputOptions as { banner: (chunk: { isEntry: boolean; modules: Record<string, object> }) => string }
+  return { ...plugin, metadata: id => banner({ isEntry: true, modules: { [id]: {} } }) }
 }
 
 async function compiledStylesheet(root: string, packageId: string, fileName: string, css: string) {
@@ -47,7 +49,7 @@ async function compiledStylesheet(root: string, packageId: string, fileName: str
   if (serializedClasses === undefined) throw new Error('CSS Modules compiler returned no class map')
   const classes = JSON.parse(serializedClasses) as { root?: string }
   if (typeof classes.root !== 'string') throw new Error('Fixture stylesheet has no root class')
-  return { output, rootClass: classes.root, watched, stylesheet }
+  return { output, metadata: plugin.metadata!(virtualId), rootClass: classes.root, watched, stylesheet }
 }
 
 describe('client bundle CSS Modules', () => {
@@ -118,6 +120,9 @@ describe('client bundle stylesheet identity', () => {
       )
       const [first, second] = await Promise.all([compile('checkout-a'), compile('checkout-b')])
       expect(first.output).toBe(second.output)
+      expect(first.metadata).toBe(second.metadata)
+      expect(first.metadata).toContain('meta: () => ({ stylesheets:')
+      expect(first.metadata).toContain('pdf/Fixture.module.css')
       expect(first.rootClass).toBe(second.rootClass)
       expect(first.watched).toEqual([first.stylesheet])
       expect(second.watched).toEqual([second.stylesheet])
@@ -141,9 +146,9 @@ describe('client bundle stylesheet identity', () => {
     try {
       const first = await compiledStylesheet(root, '@deepseek-ai/dsh-client-test', 'Fixture.module.css', '.root { color: red; }\n')
       const second = await compiledStylesheet(root, '@deepseek-ai/dsh-client-test', 'Fixture.module.css', '.root { color: blue; }\n')
-      expect(first.output).not.toBe(second.output)
-      expect(first.output).toContain('color:red')
-      expect(second.output).toContain('color:#00f')
+      expect(first.metadata).not.toBe(second.metadata)
+      expect(first.metadata).toContain('color:red')
+      expect(second.metadata).toContain('color:#00f')
     } finally { await rm(root, { recursive: true, force: true }) }
   })
 })
@@ -166,7 +171,7 @@ describe('client bundle global CSS', () => {
 
       expect(watched).toEqual([stylesheet])
       expect(output).toContain('data-plugin-css')
-      expect(output).toContain('body{color:red}')
+      expect(plugin.metadata!(virtualId)).toContain('body{color:red}')
     } finally {
       await rm(root, { recursive: true, force: true })
     }

@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/timeline/README.md
+document:
+  en: 4f7969885c2df209800bc248370d8a02d4894488
+  zh: 548a2a374e6fff06cf89db60e72ec3fd18ef909b
+/:
+  en: a0357433fa4259e9
+  zh: b3b63906e44b55de
+/deepseek-ai-dsh-experimental-timeline:
+  en: afab92c721472389
+  zh: cbb149249213cd60
+/deepseek-ai-dsh-experimental-timeline/summary:
+  en: e04bf4f5fbeb9cad
+  zh: be11ac9cbdefabdc
+/deepseek-ai-dsh-experimental-timeline/table-of-contents:
+  en: 46ca978457bc4fa8
+  zh: be7cd2774626cb26
+/deepseek-ai-dsh-experimental-timeline/use-this-package:
+  en: 40037eda0602f515
+  zh: 575d22c08874eb4d
+/deepseek-ai-dsh-experimental-timeline/understand-the-implementation:
+  en: 7fe6eb33a9d17e32
+  zh: 0b2c7836a783327e
+/deepseek-ai-dsh-experimental-timeline/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-experimental-timeline/model-experience/task-tracking-and-reports:
+  en: fc6a87cfaa0b9c4e
+  zh: 7d8019e2b2f02e70
+/deepseek-ai-dsh-experimental-timeline/model-experience/task-tracking-and-reports/what-the-model-sees:
+  en: 97162aea097c6e49
+  zh: 2514283ba783c083
+/deepseek-ai-dsh-experimental-timeline/model-experience/task-tracking-and-reports/token-effect:
+  en: 81feaad2beddd2e8
+  zh: 772402ef6982cfcf
+/deepseek-ai-dsh-experimental-timeline/model-experience/task-tracking-and-reports/kv-cache-effect:
+  en: df0c5657116a80f8
+  zh: 644b4c651822f1ce
+/deepseek-ai-dsh-experimental-timeline/known-limitations-and-deferred-work:
+  en: 4a2458f298c639fb
+  zh: 857452f989e4b68c
+/deepseek-ai-dsh-experimental-timeline/known-limitations-and-deferred-work/dev-note:
+  en: b836f01bd0bceb4a
+  zh: 7aeea62eda52b83b

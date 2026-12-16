@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/subagent/tool-subagent-control/README.md
 document:
-  en: 00ee91ce8108936543f9592747f68f553ef1f7de
-  zh: 6b28da3ca0cff83344a475f782ce616840a03d0d
+  en: f9209768962a57d9df4cd6e09e6812e96b86ea6b
+  zh: d7a81370113420a27ce152364bbba93e27602ee3
 /:
   en: aef64316a93b182f
   zh: 61495d48365178df
@@ -75,8 +75,8 @@ document:
   en: 094e55d258f2ec2e
   zh: f364bc9046530bff
 /deepseek-ai-dsh-tool-subagent-control/model-experience/listing-result/what-the-model-sees:
-  en: e04c6159aed2a941
-  zh: bc024ba205408ab3
+  en: 6e8ffb0abd963a08
+  zh: 5f9304945b370561
 /deepseek-ai-dsh-tool-subagent-control/model-experience/listing-result/token-effect:
   en: 73ffd5b898374eef
   zh: 2860b44428685058

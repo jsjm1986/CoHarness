@@ -9,7 +9,8 @@
     "src/client",
     "src/commit-range.ts",
     "src/css-modules.d.ts",
-    "src/types.ts"
+    "src/types.ts",
+    "src/restore.ts"
   ],
   "references": [
     {

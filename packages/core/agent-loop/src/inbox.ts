@@ -139,6 +139,7 @@ function resolveLimit(value: number | undefined, name: string): number | undefin
  * @param limits - optional quota on insertions, including replacements. Removal can drain an oversized restored inbox.
  */
 export class ReactLoopInbox implements InboxContract {
+  private claimDiscarded = false
   private admission: 'open' | 'inserts-closed' | 'draining' = 'open'
   private readonly maxMessages: number | undefined
   private readonly maxBytes: number | undefined
@@ -181,6 +182,7 @@ export class ReactLoopInbox implements InboxContract {
 
   /** Durably cancel all pending input, clearing next-step before next-turn. */
   clear(): void {
+    this.claimDiscarded = true
     const removed = this.take('clear')
     for (const message of removed) this.dispatch.emit('agent/inbox/discarded', { message })
   }
@@ -192,9 +194,17 @@ export class ReactLoopInbox implements InboxContract {
    * @returns next-step input followed by the queued turn, when requested.
    */
   claim(target: InboxTarget, turn: number): UserMessage[] {
+    this.claimDiscarded = false
     const claimed = this.take(target)
     for (const message of claimed) this.dispatch.emit('agent/inbox/claimed', { message, turn })
     return claimed
+  }
+
+  /** Restore an unentered batch ahead of later input, unless the caller cleared it. */
+  returnClaim(): void {
+    if (this.claimDiscarded) return
+    // oxlint-disable-next-line typescript/no-deprecated -- Recovery uses the committed claim and any intervening edits.
+    restoreUnenteredClaim(this.session, this.session.snapshotEvents())
   }
 
   /** Admit both removals before either becomes visible or publishes a notification. */

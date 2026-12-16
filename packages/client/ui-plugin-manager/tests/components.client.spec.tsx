@@ -826,20 +826,20 @@ describe('PluginManagerPage', () => {
     expect(screen.queryByRole('img')).toBeNull()
   })
 
-  it('places the voice illustration after its description and switches the single image with the UI language', async () => {
-    const name = '@deepseek-ai/dsh-experimental-voice-input-bundle'
-    const description = 'Turn speech into local notes.'
+  it.each(['voice-input', 'read-aloud'])('places the %s illustration after its description and follows the UI language', async (feature) => {
+    const name = `@deepseek-ai/dsh-experimental-${feature}-bundle`
+    const description = 'Voice options.'
     const { setLanguage } = renderTab({ packages: [pkg({ name, enabled: false, meta: { description }, rows: [row()] })] })
     fireEvent.click(screen.getByRole('button', { name: `View ${name}` }))
     const image = await screen.findByRole('img', { name: en.previewAlt.replace('{name}', name) })
-    expect(image.getAttribute('src')).toMatch(/voice-input-preview\.svg$/u)
+    expect(image.getAttribute('src')).toContain(`${feature}-preview.svg`)
     expect(screen.getByText(description).compareDocumentPosition(image) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(image.compareDocumentPosition(screen.getByRole('heading', { name: en.partsLabel })) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBeTruthy()
     setLanguage(zh)
     const chinese = await screen.findByRole('img', { name: zh.previewAlt.replace('{name}', name) })
     expect(screen.getAllByRole('img')).toHaveLength(1)
-    expect(chinese.getAttribute('src')).toMatch(/voice-input-preview\.zh\.svg$/u)
+    expect(chinese.getAttribute('src')).toContain(`${feature}-preview.zh.svg`)
   })
 
   it('shows metadata diagnostics without blocking management or displaying legacy descriptions', () => {
@@ -984,7 +984,7 @@ describe('PluginManagerPage', () => {
     expect(within(detail).getByText('sidebar', { selector: 'code' })).toBeTruthy()
   })
 
-  it('translates row text, searches current copy and technical identities, and keeps configuration keys unchanged', () => {
+  it('translates row text, searches all localized copy and technical identities, and keeps configuration keys unchanged', () => {
     const error = 'locale/zh.json: invalid description'
     const localized = row({
       moduleName: '@acme/dsh-sidebar-widget',
@@ -1019,8 +1019,10 @@ describe('PluginManagerPage', () => {
     fireEvent.click(toggle)
     expect(actions.setRowEnabled).toHaveBeenCalledExactlyOnceWith('include:sidebar', false)
 
-    fireEvent.change(search, { target: { value: 'Sidebar component' } })
+    fireEvent.change(search, { target: { value: 'no-such-component' } })
     expect(screen.getByText(zh.partsFilterEmpty)).toBeTruthy()
+    fireEvent.change(search, { target: { value: 'Sidebar component' } })
+    expect(screen.getByRole('button', { name: zh.configureRow.replace('{name}', '导航组件') })).toBeTruthy()
     setLanguage(en)
     expect(screen.getByRole('button', { name: en.configureRow.replace('{name}', 'Sidebar component') })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.configureRow.replace('{name}', 'Sidebar component') }))

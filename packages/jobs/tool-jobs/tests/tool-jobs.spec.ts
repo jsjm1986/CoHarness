@@ -96,7 +96,7 @@ async function fakeAgent(ctx: Context, sessionId: string, delivery: FakeDelivery
     session: { id, header: { version: 0, id, createdAt: 0 } },
   } as unknown as Agent
   // Session projections fold the fake Session when a test logs a notice into it.
-  Object.assign(agent.session, { inheritedEventCount: 0, snapshotEvents: () => [] })
+  Object.assign(agent.session, { inheritedEventCount: 0, seq: 0, readonlyView: () => agent.session, snapshotEvents: () => [] })
   const nextStep: ReturnType<typeof createUserMessage>[] = []
   const pendingWakes = new Set<string>()
   Object.defineProperty(agent, 'hasPendingUserSteer', {

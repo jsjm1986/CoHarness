@@ -351,9 +351,10 @@ export class InputMachine {
     const tail = this.draft.slice(span.end)
     const gap = tail.length === 0 || tail[0] !== ' ' ? ' ' : ''
     const displayText = referenceDraftText(reference)
-    const inserted = displayText + gap
+    const prefix = span.start === span.end && /\S$/u.test(this.draft.slice(0, span.start)) ? ' ' : ''
+    const inserted = prefix + displayText + gap
     this.reconcile({ start: span.start, end: span.end, insertedLength: inserted.length })
-    this.withMinted([this.mint(reference, span.start, displayText.length)])
+    this.withMinted([this.mint(reference, span.start + prefix.length, displayText.length)])
     this.adopt(this.draft.slice(0, span.start) + inserted + tail)
     this.watchClaim()
     return inserted.length

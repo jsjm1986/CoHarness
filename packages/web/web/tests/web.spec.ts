@@ -317,6 +317,43 @@ describe('bounded web provider response readers', () => {
 })
 
 describe('live provider selection', () => {
+  it('requires explicit model routing, preserves manual settings and never changes the fetch provider', async () => {
+    const { liveConfig } = await import('../../../settings/settings/tests/live-config.ts')
+    const ctx = new Context()
+    try {
+      const manual = { searchProvider: 'custom', fetchProvider: 'custom' }
+      const live = await liveConfig(ctx, WebRuntime, manual)
+      for (const id of ['custom', 'deepseek-search-api', 'deepseek-official']) {
+        ctx.web.registerSearchProvider(makeSearchProvider(id, true, () => Promise.resolve(searchResult(id))))
+        ctx.web.registerFetchProvider(makeFetchProvider(id, true, fetchResult(id)))
+      }
+      const search = (llmProvider?: string) => ctx.web.search({ query: 'q', ...llmProvider === undefined ? {} : { llmProvider } })
+      await expect(search('deepseek-official')).resolves.toMatchObject({ content: 'custom' })
+      await live.update({ ...manual, routeSearchByModel: true })
+      for (const provider of ['deepseek-official', 'deepseek-account']) {
+        await expect(search(provider)).resolves.toMatchObject({ content: 'deepseek-official' })
+      }
+      for (const provider of ['gateway', 'pi-ai', undefined]) {
+        await expect(search(provider)).resolves.toMatchObject({ content: 'deepseek-search-api' })
+      }
+      await expect(ctx.web.fetch({ url: 'https://example.com' })).resolves.toMatchObject({ body: { content: 'custom' } })
+      await live.update({ ...manual, routeSearchByModel: false })
+      await expect(search('deepseek-official')).resolves.toMatchObject({ content: 'custom' })
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('does not silently switch billing when the selected automatic route is unavailable', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(WebRuntime, { routeSearchByModel: true })
+      ctx.web.registerSearchProvider(makeSearchProvider('deepseek-search-api', true, () => Promise.resolve(searchResult('unused'))))
+      const search = () => ctx.web.search({ query: 'q', llmProvider: 'deepseek-official' })
+      await expect(search()).rejects.toMatchObject({ code: 'WEB_PROVIDER_CONFIGURED_MISSING' })
+      ctx.web.registerSearchProvider(makeSearchProvider('deepseek-official', false, () => Promise.resolve(searchResult('unused'))))
+      await expect(search()).rejects.toMatchObject({ code: 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE' })
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('applies a saved search and fetch selection to the next operation without remounting', async () => {
     const { liveConfig } = await import('../../../settings/settings/tests/live-config.ts')
     const ctx = new Context()

@@ -719,7 +719,7 @@ describe('TaskDetail rule menus', () => {
       selectTask('Daily weather')
       fireEvent.click(zoneButton())
       fireEvent.change(screen.getByRole('searchbox', { name: en['timing.zoneSearch'] }), {
-        target: { value: 'europe/' },
+        target: { value: 'Ｅｕｒｏｐｅ／' },
       })
 
       expect(screen.getAllByRole('menuitem')).toHaveLength(2)

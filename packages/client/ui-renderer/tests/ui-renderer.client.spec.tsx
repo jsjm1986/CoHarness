@@ -13,6 +13,7 @@ const mounted: (() => void)[] = []
 afterEach(() => {
   act(() => { for (const unmount of mounted.splice(0)) unmount() })
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   cleanup()
   document.body.innerHTML = ''
 })
@@ -50,6 +51,45 @@ describe('UI renderer plugin', () => {
     const el = container()
     act(() => { mounted.push(renderer!.mount(el)) })
     expect(el.querySelector('[data-testid="root-probe"]')).toBeTruthy()
+  })
+
+  it('provides a portal and the layout viewport from the same Web document', async () => {
+    const { ctx, slots } = await bench()
+    slots.register({ name: 'root' }, ({ useDocumentPortal, useDocumentViewport }) => {
+      const Portal = useDocumentPortal!()
+      const viewport = useDocumentViewport!()
+      return <Portal><span>{viewport.width}</span></Portal>
+    })
+    const el = container()
+    act(() => { mounted.push(ctx.get('uiRenderer')!.mount(el)) })
+    expect(document.body.querySelector('[data-document-portal]')?.textContent).toBe(String(document.documentElement.clientWidth))
+    act(() => { mounted.pop()!() })
+    expect(document.body.querySelector('[data-document-portal]')).toBeNull()
+  })
+
+  it('shares media queries and releases browser listeners when a root unmounts', async () => {
+    const listeners = new Set<() => void>()
+    const media = {
+      matches: false,
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    }
+    const matchMedia = vi.fn(() => media)
+    vi.stubGlobal('matchMedia', matchMedia)
+    const { ctx, slots } = await bench()
+    slots.register({ name: 'root' }, ({ useMediaQuery, useMobile }) =>
+      <div>{String(useMediaQuery!('(orientation: portrait)'))}-{String(useMediaQuery!('(orientation: portrait)'))}-{String(useMobile!())}</div>)
+    const el = container()
+    act(() => { mounted.push(ctx.get('uiRenderer')!.mount(el)) })
+    expect(el.textContent).toBe('false-false-false')
+    expect(matchMedia).toHaveBeenCalledTimes(1)
+    act(() => {
+      media.matches = true
+      for (const listener of listeners) listener()
+    })
+    expect(el.textContent).toBe('true-true-false')
+    act(() => { mounted.pop()!() })
+    expect(listeners.size).toBe(0)
   })
 
   it('hydrates the boot page before switching to the assembled application', async () => {

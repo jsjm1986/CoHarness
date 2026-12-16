@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/extensions/README.md
 document:
-  en: d8684146322198d4db1c136c55d97a9caf653a70
-  zh: aafa36763222919d76fc35fceb6c4dbedfd3e899
+  en: 5b17431cca556fcb7961bdfcd962514655ce2533
+  zh: cab976ec68d0c3aaade8a50af1b981aed874dcdf
 /:
   en: 3931ec2d23791ac6
   zh: a0008e8ebc0747f2
 /extensions-cordis-api-discovery-and-runners:
-  en: 756c81f6fbb5d467
-  zh: bea685fde231eb57
+  en: 71c3676c51e09be7
+  zh: ca0a6b697e4bcea2
 /extensions-cordis-api-discovery-and-runners/summary:
   en: c4b1aae7c562ee51
   zh: dc1d97b0b317fd3c

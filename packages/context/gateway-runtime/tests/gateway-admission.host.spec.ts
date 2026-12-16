@@ -197,15 +197,27 @@ describe('gateway runtime admission', () => {
       // An alternate index owner cannot turn forwarded request headers into
       // an identity without the producer's own signature and purpose checks.
       const originalHeaders = lastRequest.headers
+      const assertInjectionError = (pattern: RegExp) => {
+        try {
+          gateway.ctx.webServer.collectIndexInjections(lastRequest)
+        } catch (error) {
+          if (!(error instanceof AggregateError)) throw error
+          expect(error.errors).toHaveLength(1)
+          const cause: unknown = error.errors[0]
+          expect(cause).toBeInstanceOf(Error)
+          expect((cause as Error).message).toMatch(pattern)
+          return
+        }
+        throw new Error('Invalid gateway assertions must reject index injection')
+      }
       try {
         lastRequest.headers = { ...originalHeaders }
         delete lastRequest.headers['x-dsh-gateway-principal']
-        expect(() => gateway.ctx.webServer.collectIndexInjections(lastRequest)).toThrow(/principal assertion is required/)
+        assertInjectionError(/principal assertion is required/)
         lastRequest.headers[GATEWAY_PRINCIPAL_HEADER] = 'not.a-principal'
-        expect(() => gateway.ctx.webServer.collectIndexInjections(lastRequest)).toThrow(/principal assertion/)
+        assertInjectionError(/principal assertion/)
         lastRequest.headers[GATEWAY_PRINCIPAL_HEADER] = gateway.issue({ purpose: 'archive-read', user: adminUser })
-        expect(() => gateway.ctx.webServer.collectIndexInjections(lastRequest))
-          .toThrow('Archive assertions permit only the archive read endpoint.')
+        assertInjectionError(/Archive assertions permit only the archive read endpoint/)
       } finally { lastRequest.headers = originalHeaders }
       const entry = [...gateway.ctx.loader.entries()].find(candidate => candidate.options.name === '@deepseek-ai/dsh-gateway-runtime')
       if (entry === undefined) throw new Error('GatewayRuntime Loader entry is missing')

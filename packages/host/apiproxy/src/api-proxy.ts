@@ -129,7 +129,7 @@ import {
   truncateUnicodeCodePoints,
 } from './api/session-search.ts'
 // Type-only: resolves `ctx.get('sessionProjections')` to the projection registry.
-import type {} from '@deepseek-ai/dsh-session-projection'
+import type { ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
 // Type-only: resolves `ctx.get('tasks')` to the background job registry.
 import type {} from '@deepseek-ai/dsh-jobs'
 import type { JobView as RegistryJobView } from '@deepseek-ai/dsh-jobs'
@@ -168,6 +168,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { SessionTitleInvalidError } from '@deepseek-ai/dsh-session-title'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
+import type { ApprovalRequestEvent } from '@deepseek-ai/dsh-user-approval/types'
 import type { ApprovalOutcome, ApprovalRequestId } from '@deepseek-ai/dsh-user-approval'
 // Side-effect type import: resolves the `approval/request` waterfall and
 // `ctx.get('approval')` without a value dependency on the seam (optional composition).
@@ -248,6 +249,8 @@ export const PROJECT_TYPERT_PROCESS_WIDE_READS: ReadonlySet<string> = new Set([
   // Host-wide read whose payload the invoke seam narrows back to the
   // participant's readable Sessions — the task store is global, visibility is not.
   'schedule/catalog',
+  // Lens registration metadata contains no checkout, Session or code-host account data.
+  'forgePanel/extensions',
   // Project memory is member-wide readable; the scope catalog's `writable`
   // flag is computed per captured participant inside the service.
   'memory/scopes',
@@ -263,6 +266,7 @@ export const PROJECT_TYPERT_PROCESS_WIDE_READS: ReadonlySet<string> = new Set([
   'pluginRegistryProbe/fastest',
   'speech/catalog',
   'speech/follow',
+  'readAloud/follow',
   // Streams read-only MCP server runtime status views (no credentials).
   'mcpManager/watch',
   // Streams the caller's own access grants — the service scopes rows to the
@@ -282,15 +286,15 @@ export const PROJECT_TYPERT_PROCESS_WIDE_OPERATIONS: ReadonlySet<string> = new S
   'speech/prepare',
   'speech/cancelPreparation',
   'speech/transcribe',
+  'readAloud/sample',
+  'readAloud/authorizeSample',
 ])
 
-/**
- * Project-scope Remote methods whose wire arguments carry no Session identity
- * because only the owning service's registry can resolve it. The service
- * enforces its Session ACL or deployment management policy itself; this table
- * only admits the call after principal capture has verified project membership.
- */
-export const USER_TERMINAL_ENDPOINTS = new Set(['environment', 'shells', 'list', 'create', 'retain', 'follow', 'write', 'resize', 'rename', 'close'].map(method => `terminal/${method}`))
+/** Qualify the terminal creator for the requested Session before resolving any Agent or retained process. */
+export const USER_TERMINAL_ENDPOINTS: ReadonlySet<string> = new Set([
+  'environment', 'shells', 'list', 'create', 'retain', 'follow', 'write', 'resize', 'rename', 'close',
+  'agentTerminals', 'agentOutput', 'agentInput', 'handBack',
+].map(method => `terminal/${method}`))
 
 /** Administrative terminal operations; the controller's own grant check runs inside the handler. */
 export const ADMIN_TERMINAL_ENDPOINTS: ReadonlySet<string> = new Set(['terminal/adminList', 'terminal/adminClose'])
@@ -341,6 +345,7 @@ export const PROJECT_TYPERT_MANAGER_CONFIGURATION: ReadonlySet<string> = new Set
   // Speech provider selection is shared mutable state; participants without
   // manage rights must not reconfigure the voice path for other members.
   'speech/configure',
+  'readAloud/configure',
   // MCP servers are shared Host configuration: probing exercises a configured
   // server's credentials and endpoint, restart remounts it for every member.
   'mcpManager/probe',
@@ -348,13 +353,45 @@ export const PROJECT_TYPERT_MANAGER_CONFIGURATION: ReadonlySet<string> = new Set
 ])
 
 /**
- * Project-scope Remote methods reserved for personal configuration: every
+ * Remote methods reserved for personal configuration and Host account operations. Every
  * project member (ro, rw, or manager) is refused before lookup.
  */
 export const PROJECT_TYPERT_PERSONAL_CONFIGURATION: ReadonlySet<string> = new Set([
+  // Recovery markers and decisions belong to an independent local Host.
+  'sessionAutoResume/watch',
+  'sessionAutoResume/decide',
   'llm/discoverModels',
   // Translation limits disclose personal provider preferences and availability.
   'cotTranslation/limits',
+  // Host-wide reviews use the Host's signed-in account. A project role cannot grant its approvals or direct checkout writes.
+  'forgePanel/localWrite',
+  'forgePanel/writeConfirmations',
+  'forgePanel/answerWrite',
+  'forgePanel/providerHosts',
+  'forgePanel/hostReadiness',
+  'forgePanel/reviewLists',
+  'forgePanel/reviewCount',
+  'forgePanel/reviewChangeRequest',
+  'forgePanel/reviewDescription',
+  'forgePanel/reviewActivity',
+  'forgePanel/reviewComment',
+  'forgePanel/reviewChecks',
+  'forgePanel/reviewThreads',
+  'forgePanel/reviewThreadWrite',
+  'forgePanel/reviewSubmit',
+  'forgePanel/reviewDiff',
+  'forgePanel/reviewCommits',
+  'forgePanel/reviewText',
+  'forgePanel/reviewViewed',
+  'forgePanel/reviewSetViewed',
+  'forgePanel/reviewMarkReady',
+  'forgePanel/reviewChangeState',
+  'forgePanel/reviewMerge',
+  'forgePanel/reviewSetAutoMerge',
+  'forgePanel/reviewRerunChecks',
+  'forgePanel/reviewRequestReviews',
+  'forgePanel/reviewReviewerCandidates',
+  'forgePanel/reviewUpdateBranch',
 ])
 
 /** Brand one validated non-empty wire string as a Session identity. */
@@ -1448,6 +1485,7 @@ interface ToolCallData { callId: string; name: string; arguments: string }
  * answerer's promise back into `ctx.approval`.
  */
 interface PendingApproval {
+  readonly userId?: number
   rpcId: RpcId
   sessionId: SessionId
   approvalId: ApprovalRequestId
@@ -1547,7 +1585,7 @@ function viewFor(
   try {
     if (event.type === 'tool/call') {
       const { name, arguments: raw } = event.data as ToolCallData
-      const view = ctx.tools.get(name, scope)?.presentCall?.(JSON.parse(raw))
+      const view = ctx.tools.getBinding(name, scope)?.presentCall?.(JSON.parse(raw))
       return view === undefined ? undefined : { for: 'call', view }
     }
     if (event.type === 'tool/result') {
@@ -1555,7 +1593,7 @@ function viewFor(
       const callId = message.toolCallId
       const call = argsFor(callId) as { name: string; args: unknown } | undefined
       if (call === undefined) return undefined
-      const view = ctx.tools.get(call.name, scope)?.presentResult?.(call.args, {
+      const view = ctx.tools.getBinding(call.name, scope)?.presentResult?.(call.args, {
         content: [...message.content],
         isError: message.isError === true,
         ...meta === undefined ? {} : { meta },
@@ -1751,10 +1789,20 @@ function projectionRevisionOf(ctx: Context): number | undefined {
   return ctx.get('sessionProjections')?.revision
 }
 
+/** Only complete wire values may cross the Host API. Errors and per-key progress belong to the host. */
+function projectionBlock(snapshot: ProjectionSnapshot): SessionProjectionsBlock {
+  const { asOfSeq, values, meta } = snapshot
+  if (!Object.hasOwn(snapshot, 'error')) return { asOfSeq, values }
+  return {
+    asOfSeq,
+    values: Object.fromEntries(Object.entries(values).filter(([key]) => !meta[key]?.error)),
+  }
+}
+
 function projectionsFor(ctx: Context, session: Session): SessionProjectionsBlock | undefined {
   const registry = ctx.get('sessionProjections')
   if (registry === undefined) return undefined
-  return registry.snapshot(session)
+  return projectionBlock(registry.snapshot(session))
 }
 
 /**
@@ -1780,9 +1828,10 @@ function listProjectionsFor(
         : ctx.get('sessionProjectionCache')?.cachedSnapshot(meta, SessionLogOffset(0))
           ?? ctx.get('sessionProjectionCache')?.cachedPredecessorTitle(meta, SessionLogOffset(0))
     if (block === undefined) return undefined
-    if (includeInbox) return block
-    const { queuedInbox: _queuedInbox, ...values } = block.values
-    return Object.keys(values).length > 0 ? { ...block, values } : undefined
+    const visible = projectionBlock(block)
+    if (includeInbox) return visible
+    const { queuedInbox: _queuedInbox, ...values } = visible.values
+    return Object.keys(values).length > 0 ? { asOfSeq: visible.asOfSeq, values } : undefined
   } catch (error) {
     retry?.add(meta.id)
     ctx.logger.warn(`session.list: projection column for "${meta.id}" failed (serving the row without it): ${String(error)}`)
@@ -1801,7 +1850,7 @@ function detachedProjectionsFor(
   // Unit initialization needs the exact inherited cut; a source without it
   // (a bounded page) cannot fold a whole-log projection.
   if (registry === undefined || inheritedEventCount === undefined) return undefined
-  return registry.restore({}, events, SessionLogOffset(0), header, inheritedEventCount).snapshot
+  return projectionBlock(registry.restore({}, events, SessionLogOffset(0), header, inheritedEventCount).snapshot)
 }
 
 /**
@@ -2865,7 +2914,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   const inspectServable = (
     sessionId: SessionId,
     signal?: AbortSignal,
-  ): Promise<{ meta: SessionHeader; inheritedEventCount: SessionLogOffsetType; events: SessionEvent[] }> =>
+  ): Promise<{
+    meta: SessionHeader
+    inheritedEventCount: SessionLogOffsetType
+    persistedEventCount?: SessionLogOffsetType
+    events: SessionEvent[]
+  }> =>
     signal === undefined
       ? inspectApiRemoteSession(ctx, sessionId)
       : inspectApiRemoteSession(ctx, sessionId, signal)
@@ -3121,7 +3175,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     scope.effect(() => () => {
       for (const pending of [...pendingApprovals.values()]) pending.resolve('cancelled')
     }, 'api-proxy: approval registry teardown')
-    scope.on('approval/request', (req, next) => {
+    const askOperator = (req: ApprovalRequestEvent, next: () => Promise<ApprovalOutcome>) => {
       // Dispatch rides a microtask behind the service's own signal check: an
       // abort landing in that window would register the abort listener AFTER
       // the signal fired — never invoked, entry pending forever, zombie frame
@@ -3175,6 +3229,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         }
         const onAbort = (): void => { settle('cancelled') }
         const pending: PendingApproval = {
+          ...req.userId === undefined ? {} : { userId: req.userId },
           rpcId: RpcId(randomUUID()),
           sessionId: req.agent.session.id,
           approvalId: id,
@@ -3192,10 +3247,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         }
         broadcastEnvelope(requestedFrame(pending))
       })
-    })
+    }
+    scope.on('approval/request', askOperator)
+    scope.on('approval/interactive-request', askOperator)
   })
 
   type SessionReadState = {
+    persistedEventCount?: SessionLogOffsetType
     id: SessionId
     header: SessionHeader
     events: SessionEvent[]
@@ -3208,12 +3266,14 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       return {
         id: attached.id,
         header: attached.header,
-        // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-        events: [...attached.snapshotEvents()],
+        events: [...attached.readonlyView().snapshotEvents()],
       }
     }
     const inspected = await inspectServable(sessionId)
-    return { id: inspected.meta.id, header: inspected.meta, events: inspected.events }
+    return {
+      id: inspected.meta.id, header: inspected.meta, events: inspected.events,
+      ...inspected.persistedEventCount === undefined ? {} : { persistedEventCount: inspected.persistedEventCount },
+    }
   }
 
   /** Resolve the Workspace inherited by a fork without making ordinary loose lineage grouped. */
@@ -3546,7 +3606,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     }
     if (!source.header.isSeeded) {
       const cached = ctx.get('sessionProjectionCache')?.cachedSnapshot(source.header, SessionLogOffset(0), undefined, lastSeq)
-      if (cached !== undefined) return cached
+      if (cached !== undefined) return projectionBlock(cached)
     }
     const query = ctx.get('sessionQuery')
     if (query === undefined) return undefined
@@ -3560,7 +3620,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       if (observation.cursor !== lastSeq) {
         throw new SessionPersistenceReadError('dependency', 'session persistence changed during projection read')
       }
-      return baseline
+      return projectionBlock(baseline)
     } finally {
       observation[Symbol.dispose]()
     }
@@ -5380,6 +5440,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const { sessionId, atSeq } = request.payload
         const authorized = await authorizeSession(sessionId, 'write')
         if ('error' in authorized) return err(request, authorized.error)
+        const { forkPurpose } = request.payload
+        const initialize = forkPurpose === undefined ? undefined : ctx.bail('session/fork-setup', forkPurpose)
+        if (forkPurpose !== undefined && (!initialize || ctx.get('workspaceRegistry')?.archivedSessionIds.includes(sessionId))) {
+          return err(request, { code: 'fork-unavailable', message: 'This fork mode is unavailable.', details: { sessionId } })
+        }
         let admission: Disposable
         try {
           admission = ctx.agents.reserveUse([sessionId])
@@ -5403,6 +5468,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             message: 'The source Session is unavailable for forking.',
             details: {},
           })
+        }
+        if (initialize && source.header.origin === 'subagent') {
+          return err(request, { code: 'fork-unavailable', message: 'Unavailable for a delegated agent.', details: { sessionId } })
         }
         const authority = executionAuthorityOf(ctx)
         let executionScope: ExecutionInheritance | undefined
@@ -5460,6 +5528,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           sessionOwner.own(await ctx.agents.create({
             sessionId: childId,
             seed: events.slice(0, cut),
+            parentSource: { sessionId: source.id, endSeq: SessionLogOffset(Math.min(cut, source.persistedEventCount ?? cut)) },
             meta: {
               ...source.header.cwd === undefined ? {} : { cwd: source.header.cwd },
               parentSession: source.id,
@@ -5473,7 +5542,16 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             agentOptions: agentOptions(),
             setup: (agentCtx, agent) => {
               if (executionScope !== undefined && authority !== undefined) authority.inherit(agent.session, executionScope)
-              return forkComposition.setup(agentCtx, agent)
+              const prepared = forkComposition.setup(agentCtx, agent)
+              if (!initialize) return prepared
+              return Promise.resolve(prepared).then(async (commit) => {
+                const access = await authorized.authority?.authorize(sessionId, 'write')
+                if ((access && !access.canWrite) || ctx.get('workspaceRegistry')?.archivedSessionIds.includes(sessionId)) {
+                  throw new Error('Session fork permission changed')
+                }
+                initialize(agent)
+                return commit
+              })
             },
           }))
         } catch (error: unknown) {
@@ -6875,7 +6953,15 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       async models(request) {
         const captured = captureCollaboration('read')
         if ('error' in captured) return err(request, captured.error)
-        return ok(request, await buildModelCatalog(ctx))
+        const selected = defaults.defaultModelSelection()
+        const catalog = await buildModelCatalog(ctx)
+        const visible = catalog.groups.some(group => group.id === selected.provider
+          && group.models.some(model => model.id === selected.model))
+        return ok(request, {
+          ...catalog,
+          routableProviders: catalog.groups.map(group => group.id),
+          ...visible ? { default: { ...selected } } : {},
+        })
       },
 
       async discoverModels(request, signal) {
@@ -6995,6 +7081,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               // subscription never observes the interaction it cannot answer.
               const { payload } = envelope
               if (interactions === 'none' && isInteractionFrame(payload)) return
+              if (payload.type === 'approval/requested') {
+                const approver = pendingApprovals.get(envelope.rpcId)?.userId
+                if (approver !== undefined && approver !== projectParticipant(authority)?.userId) return
+              }
               const sessionId = 'sessionId' in payload ? payload.sessionId : undefined
               if (sessionId === undefined) {
                 queue.push(envelope)
@@ -7145,6 +7235,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               })
             }
             for (const pending of initialApprovals) {
+              if (pending.userId !== undefined && pending.userId !== projectParticipant(authority)?.userId) continue
               if (interactions !== 'none' && readable.has(pending.sessionId)) queue.push(requestedFrame(pending))
             }
             for (const session of sessions) {
@@ -7542,7 +7633,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           return { accepted: false, reason: 'bad-response' }
         }
         const authorized = await authorizeSession(approval.sessionId, 'approve')
-        if ('error' in authorized) return { accepted: false, reason: 'bad-response' }
+        if ('error' in authorized || (approval.userId !== undefined && projectParticipant(authorized.authority)?.userId !== approval.userId)) {
+          return { accepted: false, reason: 'bad-response' }
+        }
         if (pendingApprovals.get(message.rpcId) !== approval) return { accepted: false, reason: 'not-pending' }
         try {
           if (authorized.authority !== undefined && !await authorized.authority.claimInteraction(

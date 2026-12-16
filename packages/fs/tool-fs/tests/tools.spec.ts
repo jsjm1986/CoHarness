@@ -925,6 +925,7 @@ describe('sandbox escalation API (write/edit)', () => {
       id,
       session: {
         id,
+        readonlyView() { return this },
         header: { version: 0, id, createdAt: 0, cwd: '/session-project', isSeeded: false },
         inheritedEventCount: SessionLogOffset(0),
         firstLiveSeq: SessionLogOffset(0),

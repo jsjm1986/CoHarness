@@ -19,17 +19,18 @@ import {
   Button, IconBranchOutline16, IconChevronDownOutline14, IconChevronsUpDownOutline16, IconSplitPanesOutline16,
   IconInfoOutline16, IconListPenOutline16, IconNowrapFill16, IconRightUpOutline16, IconWorkspaceTreeOutline16,
   IconWrapFill16,
-  Menu, StateDot, Tooltip, useMediaQuery,
+  Menu, Modal, StateDot, Tooltip, useMediaQuery,
   type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import { restorable } from '../restore.ts'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { fileAddressFor, pathPartsOf } from '@deepseek-ai/dsh-util-workspace-path'
 import type {
   ForgeBaseBranch, ForgeBaseBranches, ForgeChangeRequestDiff, ForgeCommitRange, ForgeDiffFile, ForgeLocalCommits, ForgeLocalDiff,
-  ForgeLocalScope, ForgePanelChangeRequest, ForgePanelState,
+  ForgeLocalScope, ForgeLocalWrite, ForgePanelChangeRequest, ForgePanelState,
 } from '../types.ts'
 import type {
   ForgeCommitList, ForgeReviewData, ForgeReviewRequest, ForgeReviewResult, ForgeReviewThread, ForgeReviewWrite, ForgeReviewWriteResult,
@@ -79,6 +80,8 @@ interface Wanted {
 
 /** Business face of the changes tab body. */
 export interface ChangesTabInjected {
+  /** Apply the explicit file action and re-read the tab. */
+  readonly localWrite: (request: ForgeLocalWrite, path: string, refresh: () => void) => Promise<void>
   /** Append a frozen comment to the main input without submitting it. */
   readonly addReviewToInput: (selection: ReviewSelection) => boolean
   /** Records retained across Session switches and cleared when this tab occurrence closes. */
@@ -483,15 +486,22 @@ function OrphanReviews({ path, actions, t }: PropsLocale<typeof NS> & {
  * @returns the view body.
  */
 export function ChangesTab({
-  useTabInfo, sessionId, useStore, actions, usePanel, reconnect, localDiff, diffBases, localText, localCommits, changeRequestDiff,
+  useTabInfo, sessionId, useStore, actions, usePanel, reconnect, localWrite, localDiff, diffBases, localText, localCommits,
+  changeRequestDiff,
   changeRequestText, changeRequestCommits, changeRequestReview, changeRequestReviewWrite, viewedFiles, changeRequestViewed, setFileViewed,
-  openLink, copyPath, createChangeRequest, addReviewToInput, addThreadToInput, reviewQueue, submitReview, report, t,
+  openLink, copyPath, createChangeRequest, addReviewToInput, addThreadToInput, reviewQueue, submitReview, report, t: translate,
 }: ChangesTabProps): ReactNode {
   const { tab } = useTabInfo()
   const { navigation, signal } = tab
   const target = useMemo(() => parseChangesAddress(tab.contentId), [tab.contentId])
   if (target === undefined) throw new Error(`forge-panel: not a changes address "${tab.contentId}"`)
   const source = target.source
+  const snapshot = usePanel(tab.visible ? 'visible' : 'inactive')
+  const state = snapshot?.state ?? null
+  const entry = source.kind === 'change' ? state?.changeRequests.find(item => item.url === source.url) : undefined
+  const forge = entry?.forge?.label ?? entry?.ref?.repository.host ?? ''
+  const noun = entry?.forge?.changeRequestNoun === 'merge-request' ? 'MR' : 'PR'
+  const t = useMemo<Translate>(() => (key, params) => translate(key, { forge, noun, ...params }), [translate, forge, noun])
   const queue = reviewQueue(tab)
   useSyncExternalStore(queue.subscribe, queue.getStatus)
   const reviewState = queue.getSnapshot()
@@ -522,7 +532,8 @@ export function ChangesTab({
         return message
       }
       if (!complete(result.url)) return t('review.unknown')
-      report(request.kind === 'review' ? 'review.submitted' : 'review.published')
+      if (request.kind === 'review') report('review.submitted')
+      else report('review.published', { forge })
       if (request.kind === 'review') setReviewOpen(false)
       return undefined
     } catch (_error) {
@@ -602,8 +613,6 @@ export function ChangesTab({
   }, [signal, actions, tab.id])
   const [attempt, setAttempt] = useState(0)
   useEffect(() => tab.actions.bindCommands({ refresh: () => { setAttempt(value => value + 1) } }), [tab.actions])
-  const snapshot = usePanel(tab.visible ? 'visible' : 'inactive')
-  const state = snapshot?.state ?? null
   const scope = requestedScope ?? choices?.scope ?? 'branch'
   const base = choices?.base ?? null
   const chosenCommits = choices?.commits ?? null
@@ -622,7 +631,6 @@ export function ChangesTab({
   const [diffWidth, setDiffWidth] = useState<number | null>(null)
   const split = choices?.split ?? (diffWidth === null ? !compact : diffWidth >= 600)
   const wrap = choices?.wrap ?? true
-  const entry = source.kind === 'change' ? state?.changeRequests.find(item => item.url === source.url) : undefined
   // A read starts once the panel state arrives and again when what it describes moves. A change request's read
   // also waits for its first status, which names the head, unless no provider serves it or its first poll failed.
   const pending = entry !== undefined && entry.ref !== null && entry.update === null
@@ -699,7 +707,7 @@ export function ChangesTab({
   const host = useHostViewed(hostOwner, setFileViewed, (failure) => {
     if (failure.kind === 'stale') report('viewed.syncStale')
     else if (failure.kind === 'unknown') report('viewed.syncUnknown', { message: failure.message })
-    else report('viewed.syncFailed', { message: failure.message })
+    else report('viewed.syncFailed', { forge, message: failure.message })
   })
   const marks = host?.marks ?? localMarks
   // The centered loader marks a first read; the toolbar's glyph turns only while shown changes are read again.
@@ -780,6 +788,7 @@ export function ChangesTab({
     if (scrollport.current !== null) jumpPosition.current = { data, top: scrollport.current.scrollTop }
     setWanted(null)
   }, [tab.visible, wanted, data, allFiles, lens, hideTests, actions, tab.id, source.kind, read, finished, failed])
+  const [discard, setDiscard] = useState<ForgeDiffFile | null>(null)
   const refresh = (): void => { setAttempt(value => value + 1) }
   const root = state !== null && state.checkout.state === 'ready' ? state.checkout.checkout.root : null
   // A chosen base branch that is gone or shares no history with HEAD offers the automatic fork point instead.
@@ -825,6 +834,16 @@ export function ChangesTab({
   }
   const fileActions = (owner: ChangesData, file: ForgeDiffFile): DiffFileAction[] => {
     const list: DiffFileAction[] = [{ label: 'diff.copyPath', run: () => { copyPath(file.path) } }]
+    if (owner.kind === 'local' && owner.scope.head === undefined) {
+      const { path, digest } = file
+      if (owner.scope.kind === 'unstaged') {
+        list.push({ label: 'local.stage', run: () => { void localWrite({ kind: 'stage', files: [{ path, digest }] }, path, refresh) } })
+        if (restorable(file)) list.push({ label: 'local.restore', run: () => { setDiscard(file) } })
+      } else if (owner.scope.kind === 'staged') {
+        const paths = file.previousPath === null ? [path] : [file.previousPath, path]
+        list.push({ label: 'local.unstage', run: () => { void localWrite({ kind: 'unstage', paths }, path, refresh) } })
+      }
+    }
     if (file.status === 'deleted') return list
     if (owner.kind === 'local') {
       if (root !== null) {
@@ -862,7 +881,8 @@ export function ChangesTab({
     }
   }
   const reviewForm = tab.visible && data !== null && reviewOpen && data.kind === 'change' && data.commits === null && <SubmitReview queue={queue}
-    url={data.url} headSha={data.headSha} pending={pendingReview} own={ownChangeRequest} busy={reviewBusy} error={reviewError}
+    url={data.url} headSha={data.headSha} pending={pendingReview} own={ownChangeRequest} reviewEvents={review?.reviewEvents}
+    busy={reviewBusy} error={reviewError}
     close={() => { setReviewOpen(false) }}
     check={() => { openLink(data.url) }} reconcile={() => { queue.finish(false); setReviewError(null) }}
     submit={() => {
@@ -1200,6 +1220,18 @@ export function ChangesTab({
   const toolbarStyle: CSSProperties & { '--forge-tree-width': string } = { '--forge-tree-width': `${treeWidth}px` }
   return (
     <div className={css.root} data-forge-changes={source.kind} onKeyDown={toggleViewed}>
+      {discard !== null && tab.visible &&
+        <Modal open onClose={() => { setDiscard(null) }} title={t('local.restore')} closeLabel={t('review.cancel')} pinShortChrome
+          footer={<>
+            <Button variant="outline" onClick={() => { setDiscard(null) }}>{t('review.cancel')}</Button>
+            <Button variant="primary" onClick={() => {
+              const { path, digest } = discard
+              setDiscard(null)
+              void localWrite({ kind: 'restore', files: [{ path, digest }] }, path, refresh)
+            }}>{t('local.restore')}</Button>
+          </>}>
+          <p>{t('local.confirm')}</p><code>{discard.path}</code>
+        </Modal>}
       {source.kind === 'local'
         ? <LocalHeader state={state} scope={scope} base={base} missing={failed === 'forgePanel/base-missing'} visible={tab.visible}
           diffBases={diffBases} choose={(next) => { actions.based(tab.id, next) }} commitMenu={commitMenu}

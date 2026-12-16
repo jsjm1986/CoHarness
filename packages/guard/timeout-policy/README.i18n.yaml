@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/guard/timeout-policy/README.md
 document:
-  en: 3c9087ac35920d47088f9de54d25b004c73dd62f
-  zh: bca9b79fdccbae2a8bc93b06de1803dcda9b23cd
+  en: 50a03131fc461c79d0cfa5ae1fa6b8b7f090be41
+  zh: 64fdcd929837f4736058fba08e711684738b36b8
 /:
   en: 325a85eef76e9446
   zh: 61495d48365178df
@@ -18,11 +18,11 @@ document:
   en: 251a7075e748c550
   zh: fbe78b986ea82a01
 /dsh-tool-call-timeout-policy/plugin-namespace-timeout-policy:
-  en: e97e794a559ec425
-  zh: 2d4bfbec15baace5
+  en: e0f3f7ad9d4dac8b
+  zh: 8d058f0ee7b37c91
 /dsh-tool-call-timeout-policy/plugin-namespace-timeout-policy/behavior:
-  en: faba2f784e82d21d
-  zh: e28b9e2544bd2734
+  en: ced9b540a44d0783
+  zh: 6d54f9076549c527
 /dsh-tool-call-timeout-policy/plugin-namespace-timeout-policy/cooperative-not-a-hard-kill:
   en: 765bfd9b04b1c470
   zh: d372328886437f14

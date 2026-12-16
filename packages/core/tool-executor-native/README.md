@@ -31,7 +31,7 @@ Add this row to a composition with `dsh-tools` mounted. The nearest scoped execu
 - name: '@deepseek-ai/dsh-tool-executor-native'
 ```
 
-Configure [agent-loop concurrency](../agent-loop/README.md) for Agent steps; the loop reads the limit once per batch. This plugin has no configuration fields. Direct `NativeToolExecutor` callers may pass a constructor callback, defaulting to `10`, which is sampled for each tool group when the batch omits `maxParallelToolCalls`. Limits must be positive integers; `1` selects serial execution.
+Configure [agent-loop concurrency](../agent-loop/README.md) for Agent steps; the loop reads the limit once per batch. Set `allow` to limit both declarations and execution to the named tools, including local registrations. An empty list blocks every tool. Omit the field for all visible tools. Direct `NativeToolExecutor` callers may pass a constructor callback, defaulting to `10`, which is sampled for each tool group when the batch omits `maxParallelToolCalls`. Limits must be positive integers; `1` selects serial execution.
 
 -----
 

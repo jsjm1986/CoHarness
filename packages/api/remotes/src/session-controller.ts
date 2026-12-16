@@ -46,6 +46,16 @@ export interface ApiSessionController {
 }
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Resolve the optional initializer for a permitted Session fork. It runs after
+     * the original preset and execution scope are installed, before publication.
+     * @mode bail
+     * @param purpose - wire-validated fork purpose.
+     * @returns initializer for a mounted extension, or undefined when unavailable.
+     */
+    'session/fork-setup'(purpose: 'sidechat'): ((agent: Agent) => void) | undefined
+  }
   interface Context {
     /** Host Session resolution shared with non-session capabilities. */
     sessionController: ApiSessionController

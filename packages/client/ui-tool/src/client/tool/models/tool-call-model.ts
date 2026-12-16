@@ -94,6 +94,7 @@ const TOOL_TITLE_KEYS: Record<string, ToolTitleKey> = {
   schedule_delete: 'tool.title.deleteSchedule',
   schedule_update: 'tool.title.updateSchedule',
   cordis_inspect_list: 'tool.title.inspectProviders',
+  cordis_inspect: 'tool.title.queryRuntime',
   cordis_inspect_query: 'tool.title.queryRuntime',
   cordis_inspect_self: 'tool.title.inspectPlugins',
   workflow: 'tool.title.workflow',

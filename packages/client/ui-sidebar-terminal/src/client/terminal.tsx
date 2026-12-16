@@ -11,6 +11,7 @@ import '@xterm/xterm/css/xterm.css'
 import css from './terminal.module.css'
 import { TerminalTheme } from './terminal-theme.ts'
 import { observeTerminalCursor } from './terminal-cursor.ts'
+import { observeImeCommits } from './terminal-ime.ts'
 
 type OpenTab = ReturnType<PropsRuntime<'sidebar.right.pane.tab'>['useTabInfo']>['tab']['actions']['openTab']
 type ScreenModel = Pick<TerminalView, 'write' | 'resize' | 'acknowledge'>
@@ -120,6 +121,7 @@ function TerminalScreen({ state, model, visible, active, label, theme }: {
     fit.current = addon
     lastRevision.current = 0
     const input = xterm.onData((data) => { model.write(data) })
+    const ime = observeImeCommits(xterm, node)
     let resizeFrame: number | undefined
     const measure = (): void => {
       if (resizeFrame !== undefined) return
@@ -134,6 +136,7 @@ function TerminalScreen({ state, model, visible, active, label, theme }: {
     return () => {
       if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame)
       observer.disconnect()
+      ime.dispose()
       input.dispose()
       cursor.dispose()
       palette.dispose()

@@ -36,7 +36,7 @@ Use this package to declare schema-validated key-value domains and open them thr
 
 Facility withdrawal closes any unit that finishes opening during shutdown. A failure to release that unit is reported to both the opener and the shutdown caller.
 
-Repeated calls to `close()` share one promise, even inside the owner drain. The drain can still write and must finish without awaiting that promise. Once a write commits, failures in `domain/changed` listeners or their warnings cannot reject it.
+Repeated calls to `close()` share one promise, even inside the owner drain. The drain can still write and must finish without awaiting that promise. Once a write commits, failures in `domain/changed` listeners or their warnings cannot reject it. Warnings include the individual listener failures when they can be formatted.
 
 <a id="model-experience"></a>
 ## Model Experience

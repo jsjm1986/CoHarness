@@ -152,12 +152,6 @@
     - id: cordis-host-runner
       name: '@deepseek-ai/dsh-cordis-host-runner'
 
-    # The Host inspect providers are process-global: the registry rejects a
-    # duplicate id, so they register here once and every preset's `tool-cordis`
-    # row reads them.
-    - id: cordis-inspect-providers
-      name: '@deepseek-ai/dsh-tool-cordis/host'
-
     # Ordinary provider for the parsed Web flags. Its plugin-level injection
     # waits for cmdlineArgs; no launcher metadata or special row kind is needed.
     - id: web-startup
@@ -586,6 +580,13 @@
 - insert:
     - id: office-kit
       name: '@deepseek-ai/dsh-office-kit'
+
+    # Authoring stays opt-in on Web. Existing previews only require Office Kit.
+    - id: skill-office
+      name: '@deepseek-ai/dsh-skill-office'
+      disabled: true
+      config:
+        pythonEnvironment: user
 
     - id: agent-preset-registry
       name: '@deepseek-ai/dsh-agent-preset-registry'

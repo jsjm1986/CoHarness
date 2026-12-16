@@ -31,6 +31,8 @@ Search source titles and snippets render as literal inline text. Only HTTP(S) UR
 <a id="tools"></a>
 ## Tools
 
+One search call captures the calling session’s provider once for all its queries. The [Web service](../web/README.md#selection) decides whether to route by model. The selected provider still checks model access and records billable requests through its normal admission path.
+
 | Tool | Args | Behavior |
 |---|---|---|
 | `web_search` | `queries` (required string[]) | Discovery. Returns an optional answer plus source URLs. It runs one to `searchMaxQueries` distinct searches concurrently and merges their sources in round-robin order before applying the combined `searchMaxResults` cap. A one-item array performs one search. Exact duplicate queries run once. Any failed search aborts the remaining batch, which settles before the call returns an error. Neither bound is model-facing. |

@@ -306,10 +306,19 @@ def test_session_serialization_rejects_same_thread_reentry_before_waiting(tmp_pa
     assert harness._session_locks == {}
 
 
+def test_stderr_reports_every_complete_and_final_line_via_the_runtime_logger(caplog: pytest.LogCaptureFixture) -> None:
+    client = HarnessClient()
+    client._proc = SimpleNamespace(pid=302, stderr=io.BytesIO(b"startup\nshutdown"))
+    with caplog.at_level("INFO", logger="deepseek_harness.runtime"):
+        client._stderr_loop()
+    assert caplog.messages == ["dsh runtime[302] stderr: startup", "dsh runtime[302] stderr: shutdown"]
+    assert list(client._stderr_lines) == ["startup", "shutdown"]
+
+
 def test_stderr_keeps_reading_after_local_encoding_errors() -> None:
     client = HarnessClient()
     stream = io.BytesIO(b"before\xff\n" + b"ok\n" * 30000 + b"after\xe4")
-    client._proc = SimpleNamespace(stderr=stream)
+    client._proc = SimpleNamespace(pid=302, stderr=stream)
     client._stderr_loop()
     assert stream.tell() == len(stream.getvalue())
     assert client._stderr_lines[-1] == "after\ufffd"
@@ -1589,7 +1598,7 @@ def test_notification_empty_after_response_is_not_a_waiter_timeout() -> None:
 
 def test_stderr_final_incomplete_character_obeys_byte_limit() -> None:
     client = HarnessClient()
-    client._proc = SimpleNamespace(stderr=io.BytesIO(b"x" * MAX_STDERR_LINE_BYTES + b"\xf0"))
+    client._proc = SimpleNamespace(pid=302, stderr=io.BytesIO(b"x" * MAX_STDERR_LINE_BYTES + b"\xf0"))
     client._stderr_loop()
     assert list(client._stderr_lines) == ["x" * MAX_STDERR_LINE_BYTES]
 

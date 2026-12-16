@@ -9,7 +9,7 @@ from typing import Callable, Literal
 
 from .client import HarnessClient, HarnessConfig, UserQuestionHandler
 from .errors import SdkProtocolError
-from .models import CommandExecution, JsonObject, Notification
+from .models import CommandExecution, JsonObject, Notification, ResumeSessionOptions
 
 
 @dataclass(slots=True)
@@ -197,13 +197,15 @@ class DeepSeekHarness:
         self.start()
         return Session(self, session_id or f"session-{uuid.uuid4().hex}")
 
-    def resume_session(self, session_id: str) -> "Session":
-        """Restore persisted history from the configured Harness home without sending input.
+    def resume_session(self, session_id: str, options: ResumeSessionOptions | None = None) -> "Session":
+        """Restore persisted history without sending input.
 
+        Omit options to retain saved permissions, or set options["permission_mode"] to a configured preset
+        to persist before resumed execution. Invalid option keys raise TypeError. Unsupported presets or profiles raise.
         Missing, unreadable, incompatible, or occupied sessions raise instead of creating a new session.
         """
         self.start()
-        self._client.resume_session(session_id)
+        self._client.resume_session(session_id, options)
         return Session(self, session_id)
 
     def run(
@@ -212,8 +214,9 @@ class DeepSeekHarness:
         *,
         session_id: str | None = None,
         on_notification: Callable[[Notification], None] | None = None,
+        time_zone: str | None = None,
     ) -> RunResult:
-        return self.start_session(session_id).run(input, on_notification=on_notification)
+        return self.start_session(session_id).run(input, on_notification=on_notification, time_zone=time_zone)
 
     def _serialize_session(self, session_id: str, operation: Callable[[], RunResult]) -> RunResult:
         running = getattr(self._running_sessions, "ids", ())
@@ -263,6 +266,7 @@ class Session:
         input: str | list[JsonObject],
         *,
         on_notification: Callable[[Notification], None] | None = None,
+        time_zone: str | None = None,
     ) -> RunResult:
         """Run text or content blocks through native input routing.
 
@@ -279,10 +283,12 @@ class Session:
         return finish_reason="error". Routing, transport and observer failures
         raise without rolling back work. A synchronous callback that re-enters
         a session already running on this thread raises RuntimeError.
+        An explicit ``time_zone`` must be UTC or an IANA Area/Location name.
+        Only ordinary prompts record it. Omitting it sends no zone.
         """
         return self.harness._serialize_session(
             self.id,
-            lambda: self._run_once(input, on_notification=on_notification),
+            lambda: self._run_once(input, on_notification=on_notification, time_zone=time_zone),
         )
 
     def _run_once(
@@ -290,6 +296,7 @@ class Session:
         input: str | list[JsonObject],
         *,
         on_notification: Callable[[Notification], None] | None = None,
+        time_zone: str | None = None,
     ) -> RunResult:
         self.harness.start()
         client = self.harness.client
@@ -306,7 +313,7 @@ class Session:
                 except TimeoutError as error:
                     raise client._timeout_error(str(error)) from error
 
-            response = client._query(self.id, input)
+            response = client._query(self.id, input, time_zone)
             if isinstance(response, CommandExecution):
                 activity = _RunActivity(self.id, "command", response.command_id)
                 while True:

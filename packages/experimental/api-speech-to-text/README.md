@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The `speech` Remote connects browser recordings to `ctx.speechToText`. It exposes provider discovery and one complete-recording transcription call. The controller reports encoding, format, size and duration validation errors as `speech/invalid-audio`. Provider selection and transcription errors use `speech/transcription-failed`.
+The `speech` Remote connects browser recordings to `ctx.speechToText`. It exposes provider discovery and separate local and cloud calls for complete recordings. The controller reports encoding, format, size and duration validation errors as `speech/invalid-audio`. Provider selection and transcription errors use `speech/transcription-failed`.
 
 ## Table of Contents
 
@@ -24,6 +24,8 @@ The `speech` Remote connects browser recordings to `ctx.speechToText`. It expose
 
 <a id="use-this-package"></a>
 ## Use this package
+
+Use `transcribe()` for local recognition. For a cloud recording first open `authorize()` with the confirmed Session, provider and destination. Keep the stream open while sending its single-use grant to `transcribeCloud()`. A provider change, credential update or loss of Session access invalidates the grant.
 
 Compose with the speech Service Definition and Typert. `maxAudioBytes` and `maxDurationSeconds` limit accepted recordings. The browser UI mounts this package’s generated `/remote` contribution when enabled.
 

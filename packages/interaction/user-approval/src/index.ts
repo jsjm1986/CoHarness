@@ -57,6 +57,7 @@ declare module '@deepseek-ai/dsh-session/types' {
 import { ApprovalRequestId } from './types.ts'
 import type { ApprovalOutcome, ApprovalRequestEvent } from './types.ts'
 
+export { TargetApprovals, type TargetConfirmation } from './targets.ts'
 export { ApprovalRequestId } from './types.ts'
 export type { ApprovalOutcome } from './types.ts'
 
@@ -368,7 +369,9 @@ export class ApprovalService extends Service {
     const answer: Promise<ApprovalOutcome> = Promise.resolve().then(() => {
       if (signal.aborted) return 'cancelled' as const
       const listeners = this.ctx.events.dispatch('waterfall', [
-        scopeTarget(req.agent, req.agent), 'approval/request', request,
+        scopeTarget(req.agent, req.agent),
+        req.interactiveOnly === true || req.userId !== undefined ? 'approval/interactive-request' : 'approval/request',
+        request,
       ]) as Array<(
         request: ApprovalRequestEvent,
         next: () => Promise<ApprovalOutcome>,

@@ -86,24 +86,33 @@ describe('worktree tool through real Loader composition', () => {
 
     const agent = await context.agentLoop.create(SessionId('worktree-loader'), {}, { cwd: repository })
     const invoke = (name: string, agentValue = agent) => executeToolFixture(context!, {
-      name: 'create_worktree', callId: ToolCallId(name), arguments: { name }, agent: agentValue, signal: new AbortController().signal,
+      name: 'enter_worktree', callId: ToolCallId(name), arguments: { name, fetch: true }, agent: agentValue, signal: new AbortController().signal,
     })
     const result = await invoke('new-checkout')
     const path = join(repository, '.agents/worktrees/new-checkout')
     expect(result.isError).not.toBe(true)
-    expect(result.value).toEqual({ path, branch: 'new-checkout', baseCommit, repositoryRoot: repository })
+    expect(result.value).toEqual({ path, branch: 'new-checkout', baseCommit, repositoryRoot: repository, created: true })
     expect(result.content).toEqual([{ type: 'text', text: JSON.stringify(result.value) }])
     expect(context.workingDirectory.get(agent.session)).toBe(path)
     expect(await readFile(join(path, 'file.txt'), 'utf8')).toBe('committed\n')
 
+    const leave = await executeToolFixture(context, {
+      name: 'exit_worktree', callId: ToolCallId('leave'), arguments: {}, agent, signal: new AbortController().signal,
+    })
+    expect(leave.value).toEqual({ path, branch: 'new-checkout', baseCommit, repositoryRoot: repository })
+    expect(context.workingDirectory.get(agent.session)).toBe(repository)
+    const existing = await invoke('new-checkout')
+    expect(existing.value).toEqual({ path, branch: 'new-checkout', repositoryRoot: repository, created: false })
+    expect(context.workingDirectory.get(agent.session)).toBe(path)
+
     const failure = await executeToolFixture(context, {
-      name: 'create_worktree', callId: ToolCallId('no-agent'), arguments: {}, signal: new AbortController().signal,
+      name: 'enter_worktree', callId: ToolCallId('no-agent'), arguments: {}, signal: new AbortController().signal,
     })
     expect(failure.isError).toBe(true)
     expect(failure.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')).toContain('requires a calling agent')
-    expect(context.tools.get('create_worktree')!.presentCall!({ name: 'named' })).toEqual({ card: 'generic', title: 'create_worktree', rawInput: { name: 'named' } })
+    expect(context.tools.get('enter_worktree')!.presentCall!({ name: 'named' })).toEqual({ card: 'generic', title: 'enter_worktree', rawInput: { name: 'named' } })
     const entry = [...context.loader.entries()].find(candidate => candidate.options.name === 'cordis:@deepseek-ai/dsh-experimental-tool-worktree')
     await entry!.fiber!.dispose()
-    expect(context.tools.schemas().some(tool => tool.name === 'create_worktree')).toBe(false)
+    expect(context.tools.schemas().some(tool => tool.name === 'enter_worktree' || tool.name === 'exit_worktree')).toBe(false)
   })
 })

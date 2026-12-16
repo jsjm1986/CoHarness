@@ -32,6 +32,7 @@ import type {} from '@deepseek-ai/dsh-session-query'
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
 import {
   childSessionMeta,
+  completedTurnPrefix,
   captureDelegatedPolicyOverrides,
   resolveChildAgentOptions,
   resolveChildDepth,
@@ -46,7 +47,7 @@ import {
 } from './continuation-messages.ts'
 import { assertSubagentMaxDepth } from './depth.ts'
 import { foldSubagentDescriptor, snapshotSubagentDescriptor } from './descriptor.ts'
-import { catalogNames, establishCatalogChild } from './catalog.ts'
+import { catalogNames, establishCatalogChild, subagentValues } from './catalog.ts'
 import { SubagentError, renderSubagentFailure } from './error.ts'
 import { isAdjacentAgentSendMessageTool } from './internal.ts'
 import type { SubagentDelivery } from './inbox.ts'
@@ -206,9 +207,9 @@ export class SubagentContinuationManager {
     const childDepth = resolveChildDepth(parent, request.maxDepth)
     // Snapshot before any await: invalid descriptor JSON rejects the call
     // before a child exists, and the detached value is what reaches the log.
-    if (provider.prepareContinuable === undefined) {
+    if (!provider.continuable) {
       throw new SubagentError(
-        `subagent provider "${provider.name}" does not support continuable children (no prepareContinuable capability)`,
+        `subagent provider "${provider.name}" does not support continuable children`,
         'UNSUPPORTED_CAPABILITY',
       )
     }
@@ -247,7 +248,7 @@ export class SubagentContinuationManager {
         : await this.ctx.workingDirectory.resolve(parent, request.cwd, spec.signal)
       spec.signal.throwIfAborted()
       assertCurrent()
-      const prepared = await provider.prepareContinuable({
+      await provider.prepareMember?.({
         sessionId: childId,
         cwd,
         parent,
@@ -257,8 +258,9 @@ export class SubagentContinuationManager {
       this.activations.assertAdmitting(parent)
 
       assertCurrent()
-      const inheritedEventCount = SessionLogOffset(prepared.seed?.length ?? 0)
-      const seed = prepared.seed
+      const prefix = provider.inheritsParentContext ? completedTurnPrefix(parent) : []
+      const inheritedEventCount = SessionLogOffset(prefix.length)
+      const seed = prefix.length === 0 ? undefined : prefix
       const messageId = await this.activations.locks.run(childId, async () => {
         spec.signal.throwIfAborted()
         this.activations.assertAdmitting(parent)
@@ -283,7 +285,7 @@ export class SubagentContinuationManager {
           create: {
             cwd,
             seed,
-            meta: childSessionMeta(parent, childDepth, prepared.seed !== undefined, request.agentPreset),
+            meta: { ...childSessionMeta(parent, childDepth, request.agentPreset), isSeeded: seed !== undefined },
             inheritedEventCount,
             delegatedPolicies,
             descriptor,
@@ -340,6 +342,15 @@ export class SubagentContinuationManager {
       throw new SubagentError('agent has no active runtime owner', 'UNAUTHORIZED')
     }
     return caller
+  }
+
+  /**
+   * Resolve the caller to its live tree before reading shared capacity.
+   * @param caller - live tree member requesting the current slot count.
+   * @returns held slots and the admission limit of this member's tree.
+   */
+  capacityOf(caller: Agent): { running: number; limit: number } {
+    return this.activations.capacityOf(this.rootOf(caller))
   }
 
   /**
@@ -793,7 +804,7 @@ export class SubagentContinuationManager {
           meta: observed.header,
           events: observed.events,
           inheritedEventCount: observed.inheritedEventCount,
-          values: observed.projections?.values,
+          values: subagentValues(observed.projections),
         }
       } catch (error: unknown) {
         signal.throwIfAborted()
@@ -808,9 +819,9 @@ export class SubagentContinuationManager {
       signal.throwIfAborted()
       throw new SubagentError(`subagent "${childId}" is unavailable`, 'NOT_RESUMABLE', { cause: error })
     }
-    const values = this.ctx.get('sessionProjections')?.restore(
+    const values = subagentValues(this.ctx.get('sessionProjections')?.restore(
       {}, loaded.events, SessionLogOffset(0), loaded.meta, loaded.inheritedEventCount,
-    ).snapshot.values
+    ).snapshot)
     return {
       meta: loaded.meta,
       events: loaded.events,
@@ -831,7 +842,7 @@ export class SubagentContinuationManager {
     return {
       meta: live.header,
       inheritedEventCount: live.inheritedEventCount,
-      values: this.ctx.get('sessionProjections')?.snapshot(live).values,
+      values: subagentValues(this.ctx.get('sessionProjections')?.snapshot(live)),
     }
   }
 
@@ -943,9 +954,9 @@ export class SubagentContinuationManager {
     try {
       const independentlySelected = hasIndependentPresetSelection(ownEvents)
       const agentPreset = independentlySelected
-        ? this.ctx.get('sessionProjections')?.restore(
+        ? subagentValues(this.ctx.get('sessionProjections')?.restore(
           {}, loaded.events, SessionLogOffset(0), loaded.meta, loaded.inheritedEventCount,
-        ).snapshot.values.agentPreset ?? undefined
+        ).snapshot)?.agentPreset ?? undefined
         : undefined
       if (independentlySelected && typeof agentPreset !== 'string') {
         throw new SubagentError(`subagent "${childId}" has no agent preset projection for restoration`, 'NOT_RESUMABLE')

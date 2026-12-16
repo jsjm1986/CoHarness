@@ -45,6 +45,8 @@ kind: "package-reference"
 
 -----
 
+可选的 `preview` 控制器使用新的桌面租约访问选定窗口。调用方须提供当前操作者的确认状态。卸载提供方时一并移除控制器。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 

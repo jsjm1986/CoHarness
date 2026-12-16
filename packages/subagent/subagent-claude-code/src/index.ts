@@ -20,7 +20,6 @@ import {
   externalMemberAgent,
   type ChildExecution,
   type ContinuableCreateRequest,
-  type ContinuableCreateSpec,
   type ResolvedSubagentStartRequest,
   type SubagentCapabilities,
   type SubagentProvider,
@@ -132,14 +131,15 @@ class ClaudeCodeProvider implements SubagentProvider {
     }
   }
 
-  async prepareContinuable(request: ContinuableCreateRequest): Promise<ContinuableCreateSpec> {
+  readonly continuable = true
+
+  async prepareMember(request: ContinuableCreateRequest): Promise<void> {
     this.assertMemberRoute()
     assertExternalModelExecution(this.ctx)
     assertExternalModelExecution(request.parent.ctx)
     const execution = await resolveChildExecution(this.ctx, request.parent, this.config.memberCwd ?? request.cwd, request.signal)
     if (execution.remote) await execution.subprocess.resolveExecutable(this.config.remoteCommand, this.config.env, request.signal)
     this.assertMemberRoute()
-    return {}
   }
 
   async start(request: ResolvedSubagentStartRequest) {

@@ -122,6 +122,7 @@ export const zh = {
   previewImage: '图片预览：{name}',
   previewImageFailed: '无法显示这张图片',
   zoomControls: '缩放控件', zoomMenu: '选择缩放比例', zoomOut: '缩小', zoomIn: '放大', zoomFitWidth: '适应宽度', zoomValue: '{percent}%',
+  filesInsert: '插入草稿', filesInsertFailure: '文件或草稿已变更，或当前无法插入。请刷新后重试。',
   files: 'Workspace 文件', filesRoot: 'Workspace 根目录', filesUp: '返回上一级', filesEmpty: '此目录为空', filesDirectory: '目录 ', filesTruncated: '目录内容已按上限截断',
 } as const
 
@@ -244,6 +245,7 @@ export const en = {
   previewImage: 'Image preview: {name}',
   previewImageFailed: 'This image could not be displayed.',
   zoomControls: 'Zoom controls', zoomMenu: 'Choose zoom', zoomOut: 'Zoom out', zoomIn: 'Zoom in', zoomFitWidth: 'Fit width', zoomValue: '{percent}%',
+  filesInsert: 'Add to draft', filesInsertFailure: 'Cannot insert this file. Refresh the list and check the draft.',
   files: 'Workspace files', filesRoot: 'Workspace root', filesUp: 'Up one level', filesEmpty: 'This directory is empty', filesDirectory: 'Directory ', filesTruncated: 'Directory listing is truncated',
 } as const
 

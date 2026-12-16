@@ -63,6 +63,8 @@ The invocation waterfall surrounds only the resolved business method. Authorizat
 
 Account project directories include only computers permitted by the browser entry and the current user’s computer grants and project membership. An empty project retains its fixed computer and owner metadata. Reading the directory starts no Runtime; local project execution checks remain local to the addressed computer.
 
+A carrier failure aborts the old stream generation before reconnection starts. Pending page requests and late acknowledgements cannot keep the failed generation alive. Restart and disposal also interrupt a wait for a ready Host.
+
 <a id="model-experience"></a>
 ## Model Experience
 

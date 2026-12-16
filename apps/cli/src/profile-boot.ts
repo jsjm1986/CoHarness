@@ -29,7 +29,6 @@ import {
   healIsolatedProfileModuleFallback,
   initProfile,
   installFailLoud,
-  loadOverlayPatches,
   loadProfile,
   PluginPackages,
   reportSkippedBundles,
@@ -265,8 +264,8 @@ interface ComposedProfile {
   profile: Profile
   /** Immutable package fallback selected before any plugin imports. */
   resolution: RuntimeResolution
-  /** Command-line overlay contents, frozen for this invocation. */
-  overlays: PatchOptions[]
+  /** Absolute overlay files in command-line order. */
+  overlayPaths: string[]
 }
 
 /** Shipped agent-preset root: beside this app's own config, in both source and built layouts. */
@@ -349,8 +348,7 @@ async function composeProfile(
   const resolution = resolutionMode === 'runtime' || resolvedProfile !== undefined
     ? await createRuntimeResolution(resolutionOptions)
     : await healProfilesModuleFallback(resolutionOptions)
-  const overlays = patchFiles.flatMap(file => loadOverlayPatches(NAME, resolve(file)))
-  return { profile, resolution, overlays }
+  return { profile, resolution, overlayPaths: patchFiles.map(file => resolve(file)) }
 }
 
 /** An application-owned profile and its independent installation fallback. */
@@ -511,7 +509,7 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
       installAnchor: options.resolvedProfile?.installAnchor ?? INSTALL_ANCHOR,
       startedBundles: composed.profile.layers.map(layer => layer.packageName),
       cwd: process.cwd(), home: resolveDshHome(),
-      overlays: composed.overlays, telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED,
+      overlayPaths: composed.overlayPaths, telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED,
       // Re-derived on every patch-generation read, including HMR reconciliation:
       // a stored resolved patch would go stale against edited patch files.
       derivePatches: (rows) => {

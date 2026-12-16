@@ -23,6 +23,7 @@ import type {
   FsInfo,
   FsPathInfo,
   FsTarget,
+  FsWriteBytesOutcome,
   FsWriteIntent,
   FsWriteOutcome,
 } from '@deepseek-ai/dsh-fs'
@@ -252,6 +253,17 @@ export class LocalFileSystem extends FileSystem {
         // is a storage detail the applied-hunk diff ignores.
         after: normalizeLineEndings(content),
       }
+    })
+  }
+
+  override async writeBytes(
+    target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal,
+  ): Promise<FsWriteBytesOutcome> {
+    return this.withLock(target.targetKey, async () => {
+      const existing = await this.writeTarget(target, expected)
+      await writeFileAtomic(target.targetKey, data, existing?.mode, signal, this.internals,
+        { displayPath: target.displayPath, createIfAbsent: expected?.kind === 'createIfAbsent' })
+      return { operation: existing ? 'update' : 'create', version: await this.versionAfterWrite(target) }
     })
   }
 

@@ -120,6 +120,18 @@ it.each([
   ])
 })
 
+it.each(['x64', 'arm64'])('prefers the declared Linux %s glibc engine over WASM and unqualified native engines', async (arch) => {
+  const { staging, destination, packageAt } = await fixture()
+  const selected = `@deepseek-ai/libreoffice-kit-linux-${arch}-glibc`
+  const names = [selected, `@deepseek-ai/libreoffice-kit-linux-${arch}`, '@deepseek-ai/libreoffice-kit-wasm']
+  await packageAt('@deepseek-ai/libreoffice-kit', { optionalDependencies: Object.fromEntries(names.map(name => [name, '0.0.1'])) })
+  for (const name of names) await packageAt(name)
+  const packages = await copyOfficeSidecar(staging, destination, { platform: 'linux', arch })
+  expect(packages.map(path => path.replaceAll('\\', '/'))).toEqual([
+    'node_modules/@deepseek-ai/libreoffice-kit', `node_modules/${selected}`,
+  ])
+})
+
 it.each(['darwin', 'win32', 'linux'])('%s requires its native package even when WASM is staged', async (platform) => {
   const { staging, destination, packageAt } = await fixture()
   await packageAt('@deepseek-ai/libreoffice-kit', { optionalDependencies: {

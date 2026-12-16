@@ -29,6 +29,8 @@ Host editors read `ctx.llm.modelListing.protocols` and validate a selection with
 
 `listModels` describes models offered by catalog-driven interfaces. Core resolution and streaming can still accept unlisted ids. The GUI requires catalog membership for selection and submission; adapters intended for GUI use must implement `listModels` and advertise their available models. The base implementation returns an empty list and therefore offers no GUI models.
 
+The selected route determines image dimensions, byte limits, and token estimates for each occurrence. Image preparation preserves message order. An offloaded image contributes its placeholder text while its durable reference stays in history.
+
 Adapters doing asynchronous catalog work must observe the `listModels` signal and settle after their cleanup finishes. Unloading an adapter registration cancels its catalog reads and waits for their settlement.
 
 Any composition that calls a model provider — an agent loop, a session-title generator, a compaction summarizer — streams its requests through this service. Mount it together with at least one provider adapter. `streamCloseTimeoutMs` bounds adapter iterator cleanup and defaults to 1,000 ms; provider wire configuration belongs to adapter plugins.
@@ -85,6 +87,8 @@ Local `ResourceAdmissionError` reasons retain distinct terminal codes: `unavaila
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
+
+System messages may attribute instructions and notices through `source.sections`. An active source names a text block by `contentIndex`. A retirement has no instruction block. Apply updates in order and clear prior sources when `reset` is set. Older whole prompts remain readable.
 
 <details>
 <summary>Implementation internals — click to expand</summary>

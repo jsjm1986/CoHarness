@@ -139,6 +139,11 @@ export interface ISessions {
    * (fixture included) reports the same number.
    */
   readonly searchResultLimit: number
+  /** Change a visible session's reading reminder without activating it.
+   * @param id - exact session identity in this list.
+   * @param unread - whether to show the reminder.
+   */
+  markUnread?(id: SessionId, unread: boolean): void
   /**
    * Select a session as current. Explicit selection publishes the Session's
    * live Agent on the Host; automatic selection paths (startup restore,
@@ -241,6 +246,8 @@ export interface ISessions {
    * @throws when creation fails or a naming failure has no handler.
    */
   fork(opts: {
+    /** Require the mounted initializer before publishing the child. */
+    forkPurpose?: 'sidechat'
     sessionId: SessionId
     atSeq?: number
     increaseTitle?: boolean

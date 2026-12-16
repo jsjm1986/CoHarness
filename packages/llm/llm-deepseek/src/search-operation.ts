@@ -1,5 +1,5 @@
 /** Native search bound to one prepared DeepSeek model route. */
-import type { LlmOperationFactories } from '@deepseek-ai/dsh-llm'
+import { LlmError, type LlmOperationFactories } from '@deepseek-ai/dsh-llm'
 import { DeepSeekSearchProvider } from '@deepseek-ai/dsh-web-search-deepseek'
 import { DispatchRefusal, guardDispatch } from './dispatch.ts'
 import { messagesApiRoot } from './messages-api.ts'
@@ -13,7 +13,7 @@ import type { DeepSeekAdapterOptions, DeepSeekConnectionOptions, DeepSeekRequest
  */
 export function deepSeekSearchOperations<Connection extends DeepSeekConnectionOptions>(
   connection: Connection,
-  dependencies: Pick<DeepSeekAdapterOptions<Connection>, 'resolveAuth' | 'resolveUserId'>,
+  dependencies: Pick<DeepSeekAdapterOptions<Connection>, 'resolveAuth' | 'resolveUserId' | 'missingCredential'>,
 ): LlmOperationFactories {
   return {
     'deepseek-web-search': (parameters, config) => {
@@ -31,14 +31,21 @@ export function deepSeekSearchOperations<Connection extends DeepSeekConnectionOp
           let auth: DeepSeekRequestAuth | undefined
           let source: string | undefined
           try {
-            auth = await dependencies.resolveAuth(connection)
+            auth = await dependencies.resolveAuth(connection, connection.baseURL)
+            if (auth === undefined) {
+              throw dependencies.missingCredential?.(connection, config.provider)
+                ?? new LlmError('DeepSeek search requires a credential for the selected route.', 'MISSING_CREDENTIAL')
+            }
+            const signal = auth.revoked === undefined ? options.signal
+              : options.signal === undefined ? auth.revoked : AbortSignal.any([options.signal, auth.revoked])
+            signal?.throwIfAborted()
             source = auth.credentialSource
             const headers = {
               ...auth.headers,
               'x-deepseek-harness-user-id': dependencies.resolveUserId(),
               ...options.sessionId === undefined ? {} : { 'x-deepseek-harness-session-id': String(options.sessionId) },
             }
-            return await guardDispatch(observer.dispatch)(() => prepared.run(options.signal,
+            return await guardDispatch(observer.dispatch)(() => prepared.run(signal,
               (usage) => { observer.usage(usage, source) }, () => Promise.resolve(headers)), source)
           } catch (error) {
             if (error instanceof DispatchRefusal) throw error.cause

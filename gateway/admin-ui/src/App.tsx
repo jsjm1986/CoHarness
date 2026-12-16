@@ -9,6 +9,7 @@ import {
   Monitor,
   ScreenShare,
   Network,
+  ClipboardCheck,
   Terminal,
   Puzzle,
   Rocket,
@@ -50,6 +51,7 @@ const PluginsPage = lazyPage(async () => ({ default: (await import('./pages/Plug
 const ProjectDetailPage = lazyPage(async () => ({ default: (await import('./pages/ProjectDetailPage.tsx')).ProjectDetailPage }))
 const ProjectListPage = lazyPage(async () => ({ default: (await import('./pages/ProjectListPage.tsx')).ProjectListPage }))
 const RemoteDesktopPage = lazyPage(async () => ({ default: (await import('./pages/RemoteDesktopPage.tsx')).RemoteDesktopPage }))
+const VerificationPage = lazyPage(async () => ({ default: (await import('./pages/VerificationPage.tsx')).VerificationPage }))
 const SshPage = lazyPage(async () => ({ default: (await import('./pages/SshPage.tsx')).SshPage }))
 const StewardPage = lazyPage(async () => ({ default: (await import('./pages/StewardPage.tsx')).StewardPage }))
 const TerminalsPage = lazyPage(async () => ({ default: (await import('./pages/TerminalsPage.tsx')).TerminalsPage }))
@@ -169,6 +171,7 @@ const ADMIN_PAGES: RouteObject[] = [
   { path: 'archives', element: <ArchivesPage /> },
   { path: 'terminals', element: <TerminalsPage /> },
   { path: 'ssh', element: <SshPage /> },
+  { path: 'verification-hosts', element: <VerificationPage /> },
   { path: 'deployment', element: <DeploymentPage /> },
   { path: 'steward', element: <StewardPage /> },
   { path: 'webhooks', element: <WebhooksPage /> },
@@ -195,6 +198,7 @@ const NAV_ITEMS: Array<{ to: string; labelKey: ChromeCopyKey; icon: LucideIcon; 
   { to: '/archives', labelKey: 'navArchives', icon: Archive },
   { to: '/terminals', labelKey: 'navTerminals', icon: Terminal },
   { to: '/ssh', labelKey: 'navSsh', icon: Network },
+  { to: '/verification-hosts', labelKey: 'navVerification', icon: ClipboardCheck },
   { to: '/deployment', labelKey: 'navDeployment', icon: Rocket },
   { to: '/steward', labelKey: 'navSteward', icon: ShieldCheck },
   { to: '/webhooks', labelKey: 'navWebhooks', icon: Webhook },

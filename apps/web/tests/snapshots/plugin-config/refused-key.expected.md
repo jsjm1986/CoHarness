@@ -2,6 +2,9 @@
 - switch "启用组件 网页搜索" [checked]
 - heading "网页搜索" [level=3]
 - paragraph: DeepSeek 搜索提供方。
+- text: 按模型自动选择搜索方式
+- switch "按模型自动选择搜索方式" [disabled]
+- paragraph: DeepSeek 官方和账号路由使用 Messages 搜索，按模型 token 计费。其他请求使用 Search API。关闭后恢复已保存的搜索方式。抓取方式不变。
 - text: 启用新版 Web 搜索 API
 - switch "启用新版 Web 搜索 API" [checked] [disabled]
 - paragraph:

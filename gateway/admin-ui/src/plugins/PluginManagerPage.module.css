@@ -1512,10 +1512,12 @@ label.registryOption {
 }
 @media (pointer: coarse) {
   /* WebKit menulists ignore min-height; the select needs an explicit height. */
+  .startupSelect,
   .statusFilter {
     height: 44px;
   }
 
+  .startupSelect,
   .statusFilter,
   .entityControl,
   .installField input[type='text'],

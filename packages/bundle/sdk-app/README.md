@@ -25,6 +25,10 @@ The SDK stdio application as a `dsh` profile bundle over [`dsh-base`](../base/RE
 
 The startup provider binds stdin EOF to the launcher's bounded successful shutdown. SDK protocol `shutdown`, SIGINT, and SIGTERM retain their owning server or launcher paths; disposal drains the root profile tree and persistence. Stdout is reserved for newline-delimited JSON-RPC frames. The bundle disables model-generated session titles because the SDK exposes no title surface; deterministic fallback titles remain durable without an auxiliary model request. The inherited projection cache checkpoints SDK-created sessions for later consumers; its durability barrier flushes each covered log prefix before publishing the cache row and may split otherwise coalesced JSONL runs. A deployment selects a different complete composition through profile bundles and patch files, not another app bin.
 
+The SDK enables [office](../../skill/skill-office/README.md) and [document tools](../../document/tool-document/README.md) when a primary runtime or explicit Office CLI is available. The runtime supplies Python with `pypdf`. Plain SDK launches without either resource leave Office disabled. An explicit CLI configuration keeps the previous skill catalog.
+
+The default `sdk` profile offers `cordis_inspect` and `cordis_inspect_self` for read-only inspection. To remove both tools and their instructions, set `disabled: true` on the `tool-cordis` row. The MCP manager can connect configured servers during startup. The [JSON-RPC server](../../sdk/server/README.md) controls how long initialization waits. For per-session tools, use [`sdk-preset`](../sdk-preset/README.md).
+
 | Config | Default | Behavior |
 |---|---|---|
 | `profile` | `sdk` | Profile name rendered in command help; a bundle mounting this provider sets its own shipped profile name. |
@@ -48,7 +52,7 @@ The profile supplies `You are a coding agent powered by the {{model}} model.` be
 
 #### Token effect
 
-The base prompt sections and selected tool schemas determine token usage; this profile adds one coding-persona sentence.
+The profile adds a coding persona, inspection instructions and tool schemas to the base prompt. Configured MCP servers may also contribute instructions and tools.
 
 #### KV Cache effect
 

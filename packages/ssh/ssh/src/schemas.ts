@@ -44,7 +44,11 @@ export const entriesSchema = z.array(z.object({ name: z.string(), isLink: z.bool
 export const intentSchema = z.discriminatedUnion('kind', [z.object({ kind: z.literal('createIfAbsent') }).strict(), z.object({ kind: z.literal('replaceIfVersion'), version: z.string() }).strict()])
 /** Literal text edit. */
 export const editSchema = z.object({ oldString: z.string(), newString: z.string(), replaceAll: z.boolean() }).strict()
-/** Atomic write observation. */
+/** An atomic byte write reports the resulting version without a text diff. */
+export const writeBytesResultSchema = z.object({ operation: z.enum(['create', 'update']), version: z.string() }).strict()
+/** Maximum size before base64 encoding on the control connection. */
+export const MAX_BYTE_WRITE_BYTES = 8 * 1024 * 1024
+/** Atomic text write observation. */
 export const writeResultSchema = z.object({ operation: z.enum(['create', 'update']), version: z.string(), before: z.string().nullable(), after: z.string() }).strict()
 /** Atomic edit observation. */
 export const editResultSchema = z.object({ version: z.string(), before: z.string(), after: z.string() }).strict()
@@ -95,6 +99,7 @@ export const spawnSchema = z.object({
 }).strict().refine(value => (value.stdio === undefined) !== (value.terminal === undefined), 'select ordinary or terminal execution')
 /** Connection handshake binds sockets and workspace to one helper process. */
 export const helloSchema = z.object({
+  verificationId: z.uuid().optional(),
   protocol: z.literal(SSH_PROTOCOL_VERSION), hash: z.string().regex(/^[0-9a-f]{64}$/),
   kind: z.enum(['node-script', 'executable']), platform: z.enum(['linux', 'darwin']),
   nodeVersion: z.string(), executable: remotePath, root: remotePath, workspace: remotePath,

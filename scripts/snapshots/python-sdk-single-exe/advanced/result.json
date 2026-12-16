@@ -161,8 +161,7 @@
             "maxTokens": true
           },
           "tools": [
-            "cordis_inspect_list",
-            "cordis_inspect_query",
+            "cordis_inspect",
             "cordis_inspect_self",
             "job_kill",
             "job_list",
@@ -1428,8 +1427,7 @@
                 "maxTokens": true
               },
               "tools": [
-                "cordis_inspect_list",
-                "cordis_inspect_query",
+                "cordis_inspect",
                 "cordis_inspect_self",
                 "job_kill",
                 "job_list",
@@ -2454,8 +2452,7 @@
                 "maxTokens": true
               },
               "tools": [
-                "cordis_inspect_list",
-                "cordis_inspect_query",
+                "cordis_inspect",
                 "cordis_inspect_self",
                 "job_kill",
                 "job_list",
@@ -3250,8 +3247,7 @@
                 "maxTokens": true
               },
               "tools": [
-                "cordis_inspect_list",
-                "cordis_inspect_query",
+                "cordis_inspect",
                 "cordis_inspect_self",
                 "job_kill",
                 "job_list",

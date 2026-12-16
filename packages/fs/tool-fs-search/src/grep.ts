@@ -18,7 +18,7 @@ import type { RetainedItems } from '@deepseek-ai/dsh-output-retention'
 import type { SpillRef } from '@deepseek-ai/dsh-spill'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { GrepMatch } from './search-core.ts'
-import { SearchError, previewLine, retainGrepMatches, runRipgrep, toWorkdirRelative, trySaveFormattedResult } from './search-core.ts'
+import { SearchError, isSearchLineNumber, isSearchPath, previewLine, retainGrepMatches, classifySearchRun, runRipgrep, toWorkdirRelative, trySaveFormattedResult, withPartialDiagnostics } from './search-core.ts'
 import { grepSearchMeta, MIN_SEARCH_META_BYTES, searchViewFromMeta, type SearchMeta } from './presentation.ts'
 import { acceptedDirectCallValue } from './direct-call.ts'
 
@@ -58,6 +58,13 @@ export interface GrepInput {
   pattern: string
   path?: string
   include?: string
+}
+
+/** The canonical `grep` value a direct call produced, read back for over-cap staging. */
+interface GrepValue {
+  matches: GrepMatch[]
+  /** Diagnostics of a partial search; absent when every path was searched. */
+  incomplete?: string
 }
 
 /**
@@ -149,8 +156,8 @@ function parseRecord(line: string): GrepMatch | undefined {
   if (typeof record.data !== 'object' || record.data === null) throw malformedRecord('a match record has no data')
   const data = record.data as { path?: unknown; line_number?: unknown; lines?: unknown }
   const pathText = typeof data.path === 'object' && data.path !== null ? (data.path as { text?: unknown }).text : undefined
-  if (typeof pathText !== 'string') throw malformedRecord('a match record has no path text')
-  if (typeof data.line_number !== 'number') throw malformedRecord('a match record has no line number')
+  if (!isSearchPath(pathText)) throw malformedRecord('a match record has no path text')
+  if (!isSearchLineNumber(data.line_number)) throw malformedRecord('a match record has no line number')
   if (typeof data.lines !== 'object' || data.lines === null) throw malformedRecord('a match record has no line content')
   const lines = data.lines as { text?: unknown; bytes?: unknown }
   if (typeof lines.text === 'string') {
@@ -278,10 +285,10 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
   ctx.systemPrompt.section({
     name: 'tool:grep',
     order: ctx.systemPrompt.getSectionOrder('TOOL_GREP'),
-    text: ({ scope }) => ctx.tools.get('grep', scope) === undefined
+    text: ({ scope }) => ctx.tools.getBinding('grep', scope) === undefined
       ? ''
       : 'Use the grep tool — not shell grep or rg — to search file contents.'
-      + (ctx.tools.get('read', scope) === undefined ? '' : ' Use read on a matched file when you need surrounding context.'),
+      + (ctx.tools.getBinding('read', scope) === undefined ? '' : ' Use read on a matched file when you need surrounding context.'),
   })
 
   const tool = defineTool({
@@ -312,22 +319,33 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
               },
             },
           },
+          incomplete: {
+            type: 'string',
+            description: "Ripgrep's diagnostics for what it could not search, present only when part of the search "
+              + 'failed; the matches are everything ripgrep found in the paths it could search. Empty when ripgrep '
+              + 'printed no diagnostics.',
+          },
         },
       },
       render: (_args, value) => [{
         type: 'text',
-        text: formatRetainedGrep(retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes)),
+        text: withPartialDiagnostics(
+          formatRetainedGrep(retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes)),
+          value.incomplete,
+        ),
       }],
       ...caps.maxMetaBytes >= MIN_SEARCH_META_BYTES.matches ? {
-        presentationMeta: (_args: unknown, value: { matches: GrepMatch[] }) =>
-          grepSearchMeta(retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes), caps.maxMetaBytes) as SearchMeta,
+        presentationMeta: (_args: unknown, value: GrepValue) => {
+          // A match-only card would hide the search failure and its diagnostics.
+          if (value.incomplete !== undefined) return null
+          return grepSearchMeta(retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes), caps.maxMetaBytes) as SearchMeta
+        },
       } : {},
     },
     async execute(args, exec) {
       const input = parseGrepArgs(args)
       const run = await runRipgrep(ctx, exec, 'grep', path => buildGrepCommand(path === undefined ? input : { ...input, path }),
         caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes, input.path)
-      if (run.noMatches) return { matches: [] }
 
       const all: GrepMatch[] = []
       for (const raw of parseGrepMatches(run.stdout)) {
@@ -338,7 +356,9 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
         }
         all.push(match)
       }
-      return { matches: all }
+      const outcome = classifySearchRun('grep', run, all.length)
+      if (outcome.error !== undefined) throw outcome.error
+      return { matches: all, ...outcome.incomplete !== undefined ? { incomplete: outcome.incomplete } : {} }
     },
     presentCall: presentGrepCall,
     presentResult: presentGrepResult,
@@ -347,7 +367,7 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
-    const value = acceptedDirectCallValue(ctx, tool, exec, result, decision) as { matches: GrepMatch[] } | undefined
+    const value = acceptedDirectCallValue(ctx, tool, exec, result, decision) as GrepValue | undefined
     if (value === undefined) return decision
     const matches = value.matches
     if (matches.length <= caps.maxMatches) return decision
@@ -364,7 +384,10 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
       kind: 'accept',
       content: [{
         type: 'text',
-        text: formatRetainedGrep(retainGrepMatches(matches, caps.maxMatches, caps.maxLineBytes), spillRef),
+        text: withPartialDiagnostics(
+          formatRetainedGrep(retainGrepMatches(matches, caps.maxMatches, caps.maxLineBytes), spillRef),
+          value.incomplete,
+        ),
       }],
       ...decision.additionalContexts !== undefined ? { additionalContexts: decision.additionalContexts } : {},
     }

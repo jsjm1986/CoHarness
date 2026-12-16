@@ -502,6 +502,36 @@ it('retains installed dependencies when toggling a bundle and appends it when re
   expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core', 'third', 'extra'])
 })
 
+it('persists config to an existing home override, resets to the profile and refuses overlay edits', async () => {
+  const { manager, profile, overlays } = await fixture()
+  const id = (await manager.listPlugins()).find(row => row.patchId === 'managed')!.entryId
+  expect(await manager.setPluginConfig(id, { service: 'fromProfile' })).toMatchObject({ application: 'applied', changed: true })
+  const before = readFileSync(profile.patchPath, 'utf8')
+  const home = join(profile.home, 'cordis.patch.yml')
+  writeFileSync(home, '- id: managed\n  config: { service: fromHome }\n')
+  expect(await manager.setPluginConfig(id, { service: 'updated' })).toMatchObject({ application: 'applied', changed: true })
+  const restarted = composeEntries([readProfilePatches('test', profile)]).find(row => row.id === 'managed')
+  expect(restarted?.config).toEqual({ service: 'updated' })
+  expect((await manager.describePluginConfig(id)).config).toEqual(restarted?.config)
+  expect(await manager.setPluginConfig(id, null)).toMatchObject({ application: 'applied', changed: true })
+  expect(await manager.describePluginConfig(id)).toMatchObject({ config: { service: 'fromProfile' } })
+  overlays.push({ id: 'managed', config: { service: 'forced' } })
+  expect(await manager.setPluginConfig(id, { service: 'lost' })).toMatchObject({ application: 'overridden', changed: false })
+  expect(readFileSync(profile.patchPath, 'utf8')).toBe(before)
+})
+
+it('does not let a managed profile edit the home file shared by other profiles', async () => {
+  const { manager, profile } = await fixture('startup', false, (ctx) => {
+    ctx.provide('pluginManagementAuthorization', { authorize: async () => {}, protectedModules: new Set<string>() })
+  }, { authorization: 'required' })
+  const id = (await manager.listPlugins()).find(row => row.patchId === 'managed')!.entryId
+  const home = join(profile.home, 'cordis.patch.yml')
+  const shared = '- id: managed\n  config: { service: shared }\n'
+  writeFileSync(home, shared)
+  expect(await manager.setPluginConfig(id, null)).toMatchObject({ application: 'failed', changed: false, error: { code: 'unaddressable' } })
+  expect(readFileSync(home, 'utf8')).toBe(shared)
+})
+
 it('reports an overlay overriding a saved plugin toggle', async () => {
   const { manager } = await fixture('live', true)
   const id = (await manager.listPlugins()).find(row => row.patchId === 'managed')!.entryId
@@ -585,6 +615,27 @@ it('reports blocked scripts after a failed installation and retries only after e
     application: 'applied', changed: true, approvedBuilds: ['native'],
   })
   expect(readProfileManifest('test', dir).dsh?.profile?.bundles).not.toContain('addon')
+})
+
+it('does not persist script approval or start installation after source admission loses authority', async () => {
+  let revoked = false
+  const { manager, dir } = await fixture('startup', false, (ctx) => {
+    ctx.provide('pluginManagementAuthorization', {
+      authorize: async () => { if (revoked) throw new Error('manager access revoked') },
+      authorizeInstall: async () => { revoked = true },
+      protectedModules: new Set<string>(),
+    })
+  }, { authorization: 'required' })
+  const policy = join(dir, 'pnpm-workspace.yaml')
+  const before = 'allowBuilds:\n  native: set this to true or false\n'
+  writeFileSync(policy, before)
+  const run = vi.spyOn(operations, 'runProfilePnpm')
+  onTestFinished(() => { run.mockRestore() })
+  expect(await manager.installBundle('addon', { approvedBuilds: ['native'] })).toMatchObject({
+    application: 'failed', changed: false, error: { diagnostic: 'manager access revoked' },
+  })
+  expect(readFileSync(policy, 'utf8')).toBe(before)
+  expect(run).not.toHaveBeenCalled()
 })
 
 it('retains approved policy and reports it as changed when the registry fails before adding a dependency', async () => {
@@ -1718,7 +1769,7 @@ it('streams one installation through the owning manager and removes its listener
   expect(frames[0]).toMatchObject({ type: 'progress', progress: { phase: 'installing' } })
   expect(frames).toContainEqual(expect.objectContaining({ type: 'log', chunk: expect.objectContaining({ text: 'installing package\n' }) as unknown }))
   expect(frames.at(-1)).toMatchObject({ type: 'result', value: { application: 'applied', bundle: 'streamed-admin' } })
-  expect(ctx.events._hooks['plugin-manager/install-log']).toHaveLength(0)
+  expect(ctx.events._hooks['plugin-manager/install-log']).toBeUndefined()
 })
 
 it.each([1, 2])('stops activation when cancellation arrives at post-install authorization %s', async (checkpoint) => {

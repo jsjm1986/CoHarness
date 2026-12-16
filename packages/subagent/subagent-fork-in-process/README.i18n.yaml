@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/subagent/subagent-fork-in-process/README.md
 document:
-  en: ed3609fd2567c58df336c98b151ce7670b8babf8
-  zh: 5659c49baf8681fe9de7e2b49cc619c6d7b22778
+  en: 0f81e199ed49e89491d2d52fd9539ba8fd1a5fea
+  zh: 0048ee82aea8c84a1edda9c7acd080f76f7b2a3a
 /:
   en: d09b04d646a7ea8f
   zh: 61495d48365178df
@@ -18,8 +18,8 @@ document:
   en: 85d1dba10c0c38f3
   zh: ee61ba22a6fe8057
 /deepseek-ai-dsh-subagent-fork-in-process/seed-boundary:
-  en: a45b8642a6058b79
-  zh: e082ced9e794a3e9
+  en: 4c49e1205dec4314
+  zh: b0f8065a99906cbe
 /deepseek-ai-dsh-subagent-fork-in-process/start-and-capabilities:
   en: 2d86a936ec25b152
   zh: e33ebfbc349232a3

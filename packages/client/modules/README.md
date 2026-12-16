@@ -25,6 +25,10 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+This shell runs in a shared document. A Loader entry requesting `__unstable_enable_client_isolation` or a boot row declaring `isolation` fails before evaluation. Omit the field or use null for the shared document.
+
+A bundle can expose `meta().stylesheets` keyed by source path. Styles are installed as the module is evaluated and deduplicated by plugin and path across chunks. The loader removes owned styles on invalidation and rolls back a failed evaluation. Older bundles that insert their own tagged styles remain loadable. Ownership tags do not sandbox plugin code.
+
 Use [`DshClientManifest`](../../util/package-manifest/README.md) for the declaration type. Client-modules validates the JSON and owns the normalized boot graph.
 
 Use it when you compose or build a browser client plugin: the package turns a package's `dsh.client` declaration into a loadable browser bundle with no per-plugin wiring. It activates with the web composition; the shell boots it before any plugin runs.

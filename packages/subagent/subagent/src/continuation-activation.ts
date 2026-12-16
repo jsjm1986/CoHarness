@@ -46,6 +46,8 @@ import type { ActivationObserver, ActivationTerminal } from './lifecycle.ts'
 class ActivationPool {
   private readonly slots = new Set<symbol>()
 
+  get running(): number { return this.slots.size }
+
   /** Reserve before reconstruction; the returned release also tolerates unpublished rollback. */
   reserve(capacity: number): () => void {
     if (this.slots.size >= capacity) {
@@ -748,6 +750,15 @@ export class ContinuableActivationRegistry {
     return undefined
   }
 
+  /**
+   * Read occupancy without creating a pool for an idle root.
+   * @param root - exact live root owning all held slots.
+   * @returns current occupancy and configured admission limit.
+   */
+  capacityOf(root: Agent): { running: number; limit: number } {
+    return { running: this.rootPools.get(root)?.running ?? 0, limit: this.maxActiveSubagents() }
+  }
+
   /** Resolve a root's pool once; descendants inherit their resident parent's pool directly. */
   private rootPool(parent: Agent): ActivationPool {
     let pool = this.rootPools.get(parent)
@@ -881,7 +892,10 @@ export class ContinuableActivationRegistry {
         sessionId: childId,
         ...parent === undefined ? {} : { parentAgent: parent },
         meta: create.meta,
-        ...(create.seed === undefined ? {} : { seed: create.seed }),
+        ...(create.seed === undefined ? {} : {
+          seed: create.seed,
+          parentSource: { sessionId: parentSession, endSeq: create.inheritedEventCount },
+        }),
         inheritedEventCount: create.inheritedEventCount,
         agentOptions: inputs.agentOptions,
         signal: inputs.signal,
@@ -921,7 +935,19 @@ export class ContinuableActivationRegistry {
       const owner = parent ?? this.ctx.agents.get(parentSession)
       if (owner !== undefined) this.acquireOwnership(owner, childId)
       const wakeOnInboxRemoval = (): void => { this.wake(activation) }
-      handle.agent.ctx.on('agent/inbox/claimed', wakeOnInboxRemoval)
+      // A settled delegated prompt cannot run again under a later activation.
+      // Withdraw only this interval's returned claims. Unclaimed work stays queued.
+      const claimed = new Set<MessageId>()
+      handle.agent.ctx.on('agent/inbox/claimed', ({ message }) => {
+        claimed.add(message.id)
+        wakeOnInboxRemoval()
+      })
+      handle.agent.ctx.on('agent/status', ({ agent, status }) => {
+        if (status !== 'idle') return
+        const returned = [...agent.inbox.nextStep, ...agent.inbox.nextTurn].filter(message => claimed.has(message.id))
+        claimed.clear()
+        for (const message of returned) agent.inbox.remove(message.id)
+      })
       handle.agent.ctx.on('agent/inbox/discarded', wakeOnInboxRemoval)
       observer.start(handle.agent)
     } catch (error: unknown) {
@@ -1130,7 +1156,8 @@ export class ContinuableActivationRegistry {
     if (!activation.announced) return
     try {
       const parent = this.ctx.agents.get(activation.parentSession)
-      if (parent === undefined || parent.ctx.fiber.state !== FiberState.ACTIVE) return
+      if (parent === undefined || parent.ctx.fiber.state !== FiberState.ACTIVE
+        || this.ctx.agents.get(activation.root.id) !== activation.root) return
       const message = createSettlementMessage(
         activation.childId,
         agentAddress(activation.path, activation.childId),

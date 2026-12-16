@@ -909,3 +909,41 @@ it('reports revoked process cleanup failures until a later drain releases the ow
   await h.controller.drainRevoked()
   expect(await h.controller.adminList(signal())).toEqual([])
 })
+
+describe('Agent terminal authorization', () => {
+  it('keeps browser terminals out of the Agent terminal list and refuses control without a backend', async () => {
+    const h = fixture()
+    const id = 'missing' as import('../src/types.ts').AgentTerminalId
+    expect(await h.controller.agentTerminals(h.agent, signal())).toEqual([])
+    await expect(h.controller.agentOutput(h.agent, id, signal())).rejects.toMatchObject({ code: 'terminal/unavailable' })
+    await expect(h.controller.agentInput(h.agent, id, 'text', signal())).rejects.toMatchObject({ code: 'terminal/unavailable' })
+    await expect(h.controller.handBack(h.agent, id, signal())).rejects.toMatchObject({ code: 'terminal/unavailable' })
+    expect(h.subprocess.spawnTerminal).not.toHaveBeenCalled()
+  })
+
+  it('checks current authority for every list, output, input and hand-back operation', async () => {
+    const h = fixture()
+    const id = 'pty-7' as import('../src/types.ts').AgentTerminalId
+    const creator = 'operator' as import('../src/authorization.ts').TerminalCreatorId
+    const lifetime = new AbortController()
+    const authorize = vi.fn(async () => ({
+      creator, signal: lifetime.signal, retain: () => ({ [Symbol.dispose]() {} }), [Symbol.dispose]() {},
+    }))
+    h.ctx.provide('userTerminalAuthorization', { authorize })
+    const stub = {
+      interactive: vi.fn(() => [{ sessionId: id, control: 'user', status: { kind: 'running' } }]),
+      read: vi.fn(() => ({ text: 'ready' })), userInput: vi.fn(), handBack: vi.fn(() => true),
+    }
+    h.ctx.provide('terminals', stub as never)
+    expect(await h.controller.agentTerminals(h.agent, signal())).toEqual([{ id, title: id, control: 'user', running: true }])
+    expect(await h.controller.agentOutput(h.agent, id, signal())).toBe('ready')
+    await h.controller.agentInput(h.agent, id, 'text', signal())
+    expect(stub.userInput).toHaveBeenCalledExactlyOnceWith(h.agent, id, creator, 'text')
+    expect(await h.controller.handBack(h.agent, id, signal())).toBe(true)
+    expect(stub.handBack).toHaveBeenCalledExactlyOnceWith(h.agent, id, creator)
+    expect(authorize).toHaveBeenCalledTimes(4)
+    lifetime.abort(new Error('revoked'))
+    await expect(h.controller.agentInput(h.agent, id, 'after', signal())).rejects.toThrow('revoked')
+    expect(stub.userInput).toHaveBeenCalledOnce()
+  })
+})

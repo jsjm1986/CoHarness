@@ -184,6 +184,7 @@ async function scopedBench(register?: (inputTriggers: InputTriggerService) => vo
     useDocuments: (() => []) as InputBarProps['useDocuments'],
     usePermissionCatalog: (() => undefined) as InputBarProps['usePermissionCatalog'],
     usePermissionAvailability: (() => 'local') as InputBarProps['usePermissionAvailability'],
+    renderSlotChain: () => null,
     renderSlot: (() => null) as InputBarProps['renderSlot'],
     stop: vi.fn(),
     command: () => Promise.resolve(true),

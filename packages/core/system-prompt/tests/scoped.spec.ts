@@ -54,13 +54,18 @@ describe('scoped sections', () => {
     expect(renderPrompt(await ctx.systemPrompt.assemble({ scope: scopeKeyOf(scope) }))).not.toContain('Extra guidance.')
   })
 
-  it('duplicate names throw per layer, naming agent.ctx for the global case', async () => {
+  it('restores previous owners in the nearest scope before exposing the parent', async () => {
     const ctx = await mount()
     const scope = await mintScope(ctx, 'child')
-    ctx.systemPrompt.section({ name: 'x', order: 1, text: 'a' })
-    expect(() => ctx.systemPrompt.section({ name: 'x', order: 1, text: 'b' })).toThrow(/agent\.ctx/)
-    scope.ctx.systemPrompt.section({ name: 'y', order: 1, text: 'a' })
-    expect(() => scope.ctx.systemPrompt.section({ name: 'y', order: 1, text: 'b' })).toThrow(/already registered in this scope/)
+    ctx.systemPrompt.section({ name: 'x', order: 1, text: 'inherited' })
+    const removeFirst = scope.ctx.systemPrompt.section({ name: 'x', order: 1, text: 'first' })
+    const removeLast = scope.ctx.systemPrompt.section({ name: 'x', order: 1, text: 'last' })
+    const effective = async () => (await ctx.systemPrompt.assemble({ scope: scopeKeyOf(scope) })).sections.find(row => row.name === 'x')?.text
+    expect(await effective()).toBe('last')
+    removeLast()
+    expect(await effective()).toBe('first')
+    removeFirst()
+    expect(await effective()).toBe('inherited')
   })
 
   it('shadows a global section before evaluating either text provider', async () => {

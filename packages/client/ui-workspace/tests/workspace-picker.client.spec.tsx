@@ -119,6 +119,20 @@ function chooseAdd(): void {
   fireEvent.click(screen.getByRole('menuitem', { name: '添加工作区…' }))
 }
 
+it('filters workspace titles, paths and CJK initials without hiding the pinned add action', () => {
+  const { onPick } = mount([workspace('alpha', '环境预览'), workspace('beta', 'Docs')])
+  const field = screen.getByRole('searchbox')
+  fireEvent.change(field, { target: { value: '环预' } })
+  expect(screen.queryByText('Docs')).toBeNull()
+  expect(screen.getByText('环境预览')).toBeTruthy()
+  fireEvent.change(field, { target: { value: 'zzzz' } })
+  expect(screen.getByRole('status').textContent).toBe(zh['picker.noMatches'])
+  expect(screen.getByText(zh['menu.addWorkspace'])).toBeTruthy()
+  fireEvent.change(field, { target: { value: '/projects/b' } })
+  fireEvent.click(screen.getByText('Docs'))
+  expect(onPick).toHaveBeenCalledWith(wid('beta'))
+})
+
 describe('WorkspacePicker', () => {
   it('lists same-title Workspaces separately and forwards the selected id', () => {
     const b = mount([workspace('alpha', 'Shared'), workspace('beta', 'Shared')])

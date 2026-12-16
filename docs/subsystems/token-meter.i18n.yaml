@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/token-meter.md
 document:
-  en: 5fc693c27e77f6b932a15932c1c4dbe81eda0598
-  zh: 926718ad69d768ce7b1472e1c980db1851941b40
+  en: 9fcbab377daffda8196ad2e155d5d7f1f387a725
+  zh: 8b2e5cea36eaeb8d8aeacef2285c9eaca502ecb0
 /token-meter:
   en: 7b81394f8688ad71
   zh: e38852d59e9793fd

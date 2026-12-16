@@ -38,6 +38,7 @@ import { MAX_WARM_TAIL_ENTRIES } from './sessions/warm-tail.ts'
 
 export { isAppendSurfaceEvent, isReplacementSurfaceEvent } from '@deepseek-ai/dsh-session/surface'
 
+export { canShareSession } from './sessions/transfer.ts'
 export { clientSessionKey, parseClientSessionKey, runtimeTargetKey, addressRuntimeUrl, supportsDesktopDocument } from '@deepseek-ai/dsh-host-apiproxy/api'
 export type { ClientSessionAddress, ClientSessionKey } from '@deepseek-ai/dsh-host-apiproxy/api'
 export type { ClientRuntimeTarget } from '@deepseek-ai/dsh-host-apiproxy/api'
@@ -303,6 +304,31 @@ declare module '@deepseek-ai/cordis' {
      * @returns true when a Browser consumer accepts the link; absent handlers retain external navigation.
      */
     'web/browser-open'(request: { sessionId: import('@deepseek-ai/dsh-session/types').SessionId; url: string }): true | undefined
+    /**
+     * Claim a Session row dragged in this document. Never trust an external transfer.
+     * @mode bail
+     * @param id - value carried by the private drag type.
+     * @returns visible source once for this active gesture.
+     */
+    'workspace/take-session'(id: string): SessionId | undefined
+    /**
+     * Open an authorized ordinary Session beside the selected one.
+     * @mode bail
+     * @param sessionId - qualified source Session.
+     * @returns true when the right sidebar admitted the request.
+     */
+    'workspace/open-session-aside'(sessionId: SessionId): true | undefined
+    /**
+     * Resolve a Session mention through the destination's authorized candidate list.
+     * @mode bail
+     * @param request - source, editable destination and composer lifetime.
+     * @returns canonical mention and label while both Sessions remain visible.
+     */
+    'conversation/reference-session'(request: {
+      source: SessionId
+      target: SessionId
+      signal: AbortSignal
+    }): Promise<{ mention: string; label: string } | undefined> | undefined
     /** Resolve saved input before augmenting an existing conversation.
      * @mode bail
      * @param sessionId - exact authorized Session.

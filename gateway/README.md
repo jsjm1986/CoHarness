@@ -339,6 +339,16 @@ The Admin section offers Stop during startup and uncertain cleanup. Failed reads
 
 Discovery, version probes and extraction share the child environment filter. Stop cancels named preparation requests as well as connector registration; Gateway shutdown also cancels installation. Failed downloads close response and file streams, and installation validates an executable candidate on the destination filesystem before replacing an existing binary.
 
+## Dedicated verification machines
+
+Set `HGW_VERIFICATION_HOSTS=on` and restart the Gateway and ordinary project runtimes to mount the [verification tool](../packages/experimental/tool-verify-host/README.md). In Admin → Verification hosts, register a separate Linux machine, a clean Git baseline, the installed Node and SSH helper paths, the helper SHA-256, named argument arrays and individual project/account pairs. Store the displayed UUID in the root-owned, non-writable `/etc/coharness/verification-id` on that machine before enabling it. Share the numeric machine ID and task names with the approved operators. Keep production credentials and private networks out of reach of this machine. A full file sandbox is required and does not restrict every read or network access.
+
+The operator needs current project write and computing access, interactive approval mode and a dedicated grant. The first target confirmation binds the session, account, host revision and directory. Every execution requires an exact transfer and command review. Changing a registration disables it and revokes existing grants. The node keeps its verification inventory and grants out of governance recovery packages. Existing SSH registrations and Session headers need no conversion.
+
+## Single-window desktop pilot
+
+With `HGW_DESKTOP_ID`, supply `HGW_CUA_WINDOW` as a JSON object containing `helperPath`, `helperSha256` and `applications` as documented in [window control](../packages/experimental/cua-window/README.md). Clear any MCP driver overrides before selecting this provider. The optional boolean `preview` defaults to false. When enabled the confirmed operator can request individual frames of the active application window. Clearing the setting restores the configured desktop provider at the next launch.
+
 ## Admin console and project grants
 
 Ordinary changes at `/account/password` confirm the current password with the normal sign-in limits. A store-required first change uses its active sign-in. The change retains that session, revokes the other sessions, and retires a bootstrap file only when it matches the replaced initial administrator password. [Browser password confirmation upgrade guide](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/browser-password-confirmation/guide.md)

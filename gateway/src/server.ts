@@ -213,6 +213,7 @@ export interface GatewayDeps {
   terminalManagement?: Pick<import('./terminal-management.ts').GatewayTerminalManagement, 'list' | 'close'>
   terminalAccess?: Pick<import('./terminal-access.ts').TerminalAccess, 'get' | 'set'>
   sshAccess?: Pick<import('./ssh-access.ts').SshAccess, 'get' | 'set'>
+  verificationHosts?: Pick<import('./postgres/verification-host-service.ts').VerificationHosts, 'list' | 'change' | 'resolve'>
   sshTargets?: Pick<import('./postgres/ssh-target-service.ts').PostgresSshTargetService, 'list' | 'listForProject' | 'create' | 'update' | 'mutate' | 'share' | 'shareAsAdministrator' | 'resolveForRuntime'>
   webhookDeliveries?: Pick<import('./postgres/webhook-delivery-service.ts').PostgresWebhookDeliveryService, 'list'>
   /** Optional administrator-registered webhook endpoint service. */

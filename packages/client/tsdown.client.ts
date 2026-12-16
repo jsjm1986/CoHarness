@@ -4,7 +4,7 @@
  * and resolves externals through the injected require (loader module table —
  * cordis DI entities, no globals, no import map). CSS is compiled by
  * lightningcss inside the bundle: `x.module.css` yields its hashed class map
- * and injects a tagged style at factory execution, while `x.css?inline`
+ * and declares a stylesheet for the owning chunk, while `x.css?inline`
  * exports compiled text for a plugin-owned lifecycle effect. The virtual
  * loaders register each real stylesheet as a watch dependency. SVG, PNG, and
  * WebP imports become watched base64 data URLs inside the bundle.
@@ -51,17 +51,16 @@ function stylesheetIdentity(id: string, fileId: string): string {
 function styleInjectionModule(
   id: string,
   fileId: string,
-  css: string,
   classMap?: Readonly<Record<string, string>>,
 ): string {
   const source = [
-    `const css = ${JSON.stringify(css)};`,
     `const tagId = ${JSON.stringify(stylesheetIdentity(id, fileId))};`,
-    'if (typeof document !== \'undefined\' && document.querySelector(\'style[data-plugin-css=\' + JSON.stringify(tagId) + \']\') === null) {',
+    'if (__dshLegacyCss && typeof document !== \'undefined\' && document.querySelector(\'style[data-plugin-css=\' + JSON.stringify(tagId) + \']\') === null) {',
     '  const tag = document.createElement(\'style\');',
     `  tag.dataset.plugin = ${JSON.stringify(id)};`,
     '  tag.dataset.pluginCss = tagId;',
-    '  tag.textContent = css;',
+    '  tag.dataset.path = tagId.slice(tag.dataset.plugin.length + 1);',
+    '  tag.textContent = __dshStyles[tag.dataset.path].text();',
     '  document.head.appendChild(tag);',
     '}',
   ]
@@ -75,7 +74,7 @@ function styleInjectionModule(
  * Everything else under @deepseek-ai/* is either a module-table entry
  * (external) or a leak the purity gate rejects.
  */
-export const INLINE_SAFE = /^(?:@deepseek-ai\/dsh-(?:host-apiproxy|file-reference|session|llm|tools|brand|client-userdoc-upload|output-retention|typert-protocol|util-crypto|util-values|util-workspace-path)(?:\/|$)|@deepseek-ai\/dsh-session-format\/surface$|@deepseek-ai\/dsh-token-meter\/client$|@deepseek-ai\/dsh-host-open-in-app\/shared$|@deepseek-ai\/dsh-plugin-manager\/registry$|@deepseek-ai\/dsh-agent-preset-registry\/display$|@deepseek-ai\/dsh-spill-policy\/notice$|@deepseek-ai\/dsh-userdoc\/identity$)/
+export const INLINE_SAFE = /^(?:@deepseek-ai\/dsh-(?:host-apiproxy|file-reference|session|llm|tools|brand|client-userdoc-upload|output-retention|typert-protocol|util-crypto|util-values|util-text-search|util-workspace-path)(?:\/|$)|@deepseek-ai\/dsh-session-format\/surface$|@deepseek-ai\/dsh-token-meter\/client$|@deepseek-ai\/dsh-host-open-in-app\/shared$|@deepseek-ai\/dsh-plugin-manager\/(?:registry|grammar)$|@deepseek-ai\/dsh-agent-preset-registry\/display$|@deepseek-ai\/dsh-spill-policy\/notice$|@deepseek-ai\/dsh-userdoc\/identity$)/
 
 /**
  * Vendored framework libraries: rescoped into @deepseek-ai, so the gate below
@@ -536,6 +535,7 @@ function clientConfig(packageRef: string, id: string, entry: string, {
   const rules = externalRules(packageRef, id, manifest => clientExternals(id, manifest))
   const isRequested = (specifier: string): boolean => rules.current().has(specifier)
   const isolation = clientInputIsolation(id)
+  const styles = new Map<string, { path: string; css: string }>()
   return {
     name: `${id}/client`,
     entry: { client: entry },
@@ -640,7 +640,8 @@ function clientConfig(packageRef: string, id: string, entry: string, {
           }
           classMap[local] = classes.join(' ')
         }
-        return styleInjectionModule(id, fileId, code.toString(), classMap)
+        styles.set(virtualId, { path: stylesheetIdentity(id, fileId).slice(id.length + 1), css: code.toString() })
+        return styleInjectionModule(id, fileId, classMap)
       },
     }, {
       name: 'dsh-css-text-inline',
@@ -671,7 +672,8 @@ function clientConfig(packageRef: string, id: string, entry: string, {
         this.addWatchFile(fileId)
         const source = await readFile(fileId)
         const { code } = transform({ filename: fileId, code: source, minify: true })
-        return styleInjectionModule(id, fileId, code.toString())
+        styles.set(virtualId, { path: stylesheetIdentity(id, fileId).slice(id.length + 1), css: code.toString() })
+        return styleInjectionModule(id, fileId)
       },
     }, {
       name: 'dsh-image-inline',
@@ -705,12 +707,18 @@ function clientConfig(packageRef: string, id: string, entry: string, {
         return browserSourcePath(source, mapPath)
       },
       banner: (chunk) => {
-        const registration = `window.__ModuleLoader__.load({ id: ${JSON.stringify(id)}, ${chunk.isEntry ? '' : `chunk: ${JSON.stringify(chunk.fileName)}, `}factory: (require) => {`
+        const sheets = Object.keys(chunk.modules).flatMap(module => {
+          const sheet = styles.get(module)
+          return sheet === undefined ? [] : [`${JSON.stringify(sheet.path)}: { text: () => ${JSON.stringify(sheet.css)} }`]
+        })
+        const resources = sheets.length === 0 ? '' : `const __dshStyles = {${sheets.join(',')}}; `
+        const metadata = sheets.length === 0 ? '' : 'meta: () => ({ stylesheets: __dshStyles }), '
+        const registration = `;(() => { ${resources}window.__ModuleLoader__.load({ ${metadata}id: ${JSON.stringify(id)}, ${chunk.isEntry ? '' : `chunk: ${JSON.stringify(chunk.fileName)}, `}factory: (require) => {`
         const prefix = clientBanner?.(chunk.fileName)
         return prefix === undefined ? registration : `${prefix}\n${registration}`
       },
-      footer: 'return module.exports; } });',
-      intro: 'var module = { exports: {} }; var exports = module.exports;',
+      footer: 'return module.exports; } }); })();',
+      intro: 'var module = { exports: {} }; var exports = module.exports; var __dshLegacyCss = typeof require?.asset !== "function";',
     },
   }
 }

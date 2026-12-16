@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/forge-session/README.md
 document:
-  en: 37bdb03dc01a326356cf4769f74bfc905d2e3a88
-  zh: f8604620f426d7a2ba7d77cc78f284e81526873c
+  en: 1a8a2af744e9d17d8d0768c6b36ae630271b0729
+  zh: 9608e149db393d62f58496c9cf5728e96325e807
 /:
   en: 04fd3e698332ce87
   zh: 283b365b1f909e0b
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 2f8a621b991260a1
 /deepseek-ai-dsh-experimental-forge-session/use-this-package:
-  en: f8c67e75cd7d44b6
-  zh: 0ae3490984716cdf
+  en: 95ed0d886def5430
+  zh: fa7c6251fbdd5d72
 /deepseek-ai-dsh-experimental-forge-session/understand-the-implementation:
   en: 46d6625f613e9c69
   zh: 688ad6eb25570bc3

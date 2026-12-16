@@ -210,32 +210,14 @@ describe('dsh-subagent-fork-in-process', () => {
   it('contributes the completed-turn prefix as a continuable child\'s seed', async () => {
     const { ctx, parent } = await setup([textResponse('parent turn'), textResponse('child answer')])
     const provider = ctx.subagents.getProvider('fork')!
-    const signal = new AbortController().signal
-
-    // Before any completed parent turn there is nothing to inherit, so the
-    // child starts fresh rather than carrying an empty seed.
-    const fresh = await provider.prepareContinuable!({
-      cwd: process.cwd(),
-      sessionId: SessionId('continuable-fresh'),
-      parent,
-      signal,
-    })
-    expect(fresh.seed).toBeUndefined()
-
-    // Complete one parent turn, then the prefix is captured once at creation.
+    expect(provider.continuable).toBe(true)
+    const { completedTurnPrefix } = await import('@deepseek-ai/dsh-subagent')
+    expect(completedTurnPrefix(parent)).toEqual([])
     parent.followup(createUserMessage({ content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } }))
     await parent.whenIdle()
-    const seeded = await provider.prepareContinuable!({
-      cwd: process.cwd(),
-      sessionId: SessionId('continuable-seeded'),
-      parent,
-      signal,
-    })
-    expect(seeded.seed).toBeDefined()
-    const lastSeeded = seeded.seed!.at(-1)
-    // The seed ends at a completed turn, so it replays as a valid child log.
-    expect(lastSeeded?.type).toBe('turn/end')
-    expect(seeded.seed!.map(event => event.seq)).toEqual(seeded.seed!.map((_event, index) => index))
+    const seed = completedTurnPrefix(parent)
+    expect(seed.at(-1)?.type).toBe('turn/end')
+    expect(seed.map(event => event.seq)).toEqual(seed.map((_event, index) => index))
   })
 
   it('has the namespace-plugin export shape (no stray default)', () => {

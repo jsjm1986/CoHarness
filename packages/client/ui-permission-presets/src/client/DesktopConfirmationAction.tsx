@@ -21,6 +21,59 @@ export interface DesktopConfirmationInjected { connection: ConnectionHandle }
 export type DesktopConfirmationProps = PropsRuntime<'conversation.session.header.utilities'>
   & PropsLocale<'permission.desktop'> & InjectFace<DesktopConfirmationInjected>
 
+function PrivatePreview({ sessionId, connection, target, t }: Pick<DesktopConfirmationProps, 'sessionId' | 'connection' | 't'>
+  & { target: DesktopConfirmation }) {
+  const [watch, setWatch] = useState(false)
+  const [png, setPng] = useState<string>()
+  const [failed, setFailed] = useState(false)
+  useLayoutEffect(() => {
+    if (!watch) return
+    const request = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = () => {
+      request.abort()
+      clearTimeout(timer)
+      setPng(undefined)
+      setWatch(false)
+    }
+    const hidden = () => { if (document.hidden) stop() }
+    const frame = async () => {
+      try {
+        if (document.hidden) { stop(); return }
+        const { result } = await connection.api.desktop.status({ sessionId, capturePreview: true }, request.signal, 'low')
+        if (request.signal.aborted) return
+        const current = result.ok ? result.value : null
+        if (!current || 'unavailableReason' in current || !current.preview || !current.confirmed || !current.eligible
+          || current.rootSessionId !== target.rootSessionId || current.nodeId !== target.nodeId
+          || current.desktop !== target.desktop || current.userId !== target.userId) {
+          stop()
+          setFailed(true)
+          return
+        }
+        setPng(current.preview.png)
+        timer = setTimeout(() => { void frame() }, current.preview.intervalMs)
+      } catch {
+        if (!request.signal.aborted) {
+          stop()
+          setFailed(true)
+        }
+      }
+    }
+    document.addEventListener('visibilitychange', hidden)
+    void frame()
+    return () => {
+      request.abort()
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', hidden)
+    }
+  }, [watch, connection, sessionId, target])
+  return <>
+    <Button onClick={() => { setPng(undefined); setFailed(false); setWatch(!watch) }}>{t(watch ? 'stopPreview' : 'startPreview')}</Button>
+    {watch && png && <img className={css.preview} src={'data:image/png;base64,' + png} alt={t('previewImage')} draggable={false} />}
+    {failed && <p role="status" className={css.desc}>{t('previewFailed')}</p>}
+  </>
+}
+
 /**
  * Show personal confirmation and discard responses after scope or connection changes.
  * Keep known limitations in the same Session while clearing consent on connection loss.
@@ -153,6 +206,8 @@ export function DesktopConfirmationAction({ sessionId, connection, t }: DesktopC
                       <dd className={css.metaValue}>{currentValue.userId}</dd>
                     </div>
                   </dl>
+                  {open && !busy && currentValue.confirmed && currentValue.eligible && currentValue.preview
+                    && <PrivatePreview key={sessionId} sessionId={sessionId} connection={connection} target={currentValue} t={t} />}
                   {!currentValue.eligible
                     ? <div role="status" className={`${css.scopeNote} ${css.scopeNoteInfo}`}><span className={css.scopeNoteIcon} aria-hidden />{t('ineligible')}</div>
                     : currentValue.confirmed

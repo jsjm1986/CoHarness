@@ -155,6 +155,27 @@ async function locate(
   if (!fs.contains(root, target)) refuse('workspace-file/outside-workspace', sessionId, path)
   await ctx.serial('workspace-files/authorize', sessionId, fs.processPath(target))
   const inspection = await fs.inspectPath(target, lookupPath, cwd, signal)
+  if (inspection.kind === 'symlink') {
+    // Each directory link must stay inside the same authorized root. A file link
+    // remains opaque. Reads below use the original resolved target, never the alias.
+    let prefix = '.'
+    for (const segment of path.split('/')) {
+      prefix += '/' + segment
+      const info = await fs.lstat(prefix, { cwd }, signal)
+      if (info === undefined) refuse('workspace-file/not-found', sessionId, path)
+      if (info.type !== 'symlink') continue
+      const directory = await fs.resolve(prefix, { cwd, signal })
+      if (!fs.contains(root, directory)) refuse('workspace-file/outside-workspace', sessionId, path)
+      await ctx.serial('workspace-files/authorize', sessionId, fs.processPath(directory))
+      if ((await fs.stat(directory, signal))?.type !== 'directory') refuse('workspace-file/outside-workspace', sessionId, path)
+    }
+    const canonical = fs.processPath(target)
+    const base = fs.processPath(root)
+    const normalized = (/^[A-Za-z]:|^\\\\/u.test(base) ? win32 : posix).relative(base, canonical).replaceAll('\\', '/')
+    const verified = await fs.inspectPath(target, normalized ? './' + normalized : '.', base, signal)
+    if (verified.kind !== 'found') refuse(PATH_INSPECTION_FAILURES[verified.kind], sessionId, path)
+    return { fs, cwd, root, target, info: verified.info, path, sessionId }
+  }
   if (inspection.kind !== 'found') refuse(PATH_INSPECTION_FAILURES[inspection.kind], sessionId, path)
   return { fs, cwd, root, target, info: inspection.info, path, sessionId }
 }
@@ -370,8 +391,21 @@ WorkspaceFilesApi & { readMedia: NonNullable<DownloadsApi['workspaceMedia']> } {
             if (denial.code === 'collaboration-forbidden' && denial.details.reason === 'forbidden') continue
             throw error
           }
-          const info = await file.fs.lstat(item.path, { cwd: file.cwd }, signal)
-          if (info === undefined || info.type === 'symlink' || info.type === 'other') continue
+          let info = await file.fs.lstat(item.path, { cwd: file.cwd }, signal)
+          if (info === undefined || info.type === 'other') continue
+          if (info.type === 'symlink') {
+            const target = await file.fs.resolve('./' + item.path, { cwd: file.cwd, signal })
+            if (!file.fs.contains(file.root, target) || file.fs.contains(target, file.target)) continue
+            try {
+              await ctx.serial('workspace-files/authorize', file.sessionId, file.fs.processPath(target))
+            } catch (error: unknown) {
+              const denial = readFailure(error, file.sessionId, item.path, signal, limits.maxBytes)
+              if (denial.code === 'collaboration-forbidden' && denial.details.reason === 'forbidden') continue
+              throw error
+            }
+            info = await file.fs.stat(target, signal)
+            if (info?.type !== 'directory') continue
+          }
           results[index] = {
             name: item.name,
             path: item.path,

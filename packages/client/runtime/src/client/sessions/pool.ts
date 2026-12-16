@@ -1350,6 +1350,12 @@ export class SessionRuntimePool implements ISessions {
     return source
   }
 
+  markUnread(id: SessionId, unread: boolean): void {
+    if (this.accountInvalidated || this.list.getSnapshot().byId[id] === undefined) return
+    const owner = this.ownerFor(id)
+    if (owner !== undefined) owner.runtime.markUnread(this.originalId(id, owner), unread)
+  }
+
   open(id: SessionId, options?: { activate?: boolean; preserveNavigation?: boolean }): void {
     if (options?.preserveNavigation !== true) this.beginNavigation()
     const owner = this.ownerFor(id)

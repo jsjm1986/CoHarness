@@ -1,0 +1,18 @@
+- insert:
+    - id: skill-office
+      name: '@deepseek-ai/dsh-skill-office'
+      config:
+        assetRoot: !!js process.cwd() + '/office-skills'
+        pythonEnvironment: user
+
+    - id: office-kit
+      name: '@deepseek-ai/dsh-office-kit'
+
+    - id: tool-document
+      name: '@deepseek-ai/dsh-tool-document'
+
+- id: tool-bash
+  disabled: true
+
+- id: tool-pwsh
+  disabled: true

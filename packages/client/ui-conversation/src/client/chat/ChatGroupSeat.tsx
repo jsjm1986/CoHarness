@@ -68,7 +68,9 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ data, liveDetail, 
   const label = data.closed ? processTitle(data.summary, t)
     : data.summary.preparing === true
       ? t(`message.stepProcess.prepare.${activity === 'thinking' ? 'tools' : activity}`)
-      : t(`message.stepProcess.${activity}`)
+      : activity === 'thinking' && data.summary.counts.length > 0
+        ? t('message.stepProcess.thinkingNext', { title: processTitle(data.summary, t) })
+        : t(`message.stepProcess.${activity}`)
   // Live task detail rides only groups still producing it, and only while the
   // work-details policy shows it.
   const detail = liveDetail && !data.closed ? data.summary.runningDetail : ''

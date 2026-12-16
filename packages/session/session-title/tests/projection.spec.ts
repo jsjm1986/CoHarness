@@ -57,6 +57,7 @@ describe('title projection unit', () => {
     // Unrelated event: same-reference apply, no notification.
     session.append('turn/start', { turn: 1 })
     expect(changes).toEqual([
+      { key: 'title', value: null, seq: SessionSeq(0) },
       { key: 'title', value: 'First title', seq: firstSeq },
       { key: 'title', value: 'Second title', seq: secondSeq },
     ])

@@ -4,6 +4,7 @@ import type { SessionId, WorkspaceResourceTarget } from '@deepseek-ai/dsh-client
 
 /** Workspace file browser binding: the owning pane Session and its runtime target. */
 export interface WorkspaceBrowserOwner {
+  readonly cwd?: string
   readonly sessionId: SessionId
   readonly runtimeTarget: WorkspaceResourceTarget
 }

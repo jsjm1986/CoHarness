@@ -35,6 +35,7 @@ const TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.png': 'image/png',
   '.json': 'application/json',
   '.map': 'application/json',
   '.webmanifest': 'application/manifest+json',
@@ -43,8 +44,8 @@ const TYPES: Record<string, string> = {
   '.ttf': 'font/ttf',
 }
 
-/** Font formats already internally compressed; re-compressing them wastes CPU and memory. */
-const PRECOMPRESSED_EXTENSIONS = new Set(['.woff2', '.woff'])
+/** Fonts and install icons already contain compressed payloads. */
+const PRECOMPRESSED_EXTENSIONS = new Set(['.woff2', '.woff', '.png'])
 
 const DEFERRED_INDEX_MARKER = '<!-- dsh-runtime-bootstrap -->'
 

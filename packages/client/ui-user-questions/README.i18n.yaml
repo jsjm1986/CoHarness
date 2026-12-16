@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-user-questions/README.md
 document:
-  en: 5567a28d9f5cfae6717e92d54b8aab53e1372eaf
-  zh: 89c8b2e489130f30b1924cec01cb55219700c02e
+  en: 5ff077f1e9c136e66d60632d893e669f3bd8344f
+  zh: c4b8737f82efc8fa176e026658b8aaf24f28a09b
 /:
   en: 50286bfa65e45456
   zh: 2347492bb65bd1b4
@@ -18,8 +18,8 @@ document:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-client-ui-user-questions/use-this-package:
-  en: c7a23e3e317118b1
-  zh: ef55a28d2a7e8718
+  en: 48bc86658f5551eb
+  zh: 14f159e8a2ce403b
 /deepseek-ai-dsh-client-ui-user-questions/use-this-package/answering:
   en: 2cf7e00f1e512c3a
   zh: 540f4716b46771ce
@@ -30,8 +30,8 @@ document:
   en: b9afc34bc6d01d02
   zh: 35549451b75e4cec
 /deepseek-ai-dsh-client-ui-user-questions/use-this-package/failure-and-recovery:
-  en: 475d8cc5c2f7f72a
-  zh: d4a4eaf96f721ac5
+  en: 21eacd3f08172179
+  zh: d0328f192db45578
 /deepseek-ai-dsh-client-ui-user-questions/understand-the-implementation:
   en: 77e1b2585acdf67b
   zh: d433ec185c6b8f57

@@ -109,6 +109,8 @@ kind: "package-reference"
 
 `observeSession` 优先观察实时会话，以当前日志长度固定事件范围，在调用方读取事件时才复制。冷读取仅在持久化实例和存储修订号都匹配时复用已准备的会话。未命中缓存时，优先采用读取句柄随事件返回的修订号。若句柄未提供修订号，读取前后的 `stat` 必须报告同一修订号。两次结果不一致时抛出 `SESSION_QUERY_SOURCE_CONFLICT`，本次读取不进入缓存。缓存超过 `preparedSessionCacheSize` 时，优先淘汰最久未用且未被持有的条目。活跃租约继续保留原有事件。
 
+`SessionObservation.data` 以该切点读取事件与状态。冷观察中的 `persistedEventCount` 排除了中断轮次的合成收尾事件和构造器私有的恢复标记。即使保留了观察租约，也无法派生超过原始游标的历史。
+
 ### 读取与追踪
 
 `readSession` 通过 `Session.create` 回放日志，复用恢复校验。精确回放与表层分析使用已挂载的消息解释器，并由正式发布的格式目录补足缺省解释器。`readSurface`、`listEvents` 与 `traceEvent` 共用一次 `foldSurface` 遍历，把事件分类为 `current`、`shadowed` 或 `log-only`，并校验从零开始且连续的 seq、表层标记的适用性以及替换或引用完整性；任何违规都以 `SESSION_QUERY_INVALID_SURFACE` 失败。追踪是一次性的：会话血缘只读取一次语料库并确定性遍历父级与后代树；事件追踪沿位置替换者跟进到最终节点，同时保持被引用源事件链接不传递。

@@ -13,7 +13,7 @@ export async function apply(ctx) {
   })
   ctx.subagents.registerProvider({ name: 'authority-child', inheritsParentContext: false,
     capabilities: { agentOptions: true, agentPreset: false, outputSchema: false, depthLimit: false },
-    prepareContinuable: async () => ({}), start: async () => { throw new Error('Use real continuation management') },
+    continuable: true, start: async () => { throw new Error('Use real continuation management') },
   })
   class Adapter extends LlmAdapter {
     async resolveModel(provider, model) { return { provider, id: model, name: model, context: { contextWindow: 100000 }, defaultMaxTokens: 512 } }

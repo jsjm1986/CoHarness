@@ -89,6 +89,7 @@ flowchart LR
   pkg_plugin_package_inventory_deepseek["plugin-package-inventory-deepseek"]
   pkg_model_access["model-access"]
   svc_modelAccess["ctx.modelAccess<br/>Model-route authorization policy"]
+  svc_piAiProviders["ctx.piAiProviders<br/>Pi-ai provider route registry"]
   pkg_model_provider_config["model-provider-config"]
   svc_modelProviderConfig["ctx.modelProviderConfig<br/>Organization-managed model provider configuration"]
   pkg_token_meter["token-meter"]
@@ -96,9 +97,11 @@ flowchart LR
   pkg_compaction_tool_result_pruner["compaction-tool-result-pruner"]
   svc_toolResultPruner["ctx.toolResultPruner<br/>Model-free tool-result pruning"]
   pkg_session["session"]
+  svc_sessionData["ctx.sessionData<br/>Session data and state"]
+  pkg_session_persistence["session-persistence"]
+  pkg_session_projection["session-projection"]
   svc_sessions["ctx.sessions<br/>In-memory session store"]
   pkg_agent["agent"]
-  pkg_session_persistence["session-persistence"]
   pkg_session_query["session-query"]
   pkg_session_query_sqlite["session-query-sqlite"]
   pkg_subagent_inprocess["subagent-inprocess"]
@@ -175,7 +178,6 @@ flowchart LR
   pkg_agent_preset_registry["agent-preset-registry"]
   svc_agentPresets["ctx.agentPresets<br/>Per-session agent composition"]
   svc_commands["ctx.commands<br/>Human command registry"]
-  pkg_session_projection["session-projection"]
   svc_sessionProjections["ctx.sessionProjections<br/>Session projection units"]
   pkg_session_projection_cache["session-projection-cache"]
   svc_sessionProjectionCache["ctx.sessionProjectionCache<br/>Persisted projection cache"]
@@ -313,6 +315,13 @@ flowchart LR
   svc_schedule["ctx.schedule<br/>Host scheduled messages"]
   pkg_api_remotes["api-remotes"]
   svc_sessionController["ctx.sessionController<br/>Host Session resolution surface"]
+  pkg_experimental_session_auto_resume["experimental-session-auto-resume"]
+  svc_sessionAutoResume["ctx.sessionAutoResume<br/>Optional Session recovery"]
+  pkg_experimental_read_aloud["experimental-read-aloud"]
+  svc_readAloud["ctx.readAloud<br/>Optional reply playback"]
+  pkg_experimental_text_to_speech["experimental-text-to-speech"]
+  svc_textToSpeech["ctx.textToSpeech<br/>Experimental speech synthesis providers"]
+  pkg_experimental_text_to_speech_deepseek["experimental-text-to-speech-deepseek"]
   pkg_experimental_api_speech_to_text["experimental-api-speech-to-text"]
   svc_speechController["ctx.speechController<br/>Experimental transcription Remote"]
   pkg_remote_desktop["remote-desktop"]
@@ -324,6 +333,7 @@ flowchart LR
   pkg_experimental_speech_to_text["experimental-speech-to-text"]
   svc_speechToText["ctx.speechToText<br/>Experimental speech recognition providers"]
   pkg_experimental_speech_to_text_sensevoice["experimental-speech-to-text-sensevoice"]
+  pkg_experimental_speech_to_text_deepseek["experimental-speech-to-text-deepseek"]
   pkg_config_editor["config-editor"]
   svc_configEditor["ctx.configEditor<br/>Persisted plugin configuration inspection and editing"]
   pkg_mcp_manager["mcp-manager"]
@@ -334,7 +344,9 @@ flowchart LR
   pkg_experimental_forge["experimental-forge"]
   svc_forge["ctx.forge<br/>Change-request provider registry"]
   pkg_experimental_forge_github["experimental-forge-github"]
+  pkg_experimental_forge_gitlab["experimental-forge-gitlab"]
   pkg_experimental_forge_session["experimental-forge-session"]
+  svc_forgeCommands["ctx.forgeCommands<br/>Forge command registry"]
   svc_forgeSession["ctx.forgeSession<br/>Session-bound change-request bindings"]
   svc_forgePanel["ctx.forgePanel<br/>Forge panel Remote"]
   pkg_acp --> svc_approval
@@ -391,12 +403,19 @@ flowchart LR
   pkg_experimental_computer_use_cua_driver_mcp --> svc_computerUse
   pkg_experimental_computer_use_cua_driver_native --> svc_computerUse
   pkg_experimental_forge --> svc_forge
+  pkg_experimental_forge --> svc_forgeCommands
   pkg_experimental_forge_github --> svc_forge
+  pkg_experimental_forge_gitlab --> svc_forge
   pkg_experimental_forge_session --> svc_forgeSession
   pkg_experimental_inspector --> svc_inspector
   pkg_experimental_ptc_runtime_python --> svc_ptcRuntime
+  pkg_experimental_read_aloud --> svc_readAloud
+  pkg_experimental_session_auto_resume --> svc_sessionAutoResume
   pkg_experimental_speech_to_text --> svc_speechToText
+  pkg_experimental_speech_to_text_deepseek --> svc_speechToText
   pkg_experimental_speech_to_text_sensevoice --> svc_speechToText
+  pkg_experimental_text_to_speech --> svc_textToSpeech
+  pkg_experimental_text_to_speech_deepseek --> svc_textToSpeech
   pkg_experimental_translator --> svc_translator
   pkg_experimental_worktree --> svc_worktrees
   pkg_file_reference --> svc_fileReferences
@@ -421,6 +440,7 @@ flowchart LR
   pkg_llm --> svc_llm
   pkg_llm_deepseek --> svc_llm
   pkg_llm_pi_ai --> svc_llm
+  pkg_llm_pi_ai --> svc_piAiProviders
   pkg_llm_replay --> svc_llm
   pkg_lsp --> svc_lsp
   pkg_lsp_local --> svc_lsp
@@ -453,6 +473,7 @@ flowchart LR
   pkg_sandbox_ssh --> svc_sandbox
   pkg_sandbox_windows_acl --> svc_skills
   pkg_schedule --> svc_schedule
+  pkg_session --> svc_sessionData
   pkg_session --> svc_sessions
   pkg_session_persistence --> svc_sessionPersistence
   pkg_session_persistence_gateway --> svc_sessionPersistence
@@ -567,6 +588,9 @@ flowchart LR
   svc_fileUploads --> pkg_commands
   svc_forge --> pkg_experimental_client_ui_forge
   svc_forge --> pkg_experimental_forge_session
+  svc_forgeCommands --> pkg_experimental_forge_github
+  svc_forgeCommands --> pkg_experimental_forge_gitlab
+  svc_forgeCommands --> pkg_experimental_forge_session
   svc_forgeSession --> pkg_experimental_client_ui_forge
   svc_fs --> pkg_tool_fs
   svc_gatewayRuntime --> pkg_collaboration_gateway
@@ -612,6 +636,9 @@ flowchart LR
   svc_sandboxPolicy --> pkg_fs_sandbox
   svc_sandboxPolicy --> pkg_terminal_bash
   svc_sessionController --> pkg_schedule
+  svc_sessionData --> pkg_agent_loop
+  svc_sessionData --> pkg_session_persistence
+  svc_sessionData --> pkg_session_projection
   svc_sessionPersistence --> pkg_agent_loop
   svc_sessionPersistence --> pkg_hooks_claude_code
   svc_sessionPersistence --> pkg_hooks_codex
@@ -667,6 +694,7 @@ flowchart LR
   svc_terminalController --> pkg_gateway_execution
   svc_terminalController --> pkg_host_apiproxy
   svc_terminals --> pkg_tool_terminal
+  svc_textToSpeech --> pkg_experimental_read_aloud
   svc_tokenMeter --> pkg_compaction_basic
   svc_toolResultPruner --> pkg_compaction_basic
   svc_tools --> pkg_agent_loop
@@ -754,9 +782,11 @@ flowchart LR
 | `ctx.llm` | `seam` | [`llm`](../packages/llm/llm) | [`llm-deepseek`](../packages/llm/llm-deepseek), [`llm-pi-ai`](../packages/llm/llm-pi-ai), [`llm-replay`](../packages/test-support/llm-replay) | [`agent-loop`](../packages/core/agent-loop), [`compaction-basic`](../packages/compaction/compaction-basic) | - | Adapters register provider implementations; the loop and compaction call the provider-neutral stream service. |
 | `ctx.deepseekLlmApiExtensions` | `seam` | [`deepseek-llm-api-extensions`](../packages/llm/deepseek-llm-api-extensions) | - | [`llm-deepseek`](../packages/llm/llm-deepseek), [`session-log-deepseek`](../packages/session/session-log-deepseek), [`plugin-package-inventory-deepseek`](../packages/llm/plugin-package-inventory-deepseek) | - | The registry owns additive provider-specific request fields and their post-acceptance callbacks; the official adapter prepares them, while extension plugins own field semantics. |
 | `ctx.modelAccess` | `seam` | [`model-access`](../packages/llm/model-access) | - | `apiproxy` | - | An optional deployment-owned policy decides exact provider/model routes; the gateway instance supplies the implementation, while apiproxy uses the decision for catalog and selection checks. |
+| `ctx.piAiProviders` | `core` | [`llm-pi-ai`](../packages/llm/llm-pi-ai) | - | - | - | Each provider row registers one route. The adapter resolves matching declarations in composition order and keeps its configured provider dictionary available. |
 | `ctx.modelProviderConfig` | `seam` | [`model-provider-config`](../packages/llm/model-provider-config) | - | [`llm-pi-ai`](../packages/llm/llm-pi-ai), `apiproxy` | - | Deployment-owned providers publish immutable organization routes; LLM adapters consume them as non-editable provider profiles and the API proxy exposes their authorized catalog. |
 | `ctx.tokenMeter` | `core` | [`token-meter`](../packages/llm/token-meter) | - | [`compaction-basic`](../packages/compaction/compaction-basic) | - | Owns isolated per-session replay folds; pressure consumers share immutable revisioned measurements. |
 | `ctx.toolResultPruner` | `core` | [`compaction-tool-result-pruner`](../packages/compaction/compaction-tool-result-pruner) | - | [`compaction-basic`](../packages/compaction/compaction-basic) | - | Rewrites oversized current tool results through replayable single-node surface replacements before summary compaction. |
+| `ctx.sessionData` | `core` | [`session`](../packages/core/session) | - | [`agent-loop`](../packages/core/agent-loop), [`session-persistence`](../packages/session/session-persistence), [`session-projection`](../packages/session/session-projection) | - | Builds and restores Session data, checks inherited history and folds registered state independently of live ownership. |
 | `ctx.sessions` | `core` | [`session`](../packages/core/session) | - | [`agent-loop`](../packages/core/agent-loop), [`agent`](../packages/core/agent), [`session-persistence`](../packages/session/session-persistence), [`session-query`](../packages/session-query/session-query), [`session-query-sqlite`](../packages/session-query/session-query-sqlite), `subagent-inprocess` | - | Owns append-only Session instances and emits the durable session event feed. |
 | `ctx.typert` | `core` | [`typert-registry`](../packages/typert/registry) | - | [`typert-loader`](../packages/typert/loader), [`api-gateway`](../packages/api/gateway) | - | Plugins register live zod contributions directly or through dsh-typert-loader; the API gateway consumes invocation descriptors and providers, while other runtime consumers query schemas and reflection metadata at their own edges. |
 | `ctx.typertGateway` | `core` | [`api-gateway`](../packages/api/gateway) | - | - | - | Associates generated Remote descriptors with live Cordis services, resolves registered identities, and exposes unary calls through the shared Connection RPC carrier. |
@@ -829,14 +859,18 @@ flowchart LR
 | `ctx.cordisInspectStreams` | `core` | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | - | [`host-apiproxy`](../packages/host/apiproxy) | - | Binds each collaboration browser connection to its authenticated user and releases its manifest when the stream closes. |
 | `ctx.schedule` | `core` | [`schedule`](../packages/schedule/schedule) | - | - | - | Stores tasks independently of Session activation and queues due messages in the original Session. |
 | `ctx.sessionController` | `core` | [`api-remotes`](../packages/api/remotes) | - | [`schedule`](../packages/schedule/schedule) | - | Resolves Session identities to their live Agents for other Host API domains, preserving the resolver's typed refusal codes. |
+| `ctx.sessionAutoResume` | `service` | [`experimental-session-auto-resume`](../packages/experimental/session-auto-resume) | - | - | - | Serves recovery decisions. Automatic recovery requires an unconsumed local marker preceding the first model request. |
+| `ctx.readAloud` | `core` | [`experimental-read-aloud`](../packages/experimental/read-aloud) | - | - | - | Sends one segment of a selected reply for synthesis while its operator grant remains valid. |
+| `ctx.textToSpeech` | `seam` | [`experimental-text-to-speech`](../packages/experimental/text-to-speech) | [`experimental-text-to-speech-deepseek`](../packages/experimental/text-to-speech-deepseek) | [`experimental-read-aloud`](../packages/experimental/read-aloud) | - | Routes individually authorized text segments to the selected provider and streams PCM audio. |
 | `ctx.speechController` | `core` | [`experimental-api-speech-to-text`](../packages/experimental/api-speech-to-text) | - | - | - | Validates bounded browser audio before provider dispatch. |
 | `ctx.remoteDesktop` | `seam` | [`remote-desktop`](../packages/remote-desktop/remote-desktop) | [`remote-desktop-vnc`](../packages/remote-desktop/remote-desktop-vnc) | [`remote-desktop-stream`](../packages/remote-desktop/remote-desktop-stream), `remote-desktop-controller` | - | resolve maps an authenticated actor to a grant-bounded spec; attach returns a live session and serveStream pumps its channel. |
 | `ctx.remoteDesktopController` | `core` | `remote-desktop-controller` | - | - | - | Maps authenticated request principals to service actors and enforces administrator checks for grant, attach, status, and audit operations. |
-| `ctx.speechToText` | `seam` | [`experimental-speech-to-text`](../packages/experimental/speech-to-text) | [`experimental-speech-to-text-sensevoice`](../packages/experimental/speech-to-text-sensevoice) | [`experimental-api-speech-to-text`](../packages/experimental/api-speech-to-text) | - | Routes explicit recognizers; the browser uses the authenticated Remote and keeps transcripts in the draft until submission. |
+| `ctx.speechToText` | `seam` | [`experimental-speech-to-text`](../packages/experimental/speech-to-text) | [`experimental-speech-to-text-sensevoice`](../packages/experimental/speech-to-text-sensevoice), [`experimental-speech-to-text-deepseek`](../packages/experimental/speech-to-text-deepseek) | [`experimental-api-speech-to-text`](../packages/experimental/api-speech-to-text) | - | Routes explicit recognizers; the browser uses the authenticated Remote and keeps transcripts in the draft until submission. |
 | `ctx.configEditor` | `service` | [`config-editor`](../packages/boot/config-editor) | - | - | - | Reads the profile loader entries, separates inherited from override values, and writes validated edits back to the profile configuration. |
 | `ctx.mcpManager` | `service` | [`mcp-manager`](../packages/mcp/mcp-manager) | - | - | - | Owns deployment-managed MCP server definitions and their lifecycle state shared with the client and management surfaces. |
 | `ctx.remoteAccess` | `service` | [`api-remote-access`](../packages/api/remote-access) | - | [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | Registers per-resource non-owner policies, publishes per-Peer access snapshots, and filters lists; the Typert gateway does not dispatch through it because authorize requests carry no principal. |
-| `ctx.forge` | `seam` | [`experimental-forge`](../packages/experimental/forge) | [`experimental-forge-github`](../packages/experimental/forge-github) | [`experimental-forge-session`](../packages/experimental/forge-session), [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | Provider seam for hosted change-request operations: readiness, snapshots, diffs, reviews, merges, and check reruns route through registered provider records. |
+| `ctx.forge` | `seam` | [`experimental-forge`](../packages/experimental/forge) | [`experimental-forge-github`](../packages/experimental/forge-github), [`experimental-forge-gitlab`](../packages/experimental/forge-gitlab) | [`experimental-forge-session`](../packages/experimental/forge-session), [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | Provider seam for hosted change-request operations: readiness, snapshots, diffs, reviews, merges, and check reruns route through registered provider records. |
+| `ctx.forgeCommands` | `service` | [`experimental-forge`](../packages/experimental/forge) | - | [`experimental-forge-session`](../packages/experimental/forge-session), [`experimental-forge-github`](../packages/experimental/forge-github), [`experimental-forge-gitlab`](../packages/experimental/forge-gitlab) | - | Provider rules recognize change requests in Session command results. Only configured GitLab hosts may resolve private resources. |
 | `ctx.forgeSession` | `service` | [`experimental-forge-session`](../packages/experimental/forge-session) | - | [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | Binds each Session to its provider repository coordinates and change-request rows so panel queries stay Session-scoped. |
 | `ctx.forgePanel` | `service` | [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | - | - | Host Remote behind the experimental forge panel; the browser client consumes it over the authenticated Remote transport and no shipped preset mounts it. |
 

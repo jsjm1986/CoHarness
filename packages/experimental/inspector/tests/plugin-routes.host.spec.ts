@@ -52,7 +52,12 @@ describe('experimental Inspector Host DevTools routes', () => {
     vi.clearAllMocks()
   })
 
-  async function mount(options: { indexAllowed?: () => boolean; isolate?: boolean; before?: (ctx: Context, realm: Context) => void } = {}) {
+  async function mount(options: {
+    profileStalls?: boolean
+    indexAllowed?: () => boolean
+    isolate?: boolean
+    before?: (ctx: Context, realm: Context) => void
+  } = {}) {
     context = new Context()
     vi.spyOn(console, 'log').mockImplementation(() => undefined)
     const routes: WebRoute[] = []
@@ -77,9 +82,56 @@ describe('experimental Inspector Host DevTools routes', () => {
     context.logger.exporter({ levels: { default: 3 }, export: (message) => { messages.push(message) } })
     const realm = options.isolate ? context.isolate('executionAuthority').isolate('executionAuthorityRequired') : context
     options.before?.(context, realm)
-    const fiber = realm.plugin({ name, inject: [...inject], Config, apply }, { port: 0, captureFetch: false })
+    const fiber = realm.plugin({ name, inject: [...inject], Config, apply }, { port: 0, captureFetch: false,
+      ...(options.profileStalls ? { profileStalls: true, stallThresholdMs: 65, stallHeartbeatIntervalMs: 10 } : {}) })
     return { fiber, routes, upgrades, messages }
   }
+
+  it('refuses optional capture before allocating a Worker on collaboration hosts', async () => {
+    const { fiber } = await mount({ profileStalls: true, before: (ctx) => { ctx.provide('collaborationRequired', true) } })
+    await expect(fiber.await()).rejects.toThrow('Inspector requires an independent local runtime')
+    expect(startInspector).not.toHaveBeenCalled()
+  })
+
+  it('keeps stall capture disabled by default', async () => {
+    const { fiber } = await mount()
+    await fiber.await()
+    const result = await httpFetch(context!.get('connection') as HostConnectionService,
+      new Request('http://localhost/api/experimental-inspector/bootstrap/stalls'), '127.0.0.1')
+    expect(result.status).toBe(404)
+  })
+
+  it('exposes an actual Worker profile only to the authenticated loopback browser until managed execution appears', async () => {
+    let allowed = false
+    const { fiber } = await mount({ profileStalls: true, indexAllowed: () => allowed })
+    await fiber.await()
+    const fetch = (path = '', peer = '127.0.0.1') => httpFetch(context!.get('connection') as HostConnectionService,
+      new Request(`http://localhost/api/experimental-inspector/bootstrap/stalls${path}`, { headers: { host: 'localhost' } }), peer)
+    expect((await fetch()).status).toBe(401)
+    allowed = true
+    expect((await fetch('', '192.0.2.1')).status).toBe(403)
+    expect((await fetch('/unexpected')).status).toBe(404)
+    // Keep V8 executing a local frame while the Worker observes several missed heartbeats.
+    const start = performance.now()
+    const stop = start + 300
+    while (performance.now() < stop) Math.sqrt(performance.now())
+    let id = ''
+    await vi.waitFor(async () => {
+      const result = await fetch()
+      expect(result.status).toBe(200)
+      expect(result.headers.get('cache-control')).toBe('no-store')
+      const reports = await result.json() as { id: string; durationMs: number }[]
+      id = reports.find(row => row.durationMs >= 65)?.id ?? ''
+      expect(id).toMatch(/^[1-9]\d*$/u)
+    }, { timeout: 5000 })
+    const response = await fetch('/' + id)
+    expect(response.headers.get('content-disposition')).toContain('.cpuprofile')
+    const data: unknown = await response.json()
+    expect(data).toHaveProperty('nodes', expect.any(Array))
+    expect(data).toHaveProperty('samples', expect.any(Array))
+    context!.provide('collaborationRequired', true)
+    expect([403, 404]).toContain((await fetch('/' + id)).status)
+  }, 15_000)
 
   it.each(['required', 'provider'] as const)('refuses Host debugging before allocation with %s execution authority', async (control) => {
     const { fiber, routes, upgrades } = await mount({ before: (ctx) => {

@@ -339,6 +339,16 @@ Gateway 子进程继承过滤后的宿主工具设置。调用方通过环境注
 
 发现、版本探测和解压共用子进程环境过滤。停止会取消命名配置的准备请求和连接器注册，Gateway 关闭还会取消安装。下载失败会关闭响应与文件流；安装先在目标文件系统中验证可执行候选文件，再替换已有二进制。
 
+## 专用验证机
+
+设置 `HGW_VERIFICATION_HOSTS=on` 并重启网关和普通团队项目运行时，加载[验证工具](../packages/experimental/tool-verify-host/README.zh.md)。在「管理端 → 验证机」登记独立 Linux 机器、干净的 Git 基线仓库、已安装的 Node 和 SSH 辅助程序路径、辅助程序 SHA-256、带名称的命令参数数组及项目与账号授权对。将页面显示的 UUID 写入该机由 root 所有且不可改写的 `/etc/coharness/verification-id` 文件，再启用机器。将验证机编号和任务名提供给获准操作者。验证机应隔离生产凭据和敏感网络，完整文件沙箱无法限制所有读取或网络访问。
+
+操作者须具备当前项目写权限、计算权限和独立授权，并使用人工审批模式。首次确认绑定会话、账号、主机配置版本和目录。每次运行另行确认具体传输清单和命令。编辑后机器停用并撤销现有授权。节点治理恢复包排除验证机配置与授权。现有 SSH 登记和会话头无需转换。
+
+## 单窗口电脑操作试点
+
+配置 `HGW_DESKTOP_ID` 后，根据[窗口操作](../packages/experimental/cua-window/README.zh.md)将 `HGW_CUA_WINDOW` 设为含 `helperPath`、`helperSha256` 和 `applications` 的 JSON 对象。选用此提供方前需清除 MCP 驱动覆盖项。`preview` 默认为 false。单独开启后，已确认的操作者可请求当前应用选定窗口的单帧预览。清除该变量后，下次启动时恢复既有桌面提供方。
+
 ## 管理端与项目授权
 
 普通改密在 `/account/password` 验证当前密码，并沿用登录限制。存储要求的首次改密使用当前有效登录。成功后保留该登录、撤销其他会话，且仅清理匹配已替换的初始管理员密码的引导文件。[浏览器改密升级说明](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/browser-password-confirmation/guide.zh.md)

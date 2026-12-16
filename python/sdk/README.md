@@ -43,7 +43,11 @@ print(result.final_response)
 
 `DeepSeekHarness` starts lazily and reuses its runtime until `close()` or context-manager exit. The initial profile handshake has an independent 30-second default bound through `initialize_timeout_seconds`; when set, `request_timeout_seconds` bounds a `Session.run()` wait for the query receipt and its completion notifications. A local timeout releases the subscription and Session lock. A timeout includes retained runtime diagnostics. `cwd` is the agent workspace; `runtime_cwd` independently selects the subprocess working directory. Both become absolute before launch. `provider`, `model`, optional `reasoning_effort`, and optional positive `max_tokens` are sent during JSON-RPC initialization. The child environment inherits the launching process environment; `base_url` and `api_key` explicitly override `DEEPSEEK_BASE_URL` and `DEEPSEEK_API_KEY` there. Input lines, pending requests, incoming requests, notifications, and output are bounded by `HarnessConfig`; initialization, request, and shutdown timeouts must be positive finite seconds within the SDK timer bound.
 
+To correlate runtime diagnostics with a client, enable the `deepseek_harness.runtime` logger at `INFO`. Each stderr line includes the runtime process ID. The client also retains recent stderr for failures.
+
 `harness.resume_session(saved_session_id)` restores persisted history and returns a `Session` ready for `run()`. Save the original session id and reuse its `dsh_home` and workspace. Restoration preserves the stored directory, repairs an interrupted final turn, and sends no new input. Missing, unreadable, incompatible, or occupied sessions raise without creating a replacement. `start_session(id)` only opens a lazy handle; it does not request persisted restoration. This API does not restore shell, browser, or other external processes.
+
+Pass `harness.resume_session(saved_session_id, {"permission_mode": "read-only"})` to change the permission preset before resumed work runs. Omitting the option preserves saved permissions. Select `profile="sdk-preset"` to reuse [per-session agent presets](../../packages/bundle/sdk-preset/README.md).
 
 ```py
 with DeepSeekHarness(dsh_home="/absolute/path/to/saved-home") as harness:
@@ -81,6 +85,8 @@ with DeepSeekHarness(
 Select the standalone `sdk-minimal` profile with `profile="sdk-minimal"`. The `model` argument selects the runtime model, including model IDs outside the adapter’s advisory catalog. The profile includes a platform-specific persistent shell, local execution, JSONL sessions, a local filesystem service and working directory controls. Its filesystem tool enables image reading and disables text reading, writing and editing. The full `sdk` and `web` profiles offer additional tools, settings, managed credentials and telemetry.
 
 ## Results and notifications
+
+Pass `time_zone="Asia/Singapore"` to `harness.run`, `session.run` or `client.session_prompt` to report UTC or an IANA Area/Location zone for one prompt. Omitting it sends no zone. Native commands never record a prompt zone.
 
 An exception from the notification callback propagates to the caller even if the response has already arrived. This includes `queue.Empty` raised by the callback.
 

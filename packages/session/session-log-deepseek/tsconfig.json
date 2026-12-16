@@ -15,6 +15,9 @@
       "path": "../../llm/deepseek-llm-api-extensions"
     },
     {
+      "path": "../../util/launch-environment"
+    },
+    {
       "path": "../../../vendor/cordis"
     },
     {

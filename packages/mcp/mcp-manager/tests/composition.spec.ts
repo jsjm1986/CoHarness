@@ -7,7 +7,7 @@ import Timer from '@deepseek-ai/cordis-plugin-timer'
 import Hmr from '@deepseek-ai/dsh-hmr'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import { managerProfile, settingsAdapter } from './profile-fixture.ts'
+import { managerProfile, serverRow, settingsAdapter } from './profile-fixture.ts'
 
 const { MockClient, MockTransport } = vi.hoisted(() => {
   class MockTransport {
@@ -55,6 +55,13 @@ async function registry(): Promise<Context> {
   return ctx
 }
 
+async function watchProfile(ctx: Context): Promise<void> {
+  ctx.provide('appReady', { onReady: (listener: () => void) => { listener(); return () => {} } })
+  await ctx.plugin(Timer)
+  await ctx.plugin(Hmr, { root: [], ignored: [], debounce: 0 })
+  await ctx.hmr.runExclusive(async () => {})
+}
+
 describe('mcp-manager real composition', () => {
   it('boots inherited servers, hot-adds a server from the profile patch, and restores saved edits', async () => {
     const ctx = await registry()
@@ -62,10 +69,7 @@ describe('mcp-manager real composition', () => {
     const { profile, entry, start } = await managerProfile(ctx, {
       id, base: { servers: { base: { transport: 'stdio', command: 'echo' } } },
     })
-    ctx.provide('appReady', { onReady: (listener: () => void) => { listener(); return () => {} } })
-    await ctx.plugin(Timer)
-    await ctx.plugin(Hmr, { root: [], ignored: [], debounce: 0 })
-    await ctx.hmr.runExclusive(async () => {})
+    await watchProfile(ctx)
     await vi.waitFor(() => { expect(ctx.tools.get('mcp__base__remote')).toBeDefined() })
     const manager = ctx.mcpManager
     const fiber = entry.fiber
@@ -113,3 +117,33 @@ describe('mcp-manager real composition', () => {
     expect(ctx.tools.get('mcp__base__remote')).toBeDefined()
   })
 })
+
+it('reflects hot-added and disabled server rows in a live profile without replacing sibling tools', async () => {
+  const ctx = await registry()
+  const stdio = { transport: 'stdio', command: 'echo' }
+  const { profile, start } = await managerProfile(ctx, {
+    base: { servers: { base: stdio } }, rows: { docs: stdio },
+  })
+  await watchProfile(ctx)
+  await vi.waitFor(() => { expect(ctx.tools.get('mcp__base__remote')).toBeDefined() })
+  const stable = ctx.tools.get('mcp__base__remote')
+  await vi.waitFor(() => { expect(ctx.tools.get('mcp__docs__remote')).toBeDefined() })
+  await writeFile(profile.patchPath, JSON.stringify([{ insert: [serverRow('added', stdio)] }]))
+  await vi.waitFor(() => { expect(ctx.tools.get('mcp__added__remote')).toBeDefined() }, { timeout: 5000 })
+  expect(ctx.mcpManager.list().map(server => server.name)).toEqual(['base', 'docs', 'added'])
+  await writeFile(profile.patchPath, JSON.stringify([{ id: 'mcp-server-docs', disabled: true }]))
+  await vi.waitFor(() => {
+    expect(ctx.tools.get('mcp__docs__remote')).toBeUndefined()
+    expect(ctx.tools.get('mcp__added__remote')).toBeUndefined()
+  }, { timeout: 5000 })
+  expect(ctx.tools.get('mcp__base__remote')).toBe(stable)
+  await ctx.fiber.dispose()
+
+  const restored = await registry()
+  await start(restored)
+  await watchProfile(restored)
+  await vi.waitFor(() => { expect(restored.tools.get('mcp__base__remote')).toBeDefined() })
+  expect(restored.mcpManager.list().map(server => server.name)).toEqual(['base'])
+  await writeFile(profile.patchPath, '[]\n')
+  await vi.waitFor(() => { expect(restored.tools.get('mcp__docs__remote')).toBeDefined() }, { timeout: 5000 })
+}, 20_000)

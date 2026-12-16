@@ -1,9 +1,9 @@
 /** Session-scoped Workspace directory browser used by the Workbench. */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkspaceFileEntry } from '@deepseek-ai/dsh-api-remotes/client'
 import type { WorkspaceResourceOpenRequest, WorkspaceResourceTarget } from '@deepseek-ai/dsh-client-runtime/client'
-import { workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
+import { runtimeTargetKey, workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
 import type { WorkspaceBrowserOwner } from '../stores.ts'
 import css from './Workbench.module.css'
 
@@ -11,6 +11,8 @@ import css from './Workbench.module.css'
 export type ListWorkspaceDirectory = (
   owner: WorkspaceBrowserOwner, path: string, signal: AbortSignal,
 ) => Promise<{ entries: readonly WorkspaceFileEntry[]; truncated: boolean }>
+/** Recheck the listed version and append a reference to the same Session's unchanged draft. */
+export type InsertWorkspaceFile = (owner: WorkspaceBrowserOwner, entry: WorkspaceFileEntry, signal: AbortSignal) => Promise<boolean>
 /** Open a file resource using the identity of the owning Workbench pane. */
 export type OpenWorkspaceResource = (request: WorkspaceResourceOpenRequest) => void
 
@@ -19,10 +21,12 @@ export type OpenWorkspaceResource = (request: WorkspaceResourceOpenRequest) => v
  * @returns a modal directory browser.
  */
 export function WorkspaceFileBrowser({
-  sessionId, runtimeTarget, list, open, close, labels,
+  sessionId, runtimeTarget, cwd, list, open, insert, close, labels,
 }: {
   sessionId: import('@deepseek-ai/dsh-client-connection/client').SessionId
   runtimeTarget: WorkspaceResourceTarget
+  cwd?: string | undefined
+  insert?: InsertWorkspaceFile | undefined
   list: ListWorkspaceDirectory
   open: OpenWorkspaceResource
   close: () => void
@@ -37,6 +41,8 @@ export function WorkspaceFileBrowser({
     truncated: string
     error: string
     reload?: string
+    insert?: string
+    insertFailure?: string
   }
 }) {
   const [path, setPath] = useState('.')
@@ -45,7 +51,38 @@ export function WorkspaceFileBrowser({
   const [pending, setPending] = useState(true)
   const [error, setError] = useState<string>()
   const [reload, setReload] = useState(0)
-  const ownerKey = runtimeTarget.kind === 'project' ? `project:${String(runtimeTarget.projectId)}` : 'base'
+  const ownerKey = runtimeTarget.kind === 'base' ? 'base' : runtimeTargetKey(runtimeTarget)
+  const insertion = useRef<AbortController | null>(null)
+  const [inserting, setInserting] = useState(false)
+  useEffect(() => {
+    setInserting(false)
+    return () => {
+      insertion.current?.abort()
+      insertion.current = null
+    }
+  }, [sessionId, ownerKey, cwd, path, reload])
+  const append = async (entry: WorkspaceFileEntry): Promise<void> => {
+    if (insert === undefined || insertion.current !== null) return
+    const lifetime = new AbortController()
+    insertion.current = lifetime
+    setInserting(true)
+    const owner = { sessionId, runtimeTarget, ...(cwd === undefined ? {} : { cwd }) }
+    try {
+      if (await insert(owner, entry, lifetime.signal)) {
+        if (!lifetime.signal.aborted) close()
+        return
+      }
+    } catch {
+      // Transport failures and permission changes share the localized insertion error.
+      if (lifetime.signal.aborted) return
+    } finally {
+      if (insertion.current === lifetime) {
+        insertion.current = null
+        setInserting(false)
+      }
+    }
+    if (!lifetime.signal.aborted) setError(labels.insertFailure ?? labels.error)
+  }
   useEffect(() => {
     const controller = new AbortController()
     setPending(true)
@@ -60,7 +97,7 @@ export function WorkspaceFileBrowser({
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : labels.error)
     }).finally(() => { if (!controller.signal.aborted) setPending(false) })
     return () => { controller.abort() }
-  }, [labels.error, list, path, reload, sessionId, ownerKey])
+  }, [labels.error, list, path, reload, sessionId, ownerKey, cwd])
   const parent = path === '.' ? undefined : path.includes('/')
     ? path.slice(0, path.lastIndexOf('/')) : '.'
   const visibleEntries = [...entries].sort((left, right) => {
@@ -101,12 +138,16 @@ export function WorkspaceFileBrowser({
       {!pending && error === undefined && entries.length === 0 && <p>{labels.empty}</p>}
       <ul role="list" className={css.fileBrowserList}>
         {visibleEntries.map(entry => (
-          <li key={entry.path}>
+          <li key={entry.path} className={css.fileBrowserRow}>
             <button type="button" className={css.fileBrowserEntry}
               onClick={() => { show(entry) }} aria-label={`${entry.type === 'directory' ? labels.directory : ''}${entry.name}`}>
               <span aria-hidden="true">{entry.type === 'directory' ? '▸' : '·'}</span><span>{entry.name}</span>
               {entry.type === 'file' && entry.bytes !== undefined && <small>{entry.bytes.toLocaleString()} B</small>}
             </button>
+            {insert !== undefined && labels.insert !== undefined && entry.type === 'file' && (
+              <Button size="sm" disabled={inserting} aria-label={labels.insert + ' ' + entry.name}
+                onClick={() => { void append(entry) }}>{labels.insert}</Button>
+            )}
           </li>
         ))}
       </ul>

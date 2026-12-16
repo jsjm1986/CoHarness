@@ -47,7 +47,7 @@
   },
   "dependencies": {
     "yaml": "^2.9.1",
-    "@deepseek-ai/libreoffice-kit": "^0.1.5",
+    "@deepseek-ai/libreoffice-kit": "0.2.5",
     "@deepseek-ai/schemastery": "workspace:~"
   }
 }

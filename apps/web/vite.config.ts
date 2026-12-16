@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import sharp from 'sharp'
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -15,6 +17,14 @@ const STANDALONE_ERROR = 'apps/web is not a standalone application: bare Vite ca
 const DEFAULT_CLIENT_TITLE = 'COHARNESS'
 const LOCAL_FAVICON_ASSET = 'favicon-coharness.svg'
 
+/** Install tiles are opaque. The maskable mark fits inside the central safe circle. */
+async function installTile(source: Buffer, size: number, maskable: boolean): Promise<Buffer> {
+  const edge = Math.floor(size * (maskable ? 0.56 : 0.82))
+  const mark = await sharp(source, { density: 2048 }).resize(edge, edge, { fit: 'inside' }).png().toBuffer()
+  return await sharp({ create: { width: size, height: size, channels: 3, background: '#ffffff' } })
+    .composite([{ input: mark, gravity: 'centre' }]).removeAlpha().png().toBuffer()
+}
+
 /**
  * Project the public build title and profile-specific install assets into the
  * browser bundle. Local builds use CoHarness assets; the official profile
@@ -23,10 +33,34 @@ const LOCAL_FAVICON_ASSET = 'favicon-coharness.svg'
 function clientDocumentTitle(): Plugin {
   const title = process.env.DSH_CLIENT_TITLE ?? DEFAULT_CLIENT_TITLE
   const official = process.env.DSH_CLIENT_BUILD_PROFILE === 'official'
+  const mark = src(official ? './public/favicon.svg' : './public/favicon-coharness.svg')
+  let appleIcon: string
+  let icons: { src: string; sizes: string; type: string; purpose: string }[]
   return {
     name: 'dsh-client-document-title',
+    async buildStart() {
+      this.addWatchFile(mark)
+      const source = readFileSync(mark)
+      const emit = async (size: number, maskable = false): Promise<string> => {
+        const png = await installTile(source, size, maskable)
+        const revision = createHash('sha256').update(png).digest('hex').slice(0, 16)
+        const fileName = `assets/app-${size}-${revision}.png`
+        this.emitFile({ type: 'asset', fileName, source: png })
+        return '/' + fileName
+      }
+      appleIcon = await emit(180)
+      icons = [
+        { src: await emit(192), sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: await emit(512), sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: await emit(512, true), sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        { src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+      ]
+    },
     transformIndexHtml(html) {
-      return withClientTitle(html, title)
+      return {
+        html: withClientTitle(html, title),
+        tags: [{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: appleIcon }, injectTo: 'head' }],
+      }
     },
     writeBundle(options) {
       // Vite copies public files after the Rollup asset hook. Select the
@@ -39,8 +73,10 @@ function clientDocumentTitle(): Plugin {
         const value = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
           name?: string
           short_name?: string
+          icons: typeof icons
         }
         value.name = title
+        value.icons = icons
         value.short_name = official ? 'DSH' : 'COHARNESS'
         writeFileSync(manifestPath, `${JSON.stringify(value, null, 2)}\n`)
       }

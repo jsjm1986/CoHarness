@@ -195,7 +195,10 @@ describe('Remote event Host source', () => {
 
     expect(() => {
       emitRaw(ctx, 'settings/document-updated', ['ui-theme', 1n])
-    }).toThrow('argument 1 is not lossless JSON data')
+    }).toThrow(expect.objectContaining({
+      name: 'AggregateError',
+      errors: [expect.objectContaining({ message: 'forwarded host event "settings/document-updated" argument 1 is not lossless JSON data' })],
+    }))
     emitRaw(ctx, 'settings/document-updated', ['ui-theme', 2])
     await expect(pending).resolves.toEqual({
       done: false,

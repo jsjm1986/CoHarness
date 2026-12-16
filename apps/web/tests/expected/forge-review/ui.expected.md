@@ -50,9 +50,9 @@
     - paragraph: The forty-four-pixel action remains reachable on touch screens.
     - button "Reply…"
     - button "Add to input"
-    - button "View on GitHub":
+    - button "View on Review":
       - img
-      - text: View on GitHub
+      - text: View on Review
     - button "Resolve thread"
   - button "Select line R3": "3"
   - text: export const description = "Keep every action reachable on a phone and a keyboard"

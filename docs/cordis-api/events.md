@@ -26,13 +26,14 @@ Dispatch an event, running all listeners concurrently.
 
 **Returns** a promise resolving once every listener has settled.
 
-[Source](../../vendor/cordis/src/events.ts#L44)
+[Source](../../vendor/cordis/src/events.ts#L50)
 
 ### ctx.emit(name, ...args)
 
 ```ts cordis-catalog
 /**
- * Dispatch an event synchronously, ignoring listener return values.
+ * Run all active listeners synchronously. Throw their synchronous failures together as an
+ * AggregateError after dispatch. Log rejected promises through the listener's logger.
  *
  * @param name — the event name.
  * @param args — arguments passed to every listener.
@@ -41,12 +42,12 @@ emit<K extends keyof Events>(name: K, ...args: Parameters<Events[K]>): void
 emit<K extends keyof Events>(thisArg: NoInfer<ThisType<Events[K]>>, name: K, ...args: Parameters<Events[K]>): void
 ```
 
-Dispatch an event synchronously, ignoring listener return values.
+Run all active listeners synchronously. Throw their synchronous failures together as an AggregateError after dispatch. Log rejected promises through the listener's logger.
 
 - `name` — the event name.
 - `args` — arguments passed to every listener.
 
-[Source](../../vendor/cordis/src/events.ts#L53)
+[Source](../../vendor/cordis/src/events.ts#L60)
 
 ### ctx.serial(name, ...args)
 
@@ -69,7 +70,7 @@ Dispatch an event, awaiting listeners in order until one bails.
 
 **Returns** the first bail value (non-null, non-false, non-undefined), if any.
 
-[Source](../../vendor/cordis/src/events.ts#L63)
+[Source](../../vendor/cordis/src/events.ts#L70)
 
 ### ctx.bail(name, ...args)
 
@@ -92,7 +93,7 @@ Dispatch an event, calling listeners in order until one bails.
 
 **Returns** the first bail value (non-null, non-false, non-undefined), if any.
 
-[Source](../../vendor/cordis/src/events.ts#L73)
+[Source](../../vendor/cordis/src/events.ts#L80)
 
 ### ctx.waterfall(name, ...args)
 
@@ -120,7 +121,7 @@ Each listener wraps the rest of the chain: calling `next()` invokes the next lis
 
 **Returns** the outermost listener's return value.
 
-[Source](../../vendor/cordis/src/events.ts#L86)
+[Source](../../vendor/cordis/src/events.ts#L93)
 
 ### ctx.on(name, listener, options?)
 
@@ -144,7 +145,7 @@ Register an event listener owned by the current fiber.
 
 **Returns** a disposer removing the listener; `true` if it was still registered.
 
-[Source](../../vendor/cordis/src/events.ts#L97)
+[Source](../../vendor/cordis/src/events.ts#L104)
 
 ### ctx.once(name, listener, options?)
 
@@ -168,7 +169,7 @@ Same as `on()`, but the listener disposes itself after its first call.
 
 **Returns** a disposer removing the listener; `true` if it was still registered.
 
-[Source](../../vendor/cordis/src/events.ts#L106)
+[Source](../../vendor/cordis/src/events.ts#L113)
 
 ## EventOptions
 
@@ -184,7 +185,7 @@ interface EventOptions {
 }
 ```
 
-[Source](../../vendor/cordis/src/events.ts#L112)
+[Source](../../vendor/cordis/src/events.ts#L119)
 
 ## DispatchMode
 
@@ -204,4 +205,4 @@ Event dispatch strategy used by the event service.
 type DispatchMode = 'emit' | 'parallel' | 'serial' | 'bail' | 'waterfall'
 ```
 
-[Source](../../vendor/cordis/src/events.ts#L32)
+[Source](../../vendor/cordis/src/events.ts#L38)

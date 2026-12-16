@@ -52,6 +52,8 @@ The Node PTC provider's `maxPendingCalls` also limits workflow concurrency: chil
 
 ### Results and failures
 
+A scoped REPL runs the workflow inside an awaited async function. An uncaught active callback reports an `exception` with its diagnostic. A process that exits without settling reports `worker-exit`.
+
 Once a child starts, the runtime releases its handle even if the start notification fails.
 
 The script runs with top-level `await`; `meta` and `args` arrive as JSON data. Every `agent()` call uses the provider instance selected at workflow admission and the run's fixed parent. Removing or replacing that provider fails subsequent child starts; start a new workflow to select its replacement. Already admitted children retain their result and cleanup handles. The final lossless-JSON return value becomes the run result; an ordinary child failure resolves `agent()` to `null`. Both `parallel()` and `pipeline()` propagate child result rejections and cleanup failures. The host retries failed disposal at settlement. Starting a child requires capacity under both the per-run cap and the configured Subagent delegation depth for the parent. The host accepts child progress for the admitted run and applies it once in order for that child.

@@ -105,6 +105,29 @@ describe('session.history projections block', () => {
     expect(events.at(-1)?.event.seq).toBe(projections?.asOfSeq)
   })
 
+  it('omits stopped views and host failure metadata from direct history and list responses', async () => {
+    const { ctx, session } = await harness(true)
+    const failure = new Error('private fold failure')
+    ctx.sessionProjections.register({ ...lastUserUnit(), apply: () => { throw failure } })
+    ctx.sessionProjections.register(internalCountUnit())
+    const proxy = api(ctx)
+    seedMessages(session, 1)
+    const host = ctx.sessionProjections.getProjections(session)
+    expect(host.error).toBe(failure)
+    expect(host.meta['test/internal-count']?.registered).toBe(true)
+    const history = await proxy.sessions.history(request({ sessionId: session.id }))
+    const listing = await proxy.sessions.list(request({}))
+    if (!history.result.ok || !listing.result.ok) throw new Error('session read failed')
+    const row = listing.result.value.items.find(item => item.sessionId === session.id)
+    for (const block of [history.result.value.projections, row?.projections]) {
+      expect(block?.asOfSeq).toBe(session.seq - 1)
+      expect(block).not.toHaveProperty('meta')
+      expect(block).not.toHaveProperty('error')
+      expect(block?.values).not.toHaveProperty('test/last-user')
+      expect(block?.values.sessionListMetadata?.blank).toBe(false)
+    }
+  })
+
   it('publishes the attachments imageLimits as a constant unit while both seams are composed', async () => {
     const { ctx, session } = await harness(true)
     const limits = {
@@ -406,12 +429,12 @@ describe('session/projection push frame', () => {
     return result.value.payload
   }
 
-  /** Drain frames until `count` session/projection frames arrived. */
-  async function collect(iterable: AsyncIterable<RpcRequest<MuxFrame>>, count: number, abort: AbortController): Promise<MuxFrame[]> {
+  /** Read through the final durable event, including all its projection frames. */
+  async function collect(iterable: AsyncIterable<RpcRequest<MuxFrame>>, lastSeq: number, abort: AbortController): Promise<MuxFrame[]> {
     const frames: MuxFrame[] = []
     for await (const envelope of iterable) {
       frames.push(envelope.payload)
-      if (frames.filter(f => f.type === 'session/projection').length >= count) abort.abort()
+      if (envelope.payload.type === 'session/event' && envelope.payload.event.seq === lastSeq) abort.abort()
     }
     return frames
   }
@@ -425,7 +448,7 @@ describe('session/projection push frame', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
     const abort = new AbortController()
     const stream = proxy.events.mux({ rpcId: RpcId('t-proj-mux'), payload: {} }, abort.signal)
-    const collected = collect(stream, 4, abort)
+    const collected = collect(stream, 2, abort)
 
     const now = vi.spyOn(Date, 'now').mockReturnValue(100)
     seedMessages(session, 1)
@@ -507,11 +530,22 @@ describe('session/projection push frame', () => {
       }
 
       const frames: MuxFrame[] = []
-      for (let i = 0; i < count + 3; i++) {
+      const initialViews = new Map([[session.id, [] as string[]], [other.id, [] as string[]]])
+      while (true) {
         const payload = await nextFrame(stream)
         expect(payload.type).not.toBe('stream/error')
+        if (payload.type === 'session/projection' && payload.key !== 'contextBreakdown') {
+          expect(payload.seq).toBe(payload.sessionId === session.id ? count : 1)
+          initialViews.get(payload.sessionId)?.push(payload.key)
+          continue
+        }
         frames.push(payload)
+        if (payload.type === 'session/event' && payload.event.seq === 2 * count - 1) break
       }
+      for (const keys of initialViews.values()) {
+        expect(keys.sort()).toEqual(['inbox', 'modelSelection', 'queuedInbox', 'sessionListMetadata', 'userQuestions'])
+      }
+      expect(frames).toHaveLength(count + 3)
       expect(frames.flatMap(frame => frame.type === 'session/event' && frame.sessionId === session.id ? [frame.event.seq] : []))
         .toEqual(Array.from({ length: count }, (_, seq) => count + seq))
       expect(frames.slice(-4)).toMatchObject([

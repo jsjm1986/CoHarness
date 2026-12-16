@@ -5,7 +5,7 @@
  * override; reset removes that override instead of copying defaults into it.
  */
 
-import { useId, useState } from 'react'
+import { useId } from 'react'
 import type { ReactNode } from 'react'
 import {
   IconChevronDownOutline14, IconChevronRightOutline14, IconPlusOutline16, IconTrashOutline16,
@@ -13,6 +13,7 @@ import {
 import {
   acceptsImages, validDeepSeekInputModalities, validInputModalities, validReasoningEfforts,
 } from './model-capabilities.ts'
+import { useModelRows } from './useModelRows.tsx'
 import type { en } from './locales.ts'
 import styles from './ModelsSection.module.css'
 
@@ -24,11 +25,6 @@ type CatalogField = 'id' | 'name' | 'contextWindow' | 'maxTokens' | 'inputModali
 
 /** The two token counts edited as K/M-suffixed text behind a row's disclosure. */
 type CapacityField = 'contextWindow' | 'maxTokens'
-
-/** Row index encoded in an editing-buffer key. */
-function rowOf(key: string): number {
-  return Number(key.slice(0, key.indexOf(':')))
-}
 
 /** Accepted capacity spellings: a decimal count with an optional K/M suffix. */
 const CAPACITY_PATTERN = /^(\d+(?:\.\d+)?)([km])?$/i
@@ -145,12 +141,13 @@ export function validateDeepSeekModels(value: unknown): DeepSeekModelsValidation
 /**
  * Validate a pi-ai provider's model fields, input modalities, and reasoning declarations.
  * @param value - user-owned `models` value, or undefined while inherited.
+ * @param protocol - protocol of the edited route when known.
  * @returns the first invalid row, or undefined when the adapter will accept it.
  */
-export function validatePiAiModels(value: unknown): DeepSeekModelsValidationFailure | undefined {
+export function validatePiAiModels(value: unknown, protocol?: string): DeepSeekModelsValidationFailure | undefined {
   return validateModelRows(value, (model) => {
     if (!validInputModalities(model['input'])) return 'modelModalitiesInvalid'
-    if (!validReasoningEfforts(model['reasoningEfforts'])) return 'modelReasoningInvalid'
+    if (!validReasoningEfforts(model['reasoningEfforts'], protocol)) return 'modelReasoningInvalid'
     return undefined
   })
 }
@@ -182,19 +179,7 @@ export interface DeepSeekModelsEditorProps {
  * @returns the catalog editor.
  */
 export function DeepSeekModelsEditor(props: DeepSeekModelsEditorProps): ReactNode {
-  // Capacities are edited as text, so a field's keystrokes are held here
-  // rather than re-derived from the parsed count on every change, which would
-  // rewrite `1000` to `1K` mid-word. Unreadable text is kept past blur so the
-  // save-time rejection names a row the user can still see — which is why
-  // this is one entry PER FIELD: a single active buffer would be displaced by
-  // editing any other field, and the abandoned one would fall back to
-  // rendering its stored NaN as the literal `NaN`.
-  //
-  // Keys carry the row index, so the two operations that move indexes maintain
-  // them: `remove` re-keys around the dropped row, and reset clears them all
-  // because the rows they annotated are gone.
-  const [editing, setEditing] = useState<ReadonlyMap<string, string>>(() => new Map())
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set())
+  const rowState = useModelRows(props.models, props.onChange, props.disabled, props.t)
   const capacityHelpPrefix = useId()
 
   const update = (index: number, key: CatalogField, value: unknown): void => {
@@ -208,63 +193,22 @@ export function DeepSeekModelsEditor(props: DeepSeekModelsEditorProps): ReactNod
     props.onChange(next)
   }
 
-  const remove = (index: number): void => {
-    setEditing((current) => {
-      const next = new Map<string, string>()
-      for (const [key, text] of current) {
-        const at = rowOf(key)
-        if (at === index) continue
-        // Only the row number moves; the field half of the key is untouched.
-        next.set(at > index ? key.replace(/^\d+/, String(at - 1)) : key, text)
-      }
-      return next
-    })
-    setExpanded((current) => {
-      const next = new Set<number>()
-      for (const at of current) {
-        if (at === index) continue
-        next.add(at > index ? at - 1 : at)
-      }
-      return next
-    })
-    props.onChange(props.models.filter((_model, at) => at !== index).map(model => ({ ...model })))
-  }
-
-  const reset = (): void => {
-    setEditing(new Map())
-    setExpanded(new Set())
-    props.onReset?.()
-  }
-
-  const toggle = (index: number): void => {
-    setExpanded((current) => {
-      const next = new Set(current)
-      if (!next.delete(index)) next.add(index)
-      return next
-    })
-  }
-
   /** The field's text: its live keystrokes, else the stored count spelled short. */
   const capacityText = (model: DeepSeekModelDraft, index: number, field: CapacityField): string => {
-    const typed = editing.get(`${String(index)}:${field}`)
+    const typed = rowState.rows[index]?.editing.get(field)
     if (typed !== undefined) return typed
     const value = model[field]
     return typeof value === 'number' ? formatCapacity(value) : ''
   }
 
   const settleCapacity = (index: number, field: CapacityField): void => {
-    const key = `${String(index)}:${field}`
-    const typed = editing.get(key)
+    const typed = rowState.rows[index]?.editing.get(field)
     if (typed === undefined) return
     // Unreadable text stays on screen: the save-time rejection names a row the
     // user can still see and correct.
     const parsed = parseCapacity(typed)
     if (parsed !== undefined && Number.isNaN(parsed)) return
-    setEditing((current) => {
-      const next = new Map(current)
-      next.delete(key)
-      return next
-    })
+    rowState.edit(index, field, undefined)
   }
 
   /** One capacity field of one row, rendered inside the row's disclosure. */
@@ -291,7 +235,7 @@ export function DeepSeekModelsEditor(props: DeepSeekModelsEditorProps): ReactNod
           disabled={props.disabled}
           onChange={(event) => {
             const text = event.target.value
-            setEditing(current => new Map(current).set(`${String(index)}:${field}`, text))
+            rowState.edit(index, field, text)
             update(index, field, parseCapacity(text))
           }}
           onBlur={() => { settleCapacity(index, field) }}
@@ -315,7 +259,7 @@ export function DeepSeekModelsEditor(props: DeepSeekModelsEditorProps): ReactNod
               type="button"
               className={styles['linkButton']}
               disabled={props.disabled}
-              onClick={reset}
+              onClick={() => { rowState.reset(); props.onReset?.() }}
             >
               {props.t('resetModels')}
             </button>
@@ -327,8 +271,9 @@ export function DeepSeekModelsEditor(props: DeepSeekModelsEditorProps): ReactNod
         : (
           <div className={styles['modelList']}>
             {props.models.map((model, index) => (
-              <div className={styles['modelEntry']} key={index}>
+              <div className={styles['modelEntry']} key={rowState.rows[index]?.key} {...rowState.dropTarget(index)}>
                 <div className={styles['modelRow']}>
+                  {rowState.controls(index)}
                   <input
                     className={styles['input']}
                     type="text"
@@ -359,11 +304,11 @@ export function DeepSeekModelsEditor(props: DeepSeekModelsEditorProps): ReactNod
                     type="button"
                     className={styles['iconButton']}
                     aria-label={`${props.t('modelAdvanced')} ${String(index + 1)}`}
-                    aria-expanded={expanded.has(index)}
+                    aria-expanded={rowState.rows[index]?.expanded === true}
                     title={props.t('modelAdvanced')}
-                    onClick={() => { toggle(index) }}
+                    onClick={() => { rowState.toggle(index) }}
                   >
-                    {expanded.has(index) ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
+                    {rowState.rows[index]?.expanded === true ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
                   </button>
                   <button
                     type="button"
@@ -371,12 +316,12 @@ export function DeepSeekModelsEditor(props: DeepSeekModelsEditorProps): ReactNod
                     aria-label={`${props.t('removeModel')} ${String(index + 1)}`}
                     title={props.t('removeModel')}
                     disabled={props.disabled}
-                    onClick={() => { remove(index) }}
+                    onClick={() => { rowState.remove(index) }}
                   >
                     <IconTrashOutline16 size={14} />
                   </button>
                 </div>
-                {expanded.has(index)
+                {rowState.rows[index]?.expanded === true
                   ? (
                     <div className={styles['modelAdvanced']}>
                       <p

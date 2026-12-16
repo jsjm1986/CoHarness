@@ -1,0 +1,9 @@
+version: 1
+scenario: verify-on-host
+profile: web
+composition: web-verification
+recording: authored
+header:
+  class: web-verification
+  pin: true
+  systemPromptSource: fresh-round-trip

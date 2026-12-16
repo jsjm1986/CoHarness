@@ -29,7 +29,7 @@ describe('bundled Office skills', () => {
     const ctx = new Context()
     try {
       await ctx.plugin(SkillRegistry)
-      await ctx.plugin(SkillOffice)
+      await ctx.plugin(SkillOffice, { legacySkills: true })
       const catalog = await ctx.skills.list()
       expect(catalog.map(skill => skill.name)).toEqual(names)
       const route = (await ctx.skills.get('office'))!
@@ -49,7 +49,7 @@ describe('bundled Office skills', () => {
     const ctx = new Context()
     try {
       await ctx.plugin(SkillRegistry)
-      const fiber = await ctx.plugin(SkillOffice)
+      const fiber = await ctx.plugin(SkillOffice, { legacySkills: true })
       const catalog = await ctx.skills.list()
       expect(catalog.map(skill => skill.name)).toEqual(names)
       for (const skill of catalog) {
@@ -57,7 +57,7 @@ describe('bundled Office skills', () => {
         expect(skill).toMatchObject({ source: 'bundled', provider: 'dsh-office', invocation: { modelInvocable: true, userInvocable: true } })
         const loaded = await ctx.skills.get(skill.name)
         expect(loaded?.resourceBase).toEqual({ kind: 'directory', path: join(assets, skill.name).split(sep).join('/') })
-        const raw = await readFile(join(assets, skill.name, 'SKILL.md'), 'utf8')
+        const raw = await readFile(join(assets, skill.name, skill.name === 'office' ? 'LEGACY.md' : 'SKILL.md'), 'utf8')
         const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/u, '').trim()
         expect(loaded?.content.startsWith(body)).toBe(true)
         if (!['office-render', 'office-recalculate', 'office-export-pdf'].includes(skill.name)) expect(loaded?.content).toBe(body)
@@ -80,6 +80,7 @@ describe('bundled Office skills', () => {
         "- name: '@deepseek-ai/dsh-skill'",
         "- name: '@deepseek-ai/dsh-skill-office'",
         '  config:',
+        '    legacySkills: true',
         `    assetRoot: ${JSON.stringify(external)}`,
         '',
       ].join('\n'))
@@ -128,7 +129,7 @@ describe('bundled Office skills', () => {
       const body = '# Office instructions\n\ndescription: instruction text'
       await writeFile(join(root, 'office-docx', 'SKILL.md'), `---\n${header}\n---\n\n${body}\n`.replaceAll('\n', newline))
       await ctx.plugin(SkillRegistry)
-      await ctx.plugin(SkillOffice, { assetRoot: root })
+      await ctx.plugin(SkillOffice, { assetRoot: root, legacySkills: true })
       const skill = await ctx.skills.get('office-docx')
       expect(skill?.description).toBe(description)
       expect(skill?.content).toBe(body.replaceAll('\n', newline))
@@ -146,12 +147,12 @@ describe('bundled Office skills', () => {
       expect(() => { SkillOffice.apply(ctx, { assetRoot: 'assets' }) }).toThrow('absolute directory')
       await writeTestSkills(root)
       await rm(join(root, 'office-docx', 'SKILL.md'))
-      expect(() => { SkillOffice.apply(ctx, { assetRoot: root }) }).toThrow('SKILL.md')
+      expect(() => { SkillOffice.apply(ctx, { assetRoot: root, legacySkills: true }) }).toThrow('SKILL.md')
       await writeFile(join(root, 'office-docx', 'SKILL.md'), '# Missing frontmatter\ndescription: body text\n')
-      expect(() => { SkillOffice.apply(ctx, { assetRoot: root }) }).toThrow('has no YAML frontmatter')
+      expect(() => { SkillOffice.apply(ctx, { assetRoot: root, legacySkills: true }) }).toThrow('has no YAML frontmatter')
       for (const header of ['', 'null', 'scalar', 'name: office-docx', 'description: 3', 'description: ""', 'description: "   "']) {
         await writeFile(join(root, 'office-docx', 'SKILL.md'), `---\n${header}\n---\n# Instructions\n`)
-        expect(() => { SkillOffice.apply(ctx, { assetRoot: root }) }).toThrow('has no description')
+        expect(() => { SkillOffice.apply(ctx, { assetRoot: root, legacySkills: true }) }).toThrow('has no description')
       }
       expect(await ctx.skills.list()).toEqual([])
     } finally {
@@ -166,7 +167,7 @@ it('executes capabilities using only paths returned by the loaded skill from a s
   const ctx = new Context()
   try {
     await ctx.plugin(SkillRegistry)
-    await ctx.plugin(SkillOffice)
+    await ctx.plugin(SkillOffice, { legacySkills: true })
     const skill = await ctx.skills.get('office-render')
     const json = skill?.content.match(/\n(\{\n[\s\S]+)$/u)?.[1]
     expect(json).toBeDefined()
@@ -177,7 +178,7 @@ it('executes capabilities using only paths returned by the loaded skill from a s
     expect(result.timedOut, result.stderr).toBe(false)
     expect(result.signal, result.stderr).toBeUndefined()
     expect(result.exitCode, result.stderr).toBe(0)
-    expect(JSON.parse(result.stdout)).toMatchObject({ runtime: { version: '0.1.5', cliPath: libreofficeKit.cli } })
+    expect(JSON.parse(result.stdout)).toMatchObject({ runtime: { version: '0.2.5', cliPath: libreofficeKit.cli } })
   } finally {
     await ctx.fiber.dispose()
     await rm(root, { recursive: true, force: true })
@@ -196,7 +197,7 @@ it('validates operation paths on loading while authoring remains available', asy
       await expect(ctx.skills.get('office-render')).rejects.toThrow()
       await fiber.dispose()
     }
-    const carrier = await ctx.plugin(SkillOffice)
+    const carrier = await ctx.plugin(SkillOffice, { legacySkills: true })
     vi.mocked(isSea).mockReturnValue(true)
     await expect(ctx.skills.get('office-render')).rejects.toThrow('standalone Node')
     vi.mocked(isSea).mockReturnValue(false)

@@ -101,6 +101,8 @@ turn/end
 
 `turn/*`, `step/*`, `user/message`, `assistant/*`, and `tool/*` are durable session events; the rest are live extension points across three domains. `agent/pre-step`, `agent/request`, `llm/stream`, and the three `tools/*` events are waterfalls, whose listeners must call `next()` to delegate; `agent/turn-stopping` is serial and has no `next()`.
 
+A `system/message` records the effective instructions before a request. For a prompt with `source.sections`, the loop compares text blocks joined by blank lines to the current rendering. Equal text keeps the original event and request series.
+
 Each LLM service records [requests assembled by its loops](../packages/llm/llm/README.md#understand-the-implementation). External orchestration adapters use `llm/orchestration` for the outer step. Each physical model request inside that turn uses its own model waterfall, authorization, capacity and usage attribution; [LLM streaming](subsystems/llm-streaming.md) defines registration kinds.
 
 Recovery admission belongs to the root composition: the Agent registry and default driver reject historical identities before preset loading, Agent construction or inbox consumption. Read-only history requires no Agent. [The Agent service](../packages/core/agent/README.md#create-or-resume-an-agent) defines this extension point; [recovery composition](../packages/boot/app-boot/README.md) controls which plugins may mount.
@@ -113,7 +115,7 @@ An interrupted assistant message keeps the replay metadata for its retained text
 
 The synchronous `agent/before-inbox-claim` hook can park a step with its inbox intact or enter it from committed Session history. A project decision uses the latter for its dedicated turn and leaves ordinary input queued. If a first step loses its waking input, the turn closes before claiming queued context or running pre-step plugins. The next waking input can claim the queued context. Removing input from both queues is atomic. If the initial message batch cannot enter history, the driver restores the claim immediately or on resume after an interrupted write.
 
-`agent/pre-step` decides what the model sees. Listeners may rewrite the claimed messages or reject them outright; a rejected or empty first claim still closes a durable turn that spent no step, so the log records the attempt. Each step reads the prompt sections and tool schemas that plugins registered, and each request-admission attempt refreshes registered runtime context — the accepted assembly's sections, schemas, and variables stay bound while provider-supplied context text is re-evaluated and committed as a fresh snapshot.
+The driver restores claimed input if step preparation fails or cancellation preserves the inbox. An explicit `agent/pre-step` rejection still consumes the claim and closes a turn without taking a step. Each accepted step keeps its prompt sources, variables, route and tool selection through retries. Request admission refreshes runtime context and records changed instructions in the Session.
 
 Details: the [sequence diagram](agent-lifecycle.md), the [tool pipeline](tool-execution-pipeline.md), and [cancellation and error recovery](subsystems/core.md#the-agent-handle). AgentLoop publication awaits serial `agent/created` initialization within its rollback handler; this is the sole startup initialization event, and setup and publication hold waking input in maintenance until success. Unload retains resources through Agent teardown; [agent-loop](../packages/core/agent-loop/README.md#understand-the-implementation) defines ordering.
 

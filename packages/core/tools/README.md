@@ -70,11 +70,13 @@ The unified schema DSL supports `string`, `number`, `integer`, `boolean`, `null`
 
 `resolve({ agent, modelSelection, signal })` returns a step-owned `ResolvedToolSet`. Pass it as `toolSet` to prompt assembly and the step's `ctx.tools.execute()` batch, then dispose it after the batch settles; retries in the step reuse it. Executors apply the batch's set to every call, including PTC program subcalls. Registrations stay effect-owned; each selection admits only the original registration in its exact agent scope. Disposal, new restrictions, or same-name replacement prevent unstarted calls from using it; after cancellation, calls settle with the shared pipeline's cancellation results. Started operations retain their cooperative cancellation obligations. Conditional calls in a batch without a resolved set return `UNKNOWN_TOOL`.
 
-`get(name, scope, toolSet)`, `definitions(scope, toolSet)`, and `schemas(scope, toolSet)` inspect an admitted set; omitting `toolSet` inspects registered definitions without evaluating conditions. `executable(name, scope, toolSet)` is the execution lookup: it applies the set, and without one it excludes conditional registrations. Executor descriptions and sections receive the same selection as `AssembleContext.toolSet`. A presentation transform cannot add or remove callable tools.
+`get()` and `getAll()` return direct entries. PTC exposes only `run_code`. Use `getBinding()`, `definitions()` or `schemas()` for SDK bindings and tool guidance. Pass the step’s `toolSet` for the admitted view. Without it, `executable()` excludes conditional registrations. `exec.definition` captures the admitted tool before policy. Nested calls carry the enclosing `parent.token` and `parent.host`.
 
 ### Select an executor
 
-Mount one executor in the deployment, preset, or Agent scope. The nearest scope selects the provider; duplicate providers in one scope fail. Native exposes visible capabilities directly; PTC exposes `run_code` and a generated SDK. Executor registration and disposal do not emit `tools/change`; prompt assemblies and batches resolve the current executor when they run.
+`ctx.tools.setRoot(registry)` selects one registry per scope. The nearest root receives visible registrations through a live inclusion. `ctx.tools.include(source)` follows a provider’s entries as they change. Conflicts and cycles raise `ToolCompositionError`. Root selection and disposal emit `tools/change`. A replacement cannot run batches admitted by the previous root.
+
+If two definitions acquire the same name during a step, only a call to that name fails with `INVALID_TOOL_COMPOSITION` before approval. The deployment log records the conflict. A tool registered under the same name while policy runs cannot inherit the original approval.
 
 ```yaml
 - name: '@deepseek-ai/dsh-tools'
@@ -85,7 +87,7 @@ Agent-step concurrency uses the [agent-loop configuration](../agent-loop/README.
 
 ### Restrict tools per agent
 
-`ctx.tools.restrict(filter)` applies an allow or deny mask to the global tools one agent inherits; masks intersect, scoped registrations stay visible, and the restriction lifts when disposed. `ctx.tools.get(name, scope)` resolves a tool as one scope sees it. A Host-local presenter consumer passes the calling agent when it must match the definition that executed. `ctx.tools.schemas(scope)` returns the visible schemas without the `execute` functions. Only the viewing scope's registrations are exempt from the inherited filters. Executors that provide prompt sections inject `systemPrompt`.
+`ctx.tools.restrict(filter)` intersects masks on inherited capabilities. An `allow` list names known inherited tools. A `deny` list can block tools before they load. The viewing scope’s own registrations remain subject to the selected root’s policy. A presenter passes the calling Agent to `getBinding()` to resolve the correct scoped definition.
 
 ### Enforce policy on calls
 

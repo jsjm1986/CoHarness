@@ -1,9 +1,32 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { projectUserText } from '../src/user-text.tsx'
+import { FileMentionContext, projectUserText } from '../src/user-text.tsx'
 
 afterEach(cleanup)
+
+it('keeps unresolved paths literal until the owning workspace confirms the reference and drops it on revocation', () => {
+  let exists = false
+  let notify: (() => void) | undefined
+  const stop = vi.fn()
+  const lookup = vi.fn(() => ({
+    getSnapshot: () => exists,
+    subscribe(listener: () => void) { notify = listener; return stop },
+  }))
+  const raw = 'see @"folder/file name.py"'
+  const view = render(<FileMentionContext.Provider value={lookup}>
+    {projectUserText(raw, [], [], 'skill', { openFile: vi.fn() })}
+  </FileMentionContext.Provider>)
+  expect(lookup).toHaveBeenCalledWith('folder/file name.py')
+  expect(view.container.textContent).toBe(raw)
+  expect(view.queryByRole('button')).toBeNull()
+  act(() => { exists = true; notify!() })
+  expect(view.getByRole('button').textContent).toBe('file name.py')
+  act(() => { exists = false; notify!() })
+  expect(view.container.textContent).toBe(raw)
+  view.unmount()
+  expect(stop).toHaveBeenCalledOnce()
+})
 
 function chips(container: HTMLElement): { label: string; kind: string; title: string }[] {
   return [...container.querySelectorAll<HTMLElement>('[data-ref-chip]')].map(chip => ({

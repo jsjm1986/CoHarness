@@ -114,6 +114,9 @@
 - id: tool-skill
   name: '@deepseek-ai/dsh-tool-skill'
 
+- id: tool-document
+  name: '@deepseek-ai/dsh-tool-document'
+
 # ── goals ───────────────────────────────────────────────────────────────────
 
 # Only the model-facing tool. The goal SERVICE, its session driver, and the

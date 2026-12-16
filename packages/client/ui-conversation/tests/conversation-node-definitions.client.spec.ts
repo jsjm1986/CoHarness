@@ -11,6 +11,7 @@ import { commandDefinition } from '../src/client/conversation-nodes/command.ts'
 import { compactionDefinition } from '../src/client/conversation-nodes/compaction.ts'
 import { unknownFallbackDefinition } from '../src/client/conversation-nodes/fallback.ts'
 import { nextStepInboxDefinition, nextTurnInboxDefinition } from '../src/client/conversation-nodes/inbox.ts'
+import { inheritedHistoryDefinition } from '../src/client/conversation-nodes/inherited-history.ts'
 import { developerMessageDefinition, messageDefinition } from '../src/client/conversation-nodes/message.ts'
 import { retryDefinition } from '../src/client/conversation-nodes/retry.ts'
 import { systemPromptDefinition } from '../src/client/conversation-nodes/system-prompt.ts'
@@ -27,6 +28,7 @@ const DEFINITIONS: readonly ConversationNodeDefinition[] = [
   nextStepInboxDefinition,
   nextTurnInboxDefinition,
   messageDefinition,
+  inheritedHistoryDefinition,
   developerMessageDefinition,
   assistantDefinition,
   toolDefinition,
@@ -710,6 +712,22 @@ describe('built-in conversation node Definitions', () => {
     history.flush()
     const withSecondChild = node(snapshot(history), 'tool-call')
     expect((withSecondChild?.data as ToolChatData).root.subCalls[0]).toBe(firstChild)
+  })
+
+  it('anchors one inherited history separator at the most recent inherited seed, including after paging', () => {
+    const value = assembler([
+      at(6, 'session/end-seed', { inherited: true }),
+      at(7, 'session/end-seed', {}),
+      at(8, 'user/message', textMessage('own', 'own question'), { surfaceOp: 'append' }),
+    ], true)
+    value.prepend([
+      at(1, 'user/message', textMessage('inherited', 'inherited question'), { surfaceOp: 'append' }),
+      at(2, 'session/end-seed', { inherited: true }),
+    ], false)
+    value.flush()
+    const { nodes, order } = snapshot(value)
+    const separators = order.map(key => nodes.get(key)).filter(n => n?.kind === 'inherited-history')
+    expect(separators.map(n => n?.anchorSeq)).toEqual([6])
   })
 
   it('prepends an older turn without replacing already materialized nodes', () => {

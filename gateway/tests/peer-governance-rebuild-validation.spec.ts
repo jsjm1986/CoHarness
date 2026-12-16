@@ -17,6 +17,14 @@ it('reviews the latest bundled PostgreSQL migration before exporting a recovery 
   expect(GOVERNANCE_REBUILD_SCHEMA_VERSION).toBe(Number(latest?.slice(0, 3)))
 })
 
+it('leaves old inventories untouched and keeps all dedicated verification access local to the node', () => {
+  for (const table of ['verification_host_grants', 'verification_hosts'] as const) {
+    expect(governanceRebuildInventory(159)?.tables[table]).toBeUndefined()
+    expect(governanceRebuildInventory(160)?.tables[table]?.length).toBeGreaterThan(0)
+    expect(governanceRebuildSafeColumns(table)).toEqual([])
+  }
+})
+
 it('preserves the archive cleanup inventory of old recovery points and keeps new file evidence node-owned', () => {
   expect(governanceRebuildInventory(152)?.digest).toBe('42bd411b8e94e854b6f6edbd13dbc328190fc3e886114d347b2bf5a7642f0ca7')
   expect(governanceRebuildInventory(150)).toEqual(governanceRebuildInventory(152))

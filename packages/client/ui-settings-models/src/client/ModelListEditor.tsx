@@ -14,7 +14,8 @@
  * rows the user can still fill in by hand.
  */
 
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button, IconChevronRightOutline14, IconTrashOutline16, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { formatCapacity, parseCapacity } from './DeepSeekModelsEditor.tsx'
@@ -23,6 +24,8 @@ import {
   acceptsImages, reasoningEffortsOf, reasoningModeOf, THINKING_LEVELS,
 } from './model-capabilities.ts'
 import type { ReasoningEfforts, ReasoningMode } from './model-capabilities.ts'
+import { useModelRows } from './useModelRows.tsx'
+import { protocolReasoningLevels } from './protocol-rules.ts'
 import { messageOf } from './store.ts'
 import type { en } from './locales.ts'
 import styles from './ModelsSection.module.css'
@@ -219,51 +222,16 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const capacityHelpPrefix = useId()
   const [candidateQuery, setCandidateQuery] = useState('')
-  // Rows carry an id and a name; capacities are the exception, so they stay
-  // folded until asked for rather than crowding every row with four inputs.
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
-  // Capacities are edited as text, so a field's keystrokes are held here rather
-  // than re-derived from the parsed count on every change — that would rewrite
-  // `1000` to `1K` mid-word. Unreadable text is kept past blur so the refusal
-  // names a row the user can still see, which is why this is one entry PER
-  // FIELD: a single buffer would be displaced by editing any other field, and
-  // the abandoned one would render its stored NaN as the literal `NaN`.
-  const [editing, setEditing] = useState<ReadonlyMap<string, string>>(new Map())
-
-  /** Buffer key for one capacity field; the row half moves when rows do. */
-  const bufferKey = (index: number, field: CapacityField): string => `${String(index)}:${field}`
+  const rowState = useModelRows(models, onChange, disabled, t)
 
   const editCapacity = (index: number, field: CapacityField, text: string): void => {
-    setEditing(current => new Map(current).set(bufferKey(index, field), text))
+    rowState.edit(index, field, text)
     patch(index, { [field]: parseCapacity(text) })
   }
 
   /** What a capacity field shows: the buffer while typing, else the stored count. */
   const capacityText = (model: ModelDraft, index: number, field: CapacityField): string =>
-    editing.get(bufferKey(index, field)) ?? capacitySpelling(numberOf(model, field))
-
-  /** Drop one row's entries and shift the rows after it down, in one pass. */
-  const reindexOnRemove = (
-    current: ReadonlyMap<string, string>,
-    index: number,
-  ): Map<string, string> => {
-    const next = new Map<string, string>()
-    for (const [key, value] of current) {
-      const at = Number(key.slice(0, key.indexOf(':')))
-      if (at === index) continue
-      // Only the row number moves; the field half of the key is untouched.
-      next.set(at > index ? key.replace(/^\d+/, String(at - 1)) : key, value)
-    }
-    return next
-  }
-
-  const toggleExpanded = (index: number): void => {
-    setExpanded((current) => {
-      const next = new Set(current)
-      if (!next.delete(index)) next.add(index)
-      return next
-    })
-  }
+    rowState.rows[index]?.editing.get(field) ?? capacitySpelling(numberOf(model, field))
 
   const patch = (index: number, next: Record<string, unknown>): void => {
     onChange(models.map((model, at) => {
@@ -317,7 +285,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const reasoningField = (model: ModelDraft, index: number): ReactNode => {
     const mode = modelReasoningMode(model)
     const efforts = reasoningEffortsOf(model['reasoningEfforts'])
-    const levels = props.reasoningLevels ?? THINKING_LEVELS
+    const { levels, levelsOnly } = protocolReasoningLevels(probe.api, props.reasoningLevels ?? THINKING_LEVELS)
     const hasLevel = (level: string): boolean => Object.prototype.hasOwnProperty.call(efforts, level)
     const levelLabel = (level: string): string => {
       switch (level) {
@@ -364,7 +332,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
                     />
                     <span className={styles['modelFieldLabel']}>{levelLabel(level)}</span>
                   </label>
-                  {hasLevel(level)
+                  {hasLevel(level) && !levelsOnly
                     ? (
                       <input
                         className={styles['input']}
@@ -455,12 +423,10 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     })
   }
 
-  const activeCandidates = candidates ?? []
-  const normalizedCandidateQuery = candidateQuery.trim().toLowerCase()
-  const visibleCandidates = normalizedCandidateQuery.length === 0
-    ? activeCandidates
-    : activeCandidates.filter(candidate => candidate.id.toLowerCase().includes(normalizedCandidateQuery)
-      || candidate.name?.toLowerCase().includes(normalizedCandidateQuery) === true)
+  const index = useMemo(() => new TextSearchIndex(candidates ?? [], candidate => ({
+    fuzzy: [candidate.id, candidate.name],
+  })), [candidates])
+  const visibleCandidates = index.search(candidateQuery)
   const allVisibleCandidatesPicked = visibleCandidates.length > 0
     && visibleCandidates.every(candidate => picked.has(candidate.id))
 
@@ -499,8 +465,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               className={styles['linkButton']}
               disabled={disabled}
               onClick={() => {
-                setEditing(new Map())
-                setExpanded(new Set())
+                rowState.reset()
                 props.onReset?.()
               }}
             >
@@ -522,8 +487,9 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
       </div>
       {models.length === 0 ? <p className={styles['modelEmpty']}>{t('modelsEmpty')}</p> : null}
       {models.map((model, index) => (
-        <div key={index} className={styles['modelEntry']}>
+        <div key={rowState.rows[index]?.key} className={styles['modelEntry']} {...rowState.dropTarget(index)}>
           <div className={styles['modelRow']}>
+            {rowState.controls(index)}
             <input
               className={styles['input']}
               type="text"
@@ -546,11 +512,11 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               type="button"
               className={styles['iconButton']}
               aria-label={`${t('modelAdvanced')} ${index + 1}`}
-              aria-expanded={expanded.has(index)}
+              aria-expanded={rowState.rows[index]?.expanded === true}
               title={t('modelAdvanced')}
-              onClick={() => { toggleExpanded(index) }}
+              onClick={() => { rowState.toggle(index) }}
             >
-              <IconChevron open={expanded.has(index)} />
+              <IconChevron open={rowState.rows[index]?.expanded === true} />
             </button>
             <button
               type="button"
@@ -559,26 +525,13 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               title={t('removeModel')}
               disabled={disabled}
               onClick={() => {
-                onChange(models.filter((_model, at) => at !== index))
-                // Both stores are keyed by position, so every row after this
-                // one shifts down and would otherwise inherit its neighbour's
-                // state — a different row's capacities popping open, or its
-                // half-typed text appearing in another row's field.
-                setExpanded((current) => {
-                  const next = new Set<number>()
-                  for (const at of current) {
-                    if (at < index) next.add(at)
-                    else if (at > index) next.add(at - 1)
-                  }
-                  return next
-                })
-                setEditing(current => reindexOnRemove(current, index))
+                rowState.remove(index)
               }}
             >
               <IconTrash />
             </button>
           </div>
-          {expanded.has(index)
+          {rowState.rows[index]?.expanded === true
             ? (
               <div className={styles['modelAdvanced']}>
                 <p

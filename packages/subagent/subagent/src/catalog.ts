@@ -14,7 +14,7 @@ import type {
   SessionId,
   SessionLogOffset,
 } from '@deepseek-ai/dsh-session'
-import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+import type { ProjectionDefinition, ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
 import { isAgentName } from './names.ts'
 import type { SubagentCatalogEntry } from './projection-types.ts'
 
@@ -135,7 +135,20 @@ function subagentCatalogEntries(state: SubagentCatalogState): SubagentCatalogEnt
   return entries
 }
 
-/** Parent-owned direct-child catalog projection; invalid own facts reject restoration. */
+/**
+ * Omit failed folds before resolving names, reserving siblings or proving ancestry.
+ * Retained prefix values are diagnostic and cannot establish current membership.
+ * @param snapshot - Host progress and values at the requested log position.
+ * @returns Only values whose projection did not stop on a malformed event.
+ */
+export function subagentValues(snapshot: ProjectionSnapshot | undefined): ProjectionSnapshot['values'] | undefined {
+  if (snapshot === undefined) return undefined
+  const { values, meta } = snapshot
+  if (!Object.hasOwn(snapshot, 'error')) return values
+  return Object.fromEntries(Object.entries(values).filter(([key]) => !meta[key]?.error))
+}
+
+/** Parent-owned direct-child catalog projection. An invalid fact stops the catalog at the last accepted event. */
 export const subagentCatalogProjectionDefinition = {
   key: 'subagentCatalog',
   stateSchema,

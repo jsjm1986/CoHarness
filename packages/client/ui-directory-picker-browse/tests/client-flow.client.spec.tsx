@@ -58,9 +58,11 @@ describe('directory-picker-browse client half', () => {
 
   it('fills both directory-flow holes for declarations before or after apply, and leaves with its fiber', async () => {
     const before = await bench()
+    const registerFactory = vi.spyOn(before.slots, 'registerFactory')
     before.declare()
     const fiber = before.ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
+    expect(registerFactory).toHaveBeenCalledWith(expect.objectContaining({ name: 'directory.browser.web', scope: 'root' }), BrowseDirectoryFlow)
     for (const hole of HOLES) expect(before.slots.entries(hole)).toHaveLength(1)
     // Registry-contribution disposal proof: the fiber going down empties the holes.
     await fiber.dispose()

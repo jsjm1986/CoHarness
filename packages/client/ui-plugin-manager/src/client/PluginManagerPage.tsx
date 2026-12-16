@@ -8,7 +8,8 @@
  * the page declares.
  */
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { localizedValues, TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { PluginInfo, PluginInstallFailureKind, Registry } from '@deepseek-ai/dsh-api-remotes/client'
 import {
@@ -99,6 +100,7 @@ const HIGHLIGHT_MS = 2_400
 const EXTENSION_BUNDLES = [
   '@deepseek-ai/dsh-experimental-agent-team-profile',
   '@deepseek-ai/dsh-experimental-voice-input-bundle',
+  '@deepseek-ai/dsh-experimental-read-aloud-bundle',
   '@deepseek-ai/dsh-experimental-auto-review',
   '@deepseek-ai/dsh-experimental-inspector-profile',
 ]
@@ -155,6 +157,10 @@ const BUNDLE_PREVIEWS = new Map<string, Readonly<Record<'en' | 'zh', PreviewLoad
   ['@deepseek-ai/dsh-experimental-badge-skill-bundle', {
     en: () => import('./assets/badge-skill-preview.svg'),
     zh: () => import('./assets/badge-skill-preview.zh.svg'),
+  }],
+  ['@deepseek-ai/dsh-experimental-read-aloud-bundle', {
+    en: () => import('./assets/read-aloud-preview.svg'),
+    zh: () => import('./assets/read-aloud-preview.zh.svg'),
   }],
   ['@deepseek-ai/dsh-experimental-voice-input-bundle', {
     en: () => import('./assets/voice-input-preview.svg'),
@@ -370,10 +376,11 @@ function RowsSection({ rows, t, resolveText, toggle, configure }: {
   readonly configure?: RowConfigure | undefined
 }): ReactNode {
   const [filter, setFilter] = useState('')
-  const query = filter.trim().toLowerCase()
-  const localized = rows.map(row => ({ row, ...rowText(row, resolveText) }))
-  const shown = query === '' ? localized : localized.filter(({ row, title, description }) =>
-    [title, description, row.rowId, row.moduleName].some(value => value?.toLowerCase().includes(query)))
+  const index = useMemo(() => new TextSearchIndex(rows, row => ({
+    fuzzy: [row.rowId, row.moduleName, ...localizedValues(row.meta?.title)],
+    substring: localizedValues(row.meta?.description),
+  })), [rows])
+  const shown = index.search(filter).map(row => ({ row, ...rowText(row, resolveText) }))
   return (
     <section className={css.detailSection} data-plugin-rows>
       <div className={css.sectionHead}>

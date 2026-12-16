@@ -3,8 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { LlmAdapter, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 
 const CALLS = [
-  { name: 'cordis_inspect_list', args: {} },
-  { name: 'cordis_inspect_query', args: { platform: 'host', provider: 'Tool', method: 'listTools' } },
+  { name: 'cordis_inspect', args: {} },
+  { name: 'cordis_inspect', args: { query: { platform: 'host', provider: 'Tool', method: 'listTools' } } },
   { name: 'cordis_inspect_self', args: {} },
   { name: 'cordis_define', args: { plugin: { kind: 'new', idPrefix: 'probe' }, name: 'Probe', purpose: 'Unreachable', code: { host: 'return { apply() {} }' } } },
   { name: 'cordis_run', args: { pluginId: 'probe-1', packageId: 'pkg-1', mode: 'run' } },

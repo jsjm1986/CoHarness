@@ -14,7 +14,7 @@
  * text end, so slash paths (`/nfs-hg/xxx`, `/plan.md`) and punctuation-glued
  * tokens (`/plan。`) stay plain even for a loaded name.
  */
-import type { ReactNode } from 'react'
+import { createContext, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { CredentialScanner } from './credential-scanner.ts'
 import { formatTables } from './format-tables.ts'
@@ -49,6 +49,21 @@ interface DecorationRange {
   readonly kind: 'session' | 'plain' | 'secret'
   /** Pre-resolved display text (wire folds); derived from label when absent. */
   readonly display?: string
+}
+
+/** A consumer can bind path discovery to its Session's current workspace and authorization. */
+export const FileMentionContext = createContext<((path: string) => {
+  getSnapshot(this: void): boolean
+  subscribe(this: void, listener: () => void): () => void
+}) | undefined>(undefined)
+
+const unverified = { getSnapshot: () => true, subscribe: () => () => {} }
+
+function FileMention({ path, raw, children }: { path: string; raw: string; children: ReactNode }) {
+  const presence = useContext(FileMentionContext)
+  const source = useMemo(() => presence?.(path) ?? unverified, [presence, path])
+  const visible = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot)
+  return visible ? children : <span className={css.plainRun}>{raw}</span>
 }
 
 /** Optional navigation supplied by consumers that can preview references. */
@@ -173,7 +188,7 @@ export function projectUserText(
           ? () => { openSkill(label.slice(1)) }
           : undefined
     const className = clsx(css.refChip, referenceKind === undefined && css.slashChip)
-    parts.push(open === undefined
+    const chip = open === undefined
       ? <span key={tokenStart} className={className} data-ref-chip={referenceKind ?? slashKind} title={label}>
         {contents}
       </span>
@@ -189,7 +204,10 @@ export function projectUserText(
         }}
       >
         {contents}
-      </button>)
+      </button>
+    parts.push(referenceKind === 'file' || referenceKind === 'folder'
+      ? <FileMention key={tokenStart} path={label.slice(1).replace(/^"|"$/gu, '')} raw={text.slice(tokenStart, end)}>{chip}</FileMention>
+      : chip)
     cursor = end
   }
   if (parts.length === 0) return <span className={css.plainRun}>{text}</span>

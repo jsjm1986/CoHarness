@@ -8,6 +8,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SpeechPreparationState, SpeechProviderId, Transcript } from '@deepseek-ai/dsh-experimental-speech-to-text/types'
+import type { VoiceGrant } from '@deepseek-ai/dsh-experimental-api-speech-to-text/types'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { VoiceInput, type VoiceInputProps } from '../src/client/VoiceInput.tsx'
 import { RecordingError, Recording } from '../src/client/audio.ts'
@@ -31,7 +32,7 @@ function fixture(recording?: Recording) {
   } })
   const transcribe = vi.fn<(request: unknown, signal: AbortSignal) => Promise<RemoteResult<Transcript>>>(
     async () => ({ ok: true, value: transcript }))
-  const props: VoiceInputProps = { sessionId: 'one' as SessionId, inputActions, transcribe,
+  const props: VoiceInputProps = { sessionId: 'one' as SessionId, inputActions, transcribe, authorize: vi.fn<VoiceInputProps['authorize']>(),
     session: { removed: false } as VoiceInputProps['session'], input: { phase: 'plain' } as VoiceInputProps['input'],
     openSettings: vi.fn(), prepare: vi.fn(async () => {}), cancelPreparation: vi.fn(async () => {}), configure: vi.fn(async () => {}),
     selectMicrophone: vi.fn(), useMicrophoneDevice: bindSnapshotSelector(createSnapshotStore({ id: '', label: '' })),
@@ -394,4 +395,35 @@ it.each(['later', 'escape', 'ready', 'session'])('dismisses unavailable recognit
     open()
     expect(screen.getByRole('dialog')).toBeTruthy()
   }
+})
+
+it('stops capturing and discards any late transcript when the recording approval stream ends', async () => {
+  const b = fixture(), state = b.readiness.getSnapshot()
+  const providerId = 'deepseek-asr' as SpeechProviderId, destination = 'https://speech.invalid'
+  const closed = Promise.withResolvers<undefined>()
+  const approve = vi.mocked(b.props.authorize)
+  approve.mockImplementation(async function* () {
+    yield 'grant' as VoiceGrant
+    await closed.promise
+  })
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  act(() => { b.readiness.set({ ...state, catalog: {
+    ...state.catalog!, selection: { providerId, language: 'auto' }, providers: [
+      { ...state.catalog!.providers[0]!, id: providerId, location: 'cloud', destination },
+    ],
+  } }) })
+  fireEvent.click(screen.getByRole('button', { name: zh.start }))
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining(destination))
+  expect(approve).not.toHaveBeenCalled()
+  expect(b.capture.start).not.toHaveBeenCalled()
+  confirm.mockReturnValue(true)
+  await start()
+  expect(approve.mock.calls[0]?.[0]).toEqual({ purpose: 'send-recording', providerId, destination, sessionId: 'one' })
+  await act(async () => { closed.resolve(undefined) })
+  expect(screen.getByRole('status').textContent).toBe(zh.cloudRevoked)
+  expect(approve.mock.calls[0]?.[1].aborted).toBe(true)
+  expect(b.capture.dispose).toHaveBeenCalled()
+  expect(b.transcribe).not.toHaveBeenCalled()
+  expect(b.inputActions.insertText).not.toHaveBeenCalled()
 })

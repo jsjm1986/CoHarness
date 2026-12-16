@@ -217,21 +217,15 @@ describe('dsh-subagent-spawn-in-process', () => {
     // A run is one disposable foreground activation: it has no steering and no
     // cold resume. Continuable conversations never become a run — the
     // continuation manager drives them through the provider's
-    // `prepareContinuable` capability instead.
+    // `continuable` capability instead.
     expect('steer' in run).toBe(false)
     expect('resume' in run).toBe(false)
     await run.result
     // The spawn provider DOES advertise continuable creation, and — because a
     // spawned child starts fresh — contributes no seed.
     const provider = ctx.subagents.getProvider('spawn')!
-    expect(typeof provider.prepareContinuable).toBe('function')
-    const spec = await provider.prepareContinuable!({
-      cwd: process.cwd(),
-      sessionId: SessionId('continuable-child'),
-      parent,
-      signal: new AbortController().signal,
-    })
-    expect(spec.seed).toBeUndefined()
+    expect(provider.continuable).toBe(true)
+    expect(provider.inheritsParentContext).toBe(false)
     await run.dispose()
   })
 

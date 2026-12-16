@@ -2,6 +2,10 @@
    long histories scroll inside the rail instead of compressing marks. */
 .slot {
   position: sticky;
+  /* Measure the actual end gutter after docking and transcript resizing. */
+  margin-inline-start: auto;
+  container-type: inline-size;
+  width: max(0px, calc((100% - var(--dsh-chat-content-width, 100%)) / 2 + var(--chat-side-inset)));
   top: 0;
   z-index: 6;
   height: 0;
@@ -91,7 +95,7 @@
   top: clamp(0px, calc(var(--turn-natural-position) + var(--turn-rail-inset) - var(--turn-scroll-top, 0px) - var(--turn-preview-height) / 2), calc(100% - var(--turn-preview-height)));
   right: calc(100% + 10px);
   box-sizing: border-box;
-  width: min(300px, calc(100cqw - 120px));
+  width: min(300px, calc(100vw - 120px));
   max-height: var(--turn-preview-height);
   overflow: hidden;
   padding: 10px 12px;
@@ -114,7 +118,12 @@
 @keyframes dsh-turn-preview-enter { from { opacity: 0; transform: translateX(4px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes dsh-turn-mark-busy { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
-@container (max-width: 900px) { .slot { display: none; } }
+/* Reserve 12px at the edge, 28px for the hit area and 8px of clear space.
+   The main transcript also exposes a draggable width handle. */
+@container (width < 48px) { .frame { display: none; } }
+@container (width < 74px) {
+  :global([data-conversation-region="chat"]:has([data-width-handle])) .frame { display: none; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .frame, .scroller, .markPosition, .mark::before, .markBusy::before, .preview {

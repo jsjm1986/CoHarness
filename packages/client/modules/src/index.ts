@@ -37,7 +37,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Entry } from '@deepseek-ai/cordis-plugin-loader'
 import { precompressBody, selectVariant } from '@deepseek-ai/dsh-host-webserver'
 import type { IndexInjection, PrecompressedBody } from '@deepseek-ai/dsh-host-webserver'
-import { exactPackageSpecifier, parseDshClient, requiredBootIds, stripClientSuffix } from './client/manifest.ts'
+import { exactPackageSpecifier, parseDshClient, requiredBootIds, requireMainDocument, stripClientSuffix } from './client/manifest.ts'
 import type { WebBootBatch, WebBootBatchPhase, WebBootEntry, WebBootGraph, WebBootRelease } from './client/manifest.ts'
 import { comboRevision, framedHash, renderComboScript } from './combo-script.ts'
 import { RELEASE_COMBO_DIGEST_HEADER } from './release-combos.ts'
@@ -1069,6 +1069,9 @@ export class ClientModuleRegistry extends Service {
 
   private resolveSource(entry: Entry): ClientPackageSource | undefined {
     const loaderName = entry.options.name
+    if ('__unstable_enable_client_isolation' in entry.options) {
+      requireMainDocument(loaderName, entry.options.__unstable_enable_client_isolation)
+    }
     const baseUrl = entry.parent.tree.ctx.baseUrl
     if (baseUrl === undefined) {
       throw new Error(`client-modules: loader entry ${loaderName} has no resolution base URL`)

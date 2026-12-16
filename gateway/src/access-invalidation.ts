@@ -24,6 +24,7 @@ export interface ProjectQuestionAddress {
 /** The authenticated writer generation negotiated on a live execution watch. */
 export type ProjectQuestionWatch = ProjectQuestionAddress & { generation: number }
 
+const verificationChannel = 'harness_verification_changed'
 const questionChannel = 'harness_project_questions'
 function questionKey(address: ProjectQuestionAddress): string {
   return JSON.stringify([address.organizationId, address.projectId, address.runtimeId])
@@ -84,6 +85,12 @@ export interface GatewayAccessMonitor {
    * @returns disposer for this live subscription.
    */
   subscribeProjectQuestions?(address: ProjectQuestionWatch, listener: () => void): () => void
+  /**
+   * Subscribe only while verification is enabled on this node. Listener loss revokes every live watch.
+   * @param listener - withdraw outstanding verification grants on this node.
+   * @returns unsubscription or undefined when disabled.
+   */
+  subscribeVerification?(listener: () => void): (() => void) | undefined
   /** Register cancellation/projection work, awaited before its revision is acknowledged. */
   subscribe(listener: (subject: AccessInvalidationSubject) => void | Promise<void>): () => void
 }
@@ -119,6 +126,7 @@ export function scopeAccessMonitor(monitor: GatewayAccessMonitor, nodeId: Runtim
     ...(monitor.matchesRevision === undefined ? {} : { matchesRevision: (revision: bigint) => monitor.matchesRevision!(revision) }),
     ...(monitor.currentRevision === undefined ? {} : { currentRevision: () => monitor.currentRevision!() }),
     ...(monitor.ensureAtLeast === undefined ? {} : { ensureAtLeast: (revision: bigint) => monitor.ensureAtLeast!(revision) }),
+    ...(monitor.subscribeVerification && { subscribeVerification: monitor.subscribeVerification.bind(monitor) }),
     ...(monitor.subscribeProjectQuestions && { subscribeProjectQuestions: monitor.subscribeProjectQuestions.bind(monitor) }),
     subscribe: listener => monitor.subscribe(subject => subject.nodeId === undefined || subject.nodeId === nodeId ? listener(subject) : undefined),
   }
@@ -145,6 +153,7 @@ function subjects(value: unknown): AccessInvalidationSubject[] {
 /** LISTEN wakes an ordered outbox reader; disconnects cancel admitted traffic immediately. */
 export class PostgresAccessMonitor implements GatewayAccessMonitor {
   private readonly listeners = new Set<(subject: AccessInvalidationSubject) => void | Promise<void>>()
+  private readonly verificationListeners = new Set<() => void>()
   private readonly questionListeners = new Map<string, Set<() => void>>()
   private client: PoolClient | undefined
   private cursor: bigint | undefined
@@ -171,10 +180,11 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
    * @param context - database and organization owned by this Gateway
    * @param pollMs - fallback interval for reconnect attempts and unhealthy catch-up
    * @param listenerPool - reserved listener and outbox connection pool. Omission uses the injected context pool.
+   * @param verification - subscribe to dedicated machine revocations on this node.
    * @param healthyPollMs - reconciliation interval while LISTEN is live and caught up; defaults to pollMs.
    */
   constructor(private readonly context: PostgresRuntimeContext, pollMs: number,
-    private readonly listenerPool: Pool = context.pool, healthyPollMs = pollMs) {
+    private readonly listenerPool: Pool = context.pool, healthyPollMs = pollMs, private readonly verification = false) {
     if (!Number.isSafeInteger(pollMs) || pollMs < 1 || pollMs > 2_147_483_647) throw new Error('invalid access invalidation poll interval')
     if (!Number.isSafeInteger(healthyPollMs) || healthyPollMs < pollMs || healthyPollMs > 2_147_483_647) {
       throw new Error('invalid access invalidation healthy poll interval')
@@ -189,6 +199,12 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
 
   get available(): boolean {
     return this.nodeStatus === 'active' && this.caughtUp && this.client !== undefined && !this.closed && !this.cancelling && !this.unavailable
+  }
+
+  subscribeVerification(listener: () => void): (() => void) | undefined {
+    if (!this.verification) return
+    this.verificationListeners.add(listener)
+    return () => { this.verificationListeners.delete(listener) }
   }
 
   /** @param address - authenticated project allocation. @param listener - live stream hint writer. @returns its disposer. */
@@ -427,6 +443,17 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
     })
     client.on('notification', (notification) => {
       if (notification.channel === 'harness_access_invalidation' && notification.payload === this.context.organizationId) this.wake()
+      if (notification.channel === verificationChannel && this.client === client && notification.payload === this.context.nodeId) {
+        for (const deliver of [...this.verificationListeners]) {
+          try {
+            deliver()
+          } catch {
+            // A failed revocation cannot leave any subscriber with a live grant.
+            this.disconnect()
+            return
+          }
+        }
+      }
       if (notification.channel === questionChannel && notification.payload && this.client === client && this.available) {
         const subscribers = this.questionListeners.get(notification.payload)
         if (subscribers === undefined) return
@@ -441,6 +468,7 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
     })
     await client.query("SELECT set_config('application_name',$1,false)", [`hgw-access:${this.context.nodeName}`])
     await client.query(`LISTEN harness_access_invalidation; LISTEN ${questionChannel}`)
+    if (this.verification) await client.query(`LISTEN ${verificationChannel}`)
     return client
   }
 

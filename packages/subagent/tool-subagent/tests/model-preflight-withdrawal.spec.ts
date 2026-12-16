@@ -54,7 +54,8 @@ it.each(['foreground', 'background', 'continuable'] as const)('cancels pending %
   const resolved = vi.spyOn(ctx.llm, 'resolveCallConfig')
   ctx.subagents.registerProvider({ name: 'preflight-child', inheritsParentContext: false,
     capabilities: { agentOptions: true, agentPreset: false, outputSchema: false, depthLimit: false },
-    prepareContinuable: async () => { starts++; throw new Error('Cancelled metadata must not prepare a continuable child') },
+    continuable: true,
+    prepareMember: async () => { starts++; throw new Error('Cancelled metadata must not prepare a continuable child') },
     start: async () => {
       starts++
       return { id: SessionId('preflight-child'), localAgent: undefined,

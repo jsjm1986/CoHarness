@@ -7,6 +7,14 @@ export type ComputerUseUnavailableReason = 'headless' | 'disabled'
 /** Current provider availability, or current-user confirmation when a desktop policy exists. */
 export type DesktopStatus = DesktopConfirmation | { readonly unavailableReason: ComputerUseUnavailableReason } | null
 
+/** Optional live preview for one explicitly requested Web frame. */
+export interface DesktopPreview {
+  /** Minimum interval before requesting another frame. */
+  intervalMs: number
+  /** Single-window PNG as base64. Omitted on status checks and when no window is selected. */
+  png?: string
+}
+
 /** Live coordinator occupancy of the addressed desktop resource. */
 export interface DesktopOccupancy {
   /** The resource accepts new work; `unavailable` blocks every caller. */
@@ -28,4 +36,6 @@ export interface DesktopConfirmation {
   eligible: boolean
   confirmed: boolean
   occupancy: DesktopOccupancy
+  /** Only present when an installed provider offers private preview to this operator. */
+  preview?: DesktopPreview
 }

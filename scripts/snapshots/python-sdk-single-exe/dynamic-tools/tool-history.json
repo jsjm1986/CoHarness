@@ -45,6 +45,8 @@
             "maxTokens": true
           },
           "tools": [
+            "cordis_inspect",
+            "cordis_inspect_self",
             "create_goal",
             "edit",
             "get_goal",
@@ -104,6 +106,8 @@
             "maxTokens": true
           },
           "tools": [
+            "cordis_inspect",
+            "cordis_inspect_self",
             "create_goal",
             "edit",
             "get_goal",
@@ -178,6 +182,8 @@
             "maxTokens": true
           },
           "tools": [
+            "cordis_inspect",
+            "cordis_inspect_self",
             "create_goal",
             "edit",
             "get_goal",

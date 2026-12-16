@@ -3,13 +3,14 @@
 // assistant answers), pending steering (copy only), context injection,
 // compaction marker, retry disclosure, and unknown-surface JSON rows.
 
+import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import { memo, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import type {
   ModelRetryNode, PendingSubmission, TurnErrorNode, UserMessageNode,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import { isSessionPersistenceFailureMessage } from '@deepseek-ai/dsh-client-runtime/client'
-import { JsonBlock, projectUserText, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconBranchOutline16, JsonBlock, projectUserText, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, MessageImageSource } from '../contract/slots.ts'
 import { CompactionItem } from './CompactionItem.tsx'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
@@ -159,7 +160,7 @@ function UserStyleBubble({
   source?: unknown
   renderMessageImages: ChatNodeOwnerProps['renderMessageImages']
   /** Optional IconActions (or similar) below the bubble; receives the joined text. */
-  actions?: (text: string) => ReactNode
+  actions?: (text: string, attachments: number) => ReactNode
   /** Whether this is the Host-authoritative pre-admission steering projection. */
   pending?: boolean
   /** Exact session mention labels associated by the adjacent recall node. */
@@ -188,7 +189,7 @@ function UserStyleBubble({
           </div>
         )}
         {renderMessageImages({ images, align: 'end' })}
-        {showBubble && <div className={css.bubble}>
+        {showBubble && <div className={css.bubble} data-quote-source={pending || deliveryStatus !== undefined ? undefined : 'user'}>
           {projectUserText(text, referenceLabels, skillNames, 'skill', references, { reveal: t('secret.reveal'), hide: t('secret.hide') })}
           {rest.map((block, i) => <JsonBlock key={i} label={t('message.extraBlock')} payload={block} truncatedLabel={truncated} />)}
         </div>}
@@ -199,7 +200,7 @@ function UserStyleBubble({
           </div>
         )}
       </div>
-      {actions?.(text)}
+      {actions?.(text, images.length + (typeof source === 'object' && source !== null && 'documents' in source && Array.isArray(source.documents) ? source.documents.length : 0))}
     </div>
   )
 }
@@ -275,9 +276,11 @@ export function PendingSubmissionBubble({ submission, renderMessageImages, t }: 
 
 /** User and admitted-steering keyed Chat renderer. */
 export const UserMessageNodeView = memo(function UserMessageNodeView({
-  node, renderMessageImages, openFile, openSkill, t,
-}: ChatNodeViewProps<'user' | 'steering'>) {
+  node, renderMessageImages, openFile, openSkill, t, renderUserActions,
+}: ChatNodeViewProps<'user' | 'steering'> & { renderUserActions?: PropsRenderSlots<'conversation.chat.user-actions'>['renderSlot'] }) {
   const data = node.data
+  const turnStartSeq = node.kind === 'user' && (node.location.kind === 'turn' || node.location.kind === 'step')
+    ? node.location.turn.start?.seq : undefined
   return (
     <UserStyleBubble
       content={data.content}
@@ -287,17 +290,41 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
       {...data.referenceLabels === undefined ? {} : { referenceLabels: data.referenceLabels }}
       {...data.skillNames === undefined ? {} : { skillNames: data.skillNames }}
       t={t}
-      actions={text => (
+      actions={(text, attachmentCount) => (
         <MessageIconActions
           text={text}
           time={data.time}
           clock="start"
+          extraActions={turnStartSeq === undefined ? null : renderUserActions?.('conversation.chat.user-actions', {
+            messageId: data.messageId, text, attachmentCount, turnStartSeq,
+          })}
           t={t}
         />
       )}
     />
   )
 })
+
+/**
+ * Mount the user-only action list. Steering and pending submissions have no
+ * matching turn boundary and share only the bubble renderer.
+ * @param props - durable user event and its child action list.
+ * @returns the rendered message.
+ */
+export function DurableUserMessageNodeView(props: ChatNodeViewProps<'user'> & PropsRenderSlots<'conversation.chat.user-actions'>) {
+  return <UserMessageNodeView {...props} renderUserActions={props.renderSlot} />
+}
+
+/**
+ * Mark the exact inherited prefix in a fork or a seeded child Session.
+ * @param props - localized conversation labels.
+ * @returns a separator following the last inherited event.
+ */
+export function InheritedHistoryNodeView({ t }: ChatNodeViewProps<'inherited-history'>) {
+  return <div className={css.inheritedHistory} role="separator" aria-label={t('message.inheritedHistory')}>
+    <IconBranchOutline16 aria-hidden />{t('message.inheritedHistory')}
+  </div>
+}
 
 /** Injected-context keyed Chat renderer. */
 export const ContextMessageNodeView = memo(function ContextMessageNodeView({ node, useDisclosure, t }: ChatNodeViewProps<'context'>) {

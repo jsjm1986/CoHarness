@@ -10,7 +10,7 @@
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import { bytesToBase64, randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import { addressRuntimeUrl, createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import { addressRuntimeUrl, createSnapshotStore, sessionPersistenceKey } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 // Type-only imports: a plugin-to-plugin value import is a bundle purity
@@ -88,6 +88,12 @@ export interface IConversation {
    * or the session is unavailable before reaching it.
    */
   loadHistoryUntil(targetSeq: number): Promise<boolean>
+  /**
+   * Capture a writer for an interrupted editor in a single Session generation.
+   * @param sessionId - Session that owns the editor.
+   * @returns A function that appends a paragraph if the same authorized composer is still writable.
+   */
+  captureDraftAppender(sessionId: SessionId): (text: string) => boolean
   /**
    * Attach one already-stored user document to a session's composer without
    * uploading a second copy.
@@ -383,12 +389,44 @@ export class ConversationController extends Service implements IConversation {
   }
 
   /**
-   * Attach one durable document to a session's composer as a ready draft.
-   * Existing durable files are referenced by id and are never owned by the
-   * browser draft lifecycle, so removing the composer chip cannot delete them.
-   * @param sessionId - target session id.
-   * @param ref - durable document identity from the manager, user-document service, or a ready composer draft.
-   * @returns true when the composer accepted the document.
+   * Bind an editor to its Session, runtime, and verified account. Retirement
+   * never redirects a late response to a replacement binding or the active tab.
+   * @param sessionId - Session owning the unfinished edit.
+   * @returns Whether the captured composer accepted a non-empty paragraph.
+   */
+  captureDraftAppender(sessionId: SessionId): (text: string) => boolean {
+    const sessions = this.ctx.get('sessions')
+    const binding = sessions?.binding(sessionId)
+    if (sessions === undefined || binding === undefined) return () => false
+    const owner = (): string | undefined => {
+      const connection = this.ctx.get('connection') as ConnectionHandle | undefined
+      const host = binding.hostDescription ?? connection?.hostDescription
+      const required = host === undefined ? false : host.getSnapshot()?.executionAuthorityRequired
+      const account = this.ctx.get('projectUiPolicy')?.getSnapshot().verifiedAccountId
+      if (connection?.documentIdentity !== undefined && connection.documentIdentity.principalId !== account) return undefined
+      return sessionPersistenceKey(sessions, sessionId, required, account)
+    }
+    const captured = owner()
+    const nodeId = sessions.runtimeIdentityFor?.(sessionId)?.nodeId
+    return (text) => {
+      if (this.disposed || text.trim() === '' || captured === undefined) return false
+      const current = sessions.binding(sessionId)
+      if (current?.ctx !== binding.ctx || current.session !== binding.session || owner() !== captured
+        || sessions.runtimeIdentityFor?.(sessionId)?.nodeId !== nodeId
+        || sessions.list.getSnapshot().byId[sessionId]?.executionRestriction === 'recovery-read-only'
+        || !this.canAttachDocument(sessionId)) return false
+      const shell = this.input.for(binding.ctx)
+      const draft = shell.state.getSnapshot().draft
+      const next = draft === '' ? text : draft + '\n\n' + text
+      shell.setDraft(next)
+      return shell.state.getSnapshot().draft === next
+    }
+  }
+
+  /**
+   * Check write access and whether the composer can accept an edit.
+   * @param sessionId - Session owning the composer.
+   * @returns Whether an attachment or recovered text can be inserted.
    */
   canAttachDocument(sessionId: SessionId): boolean {
     if (this.disposed) return false
@@ -403,6 +441,14 @@ export class ConversationController extends Service implements IConversation {
     return phase !== 'adjudicating' && phase !== 'submitting'
   }
 
+  /**
+   * Attach one durable document to a session's composer as a ready draft.
+   * Existing durable files are referenced by id and are never owned by the
+   * browser draft lifecycle, so removing the composer chip cannot delete them.
+   * @param sessionId - target session id.
+   * @param ref - durable document identity from the manager, user-document service, or a ready composer draft.
+   * @returns true when the composer accepted the document.
+   */
   attachDocument(sessionId: SessionId, ref: Pick<UserDocRef, 'docId' | 'name' | 'bytes' | 'mediaType'>): boolean {
     if (!this.canAttachDocument(sessionId)) return false
     if (this.disposed) return false

@@ -188,6 +188,7 @@ describe('ACP prompt lifecycle', () => {
 
     await expect(harness.client.prompt({ sessionId, prompt: [{ type: 'text', text: 'go' }] }))
       .rejects.toThrow(/turn failed: turn start unavailable/)
+    expect(agent.inbox.nextTurn).toHaveLength(0)
     vi.restoreAllMocks()
   })
 
@@ -399,6 +400,9 @@ describe('ACP prompt lifecycle', () => {
       source: { kind: 'test' },
     }))
     await agent.whenIdle()
+    const [returned] = agent.inbox.nextTurn
+    expect(returned?.content).toEqual([{ type: 'text', text: 'unrelated work' }])
+    expect(agent.inbox.remove(returned!.id)).toBe(true)
     releaseValidation.resolve(undefined)
 
     await expect(prompt).resolves.toEqual({ stopReason: 'end_turn' })
@@ -634,5 +638,6 @@ describe('ACP prompt lifecycle', () => {
 
     await expect(harness.client.prompt({ sessionId, prompt: [{ type: 'text', text: 'go' }] }))
       .rejects.toThrow(/turn failed: pre-step exploded/)
+    expect(harness.ctx.agents.get(SessionId(sessionId))?.inbox.nextTurn).toHaveLength(0)
   })
 })

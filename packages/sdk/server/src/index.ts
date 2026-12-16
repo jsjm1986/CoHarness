@@ -12,6 +12,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Readable, Writable } from 'node:stream'
 import Schema from '@deepseek-ai/schemastery'
+import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
+import { observeRuntime, type RuntimeProcessEvents } from './process-events.ts'
 import { JsonRpcLineTransport } from '@deepseek-ai/dsh-sdk-protocol'
 import { HarnessSdkJsonRpcServer } from './server.ts'
 
@@ -20,12 +22,16 @@ export * from './server.ts'
 export const name = 'sdk-jsonrpc-server'
 // The optional LLM seam is read with ctx.get() during initialize; the
 // working-directory handlers require their service at activation.
-export const inject = ['agents', 'workingDirectory']
+export const inject = ['agents']
 
 /** JSON-RPC deployment config plus runtime-only test hooks. */
 export interface JsonRpcConfig {
   /** Report max-token turn/subagent termination as a successful SDK result. */
   maxTokensAsSuccess?: boolean
+  /** Maximum wait for first MCP connection attempts before initialize returns. Zero skips the wait. */
+  startupWaitMs?: number
+  /** Process event source for runtime disposal diagnostics. Defaults to the host process. */
+  processEvents?: RuntimeProcessEvents
   /** Transport input override; production uses `process.stdin`. */
   input?: Readable
   /** Transport output override; production uses `process.stdout`. */
@@ -50,6 +56,7 @@ export interface JsonRpcConfig {
 
 export const Config: Schema<JsonRpcConfig> = Schema.object({
   maxTokensAsSuccess: Schema.boolean().default(false),
+  startupWaitMs: Schema.natural().max(MAX_TIMER_DELAY_MS).default(0),
   maxLineBytes: Schema.natural().min(1).default(1 * 1024 * 1024),
   maxPendingRequests: Schema.natural().min(1).default(1_000),
   maxConcurrentIncoming: Schema.natural().min(1).default(100),
@@ -67,7 +74,7 @@ export const Config: Schema<JsonRpcConfig> = Schema.object({
  */
 export function apply(ctx: Context, config: JsonRpcConfig): void {
   // Cordis applies the schema default before invoking the plugin.
-  const resolvedConfig = config as JsonRpcConfig & { maxTokensAsSuccess: boolean }
+  const resolvedConfig = config as JsonRpcConfig & { maxTokensAsSuccess: boolean; startupWaitMs: number }
   // Protocol shutdown owns the complete runtime process, so it must await the
   // root lifecycle (including persistence) before exiting.
   const rootFiber = ctx.root.fiber
@@ -86,6 +93,8 @@ export function apply(ctx: Context, config: JsonRpcConfig): void {
   })
   const server = new HarnessSdkJsonRpcServer(ctx, transport, {
     maxTokensAsSuccess: resolvedConfig.maxTokensAsSuccess,
+    startupWaitMs: resolvedConfig.startupWaitMs,
+    runtime: observeRuntime(ctx, rootFiber, config.processEvents ?? process, input),
     ...(config.maxSessions === undefined ? {} : { maxSessions: config.maxSessions }),
     ...(config.maxPromptBytes === undefined ? {} : { maxPromptBytes: config.maxPromptBytes }),
     ...(config.maxPromptBlocks === undefined ? {} : { maxPromptBlocks: config.maxPromptBlocks }),

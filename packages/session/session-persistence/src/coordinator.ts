@@ -1460,16 +1460,19 @@ export class PersistenceCoordinator<TornMarker = unknown> {
       // its collision as corruption. Callers converging on a live id turn this
       // refusal into the live view or the "while it is live" conflict.
       if (this.ctx.sessions.get(id) !== undefined) throw new SessionAlreadyExistsError(id)
-      const session = this.ctx.sessions.prepare(id, {
+      const data = this.ctx.get('sessionData')
+      if (data === undefined) throw new Error('session data provider is not mounted')
+      const session = this.ctx.sessions.prepare(data.restore(id, {
         seed: balanced,
         meta: currentMeta,
         inheritedEventCount: currentInheritedEventCount,
         eventState: 'detached',
-      })
+      }))
       const inspection: SessionInspection = Object.freeze({
         meta: session.header,
         inheritedEventCount: session.inheritedEventCount,
         events: Object.freeze(balanced),
+        ...closers.length === 0 ? {} : { persistedEventCount: SessionLogOffset(storedEvents.length) },
       })
       return {
         inspection,

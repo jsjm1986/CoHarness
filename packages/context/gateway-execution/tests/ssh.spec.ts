@@ -1,4 +1,7 @@
 /** Managed SSH resolution binds the live caller, the revocation epoch, and per-mount lifetimes. */
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { GatewayRuntime, GatewayRequestPrincipal } from '@deepseek-ai/dsh-gateway-runtime'
 import { GatewaySshAuthorization } from '../src/ssh.ts'
@@ -151,4 +154,27 @@ it('notifies live listeners that disposal revoked every mount', () => {
   f.service.onInvalidated((subject) => { seen.push(subject) })
   f.service.dispose()
   expect(seen).toEqual([{}])
+})
+
+it('isolates dedicated task grants from personal SSH, credential references, stale actors and subsequent revocations', async () => {
+  const f = fixture()
+  const personal = fixture({ kind: 'user', id: 12 })
+  const { host, node, helper, helperHash, workspace } = config
+  const response = {
+    userId: 12, verificationId: '4c51c6e8-657b-4ffd-bdfa-18482586b12a', revision: '2', config: { host, node, helper, helperHash, workspace },
+    verificationTasks: [{ name: 'unit', argv: ['npm', 'test'] }],
+  }
+  const input = { agent: { id: SessionId('test') } as Agent, callId: 'call' as ToolCallId, action: 'verify' as const }
+  const resolve = vi.fn(async () => ({ actor: 12, response }))
+  await expect(personal.service.verification(7, input, f.signal, resolve)).rejects.toMatchObject({ code: 'ssh/forbidden' })
+  expect(resolve).not.toHaveBeenCalled()
+  for (const value of [{ ...response, userId: 13 }, { ...response, config }, { ...response, verificationTasks: [] }]) {
+    await expect(f.service.verification(7, input, f.signal, async () => ({ actor: 12, response: value }))).rejects.toMatchObject({ code: 'ssh/forbidden' })
+  }
+  const authorized = await f.service.verification(7, input, f.signal, resolve)
+  expect(resolve).toHaveBeenCalledWith({ targetId: 7, sessionId: 'test', callId: 'call', action: 'verify' }, expect.any(AbortSignal))
+  expect(authorized).toMatchObject({ verificationId: response.verificationId, verificationTasks: response.verificationTasks })
+  expect(f.request).not.toHaveBeenCalled()
+  f.service.invalidate({ userId: 12 })
+  expect(authorized.signal.aborted).toBe(true)
 })

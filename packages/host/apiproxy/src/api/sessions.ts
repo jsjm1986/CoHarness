@@ -544,7 +544,7 @@ export interface SessionsApi {
    * directly, or the nearest workspace-owning ancestor when the source is a
    * subagent.
    */
-  fork(request: RpcRequest<{ sessionId: SessionId; atSeq?: number }>):
+  fork(request: RpcRequest<{ sessionId: SessionId; atSeq?: number; forkPurpose?: 'sidechat' }>):
   Promise<RpcResponse<{ sessionId: SessionId }>>
 
   /**

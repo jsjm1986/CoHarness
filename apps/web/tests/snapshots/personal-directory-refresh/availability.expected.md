@@ -17,6 +17,49 @@
     - img
     - heading "No tasks yet. Tasks created in your sessions appear here." [level=2]
     - button "New automation task"
+  - region "Recommended":
+    - heading "Recommended" [level=2]
+    - list:
+      - listitem:
+        - button "Daily brief":
+          - text: Daily brief Recent changes in the workspace and what needs follow-up, with what to do first today.
+          - img
+          - text: Weekdays at 9:00
+      - listitem:
+        - button "Weekly review":
+          - text: Weekly review Your work in the workspace this week, with loose ends and what to do first next week.
+          - img
+          - text: Fridays at 16:00
+      - listitem:
+        - button "Issue scan":
+          - text: Issue scan Sort new issues into bugs, requests, and questions, and flag duplicates and ones that need a reply.
+          - img
+          - text: Weekdays at 10:00
+      - listitem:
+        - button "Plugin compatibility check":
+          - text: Plugin compatibility check When a new DSH version ships, check whether installed and self-made plugins need changes.
+          - img
+          - text: Daily at 10:00
+      - listitem:
+        - button "Topic and paper tracking":
+          - text: Topic and paper tracking Search for news and new arXiv papers on chosen topics and list the key points.
+          - img
+          - text: Daily at 9:00
+      - listitem:
+        - button "Branch and worktree cleanup":
+          - text: Branch and worktree cleanup List local branches and worktrees whose pull requests merged or closed, and delete them after confirmation.
+          - img
+          - text: Fridays at 17:00
+      - listitem:
+        - button "Weather and travel":
+          - text: Weather and travel Weather for today and the next three days, with a note when an umbrella or warmer clothes are needed.
+          - img
+          - text: Daily at 7:30
+      - listitem:
+        - button "Weekly workout plan":
+          - text: Weekly workout plan Plan next week's workouts around your goals and training days.
+          - img
+          - text: Sundays at 20:00
   - list "Task catalog"
 
 ## Explicit refresh while offline
@@ -58,6 +101,49 @@
     - img
     - heading "No tasks yet. Tasks created in your sessions appear here." [level=2]
     - button "New automation task"
+  - region "Recommended":
+    - heading "Recommended" [level=2]
+    - list:
+      - listitem:
+        - button "Daily brief":
+          - text: Daily brief Recent changes in the workspace and what needs follow-up, with what to do first today.
+          - img
+          - text: Weekdays at 9:00
+      - listitem:
+        - button "Weekly review":
+          - text: Weekly review Your work in the workspace this week, with loose ends and what to do first next week.
+          - img
+          - text: Fridays at 16:00
+      - listitem:
+        - button "Issue scan":
+          - text: Issue scan Sort new issues into bugs, requests, and questions, and flag duplicates and ones that need a reply.
+          - img
+          - text: Weekdays at 10:00
+      - listitem:
+        - button "Plugin compatibility check":
+          - text: Plugin compatibility check When a new DSH version ships, check whether installed and self-made plugins need changes.
+          - img
+          - text: Daily at 10:00
+      - listitem:
+        - button "Topic and paper tracking":
+          - text: Topic and paper tracking Search for news and new arXiv papers on chosen topics and list the key points.
+          - img
+          - text: Daily at 9:00
+      - listitem:
+        - button "Branch and worktree cleanup":
+          - text: Branch and worktree cleanup List local branches and worktrees whose pull requests merged or closed, and delete them after confirmation.
+          - img
+          - text: Fridays at 17:00
+      - listitem:
+        - button "Weather and travel":
+          - text: Weather and travel Weather for today and the next three days, with a note when an umbrella or warmer clothes are needed.
+          - img
+          - text: Daily at 7:30
+      - listitem:
+        - button "Weekly workout plan":
+          - text: Weekly workout plan Plan next week's workouts around your goals and training days.
+          - img
+          - text: Sundays at 20:00
   - list "Task catalog"
 
 Explicit refresh and retry did not prepare another Runtime.

@@ -6,6 +6,8 @@ export const MODEL_MODALITIES = ['text', 'image'] as const
 /** One supported request modality. */
 export type ModelModality = typeof MODEL_MODALITIES[number]
 
+import { protocolReasoningLevels } from './protocol-rules.ts'
+
 /** Canonical thinking levels understood by the pi-ai adapter. */
 export const THINKING_LEVELS = [
   'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max',
@@ -71,13 +73,15 @@ export function acceptsImages(value: unknown): boolean {
  * checks. A declaration must offer at least one level beyond `off`; `off` may
  * be omitted, and only its wire value may be empty (`null`).
  * @param value - raw `reasoningEfforts` field.
+ * @param protocol - selected provider protocol when known.
  * @returns whether the value is accepted by the adapter's model resolver.
  */
-export function validReasoningEfforts(value: unknown): boolean {
+export function validReasoningEfforts(value: unknown, protocol?: string): boolean {
   if (value === undefined || value === false) return true
   if (!isCapabilityRecord(value)) return false
   const keys = Object.keys(value)
-  if (keys.length === 0 || !keys.every(key => (THINKING_LEVELS as readonly string[]).includes(key))) return false
+  const { levels, levelsOnly } = protocolReasoningLevels(protocol, THINKING_LEVELS)
+  if (keys.length === 0 || !keys.every(key => levels.includes(key) && (!levelsOnly || key === value[key]))) return false
   let hasThinkingLevel = false
   for (const key of keys) {
     const wire = value[key]

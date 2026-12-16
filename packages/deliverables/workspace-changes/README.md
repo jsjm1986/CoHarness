@@ -39,7 +39,7 @@ The shipped Web bundle mounts this plugin. Mount it in any composition with `fs`
 |---|---|---|
 | `storageRoot` | `DSH_HOME/workspace-reviews` | Private persistent review directory; move existing artifacts under a stopped-writers maintenance window when changing it |
 | `maxReviewBytes` | `67108864` | Maximum serialized bytes per review; read and publication limits, and required free-space reserve before execution |
-| `timeoutMs` | `30000` | Milliseconds one git command may run before recording fails and the turn stops |
+| `timeoutMs` | `3000` | Milliseconds one git command may run before recording fails and the turn stops |
 | `outputMaxBytes` | `8388608` | Bytes of git output retained per command; a larger diff listing fails recording and stops the turn |
 | `maxFiles` | `500` | Maximum files carried by one summary; `total` still reports the complete count |
 | `maxFileBytes` | `2097152` | Bytes a file may hold to be captured around a file-tool edit or read from a snapshot for its comparison; a larger file gets no comparison, and one captured around a file-tool edit is also listed without counts |
@@ -54,6 +54,8 @@ For a local workspace, the recorder checks the canonical directory and its ances
 For SSH workspaces, Git, private indexes and snapshot objects belong to the remote execution target. File captures use bounded, version-checked `fs` reads. The complete comparison is copied to Host-owned durable storage before its announcement; later remote edits or recorder disposal cannot change it. Remote scratch cleanup still finishes before releasing the connection, and an unreachable target reports cleanup failure.
 
 Each file carries its recorded `path` and sortable `display` label. Paths inside the working directory remain relative; labels may use `../`, `~`, or absolute paths outside it. `await ctx.workspaceChanges.summary(sessionId, seq)` resolves the announcement through the live recorder or a bounded persisted event read. `diff(sessionId, seq, index, signal)` serves the stored text hunks, `binary`, or `oversized` result at the original file index. Text comparisons retain three context lines and mark timeout-driven whole-file replacement as `coarse`. Reads verify the content digest, Session owner, and summary-to-diff indices; the authenticated RPC separately rechecks Session and path access.
+
+A verification consumer can call `enableVerification()` and release its registration on unload. While enabled, the recorder writes an optional, digest-checked `.verification` file beside each review. It binds end-of-turn SHA-256 text hashes and deletions to the Session creation time, original review ID and exact announcing event. The review bytes, content ID and Session event remain unchanged. The Host checks the recorded ownership and file ordering before returning fingerprints. Missing evidence, binary content and oversized files cannot authorize a transfer. Permanent Session deletion removes these files with the reviews.
 
 -----
 

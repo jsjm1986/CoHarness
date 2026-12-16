@@ -18,12 +18,13 @@ import type {} from '@deepseek-ai/dsh-experimental-client-ui-forge/remote'
 import type { ForgeReviewThread } from '@deepseek-ai/dsh-experimental-forge/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { RemoteResult, TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
-import type { ForgeChangeRequestListState, ForgeChangeRequestStatesFrame, ForgePanelChangeRequest } from '../types.ts'
+import type { ForgeChangeRequestListState, ForgeChangeRequestStatesFrame, ForgePanelChangeRequest, ForgeWriteFrame, ForgeWriteTarget } from '../types.ts'
 import { ReviewQueue } from './review-queue.ts'
 import { ViewedFiles } from './viewed-files.ts'
 import type { SettingsFormScope } from './settings-form/form-model.ts'
 import { formatReviewComment, type ReviewSelection } from './review.ts'
 import { formatThreadQuote } from './review-threads.ts'
+import { WriteConfirmation, type WriteConfirmationInjected } from './WriteConfirmation.tsx'
 import { ActionToast } from './ActionToast.tsx'
 import { CHANGES_ID, changesDefinition } from './changes-address.ts'
 import { createChangesStore } from './changes-store.ts'
@@ -88,6 +89,16 @@ interface SessionStores {
 function registerUi(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'forge-panel: dictionaries')
   const t = ctx.locale.bind(NS)
+  const prompts = createStreamSource<ForgeWriteFrame, ForgeWriteFrame | null>({
+    connectionLocal: true,
+    open: signal => ctx.remote.forgePanel.writeConfirmations(signal),
+    subscribeReset: listener => ctx.on('connection/reset', listener),
+  }, null, (_, frame) => frame)
+  ctx.effect(() => () => { prompts.close() }, 'forge-panel: write confirmations')
+  const target = (url: string): ForgeWriteTarget => {
+    const current = prompts.observable.getSnapshot().state
+    return current === null ? url : { url, channel: current.channel }
+  }
   const notices = createNoticeSource()
   const lifetime = new AbortController()
   ctx.effect(() => () => { lifetime.abort() })
@@ -208,6 +219,15 @@ function registerUi(ctx: Context): void {
     const store = storesOf(sessionId)
     return {
       hooks: { panel: store.panel.hooks.panel, host, locale },
+      reviews: {
+        open: (query, signal) => ctx.remote.forgePanel.reviewLists(query, signal),
+        refresh: async () => { settled(await ctx.remote.forgePanel.reviewRefresh(), 'toast.refreshFailed') },
+        attach: async url => settled(await ctx.remote.forgePanel.track(sessionId, url), 'toast.refreshFailed'),
+        stage: async url => settled(await ctx.remote.forgePanel.reviewStage(sessionId, url), 'toast.refreshFailed'),
+        description: (url, signal) => ctx.remote.forgePanel.reviewDescription(url, signal),
+        activity: (url, signal) => ctx.remote.forgePanel.reviewActivity(url, signal),
+        comment: async (url, body) => settled(await ctx.remote.forgePanel.reviewComment(target(url), body), 'toast.refreshFailed'),
+      },
       reconnect: store.panel.reconnect,
       refresh: async () => {
         settled(await ctx.remote.forgePanel.refresh(sessionId), 'toast.refreshFailed')
@@ -219,27 +239,27 @@ function registerUi(ctx: Context): void {
         return result.value
       },
       markReady: async (entry) => {
-        const result = await ctx.remote.forgePanel.markReady(sessionId, entry.url)
+        const result = await ctx.remote.forgePanel.markReady(sessionId, target(entry.url))
         if (result.ok) notices.report('toast.markedReady', { tone: 'success', params: { name: nameOf(entry) } })
         else if (result.error.code === 'forgePanel/action-unknown') reportUnknown(entry)
         else notices.report('toast.markReadyFailed', { params: { message: result.error.message } })
       },
       merge: async (entry, request) => {
-        const result = await ctx.remote.forgePanel.merge(sessionId, entry.url, request.method, request.headSha)
+        const result = await ctx.remote.forgePanel.merge(sessionId, target(entry.url), request.method, request.headSha)
         if (result.ok) notices.report('toast.merged', { tone: 'success', params: { name: nameOf(entry) } })
         else if (result.error.code === 'forgePanel/stale-head') notices.report('toast.mergeStale', { params: { name: nameOf(entry) } })
         else if (result.error.code === 'forgePanel/action-unknown') reportUnknown(entry)
         else notices.report('toast.mergeFailed', { params: { message: result.error.message } })
       },
       rerunChecks: async (entry, request) => {
-        const result = await ctx.remote.forgePanel.rerunChecks(sessionId, entry.url, request)
+        const result = await ctx.remote.forgePanel.rerunChecks(sessionId, target(entry.url), request)
         if (result.ok) notices.report('toast.rerunRequested', { tone: 'success', params: { name: nameOf(entry) } })
         else if (result.error.code === 'forgePanel/stale-head') notices.report('toast.rerunStale', { params: { name: nameOf(entry) } })
         else if (result.error.code === 'forgePanel/action-unknown') reportUnknown(entry)
         else notices.report('toast.rerunFailed', { params: { message: result.error.message } })
       },
       requestReviews: async (entry, reviewers) => {
-        const result = await ctx.remote.forgePanel.requestReviews(sessionId, entry.url, reviewers)
+        const result = await ctx.remote.forgePanel.requestReviews(sessionId, target(entry.url), reviewers)
         const login = reviewers.map(reviewer => reviewer.login).join(', ')
         if (result.ok) notices.report('toast.reviewRequested', { tone: 'success', params: { name: nameOf(entry), login } })
         else if (result.error.code === 'forgePanel/action-unknown') reportUnknown(entry)
@@ -251,7 +271,7 @@ function registerUi(ctx: Context): void {
         return result.value
       },
       updateBranch: async (entry, request) => {
-        const result = await ctx.remote.forgePanel.updateBranch(sessionId, entry.url, request.method, request.headSha)
+        const result = await ctx.remote.forgePanel.updateBranch(sessionId, target(entry.url), request.method, request.headSha)
         if (result.ok) notices.report('toast.branchUpdated', { tone: 'success', params: { name: nameOf(entry) } })
         else if (result.error.code === 'forgePanel/stale-head') notices.report('toast.branchUpdateStale', { params: { name: nameOf(entry) } })
         else if (result.error.code === 'forgePanel/action-unknown') reportUnknown(entry)
@@ -274,21 +294,36 @@ function registerUi(ctx: Context): void {
     return {
       keyedHooks: { panel: visibility => visibility === 'visible' ? store.panel.hooks.panel : undefined },
       reconnect: store.panel.reconnect,
+      localWrite: async (write, path, refresh) => {
+        const result = await ctx.remote.forgePanel.localWrite(sessionId, write)
+        refresh()
+        if (!settled(result, 'local.failed') || !result.ok) return
+        const tree = result.value.undo
+        const paths = write.kind === 'stage' || write.kind === 'restore' ? write.files.map(file => file.path) : write.paths
+        notices.report('local.changed', { tone: 'success', params: { path }, ...tree === null ? {} : {
+          undo: () => {
+            void ctx.remote.forgePanel.localWrite(sessionId, { kind: 'reindex', tree, paths }).then((restored) => {
+              settled(restored, 'toast.undoFailed')
+              refresh()
+            })
+          },
+        } })
+      },
       localDiff: (scope, signal) => ctx.remote.forgePanel.localDiff(sessionId, scope, signal),
-      diffBases: (query, signal) => ctx.remote.forgePanel.diffBases(sessionId, query, signal),
+      diffBases: (query, signal) => ctx.remote.forgePanel.diffBases(sessionId, null, query, signal),
       localText: (scope, path) => ctx.remote.forgePanel.localText(sessionId, scope, path),
-      localCommits: (base, signal) => ctx.remote.forgePanel.localCommits(sessionId, base, signal),
+      localCommits: (base, signal) => ctx.remote.forgePanel.localCommits(sessionId, null, base, signal),
       changeRequestDiff: (url, commits, signal) => ctx.remote.forgePanel.changeRequestDiff(sessionId, url, commits, signal),
       changeRequestCommits: (url, signal) => ctx.remote.forgePanel.changeRequestCommits(sessionId, url, signal),
       viewedFiles: store.viewed,
-      changeRequestViewed: (url, headSha, signal) => ctx.remote.forgePanel.changeRequestViewed(sessionId, url, headSha, signal),
-      setFileViewed: (url, request) => ctx.remote.forgePanel.setFileViewed(sessionId, url, request),
+      changeRequestViewed: (url, headSha, signal) => ctx.remote.forgePanel.changeRequestViewed(sessionId, url, headSha, false, signal),
+      setFileViewed: (url, request) => ctx.remote.forgePanel.setFileViewed(sessionId, target(url), request),
       changeRequestText: (url, commit, path) => ctx.remote.forgePanel.changeRequestText(sessionId, url, commit, path),
       addReviewToInput: selection => addReviewToInput(sessionId, selection),
       addThreadToInput: (thread, url, range) => addThreadToInput(sessionId, thread, url, range),
       changeRequestReview: (url, headSha, fresh, signal) =>
         ctx.remote.forgePanel.changeRequestReview(sessionId, url, headSha, fresh, signal),
-      changeRequestReviewWrite: (url, write) => ctx.remote.forgePanel.changeRequestReviewWrite(sessionId, url, write),
+      changeRequestReviewWrite: (url, write) => ctx.remote.forgePanel.changeRequestReviewWrite(sessionId, target(url), write),
       reviewQueue: ({ id, signal }) => {
         let queue = store.reviews.get(signal)
         if (queue === undefined) {
@@ -307,7 +342,7 @@ function registerUi(ctx: Context): void {
         }
         return queue
       },
-      submitReview: (url, request) => ctx.remote.forgePanel.submitReview(sessionId, url, request),
+      submitReview: (url, request) => ctx.remote.forgePanel.submitReview(sessionId, target(url), request),
       openLink,
       copyPath,
       createChangeRequest: () => { createChangeRequest(sessionId) },
@@ -324,8 +359,8 @@ function registerUi(ctx: Context): void {
       stop: () => {
         void ctx.remote.forgePanel.stopCreation(sessionId).then(result => settled(result, 'toast.worktreeFailed'))
       },
-      retry: () => {
-        void ctx.remote.forgePanel.retryWorktree(sessionId).then(result => settled(result, 'toast.worktreeFailed'))
+      retry: (fetch = true) => {
+        void ctx.remote.forgePanel.retryWorktree(sessionId, fetch).then(result => settled(result, 'toast.worktreeFailed'))
       },
       withdraw: () => {
         void ctx.remote.forgePanel.cancelWorktree(sessionId).then(result => settled(result, 'toast.worktreeFailed'))
@@ -341,11 +376,14 @@ function registerUi(ctx: Context): void {
     const store = storesOf(sessionId)
     return {
       hooks: { panel: store.panel.hooks.panel },
-      request: async from => settled(await ctx.remote.forgePanel.requestWorktree(sessionId, from), 'toast.worktreeFailed', worktreeCodes),
+      request: async (from, name) => settled(await ctx.remote.forgePanel.requestWorktree(sessionId, from, name ?? null), 'toast.worktreeFailed', worktreeCodes),
       cancel: async () => settled(await ctx.remote.forgePanel.cancelWorktree(sessionId), 'toast.worktreeFailed', worktreeCodes),
       branches: async () => {
-        const result = await ctx.remote.forgePanel.branches(sessionId)
-        return settled(result, 'toast.branchesFailed') && result.ok ? result.value : undefined
+        const result = await ctx.remote.forgePanel.worktreeBases(sessionId, '')
+        if (!settled(result, 'toast.branchesFailed') || !result.ok) return undefined
+        const { current, defaults, local, remotes } = result.value
+        const ordered = [...current === null ? [] : [current], ...defaults, ...local, ...remotes.flatMap(group => group.branches)]
+        return { current: current?.ref ?? null, branches: [...new Set(ordered.map(branch => branch.ref))] }
       },
     }
   }
@@ -397,6 +435,18 @@ function registerUi(ctx: Context): void {
     name: 'shell.overlay', id: 'forge-panel.toast', locale: NS,
     inject: () => ({ hooks: notices.hooks, dismiss: notices.dismiss }),
   }, ActionToast))
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay', id: 'forge-panel.confirm', locale: NS,
+    inject: (): WriteConfirmationInjected => ({
+      hooks: { prompt: prompts.observable },
+      answer: async (id, accepted) => {
+        const current = prompts.observable.getSnapshot().state
+        if (current?.prompt?.id !== id) return false
+        const result = await ctx.remote.forgePanel.answerWrite(current.channel, id, accepted)
+        return result.ok && result.value
+      },
+    }),
+  }, WriteConfirmation))
   // One stream of change request states serves every Session row while any row reads it.
   const states = createStreamSource<ForgeChangeRequestStatesFrame, ReadonlyMap<string, ForgeChangeRequestListState>>({
     open: signal => ctx.remote.forgePanel.changeRequestStates(signal),

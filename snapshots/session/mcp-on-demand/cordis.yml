@@ -1,0 +1,11 @@
+- insert:
+    - id: mcp-demo
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: demo
+        transport: streamable-http
+        url: !!js process.env.DSH_MCP_DEMO_URL
+        toolLoading: on-demand
+        failOnStartupError: true
+        reconnect:
+          enabled: false

@@ -1,6 +1,6 @@
 /** Current-profile plugin and bundle management over shared dsh plugin operations. */
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -10,10 +10,11 @@ import type { Entry, EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import z from '@deepseek-ai/schemastery'
 import { TypertRemoteService, Remote, RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
-import { pluginEntryId, readRuntimePluginEntries } from '@deepseek-ai/dsh-host-plugin-inventory'
+import { installPluginReference } from './plugin-reference.ts'
+import { pluginEntryId, readPluginInventory, readRuntimePluginEntries } from '@deepseek-ai/dsh-host-plugin-inventory'
 import {
   readPluginMeta, readProfileManifest, resolveBundleDir, loadOverlayPatches, composeEntries,
-  readProfilePatches, OPTIONAL_BUNDLES, bundlePatchPaths,
+  readProfilePatches, readConfigLayers, PROFILE_PATCH_FILENAME, OPTIONAL_BUNDLES, bundlePatchPaths,
   evaluatePluginCompatibility, readProfileCompatibility, readProfileVersionExemptions,
   setProfileVersionExemption, PROFILE_COMPATIBILITY_FILENAME, ResolutionRestartRequired,
 } from '@deepseek-ai/dsh-app-boot'
@@ -283,6 +284,23 @@ export class PluginManager extends TypertRemoteService {
       if (this.inventoryTimer !== undefined) clearTimeout(this.inventoryTimer)
       await Promise.allSettled([...this.packageOperations, this.syncTail])
     }, 'plugin-manager: package cancellation')
+    ctx.effect(() => installPluginReference(ctx, {
+      listBundles: async (names) => {
+        await this.authorize('read')
+        return this.readBundles(new Set(names))
+      },
+      readInventory: async () => {
+        await this.authorize('read')
+        return readPluginInventory(ctx)
+      },
+      confirmRead: async () => {
+        await this.authorize('read')
+        this.abort.signal.throwIfAborted()
+        return this.authorizationRequired || ctx.get('pluginManagementAuthorization') !== undefined ? 'managed' : 'local'
+      },
+      bundleDir: name => resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir),
+      profile: this.profile,
+    }), 'plugin-manager: plugin references')
     // Startup and every burst of loader-entry transitions report one settled
     // inventory, so spaces that never open the manager still become visible.
     ctx.on('internal/status', (fiber) => {
@@ -400,7 +418,7 @@ export class PluginManager extends TypertRemoteService {
   }
 
   /** Read the profile's bundle composition; the caller checked authorization already. */
-  private async readBundles(): Promise<BundleInfo[]> {
+  private async readBundles(only?: ReadonlySet<string>): Promise<BundleInfo[]> {
     const manifest = readProfileManifest('dsh', this.profile.dir)
     const exemptions = readProfileVersionExemptions(this.profile.dir)
     const selected = manifest.dsh?.profile?.bundles ?? []
@@ -410,6 +428,7 @@ export class PluginManager extends TypertRemoteService {
     const names = [...new Set([...selected, ...dependencies, ...Object.keys(installation.dependencies ?? {})])]
     const bundles: BundleInfo[] = []
     for (const name of names) {
+      if (only !== undefined && !only.has(name)) continue
       const installed = dependencies.includes(name)
       const optional = OPTIONAL_BUNDLES.includes(name)
       const enabled = selected.includes(name)
@@ -657,8 +676,8 @@ export class PluginManager extends TypertRemoteService {
     return { config: options.config ?? null, ...(schema === undefined ? {} : { schema: schema as PluginConfigValue }) }
   }
 
-  /** Replace one plugin row's config in the profile patch, validated against its schema.
-   * `config: null` clears all matching profile config overrides so composition defaults apply. The loader
+  /** Validate and replace the effective plugin config. Only a local host can edit a shared home override.
+   * `config: null` clears matching overrides in the selected file so composition defaults apply. The loader
    * rejects a failing schema at reload as well; validating here first reports a
    * readable error instead of a broken reload.
    * @param id Loader entry identity returned by listPlugins.
@@ -684,7 +703,19 @@ export class PluginManager extends TypertRemoteService {
           if (verdict.issues !== undefined && verdict.issues.length > 0) throw new ManagementFailure('invalid-config')
         }
       }
-      await writePluginConfig(this.profile.patchPath, row.patchId, row.moduleName, config)
+      const saved = await withFileLock(join(this.profile.home, PROFILE_PATCH_FILENAME), async () => {
+        await this.authorize()
+        const layers = readConfigLayers(this.profile)
+        const source = layers.source(row.patchId, row.moduleName)
+        if (source === 'overlay') return false
+        if (source === 'home' && this.ownerContext.get('pluginManagementAuthorization') !== undefined) {
+          throw new ManagementFailure('unaddressable')
+        }
+        const target = source === 'home' ? realpathSync(layers.homePath) : this.profile.patchPath
+        result.changed = await writePluginConfig(target, row.patchId, row.moduleName, config)
+        return true
+      })
+      if (!saved) return 'overridden'
       Object.assign(result, await this.reload([row.patchId]))
       return undefined
     }), { stage: 'configure', target: id }, 'plugin')
@@ -761,7 +792,10 @@ export class PluginManager extends TypertRemoteService {
         throw new ManagementFailure('already-installed')
       }
       if (options?.approvedBuilds !== undefined) {
-        await approveBuilds(this.profile.dir, options.approvedBuilds)
+        await approveBuilds(this.profile.dir, options.approvedBuilds, async () => {
+          await this.authorize()
+          if (stopped()) throw new InstallCancelledError()
+        })
         result.approvedBuilds = options.approvedBuilds
       }
       const files = await this.readRestoredFiles()
@@ -791,7 +825,7 @@ export class PluginManager extends TypertRemoteService {
         let used: Registry = null
         for (const [index, registry] of plan.entries()) {
           if (index > 0) await this.restoreFiles(files)
-          // A stop that landed while the files went back, or before the first run, starts no run with a dead signal.
+          await this.authorize()
           if (stopped()) throw new InstallCancelledError()
           result.registries.push(registry)
           used = registry
@@ -1250,7 +1284,7 @@ export class PluginManager extends TypertRemoteService {
         }
       }
       if (result.application !== 'restart-required') delete result.restartReason
-      result.changed = before !== this.diskState()
+      result.changed ||= before !== this.diskState()
       this.ownerContext.emit('plugin-manager/changed', { reason })
       return result
     }, { waitMs: this.lockWaitMs, signal: this.abort.signal })

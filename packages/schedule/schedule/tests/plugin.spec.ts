@@ -335,6 +335,18 @@ describe('shared Schedule management', () => {
     expect(await service.list({ sessionId })).toEqual([record])
   })
 
+  it('arms the committed timer even when a listener failure cannot be formatted', async () => {
+    const { service, ctx } = await setup()
+    const toString = vi.fn(() => { throw new Error('unprintable') })
+    ctx.on('schedule/changed', () => { throw Object.assign(new Error('listener'), { toString }) })
+    const sessionId = SessionId('unprintable-listener')
+    const record = await service.create(sessionId, { prompt: 'Stored', after_seconds: 60, title: 'Stored' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(toString).toHaveBeenCalledOnce()
+    expect(await service.list({ sessionId })).toEqual([record])
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
   it('contains a throwing change listener but still persists the task and arms the timer', async () => {
     const { service, ctx, pool } = await setup()
     const warn = vi.spyOn(ctx.logger, 'warn')
@@ -348,7 +360,10 @@ describe('shared Schedule management', () => {
     expect(pool.media.get('schedule')!.tables.get('tasks')!.get(record.id))
       .toEqual({ record, sessionId, status: 'active', deliveryHistory: { records: [], earlierRecordsUnavailable: false } })
     expect(vi.getTimerCount()).toBe(1)
-    expect(warn).toHaveBeenCalledWith('schedule: schedule/changed listener failed: Error: observer failed')
+    expect(warn).toHaveBeenCalledWith(
+      'schedule: schedule/changed listener failed: AggregateError: one or more listeners of event '
+      + '"schedule/changed" failed [Error: observer failed]',
+    )
   })
 })
 

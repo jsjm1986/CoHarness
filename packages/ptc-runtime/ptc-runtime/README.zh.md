@@ -48,11 +48,13 @@ const result = await ctx.ptcRuntime.run(spec)
 
 ### 可移植地命名绑定
 
-binding-global 与 error-class 名称是语言可移植的：必须匹配 `[A-Za-z_][A-Za-z0-9_]*`，避开每个可移植目标语言的保留字，并避开后端拥有的槽位，因此同一份命名空间列表对每个后端都有效。`$tools`、`lambda` 或 `console` 之类的名称会在运行开始前失败；确切的排除集是 seam 约定的一部分。
+Node 和 Python 共用的程序应使用 `[A-Za-z_][A-Za-z0-9_]*`，避开 `PORTABLE_RESERVED_WORDS` 和 `RESERVED_BINDING_GLOBALS`。错误成员应避开 `RESERVED_ERROR_MEMBERS` 和 Python 双下划线名称。
 
 ### 可能出什么问题
 
 失败以 `result.error` 返回，带正交的 `kind`：`exception`、`timeout`、`abort`、`worker-exit`、`invalid-output`、`output-limit`、`protocol` 或 `sandbox-unavailable`。提供方在成功或失败之外，单独返回适用的 `result.sandbox` 事实。无效或不支持的执行选项在 `resolve` 期间失败；`run` 拒绝调用方误用，例如未解析输入、无效绑定名或资源释放后的调用。
+
+Node 提供方通过 `PtcRuntimeError` 拒绝运行时不可用、保留状态冲突和调用参数错误。工具结果保留相应的 `PTC_RUNTIME_UNAVAILABLE`、`PTC_RUNTIME_CONFLICT` 或 `PTC_RUNTIME_INVALID_ARGUMENT` 错误码。
 
 -----
 
@@ -74,6 +76,8 @@ binding-global 与 error-class 名称是语言可移植的：必须匹配 `[A-Za
 
 `executionInstructions` 提供由运行时拥有的使用说明；不需要说明时返回空字符串。消费方可将其纳入程序呈现，无需根据语言或隔离描述符识别提供方；PTC 将它纳入已记录的 `run_code` schema。
 
+保留状态的提供方可通过 `ptc-runtime/state-lost` 报告提供方及对应的所有者。Node 允许在第一次运行前注册一次 `registerEnvironmentInitializer(program)`。等待其释放函数可取消运行并回收环境。
+
 `resolve(request)` 负责支持选项的验证与部署默认值。`run(spec)` 执行完整输入，并在清理后返回程序结果。语言和执行基底描述符指导呈现；`sandboxMode` 表示消费方能否传入已解析文件策略。描述符与程序成功结果都不能代替后端报告的强制能力事实。
 
 穷尽式语义见[PTC 运行时子系统参考](../../../docs/subsystems/ptc-runtime.zh.md)；确切签名见 [`src/index.ts`](src/index.ts)。
@@ -84,7 +88,7 @@ binding-global 与 error-class 名称是语言可移植的：必须匹配 `[A-Za
 
 ### 可移植标识符
 
-binding-global 与 error-class 名称是语言可移植的：必须匹配标识符子集 `[A-Za-z_][A-Za-z0-9_]*`（不含 JS 专有的 `$`）并通过 seam 导出的排除集，因此同一份 `bindings` 列表对每个后端都有效。本包导出每个后端都执行的约定——`PORTABLE_RESERVED_WORDS`（ECMAScript ∪ Python 保留字）、`RESERVED_BINDING_GLOBALS`（如 `console`、`__dsh_main__` 等后端拥有的 global）、`RESERVED_ERROR_MEMBERS` 与 `DUNDER_MEMBER`（error-member 排除）——因此 `$tools`、`lambda` 或 `__dsh_main__` 之类的名称会让 `run()` 在任何后端上作为 seam 误用而 reject。确切集合见 `src/index.ts`。
+Node 专用的全局名称可含 `$`。提供方检查 `RESERVED_BINDING_WORDS`、`NODE_BINDING_GLOBALS` 和 `NODE_ERROR_MEMBERS`。作用域 REPL 还会保留内部绑定前缀。Python 使用可移植规则。
 
 ### 源码地图
 

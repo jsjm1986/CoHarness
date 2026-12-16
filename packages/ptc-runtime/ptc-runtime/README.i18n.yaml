@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/ptc-runtime/ptc-runtime/README.md
 document:
-  en: eb9a2e3c6dae4ee93ec1799fdc45c02a7f06f326
-  zh: 0fef2d6b77c403bb0256296ac6b36857f8709e69
+  en: e1de890bdbcbd8e79b9048dc28ee14ea6bae201b
+  zh: e2a298243ce7bc67cf4733d820a917167888b471
 /:
   en: 8904d5f5d5251a83
   zh: 69b48f289b0416f0
@@ -27,11 +27,11 @@ document:
   en: fc0d515f0c3664f3
   zh: 0a1b646b5cf92232
 /deepseek-ai-dsh-ptc-runtime/use-this-package/name-your-bindings-portably:
-  en: 4e46c1672701b8df
-  zh: 0353c5855c9ff6be
+  en: 7e4accc9e9261920
+  zh: c011cabec4b8c4dc
 /deepseek-ai-dsh-ptc-runtime/use-this-package/what-can-go-wrong:
-  en: 44f9fdf2c8e2cacc
-  zh: 99dd555a49075f88
+  en: ca97f9f848c5b334
+  zh: 6ce61994592f7745
 /deepseek-ai-dsh-ptc-runtime/understand-the-implementation:
   en: 686d570f5e669fa4
   zh: 2075cf27c30f251a
@@ -39,14 +39,14 @@ document:
   en: ea0b622628e418c6
   zh: 230d7f9ef73513a7
 /deepseek-ai-dsh-ptc-runtime/understand-the-implementation/service-api:
-  en: 1d7a792c9a78a517
-  zh: b49bddf18c259edc
+  en: 71e4b0448a4deef1
+  zh: 16a85c2ffef04733
 /deepseek-ai-dsh-ptc-runtime/understand-the-implementation/vocabulary:
   en: 855cb8366e3bd293
   zh: da6d7a0ce51f97fc
 /deepseek-ai-dsh-ptc-runtime/understand-the-implementation/portable-identifiers:
-  en: 01c82c6e73180979
-  zh: e29b066f9f82c8b4
+  en: 1d9531b3b570d14a
+  zh: 297d889f8d0f1830
 /deepseek-ai-dsh-ptc-runtime/understand-the-implementation/source-map:
   en: 85b65ceb9be0c49f
   zh: 52df7f06d4e49d6e

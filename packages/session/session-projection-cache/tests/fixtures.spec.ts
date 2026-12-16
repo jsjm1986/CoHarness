@@ -240,6 +240,7 @@ describe('archived version recovery', { timeout: Math.max(120_000, REWRITE_BUDGE
     })
     expect(cache.cachedPredecessorTitle(listed('older'), SessionLogOffset(0))).toEqual({
       asOfSeq: -1,
+      meta: { title: { seq: -1, stateVersion: titleUnit.stateVersion, registered: true, error: false } },
       values: { title: 'older title' },
     })
     expect(cache.cachedPredecessorTitle(listed('current'), SessionLogOffset(0))).toBeUndefined()

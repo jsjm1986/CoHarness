@@ -234,6 +234,7 @@ describe('tool-terminal foreground API', () => {
           name?: string;
           type: string;
           pid?: number;
+          control?: "agent" | "user";
           status: {
             kind: "running";
           } | {
@@ -247,6 +248,7 @@ describe('tool-terminal foreground API', () => {
           name?: string;
           type: string;
           pid?: number;
+          control?: "agent" | "user";
           status: {
             kind: "running";
           } | {

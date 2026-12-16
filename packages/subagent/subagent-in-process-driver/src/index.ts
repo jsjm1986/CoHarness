@@ -150,9 +150,12 @@ export async function startInProcessRun(
   const handle = await parent.ctx.agents.create({
     sessionId: childId,
     parentAgent: parent,
-    meta: childSessionMeta(parent, childDepth, seed !== undefined, request.agentPreset),
-    ...seed !== undefined ? { seed } : {},
-    ...seed === undefined ? {} : { inheritedEventCount: activationBoundary },
+    meta: { ...childSessionMeta(parent, childDepth, request.agentPreset), isSeeded: seed !== undefined },
+    ...seed === undefined ? {} : {
+      seed,
+      inheritedEventCount: activationBoundary,
+      parentSource: { sessionId: parent.session.id, endSeq: activationBoundary },
+    },
     agentOptions: resolveChildAgentOptions(parent, request.agentOptions, childDepth),
     signal: request.signal,
     setup,

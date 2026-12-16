@@ -2,9 +2,11 @@
 
 [English](voice-input.md) | 中文
 
-实验性语音识别包含三个角色：[服务定义](../../packages/experimental/speech-to-text/README.zh.md)路由具名 Provider，[SenseVoice Provider](../../packages/experimental/speech-to-text-sensevoice/README.zh.md)拥有本地推理，[Remote 消费者](../../packages/experimental/api-speech-to-text/README.zh.md)服务浏览器。[可选 Bundle](../../packages/experimental/voice-input-bundle/README.zh.md)将它们与麦克风 UI 组合。
+实验性语音识别包含三个角色：[服务定义](../../packages/experimental/speech-to-text/README.zh.md)路由具名 Provider，[SenseVoice Provider](../../packages/experimental/speech-to-text-sensevoice/README.zh.md)拥有本地推理，[云端 Provider](../../packages/experimental/speech-to-text-deepseek/README.zh.md)处理已获批准的上传，[Remote 消费者](../../packages/experimental/api-speech-to-text/README.zh.md)服务浏览器。[可选 Bundle](../../packages/experimental/voice-input-bundle/README.zh.md)将它们与麦克风 UI 组合。
 
 ## Provider 选择
+
+Bundle 默认仍使用 SenseVoice。云听写需要开启独立的部署开关并显式选择提供方。浏览器每次录音前显示目的地址并请求确认。Host 只通过 `speech/transcribeCloud` 接收云听写录音，且要求有与本次提供方、Session 和参与者匹配的有效一次性授权。关闭授权流、更换凭据、禁用提供方或失去访问权限都会取消本次录音。[朗读](read-aloud.zh.md)需要单独确认。
 
 `SpeechProviderId` 为注册标识添加类型品牌。`SpeechProviderInfo` 携带显示名称、支持的 `languages` 语言提示及 `host-local` 或 `cloud` 处理位置。`SpeechRequest` 包含 WAV 字节和可选的 Provider、语言选择；`resolve()` 生成捕获一个 Provider 实例的 `SpeechSpec`。缺失的 Provider 或不支持的语言会报错；替换或撤销会使已解析的任务失效。音频不会回退到其他 Provider。
 
@@ -80,12 +82,28 @@ Speech calls never activate or submit to an Agent.
 @Remote cancelPreparation(providerId: SpeechProviderId): Promise<void>
 
 /**
- * Validate and transcribe one recording through the explicit provider selection.
+ * Confirm one recording for the cloud destination displayed to this participant.
+ * @param request - explicit recording approval in the current Session.
+ * @param signal - the approving Client's connection and recording lifetime.
+ * @returns single-use capability valid until this stream ends.
+ */
+@Remote({ mode: 'stream', resources: { session: request => request.sessionId } }) async *authorize(request: RecordingApproval, signal: AbortSignal): AsyncIterable<VoiceGrant>
+
+/**
+ * Validate and transcribe one local recording without requiring a Session.
  * @param request - canonical WAV encoded as base64, provider id and language hint.
  * @param signal - Client cancellation or Remote contribution disposal.
  * @returns final transcript without adding a Session event.
  */
 @Remote async transcribe(request: TranscriptionRequest, signal: AbortSignal): Promise<Transcript>
+
+/**
+ * Submit one recording through a separate Session-routed operation, never through the unscoped local call.
+ * @param request - bounded recording and approval for the selected cloud provider.
+ * @param signal - Client cancellation or Remote disposal.
+ * @returns final transcript without adding a Session event.
+ */
+@Remote({ resources: { session: request => request.sessionId } }) async transcribeCloud(request: CloudTranscriptionRequest, signal: AbortSignal): Promise<Transcript>
 ```
 
 Source: [`packages/experimental/api-speech-to-text/src/index.ts`](../../packages/experimental/api-speech-to-text/src/index.ts)
@@ -97,6 +115,13 @@ Source: [`packages/experimental/api-speech-to-text/src/index.ts`](../../packages
 Registry shared by all transcription consumers in one Host composition.
 
 ```ts cordis-catalog
+/**
+ * Tie a pending approval to this exact registration, including withdrawal and replacement under the same id.
+ * @param id - selected provider.
+ * @returns signal aborted when its registration ends.
+ */
+providerLifetime(id: SpeechProviderId): AbortSignal
+
 /**
  * Register one recognizer; duplicate ids fail without replacing the original.
  * @param provider - recognizer owned by the contributing fiber.

@@ -81,8 +81,32 @@ export type WorkspaceFileDiff =
   /** A side larger than the plugin's `maxFileBytes`; no lines are served. */
   | { kind: 'oversized'; path: string; display: string }
 
+/** Session incarnation and precise event announcing a stored review. */
+export interface ReviewPosition {
+  readonly createdAt: number
+  readonly seq: number
+  readonly time: number
+}
+
 /** Serves live and durably recorded historical comparisons. */
 export interface WorkspaceChanges {
+  /**
+   * Opt future reviews into verification fingerprints while the verification plugin is mounted.
+   * @returns disposer releasing this registration.
+   */
+  enableVerification?(): () => void
+  /**
+   * Read the content fingerprints of a Session-owned immutable review without exposing file bytes.
+   * @param sessionId - authenticated Session owner.
+   * @param reviewId - artifact selected by an event of that Session.
+   * @param position - Session creation time and exact announcing event.
+   * @param signal - request cancellation.
+   * @returns one entry per file, with null for deletion and no digest for unsupported or legacy records.
+   */
+  verification?(sessionId: SessionId, reviewId: WorkspaceReviewId, position: ReviewPosition, signal: AbortSignal): Promise<{
+    readonly cwd: string
+    readonly files: readonly { readonly path: string; readonly sha256?: string | null }[]
+  } | undefined>
   /**
    * Remove stored reviews for an explicitly purged, released Session.
    * @param sessionId - identity selected by the authenticated archive owner.

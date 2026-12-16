@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for read-aloud.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/subsystems/read-aloud.md
+document:
+  en: a21d8ffb55106f31a3eaaf3089a058ba644fd031
+  zh: b790d2e80837f52dfe3fcd0170ecc212ac31a822
+/read-aloud:
+  en: 6b05ada3690c86f2
+  zh: 15d5cc7fb35b2a05
+/read-aloud/synthesis-providers:
+  en: bb96aa128e6ef795
+  zh: 6a36c646da6bbe77
+/read-aloud/approval-and-playback:
+  en: aa3e4149e9f69352
+  zh: 3b90c91d97ec94ab
+/read-aloud/voices-and-samples:
+  en: 55a92bcc465e1853
+  zh: 34a0333b18a3a69b

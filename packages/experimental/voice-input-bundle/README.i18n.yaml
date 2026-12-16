@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/voice-input-bundle/README.md
 document:
-  en: ddf930398863a4d3a82fdc1640520b73acc03132
-  zh: 49147be6919c8292d573ce12bec626574b1e5039
+  en: 80a9a0fc6e0c58474644acd770486e5ed8038640
+  zh: 7950931590877430db79430dab1ce6188a2e29d2
 /:
   en: a610a36da32c92ad
   zh: 19434bfe1701828d
@@ -12,17 +12,17 @@ document:
   en: 338585d3575a8f90
   zh: 22a493cbeefec8f0
 /deepseek-ai-dsh-experimental-voice-input-bundle/summary:
-  en: e84cf8d1493e2a08
-  zh: f0549f75a5234388
+  en: 46bd1f2b1c98bd77
+  zh: 2a966bd779cfbae5
 /deepseek-ai-dsh-experimental-voice-input-bundle/table-of-contents:
   en: d152484eb41ac6b4
   zh: 364c80ee00a374ff
 /deepseek-ai-dsh-experimental-voice-input-bundle/use-this-package:
-  en: 28802d95feefe540
-  zh: 8ee2c539c84ff5e2
+  en: bafabebd9b50df87
+  zh: 76dfd29ca745521d
 /deepseek-ai-dsh-experimental-voice-input-bundle/understand-the-implementation:
-  en: 45c5f442f85483a8
-  zh: 1e6d54bcaef39b89
+  en: 93f51fa3fd034cc3
+  zh: 17ed907ab87e8116
 /deepseek-ai-dsh-experimental-voice-input-bundle/further-exploration:
   en: 5c64426add9d79d6
   zh: 4e06aa2ead8d2ccd
@@ -33,8 +33,8 @@ document:
   en: b5ec79db2e1d0dbc
   zh: e5aff567ae5ee6fc
 /deepseek-ai-dsh-experimental-voice-input-bundle/known-limitations-and-deferred-work:
-  en: 72323eaeec1b0dae
-  zh: becc003f1da53c51
+  en: 55c3f3932a88fcdb
+  zh: df560826c18fa7d7
 /deepseek-ai-dsh-experimental-voice-input-bundle/known-limitations-and-deferred-work/dev-note:
   en: 0225ba087c5266f3
   zh: 4e706f1b2b984e63

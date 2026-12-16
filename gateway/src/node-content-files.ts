@@ -96,7 +96,8 @@ export class NodeProjectFiles {
     for (const row of roster) { inventory.add(row.id); if (row.name) inventory.add(row.name) }
     for (const name of ['@deepseek-ai/dsh-schedule', '@deepseek-ai/dsh-tool-schedule', '@deepseek-ai/dsh-collaboration-gateway',
       '@deepseek-ai/dsh-collaboration-context', '@deepseek-ai/dsh-session-persistence-gateway', '@deepseek-ai/dsh-gateway-execution/desktop-availability',
-      '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp']) inventory.add(name)
+      '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-cua-window', '@deepseek-ai/dsh-experimental-tool-verify-host',
+      '@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp']) inventory.add(name)
     this.releaseRosterCache = { signature, inventory, bundleNames }
     return { inventory, bundleNames }
   }

@@ -15,6 +15,9 @@ import LlmRuntime, {
   CONTEXT_WINDOW_EXCEEDED_CODE,
   LlmEndpointResolutionCache,
   LlmError,
+  offloadedImageText,
+  requestImageHandleText,
+  textOnlyImageText,
   ReasoningEffortId,
   userAgent,
 } from '@deepseek-ai/dsh-llm'
@@ -457,7 +460,8 @@ describe('PiAiAdapter provider routing', () => {
     expect(readImageRequest).toHaveBeenCalledWith(ref, {
       width: 1,
       height: 1,
-      maxBytes: 1024 * 1024,
+      imageTargetBytes: 768 * 1024,
+      maxImageBytes: 768 * 1024,
     }, expect.any(AbortSignal))
     expect(JSON.stringify(server.requests[0])).toContain(MODEL_IMAGE_PATH)
     expect(server.paths).toEqual(['/v1/responses'])
@@ -1153,7 +1157,7 @@ describe('provider profile lifecycle', () => {
     expect(server.requests[1]).not.toHaveProperty('reasoning_effort')
   })
 
-  it('keeps the system role on a declared route whose gateway rejects the developer one', async () => {
+  it('sends the developer role to a private gateway only when it declares support', async () => {
     vi.stubEnv('PI_TEST_KEY', 'test-key')
     const server = await mockServer([{ events: textEvents }, { events: textEvents }])
     const ctx = new Context()
@@ -1165,11 +1169,10 @@ describe('provider profile lifecycle', () => {
           api: 'openai-completions',
           baseURL: `${server.url}/v1`,
           models: [
-            // pi-ai sends the system prompt as `developer` to a reasoning
-            // model whenever its URL detection says the endpoint is OpenAI —
-            // which is what an unrecognized private URL resolves to. Most
-            // OpenAI-compatible gateways reject that role.
-            { id: 'acme-think', reasoningEfforts: { off: null, high: 'high' }, compat: { supportsDeveloperRole: false } },
+            // pi-ai sends a reasoning model's system prompt as `developer`
+            // only to api.openai.com, because most OpenAI-compatible gateways
+            // reject that role.
+            { id: 'acme-think', reasoningEfforts: { off: null, high: 'high' }, compat: { supportsDeveloperRole: true } },
             { id: 'acme-guess', reasoningEfforts: { off: null, high: 'high' } },
           ],
         },
@@ -1187,10 +1190,10 @@ describe('provider profile lifecycle', () => {
       return request.messages.map(message => message.role)
     }
 
-    expect(await roles('acme-think')).toEqual(['system'])
+    expect(await roles('acme-think')).toEqual(['developer'])
     // The switch is the only thing that changes it: the same route, same
     // endpoint, same reasoning declaration still gets pi-ai's guess.
-    expect(await roles('acme-guess')).toEqual(['developer'])
+    expect(await roles('acme-guess')).toEqual(['system'])
   })
 
   it('sends a declared off value as the effort parameter instead of omitting it', async () => {
@@ -1589,4 +1592,31 @@ it('keeps its configured catalog for a route naming no credential', async () => 
     auth: memoryAuth(),
   })
   expect(await adapter.listModels('deepseek')).not.toHaveLength(0)
+})
+
+it('prices each occurrence for the selected gateway model without reading image bytes', () => {
+  const adapter = adapterOf({ gateway: {
+    api: 'openai-completions', baseURL: 'https://gateway.invalid', requestImageMaxDimension: 800,
+    models: [{ id: 'vision', input: ['text', 'image'] }, { id: 'text', input: ['text'] }],
+  } })
+  const ref = { ...IMAGE_REF, width: 1600, height: 1000 }
+  const image = { type: 'image', attachment: ref } as const
+  const images = [image, { ...image, offloaded: true }, image] as const
+  const handle = requestImageHandleText(ref, { width: 800, height: 500 })
+  expect(adapter.imageRequestPricing('gateway', 'vision')?.priceImages(images)).toEqual([
+    { visualTokens: 1372, text: handle },
+    { visualTokens: 0, text: offloadedImageText(ref) },
+    { visualTokens: 1372, text: handle },
+  ])
+  expect(adapter.imageRequestPricing('gateway', 'text')?.priceImages(images)).toEqual(
+    images.map(() => ({ visualTokens: 0, text: textOnlyImageText(ref) })),
+  )
+  expect(adapter.imageRequestPricing('gateway', 'missing')).toBeUndefined()
+})
+
+it('resolves the exact pi-ai image budget for screenshot coordinates', () => {
+  const adapter = adapterOf({ deepseek: { apiKeyEnv: 'PI_TEST_KEY', requestImagePixelBudget: 10_000, requestImageMaxBytes: 50_000 } })
+  expect(adapter.imageRequestTarget('deepseek', 'deepseek-flash', { ...IMAGE_REF, width: 1000, height: 1000 }))
+    .toEqual({ width: 100, height: 100, maxImageBytes: 50_000, imageTargetBytes: 50_000 })
+  expect(() => adapter.imageRequestTarget('missing', 'deepseek-flash', IMAGE_REF)).toThrow('does not own provider')
 })

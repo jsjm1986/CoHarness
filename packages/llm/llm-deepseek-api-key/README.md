@@ -11,7 +11,7 @@ English | [中文](README.zh.md)
 
 Register authentication and model discovery for `deepseek-official`. This plugin shares the [Messages transport](../llm-deepseek/README.md) and owns credential resolution and catalog availability.
 
-Authentication resolution returns the validated API key in `x-api-key` for both Messages and Files requests.
+The provider resolves a key only for the configured origin. Messages and Files requests send the validated key in `x-api-key`.
 
 Authentication retains the resolved credential source alongside its validated key. The adapter attaches that source to actual usage, so governance distinguishes a personal file credential from deployment-owned environment or organization credentials.
 

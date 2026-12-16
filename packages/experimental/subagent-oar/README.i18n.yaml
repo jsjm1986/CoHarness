@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/subagent-oar/README.md
 document:
-  en: f2820bf71a94f864c093dbb21f6d2547556731d5
-  zh: 89e6f8405daaf64d31d4c01db25f152a8cddb77e
+  en: f29c7c55cf9aa1d5640575d438d3a5e888328e4c
+  zh: 3894ea20f169dc27abe8273085f9db608246ed2b
 /:
   en: e2a966cf2f6d7f5f
   zh: e19b979aeef0d29a
@@ -30,8 +30,8 @@ document:
   en: cfc28b43567604a6
   zh: 04ef0d698c3b47f7
 /deepseek-ai-dsh-experimental-subagent-oar/understand-the-implementation:
-  en: 19b537fd24aa1dfd
-  zh: fee12542bb2fc1a6
+  en: f211ff1b4da4ed8f
+  zh: 721ee55e8b64ea0f
 /deepseek-ai-dsh-experimental-subagent-oar/further-exploration:
   en: 089fe63b9b457247
   zh: 482382e68e5c4e2e

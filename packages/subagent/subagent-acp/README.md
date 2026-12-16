@@ -57,7 +57,7 @@ ACP advertises no start-time capabilities because this process cannot enforce th
 | `env` | `{}` | Explicit child environment layered over a credential-scrubbed parent environment. |
 | `disposeEofGraceMs` | `6000` | Positive grace after stdin EOF before platform termination; it cannot exceed [`MAX_TIMER_DELAY_MS`](../../util/timeout/README.md). |
 | `disposeGraceMs` | `3000` | Positive POSIX grace after SIGTERM before SIGKILL (Windows force-terminates directly); it cannot exceed [`MAX_TIMER_DELAY_MS`](../../util/timeout/README.md). |
-| `resume` | `false` | Enable persistent members: the provider gains `prepareContinuable`, and member children run as in-process continuation-managed Agents whose model calls drive durable ACP sessions through `session/load`. Requires the `llm` service and an agent advertising `loadSession`. |
+| `resume` | `false` | Enable persistent members: the provider gains `continuable: true`, and member children run as in-process continuation-managed Agents whose model calls drive durable ACP sessions through `session/load`. Requires the `llm` service and an agent advertising `loadSession`. |
 | `stateDir` | `~/.dsh/external-members` | Directory for member bindings. The default `acp` instance uses `acp.jsonl` and named instances use separate files. |
 | `legacyMemberRoute` | `false` | Use `acp-member` and `acp.jsonl` for an existing named provider. Only one provider can own that route. |
 | `memberCwd` | member Session cwd | Workspace override for persistent members, validated on their execution target. |
@@ -77,7 +77,7 @@ ACP advertises no start-time capabilities because this process cannot enforce th
 <a id="persistent-members-resume"></a>
 ## Persistent members (`resume`)
 
-With `resume: true` the provider advertises `prepareContinuable`, so `ctx.subagents.startContinuable` accepts it — the Team roster's provider-selection channel included. A member child is an ordinary in-process Agent owned by the continuation manager (durable identity, inbox, persistence, restart); this package contributes only the model route: every member model call spawns one ACP child process, attaches to the member's durable ACP session (`session/load` when bound, `session/new` on the first turn), issues one prompt, and disposes the process.
+With `resume: true` the provider advertises `continuable: true`, so `ctx.subagents.startContinuable` accepts it — the Team roster's provider-selection channel included. A member child is an ordinary in-process Agent owned by the continuation manager (durable identity, inbox, persistence, restart); this package contributes only the model route: every member model call spawns one ACP child process, attaches to the member's durable ACP session (`session/load` when bound, `session/new` on the first turn), issues one prompt, and disposes the process.
 
 `session/load` is optional, so member creation probes it before publishing the durable child. The binding store retains the child ↔ ACP session mapping, pending prompt, and consumed cursor. A live prompt completes only with `end_turn`; cancellation and other stop reasons fail. Loaded history has no request-correlated terminal result, so an interrupted prompt reports `EXTERNAL_TURN_OUTCOME_UNKNOWN` without resending. This preserves durable-session continuation without treating partial replayed text as success.
 

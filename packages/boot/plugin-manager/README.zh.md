@@ -28,6 +28,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+私有 Git 来源可使用宿主已配置的 SSH 身份或 HTTPS 凭据助手。多级仓库请提供以 `.git` 结尾的完整克隆地址。部署策略检查请求指定的传输方式。`@[Tools](dsh-plugin:@acme/tools)` 这类引用会追加一条记入日志的只读上下文消息，最多描述八个包，每包最多十二行。模型不会收到配置值，托管环境省略安装路径。清单读取失败不阻塞当前步骤。
+
 基于 base 的 profile 提供管理服务。在 Web 中，侧边栏的**插件**页（ui-plugin-manager）管理 profile 的组合包及其能唯一定位的行；设置 → 插件只保留各插件的配置页签。Agent 预设条目保持只读。`plugin_manager` 工具提供相同操作，在 Creator 模式中启用。其他预设仍默认禁用。 每个工具操作都要求 `danger-full-access` 或本次调用的批准。在较低沙箱模式下，`ask` 会请求审批；`never`、拒绝、取消或审批渠道不可用时均不执行。批准不改变会话的权限模式。profile 变更跨会话持久化，已安装的 Host 代码在宿主进程内运行，不受工作区沙箱限制。依赖构建脚本仍需单独批准。
 
 Web 组合还挂载 `@deepseek-ai/dsh-plugin-manager/catalog`。该只读入口在没有受管 profile 时也提供 `pluginManager/catalog(includeEntryMetadata?, signal?)`，返回 `managementAvailable: false`、`manage: false` 以及空的 `bundles`、`plugins`，不读取 profile 文件。存在管理器时，入口在启动现有组合包、条目与权限读取之前，以及返回结果之前检查读取权限。拒绝读取时返回原有错误；可读的 profile 可以返回 `manage: false`。传输层的管理员断言仍在调用前核验，包括未托管的 Host。结果不保证来自一个原子 profile 修订，也不跨请求缓存。取消或销毁服务会阻止晚到结果发布，并等待已经启动的读取完成；这些单项读取自身不接受取消。现有 `listBundles`、`listPlugins`、`access` 方法继续可用。`listPlugins` 读取当前 Runtime 条目，不检查 Agent 预设组合；完整的 `pluginInventory/list` 继续用于预设诊断。[目录决策](../../../.agents/notes/implemented/architecture/2026-10-23-plugin-management-catalog.zh.md)说明此组合方式。
@@ -43,7 +45,7 @@ Web 组合还挂载 `@deepseek-ai/dsh-plugin-manager/catalog`。该只读入口�
 
 插件开关只更新 profile 的 `cordis.patch.yml` 中最后一条匹配覆盖项的 `disabled`；没有匹配项时追加。匹配依据是条目 id，以及覆盖项声明的模块名称。组合包开关修改 `package.json` 的有序 `dsh.profile.bundles` 列表。关闭保留依赖；开启追加到列表末尾，可能改变配置优先级。安装新组合包默认启用。home 和单次启动 patch 保留更高优先级。
 
-`setPluginConfig` 替换条目的有效配置。传入 `null` 会清除当前 profile patch 中所有匹配覆盖项的配置，保留启停状态和无关条目。条目随后使用组合默认值，并继续受更高优先级 patch 约束。
+`setPluginConfig` 编辑当前 profile 或已有的主目录覆盖项。传入 `null` 会清除该文件中匹配的配置覆盖项并保留启停状态。托管 profile 不能编辑共享主目录设置。命令行覆盖时返回 `overridden`，不会写入被遮蔽的值。
 
 已选择但无法加载的组合包仍会出现在 `listBundles` 中，并携带 `error`；`enabled` 表示保存的选择，不代表加载成功。插件页面显示错误并允许取消选择。损坏的组合包无法启用。管理组合包的文件变得不可读后仍受保护。
 

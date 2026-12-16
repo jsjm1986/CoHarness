@@ -85,7 +85,7 @@ import SubagentContinuationManager from './continuation.ts'
 import { listChildren as listSubagentChildren, listDescendants as listSubagentDescendants } from './list-children.ts'
 import type { SubagentDescendantListEntry, SubagentListEntry } from './list-children.ts'
 import { snapshotSubagentDescriptor } from './descriptor.ts'
-import { establishCatalogChild, establishExternalCatalogChild, subagentCatalogProjectionDefinition } from './catalog.ts'
+import { establishCatalogChild, establishExternalCatalogChild, subagentCatalogProjectionDefinition, subagentValues } from './catalog.ts'
 import { subagentIdentityProjectionDefinition, subagentTimingProjectionDefinition } from './projection.ts'
 import { deliverSubagentPrompt, subagentForegroundOperation, subagentPendingDirectChildren } from './internal.ts'
 import { installSubagentArchiveAdmission } from './archive-admission.ts'
@@ -95,7 +95,6 @@ export { AssistantOutputFold, finalAssistantOutput } from './assistant-output.ts
 export { SubagentRunId } from './types.ts'
 export type {
   ContinuableCreateRequest,
-  ContinuableCreateSpec,
   ResolvedSubagentStartRequest,
   SubagentCapabilities,
   SubagentProvider,
@@ -127,6 +126,7 @@ export {
   applyChildComposition,
   captureDelegatedPolicyOverrides,
   childSessionMeta,
+  completedTurnPrefix,
   resolveChildAgentOptions,
   parentAgentOptionsForDelegation,
   resolveChildDepth,
@@ -363,8 +363,8 @@ export class SubagentRuntime extends TypertRemoteService {
         },
         observeActivation: (provider, childId, carrier, parentSessionId) =>
           this.observeActivation(provider, childId, carrier, parentSessionId),
-        identityOf: session => this.ctx.get('sessionProjections')?.snapshot(session).values.subagent,
-        catalogOf: session => this.ctx.get('sessionProjections')?.snapshot(session).values.subagentCatalog,
+        identityOf: session => subagentValues(this.ctx.get('sessionProjections')?.snapshot(session))?.subagent,
+        catalogOf: session => subagentValues(this.ctx.get('sessionProjections')?.snapshot(session))?.subagentCatalog,
       }, () => ({
         maxActivations: resolved().maxContinuableActivations,
         maxActivationsPerParent: resolved().maxContinuableActivationsPerParent,
@@ -456,6 +456,15 @@ export class SubagentRuntime extends TypertRemoteService {
    */
   rootOf(caller: Agent): Agent {
     return this.requireContinuations().rootOf(caller)
+  }
+
+  /**
+   * Observe the live continuation pool shared by the caller's tree, including children starting or draining.
+   * @param caller - exact live Agent, validated against its current tree root.
+   * @returns held slots and current limit, without reserving or releasing a slot.
+   */
+  capacityOf(caller: Agent): { running: number; limit: number } {
+    return this.requireContinuations().capacityOf(caller)
   }
 
   /**

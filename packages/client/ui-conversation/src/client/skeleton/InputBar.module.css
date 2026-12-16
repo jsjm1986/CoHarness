@@ -405,6 +405,18 @@
      (768 against 776) — worth 2 to 5 wrapped lines on a long draft. */
 }
 
+.placeholder {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.placeholder:not(:empty) + .input:not(:disabled)::placeholder {
+  opacity: 0;
+}
+
 .input::placeholder {
   color: var(--dsw-alias-label-caption);
   -webkit-text-fill-color: var(--dsw-alias-label-caption);
@@ -481,15 +493,14 @@
   overflow: hidden;
 }
 
-/* Floor only while an item actually rendered — the lane's slot wrappers are
-   display:contents and go :empty when every registrant returns null, and an
-   empty lane must not claim row width. */
+/* Empty list occurrences keep their slot identity without reserving touch space. */
 .extensionItems:has(> :not(:empty)) {
   min-width: 24px;
 }
 
 .extensionItems:empty,
 .extensionItems:has(> :global([data-slot]):only-child:empty),
+.extensionItems:has(> :global([data-slot]):only-child > :global([data-slot-item])):not(:has(:global([data-slot-item]):not(:empty))),
 .toolbarStatus:not(:has(button)) {
   display: none;
 }

@@ -45,6 +45,8 @@ A known provider or deployment limitation returns an explicit unavailable status
 
 Host summaries explain known deployment limitations before a remote status read completes. The dialog retains that explanation only for its exact Session during reconnection, clears personal consent on connection loss, and rechecks status when availability changes. Opening or refreshing reads current provider state; registered external desktops retain their own capability.
 
+When a managed desktop offers preview, the operator can open the selected window from the confirmation dialog. Closing or hiding the view stops requests and discards late frames.
+
 <a id="model-experience"></a>
 ## Model Experience
 

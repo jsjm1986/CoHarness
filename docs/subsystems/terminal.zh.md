@@ -8,6 +8,8 @@ PTY 后端、`ctx.terminals` 与面向模型的消费方共享的类型。[持�
 
 `TerminalSessionId` 是由服务铸造的branded id。可选名称是拥有者本地的显示元数据；授权比较的是拥有该会话的确切 `Agent`，而不是名称或猜测的 id。
 
+`TerminalSessionControl` 表明共享 PTY 的输入控制权归属。后端支持人工输入时，用户首次发送非空内容会将控制权由 `agent` 转到 `user`。拥有该终端的 Agent 仍可读取输出。输入完成且同一获授权用户调用 `handBack` 交还控制权后，Agent 才能再次发送输入、发送信号或主动关闭终端。Session 销毁时仍会关闭 PTY。
+
 `TerminalWaitReason` 说明一次发送为何返回。它与 `TerminalSessionStatus` 无关：一次发送可能因静默或超时而返回，但顶层 shell 仍然存活；`session_exit` 表示该 shell 已退出，而不是某个任意的前台子进程已退出。
 
 ```ts type-equiv
@@ -39,6 +41,12 @@ interface TerminalBackend {
 ```ts type-equiv
 /** Backend-owned live session retained by {@link TerminalSessionService}. */
 interface TerminalBackendSession {
+  /**
+   * Submit explicit user input to the existing Agent PTY. Refuse during a send or teardown.
+   * @param data - terminal text or control bytes.
+   * @returns settles when the backend accepted the input.
+   */
+  userInput?(data: string): Promise<void>
   /** Initial bounded terminal output returned from `terminal_open`. */
   readonly motd: string
   /** Top-level process id when one exists. */
@@ -177,6 +185,33 @@ async kill(owner: Agent, id: TerminalSessionId, reason: string = 'model request'
  * @returns owner-visible snapshots in publication order.
  */
 list(owner: Agent): TerminalSessionSnapshot[]
+
+/**
+ * Return only interactive PTYs belonging to the exact live Agent and available to this account.
+ * @param owner - owning Agent.
+ * @param operator - authorized account.
+ * @returns accessible interactive PTYs.
+ */
+interactive(owner: Agent, operator: TerminalUserId): (TerminalSessionSnapshot & { control: TerminalSessionControl })[]
+
+/**
+ * Supply human input. The first input reserves control until an explicit hand-back, even on an uncertain delivery.
+ * @param owner - owning Agent.
+ * @param id - persistent Agent terminal.
+ * @param operator - verified account.
+ * @param data - exact user input.
+ * @returns settles once the provider acknowledges the input.
+ */
+async userInput(owner: Agent, id: TerminalSessionId, operator: TerminalUserId, data: string): Promise<void>
+
+/**
+ * Give the owning Agent input, signal and close access again.
+ * @param owner - owning Agent.
+ * @param id - persistent Agent terminal.
+ * @param operator - account that took control.
+ * @returns whether this caller held control.
+ */
+handBack(owner: Agent, id: TerminalSessionId, operator: TerminalUserId): boolean
 ```
 
 Types: [Agent](core.zh.md)

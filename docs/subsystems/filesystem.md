@@ -121,6 +121,8 @@ interface FsDirEntry {
 
 Both `writeText` and `editText` take their version guard OPTIONALLY: omit it for an unconditional (bare-provider) mutation, supply it to guard. `writeText`'s guard is an `FsWriteIntent` — `createIfAbsent` creates a missing target and rejects an existing one with `FS_NOT_OBSERVED`, including a target that appears after the provider's initial probe because publication itself must be no-replace; `replaceIfVersion` replaces only when the target exists at the observed version, else `FS_STALE_VERSION`. Omitting `expected` unconditionally creates-or-overwrites. The union itself carries only the two guarded intents; "no guard" is expressed by omission, so write and edit both use the same optional `expected` field.
 
+`writeBytes` takes the same `FsWriteIntent` as `writeText`. Its `FsWriteBytesOutcome` contains the operation and resulting version. The caller must authorize the target and pass the effective policy before publication.
+
 ```ts type-equiv
 /**
  * Guarded write intent. `createIfAbsent` rejects an existing target with
@@ -452,6 +454,23 @@ abstract listDir(target: FsTarget, signal?: AbortSignal, maxEntries?: number): P
 abstract writeText( target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy, ): Promise<FsWriteOutcome>
 
 /**
+ * Atomically create or replace one file from exact bytes: no decoding, no
+ * newline normalization, no diff basis. The bytes are stored as given, which
+ * is how a consumer materializes content it already holds — a downloaded
+ * attachment, a rendered document — inside this execution world. Backends
+ * that cannot store arbitrary bytes keep this default rejection.
+ * @param target - the resolved target to write.
+ * @param data - the exact bytes to store.
+ * @param expected - the write intent guarding the write; omit for unconditional.
+ * @param signal - aborts before atomic publication takes effect.
+ * @param sandboxPolicy - the per-call mode and workspace root this write
+ *   runs under; a sandboxing backend fences the write by it, the bare backend
+ *   ignores it. Omit to leave the backend its own default.
+ * @returns the outcome, including the version the write produced.
+ */
+writeBytes( target: FsTarget, data: Uint8Array, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy, ): Promise<FsWriteBytesOutcome>
+
+/**
  * Atomically edit literal text, keeping the source BOM outside the matching
  * view and restoring it on write. When supplied, the version guard is checked
  * before matching so stale content reports `FS_STALE_VERSION`; omission edits
@@ -606,11 +625,11 @@ Source: [`packages/fs/fs/src/index.ts`](../../packages/fs/fs/src/index.ts)
 
 #### `fs/write-intent` — waterfall
 
-Single-slot decision for the next FileSystem.writeText. Calling `next()` yields the bare provider's unconditional write; the first listener that returns an intent owns the decision rather than composing with peers.
+Single-slot decision for the next FileSystem.writeText or FileSystem.writeBytes. Calling `next()` yields the bare provider's unconditional write; the first listener that returns an intent owns the decision rather than composing with peers.
 
 ```ts cordis-catalog
 /**
- * Single-slot decision for the next {@link FileSystem.writeText}. Calling
+ * Single-slot decision for the next {@link FileSystem.writeText} or {@link FileSystem.writeBytes}. Calling
  * `next()` yields the bare provider's unconditional write; the first listener
  * that returns an intent owns the decision rather than composing with peers.
  * @param target - the resolved target about to be written.

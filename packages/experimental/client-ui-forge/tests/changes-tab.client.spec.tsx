@@ -27,10 +27,9 @@ import type {
 import type {
   ChangeRequestKey, ForgeCommitList, ForgeReviewData, ForgeReviewId, ForgeReviewThread, ForgeReviewWriteResult, ForgeThreadId,
 } from '@deepseek-ai/dsh-experimental-forge/types'
-import { entry, ready, snapshot } from './client-fixtures.client.ts'
+import { entry, githubText as t, ready, snapshot } from './client-fixtures.client.ts'
 import { reviewComment, reviewThread } from './thread-fixtures.client.ts'
 
-const t = makeTranslate(en)
 const SESSION = SessionId('s1')
 const TAB = 'tab-changes' as TabId
 const URL7 = 'https://github.com/octo/demo/pull/7'
@@ -68,7 +67,7 @@ function hoverPath(section: HTMLElement): string | null {
 
 function file(path: string, overrides: Partial<ForgeDiffFile> = {}): ForgeDiffFile {
   return {
-    path, previousPath: null, status: 'modified', binary: false, oversized: false, untracked: false, layer: 'implementation', digest: 'digest', additions: 0, deletions: 0, hunks: [],
+    path, previousPath: null, status: 'modified', binary: false, oversized: false, untracked: false, submodule: false, layer: 'implementation', digest: 'digest', additions: 0, deletions: 0, hunks: [],
     ...overrides,
   }
 }
@@ -133,7 +132,7 @@ function ok<T>(value: T): RemoteResult<T> {
 
 /** Threads of #7 at its head, none of them yet, read for `lin`, who may review the change request `octo` opened. */
 function reviewData(overrides: Partial<ForgeReviewData> = {}): ForgeReviewData {
-  return { headSha: HEAD, viewer: 'lin', threads: [], truncated: false, pendingReview: null, viewerCanReview: true, ...overrides }
+  return { headSha: HEAD, viewer: 'lin', threads: [], truncated: false, pendingReview: null, reviewEvents: ['comment', 'approve', 'request-changes'], viewerCanReview: true, ...overrides }
 }
 
 /** The pending review of `octo` on #7. */
@@ -241,6 +240,7 @@ function mount(options: MountOptions = {}) {
     setPanelMode: vi.fn<SidebarRightTabActions['setPanelMode']>(),
   }
   const faces: Faces = {
+    localWrite: vi.fn<ChangesTabInjected['localWrite']>(),
     reconnect: vi.fn<ChangesTabInjected['reconnect']>(),
     localDiff: vi.fn<ChangesTabInjected['localDiff']>(async () => ok(LOCAL)),
     diffBases: vi.fn<ChangesTabInjected['diffBases']>(async () => ok(BASES)),
@@ -280,7 +280,7 @@ function mount(options: MountOptions = {}) {
     usePanel,
     ...faces,
     viewedFiles,
-    t: options.translate ?? t,
+    t: options.translate ?? makeTranslate(en),
   }
   const view = render(<ChangesTab {...props} />)
   /** The section of one file. */
@@ -1151,6 +1151,25 @@ describe('ChangesTab actions', () => {
     return m.view.getAllByRole('menuitem').map(item => item.textContent ?? '')
   }
 
+  it('pins stage and the separately confirmed restore to the displayed file digest', async () => {
+    const m = mount()
+    await settle()
+    act(() => { m.store.actions.scoped(TAB, 'unstaged') })
+    await settle()
+    const path = 'src/app.ts'
+    const files = [{ path, digest: 'digest' }]
+    expect(menu(m, path)).toContain(en['local.stage'])
+    fireEvent.click(m.view.getByRole('menuitem', { name: en['local.stage'] }))
+    expect(m.faces.localWrite).toHaveBeenCalledWith({ kind: 'stage', files }, path, expect.any(Function))
+    expect(menu(m, path)).toContain(en['local.restore'])
+    fireEvent.click(m.view.getByRole('menuitem', { name: en['local.restore'] }))
+    expect(m.faces.localWrite).toHaveBeenCalledTimes(1)
+    const confirm = within(m.view.getByRole('dialog', { name: en['local.restore'] }))
+    expect(confirm.getByText(path)).toBeTruthy()
+    fireEvent.click(confirm.getByRole('button', { name: en['local.restore'] }))
+    expect(m.faces.localWrite).toHaveBeenLastCalledWith({ kind: 'restore', files }, path, expect.any(Function))
+  })
+
   it.each(['local', 'change'] as const)('keeps the clipboard unchanged when a %s diff file label is clicked', async (kind) => {
     const m = mount({ source: kind === 'local' ? { kind } : { kind, url: URL7 } })
     await settle()
@@ -1432,7 +1451,7 @@ describe('line review actions', () => {
     m.publish()
     await settle()
     expect(m.sectionQueries.queryByRole('textbox')).toBeNull()
-    expect(m.faces.report).toHaveBeenCalledWith('review.published')
+    expect(m.faces.report).toHaveBeenCalledWith('review.published', { forge: 'GitHub' })
     expect(m.section('src/app.ts').querySelector('[data-forge-review-thread="published"]')).not.toBeNull()
   })
   it.each(['rejected', 'remote-error', 'receipt-storage'] as const)('holds an uncertain %s result for explicit reconciliation', async (kind) => {
@@ -1445,12 +1464,12 @@ describe('line review actions', () => {
     m.publish()
     await settle()
     expect(records.getSnapshot().uncertain).not.toBeNull()
-    fireEvent.click(m.view.getByRole('button', { name: en['review.recheck'] }))
+    fireEvent.click(m.view.getByRole('button', { name: t('review.recheck') }))
     expect(m.faces.openLink).toHaveBeenCalledWith(URL7)
     fireEvent.click(m.view.getByRole('button', { name: 'Submit review' }))
     const dialog = within(m.view.getByRole('dialog'))
     expect(dialog.getByRole('button', { name: 'Submit review' })).toHaveProperty('disabled', true)
-    fireEvent.click(dialog.getByRole('button', { name: en['review.recheck'] }))
+    fireEvent.click(dialog.getByRole('button', { name: t('review.recheck') }))
     fireEvent.click(dialog.getByRole('button', { name: 'Checked; allow resubmission' }))
     expect(records.getSnapshot().uncertain).toBeNull()
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
@@ -1644,7 +1663,7 @@ describe('line review actions', () => {
     await settle()
     const records = m.faces.reviewQueue({ id: TAB, signal: m.aborter.signal })
     expect(records.getSnapshot().uncertain).toEqual({ kind: 'review', headSha: HEAD, event: 'comment', body: 'Looks good', comments: [] })
-    expect(dialog.getByRole('alert').textContent).toBe(en['thread.writeUnknown'])
+    expect(dialog.getByRole('alert').textContent).toBe(t('thread.writeUnknown'))
     expect(dialog.getByRole('button', { name: 'Submit review' })).toHaveProperty('disabled', true)
     expect(m.faces.submitReview).not.toHaveBeenCalled()
     fireEvent.click(dialog.getByRole('button', { name: 'Checked; allow resubmission' }))
@@ -1677,9 +1696,9 @@ describe('line review actions', () => {
     ['an unsupported write', ok<ForgeReviewWriteResult>({ ok: false, code: 'unsupported', message: 'no writes' }), en['thread.writeUnsupported'], 1],
     ['a refused write', ok<ForgeReviewWriteResult>({ ok: false, code: 'failed', message: 'Locked' }), t('thread.writeFailed', { message: 'Locked' }), 2],
     ['a stale write', ok<ForgeReviewWriteResult>({ ok: false, code: 'stale', message: 'moved' }), en['thread.writeStale'], 1],
-    ['an unknown write', ok<ForgeReviewWriteResult>({ ok: false, code: 'unknown', message: 'timeout' }), en['thread.writeUnknown'], 2],
+    ['an unknown write', ok<ForgeReviewWriteResult>({ ok: false, code: 'unknown', message: 'timeout' }), t('thread.writeUnknown'), 2],
     ['an unbound change request', REFUSED.notBound, t('thread.writeFailed', { message: 'not bound' }), 1],
-    ['a lost connection', REFUSED.failed, en['thread.writeUnknown'], 2],
+    ['a lost connection', REFUSED.failed, t('thread.writeUnknown'), 2],
   ] as const)('keeps the comment after %s, reading the threads again only when they may have changed', async (_label, answer, message, reads) => {
     const m = await comment({ setup: (faces) => { faces.changeRequestReviewWrite.mockResolvedValueOnce(answer) } })
     fireEvent.click(m.sectionQueries.getByRole('button', { name: 'Start review' }))
@@ -1717,14 +1736,19 @@ describe('line review actions', () => {
     expect(section.getByRole('button', { name: 'Add to review' })).toBeTruthy()
     expect(section.queryByRole('button', { name: 'GitHub comment options' })).toBeNull()
   })
-  it('lets the author of the change request only comment in the review dialog', async () => {
-    const m = mount({ source: { kind: 'change', url: URL7 }, setup: (faces) => {
+  it.each([
+    ['GitHub', 'pull-request', 'PR'],
+    ['GitLab', 'merge-request', 'MR'],
+  ] as const)('limits the author to comments using the %s label and terminology', async (label, changeRequestNoun, noun) => {
+    const forge = { forge: label.toLowerCase(), label, changeRequestNoun }
+    const state = ready({ changeRequests: [{ ...entry(7, snapshot(7)), forge }] })
+    const m = mount({ source: { kind: 'change', url: URL7 }, state, setup: (faces) => {
       faces.changeRequestReview.mockResolvedValue(ok(reviewData({ viewer: 'OCTO', pendingReview: PENDING_REVIEW })))
     } })
     await settle()
     fireEvent.click(m.view.getByRole('button', { name: 'Submit review (1)' }))
     const dialog = within(m.view.getByRole('dialog'))
-    expect(dialog.getByText(en['review.ownChangeRequest'])).toBeTruthy()
+    expect(dialog.getByText(t('review.ownChangeRequest', { forge: label, noun }))).toBeTruthy()
     expect(dialog.getByRole('radio', { name: 'Approve' })).toHaveProperty('disabled', true)
   })
   it.each([
@@ -1737,7 +1761,7 @@ describe('line review actions', () => {
     await settle()
     fireEvent.click(m.view.getByRole('button', { name: 'Submit review (1)' }))
     const dialog = within(m.view.getByRole('dialog'))
-    expect(dialog.queryByText(en['review.ownChangeRequest'])).toBeNull()
+    expect(dialog.queryByText(t('review.ownChangeRequest'))).toBeNull()
     expect(dialog.getByRole('radio', { name: 'Approve' })).toHaveProperty('disabled', false)
   })
   it('offers no pending review action while the threads are unread, the user may not review, or chosen commits show', async () => {
@@ -1926,13 +1950,13 @@ describe('ChangesTab viewed marks the host keeps', () => {
     expect(m.view.getByRole('progressbar').getAttribute('aria-valuetext')).toBe('1 / 3 viewed')
 
     const gone = box(m, 'docs/gone.txt', 'gone.txt')
-    expect(gone.closest('label')?.title).toBe(en['viewed.hintHost'])
+    expect(gone.closest('label')?.title).toBe(t('viewed.hintHost'))
     fireEvent.click(gone)
     expect(m.faces.setFileViewed).toHaveBeenCalledWith(URL7, { path: 'docs/gone.txt', viewed: true, headSha: HEAD })
     expect(marks(m)[0]).toEqual(['docs/gone.txt', 'viewed', 'closed'])
     // While its write is in flight the mark stays put, also for V.
     expect(gone.disabled).toBe(true)
-    expect(gone.closest('label')?.title).toBe(en['viewed.saving'])
+    expect(gone.closest('label')?.title).toBe(t('viewed.saving'))
     fireEvent.keyDown(m.section('docs/gone.txt'), { key: 'v' })
     expect(m.faces.setFileViewed).toHaveBeenCalledOnce()
     await act(async () => { saved.resolve(ok(undefined)); await Promise.resolve() })
@@ -1943,7 +1967,7 @@ describe('ChangesTab viewed marks the host keeps', () => {
   })
 
   it.each([
-    ['refused', { ok: false, error: new RemoteError('forgePanel/action-failed', 'Resource not accessible', {}) }, ['viewed.syncFailed', { message: 'Resource not accessible' }]],
+    ['refused', { ok: false, error: new RemoteError('forgePanel/action-failed', 'Resource not accessible', {}) }, ['viewed.syncFailed', { forge: 'GitHub', message: 'Resource not accessible' }]],
     ['stale', REFUSED.staleHead, ['viewed.syncStale']],
   ] as const)('returns a %s mark to what the host keeps and says why', async (_label, result, report) => {
     const m = mount({ source, setup: (faces) => {
@@ -1977,7 +2001,7 @@ describe('ChangesTab viewed marks the host keeps', () => {
     const notice = m.view.getByText('Could not read viewed files from GitHub, so files cannot be marked: API rate limit exceeded')
     const app = box(m, 'src/app.ts', 'app.ts')
     expect(app.disabled).toBe(true)
-    expect(app.closest('label')?.title).toBe(en['viewed.unavailable'])
+    expect(app.closest('label')?.title).toBe(t('viewed.unavailable'))
     fireEvent.click(app)
     fireEvent.keyDown(m.section('src/app.ts'), { key: 'v' })
     expect(m.faces.setFileViewed).not.toHaveBeenCalled()
@@ -2059,7 +2083,7 @@ describe('ChangesTab viewed marks the host keeps', () => {
     expect(marks(m).map(row => row[1])).toEqual(['viewed', 'viewed', 'unviewed'])
     expect(box(m, 'src/app.ts', 'app.ts').disabled).toBe(false)
     expect(box(m, 'docs/gone.txt', 'gone.txt').disabled).toBe(true)
-    expect(m.faces.report).toHaveBeenCalledWith('viewed.syncFailed', { message: 'late' })
+    expect(m.faces.report).toHaveBeenCalledWith('viewed.syncFailed', { forge: 'GitHub', message: 'late' })
     await act(async () => { next.resolve(ok(undefined)); await Promise.resolve() })
     expect(box(m, 'docs/gone.txt', 'gone.txt').disabled).toBe(false)
   })
@@ -2336,7 +2360,7 @@ describe('ChangesTab review threads', () => {
     line('missing', 'src/missing.ts', 'R', 1),
     line('missing-no-url', 'src/missing.ts', 'R', 2, { comments: [reviewComment({ url: null })] }),
   ]
-  const REVIEW: ForgeReviewData = { headSha: HEAD, viewer: 'octo', threads: THREADS, truncated: false, pendingReview: null, viewerCanReview: false }
+  const REVIEW: ForgeReviewData = { headSha: HEAD, viewer: 'octo', threads: THREADS, truncated: false, pendingReview: null, reviewEvents: ['comment', 'approve', 'request-changes'], viewerCanReview: false }
   const reviewed = (review: ForgeReviewData = REVIEW) => (faces: Faces): void => {
     faces.changeRequestDiff.mockImplementation(async () => ok({ ...CHANGE, files: FILES }))
     faces.changeRequestReview.mockImplementation(async () => ok(review))
@@ -2434,7 +2458,7 @@ describe('ChangesTab review threads', () => {
     m.faces.openLink.mockClear()
     fireEvent.click(list.querySelector('[data-forge-thread-item="missing-no-url"]')!)
     expect(m.faces.openLink).not.toHaveBeenCalled()
-    fireEvent.click(within(list).getByRole('button', { name: en['thread.openAll'] }))
+    fireEvent.click(within(list).getByRole('button', { name: t('thread.openAll') }))
     expect(m.faces.openLink).toHaveBeenLastCalledWith(URL7)
     fireEvent.keyDown(list, { key: 'Enter' })
     expect(list.isConnected).toBe(true)

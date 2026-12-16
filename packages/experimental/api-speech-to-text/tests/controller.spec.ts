@@ -1,4 +1,5 @@
 /** Authenticated speech domain methods validate audio before selecting a recognizer. */
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
 import SpeechToText from '@deepseek-ai/dsh-experimental-speech-to-text'
@@ -89,4 +90,29 @@ it('reports a plain validation failure without starting recognition', async () =
   } finally {
     validate.mockRestore()
   }
+})
+
+it('requires a separate recording approval even when cloud is the default, scoped to one Session and one upload', async () => {
+  const ctx = new Context(); roots.push(ctx)
+  const providerId = 'cloud' as SpeechProviderId, sessionId = 's1' as SessionId, destination = 'https://speech.invalid'
+  const speech = new SpeechToText(ctx, SpeechToText.Config({ defaultProvider: providerId, language: 'auto' }))
+  const transcribe = vi.fn(async () => ({ text: 'a draft', audioSeconds: 1, inferenceSeconds: 0.1 }))
+  speech.register({ info: { id: providerId, location: 'cloud', name: 'Cloud', languages: ['auto'], destination }, transcribe })
+  const api = new SpeechController(ctx, { maxAudioBytes: 32044, maxDurationSeconds: 1 })
+  const caller = new AbortController(), signal = caller.signal
+  const approval = { purpose: 'send-recording' as const, sessionId, providerId, destination }
+  const audioBase64 = recording()
+  await expect(api.transcribe({ audioBase64 }, signal)).rejects.toThrow('separate Session approval')
+  await expect(api.authorize({ ...approval, destination: 'other' }, signal)[Symbol.asyncIterator]().next()).rejects.toThrow('unavailable')
+  const stream = api.authorize(approval, signal)[Symbol.asyncIterator]()
+  const first = await stream.next()
+  if (first.done) throw new Error('No approval')
+  const request = { sessionId, providerId, grant: first.value, audioBase64 }
+  await expect(api.transcribeCloud({ ...request, sessionId: 's2' as SessionId }, signal)).rejects.toThrow('approval required')
+  expect(transcribe).not.toHaveBeenCalled()
+  await expect(api.transcribeCloud(request, signal)).resolves.toMatchObject({ text: 'a draft' })
+  await expect(api.transcribeCloud(request, signal)).rejects.toThrow('already used')
+  expect(transcribe).toHaveBeenCalledTimes(1)
+  caller.abort()
+  expect((await stream.next()).done).toBe(true)
 })

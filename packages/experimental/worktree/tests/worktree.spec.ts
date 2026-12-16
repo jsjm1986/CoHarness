@@ -340,7 +340,7 @@ describe('creating and entering retained worktrees', () => {
     await expect(ctx.worktrees.create(agent, { name: 'occupied' })).rejects.toThrow('path already exists')
     await expect(ctx.worktrees.create(agent, { name: 'missing', from: 'unavailable' })).rejects.toThrow('command failed')
     await expect(ctx.worktrees.create(agent, { name: '../escape' })).rejects.toThrow('relative Git branch')
-    await expect(ctx.worktrees.create(agent, { name: 'invalid name' })).rejects.toThrow('command failed')
+    await expect(ctx.worktrees.create(agent, { name: 'invalid name' })).rejects.toMatchObject({ code: 'WORKTREE_INVALID_ARGUMENT' })
     await expect(ctx.worktrees.create(agent, { from: '' })).rejects.toThrow('from must name')
     expect(ctx.workingDirectory.get(agent.session)).toBe(root)
     expect(await git(root, 'worktree', 'list', '--porcelain')).not.toContain('/occupied')

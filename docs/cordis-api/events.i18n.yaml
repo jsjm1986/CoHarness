@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/cordis-api/events.md
 document:
-  en: 8b8eb2358e10a250f581aecc725ba32360d338d3
-  zh: 60b0580496926e56c1d2f803d84fbf649f37d972
+  en: 7bece63b24403f9f45f586eb3c2db8fa172cb21a
+  zh: e74e3dbf4c6febb5abfed4ee785614e8ce274b1f
 /:
   en: d2c0c5bce430d1be
   zh: af1ac3203cdfdad2
@@ -12,29 +12,29 @@ document:
   en: 9d809e3de33dd783
   zh: b965aee4a65c6c1a
 /events/ctx-parallel-name-args:
-  en: e583c71acb606915
-  zh: 0560679b20f8d7f0
+  en: 6b4f4d9cf67ccb5d
+  zh: 765b08a20cd2f761
 /events/ctx-emit-name-args:
-  en: ff6f4023b66f8164
-  zh: af16d24d663a7eb7
+  en: aef1d5b8e6ac9e29
+  zh: 9f86535fe08926ba
 /events/ctx-serial-name-args:
-  en: c431c0e3ac72e854
-  zh: c43b7d899ea8161c
+  en: 02dcd00f3643f922
+  zh: c184fab253df7d8f
 /events/ctx-bail-name-args:
-  en: 85b8b2178c3e3c33
-  zh: ad8af3e0743e231c
+  en: 36f6f88f05f1ecbd
+  zh: 6a3e75a64529ce77
 /events/ctx-waterfall-name-args:
-  en: 3b32d0511b7da48b
-  zh: e0ac62e59d8e2152
+  en: 13f8b96eb6845ce6
+  zh: 7251d0e4b523bcfe
 /events/ctx-on-name-listener-options:
-  en: 74a1fe55f4a47ec8
-  zh: 87d37038af3bab0e
+  en: b3167c66481e0460
+  zh: d6c86e531dc1fd9d
 /events/ctx-once-name-listener-options:
-  en: 64802f0580705984
-  zh: 3f6ce2d7ce1e760d
+  en: 1d33c44d3c8338d7
+  zh: 94b2fecda4f08255
 /events/eventoptions:
-  en: 937453f689836c80
-  zh: ebf0cc0f28127245
+  en: a65d8929208c9e62
+  zh: 6623297ad43ce5ed
 /events/dispatchmode:
-  en: 1c8548fb249ed794
-  zh: 86b92a28f39b2a12
+  en: 1a8d1fb553bb141f
+  zh: 600f061c3bd1622c

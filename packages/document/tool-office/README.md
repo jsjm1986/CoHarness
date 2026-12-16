@@ -25,9 +25,9 @@ After an Office skill loads, the model gains three tools. `office_render` return
 <a id="use-this-package"></a>
 ## Use this package
 
-The [Web bundle](../../bundle/web-app/README.md) and the [SDK bundle](../../bundle/sdk-app/README.md) mount this plugin with `office-kit` in Desktop, ordinary `dsh web`, and the SDK; in the Web bundle the `standard` and `ptc` agent presets include it and the `minimal` preset does not. Loading any configured [Office skill](../../skill/skill-office/README.md) activates all three tools from the next model step, whether loaded by a model `skill` call, a nested PTC call, or direct user invocation such as `/office`. Failed loads and other skills do not activate them. Calls before activation return `UNKNOWN_TOOL`.
+Use this plugin for existing scripts or profiles that call `office_render`, `office_convert` or `office_recalculate`. New profiles can mount [tool-document](../tool-document/README.md) with the `office` skill. Select one tool plugin per Agent to avoid exposing two names for each operation.
 
-Activation matches only the skill names listed in `activationSkills`, so mount [`@deepseek-ai/dsh-skill-office`](../../skill/skill-office/README.md) or another provider that registers skills with those names; without one, the three tools never appear.
+Load [skill-office](../../skill/skill-office/README.md) with `legacySkills: true` to retain the seven original skills. A successful load of an activation skill makes the tools available at the next step. Calls before activation return `UNKNOWN_TOOL`.
 
 The tools read the Office kit service at each call. When Kit is missing, calls fail with the service's `unavailable` message; while the service is absent, calls fail with `The document converter is unavailable.` Every `unavailable` failure tells the model to inform the user, or to retry later when the cause may be temporary, such as a full output store or a service being unloaded, without substituting system soffice, npx, or another converter.
 
@@ -66,7 +66,7 @@ Argument checks, including input-dependent conversion formats, and the Office ki
 
 Each tool declares its own parameters and result schema. The supported schema subset cannot express page uniqueness, numeric bounds, or cross-parameter rules, so those render selections and input-dependent conversion formats are checked at runtime. Office kit errors are reported as `cannot <operation> "<path>": <message>`, where `<path>` is the resolved input path, or the path as given when the service is absent, with a hint for `unavailable` to tell the user or, when the cause may be temporary, to retry later without substituting another converter, a retry hint for `busy`, and a selection hint for oversized renders. Nested PTC calls re-enter the same execution pipeline, so policy and logging apply to them; a nested render's images are attached after the program run.
 
-Successful `tools/result` notifications mark the calling Agent in a plugin-owned WeakSet. The post-commit `session/event` feed also marks direct user skill invocations, without depending on pre-step listener order. `agent/disposed` clears the mark. The three tools share one `when`: the Agent is marked, or the Session's latest public `requestHeader()` lists any Office tool. No additional projection or Session event is registered.
+The [shared implementation](../tool-document/README.md) enforces the same authorization checks, render limits, error codes, attachment ownership and cleanup for both sets of names. A saved declaration from either set restores access to the configured tool names.
 
 Native request headers retain Office declarations across resume and fork, including the first request after restoration; compaction replaces conversation content without removing request headers. PTC records only `run_code` in its request header, so a resumed or forked PTC Agent must load an Office skill again. Losing an Agent's memory before a native Office declaration is recorded also loses activation; calling `skill` again restores it on the following step.
 

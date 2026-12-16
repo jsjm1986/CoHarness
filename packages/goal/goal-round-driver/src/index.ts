@@ -258,16 +258,25 @@ export function apply(ctx: Context): void {
     })
   }
 
+  /** A returned automatic prompt cannot run without the exact live reservation. */
+  function withdrawRounds(agent: Agent): void {
+    for (const message of agent.inbox.nextTurn) {
+      if (isGoalRoundSource(message.source)) agent.inbox.remove(message.id)
+    }
+  }
+
   // One composite effect keeps the step fence installed until this
   // plugin's own scheduling tasks settle.
   ctx.effect(function* () {
     yield ctx.on('agent/error', ({ agent }) => {
       const state = stateFor(agent)
       disarm(state)
+      withdrawRounds(agent)
     })
 
     yield ctx.on('agent/disposed', ({ agent }) => { states.delete(agent) })
     yield ctx.on('agent/created', ({ agent }) => {
+      withdrawRounds(agent)
       const state = stateFor(agent)
       state.attempt = undefined
       state.competingQueued = false
@@ -288,7 +297,7 @@ export function apply(ctx: Context): void {
         if (pause || attempt?.phase === 'queued') {
           state.attempt = undefined
           try {
-            if (attempt.phase === 'queued') agent.inbox.remove(attempt.messageId)
+            agent.inbox.remove(attempt.messageId)
             if (pause) ctx.goals.pause(agent, goalRef(goal))
           } catch (error: unknown) {
             ctx.logger.warn(`goal-round-driver: could not settle cancelled goal round for agent "${agent.id}": ${renderThrown(error)}`)

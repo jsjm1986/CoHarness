@@ -408,7 +408,7 @@ function adoptWait(
 function releaseWait(card: QuestionCard, binding: WaitBinding): void {
   binding.claimLifetime.abort()
   binding.claimDispose?.()
-  card.pending.detachWaterfall(binding.channel)
+  card.pending.detachWaterfall(binding.channel, true)
 }
 
 /**
@@ -582,7 +582,10 @@ export function apply(ctx: ClientContext): void {
         interactions.find((entry): entry is PendingQuestion => entry instanceof PendingQuestion) ?? null,
       locale: NS,
       store: questionDraftStore,
-      inject: () => ({ keyedHooks: { questionCard: (key: string) => cards.source(key) } }),
+      inject: (sessionId: SessionId) => ({
+        keyedHooks: { questionCard: (key: string) => cards.source(key) },
+        appendToDraft: ctx.get('conversation')?.captureDraftAppender(sessionId) ?? (() => false),
+      }),
       children: { 'conversation.plan-review.actions': { kind: 'list', scope: 'session' } },
     },
     QuestionComposer,

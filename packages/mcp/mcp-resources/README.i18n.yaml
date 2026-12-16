@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/mcp/mcp-resources/README.md
 document:
-  en: 1380095a38cf73f06d710c02a1faf2588fd26b17
-  zh: fcfe1985ba3f466deae4e741066863c65213a272
+  en: cfc7b313488cdca37104664650fccf037bd86362
+  zh: 3edcad111670b48ccff8aae3fa555abcb5ce426b
 /:
   en: 34b851d97ea0313e
   zh: 2fa00063647b6eee
@@ -24,8 +24,8 @@ document:
   en: ec0195a4ad06b3ab
   zh: 0b5c41a4f8ff511e
 /deepseek-ai-dsh-mcp-resources/use-this-package/discover-and-read:
-  en: f7fb6597acd3c5dc
-  zh: 9c59219fb4ab00d9
+  en: eda67f5aee7b9b81
+  zh: b0f343a82a99dff7
 /deepseek-ai-dsh-mcp-resources/understand-the-implementation:
   en: ab308dbe70e82838
   zh: 1eb73edc14c76516
@@ -45,8 +45,8 @@ document:
   en: 92682e15ca9e90a5
   zh: 3487ef2adb89c9e4
 /deepseek-ai-dsh-mcp-resources/model-experience/shared-resource-tools/kv-cache-effect:
-  en: fdb450babcdf877b
-  zh: f013ae46ce9e1125
+  en: 91f1b43a8784b539
+  zh: 035742dbf475839b
 /deepseek-ai-dsh-mcp-resources/model-experience/resource-results:
   en: f46ae3151a215b4d
   zh: 8d15019792d3fe61

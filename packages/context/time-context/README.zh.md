@@ -42,7 +42,7 @@ kind: "package-reference"
 <a id="request-zone-ownership"></a>
 ## 请求时区归属
 
-浏览器会为每条提示词采样 `Intl.DateTimeFormat().resolvedOptions().timeZone`。Host 校验并规范化该值，再将其绑定到确切的持久 `user-rpc` 消息来源。Time-context 只检查当前开放轮次中的这些来源：唯一一个时区可解析请求，多个时区记为 `mixed`，没有时区则记为 `unavailable`。它不会读取或修改会话标头、连接状态或 Schedule 记录。
+当前轮次的投影合并已提交用户消息与待准入消息中的时区。`user` 来源可携带规范的 `clientTimeZone`，无需 RPC 标识。唯一时区直接采用，多个时区记作 `mixed`，缺失则记作 `unavailable`。写入日志的消息用 `<system-reminder>` 标签包裹时间读数，快照章节保留原始读数。
 
 解析后的指令告诉模型，把未明确限定时区的日期和时间解释为该浏览器时区。时区记录为 mixed 或 unavailable 时，模型会收到要求用户澄清的指令。这是自然语言上下文，并非另一个包边界上的输入默认值：接受本地日历字段的工具仍自行负责其显式时区要求。
 
