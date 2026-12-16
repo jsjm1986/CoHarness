@@ -1,6 +1,7 @@
 /** Client-face Runtime behavior. */
 
 import { afterEach, describe, expect, it } from 'vitest'
+import { boundedErrorMessage } from '../src/client/cdp/errors.ts'
 import { ClientRuntimeExecutor } from '../src/client/cdp/runtime.ts'
 import type {
   ClientRuntimeCommand,
@@ -15,6 +16,13 @@ const sourceId = inspectorId<'InspectorSourceId'>('client-test', 'sourceId')
 const generation = inspectorId<'InspectorSourceGeneration'>('generation-test', 'generation')
 const sessionId = inspectorId<'ClientRuntimeSessionId'>('session-test', 'sessionId')
 const secondSessionId = inspectorId<'ClientRuntimeSessionId'>('session-second', 'sessionId')
+
+it('bounds Client Runtime messages without cutting a supplementary character in half', () => {
+  const prefix = 'a'.repeat(2_047)
+  expect(boundedErrorMessage(prefix + '🙂')).toBe(prefix)
+  expect(boundedErrorMessage(prefix.slice(1) + '🙂x')).toBe(prefix.slice(1) + '🙂')
+  expect(boundedErrorMessage(prefix + 'bc')).toBe(prefix + 'b')
+})
 
 describe('Client Runtime executor', () => {
   afterEach(() => {

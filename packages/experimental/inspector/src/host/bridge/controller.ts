@@ -42,6 +42,8 @@ const DEFAULT_MAX_SOURCE_FRAME_BYTES = 128 * 1024
 const DEFAULT_MAX_SOURCE_RECORDS_PER_FRAME = 128
 const DEFAULT_MAX_QUEUED_RECORDS = 2_048
 const DEFAULT_MAX_QUEUED_BYTES = 16 * 1024 * 1024
+/** Maximum Worker timeout that fits the host timer's signed 32-bit millisecond delay. */
+export const MAX_WORKER_TIMEOUT_MS = 2_147_483_647
 const DEFAULT_STARTUP_TIMEOUT_MS = 10_000
 const DEFAULT_STOP_TIMEOUT_MS = 5_000
 const DEFAULT_CLIENT_RECONNECT_BASE_MS = 250
@@ -82,9 +84,9 @@ export interface InspectorOptions {
   readonly maxQueuedRecords?: number
   /** Maximum encoded bytes waiting in one producer queue. */
   readonly maxQueuedBytes?: number
-  /** Maximum time allowed for the Worker to become ready. */
+  /** Time for the Worker to become ready, from 1 to 2,147,483,647 milliseconds. */
   readonly startupTimeoutMs?: number
-  /** Grace period before a stopping Worker is terminated. */
+  /** Grace period before terminating a stopping Worker, from 1 to 2,147,483,647 milliseconds. */
   readonly stopTimeoutMs?: number
   /** Initial upper bound for randomized Client reconnect delay. */
   readonly clientReconnectBaseMs?: number
@@ -190,6 +192,9 @@ export function resolveInspectorOptions(options: InspectorOptions = {}): Inspect
     ),
   }
   if (spec.port > 65_535) throw new Error('inspector: port must not exceed 65535')
+  for (const name of ['startupTimeoutMs', 'stopTimeoutMs'] as const) {
+    if (spec[name] > MAX_WORKER_TIMEOUT_MS) throw new Error(`inspector: ${name} must not exceed ${String(MAX_WORKER_TIMEOUT_MS)}ms`)
+  }
   const largestEncodedChunk = Math.ceil(spec.maxBodyChunkBytes / 3) * 4 + 4_096
   if (largestEncodedChunk > spec.maxSourceFrameBytes) {
     throw new Error('inspector: maxSourceFrameBytes cannot carry one base64 body chunk')

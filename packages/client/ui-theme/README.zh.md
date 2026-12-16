@@ -43,6 +43,8 @@ kind: "package-reference"
 <a id="settings-authority-and-compatibility"></a>
 ## 设置权限与兼容性
 
+即使当前主题不变，字号、字体或设计令牌覆盖层的变更也会通过 `theme/change` 向订阅者发布新快照。
+
 外观控件显示账户偏好；项目策略可以强制当前界面使用浅色或深色方案。账户级 scope 在报告 `loading`、`writable: false` 或写入处于 `saving` 时禁用选择；项目和提供方限制会在行内显示，服务在取得可写账户视图前也会拒绝直接调用 `setTheme`。字号与字体控件在 Gateway 连接中使用账户 scope，在独立部署中使用本地 Host scope。加载、只读和保存期间禁用写入，并在字体设置旁说明限制。可写状态改变时无需设置值修订号变化即可更新控件；写入不可用时，未提交的字体列表保留在原字段中。主题监听器同时支持 `addEventListener` 与旧版 `addListener` MediaQueryList 实现。设计样式表提供 `100vh` 视口回退，客户端可视视口测量就绪后覆盖该值；token-contract 测试会检查所有 `--ds-*` 与 `--dsw-*` 引用均有 CSS 声明，视口高度这一运行时变量是明确例外。
 
 <a id="model-experience"></a>

@@ -82,14 +82,28 @@ describe('GeneralSection', () => {
 describe('DeveloperToolsRow', () => {
   function mount(enabled: boolean, setEnabled = vi.fn(async (_next: boolean) => {})) {
     const store = createSnapshotStore(enabled)
+    const writable = createSnapshotStore(true)
     const view = render(<DeveloperToolsRow {...{
       ...kit,
       useDeveloperTools: bindSnapshotSelector(store),
+      useDeveloperToolsWritable: bindSnapshotSelector(writable),
       setEnabled,
       t,
     }} />)
-    return { view, store, setEnabled }
+    return { view, store, writable, setEnabled }
   }
+
+  it('shows the accepted read-only project value without offering an ineffective switch', () => {
+    const { writable, setEnabled } = mount(true)
+    act(() => { writable.set(false) })
+    const toggle = screen.getByRole('switch')
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(toggle).toHaveProperty('disabled', true)
+    fireEvent.click(toggle)
+    expect(setEnabled).not.toHaveBeenCalled()
+    act(() => { writable.set(true) })
+    expect(toggle).toHaveProperty('disabled', false)
+  })
 
   it('mirrors the accepted value and saves a flip through the shared writer', async () => {
     const { store, setEnabled } = mount(true)

@@ -10,7 +10,9 @@ The long Web snapshot lane intermittently failed stateful suites after unrelated
 
 ## Decision
 
-`scripts/run-web-snapshots.ts` runs the stateful browser suites in separate Vitest processes before the bounded pool. The isolated set covers suites that retain browser, session, replay, or layout state across a long scenario; the remaining suites keep the existing pool and worker limit.
+The [Web snapshot runner](../../../../scripts/run-web-snapshots.ts) runs suites that retain browser, session, replay, or layout state in separate Vitest processes before starting its worker pool.
+
+The [personal runtime latency test](../../../../apps/web/tests/personal-runtime-latency.e2e.ts) also runs before the pool. Its 50 samples include time spent waiting for the local server. Running another browser suite alongside it can add scheduling delays to the measured 95th percentile. The worker limit for the remaining suites stays the same.
 
 ## Consequences
 

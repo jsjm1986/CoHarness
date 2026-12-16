@@ -78,7 +78,11 @@ export function apply(ctx: ClientContext): void {
     void mirror.ensure()
     // Account invalidations must read the post-change answer, not join a read
     // issued before the change — focus, visibility, and later resets force a read.
-    const onFocus = (): void => { void accountMirror.load(true) }
+    const onFocus = (): void => {
+      void accountMirror.load(true)
+      // Retry an unanswered initial Host read without refreshing an accepted document.
+      void mirror.ensure()
+    }
     const onVisibility = (): void => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') onFocus()
     }

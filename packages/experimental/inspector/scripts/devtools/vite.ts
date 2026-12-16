@@ -100,10 +100,10 @@ export const LOCAL_FETCH_PATTERN = "data:application/json,{}", REMOTE_FETCH_PATT
       emit('LICENSE', await readFile(join(assets, 'LICENSE')))
       for (const name of ['devtools_app', 'device_mode_emulation_frame']) {
         const html = await readFile(join(front, 'entrypoint_template.html'), 'utf8')
+        if (!html.includes('%ENTRYPOINT_NAME%')) throw new Error('DevTools HTML entry placeholder changed')
         const source = html.replaceAll('%ENTRYPOINT_NAME%', name)
           .replace(' https://chrome-devtools-frontend.appspot.com', '')
           .replace(/<script type="module"/u, name === 'devtools_app' ? '<script type="module" src="./connect.js"></script><script type="module"' : '<script type="module"')
-        if (source.includes('%ENTRYPOINT_NAME%')) throw new Error('DevTools HTML entry placeholder changed')
         emit(`${name}.html`, source)
       }
     },

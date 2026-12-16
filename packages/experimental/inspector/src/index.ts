@@ -5,7 +5,7 @@ import z from '@deepseek-ai/schemastery'
 import {
   apply as applyHost,
 } from './host/plugin.ts'
-import { resolveInspectorOptions, type InspectorOptions } from './host/bridge/controller.ts'
+import { MAX_WORKER_TIMEOUT_MS, resolveInspectorOptions, type InspectorOptions } from './host/bridge/controller.ts'
 import type { CordisRuntimeTreeReader } from './shared/cordis/reader.ts'
 import type { InspectorJsonValue } from './shared/json.ts'
 
@@ -85,8 +85,8 @@ export const Config: z<Config> = z.object({
   maxSourceRecordsPerFrame: z.natural().min(1).default(libraryDefaults.maxSourceRecordsPerFrame),
   maxQueuedRecords: z.natural().min(1).default(libraryDefaults.maxQueuedRecords),
   maxQueuedBytes: z.natural().min(1).default(libraryDefaults.maxQueuedBytes),
-  startupTimeoutMs: z.natural().min(1).default(libraryDefaults.startupTimeoutMs),
-  stopTimeoutMs: z.natural().min(1).default(libraryDefaults.stopTimeoutMs),
+  startupTimeoutMs: z.natural().min(1).max(MAX_WORKER_TIMEOUT_MS).default(libraryDefaults.startupTimeoutMs),
+  stopTimeoutMs: z.natural().min(1).max(MAX_WORKER_TIMEOUT_MS).default(libraryDefaults.stopTimeoutMs),
   clientReconnectBaseMs: z.natural().min(1).default(libraryDefaults.clientReconnectBaseMs),
   clientReconnectMaxMs: z.natural().min(1).default(libraryDefaults.clientReconnectMaxMs),
   clientRuntimeTimeoutMs: z.natural().min(1).default(libraryDefaults.clientRuntimeTimeoutMs),

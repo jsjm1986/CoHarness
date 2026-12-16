@@ -50,6 +50,8 @@ Host 在相对于应用根目录的 `inspector/devtools/devtools_app.html` 路�
 <a id="runtime-layout"></a>
 ## 运行时布局
 
+面板卸载时，已排队的刷新会静默取消。可选的浏览器启动失败后，已就绪的服务仍可使用。关闭或停用 Runtime 会话后，尚未完成的启用操作不会重新订阅控制台。
+
 Worker 不访问实时 Cordis 对象；共享 Host/Client collector 会在传输前把它们投影成已验证快照。Cordis 负责插件组合、注册 `ctx.inspector`、注入 bootstrap 和 dispose（资源释放）。后加载的 Client 通过已鉴权的 Host 路由获取 bootstrap。Host 在启动 Worker 之前注册该路由，请求会等到 Worker 就绪后返回 bootstrap，启动失败时返回 `503`。读完入站请求体不会结束等待。响应连接关闭只放弃该浏览器的等待，不向已销毁的响应写入数据，共享 Worker 启动继续归服务持有（[决策](../../../.agents/notes/implemented/bug-fix/2026-10-31-inspector-bootstrap-response-lifetime.zh.md)）。当前平台无法运行 Worker 并报告 Node 的 `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` 时（例如浏览器预览的 Worker host），Host 记录一条警告，插件仍照常启动，只保留该路由并返回 `503`，不提供 `ctx.inspector`、DevTools 路由、bootstrap 注入或 `devtools://` URL；其他任何启动错误仍使插件启动失败。初始注入与主动获取两条路径中，bootstrap 传输或 source 建立失败均记录警告并保留连接重置后的重试；bootstrap 数据非法或服务注册失败则使启动失败。替换 source 会等待旧服务消费者清理完成，再申请新 source；卸载已激活插件会取消其未完成的 bootstrap 刷新。
 
 Host 在基础设施进程准入前保留资源提供者，并在原生分配前核对同一原始 Cordis Service。等待期间提供者被移除或替换时，以 `ResourceAdmissionError` 的 `unavailable` 原因拒绝；未使用的许可归还原所有者。插件释放会取消排队启动。已发布 Worker 在许可撤回时关闭。容量在线程物理退出且记账确认前保持占用；终止失败会保留未确认占用。`InspectorHandle.close()` 或 `InspectorStartupCleanupError.cleanup()` 被拒绝后，调用方仍持有清理责任，包括未使用许可的完成失败，可以在恢复后再次调用。取消与清理失败均予以保留。并行调用共用未完成的清理，已经确认的完成保持幂等（[决策](../../../.agents/notes/implemented/bug-fix/2026-10-29-inspector-resource-completion.zh.md)）。独立调用方可通过 `startInspector` 的可选第二个参数传入记账器、启动取消信号和同步 `assertOwnership` 回调；省略参数仍为独立执行。
@@ -90,8 +92,8 @@ Host 插件注入 `webServer` 和 `connection`，接受以下字段：
 | `maxSourceRecordsPerFrame` | `128` | 每个 source batch 的记录数 |
 | `maxQueuedRecords` | `2048` | 每个 producer 等待发送的记录数 |
 | `maxQueuedBytes` | 16 MiB | 每个 producer 等待发送的编码字节数 |
-| `startupTimeoutMs` | 10 秒 | Worker ready 截止时间 |
-| `stopTimeoutMs` | 5 秒 | 强制终止前的 Worker 优雅关闭期限 |
+| `startupTimeoutMs` | 10 秒 | Worker 就绪时限，最多 2,147,483,647 毫秒 |
+| `stopTimeoutMs` | 5 秒 | 强制终止前等待 Worker 正常关闭的时限，最多 2,147,483,647 毫秒 |
 | `clientReconnectBaseMs` | 250 ms | Client 首次重连退避上限 |
 | `clientReconnectMaxMs` | 5 秒 | Client 最大重连退避上限 |
 | `clientRuntimeTimeoutMs` | 30 秒 | 一次 Worker 到 Client Runtime 或 Sources 命令的截止时间 |

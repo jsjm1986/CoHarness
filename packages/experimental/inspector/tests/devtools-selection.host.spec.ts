@@ -1,7 +1,7 @@
 /** Per-connection Client selection in the frontend bootstrap and upgrade URL. */
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { INSPECTOR_CLIENT_QUERY, readInspectorClientSelection } from '../src/shared/web.ts'
 
 const bootstrap = readFileSync(new URL('../assets/devtools/connect.js', import.meta.url), 'utf8')
@@ -49,6 +49,15 @@ it.each(['http', 'https'])('forwards an explicit Host-only scope over %s', (prot
   expect(selected.searchParams.get('sourceScope')).toBe('host')
   expect(selected.searchParams.has(INSPECTOR_CLIENT_QUERY)).toBe(false)
   expect(readInspectorClientSelection(selected)).toBeNull()
+})
+
+it('continues when the browser cannot store the optional locale preference', () => {
+  const location = new URL('https://inspector.test/devtools_app.html?disableLocaleInfoBar=true')
+  const history = { state: null, replaceState: vi.fn() }
+  runInNewContext(bootstrap, { URL, window: {
+    location, history, localStorage: { setItem() { throw new Error('storage unavailable') } },
+  } })
+  expect(history.replaceState).toHaveBeenCalledTimes(1)
 })
 
 it('keeps an explicit debugging endpoint unchanged', () => {

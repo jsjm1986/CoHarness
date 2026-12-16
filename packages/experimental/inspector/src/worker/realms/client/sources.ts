@@ -28,7 +28,10 @@ export class ClientSourceBackend implements SourceBackend {
 
   async listScripts(): Promise<readonly RuntimeScript[]> {
     if (this.closed) throw new Error('Client source session is closed')
-    this.catalog ??= this.loadCatalog()
+    this.catalog ??= this.loadCatalog().catch((error: unknown) => {
+      this.catalog = undefined
+      throw error
+    })
     return this.catalog
   }
 

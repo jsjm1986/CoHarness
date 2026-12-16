@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/inspector/README.md
 document:
-  en: 158f5f99e52efa16e312890a46495778c129ca0f
-  zh: f1df14a36afa9737ff3578052190beec2603aa27
+  en: 99aaec8900e792b6dbcc31b3124175ef5a758639
+  zh: e566d4241189371c8974301ee7676f6b971f7d08
 /:
   en: b5b7ccdfa1cc2907
   zh: d575593a7efa37fd
@@ -21,11 +21,11 @@ document:
   en: 5456cbaa6be54ef2
   zh: 4b1e4d824b7ac113
 /deepseek-ai-dsh-experimental-inspector/runtime-layout:
-  en: fe8965bda7276570
-  zh: 30aa0026bca8cbcd
+  en: 6f6baab2d164135e
+  zh: 4b7ff042df77466b
 /deepseek-ai-dsh-experimental-inspector/configuration:
-  en: d094842893700446
-  zh: 7a7f880ba795948f
+  en: eb17cefb38b2b263
+  zh: 49bee41eddaf9e68
 /deepseek-ai-dsh-experimental-inspector/observation-api:
   en: f11896680d697586
   zh: 1d65cbf3d93b5808

@@ -43,6 +43,8 @@ Default typography tokens use root-relative units so browser text scaling reache
 <a id="settings-authority-and-compatibility"></a>
 ## Settings authority and compatibility
 
+Subscribers to `theme/change` receive a new snapshot when font sizes, font families or token overrides change, even if the active theme stays the same.
+
 Appearance controls render the account preference while a project policy may force the active light or dark scheme. The account-backed scope disables selection when it reports `loading`, `writable: false`, or a `saving` write; project and provider restrictions are shown inline, and the service refuses a direct `setTheme` call until a writable account view exists. Font-size and font-family controls use the account scope on Gateway connections and the local Host scope in standalone deployments. Loading, read-only and saving states disable writes and explain the restriction beside the font rows. A change in availability updates the controls without requiring a settings-value revision; an unsubmitted font list remains in its field when writes become unavailable. The theme listener supports both `addEventListener` and legacy `addListener` MediaQueryList implementations. The design stylesheet supplies a `100vh` viewport fallback and the client visual-viewport measurement overrides it when available; all `--ds-*` and `--dsw-*` references are checked against CSS declarations by the token-contract test, with runtime-owned viewport height as the explicit exception.
 
 <a id="model-experience"></a>

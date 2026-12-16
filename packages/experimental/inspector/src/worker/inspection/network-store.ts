@@ -120,6 +120,7 @@ export class NetworkStore implements InspectorRecordConsumer {
     for (const request of this.requests.values()) {
       if (request.sourceId !== source.sourceId || request.completed) continue
       request.completed = true
+      this.markInterruptedResponse(request, reason)
       this.publish({
         type: 'request-failed',
         requestKey: request.key,
@@ -282,10 +283,7 @@ export class NetworkStore implements InspectorRecordConsumer {
       case 'fetch/error': {
         if (request.completed) return
         const errorText = stringField(payload, 'message')
-        if (request.responseSeen) {
-          request.responseBodyTruncated = true
-          request.responseCaptureError = errorText
-        }
+        this.markInterruptedResponse(request, errorText)
         this.complete(request, {
           type: 'request-failed',
           requestKey: key,
@@ -297,6 +295,12 @@ export class NetworkStore implements InspectorRecordConsumer {
         return
       }
     }
+  }
+
+  private markInterruptedResponse(request: CapturedRequest, reason: string): void {
+    if (!request.responseSeen) return
+    request.responseBodyTruncated = true
+    request.responseCaptureError = reason
   }
 
   private appendBody(request: CapturedRequest, side: 'request' | 'response', encoded: string): Buffer {

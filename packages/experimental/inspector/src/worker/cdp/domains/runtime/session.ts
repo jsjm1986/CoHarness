@@ -88,6 +88,7 @@ export class RuntimeDomainSession {
   close(): void {
     if (this.closed) return
     this.closed = true
+    this.enabled = false
     this.unsubscribeRealms()
     for (const dispose of this.consoleDisposers.values()) dispose()
     this.consoleDisposers.clear()
@@ -198,6 +199,7 @@ export class RuntimeDomainSession {
     this.enabled = true
     try {
       await Promise.all(this.realms.all().map(async (realm) => { await runtimeBackend(realm).enable() }))
+      if (this.closed) return {}
       for (const realm of this.realms.all()) {
         this.attachConsole(realm)
         this.announce(realm)
@@ -214,12 +216,12 @@ export class RuntimeDomainSession {
   }
 
   private async disable(): Promise<object> {
+    this.enabled = false
     for (const dispose of this.consoleDisposers.values()) dispose()
     this.consoleDisposers.clear()
     try {
       await Promise.all(this.realms.all().map(async (realm) => { await runtimeBackend(realm).disable() }))
     } finally {
-      this.enabled = false
       this.objects.clear()
       this.announcedContexts.clear()
     }
@@ -425,7 +427,7 @@ export class RuntimeDomainSession {
   }
 
   private attachConsole(realm: InspectorRealmSession): void {
-    if (realm.console.state === 'unsupported' || this.consoleDisposers.has(realm.descriptor.realmId)) return
+    if (!this.enabled || realm.console.state === 'unsupported' || this.consoleDisposers.has(realm.descriptor.realmId)) return
     this.consoleDisposers.set(realm.descriptor.realmId, realm.console.backend.subscribe((event) => {
       if (!this.enabled) return
       this.transport.send(this.objects.consoleEvent(realm, event))

@@ -40,6 +40,15 @@ describe('Client Cordis inspect catalog', () => {
 
   })
 
+  it('describes both arguments and the disposer for slot entries and factories', () => {
+    const slots = SERVICE_API.find(service => service.key === 'slots')!
+    for (const name of ['register', 'registerFactory']) {
+      const method = slots.methods.find(entry => entry.signature.includes(` ${name}:`))!
+      expect(method.parameters.map(parameter => parameter.name)).toEqual(['options', 'component'])
+      expect(method.returns).toContain('disposer')
+    }
+  })
+
   it('rejects unknown service keys', () => {
     expect(() => queryServiceApi('definitely-not-a-service')).toThrow('no catalogued Service')
   })
