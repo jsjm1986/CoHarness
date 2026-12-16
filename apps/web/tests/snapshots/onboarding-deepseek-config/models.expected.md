@@ -29,8 +29,9 @@
       - button "编辑 DeepSeek (deepseek-official)": 编辑
       - text: DeepSeek deepseek-official API 密钥
       - button "认证说明": "?"
-      - textbox "API 密钥":
-        - /placeholder: 留空使用已保存凭据
+      - text: ••••••••
+      - button "替换 API 密钥"
+      - button "清除 API 密钥"
       - group:
         - text: 自定义设置 API 地址
         - textbox "API 地址":
@@ -39,6 +40,10 @@
         - region "模型目录":
           - text: 模型目录 已自定义模型目录
           - button "恢复默认模型"
+          - button "上移模型 1" [disabled]:
+            - img
+          - button "下移模型 1":
+            - img
           - textbox "模型 ID 1":
             - /placeholder: 模型 ID
             - text: deepseek-v4-pro
@@ -48,6 +53,10 @@
           - button "容量 1":
             - img
           - button "删除模型 1":
+            - img
+          - button "上移模型 2":
+            - img
+          - button "下移模型 2" [disabled]:
             - img
           - textbox "模型 ID 2":
             - /placeholder: 模型 ID

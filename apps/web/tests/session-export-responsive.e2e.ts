@@ -70,6 +70,8 @@ describe('web e2e: responsive Session export', () => {
       await preparing.waitFor()
       await expectViewportFit(page, preparing, [preparing.getByRole('button', { name: 'Close', exact: true }).last()])
       await page.setViewportSize({ width: height, height: width })
+      // Rotation can replace the mobile dialog with its desktop counterpart.
+      await preparing.getByRole('button', { name: 'Close', exact: true }).last().waitFor({ state: 'visible' })
       await expectViewportFit(page, preparing, [preparing.getByRole('button', { name: 'Close', exact: true }).last()])
       release.resolve(undefined)
       const outcome = await downloaded

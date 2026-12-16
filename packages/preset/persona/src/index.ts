@@ -4,8 +4,8 @@
  * `dsh-system-prompt` owns the global persona as its own config, and registers
  * that section unconditionally — so this row is **scope-only**. Mounted inside
  * an agent preset it shadows the deployment persona for that one session,
- * exactly like the per-child persona `dsh-subagent` installs; mounted globally
- * it collides with the registry's own registration and fails loud.
+ * exactly like the per-child persona `dsh-subagent` installs; it rejects a global mount
+ * before registering either section.
  *
  * That constraint is the reason the row exists. An agent preset cannot mount
  * the prompt registry itself, so without a row of its own a preset could
@@ -15,7 +15,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type {} from '@deepseek-ai/dsh-system-prompt'
+import { scopeOf } from '@deepseek-ai/dsh-scope'
 import { PERSONA_PREFIX_SECTION, PERSONA_SUFFIX_SECTION } from '@deepseek-ai/dsh-system-prompt'
 
 export { PERSONA_PREFIX_SECTION, PERSONA_SUFFIX_SECTION }
@@ -55,11 +55,11 @@ export const Config: z<Config> = z.object({
 
 /**
  * Register the persona prefix and suffix sections for the mounting context's scope.
- * @param ctx - an agent scope context; an unscoped context collides with the
- * prompt registry's own persona registration and rejects.
+ * @param ctx - an agent scope. The deployment owns the global persona.
  * @param config - the prefix, suffix, and complete-prompt policy.
  */
 export function apply(ctx: Context, config: Config): void {
+  if (scopeOf(ctx) === undefined) throw new Error('persona requires an agent scope')
   ctx.effect(() => ctx.systemPrompt.section({
     name: PERSONA_PREFIX_SECTION,
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),

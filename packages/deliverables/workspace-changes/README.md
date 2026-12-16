@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 The authenticated archive owner calls `removeStored()` only after Session release. It deletes the Session-owned immutable review directory before log removal; ordinary disposal never invokes it.
 
+A Git probe can fail before the first step accepts the message. The [agent loop](../../core/agent-loop/README.md) keeps that input queued until an explicit wake. Sending a second message can then produce two model requests, one for each input in order.
+
 ## Summary
 
 This plugin summarizes each top-level turn’s changed files and preserves their before-and-after comparisons. Git snapshots cover the working tree; whole-file captures cover file-tool edits outside that coverage. Before announcing a `workspace/changes` event, it commits an immutable, Session-owned review under `DSH_HOME/workspace-reviews`. Closing the Session or restarting the Host removes scratch data but preserves the recorded review. The Web card opens that history; ordinary previews still read the current file.

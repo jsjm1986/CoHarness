@@ -1,0 +1,25 @@
+# Agent Note: CoHarness measures visible workspace latency during upgrades
+
+Status: implemented
+
+English | [中文](2026-12-17-coharness-upgrade-validation.zh.md)
+
+## Problem
+
+The browser driver polls for the workspace row at increasing intervals. A small delay can move the response to a later poll. Connection recovery also includes a randomized retry delay. Either effect can hide the cost of loading an optional plugin.
+
+## Decision
+
+The [built Web scenario](../../../../apps/web/tests/workspace-latency.perf.ts) records the first visible workspace row in a browser frame and measures the interval from the click to the frame after the last turn appears in the conversation. Driver timings remain available. The socket observer separates the wait for the next connection attempt from subscription and draft recovery. A scrolling sample must move the conversation.
+
+Compare the same script and history on both builds, alternate the order of the builds and use a fresh browser for each observation. Keep the aggregate times alongside their components. A visible row and a rendered turn have different start points.
+
+The [headless replay](../../../../snapshots/session/headless.snapshot.ts) installs optional tools only in the Profile of a scenario that requests them. Recovery inspection resolves the SDK server from the bundle that declares it. The installation can therefore keep its existing dependency set.
+
+## Alternatives considered
+
+Reducing the backoff would change application behavior during an outage. A fixed delay would hide changes in the first visible frame. Adding optional plugins to the CLI to satisfy replay would change which packages a user can resolve.
+
+## Consequences
+
+The frame observations include browser scheduling. The socket observer records the browser's connection attempt before the server replies. Compare distributions under similar load and report environmental differences. A replay verifies the selected application composition. It cannot certify release packaging or a remote deployment on its own.

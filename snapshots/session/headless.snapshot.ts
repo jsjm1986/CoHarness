@@ -1,7 +1,7 @@
 /** Recorded-session replay through the shipped headless `dsh` profile. */
 
 import { startHttpMcpFixture } from '../../packages/mcp/mcp-client/tests/http-fixture.ts'
-import { cp, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises'
+import { cp, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -477,6 +477,25 @@ function modelFromSession(log: string): { provider: string; model: string } {
     }
   }
   throw new Error('headless snapshot session has no request model')
+}
+
+// These overlays install optional packages in the isolated Profile, outside the shipped CLI fallback.
+const scenarioPackages: Readonly<Record<string, readonly string[]>> = {
+  'lsp-definition': ['lsp/lsp', 'lsp/lsp-stdio', 'lsp/tool-lsp'],
+  'product-subagent-codex': ['subagent/subagent-codex'],
+  'product-subagent-both': ['subagent/subagent-codex', 'subagent/subagent-claude-code'],
+  'ptc-python-turn': ['experimental/ptc-runtime-python'],
+  'subagent-acp-diagnostic': ['subagent/subagent-acp'],
+}
+
+async function installScenarioPackages(scenario: string, cwd: string): Promise<void> {
+  const modules = join(cwd, '.dsh/profiles/headless/node_modules/@deepseek-ai')
+  for (const dir of scenarioPackages[scenario] ?? []) {
+    const source = join(repoRoot, 'packages', dir)
+    const manifest = JSON.parse(await readFile(join(source, 'package.json'), 'utf8')) as { name: string }
+    await mkdir(modules, { recursive: true })
+    await symlink(source, join(modules, basename(manifest.name)), 'junction')
+  }
 }
 
 async function seedWorkspace(scenario: HeadlessScenario, cwd: string): Promise<void> {
@@ -1241,6 +1260,7 @@ describe('headless recorded-session snapshots', () => {
                 materializeProfilePatch(source, cwd, 'headless', join(cwd, patchRoot), index)
               }
             })
+            await installScenarioPackages(scenario.name, cwd)
             if (scenario.name === 'plugin-manager-mcp') {
               const profileDir = join(cwd, '.dsh/profiles/headless')
               await mkdir(profileDir, { recursive: true })

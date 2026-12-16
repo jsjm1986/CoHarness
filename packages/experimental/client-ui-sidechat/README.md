@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 Add [the optional patch](cordis.patch.yml) to the Web profile. Use `/side`, the header menu or Ctrl/Cmd+Alt+S in an eligible conversation. Linux browsers leave the shortcut unbound. The header menu lets you rename, copy the ID, and archive an idle side conversation with confirmation and undo.
 
+The side conversation input uses the shared half-pixel neutral border.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

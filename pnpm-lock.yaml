@@ -11993,8 +11993,8 @@ importers:
         specifier: workspace:*
         version: link:../../util/time
       '@deepseek-ai/libreoffice-kit':
-        specifier: 0.2.3
-        version: 0.2.3
+        specifier: 0.2.5
+        version: 0.2.5
 
   packages/host/directory-picker:
     devDependencies:
@@ -13695,6 +13695,9 @@ importers:
 
   packages/preset/persona:
     dependencies:
+      '@deepseek-ai/dsh-scope':
+        specifier: workspace:*
+        version: link:../../core/scope
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -13702,9 +13705,6 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
-      '@deepseek-ai/dsh-scope':
-        specifier: workspace:*
-        version: link:../../core/scope
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:*
         version: link:../../core/system-prompt
@@ -19613,12 +19613,6 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
-  '@deepseek-ai/libreoffice-kit-darwin-arm64@0.2.3':
-    resolution: {integrity: sha512-0dfiEQR6SqAQjh9hxyY8x77Sj3r+AGC+Xn2A/zF+bag9g40leYPL/c2UirSqYR6xUwE9a/5YgWFIHjw1eOh+3A==}
-    engines: {node: '>=22.19.0'}
-    cpu: [arm64]
-    os: [darwin]
-
   '@deepseek-ai/libreoffice-kit-darwin-arm64@0.2.4':
     resolution: {integrity: sha512-j7ubpGbUrLvQailTkV4c4mwuMweStBsqW//BkIfD65ytW2rLrfRGhzHIO2wcg9Vq4kB+xv2VgQATc+mOVO0DjQ==}
     engines: {node: '>=22.19.0'}
@@ -19627,12 +19621,6 @@ packages:
 
   '@deepseek-ai/libreoffice-kit-darwin-x64@0.1.1':
     resolution: {integrity: sha512-VcAqzmzDbRySLBnpRNYSEd+fDmAtdgL1hQMjRf4sFnQuz7m1vipQ00DtlqFG/T+9uCc20bMIyiDWh8zfYObW3w==}
-    engines: {node: '>=22.19.0'}
-    cpu: [x64]
-    os: [darwin]
-
-  '@deepseek-ai/libreoffice-kit-darwin-x64@0.2.3':
-    resolution: {integrity: sha512-vq0Fp7MTlZwV/yxLpmvQmx1uiiozLTjjODmgrOa9WC5WhrSQYZ+M1OiQKI0qbPAjpMZVBzcZvxlAGnDiTrG4jA==}
     engines: {node: '>=22.19.0'}
     cpu: [x64]
     os: [darwin]
@@ -19662,18 +19650,8 @@ packages:
     engines: {node: '>=22.19.0'}
     os: [linux]
 
-  '@deepseek-ai/libreoffice-kit-wasm@0.2.3':
-    resolution: {integrity: sha512-g81zHATxolq/HKRglfrSO2gQgj4RZ//nJo98BcTIs9l8GPU4STNcWwplx5CE6Iy/20lZFbwT9jvGw1Key9xZmg==}
-    engines: {node: '>=22.19.0'}
-
   '@deepseek-ai/libreoffice-kit-win32-arm64@0.1.1':
     resolution: {integrity: sha512-RR05Y9NQzPYRRo9vCydlp6HKv+0eR12A99Pw7bAuUmcagyGN3gtWZKaG6xrT8vccPf3mByP3Bi0Mo31D/lrySA==}
-    engines: {node: '>=22.19.0'}
-    cpu: [arm64]
-    os: [win32]
-
-  '@deepseek-ai/libreoffice-kit-win32-arm64@0.2.3':
-    resolution: {integrity: sha512-cAQ0hRZ/8jt8Dudn7vYdpd5OeWpg0AOHzXqgn6UkkPXmQt1/+HCdc4MZbAM927I+c3lwJyLN1fyKIMW5iXCYpg==}
     engines: {node: '>=22.19.0'}
     cpu: [arm64]
     os: [win32]
@@ -19690,12 +19668,6 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@deepseek-ai/libreoffice-kit-win32-x64@0.2.3':
-    resolution: {integrity: sha512-GMW+m/09Ts0m4gRUjIckeRN48OVYgJI7aLG1uoUHcG3LRPDsKnsyeRo+BSQn8rh4CmWtJg5c6qtl0uSW7b9zEg==}
-    engines: {node: '>=22.19.0'}
-    cpu: [x64]
-    os: [win32]
-
   '@deepseek-ai/libreoffice-kit-win32-x64@0.2.4':
     resolution: {integrity: sha512-EbiIjU6pJGO+q2AlVved985IenoPCkIzcM8850nmxarq3BuY8TBAIVUaHlP1cypaQd+mJ3H8gTvANF6Wdptwpg==}
     engines: {node: '>=22.19.0'}
@@ -19704,11 +19676,6 @@ packages:
 
   '@deepseek-ai/libreoffice-kit@0.1.1':
     resolution: {integrity: sha512-vML+3Nh/159k/TWuxLfZU1O39BA0m+/jybfySu9dJaTHR2oAi+hHWud6iRhBaCie5N6ADfo4DNHajBk52pmRog==}
-    engines: {node: '>=22.19.0'}
-    hasBin: true
-
-  '@deepseek-ai/libreoffice-kit@0.2.3':
-    resolution: {integrity: sha512-MbpucYPrZpeec/smy7u8Z066JeQU6lMVK6A1oysUv1R/OATDvtlVmrsIlfcIz6bVbfJVpgregIK86dOdat9qdA==}
     engines: {node: '>=22.19.0'}
     hasBin: true
 
@@ -27041,16 +27008,10 @@ snapshots:
   '@deepseek-ai/libreoffice-kit-darwin-arm64@0.1.1':
     optional: true
 
-  '@deepseek-ai/libreoffice-kit-darwin-arm64@0.2.3':
-    optional: true
-
   '@deepseek-ai/libreoffice-kit-darwin-arm64@0.2.4':
     optional: true
 
   '@deepseek-ai/libreoffice-kit-darwin-x64@0.1.1':
-    optional: true
-
-  '@deepseek-ai/libreoffice-kit-darwin-x64@0.2.3':
     optional: true
 
   '@deepseek-ai/libreoffice-kit-darwin-x64@0.2.4':
@@ -27065,22 +27026,13 @@ snapshots:
   '@deepseek-ai/libreoffice-kit-wasm@0.1.1':
     optional: true
 
-  '@deepseek-ai/libreoffice-kit-wasm@0.2.3':
-    optional: true
-
   '@deepseek-ai/libreoffice-kit-win32-arm64@0.1.1':
-    optional: true
-
-  '@deepseek-ai/libreoffice-kit-win32-arm64@0.2.3':
     optional: true
 
   '@deepseek-ai/libreoffice-kit-win32-arm64@0.2.4':
     optional: true
 
   '@deepseek-ai/libreoffice-kit-win32-x64@0.1.1':
-    optional: true
-
-  '@deepseek-ai/libreoffice-kit-win32-x64@0.2.3':
     optional: true
 
   '@deepseek-ai/libreoffice-kit-win32-x64@0.2.4':
@@ -27097,19 +27049,6 @@ snapshots:
       '@deepseek-ai/libreoffice-kit-wasm': 0.1.1
       '@deepseek-ai/libreoffice-kit-win32-arm64': 0.1.1
       '@deepseek-ai/libreoffice-kit-win32-x64': 0.1.1
-
-  '@deepseek-ai/libreoffice-kit@0.2.3':
-    dependencies:
-      fflate: 0.8.3
-      fontkit: 2.0.4
-      saxes: 6.0.0
-    optionalDependencies:
-      '@deepseek-ai/libreoffice-kit-darwin-arm64': 0.2.3
-      '@deepseek-ai/libreoffice-kit-darwin-x64': 0.2.3
-      '@deepseek-ai/libreoffice-kit-wasm': 0.2.3
-      '@deepseek-ai/libreoffice-kit-win32-arm64': 0.2.3
-      '@deepseek-ai/libreoffice-kit-win32-x64': 0.2.3
-      koffi: 3.1.1
 
   '@deepseek-ai/libreoffice-kit@0.2.5':
     dependencies:

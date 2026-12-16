@@ -28,7 +28,7 @@ The agent persona as a composable row. It can either shadow the deployment perso
 <a id="scope-only"></a>
 ## Scope-only
 
-Mounting this row outside an agent scope collides with the registry's own `deployment:persona-prefix` registration and fails loud. That is not a limitation to work around: the deployment persona already has an owner, and the whole point of this row is to shadow it for one agent. Mount it inside a preset composition, where the preset mount supplies the agent scope.
+Mount this row inside an agent preset. It checks for a scope before registering either section, so a global mount fails before it can replace the deployment persona. Other contributors can still override a section within their own scope.
 
 <a id="config"></a>
 ## Config

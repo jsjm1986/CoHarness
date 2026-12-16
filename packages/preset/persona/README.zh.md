@@ -28,7 +28,7 @@ kind: "package-reference"
 <a id="scope-only"></a>
 ## 仅限 scope 内使用
 
-在 agent scope 之外挂载本行，会与注册表自身的 `deployment:persona-prefix` 注册相撞并明确报错。这不是需要绕开的限制：部署级人设已经有归属，而本行存在的意义正是为某一个 agent 遮蔽它。请把它挂在 preset 组装内部，由 preset 的挂载过程提供 agent scope。
+请在智能体预设内挂载本行。插件会在注册任何段落前检查作用域，全局挂载会直接报错并保留部署级人设。其他贡献者仍可在各自作用域内覆盖同名段落。
 
 <a id="config"></a>
 ## 配置

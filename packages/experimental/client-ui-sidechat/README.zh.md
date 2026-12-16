@@ -11,6 +11,8 @@ kind: "package-bundle"
 
 在 Web 配置中加入[可选补丁](cordis.patch.yml)。在符合条件的会话中使用 `/side`、标题栏菜单或 Ctrl/Cmd+Alt+S。Linux 浏览器默认不绑定快捷键。标题栏菜单支持重命名、复制 ID 和归档空闲侧聊，归档前需确认，归档后可以撤销。
 
+侧聊输入框沿用公共样式中的半像素中性边框。
+
 ## 目录
 
 - [使用本包](#use-this-package)

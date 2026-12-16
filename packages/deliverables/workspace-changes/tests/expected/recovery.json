@@ -6,11 +6,11 @@
   "firstIncomplete": true,
   "second": {
     "probes": 2,
-    "modelRequests": 1
+    "modelRequests": 2
   },
   "third": {
     "probes": 2,
-    "modelRequests": 2
+    "modelRequests": 3
   },
   "responses": [
     "",

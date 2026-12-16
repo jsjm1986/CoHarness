@@ -55,11 +55,15 @@ describe('the persona row', () => {
     }
   })
 
-  it('rejects an unscoped mount, which would collide with the registry default', async () => {
+  it('rejects a global mount before it can replace the deployment persona', async () => {
     const ctx = await harness('deployment identity')
-
-    await expect(ctx.plugin(Persona, { prefix: 'composition identity' }))
-      .rejects.toThrow(/"deployment:persona-prefix" is already registered/)
+    try {
+      await expect(ctx.plugin(Persona, { prefix: 'composition identity', complete: true }))
+        .rejects.toThrow('persona requires an agent scope')
+      expect(await personaText(ctx)).toBe('deployment identity')
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('shadows the deployment default for one scope only', async () => {
@@ -136,7 +140,7 @@ describe('the persona row', () => {
     }, { prepend: true })
 
     const assembly = await ctx.systemPrompt.assemble({ scope: key })
-    expect(assembly.sections).toEqual([{ name: PERSONA_PREFIX_SECTION, text: 'Only this.' }])
+    expect(assembly.sections).toEqual([{ name: PERSONA_PREFIX_SECTION, text: 'Only this.', order: 0, complete: true }])
     expect(renderPrompt(assembly)).toBe('Only this.')
   })
 

@@ -17,6 +17,8 @@ pnpm dsh --profile headless "fix the failing test in this workspace"
 
 快照套件通过 [`tests/fixtures/headless-driver.ts`](tests/fixtures/headless-driver.ts) 运行本目录的配置。这个未导出且仅供测试使用的进程会在结果记录之前，以 JSONL 发出规范会话事件。该事件流属于测试基础设施，不是受支持的 CLI（命令行界面）输出格式。子会话只通过父会话的工具事件和结果对外显示。
 
+[恢复回放](tests/recovery.snapshot.ts)从声明依赖的最小插件包解析已构建的 SDK 服务端。需要可选工具的录制场景会在各自的临时 Profile 里安装这些工具。
+
 ## 高级配置
 
 [`advanced.cordis.yml`](advanced.cordis.yml) 在测试组装中添加 PTC 和 Cordis 工具。

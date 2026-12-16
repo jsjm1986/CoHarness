@@ -5,4 +5,6 @@
 {"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"inserted":[{"content":[{"type":"text","text":"Use @[Research](dsh-session:InJlZmVyZW5jZS1zb3VyY2Ui) as background, then reply DONE."}],"source":{"kind":"user"},"role":"user","id":"{{message:1}}"}]}}
 {"type":"turn/start","data":{"turn":1}}
 {"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"removedCount":1,"inserted":[]}}
+{"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"inserted":[{"content":[{"type":"text","text":"Use @[Research](dsh-session:InJlZmVyZW5jZS1zb3VyY2Ui) as background, then reply DONE."}],"source":{"kind":"user"},"role":"user","id":"{{message:1}}"}]}}
 {"type":"turn/end","data":{"turn":1,"reason":{"kind":"error","error":{"message":"one or more referenced sessions are not readable","code":"UNKNOWN"}}}}
+{"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"removedCount":1,"inserted":[],"outcome":"canceled"}}

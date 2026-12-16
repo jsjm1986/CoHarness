@@ -72,6 +72,8 @@ SQLite 导入接受 schema v7 与 v9，且不修改源文件。v7 源中的所�
 
 迁移 [159](migrations/159_desktop_owner_generations.sql) 根据保留的桌面授权和排队请求，恢复各节点上每个用户或项目已记录的最高 Runtime 代次。节点字段只含 UUID 时，资源键中的组织必须与节点所属组织一致。已有的更高代次保持不变。
 
+迁移 [160](migrations/160_verification_hosts.sql) 新增独立的验证机登记表和按项目、操作人分配的授权表。两张表初始均为空，新登记的验证机默认停用。同一组织内，数据库禁止验证机与已登记的计算节点或普通 SSH 目标共用地址。撤权时通知对应节点，普通 SSH 会话保持连接。
+
 ## Gateway 运行时与切换
 
 运行中的进程需要 `HGW_DATABASE_URL_FILE`、`HGW_ORGANIZATION_SLUG` 和 `HGW_COMPUTE_NODE_NAME`。企业和节点必须已经存在并保持活跃。启动会在绑定 HTTP 端口前应用待执行 migration；PostgreSQL 或任一所选记录不可用时，`/healthz` 返回 `503`。

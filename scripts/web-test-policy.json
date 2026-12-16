@@ -194,7 +194,10 @@
   "workspace-office.e2e.ts": "documents",
   "workspace-preview-reconnect.e2e.ts": "workbench",
   "workspace-preview-request-failure.e2e.ts": "workbench",
-  "workspace-review.e2e.ts": "conversation"
+  "workspace-review.e2e.ts": "conversation",
+  "lab-sidechat.e2e.ts": "conversation",
+  "verify-on-host.e2e.ts": "conversation",
+  "voice-cloud.e2e.ts": "conversation"
  },
  "sharedInputs": {
   "apps/web/tests/default-model.overlay.yml": [
@@ -425,7 +428,22 @@
   "subagent/subagent": "subagent",
   "todo/tool-todo": "conversation",
   "webhook/webhook": "all",
-  "webhook/webhook-github": "conversation"
+  "webhook/webhook-github": "conversation",
+  "experimental/api-speech-to-text": "conversation",
+  "experimental/client-ui-read-aloud": "conversation",
+  "experimental/client-ui-sidechat": "conversation",
+  "experimental/read-aloud": "conversation",
+  "experimental/read-aloud-bundle": "conversation",
+  "experimental/session-auto-resume": "conversation",
+  "experimental/speech-to-text": "conversation",
+  "experimental/speech-to-text-deepseek": "conversation",
+  "experimental/text-to-speech": "conversation",
+  "experimental/text-to-speech-deepseek": "conversation",
+  "experimental/timeline": "conversation",
+  "experimental/tool-verify-host": "conversation",
+  "experimental/voice-authorization": "conversation",
+  "experimental/voice-input-bundle": "conversation",
+  "experimental/client-ui-slot-inspector": "all"
  },
  "fullPrefixes": [
   "apps/web/public/",

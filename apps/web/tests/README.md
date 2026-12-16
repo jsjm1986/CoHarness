@@ -6,6 +6,8 @@ These tests drive the Web application over HTTP with Chromium, WebKit, or Firefo
 
 Register each browser scenario in [the Web test policy](../../../scripts/web-test-policy.json) so CI can select its owning group. `pnpm exec vitest run scripts/web-test-policy.spec.ts` checks that the scenario inventory is complete.
 
+[Workspace latency](workspace-latency.perf.ts) measures the visible row and history in browser frames, records the driver waits, and separates the connection retry delay from resubscription and draft recovery. Compare both builds with the same history and a fresh browser per sample.
+
 ## These are Host-face tests
 
 They type-check in the root `tsconfig.host.json`, not in the Client aggregate,

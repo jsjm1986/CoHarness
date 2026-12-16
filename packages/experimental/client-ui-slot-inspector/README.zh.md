@@ -11,6 +11,8 @@ kind: "package-bundle"
 
 在独立且可信的本地 Web Host 上启用[开发者工具](../inspector-profile/README.zh.md)，再加入[可选补丁](cordis.patch.yml)。用 Ctrl/Cmd+Shift+句号打开面板，选择**插槽**。移除补丁即可注销此标签页。
 
+插槽标记上的标签使用主题的主要前景色。
+
 ## 目录
 
 - [使用本包](#use-this-package)

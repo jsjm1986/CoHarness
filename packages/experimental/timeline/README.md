@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 Add [the optional patch](cordis.patch.yml) to a profile and open `/timeline` in a Session. The right sidebar shows the task tree and report history. Use the composer strip to pause or resume tracking. A pause preserves earlier work. Remove the patch to turn the feature off.
 
+Top-level tasks use the theme’s primary action color.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

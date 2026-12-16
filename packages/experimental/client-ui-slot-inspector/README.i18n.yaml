@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/client-ui-slot-inspector/README.md
 document:
-  en: 91da0b6168858977f6144c90dd5f6526f71f95a5
-  zh: 8557b3c60352676b481ac01622f1c2564b1fb604
+  en: b43dec39a22887e054cfacc12e83fdd1de844184
+  zh: a7d59872e9a19b63fd422918b626056554b44207
 /:
   en: bedc4fbdfd37de7e
   zh: e846f2f7c93ef9c3
@@ -12,8 +12,8 @@ document:
   en: fb6c90678de01dfe
   zh: bafdd830de4cddc0
 /deepseek-ai-dsh-experimental-client-ui-slot-inspector/summary:
-  en: 3cc9f31d025099bb
-  zh: 529e2c7d3c928e4a
+  en: a38432c77df58816
+  zh: ab4444578aca1d10
 /deepseek-ai-dsh-experimental-client-ui-slot-inspector/table-of-contents:
   en: 46ca978457bc4fa8
   zh: be7cd2774626cb26

@@ -683,7 +683,7 @@
   overflow: hidden;
   border-radius: var(--dsw-radius-xs) var(--dsw-radius-xs) 0 0;
   background: var(--slot-inspector-color, var(--dsw-alias-state-business-primary));
-  color: var(--dsw-alias-label-on-color);
+  color: var(--dsw-alias-label-primary-foreground);
   font-family: var(--ds-font-family-code);
   font-size: 10px;
   line-height: 14px;

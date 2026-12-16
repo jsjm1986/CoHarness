@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 Enable [Developer Tools](../inspector-profile/README.md) on an independent, trusted local Web Host. Add [the optional patch](cordis.patch.yml), open the panel with Ctrl/Cmd+Shift+Period and select **Slots**. Remove the patch to unregister the tab.
 
+The overlay label uses the theme’s primary foreground color on the slot marker.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

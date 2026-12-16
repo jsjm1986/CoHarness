@@ -72,6 +72,8 @@ Migrations [032](migrations/032_desktop_qualification.sql)–[042](migrations/04
 
 Migration [159](migrations/159_desktop_owner_generations.sql) recovers the highest recorded Runtime generation for each user or project on each node from retained desktop grants and queued requests. For a bare node UUID, the organization in the resource key must match the node. The migration preserves any higher generation already recorded.
 
+Migration [160](migrations/160_verification_hosts.sql) adds a separate inventory for verification machines and grants for specific projects and operators. Both tables start empty. New machines start disabled. The database prevents a registered compute node or ordinary SSH address from being reused for verification in the same organization. Revocation notifies the assigned node without disconnecting ordinary SSH sessions.
+
 ## Gateway runtime and cutover
 
 The running process needs `HGW_DATABASE_URL_FILE`, `HGW_ORGANIZATION_SLUG`, and `HGW_COMPUTE_NODE_NAME`. The organization and node must already exist and remain active. Startup applies pending migrations before binding the HTTP port, and `/healthz` returns `503` when PostgreSQL or either selected record is unavailable.

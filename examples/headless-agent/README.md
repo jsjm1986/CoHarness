@@ -17,6 +17,8 @@ The product command is [`dsh --profile headless`](../../apps/cli/README.md): it 
 
 Snapshot suites run this directory's configuration through [`tests/fixtures/headless-driver.ts`](tests/fixtures/headless-driver.ts), an unexported test-only process that emits canonical session events as JSONL before its result record. That stream is test infrastructure, not a supported CLI output format. Child sessions surface only through parent tool events and results.
 
+[Recovery replay](tests/recovery.snapshot.ts) resolves the built SDK server through the minimal bundle that declares it. Recorded scenarios that require optional tools install them in their own temporary Profile.
+
 ## Advanced configuration
 
 [`advanced.cordis.yml`](advanced.cordis.yml) adds PTC and the Cordis tools to the test composition.

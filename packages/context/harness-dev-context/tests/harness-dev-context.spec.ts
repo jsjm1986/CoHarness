@@ -177,7 +177,7 @@ describe('harness-dev-context', () => {
     }
   })
 
-  it('keeps earlier paragraphs after a series consolidation empties a later prompt version', async () => {
+  it('restores earlier paragraphs when a new series removes the temporary instruction', async () => {
     const h = await promptLoop('in-history')
     const resumed = await h.resume((await h.earlierSession()).session, 'earlier-consolidated')
     const [earlier] = systemPrompts(resumed.session)
@@ -189,9 +189,8 @@ describe('harness-dev-context', () => {
       const decision = await next()
       return decision.kind === 'enter' ? { ...decision, startsRequestSeries: true } : decision
     })
-    // The head already matches, so consolidation logs only the emptied later version.
     await send(resumed, 'start a new series')
-    expect(systemPrompts(resumed.session)).toEqual([earlier, expect.stringContaining('Updated instruction.'), ''])
+    expect(systemPrompts(resumed.session)).toEqual([earlier, expect.stringContaining('Updated instruction.'), earlier])
     await send(resumed, 'continue the series')
     expect(systemPrompts(resumed.session)).toHaveLength(3)
     expect(requestSystemPrompts(h.adapter.requests.at(-1))).toEqual([earlier])

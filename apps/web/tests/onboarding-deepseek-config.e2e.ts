@@ -66,8 +66,7 @@ describe.skipIf(MODE === 'record')('web e2e: first-run DeepSeek credential setup
     expect((await page.locator('body').ariaSnapshot()).includes(secret)).toBe(false)
     expect(browserConsole.some(line => line.includes(secret))).toBe(false)
 
-    // The ordinary Models surface reuses the refreshed join and exposes the
-    // configured write-only placeholder without a reload.
+    // A configured secret stays masked until the user explicitly requests replacement.
     await page.getByRole('button', { name: '设置', exact: true }).click()
     const settings = page.getByRole('dialog', { name: '设置' })
     await settings.waitFor({ timeout: 10_000 })
@@ -75,12 +74,14 @@ describe.skipIf(MODE === 'record')('web e2e: first-run DeepSeek credential setup
     const deepSeekRow = settings.getByText('DeepSeek', { exact: true }).first()
     await deepSeekRow.waitFor({ timeout: 10_000 })
     await deepSeekRow.locator('xpath=ancestor::li').getByRole('button', { name: '编辑' }).click()
-    const configuredInput = settings.getByLabel('API 密钥', { exact: true })
-    await configuredInput.waitFor({ timeout: 10_000 })
-    await expect.poll(
-      () => configuredInput.getAttribute('placeholder'),
-      { timeout: 10_000 },
-    ).toBe('留空使用已保存凭据')
+    const replaceKey = settings.getByRole('button', { name: '替换 API 密钥', exact: true })
+    await replaceKey.waitFor({ timeout: 10_000 })
+    expect(await settings.getByLabel('API 密钥', { exact: true }).count()).toBe(0)
+    await replaceKey.click()
+    const replacement = settings.getByLabel('API 密钥', { exact: true })
+    await replacement.waitFor({ timeout: 10_000 })
+    expect(await replacement.inputValue()).toBe('')
+    expect((await page.content()).includes(secret)).toBe(false)
 
     const secondReloadWarnings = tripwire.warnings.length
     await page.reload({ waitUntil: 'load' })

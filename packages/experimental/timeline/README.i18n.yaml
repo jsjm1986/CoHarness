@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/timeline/README.md
 document:
-  en: 4f7969885c2df209800bc248370d8a02d4894488
-  zh: 548a2a374e6fff06cf89db60e72ec3fd18ef909b
+  en: 8c0e21c2f3ed9b17a1581f3d6a3cca0ea18e1526
+  zh: b94448e1132d276635b3d0126de8359bff1a8513
 /:
   en: a0357433fa4259e9
   zh: b3b63906e44b55de
@@ -12,8 +12,8 @@ document:
   en: afab92c721472389
   zh: cbb149249213cd60
 /deepseek-ai-dsh-experimental-timeline/summary:
-  en: e04bf4f5fbeb9cad
-  zh: be11ac9cbdefabdc
+  en: 2bacad114ce966e0
+  zh: 8cbdc666d6134cec
 /deepseek-ai-dsh-experimental-timeline/table-of-contents:
   en: 46ca978457bc4fa8
   zh: be7cd2774626cb26
