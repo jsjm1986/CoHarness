@@ -10,11 +10,15 @@ The browser driver polls for the workspace row at increasing intervals. A small 
 
 ## Decision
 
+A preset persona requires an agent scope before registration. The prompt registry also supports intentional section replacement, so a duplicate section cannot enforce this restriction. The package carries this local check as an adaptation.
+
 The [built Web scenario](../../../../apps/web/tests/workspace-latency.perf.ts) records the first visible workspace row in a browser frame and measures the interval from the click to the frame after the last turn appears in the conversation. Driver timings remain available. The socket observer separates the wait for the next connection attempt from subscription and draft recovery. A scrolling sample must move the conversation.
 
 Compare the same script and history on both builds, alternate the order of the builds and use a fresh browser for each observation. Keep the aggregate times alongside their components. A visible row and a rendered turn have different start points.
 
 The [headless replay](../../../../snapshots/session/headless.snapshot.ts) installs optional tools only in the Profile of a scenario that requests them. Recovery inspection resolves the SDK server from the bundle that declares it. The installation can therefore keep its existing dependency set.
+
+Fatal diagnostics supplement the summary with missing stack frames. The summary remains last for consumers that keep a limited stderr tail. The [source launcher](../../../../packages/boot/app-boot/README.md) leaves heap recording under operator control because a process snapshot can contain credentials and Session content.
 
 ## Alternatives considered
 

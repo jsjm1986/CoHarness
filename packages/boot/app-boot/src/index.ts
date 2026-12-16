@@ -888,6 +888,67 @@ async function observeLoaderRejectionCheckpoint(reasons: readonly unknown[]): Pr
 export const FAIL_LOUD_RELEASE_TIMEOUT_MS = 2_000
 
 /**
+ * Supplement the fatal summary with frames it folded or indented. Limit supplemental output
+ * to 50 entries and 16 KiB before the omission marker. Read each cause or member separately
+ * so an inaccessible entry cannot prevent reporting its siblings.
+ */
+function failureStacks(binName: string, reason: unknown, summary: string): string {
+  let output = ''
+  let bytes = 0
+  let entries = 0
+  let truncated = false
+  const omitted = `${binName}: further failure output omitted\n`
+  const add = (line: string): void => {
+    if (entries === 50) {
+      truncated = true
+      output += omitted
+      return
+    }
+    entries += 1
+    const room = 16_384 - bytes
+    const size = Buffer.byteLength(line)
+    truncated = size > room
+    // Cutting inside a multibyte character decodes it to U+FFFD; drop it.
+    output += truncated ? `${Buffer.from(line).subarray(0, room).toString().replace(/\uFFFD$/, '')}\n${omitted}` : line
+    bytes += size
+  }
+  const seen = new Set<unknown>()
+  // Each value is read through `read`, so a throwing getter or Proxy trap on
+  // one failure is reported at its path while the other failures are still listed.
+  const visit = (read: () => unknown, path: string): void => {
+    if (truncated) return
+    try {
+      const value = read()
+      const isObject = typeof value === 'object' && value !== null
+      if (isObject && seen.has(value)) return
+      if (isObject) seen.add(value)
+      if (Array.isArray(value) && path === 'reason') {
+        const items: unknown[] = value
+        for (let index = 0; !truncated && index < items.length; index += 1) visit(() => items[index], `reason[${index}]`)
+      } else {
+        const stack: unknown = isObject ? Reflect.get(value, 'stack') : undefined
+        const text = typeof stack === 'string' ? stack : ''
+        const firstFrame = text.search(/\n\s*at /)
+        if (firstFrame === -1) {
+          add(`${binName}: ${path} has no stack frames: ${inspect(value, { depth: 0 })}\n`)
+        } else if (!summary.includes(text.slice(firstFrame))) {
+          add(`${binName}: stack of ${path}: ${text}\n`)
+        }
+        if (value instanceof Error && 'cause' in value) visit(() => value.cause, `${path}.cause`)
+        if (value instanceof AggregateError) {
+          const errors: unknown[] = value.errors
+          for (let index = 0; !truncated && index < errors.length; index += 1) visit(() => errors[index], `${path}.errors[${index}]`)
+        }
+      }
+    } catch (readFailed) {
+      add(`${binName}: ${path} could not be read: ${inspect(readFailed, { depth: 0 })}\n`)
+    }
+  }
+  visit(() => reason, 'reason')
+  return output
+}
+
+/**
  * Install before boot to turn an unhandled rejection or an uncaught exception,
  * at any point in the process lifetime, into one labelled stderr diagnostic and
  * `exit(1)`. A rejection already included by {@link auditStartupEntries} is
@@ -899,11 +960,10 @@ export const FAIL_LOUD_RELEASE_TIMEOUT_MS = 2_000
  * event loop keeps running only until the release hook settles or times out.
  * Stdout remains untouched for ACP; the returned function removes both handlers.
  *
- * The diagnostic is `util.inspect(err)`, not `err.stack`: a `node:fs` error's
- * `code`, `syscall`, and `path` and any `cause` chain are enumerable properties
- * that the stack line omits, and they are what a crash report needs. Once a
- * handler is installed Node prints nothing of its own, so this line is the
- * only record of the failure.
+ * The final line identifies the failure and preserves enumerable fields such as
+ * `code`, `syscall` and `path`. Stacks missing from that summary and diagnostics
+ * for failures without frames precede it. The release hook still runs when a
+ * custom inspector throws.
  *
  * The Loader mounts entries concurrently, so a surface that owns the terminal
  * can already hold it when a sibling entry rejects. Exiting straight from the
@@ -939,7 +999,15 @@ export function installFailLoud(
     // real one or letting Node kill the process before the terminal is back.
     if (exiting) return
     exiting = true
-    proc.stderr.write(`${binName}: ${label}: ${inspect(err, { depth: 4, maxArrayLength: 50 })}\n`)
+    let diagnostic: string
+    try {
+      const summary = inspect(err, { depth: 4, maxArrayLength: 50 })
+      diagnostic = `${failureStacks(binName, err, summary)}${binName}: ${label}: ${summary}\n`
+    } catch (_renderFailed) {
+      // A reason whose custom inspector throws must not prevent the exit below.
+      diagnostic = `${binName}: ${label}: ${typeof err} reason could not be rendered\n`
+    }
+    proc.stderr.write(diagnostic)
     if (release === undefined) {
       proc.exit(1)
       return

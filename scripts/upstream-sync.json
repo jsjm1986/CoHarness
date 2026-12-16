@@ -931,7 +931,8 @@
       "note": ".agents/notes/implemented/architecture/2026-10-18-preset-two-package-migration.md"
     },
     "preset/persona": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted",
+      "note": ".agents/notes/implemented/testing/2026-12-17-coharness-upgrade-validation.md"
     },
     "ptc-runtime/ptc-runtime": {
       "sovereignty": "adapted"

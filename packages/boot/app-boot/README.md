@@ -42,6 +42,10 @@ const ctx = await boot('dsh', resolveConfigPath(argv[2], process.env.DSH_SNAPSHO
 
 `installFailLoud` writes one labelled `util.inspect` diagnostic to stderr for an unhandled rejection or an uncaught exception, awaits the surface's release hook under a fixed timeout, and exits 1; control never returns to the failed operation, because only the throw site knows which state is intact, and the event loop runs only until the release settles or times out. With that entry point, startup keeps every plugin that can activate. An enabled failed plugin produces a labelled warning. A failed required entry makes startup dispose the whole app and exit nonzero; required ids absent from a profile and disabled required entries do not affect startup. The global required list covers shared Agent execution, application endpoints, and Web bootstrap/transport: `agent-loop`, `webserver`, `web-runtime`, `modules`, `connection`, `headless-runner`, `acp`, and `sdk-jsonrpc-server`.
 
+A fatal diagnostic ends with the labelled summary. The preceding lines identify missing frames and show stacks that the summary folded, including failures in an array, a cause chain or an aggregate. These extra lines are limited to 50 entries and 16 KiB before the omission marker. An unreadable member or a throwing inspector cannot cancel the release hook.
+
+CoHarness leaves heap recording off at startup. For a local source reproduction, create an owner-only directory outside the checkout, set a restrictive file creation mask and pass `--diagnostic-dir=<dir> --report-directory=<dir> --heapsnapshot-near-heap-limit=1 --report-on-fatalerror --report-exclude-env --report-exclude-network` to Node before `--import tsx/esm apps/cli/src/bin.ts`. Use synthetic inputs. A heap can contain credentials and messages even when the report excludes environment variables. Keep both files private and remove them after diagnosis.
+
 <a id="profiles"></a>
 ### Profiles
 

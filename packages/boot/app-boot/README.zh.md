@@ -42,6 +42,10 @@ const ctx = await boot('dsh', resolveConfigPath(argv[2], process.env.DSH_SNAPSHO
 
 `installFailLoud` 会为未处理 rejection 或未捕获异常向 stderr 写一条带标签的 `util.inspect` 诊断，在固定超时内等待界面的 release 钩子，然后以 1 退出；控制流不会回到失败的操作，因为只有抛出点知道哪些状态仍然完整，事件循环只运行到 release 结束或超时。有了这个入口，启动会保留所有能够激活的插件。启用但失败的插件会产生带标签的警告。required entry 失败时，启动会拆卸整个应用并以非零码退出；profile 中不存在的 required id 和已禁用的 required entry 不影响启动。全局 required list 覆盖共享 Agent 执行、应用 endpoint，以及 Web 启动与传输：`agent-loop`、`webserver`、`modules`、`connection`、`headless-runner`、`acp` 和 `sdk-jsonrpc-server`。
 
+致命错误诊断以带标签的摘要结尾。前面的行标明缺少栈帧的错误，并补充摘要折叠的栈，覆盖数组、错误原因链和聚合错误。省略标识前的补充内容最多 50 项、16 KiB。即使某个成员无法读取或自定义格式化器报错，释放钩子仍会执行。
+
+CoHarness 默认关闭堆记录。用源码在本机复现时，请在检出目录外新建仅当前用户可访问的目录，限制新文件的访问权限，在 Node 的 `--import tsx/esm apps/cli/src/bin.ts` 前传入 `--diagnostic-dir=<dir> --report-directory=<dir> --heapsnapshot-near-heap-limit=1 --report-on-fatalerror --report-exclude-env --report-exclude-network`。使用合成输入。即使报告排除了环境变量，堆仍可能含有凭据和消息。两种文件都应保密，诊断后删除。
+
 <a id="profiles"></a>
 ### Profile
 

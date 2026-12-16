@@ -56,3 +56,7 @@ worktrees/
 .codex/
 .impeccable/
 .local/
+
+# Opt-in local Node diagnostics may contain credentials.
+/Heap.*.heapsnapshot
+/report.*.json
