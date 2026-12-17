@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "reviewDate": "2026-12-16",
-  "status": "p0-p6-implemented-local-external-validation-pending",
+  "status": "p7-local-validation-required-gates-pending",
   "upstream": {
     "repository": "https://github.com/deepseek-ai/deepseek-harness.git",
     "previousTag": "dsh-v0.2.2-rc.3",
@@ -2084,9 +2084,9 @@
         "apps/cli/",
         "gateway/deploy/"
       ],
-      "decision": "以本地工作流为准，逐项复核脚手架、构建、发布脚本、生成目录、许可证与快照变化。",
+      "decision": "保留本地发布链与兼容入口，补齐嵌套错误诊断、私有堆报告验证、驱动生命周期和真实组合回归。候选记录独立校验，保留活动同步标记。",
       "acceptance": "从干净检出复现构建、快照和安装，保留版本摘要与上版回退演练记录。",
-      "reviewState": "pending-cumulative-source-review",
+      "reviewState": "implemented-local-external-validation-pending",
       "releaseEntries": [
         "3.62",
         "5.61",
@@ -2152,5 +2152,6 @@
   },
   "p4ImplementationRecord": "upgrades/plans/UPGRADE-PLAN-dsh-v0.3.0-rc.3-P4.md",
   "p5ImplementationRecord": "upgrades/plans/UPGRADE-PLAN-dsh-v0.3.0-rc.3-P5.md",
-  "p6ImplementationRecord": "upgrades/plans/UPGRADE-PLAN-dsh-v0.3.0-rc.3-P6.md"
+  "p6ImplementationRecord": "upgrades/plans/UPGRADE-PLAN-dsh-v0.3.0-rc.3-P6.md",
+  "p7ImplementationRecord": "upgrades/plans/UPGRADE-PLAN-dsh-v0.3.0-rc.3-P7.md"
 }
