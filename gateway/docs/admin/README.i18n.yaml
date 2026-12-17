@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/docs/admin/README.md
 document:
-  en: 563d124614abb731bf879cd580cdb859cb52d557
-  zh: 8586c9d60cc5c0705474e2d993a306cf69878dbe
+  en: 951f8a80f339201ab979d7eb22b8c2842de8209c
+  zh: a1ff625dd4ec4136b0418cf4720858c142542f0f
 /:
   en: 7ef006df4ac0918d
   zh: 0806473b22b2c1e9
@@ -24,8 +24,8 @@ document:
   en: 157a9533f7b40b38
   zh: 1ad217c1dcec0e7e
 /admin-console-user-guide/get-oriented/the-layout:
-  en: f9435c9bbf5c58b7
-  zh: d29c63a00c463640
+  en: f9ce7f0ae0fe0fe6
+  zh: a96ae1f228b95ee1
 /admin-console-user-guide/get-oriented/multi-computer-management:
   en: a97bbe18d02bc905
   zh: a38e33cf41c89d59
@@ -36,11 +36,11 @@ document:
   en: ba0aa1944800243a
   zh: 80ed7a688d1dab80
 /admin-console-user-guide/users/the-user-list:
-  en: 9a81a71a2561a653
-  zh: d09cb43139ddf7bf
+  en: 5b170d31161fb3a9
+  zh: d26e5653361b267d
 /admin-console-user-guide/users/the-user-detail-page:
-  en: 1394d3025837757e
-  zh: f8934f574a77fb03
+  en: b1d97bd2944f0bc1
+  zh: 9b09d5784d41cc94
 /admin-console-user-guide/users/typical-scenarios:
   en: 93527ac8eec1772f
   zh: 03361ef804277560
@@ -51,8 +51,8 @@ document:
   en: bc5f554839740d2d
   zh: 74be4c8b0cceda74
 /admin-console-user-guide/projects/the-project-detail-page:
-  en: f98ac1f668dd0ac0
-  zh: a1d05dcbbc246112
+  en: 36f880d667a89d50
+  zh: 646f16a1fd0ffd86
 /admin-console-user-guide/projects/typical-scenarios:
   en: ad10063e6a37b59d
   zh: 7c6dd7759619bb67
@@ -60,8 +60,8 @@ document:
   en: 7395963d072042fc
   zh: bc50efcd47766fbf
 /admin-console-user-guide/models/three-views:
-  en: e461c97cf87a07a1
-  zh: 3f045e8f96e429b6
+  en: e35dde7884e88847
+  zh: 1d7aa4938835456e
 /admin-console-user-guide/models/identity-versus-operation:
   en: c24d5ca12a3a36d6
   zh: d20e492219ad6bd4
@@ -84,8 +84,8 @@ document:
   en: 30e1d18fe7f64a02
   zh: 6c2266c28469ad6c
 /admin-console-user-guide/usage/the-per-user-table:
-  en: 8d143b8af6b0a412
-  zh: eb7eec4d7327eb05
+  en: 087a48b75d11b302
+  zh: 55216b99fac5c376
 /admin-console-user-guide/usage/metering-health:
   en: 9e3f93d6a0e0e1a6
   zh: 36e67b62376c2e15
@@ -120,8 +120,8 @@ document:
   en: 4c0bb23c7e1ab58f
   zh: 5e0511a670a8c6f0
 /admin-console-user-guide/archives/viewing-and-export:
-  en: e977c72b72608d61
-  zh: cca5c0be59234d3c
+  en: c9f4ca0ae452f7f7
+  zh: 4dd05d1681c91673
 /admin-console-user-guide/archives/cleaning-up-empty-drafts:
   en: 03ac11ea388cbd1a
   zh: 8dd03bc55783b9c8
@@ -261,8 +261,8 @@ document:
   en: 380ca7cd774e9486
   zh: 6755d03fb0eacc98
 /admin-console-user-guide/audit/filtering-and-reading:
-  en: 82852d4b7cc85565
-  zh: 476bfbfe36ef72bd
+  en: d5637b714587dc72
+  zh: 750dc580c25a061c
 /admin-console-user-guide/audit/typical-scenarios:
   en: 2c14cdb62e444903
   zh: c0c5d707afe4703b
