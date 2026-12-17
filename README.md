@@ -33,7 +33,7 @@ Choose your entry point by role:
 - **Personal users trying it on one machine**: jump to [Start as a personal user](#individual).
 - **Developers and integrators**: the [architecture document](docs/architecture.md), the [repository map](#repo-layout), and [development and verification](#development).
 
-On this page: [Collaboration philosophy](#philosophy) · [Who it is for](#audience) · [Choose a setup](#deployment-options) · [Start as a personal user](#individual) · [Use it as a team](#team) · [What it provides](#capabilities) · [DSH relationship and naming](#dsh-relationship) · [Run locally](#run) · [Repository map](#repo-layout) · [Development and verification](#development) · [Status and compatibility](#status) · [Contributing and support](#support) · [License and attribution](#license)
+On this page: [Collaboration philosophy](#philosophy) · [Who it is for](#audience) · [Choose a setup](#deployment-options) · [Start as a personal user](#individual) · [Use it as a team](#team) · [What it provides](#capabilities) · [Run locally](#run) · [Repository map](#repo-layout) · [Development and verification](#development) · [Status and compatibility](#status) · [Contributing and support](#support) · [License and attribution](#license)
 
 <a id="philosophy"></a>
 
@@ -124,21 +124,6 @@ Read the [Gateway reference](gateway/README.md) for the control-plane behavior a
 | Gateway and Admin | PostgreSQL-backed authentication, users, projects, personal and project runtime instances, collaboration, plugin management, model Providers and catalog, quotas, usage, audit records, document catalog, webhook endpoints and delivery, SSH targets, terminals, managed desktops, conversation archives, deployment control, a reserved steward space, push notifications, HTTP/WebSocket proxying, runtime principals, health diagnostics, and a separate Admin SPA. |
 | Security and deployment | Linux systemd mount namespaces, `dsh-directory-guard`, sandbox policies, Landlock/native launchers, macOS local/launchd operation, Nginx or tunnel frontends, owner-only credential files, immutable production releases, and SQLite-to-PostgreSQL import/rollback tooling. |
 | Integrations | TypeScript SDK, Python SDK and bundled runtime, JSON-RPC, Agent Client Protocol (ACP), an MCP client with resources, Codex and Claude Code hook bridges, optional Codex/Claude subagent providers, and a Capacitor Android shell with optional FCM/JPush/vendor notifications. |
-
-<a id="dsh-relationship"></a>
-
-## DSH relationship and naming
-
-The repository keeps these upstream conventions deliberately:
-
-- The npm scope remains `@deepseek-ai/dsh-*` for runtime package compatibility.
-- Cordis plugin names, profile and bundle manifests, `cordis.patch.yml`, `DSH_HOME`, and DSH configuration vocabulary remain available to existing tooling.
-- Upstream architecture, protocol, session-event, and plugin contracts remain the compatibility reference where CoHarness has not added a product-specific layer.
-- CoHarness-owned features are documented as CoHarness behavior and may have different storage, authorization, UI, and deployment contracts from upstream DSH.
-
-Use the [architecture guide](docs/architecture.md) for the plugin model and the [user guide](docs/user/guide/index.md) for the current Web workflow. The [Gateway reference](gateway/README.md) and [deployment runbook](gateway/deploy/README.md) own the hosted multi-user control plane.
-
-The latest upstream comparison is recorded in [`UPGRADE-PLAN-dsh-v0.1.5-rc.2.md`](upgrades/plans/UPGRADE-PLAN-dsh-v0.1.5-rc.2.md), with its machine-readable decision inventory in [`UPGRADE-MANIFEST-dsh-v0.1.5-rc.2.json`](upgrades/manifests/UPGRADE-MANIFEST-dsh-v0.1.5-rc.2.json).
 
 <a id="run"></a>
 

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 document:
-  en: f1ad8683a1f7c629a6a32cb5ddf1839ac4eea86e
-  zh: 4abe5b0ffd5232076fd859118cf910c1f0028db0
+  en: cd5b2ced2658e4b3ca03d62577f1945143f3b571
+  zh: e090d281bc2654acd58dd2967f1a3de2398e2fe2
 /:
   en: 634fb8e1b79aea56
   zh: 634fb8e1b79aea56
@@ -12,8 +12,8 @@ document:
   en: b343f9d167e0e646
   zh: b89f3535482bc2dd
 /coharness/contents:
-  en: 2f01fe82ad2b8c82
-  zh: 10d9a8339fd0bbea
+  en: 1c275bd35eff627b
+  zh: c1e9c4eafa88c868
 /coharness/collaboration-philosophy:
   en: 8cdfdcde39349ee9
   zh: 48788f83296da034
@@ -30,11 +30,8 @@ document:
   en: 0c917bac9338aeb9
   zh: 6e9445d2cb8320fe
 /coharness/what-it-provides:
-  en: 81b6fa8a9430c6be
-  zh: 85a0d3367099d353
-/coharness/dsh-relationship-and-naming:
-  en: 94dc0ea69abec0f9
-  zh: 4fa48c2d2c4b0c81
+  en: 96939f405fff2944
+  zh: b9c206f2fff7ad1f
 /coharness/run-locally:
   en: a5ad02c0b011404f
   zh: f593f9ab38f2db80

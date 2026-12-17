@@ -33,7 +33,7 @@ CoHarness 是独立维护的衍生项目，不是把上游版本重新命名后�
 - **在本机试用的个人用户**：直接阅读[以个人用户身份开始](#individual)。
 - **开发者与集成者**：[架构文档](docs/architecture.zh.md)、[仓库目录](#repo-layout)和[开发与验证](#development)。
 
-本页内容：[协同哲学](#philosophy) · [适合谁](#audience) · [选择运行方式](#deployment-options) · [以个人用户身份开始](#individual) · [以团队方式使用](#team) · [当前能力](#capabilities) · [与 DSH 的关系和命名规范](#dsh-relationship) · [本地运行](#run) · [仓库目录](#repo-layout) · [开发与验证](#development) · [状态与兼容范围](#status) · [参与与支持](#support) · [许可证与归属](#license)
+本页内容：[协同哲学](#philosophy) · [适合谁](#audience) · [选择运行方式](#deployment-options) · [以个人用户身份开始](#individual) · [以团队方式使用](#team) · [当前能力](#capabilities) · [本地运行](#run) · [仓库目录](#repo-layout) · [开发与验证](#development) · [状态与兼容范围](#status) · [参与与支持](#support) · [许可证与归属](#license)
 
 <a id="philosophy"></a>
 
@@ -124,21 +124,6 @@ Gateway 把协同哲学落实为经过认证的项目边界。每个账户拥有
 | Gateway 与管理端 | PostgreSQL 认证、用户、项目、个人与项目运行时实例、协作、插件管理、模型 Provider 与目录、额度、用量、审计、文档目录、Webhook 端点与投递、SSH 目标、终端、受管桌面、会话归档、部署控制、预留 steward 空间、推送通知、HTTP/WebSocket 代理、运行时 principal、健康诊断和独立 Admin SPA。 |
 | 安全与部署 | Linux systemd mount namespace、`dsh-directory-guard`、sandbox 策略、Landlock/原生启动器、macOS 本地/launchd 运行、Nginx 或 tunnel 入口、所有者私有凭据文件、不可变生产 release，以及 SQLite 到 PostgreSQL 的导入/回滚工具。 |
 | 集成 | TypeScript SDK、Python SDK 与 bundled runtime、JSON-RPC、Agent Client Protocol（ACP）、MCP 客户端与资源、Codex 和 Claude Code hook bridge、可选 Codex/Claude subagent 提供方，以及支持 FCM/JPush/厂商推送的 Capacitor Android 壳。 |
-
-<a id="dsh-relationship"></a>
-
-## 与 DSH 的关系和命名规范
-
-仓库有意保留以下上游约定：
-
-- npm scope 继续使用 `@deepseek-ai/dsh-*`，保持运行时软件包兼容。
-- Cordis 插件名称、profile 和 bundle manifest、`cordis.patch.yml`、`DSH_HOME` 以及 DSH 配置词汇继续可用。
-- 在 CoHarness 没有增加产品层的地方，以上游架构、协议、Session event 和插件契约作为兼容参考。
-- CoHarness 自有功能按 CoHarness 行为记录，可能与上游 DSH 使用不同的存储、授权、UI 和部署契约。
-
-请先阅读[架构文档](docs/architecture.zh.md)了解插件模型，再阅读[用户指南](docs/user/guide/index.zh.md)了解当前 Web 流程。[Gateway 参考](gateway/README.zh.md)和[部署手册](gateway/deploy/README.zh.md)负责自托管多用户控制面。
-
-最新的上游对比记录在 [`UPGRADE-PLAN-dsh-v0.1.5-rc.2.md`](upgrades/plans/UPGRADE-PLAN-dsh-v0.1.5-rc.2.md)，机器可读的决策清单在 [`UPGRADE-MANIFEST-dsh-v0.1.5-rc.2.json`](upgrades/manifests/UPGRADE-MANIFEST-dsh-v0.1.5-rc.2.json)。
 
 <a id="run"></a>
 
