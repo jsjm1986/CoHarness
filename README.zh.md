@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://jsjm1986.github.io/CoHarness/">官方网站</a> · <a href="docs/user/guide/index.zh.md">使用指南</a> · <a href="SAFETY.zh.md">安全须知</a>
+  <a href="https://jsjm1986.github.io/CoHarness/">官方网站</a> · <a href="gateway/docs/user/README.zh.md">用户使用指南</a> · <a href="gateway/docs/admin/README.zh.md">管理员指南</a> · <a href="SAFETY.zh.md">安全须知</a>
 </p>
 
 <p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/demo-conversation.gif" alt="真实会话中的 CoHarness 工作台" width="860"></p>
@@ -21,6 +21,21 @@
 CoHarness 将 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 Cordis 插件运行时与面向认证团队的产品层结合起来。它不预设一种固定的 Agent 形态或固定的协作流程，而是让团队共同组装适合自身工作的模型、工具、角色、上下文、权限、委托关系和工作流程，并将真实项目中验证有效的实践沉淀为插件、Skill、Profile、Bundle 或 Workflow。用户看到的品牌是 CoHarness；运行时软件包名称、插件 id、文件命名规范和兼容性 API 有意保留 `dsh` 词汇，以便持续进行上游适配。
 
 CoHarness 是独立维护的衍生项目，不是把上游版本重新命名后发布。底层插件和智能体运行时的契约仍以上游 DSH 为参考；CoHarness 在此基础上维护自己的 Gateway、协作、管理、文档、部署和 Android 能力。上游同步采用选择性、基于行为的方式，本仓库不承诺与每个上游版本逐文件或逐提交完全一致。
+
+<a id="contents"></a>
+
+## 目录
+
+按身份选择入口：
+
+- **普通用户与团队成员**：[用户使用指南](gateway/docs/user/README.zh.md)用真实界面录屏讲解个人空间、项目协作、对话、文档和工作区——大多数读者从这里开始。
+- **组织管理员**：[管理端使用指南](gateway/docs/admin/README.zh.md)逐页讲解用户、项目、模型、用量、归档和审计；部署运维请看[部署手册](gateway/deploy/README.zh.md)。
+- **在本机试用的个人用户**：直接阅读[以个人用户身份开始](#individual)。
+- **开发者与集成者**：[架构文档](docs/architecture.zh.md)、[仓库目录](#repo-layout)和[开发与验证](#development)。
+
+本页内容：[协同哲学](#philosophy) · [适合谁](#audience) · [选择运行方式](#deployment-options) · [以个人用户身份开始](#individual) · [以团队方式使用](#team) · [当前能力](#capabilities) · [与 DSH 的关系和命名规范](#dsh-relationship) · [本地运行](#run) · [仓库目录](#repo-layout) · [开发与验证](#development) · [状态与兼容范围](#status) · [参与与支持](#support) · [许可证与归属](#license)
+
+<a id="philosophy"></a>
 
 ## 协同哲学
 
@@ -41,12 +56,16 @@ CoHarness 把协同看作团队共同构建的方式，而不是团队被动使�
 - 人的判断是推进工作的一等参与者。
 - 每项任务都应当能够继续、交接、恢复和复盘。
 
+<a id="audience"></a>
+
 ## 适合谁
 
 - **个人用户**可以在一台机器上使用同样的持久化工作方式，不需要 Gateway 或 PostgreSQL。
 - **团队成员和项目负责人**可以参与共享项目工作、接手进行中的任务、检查智能体活动，并在权限范围内处理待决策事项。
 - **组织管理员**可以建立项目、成员、模型、用量和运行时规则，让协同过程具备责任归属。
 - **集成开发者**可以通过插件、SDK、JSON-RPC、ACP 和新的智能体 Provider 扩展同一套协同模型。
+
+<a id="deployment-options"></a>
 
 ## 选择运行方式
 
@@ -60,6 +79,8 @@ CoHarness 把协同看作团队共同构建的方式，而不是团队被动使�
 
 CoHarness 处于发布前开发阶段。生产部署应被视为需要自行评估和负责的自托管工作：公共 API、配置、数据库 schema、Session format 和部署流程可能变化。Linux systemd 提供的进程和目录隔离强于 macOS；macOS 启动器适合可信团队开发，或适合由主机权限提供所需保护的部署。在向用户开放服务前，请阅读[安全说明](SAFETY.zh.md)、[Gateway 参考](gateway/README.zh.md)和[部署手册](gateway/deploy/README.zh.md)。
 
+<a id="individual"></a>
+
 ## 以个人用户身份开始
 
 最短的本地使用路径是：
@@ -72,6 +93,8 @@ CoHarness 处于发布前开发阶段。生产部署应被视为需要自行评�
 
 [Web 用户指南](docs/user/guide/index.zh.md)介绍首次 Session、模型配置、工作区和后续任务。[CLI 参考](apps/cli/reference/README.zh.md)介绍 headless 任务、profile 和插件管理的部署方式。
 
+<a id="team"></a>
+
 ## 以团队方式使用
 
 Gateway 把协同哲学落实为经过认证的项目边界。每个账户拥有个人空间，共享项目则使用一个项目 scope 内的 runtime 和持久化存储——包括项目作用域的记忆——成员不会各自得到同一对话的互不相连副本。项目成员拥有 `ro` 或 `rw` 权限，根对话可以对项目可见，也可以仅创建者可见，子对话继承根对话的可见性。权限由 Host 和 Gateway 强制执行，不能信任浏览器自行保证。
@@ -83,6 +106,8 @@ Gateway 把协同哲学落实为经过认证的项目边界。每个账户拥有
 <p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/admin-users.jpg" alt="CoHarness 管理中心：用户与运行时实例" width="860"></p>
 
 请阅读 [Gateway 参考](gateway/README.zh.md)了解控制面的行为，阅读[部署手册](gateway/deploy/README.zh.md)了解 PostgreSQL、release、隔离、TLS、备份、升级和回滚。管理员可以阅读[管理端使用指南](gateway/docs/admin/README.zh.md)，逐页了解每个管理功能的用途、设计意图、业务规则和使用场景。团队成员可以阅读[用户使用指南](gateway/docs/user/README.zh.md)，其中用真实界面录屏讲解个人空间与项目空间、对话、协作、文档和工作区的用法。
+
+<a id="capabilities"></a>
 
 ## 当前能力
 
@@ -99,6 +124,8 @@ Gateway 把协同哲学落实为经过认证的项目边界。每个账户拥有
 | Gateway 与管理端 | PostgreSQL 认证、用户、项目、个人与项目运行时实例、协作、插件管理、模型 Provider 与目录、额度、用量、审计、文档目录、Webhook 端点与投递、SSH 目标、终端、受管桌面、会话归档、部署控制、预留 steward 空间、推送通知、HTTP/WebSocket 代理、运行时 principal、健康诊断和独立 Admin SPA。 |
 | 安全与部署 | Linux systemd mount namespace、`dsh-directory-guard`、sandbox 策略、Landlock/原生启动器、macOS 本地/launchd 运行、Nginx 或 tunnel 入口、所有者私有凭据文件、不可变生产 release，以及 SQLite 到 PostgreSQL 的导入/回滚工具。 |
 | 集成 | TypeScript SDK、Python SDK 与 bundled runtime、JSON-RPC、Agent Client Protocol（ACP）、MCP 客户端与资源、Codex 和 Claude Code hook bridge、可选 Codex/Claude subagent 提供方，以及支持 FCM/JPush/厂商推送的 Capacitor Android 壳。 |
+
+<a id="dsh-relationship"></a>
 
 ## 与 DSH 的关系和命名规范
 
@@ -155,6 +182,8 @@ pnpm run build:production
 
 数据库准备、migration、凭据文件、项目根目录、运行时隔离、切换、备份和回滚请按照[gateway/deploy/README.zh.md](gateway/deploy/README.zh.md)执行。部署公共服务时，不要直接暴露 Gateway 或运行时端口。
 
+<a id="repo-layout"></a>
+
 ## 仓库目录
 
 | 路径 | 职责 |
@@ -172,6 +201,8 @@ pnpm run build:production
 | [`docs/`](docs) | 架构、用户、开发、协议、测试和生成参考文档。 |
 | [`website/`](website) | 将选定 `docs/` 来源投影为公开文档站的 VitePress 站点。 |
 | [`examples/`](examples) | 可运行的 Cordis 组合和集成示例。 |
+
+<a id="development"></a>
 
 ## 开发与验证
 
@@ -195,11 +226,15 @@ npm run test:postgres
 
 PostgreSQL 测试需要临时 `HGW_TEST_DATABASE_URL`；Provider e2e 测试需要其文档规定的凭据，并且只在测试策略允许时无密钥跳过。无密钥 snapshot、文档门禁和构建产物检查属于仓库验证流程。详见[测试文档](docs/testing.zh.md)和[开发文档](docs/development.zh.md)。
 
+<a id="status"></a>
+
 ## 状态与兼容范围
 
 CoHarness 处于发布前开发阶段。公共 API、配置、数据库 schema、Session format 和部署流程可能发生不兼容变更。PostgreSQL migration 由 Gateway 启动 runner 应用；SQLite 只作为停止写入后的导入与回滚来源，不是生产控制面。
 
 项目面向希望自行运行完整工作空间的团队。部署可以只使用本地 DSH runtime、只使用 Gateway，或同时使用二者。依赖 PostgreSQL、Linux systemd、Android 厂商服务、Codex、Claude Code 或外部模型 Provider 的功能，需要先配置对应依赖，不会被无提示地替换成无关回退。
+
+<a id="support"></a>
 
 ## 参与与支持
 
@@ -208,6 +243,8 @@ CoHarness 处于发布前开发阶段。公共 API、配置、数据库 schema�
 - 准备修改前请阅读[贡献指南](CONTRIBUTING.zh.md)。
 - 插件、工具、服务和 LLM adapter 的开发流程见[开发者文档](docs/user/develop/basic/index.zh.md)。
 - 上游 DSH 契约、生态软件包和上游讨论请访问 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)。
+
+<a id="license"></a>
 
 ## 许可证与归属
 
