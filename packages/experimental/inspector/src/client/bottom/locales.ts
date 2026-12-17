@@ -12,6 +12,7 @@ export const zh = {
   empty: '暂无卡顿记录',
   unavailable: '仅在已认证的本地浏览器中提供卡顿记录。',
   download: '下载 CPU 性能记录',
+  duration: '{milliseconds} 毫秒',
 }
 
 /** English labels checked against the bottom-panel dictionary. */
@@ -28,6 +29,7 @@ export const en: Record<keyof typeof zh, string> = {
   empty: 'No stalls captured',
   unavailable: 'Capture records require an authenticated local browser.',
   download: 'Download CPU profile',
+  duration: '{milliseconds} ms',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {

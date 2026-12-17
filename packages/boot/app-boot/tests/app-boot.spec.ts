@@ -632,7 +632,7 @@ describe('installFailLoud', () => {
 
     // Multibyte frames: the bound counts UTF-8 bytes, and a cut never leaves
     // a partial character behind.
-    const huge = new Error('huge')
+    const huge = new Error('huge', { cause: new Error('nested after limit') })
     huge.stack = `Error: huge\n${'    at 帧 (文件.ts:1:1)\n'.repeat(100_000)}`
     const long = fakeProc()
     installFailLoud(NAME, long)
@@ -643,6 +643,8 @@ describe('installFailLoud', () => {
     expect(Buffer.byteLength(stacks!)).toBeLessThanOrEqual(16_384 + Buffer.byteLength(`\n${omitted}`))
     expect(Buffer.byteLength(stacks!)).toBeGreaterThan(16_384 - 3)
     expect(stacks).not.toContain('\uFFFD')
+    expect(stacks).not.toContain('nested after limit')
+    expect(rest[0]).toContain('nested after limit')
     expect([...many.exits, ...exact.exits, ...long.exits]).toEqual([1, 1, 1])
   })
 

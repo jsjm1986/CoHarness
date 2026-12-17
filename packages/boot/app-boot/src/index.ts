@@ -923,8 +923,7 @@ function failureStacks(binName: string, reason: unknown, summary: string): strin
       if (isObject && seen.has(value)) return
       if (isObject) seen.add(value)
       if (Array.isArray(value) && path === 'reason') {
-        const items: unknown[] = value
-        for (let index = 0; !truncated && index < items.length; index += 1) visit(() => items[index], `reason[${index}]`)
+        visitItems(value, path)
       } else {
         const stack: unknown = isObject ? Reflect.get(value, 'stack') : undefined
         const text = typeof stack === 'string' ? stack : ''
@@ -935,13 +934,15 @@ function failureStacks(binName: string, reason: unknown, summary: string): strin
           add(`${binName}: stack of ${path}: ${text}\n`)
         }
         if (value instanceof Error && 'cause' in value) visit(() => value.cause, `${path}.cause`)
-        if (value instanceof AggregateError) {
-          const errors: unknown[] = value.errors
-          for (let index = 0; !truncated && index < errors.length; index += 1) visit(() => errors[index], `${path}.errors[${index}]`)
-        }
+        if (value instanceof AggregateError) visitItems(value.errors, `${path}.errors`)
       }
     } catch (readFailed) {
       add(`${binName}: ${path} could not be read: ${inspect(readFailed, { depth: 0 })}\n`)
+    }
+  }
+  function visitItems(items: readonly unknown[], path: string): void {
+    for (let index = 0; !truncated && index < items.length; index += 1) {
+      visit(() => items[index], `${path}[${index}]`)
     }
   }
   visit(() => reason, 'reason')

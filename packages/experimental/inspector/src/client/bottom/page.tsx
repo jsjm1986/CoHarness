@@ -95,7 +95,7 @@ function Captures({ t, route }: PropsRuntime<typeof TAB_SLOT> & PropsLocale<'ins
       <div role="status">{rows === null ? t('unavailable') : rows?.length === 0 ? t('empty') : null}</div>
       {rows?.map(row => (
         <a key={row.id} href={route + '/' + row.id} download={`stall-${row.id}.cpuprofile`} referrerPolicy="no-referrer">
-          {t('download')} · {new Date(row.capturedAt).toLocaleString()} · {Math.round(row.durationMs)} ms
+          {t('download')} · {new Date(row.capturedAt).toLocaleString()} · {t('duration', { milliseconds: Math.round(row.durationMs) })}
         </a>
       ))}
     </div>

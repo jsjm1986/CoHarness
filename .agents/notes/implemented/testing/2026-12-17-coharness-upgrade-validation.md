@@ -10,6 +10,8 @@ The browser driver polls for the workspace row at increasing intervals. A small 
 
 ## Decision
 
+The window driver tests use isolated Unix sockets and local pipes to exercise cancellation and cleanup. The adapters await the local asynchronous subprocess service and keep recent activity collection disabled. No test channel controls an application.
+
 A preset persona requires an agent scope before registration. The prompt registry also supports intentional section replacement, so a duplicate section cannot enforce this restriction. The package carries this local check as an adaptation.
 
 The [built Web scenario](../../../../apps/web/tests/workspace-latency.perf.ts) records the first visible workspace row in a browser frame and measures the interval from the click to the frame after the last turn appears in the conversation. Driver timings remain available. The socket observer separates the wait for the next connection attempt from subscription and draft recovery. A scrolling sample must move the conversation.
