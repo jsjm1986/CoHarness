@@ -14,7 +14,7 @@
   <a href="https://jsjm1986.github.io/CoHarness/">官方网站</a> · <a href="gateway/docs/user/README.zh.md">用户使用指南</a> · <a href="gateway/docs/admin/README.zh.md">管理员指南</a> · <a href="SAFETY.zh.md">安全须知</a>
 </p>
 
-<p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/demo-conversation.gif" alt="真实会话中的 CoHarness 工作台" width="860"></p>
+<p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/demo-conversation.zh.gif" alt="真实会话中的 CoHarness 工作台" width="860"></p>
 
 **CoHarness 是一个面向团队共同构建、验证和强化人与 Agent 协作范式的全插件化 Harness。**
 
@@ -33,28 +33,7 @@ CoHarness 是独立维护的衍生项目，不是把上游版本重新命名后�
 - **在本机试用的个人用户**：直接阅读[以个人用户身份开始](#individual)。
 - **开发者与集成者**：[架构文档](docs/architecture.zh.md)、[仓库目录](#repo-layout)和[开发与验证](#development)。
 
-本页内容：[协同哲学](#philosophy) · [适合谁](#audience) · [选择运行方式](#deployment-options) · [以个人用户身份开始](#individual) · [以团队方式使用](#team) · [当前能力](#capabilities) · [本地运行](#run) · [仓库目录](#repo-layout) · [开发与验证](#development) · [状态与兼容范围](#status) · [参与与支持](#support) · [许可证与归属](#license)
-
-<a id="philosophy"></a>
-
-## 协同哲学
-
-CoHarness 把协同看作团队共同构建的方式，而不是团队被动使用的功能。团队决定 Agent 应该如何参与自己的工作，再通过插件、Profile、Bundle、Skill 和 Workflow 组装并不断调整这种方式。项目是这些选择与真实工作相遇的地方：它提供共同环境和持久化历史，让团队能够验证一种工作方式、从实践中学习，并把它继续带到下一项工作中。
-
-协同的单位是共同工作，而不是共享聊天链接。一个项目可以保存持续的 Agent 环境、参与者贡献、委托关系、待处理决策和可恢复的进度。人负责提供方向、背景、判断和授权；Agent 负责调查、执行、解释和汇报。共享上下文不代表无限共享能力：成员关系、对话可见性和读写权限仍然决定每个参与者的职责范围。
-
-主 Agent 可以把一部分工作委托给具有明确关系、范围和职责的专业 Agent。子 Agent 可以是一次性的专业协作者，也可以是能够接收后续消息、在中断后恢复并向父 Agent 汇报选定结果的持续协作者。子 Agent 不会静默继承所有能力或权限，其内部完整记录也不会灌入父任务。这样，团队不仅可以共同决定 Agent 能做什么，也可以共同塑造责任和信息如何在 Agent 之间流动。
-
-人的决策是推进工作的一部分，而不是最后才进行的审核。审批用于授权受控操作，提问用于补充继续工作所需的业务判断或缺失背景。在共享项目中，一个有权限的参与者会原子地接手待处理决策，结果进入共同历史，因此并发响应不会产生相互竞争的结果。
-
-有效的实践可以被复用并继续强化。经过验证的委托方式、审查步骤、上下文来源或工具策略，可以成为团队下一个插件、Skill、Profile、Bundle 或 Workflow 的一部分。贡献、委托、待处理决策、进度和结果会在浏览器关闭或某个 Agent 停止后继续保留。CoHarness 建立在以下原则上：
-
-- 协同的单位是共同工作，而不是共享聊天。
-- 身份和贡献属于工作上下文，而不只属于界面。
-- 委托遵循明确的关系和限制，而不是复制所有权限。
-- 信息流向真正需要它的人和智能体，而不是无目的地扩散。
-- 人的判断是推进工作的一等参与者。
-- 每项任务都应当能够继续、交接、恢复和复盘。
+本页内容：[适合谁](#audience) · [选择运行方式](#deployment-options) · [以个人用户身份开始](#individual) · [以团队方式使用](#team) · [协同哲学](#philosophy) · [当前能力](#capabilities) · [本地运行](#run) · [仓库目录](#repo-layout) · [开发与验证](#development) · [状态与兼容范围](#status) · [参与与支持](#support) · [许可证与归属](#license)
 
 <a id="audience"></a>
 
@@ -77,7 +56,7 @@ CoHarness 把协同看作团队共同构建的方式，而不是团队被动使�
 | 强化 Linux 隔离 | 使用 systemd 部署 Gateway | 每个 runtime 独立账户、mount namespace、目录授权和内核级项目隔离。 |
 | 在移动设备访问托管工作空间 | Web UI 或 Android 壳 | 访问已部署 Gateway 的浏览器或 Capacitor 客户端；推送通知可选。 |
 
-CoHarness 处于发布前开发阶段。生产部署应被视为需要自行评估和负责的自托管工作：公共 API、配置、数据库 schema、Session format 和部署流程可能变化。Linux systemd 提供的进程和目录隔离强于 macOS；macOS 启动器适合可信团队开发，或适合由主机权限提供所需保护的部署。在向用户开放服务前，请阅读[安全说明](SAFETY.zh.md)、[Gateway 参考](gateway/README.zh.md)和[部署手册](gateway/deploy/README.zh.md)。
+Linux systemd 提供的进程和目录隔离强于 macOS；macOS 启动器适合可信团队开发，或适合由主机权限提供所需保护的部署。在向用户开放服务前，请阅读[安全说明](SAFETY.zh.md)、[Gateway 参考](gateway/README.zh.md)和[部署手册](gateway/deploy/README.zh.md)。
 
 <a id="individual"></a>
 
@@ -101,11 +80,32 @@ Gateway 把协同哲学落实为经过认证的项目边界。每个账户拥有
 
 团队可以让一个人开始调查，另一个人补充背景，专业智能体检查代码或测试，再由有权限的参与者决定是否允许等待中的操作继续。共享历史会记录这些贡献和决策；选定的子智能体报告会返回主任务，而不会把所有内部细节都带入主上下文。成员稍后回到项目时，仍可以从同一份持久化状态继续工作。
 
-管理员可以管理用户、项目、邀请、模型路由授权、额度、用量汇总、审计记录和运行时健康状态。组织管理的模型路由可以按角色、用户和项目授权。个人用户可以使用自己的 BYOK 路由；共享项目 runtime 仍由目录控制。用量记录会在不把 API 密钥、提示词或回复写入账本的情况下归属活动。Linux 部署增加 systemd 和 mount namespace 隔离；macOS 不提供这一内核边界，应按相应限制使用。
+管理员可以管理用户、项目、邀请、模型路由授权、额度、用量汇总、审计记录和运行时健康状态。组织管理的模型路由可以按角色、用户和项目授权。个人用户可以使用自己的 BYOK 路由；共享项目 runtime 仍由目录控制。用量记录会在不把 API 密钥、提示词或回复写入账本的情况下归属活动。
 
-<p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/admin-users.jpg" alt="CoHarness 管理中心：用户与运行时实例" width="860"></p>
+<p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/admin-users.zh.jpg" alt="CoHarness 管理中心：用户与运行时实例" width="860"></p>
 
 请阅读 [Gateway 参考](gateway/README.zh.md)了解控制面的行为，阅读[部署手册](gateway/deploy/README.zh.md)了解 PostgreSQL、release、隔离、TLS、备份、升级和回滚。管理员可以阅读[管理端使用指南](gateway/docs/admin/README.zh.md)，逐页了解每个管理功能的用途、设计意图、业务规则和使用场景。团队成员可以阅读[用户使用指南](gateway/docs/user/README.zh.md)，其中用真实界面录屏讲解个人空间与项目空间、对话、协作、文档和工作区的用法。
+
+<a id="philosophy"></a>
+
+## 协同哲学
+
+CoHarness 把协同看作团队共同构建的方式，而不是团队被动使用的功能。团队决定 Agent 应该如何参与自己的工作，再通过插件、Profile、Bundle、Skill 和 Workflow 组装并不断调整这种方式。项目是这些选择与真实工作相遇的地方：它提供共同环境和持久化历史，让团队能够验证一种工作方式、从实践中学习，并把它继续带到下一项工作中。
+
+协同的单位是共同工作，而不是共享聊天链接。一个项目可以保存持续的 Agent 环境、参与者贡献、委托关系、待处理决策和可恢复的进度。人负责提供方向、背景、判断和授权；Agent 负责调查、执行、解释和汇报。共享上下文不代表无限共享能力：成员关系、对话可见性和读写权限仍然决定每个参与者的职责范围。
+
+主 Agent 可以把一部分工作委托给具有明确关系、范围和职责的专业 Agent。子 Agent 可以是一次性的专业协作者，也可以是能够接收后续消息、在中断后恢复并向父 Agent 汇报选定结果的持续协作者。子 Agent 不会静默继承所有能力或权限，其内部完整记录也不会灌入父任务。这样，团队不仅可以共同决定 Agent 能做什么，也可以共同塑造责任和信息如何在 Agent 之间流动。
+
+人的决策是推进工作的一部分，而不是最后才进行的审核。审批用于授权受控操作，提问用于补充继续工作所需的业务判断或缺失背景。在共享项目中，一个有权限的参与者会原子地接手待处理决策，结果进入共同历史，因此并发响应不会产生相互竞争的结果。
+
+有效的实践可以被复用并继续强化。经过验证的委托方式、审查步骤、上下文来源或工具策略，可以成为团队下一个插件、Skill、Profile、Bundle 或 Workflow 的一部分。贡献、委托、待处理决策、进度和结果会在浏览器关闭或某个 Agent 停止后继续保留。CoHarness 建立在以下原则上：
+
+- 协同的单位是共同工作，而不是共享聊天。
+- 身份和贡献属于工作上下文，而不只属于界面。
+- 委托遵循明确的关系和限制，而不是复制所有权限。
+- 信息流向真正需要它的人和智能体，而不是无目的地扩散。
+- 人的判断是推进工作的一等参与者。
+- 每项任务都应当能够继续、交接、恢复和复盘。
 
 <a id="capabilities"></a>
 
@@ -121,7 +121,7 @@ Gateway 把协同哲学落实为经过认证的项目边界。每个账户拥有
 | 文档 | 命名用户文档、上传/下载、加入对话、按 scope 浏览、跨 scope 复制、快照谱系、操作历史、冲突安全的目标命名，以及 PostgreSQL 元数据对账；文件字节仍保存在运行时拥有的目录中。默认不设置单文档大小上限，但仍受传输、文件系统和部署存储限制。 |
 | 记忆 | 按个人、工作区或项目作用域划分的持久化 Agent 记忆：画像、指引、背景与资源四类条目；每个会话向模型展示的有界清单；`memory_search`/`memory_read`/`memory_save`/`memory_delete` 工具；可选的提取与整合治理；以及 Web UI 管理。 |
 | 会话检索 | 对实时与持久会话历史的授权查询，独立于上下文压缩：精确日志读取、过滤列表、关系追踪、SQLite 全文检索、五个经工作区授权的模型工具，以及 Web `/export` 命令导出会话 ZIP。 |
-| Gateway 与管理端 | PostgreSQL 认证、用户、项目、个人与项目运行时实例、协作、插件管理、模型 Provider 与目录、额度、用量、审计、文档目录、Webhook 端点与投递、SSH 目标、终端、受管桌面、会话归档、部署控制、预留 steward 空间、推送通知、HTTP/WebSocket 代理、运行时 principal、健康诊断和独立 Admin SPA。 |
+| Gateway 与管理端 | PostgreSQL 认证、用户、项目、个人与项目运行时实例、协作、插件管理、模型 Provider 与目录、额度、用量、审计、文档目录、Webhook 端点与投递、SSH 目标、终端、受管桌面、会话归档、部署控制、预留维护空间、推送通知、HTTP/WebSocket 代理、运行时 principal、健康诊断和独立 Admin SPA。 |
 | 安全与部署 | Linux systemd mount namespace、`dsh-directory-guard`、sandbox 策略、Landlock/原生启动器、macOS 本地/launchd 运行、Nginx 或 tunnel 入口、所有者私有凭据文件、不可变生产 release，以及 SQLite 到 PostgreSQL 的导入/回滚工具。 |
 | 集成 | TypeScript SDK、Python SDK 与 bundled runtime、JSON-RPC、Agent Client Protocol（ACP）、MCP 客户端与资源、Codex 和 Claude Code hook bridge、可选 Codex/Claude subagent 提供方，以及支持 FCM/JPush/厂商推送的 Capacitor Android 壳。 |
 

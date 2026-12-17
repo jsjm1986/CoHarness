@@ -33,28 +33,7 @@ Choose your entry point by role:
 - **Personal users trying it on one machine**: jump to [Start as a personal user](#individual).
 - **Developers and integrators**: the [architecture document](docs/architecture.md), the [repository map](#repo-layout), and [development and verification](#development).
 
-On this page: [Collaboration philosophy](#philosophy) · [Who it is for](#audience) · [Choose a setup](#deployment-options) · [Start as a personal user](#individual) · [Use it as a team](#team) · [What it provides](#capabilities) · [Run locally](#run) · [Repository map](#repo-layout) · [Development and verification](#development) · [Status and compatibility](#status) · [Contributing and support](#support) · [License and attribution](#license)
-
-<a id="philosophy"></a>
-
-## Collaboration philosophy
-
-CoHarness treats collaboration as something a team builds, not a feature a team merely consumes. The team decides how agents should participate in its work, then assembles and refines that approach through plugins, profiles, bundles, skills, and workflows. The project is where those choices meet real work: it provides a shared environment and durable history in which people and agents can test a way of working, learn from it, and carry it forward.
-
-The unit of collaboration is shared work, not a shared chat link. A project can hold one continuing agent environment, participant contributions, delegation relationships, pending decisions, and recoverable progress. People contribute direction, context, judgment, and authorization; agents investigate, execute, explain, and report. Sharing context does not grant unlimited access: membership, conversation visibility, and read/write authority continue to define each participant's role.
-
-A primary agent can delegate part of the work to a specialist agent with a clear relationship, scope, and responsibility. A child agent may be a one-time specialist or a continuing collaborator that accepts later messages, resumes after interruption, and reports selected results back to its parent. Child work does not silently inherit every capability or permission, and its internal transcript does not flood the parent context. The team can therefore shape not only what agents can do, but also how responsibility and information move between them.
-
-Human decisions are part of the work rather than a final review step. An approval authorizes a controlled action, while a question supplies the business judgment or missing context needed to continue. In a shared project, one valid participant claims a pending decision and the result becomes part of the common history, so concurrent responses do not produce competing outcomes.
-
-Practices that work can be reused and strengthened. A successful delegation pattern, review step, context source, or tool policy can become part of the team's next plugin, skill, profile, bundle, or workflow. Contributions, delegation, pending decisions, progress, and outcomes remain available after a browser closes or an individual agent stops. CoHarness is built around these principles:
-
-- Shared work, not shared chat, is the unit of collaboration.
-- Identity and contribution belong in the work context, not only in the interface.
-- Delegation follows explicit relationships and limits rather than copying every permission.
-- Information moves to the people and agents who need it, instead of spreading without purpose.
-- Human judgment is a first-class part of progressing work.
-- Every task should be possible to continue, hand over, recover, and review.
+On this page: [Who it is for](#audience) · [Choose a setup](#deployment-options) · [Start as a personal user](#individual) · [Use it as a team](#team) · [Collaboration philosophy](#philosophy) · [What it provides](#capabilities) · [Run locally](#run) · [Repository map](#repo-layout) · [Development and verification](#development) · [Status and compatibility](#status) · [Contributing and support](#support) · [License and attribution](#license)
 
 <a id="audience"></a>
 
@@ -77,7 +56,7 @@ Practices that work can be reused and strengthened. A successful delegation patt
 | Enforce stronger Linux isolation | Gateway with systemd deployment | Per-runtime accounts, mount namespaces, directory grants, and kernel-level project confinement. |
 | Access a hosted workspace on mobile | Web UI or the Android shell | Browser or Capacitor access to an already deployed Gateway; push notifications are optional. |
 
-CoHarness is in pre-release development. Treat production deployment as an evaluated self-hosting responsibility: public APIs, configuration, database schemas, session formats, and deployment procedures may change. Linux systemd provides stronger process and directory confinement than macOS; the macOS launcher is intended for trusted-team development or deployments whose host permissions provide the required protection. Read the [safety notice](SAFETY.md), [Gateway reference](gateway/README.md), and [deployment runbook](gateway/deploy/README.md) before exposing a service to users.
+Linux systemd provides stronger process and directory confinement than macOS; the macOS launcher is intended for trusted-team development or deployments whose host permissions provide the required protection. Read the [safety notice](SAFETY.md), [Gateway reference](gateway/README.md), and [deployment runbook](gateway/deploy/README.md) before exposing a service to users.
 
 <a id="individual"></a>
 
@@ -101,11 +80,32 @@ The Gateway turns the collaboration model into an authenticated project boundary
 
 A team can let one person start an investigation, another add context, a specialist agent inspect code or tests, and an authorized participant decide whether a waiting action may proceed. The shared history records those contributions and decisions, while selected child-agent reports keep the main task useful without importing every internal detail. A member can return to the project later and continue work from the same durable state.
 
-Administrators manage users, projects, invitations, model-route authorization, quotas, usage summaries, audit records, and runtime health. Organization-managed model routes can be authorized per role, user, and project. Personal users may use their own BYOK routes; shared project runtimes remain catalog-controlled. Usage records attribute activity without storing API keys, prompts, or responses in the ledger. Linux deployments add systemd and mount-namespace confinement; macOS deployments do not provide that kernel boundary and should be treated accordingly.
+Administrators manage users, projects, invitations, model-route authorization, quotas, usage summaries, audit records, and runtime health. Organization-managed model routes can be authorized per role, user, and project. Personal users may use their own BYOK routes; shared project runtimes remain catalog-controlled. Usage records attribute activity without storing API keys, prompts, or responses in the ledger.
 
 <p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/admin-users.jpg" alt="CoHarness admin center: users and runtime instances" width="860"></p>
 
 Read the [Gateway reference](gateway/README.md) for the control-plane behavior and the [deployment runbook](gateway/deploy/README.md) for PostgreSQL, releases, isolation, TLS, backups, upgrades, and rollback. Administrators can read the [Admin console user guide](gateway/docs/admin/README.md) for a page-by-page tour of every management feature — its purpose, design intent, business rules, and usage scenarios. Team members can follow the [Gateway user guide](gateway/docs/user/README.md), which explains personal and project spaces, conversations, collaboration, documents, and workspaces with screen-recorded walkthroughs.
+
+<a id="philosophy"></a>
+
+## Collaboration philosophy
+
+CoHarness treats collaboration as something a team builds, not a feature a team merely consumes. The team decides how agents should participate in its work, then assembles and refines that approach through plugins, profiles, bundles, skills, and workflows. The project is where those choices meet real work: it provides a shared environment and durable history in which people and agents can test a way of working, learn from it, and carry it forward.
+
+The unit of collaboration is shared work, not a shared chat link. A project can hold one continuing agent environment, participant contributions, delegation relationships, pending decisions, and recoverable progress. People contribute direction, context, judgment, and authorization; agents investigate, execute, explain, and report. Sharing context does not grant unlimited access: membership, conversation visibility, and read/write authority continue to define each participant's role.
+
+A primary agent can delegate part of the work to a specialist agent with a clear relationship, scope, and responsibility. A child agent may be a one-time specialist or a continuing collaborator that accepts later messages, resumes after interruption, and reports selected results back to its parent. Child work does not silently inherit every capability or permission, and its internal transcript does not flood the parent context. The team can therefore shape not only what agents can do, but also how responsibility and information move between them.
+
+Human decisions are part of the work rather than a final review step. An approval authorizes a controlled action, while a question supplies the business judgment or missing context needed to continue. In a shared project, one valid participant claims a pending decision and the result becomes part of the common history, so concurrent responses do not produce competing outcomes.
+
+Practices that work can be reused and strengthened. A successful delegation pattern, review step, context source, or tool policy can become part of the team's next plugin, skill, profile, bundle, or workflow. Contributions, delegation, pending decisions, progress, and outcomes remain available after a browser closes or an individual agent stops. CoHarness is built around these principles:
+
+- Shared work, not shared chat, is the unit of collaboration.
+- Identity and contribution belong in the work context, not only in the interface.
+- Delegation follows explicit relationships and limits rather than copying every permission.
+- Information moves to the people and agents who need it, instead of spreading without purpose.
+- Human judgment is a first-class part of progressing work.
+- Every task should be possible to continue, hand over, recover, and review.
 
 <a id="capabilities"></a>
 
@@ -121,7 +121,7 @@ Read the [Gateway reference](gateway/README.md) for the control-plane behavior a
 | Documents | Named user documents, uploads and downloads, attach-to-conversation workflows, scope-aware browsing, cross-scope copies, snapshot lineage, operation history, collision-safe targets, and PostgreSQL metadata reconciliation while file bytes stay in runtime-owned directories. The default has no per-document size cap; transport, filesystem, and deployment storage limits still apply. |
 | Memory | Durable agent memory scoped to personal, workspace, or project space: profile, guidance, background, and resource entries; a bounded per-session catalog shown to the model; `memory_search`/`memory_read`/`memory_save`/`memory_delete` tools; opt-in extraction and consolidation curation; and Web UI management. |
 | Session retrieval | Authorized queries over live and durable session history, independent of compaction: exact logs, filtered lists, relationship traces, SQLite full-text search, five workspace-authorized model tools, and the Web `/export` command for session ZIP downloads. |
-| Gateway and Admin | PostgreSQL-backed authentication, users, projects, personal and project runtime instances, collaboration, plugin management, model Providers and catalog, quotas, usage, audit records, document catalog, webhook endpoints and delivery, SSH targets, terminals, managed desktops, conversation archives, deployment control, a reserved steward space, push notifications, HTTP/WebSocket proxying, runtime principals, health diagnostics, and a separate Admin SPA. |
+| Gateway and Admin | PostgreSQL-backed authentication, users, projects, personal and project runtime instances, collaboration, plugin management, model Providers and catalog, quotas, usage, audit records, document catalog, webhook endpoints and delivery, SSH targets, terminals, managed desktops, conversation archives, deployment control, a reserved maintenance space, push notifications, HTTP/WebSocket proxying, runtime principals, health diagnostics, and a separate Admin SPA. |
 | Security and deployment | Linux systemd mount namespaces, `dsh-directory-guard`, sandbox policies, Landlock/native launchers, macOS local/launchd operation, Nginx or tunnel frontends, owner-only credential files, immutable production releases, and SQLite-to-PostgreSQL import/rollback tooling. |
 | Integrations | TypeScript SDK, Python SDK and bundled runtime, JSON-RPC, Agent Client Protocol (ACP), an MCP client with resources, Codex and Claude Code hook bridges, optional Codex/Claude subagent providers, and a Capacitor Android shell with optional FCM/JPush/vendor notifications. |
 

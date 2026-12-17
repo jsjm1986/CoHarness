@@ -3,35 +3,35 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 document:
-  en: cd5b2ced2658e4b3ca03d62577f1945143f3b571
-  zh: e090d281bc2654acd58dd2967f1a3de2398e2fe2
+  en: fd5cb9c3433af5577e5131a8d4df5ece16c583f7
+  zh: 160d94e5f9f1560b29c71d1dbe3da2eb46049c29
 /:
   en: 634fb8e1b79aea56
   zh: 634fb8e1b79aea56
 /coharness:
   en: b343f9d167e0e646
-  zh: b89f3535482bc2dd
+  zh: 7a9211cf50182d9e
 /coharness/contents:
-  en: 1c275bd35eff627b
-  zh: c1e9c4eafa88c868
-/coharness/collaboration-philosophy:
-  en: 8cdfdcde39349ee9
-  zh: 48788f83296da034
+  en: 4aa4fa9e9fe3c34b
+  zh: 551b46511fdcd9dd
 /coharness/who-it-is-for:
   en: 8e3d000d780efe78
   zh: 0f8fb1cc21e9126a
 /coharness/choose-a-setup:
-  en: 8fe0ea34c986c320
-  zh: b32b34ee9a43d22e
+  en: 50ed1734c17ef687
+  zh: 862148e600e59f02
 /coharness/start-as-a-personal-user:
   en: 7b93fd4302d07916
   zh: e8bc9d5eb5e6c698
 /coharness/use-it-as-a-team:
-  en: 0c917bac9338aeb9
-  zh: 6e9445d2cb8320fe
+  en: 19bd06185593eb2a
+  zh: cb6bc49f6fc4ad91
+/coharness/collaboration-philosophy:
+  en: 3e7bae26fc9ef90a
+  zh: f7233a3f4e02d2fd
 /coharness/what-it-provides:
-  en: 96939f405fff2944
-  zh: b9c206f2fff7ad1f
+  en: b58082950b3b429f
+  zh: c6acd27ac2078d19
 /coharness/run-locally:
   en: a5ad02c0b011404f
   zh: f593f9ab38f2db80
