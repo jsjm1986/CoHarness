@@ -186,7 +186,7 @@ If editing the governance settings reports "the model changed", someone else sav
 
 ### The layered permission model
 
-Whether a user can ultimately use a model is decided by three layers together: the model itself is enabled; the role default (configured separately for administrators and regular users) or a personal override on the user detail page allows it; and, in a project space, the project grants the model as well. The models page configures the role defaults; personal overrides live on the [Users](#users) detail page, and project grants on the [Projects](#projects) detail page.
+Whether a user can ultimately use a model is decided by three layers together: the model itself is enabled; the role default (configured separately for administrators and regular users) or a personal override allows it; and, in a project space, the project grants the model as well. The models page configures the role defaults, and its "User overrides" selector in the top right can inspect and adjust one user's per-model overrides directly; the same overrides can also be managed on the [Users](#users) detail page — both surfaces edit the same records. Project grants live on the [Projects](#projects) detail page.
 
 ### Personal registrations
 
