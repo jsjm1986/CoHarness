@@ -505,11 +505,14 @@ declare module './message.js' {
       .toEqual([expect.objectContaining({ kind: 'attribution-kind-added', requiresCompatibilityReview: false })])
   })
 
-  it('does not qualify unmarked additions or structurally equal unbound fields', () => {
+  it('requires compatibility review for unmarked additions to the source map', () => {
     const before = sourceFixture('')
     const after = sourceFixture("unmarked: {kind: 'new'}")
     expect(classifyPersistenceChange(extractPersistenceSchema(before).roots.find(root => root.kind === 'event')!,
       extractPersistenceSchema(after).roots.find(root => root.kind === 'event')!).some(change => change.requiresCompatibilityReview)).toBe(true)
+  })
+
+  it('requires compatibility review for source fields without a declared binding', () => {
     const left = fixture("export interface Payload { source: {kind: 'old'} }")
     const right = fixture("export interface Payload { source: {kind: 'old'} | {kind: 'new'} }")
     expect(classifyPersistenceChange(extractPersistenceSchema(left).roots.find(root => root.kind === 'event')!,

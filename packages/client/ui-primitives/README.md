@@ -84,7 +84,7 @@ Inline actions use the banner's inverted text color and a persistent underline; 
 
 When a block quote closes, both streaming and settled Markdown parsers retain earlier events and their source positions. The [pnpm patch](../../../patches/micromark-util-edit-map@1.0.0.patch) limits copying to the edited suffix.
 
-The left and right arrow keys scroll a focused wide table. MathML supplies the accessible expression while TeX annotations preserve the formula source as hidden metadata. Wide tables support horizontal scrolling before focus on compact layouts and on devices with a coarse pointer or no hover.
+Table cells wrap at their minimum readable width. If the columns and padding need more room, the table scrolls within the message. The left and right arrow keys scroll a focused wide table. MathML supplies the accessible expression while TeX annotations preserve the formula source as hidden metadata. Wide tables support horizontal scrolling before focus on compact layouts and on devices with a coarse pointer or no hover.
 
 Currency, incomplete formulas and invalid TeX remain readable as source text. A formula can span soft line breaks. Wide tables in chat scroll inside the message column, leaving transcript resize handles available. Floating controls follow the anchor and the changing height of the chat flow.
 

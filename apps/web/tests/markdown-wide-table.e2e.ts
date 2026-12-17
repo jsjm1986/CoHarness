@@ -564,17 +564,33 @@ describe('web e2e: markdown tables wrap and scroll inside the message column', (
         const table = touchPage.locator('[class*="tableScroll"]').filter({ hasText: marker })
         await auditWorkflowState(touchPage, 'markdown', state, table, [], async () => {
           await table.scrollIntoViewIfNeeded()
+          const layout = await table.evaluate((element) => {
+            const grid = element.querySelector('table')
+            if (!grid?.tHead) throw new Error('Missing Markdown table header')
+            // Each fixture uses the same content minimum and insets for every row, or a smaller trailing body inset.
+            const minimum = Array.from(grid.tHead.querySelectorAll('th')).reduce((width, cell) => {
+              const style = getComputedStyle(cell)
+              const insets = style.boxSizing === 'border-box' ? 0
+                : Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight)
+              return width + Number.parseFloat(style.minWidth) + insets
+            }, 0)
+            const overflow = element.scrollWidth - element.clientWidth
+            element.scrollLeft = element.scrollWidth
+            const end = grid.getBoundingClientRect().right - element.getBoundingClientRect().right
+            element.scrollLeft = 0
+            return { minimum, available: element.clientWidth, overflow, end, mode: getComputedStyle(element).overflowX }
+          })
+          const required = Math.max(0, layout.minimum - layout.available)
+          expect(Math.abs(layout.overflow - required), state).toBeLessThanOrEqual(1)
+          if (layout.overflow > 1) {
+            expect(['auto', 'scroll']).toContain(layout.mode)
+            expect(Math.abs(layout.end), state).toBeLessThanOrEqual(1)
+          }
           if (marker === WIDE_MARKER) {
-            const touchScroll = await table.evaluate(element =>
-              matchMedia('(hover: none), (any-pointer: coarse)').matches || element.closest('[data-viewport="compact"]') !== null
-                ? getComputedStyle(element).overflowX : undefined)
-            if (touchScroll !== undefined) expect(['auto', 'scroll']).toContain(touchScroll)
-            await table.evaluate((element) => { element.scrollLeft = 0 })
+            expect(layout.overflow).toBeGreaterThan(1)
             await table.focus()
             await touchPage.keyboard.press('ArrowRight')
             await expect.poll(() => table.evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
-          } else {
-            expect(await table.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
           }
         })
       }
