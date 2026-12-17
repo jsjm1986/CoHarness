@@ -82,7 +82,7 @@ Administrators manage users, projects, invitations, model-route authorization, q
 
 <p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/admin-users.jpg" alt="CoHarness admin center: users and runtime instances" width="860"></p>
 
-Read the [Gateway reference](gateway/README.md) for the control-plane behavior and the [deployment runbook](gateway/deploy/README.md) for PostgreSQL, releases, isolation, TLS, backups, upgrades, and rollback.
+Read the [Gateway reference](gateway/README.md) for the control-plane behavior and the [deployment runbook](gateway/deploy/README.md) for PostgreSQL, releases, isolation, TLS, backups, upgrades, and rollback. Administrators can read the [Admin console user guide](gateway/docs/admin/README.md) for a page-by-page tour of every management feature — its purpose, design intent, business rules, and usage scenarios.
 
 ## What it provides
 
