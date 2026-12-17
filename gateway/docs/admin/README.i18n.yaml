@@ -1,0 +1,286 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write gateway/docs/admin/README.md
+document:
+  en: 563d124614abb731bf879cd580cdb859cb52d557
+  zh: 8586c9d60cc5c0705474e2d993a306cf69878dbe
+/:
+  en: 7ef006df4ac0918d
+  zh: 0806473b22b2c1e9
+/admin-console-user-guide:
+  en: 6a3abd3aa56136a2
+  zh: 3c90ea694c2914a9
+/admin-console-user-guide/summary:
+  en: 8acf9b4d52ca0a56
+  zh: e33e68da396a2323
+/admin-console-user-guide/contents:
+  en: 7142fe1c40328fac
+  zh: a40572d278598a39
+/admin-console-user-guide/get-oriented:
+  en: 01a26c175639da8d
+  zh: 9bc86b09ce89ce44
+/admin-console-user-guide/get-oriented/who-can-enter-and-how:
+  en: 157a9533f7b40b38
+  zh: 1ad217c1dcec0e7e
+/admin-console-user-guide/get-oriented/the-layout:
+  en: f9435c9bbf5c58b7
+  zh: d29c63a00c463640
+/admin-console-user-guide/get-oriented/multi-computer-management:
+  en: a97bbe18d02bc905
+  zh: a38e33cf41c89d59
+/admin-console-user-guide/get-oriented/read-the-design-intent:
+  en: cda0e1d735bf34ff
+  zh: 624dc50bba396917
+/admin-console-user-guide/users:
+  en: ba0aa1944800243a
+  zh: 80ed7a688d1dab80
+/admin-console-user-guide/users/the-user-list:
+  en: 9a81a71a2561a653
+  zh: d09cb43139ddf7bf
+/admin-console-user-guide/users/the-user-detail-page:
+  en: 1394d3025837757e
+  zh: f8934f574a77fb03
+/admin-console-user-guide/users/typical-scenarios:
+  en: 93527ac8eec1772f
+  zh: 03361ef804277560
+/admin-console-user-guide/projects:
+  en: 1c9e15795dbb02d7
+  zh: 61457c017ab95f43
+/admin-console-user-guide/projects/the-project-list:
+  en: bc5f554839740d2d
+  zh: 74be4c8b0cceda74
+/admin-console-user-guide/projects/the-project-detail-page:
+  en: f98ac1f668dd0ac0
+  zh: a1d05dcbbc246112
+/admin-console-user-guide/projects/typical-scenarios:
+  en: ad10063e6a37b59d
+  zh: 7c6dd7759619bb67
+/admin-console-user-guide/models:
+  en: 7395963d072042fc
+  zh: bc50efcd47766fbf
+/admin-console-user-guide/models/three-views:
+  en: e461c97cf87a07a1
+  zh: 3f045e8f96e429b6
+/admin-console-user-guide/models/identity-versus-operation:
+  en: c24d5ca12a3a36d6
+  zh: d20e492219ad6bd4
+/admin-console-user-guide/models/the-layered-permission-model:
+  en: 45be35ab1b86fa2a
+  zh: d7180039ee1b0038
+/admin-console-user-guide/models/personal-registrations:
+  en: 11ae7e9c5a36262f
+  zh: 147c936b2ce21641
+/admin-console-user-guide/models/the-digest-model:
+  en: c8b4272ca4b78f72
+  zh: 0a298ebc1c2be0d4
+/admin-console-user-guide/models/typical-scenarios:
+  en: afc3fe07a587eefb
+  zh: c8aa0eaed7843aa9
+/admin-console-user-guide/usage:
+  en: e2bc05713255eef2
+  zh: b29cb165929ccda0
+/admin-console-user-guide/usage/two-measures:
+  en: 30e1d18fe7f64a02
+  zh: 6c2266c28469ad6c
+/admin-console-user-guide/usage/the-per-user-table:
+  en: 8d143b8af6b0a412
+  zh: eb7eec4d7327eb05
+/admin-console-user-guide/usage/metering-health:
+  en: 9e3f93d6a0e0e1a6
+  zh: 36e67b62376c2e15
+/admin-console-user-guide/usage/configure-quota:
+  en: 7c17f40061b401fd
+  zh: 6c35cd4ba4364f85
+/admin-console-user-guide/usage/typical-scenarios:
+  en: b3f7491d06f95c44
+  zh: a7bab21f628ee719
+/admin-console-user-guide/documents:
+  en: 1498b9532a804736
+  zh: 801cb1a41287cfee
+/admin-console-user-guide/documents/catalog-and-filters:
+  en: 27b863984c4115bd
+  zh: 73518e324f0b3bf2
+/admin-console-user-guide/documents/state-transitions:
+  en: 0323345d3c640a95
+  zh: 51692977d419796a
+/admin-console-user-guide/documents/details-and-ownership:
+  en: 0cb6ec55c8e73eb6
+  zh: fb96414c5a19b4a9
+/admin-console-user-guide/documents/typical-scenarios:
+  en: cc656e4dd7b25f37
+  zh: b94a6e7e4c86e937
+/admin-console-user-guide/archives:
+  en: 7a7646d1cdf53da7
+  zh: 08cabd5e56a49d98
+/admin-console-user-guide/archives/three-states:
+  en: a964786b104703e3
+  zh: 8b10a723cf62f167
+/admin-console-user-guide/archives/sync-states:
+  en: 4c0bb23c7e1ab58f
+  zh: 5e0511a670a8c6f0
+/admin-console-user-guide/archives/viewing-and-export:
+  en: e977c72b72608d61
+  zh: cca5c0be59234d3c
+/admin-console-user-guide/archives/cleaning-up-empty-drafts:
+  en: 03ac11ea388cbd1a
+  zh: 8dd03bc55783b9c8
+/admin-console-user-guide/archives/typical-scenarios:
+  en: 46bf9f69c728e9c8
+  zh: bf8a2b2729089ab1
+/admin-console-user-guide/terminals:
+  en: e30bc9efcd07cf01
+  zh: 6b56f2902c022887
+/admin-console-user-guide/terminals/qualifications-and-the-boundary:
+  en: d2328e3a0b59955f
+  zh: 164d99beb4139555
+/admin-console-user-guide/terminals/the-process-inventory:
+  en: 1eafe07c16f547c8
+  zh: 6967c26aef80ca1c
+/admin-console-user-guide/terminals/typical-scenarios:
+  en: 6a5c9040e367a0b4
+  zh: 80370948d2942e42
+/admin-console-user-guide/ssh:
+  en: 5bc6cffbb2bdba8c
+  zh: 58a6f829149f598c
+/admin-console-user-guide/ssh/connection-targets:
+  en: 2b3f8fce980794b5
+  zh: b632490dd1fbb91c
+/admin-console-user-guide/ssh/project-sharing-and-the-qualification-chain:
+  en: 91358eb1d5788dae
+  zh: 0a032e3e2d2fd6f8
+/admin-console-user-guide/ssh/typical-scenarios:
+  en: 0a450265e2b3a9c4
+  zh: 611cadd21b9a3afa
+/admin-console-user-guide/desktops:
+  en: 3399660b3ef5804a
+  zh: c2275ef2accade32
+/admin-console-user-guide/desktops/resources-and-grants:
+  en: cee01b0c74f8a493
+  zh: d31e399c6579f2f1
+/admin-console-user-guide/desktops/revoking-and-clearing:
+  en: d8b6657c720f7cc3
+  zh: 3f83f1e93a1009b0
+/admin-console-user-guide/desktops/typical-scenarios:
+  en: 895f0223eff85bbe
+  zh: 79d5c0ef23450531
+/admin-console-user-guide/remote-desktops:
+  en: c4513fb50fa80278
+  zh: 912fd78dcdcea47e
+/admin-console-user-guide/remote-desktops/endpoints:
+  en: fb99d450d968eab9
+  zh: 319ed4b3ade34b21
+/admin-console-user-guide/remote-desktops/grants:
+  en: b30359e83a159953
+  zh: 099b2448db07a798
+/admin-console-user-guide/remote-desktops/typical-scenarios:
+  en: 034de1a3c933d94f
+  zh: 91ff9585028ca6dd
+/admin-console-user-guide/plugins:
+  en: 7e0076d747d40df1
+  zh: 95bed15718abed2e
+/admin-console-user-guide/plugins/managing-by-space:
+  en: 879f0a60a3277f75
+  zh: f49d6b8c791c8b65
+/admin-console-user-guide/plugins/installing-and-switching:
+  en: f8ba65797e496cb7
+  zh: 16f356e8aa954bbc
+/admin-console-user-guide/plugins/the-double-gate-in-project-spaces:
+  en: 89d59d5e5ea0c532
+  zh: 69d8168a5b08cf7c
+/admin-console-user-guide/plugins/typical-scenarios:
+  en: e27cf24ee5079d18
+  zh: bbf4986cf4ca1b41
+/admin-console-user-guide/maintenance-space:
+  en: 32b9e1ad3469a360
+  zh: 2220f2f5776d4ba9
+/admin-console-user-guide/maintenance-space/the-admission-rules:
+  en: 0b179ad52579551c
+  zh: 0ea827466f99820b
+/admin-console-user-guide/maintenance-space/constraints-inside-the-space:
+  en: b9f04df141bbbae9
+  zh: b524f29e6d393823
+/admin-console-user-guide/maintenance-space/typical-scenarios:
+  en: 8ad985f8f887b543
+  zh: 0f0da6ffae62441e
+/admin-console-user-guide/webhook:
+  en: 371ca25017786848
+  zh: 5aaca9bbdcabd6cd
+/admin-console-user-guide/webhook/endpoints:
+  en: 21da9e811e1fbd1d
+  zh: b555e8a839ef2d54
+/admin-console-user-guide/webhook/deliveries-and-redispatch:
+  en: 44ca63beeb98b0d2
+  zh: 080344d15d3de906
+/admin-console-user-guide/webhook/typical-scenarios:
+  en: b318d4f107f225ad
+  zh: efdc083b666f6cee
+/admin-console-user-guide/deployment:
+  en: e6cb9f2a267ad2c6
+  zh: 18a9c43009a17abb
+/admin-console-user-guide/deployment/cluster-state-and-the-maintenance-window:
+  en: 69375d5624ffccf6
+  zh: 979a9ece9d256af9
+/admin-console-user-guide/deployment/database-migrations:
+  en: 141c8df98e2b8ce9
+  zh: e011bcc7874125b1
+/admin-console-user-guide/deployment/backup-and-restore:
+  en: 5e9c7f8c9ad10593
+  zh: 34301758a4f81c44
+/admin-console-user-guide/deployment/the-operation-ledger:
+  en: 54f0594557aae797
+  zh: 2fa04bab4644b291
+/admin-console-user-guide/deployment/deployment-mode:
+  en: 71b7306afd92b4b6
+  zh: 454a85394ceaf0cf
+/admin-console-user-guide/deployment/computer-access:
+  en: 1650217f92f20bf5
+  zh: e3bdeed722eb7601
+/admin-console-user-guide/deployment/public-access:
+  en: 813a1a363d2cbcd8
+  zh: 781358b2eb202c5c
+/admin-console-user-guide/deployment/node-configuration:
+  en: 4788bff9ae61980e
+  zh: ce3e03d754b8a9c0
+/admin-console-user-guide/deployment/performance-diagnostics:
+  en: 0390ae30a55e82f5
+  zh: df0b31d491be9f3e
+/admin-console-user-guide/deployment/peer-backup:
+  en: 33eda8752e1d552d
+  zh: ddc8433f06824c3f
+/admin-console-user-guide/deployment/project-content-migration:
+  en: 26481870c6514399
+  zh: 26431283521629cb
+/admin-console-user-guide/deployment/runtime-quotas:
+  en: 330230949ac2aa12
+  zh: eba369164d888a8a
+/admin-console-user-guide/deployment/typical-scenarios:
+  en: 933005b3c4ef41fd
+  zh: 5d1ca15eea2d68de
+/admin-console-user-guide/audit:
+  en: 380ca7cd774e9486
+  zh: 6755d03fb0eacc98
+/admin-console-user-guide/audit/filtering-and-reading:
+  en: 82852d4b7cc85565
+  zh: 476bfbfe36ef72bd
+/admin-console-user-guide/audit/typical-scenarios:
+  en: 2c14cdb62e444903
+  zh: c0c5d707afe4703b
+/admin-console-user-guide/disaster-recovery-review:
+  en: c846b430d3c8b511
+  zh: 975a7605c1d1b89f
+/admin-console-user-guide/disaster-recovery-review/the-design-intent:
+  en: 103fd3f029668f54
+  zh: 6199c60f83e6b4f1
+/admin-console-user-guide/disaster-recovery-review/the-review-flow:
+  en: dca5f453b2e1f61e
+  zh: 930c2c683abf5b85
+/admin-console-user-guide/disaster-recovery-review/typical-scenarios:
+  en: 1414a7eba7d2f324
+  zh: 3ba336d66d345ee5
+/admin-console-user-guide/common-administration-scenarios:
+  en: 03145c888764410a
+  zh: 5a0d739ca7bf3735
+/admin-console-user-guide/dev-note:
+  en: b75c8458928b72b9
+  zh: 45e76642489dcc3c
