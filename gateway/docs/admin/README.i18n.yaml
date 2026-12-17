@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/docs/admin/README.md
 document:
-  en: 951f8a80f339201ab979d7eb22b8c2842de8209c
-  zh: a1ff625dd4ec4136b0418cf4720858c142542f0f
+  en: d2378865d7b0f03b90922c6caba365f6d38beb30
+  zh: 82b480a5b9d1e455bda0b319f65654a876c90448
 /:
   en: 7ef006df4ac0918d
   zh: 0806473b22b2c1e9
@@ -66,8 +66,8 @@ document:
   en: c24d5ca12a3a36d6
   zh: d20e492219ad6bd4
 /admin-console-user-guide/models/the-layered-permission-model:
-  en: 45be35ab1b86fa2a
-  zh: d7180039ee1b0038
+  en: 624a059853569198
+  zh: 399dc694e86b99e9
 /admin-console-user-guide/models/personal-registrations:
   en: 11ae7e9c5a36262f
   zh: 147c936b2ce21641
