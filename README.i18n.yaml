@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 document:
-  en: 622189b698a2ccb0b7b73672b56f89ebf6b38ad1
-  zh: 7400a0dd59ce52ceff45ab6036d54d80c34ae27d
+  en: fe4fb3945aaf056642967a3fb496eff5e55116a8
+  zh: 52c95189206d6ce173cb0569ed432cf4c900b65b
 /:
   en: 634fb8e1b79aea56
   zh: 634fb8e1b79aea56
@@ -24,8 +24,8 @@ document:
   en: 530b265113d9bc00
   zh: 68b29d48cd339c8e
 /coharness/use-it-as-a-team:
-  en: f72b94c6178261d3
-  zh: 309d4369fd3a855f
+  en: 343dbfc90d8b9988
+  zh: 75f9c40a0f447746
 /coharness/what-it-provides:
   en: e6d1ce3161b191e0
   zh: 1a938e7d68f5b44a

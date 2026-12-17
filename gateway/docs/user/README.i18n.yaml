@@ -1,0 +1,85 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write gateway/docs/user/README.md
+document:
+  en: 022e6e0d306dbd96f9898ac7c6b4cfc6f210c660
+  zh: b8a1fb5e9a231f3342959e3ca29686cf52b30da4
+/coharness-user-guide:
+  en: f6ceb4fad047b5c0
+  zh: d2f298bf4695184f
+/coharness-user-guide/contents:
+  en: 1c4b596c42fcd271
+  zh: 0a55aedb2e59ca16
+/coharness-user-guide/1-meet-the-interface:
+  en: 91bfdad056d60ded
+  zh: d9caad01a86b7bad
+/coharness-user-guide/2-core-concepts-spaces-workspaces-sessions:
+  en: 9c2ead41c0acd5a2
+  zh: 189c91fb9c42829d
+/coharness-user-guide/2-core-concepts-spaces-workspaces-sessions/spaces-the-outer-boundary-of-everything-you-do:
+  en: 0f5970a1b84c35e5
+  zh: 307599a7b2ad4119
+/coharness-user-guide/2-core-concepts-spaces-workspaces-sessions/workspaces-the-file-directory-a-session-operates-in:
+  en: 0766d239866cfe3d
+  zh: 8d591221c3bee4c6
+/coharness-user-guide/2-core-concepts-spaces-workspaces-sessions/sessions-one-collaboration-with-the-agent:
+  en: 66e5ffe8f0189e9a
+  zh: af18cfe9fec76d32
+/coharness-user-guide/3-quick-start-from-sign-in-to-your-first-conversation:
+  en: e527b39a0888bc78
+  zh: e6542213b4e62dba
+/coharness-user-guide/3-quick-start-from-sign-in-to-your-first-conversation/signing-in:
+  en: 2c99d30f2b6540f7
+  zh: baaa787517ebdd8a
+/coharness-user-guide/3-quick-start-from-sign-in-to-your-first-conversation/starting-your-first-conversation:
+  en: 9bedc291bc1f375c
+  zh: 908bc999f31945f0
+/coharness-user-guide/4-personal-space-your-private-workbench:
+  en: 3ac79157fff2a2fa
+  zh: 912a706bed7e5457
+/coharness-user-guide/5-project-spaces-working-with-your-team:
+  en: 11927d5ced01c952
+  zh: 60cf0f61113691ac
+/coharness-user-guide/5-project-spaces-working-with-your-team/entering-a-project-space:
+  en: 6e1eefbdf30da42c
+  zh: a98e19d4574695f0
+/coharness-user-guide/5-project-spaces-working-with-your-team/conversations-in-a-project-are-shared:
+  en: 7103bd190ffc9537
+  zh: 720b79a0a8da33a5
+/coharness-user-guide/5-project-spaces-working-with-your-team/reading-and-joining-teammates-conversations:
+  en: 504f7307b9bbe75e
+  zh: e7c3fb8e256db077
+/coharness-user-guide/5-project-spaces-working-with-your-team/project-members-and-invitations:
+  en: a969dce8f24e5fa5
+  zh: ef25418d72a678f9
+/coharness-user-guide/5-project-spaces-working-with-your-team/project-documents:
+  en: 354202f6d5eecc85
+  zh: 970ebaf9df6a9a11
+/coharness-user-guide/6-workspaces-the-file-boundary-of-a-session:
+  en: af6a87d772009967
+  zh: 932fcbbcdee492b9
+/coharness-user-guide/7-session-details-modes-models-and-usage:
+  en: be0a000010d63494
+  zh: 93194df590b49d3e
+/coharness-user-guide/7-session-details-modes-models-and-usage/modes-agent-presets:
+  en: 92458aa64679081a
+  zh: 3581c5307d9da77e
+/coharness-user-guide/7-session-details-modes-models-and-usage/models:
+  en: 6e01e7857c75b210
+  zh: 7eb0278d5aa55718
+/coharness-user-guide/7-session-details-modes-models-and-usage/usage-and-cost-awareness:
+  en: 059485590ae9cc09
+  zh: f7cb55649dc3d2ac
+/coharness-user-guide/7-session-details-modes-models-and-usage/chat-and-trajectory:
+  en: 2b3ca4a242609b39
+  zh: f1457e60c1bfd562
+/coharness-user-guide/8-document-management:
+  en: f3df992e4e497c97
+  zh: 986c36c6cf93c197
+/coharness-user-guide/9-plugins-and-settings:
+  en: 4dcd1a8b58a887bd
+  zh: 4d08091bd05de8c9
+/coharness-user-guide/10-frequently-asked-questions:
+  en: 6713f3ca06713c35
+  zh: 1599e3720c18e686

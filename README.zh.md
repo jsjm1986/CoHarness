@@ -82,7 +82,7 @@ Gateway 把协同哲学落实为经过认证的项目边界。每个账户拥有
 
 <p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/admin-users.jpg" alt="CoHarness 管理中心：用户与运行时实例" width="860"></p>
 
-请阅读 [Gateway 参考](gateway/README.zh.md)了解控制面的行为，阅读[部署手册](gateway/deploy/README.zh.md)了解 PostgreSQL、release、隔离、TLS、备份、升级和回滚。管理员可以阅读[管理端使用指南](gateway/docs/admin/README.zh.md)，逐页了解每个管理功能的用途、设计意图、业务规则和使用场景。
+请阅读 [Gateway 参考](gateway/README.zh.md)了解控制面的行为，阅读[部署手册](gateway/deploy/README.zh.md)了解 PostgreSQL、release、隔离、TLS、备份、升级和回滚。管理员可以阅读[管理端使用指南](gateway/docs/admin/README.zh.md)，逐页了解每个管理功能的用途、设计意图、业务规则和使用场景。团队成员可以阅读[用户使用指南](gateway/docs/user/README.zh.md)，其中用真实界面录屏讲解个人空间与项目空间、对话、协作、文档和工作区的用法。
 
 ## 当前能力
 
