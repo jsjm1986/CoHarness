@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-12-17-coharness-upgrade-validation.md
 document:
-  en: 2623bdaf659616bdaf9e3d5da9aba3bf62902493
-  zh: a5d00a37ef929e48912bb55a6b245798afbf43ff
+  en: c1bcfc04a2547a5b7662209c5e8b55bc823dc4ab
+  zh: acb1030113d9ad00f379fb794dd1a5c2ce165b32
 /agent-note-coharness-measures-visible-workspace-latency-during-upgrades:
   en: 5d478ec7b569aa25
   zh: dbbe6525313fb005
@@ -12,8 +12,8 @@ document:
   en: 8902c8470a7df05d
   zh: 971a9ba4f064855c
 /agent-note-coharness-measures-visible-workspace-latency-during-upgrades/decision:
-  en: 80caba5139bbe790
-  zh: dda24aaadbf872f8
+  en: bc4c84834f45587a
+  zh: c0948523ed9267d1
 /agent-note-coharness-measures-visible-workspace-latency-during-upgrades/alternatives-considered:
   en: 61069b60208f89af
   zh: 3fca3062e83e2398

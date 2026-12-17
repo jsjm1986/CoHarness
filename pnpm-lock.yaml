@@ -41,6 +41,7 @@ patchedDependencies:
   '@fortune-sheet/react@1.0.4': 2315b3c0061f8b8e1a1a9bfd2936f8217777f6ad612a678814e7600171efdd0f
   '@yao-pkg/pkg@6.21.0': 5f4863536a31ddb5af6277d4b1cc60962ed410a944c098957112645e6059b5c3
   exceljs@4.4.0: c1bf8ac8f319dab382f08e3a669b715e691d46c703ac5a4163eb383fbedd1d48
+  micromark-util-edit-map@1.0.0: af6ab0a66b38a6630bd24c913b8bcb26c989fb4ecf50699144c8c67a726a0f28
   node-pty@1.2.0-beta.15: 81d866df793afdc32373d9839ae59a1254d3324b04bc665d438506b33c0660bb
 
 importers:
@@ -31850,7 +31851,7 @@ snapshots:
       micromark-util-decode-numeric-character-reference: 2.0.2
       micromark-util-symbol: 2.0.1
 
-  micromark-util-edit-map@1.0.0:
+  micromark-util-edit-map@1.0.0(patch_hash=af6ab0a66b38a6630bd24c913b8bcb26c989fb4ecf50699144c8c67a726a0f28):
     dependencies:
       micromark-util-types: 2.0.3
 
@@ -31895,7 +31896,7 @@ snapshots:
       micromark-util-chunked: 2.0.1
       micromark-util-combine-extensions: 2.0.1
       micromark-util-decode-numeric-character-reference: 2.0.2
-      micromark-util-edit-map: 1.0.0
+      micromark-util-edit-map: 1.0.0(patch_hash=af6ab0a66b38a6630bd24c913b8bcb26c989fb4ecf50699144c8c67a726a0f28)
       micromark-util-encode: 2.0.1
       micromark-util-normalize-identifier: 2.0.1
       micromark-util-resolve-all: 2.0.1

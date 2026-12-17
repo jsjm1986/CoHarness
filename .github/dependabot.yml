@@ -56,6 +56,7 @@ updates:
       - dependency-name: "@fortune-sheet/react"
       - dependency-name: "@yao-pkg/pkg"
       - dependency-name: "exceljs"
+      - dependency-name: "micromark-util-edit-map"
       - dependency-name: "node-pty"
       # @vitejs/plugin-react 6+ requires vite ^8; majors ride the web app's
       # vite migration, not standalone bumps.

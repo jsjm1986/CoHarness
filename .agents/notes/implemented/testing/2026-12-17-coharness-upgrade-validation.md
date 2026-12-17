@@ -10,6 +10,8 @@ The browser driver polls for the workspace row at increasing intervals. A small 
 
 ## Decision
 
+Closing each Markdown quote used to copy all previous parsing events twice. Long streams of short quotes made the total work quadratic. The pnpm patch for `micromark-util-edit-map@1.0.0` keeps the unchanged prefix in place in both the default and development exports. Retire the patch when the dependency handles repeated quotes within the parsing budget and preserves syntax trees and source offsets.
+
 The window driver tests use isolated Unix sockets and local pipes to exercise cancellation and cleanup. The adapters await the local asynchronous subprocess service and keep recent activity collection disabled. No test channel controls an application.
 
 A preset persona requires an agent scope before registration. The prompt registry also supports intentional section replacement, so a duplicate section cannot enforce this restriction. The package carries this local check as an adaptation.

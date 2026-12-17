@@ -1,7 +1,7 @@
 import type { Nodes } from 'mdast'
 import { describe, expect, it } from 'vitest'
 import type {} from '../src/markdown/math.ts'
-import { parseGfmWithMath } from '../src/markdown/parse.ts'
+import { parseGfm, parseGfmWithMath } from '../src/markdown/parse.ts'
 
 /** Every math node of the settled parse in document order, as `[type, value]`. */
 function formulas(source: string): [string, string][] {
@@ -472,6 +472,19 @@ describe('math among other Markdown', () => {
   it('reads a byte order mark and CRLF line endings', () => {
     expect(formulas('\uFEFF$$\r\nx\r\n$$\r\n\r\n$$\r\ny')).toEqual([['math', '\r\nx\r\n']])
     expect(blocks('\uFEFF$$\r\nx\r\n$$ tail\r\n\r\n- a')).toEqual(['paragraph', 'list'])
+  })
+
+  it.each([parseGfm, parseGfmWithMath])('keeps earlier paragraphs and quote positions after repeated container exits in %s', (parse) => {
+    const source = '先前内容\r\n\r\n' + '> $$\r\n> x\r\n\r\n'.repeat(32) + 'after'
+    const { children } = parse(source)
+    expect(children).toHaveLength(34)
+    expect(children[0]).toMatchObject({ type: 'paragraph', children: [{ value: '先前内容' }] })
+    for (const [index, quote] of children.slice(1, -1).entries()) {
+      expect(quote.type).toBe('blockquote')
+      expect(quote.position?.start.line).toBe(3 + 3 * index)
+      expect(source.slice(quote.position?.start.offset, quote.position?.end.offset)).toBe('> $$\r\n> x')
+    }
+    expect(children.at(-1)).toMatchObject({ type: 'paragraph', children: [{ value: 'after' }] })
   })
 
   it('bounds parsing work for repeated unclosed openers', () => {
