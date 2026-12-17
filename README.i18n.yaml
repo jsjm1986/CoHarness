@@ -3,32 +3,35 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 document:
-  en: fe4fb3945aaf056642967a3fb496eff5e55116a8
-  zh: 52c95189206d6ce173cb0569ed432cf4c900b65b
+  en: f1ad8683a1f7c629a6a32cb5ddf1839ac4eea86e
+  zh: 4abe5b0ffd5232076fd859118cf910c1f0028db0
 /:
   en: 634fb8e1b79aea56
   zh: 634fb8e1b79aea56
 /coharness:
-  en: 3dc4b4cec473ef73
-  zh: 19f5017da7af3668
+  en: b343f9d167e0e646
+  zh: b89f3535482bc2dd
+/coharness/contents:
+  en: 2f01fe82ad2b8c82
+  zh: 10d9a8339fd0bbea
 /coharness/collaboration-philosophy:
-  en: c78aaabd5b8124a7
-  zh: f96a4b358896eabc
+  en: 8cdfdcde39349ee9
+  zh: 48788f83296da034
 /coharness/who-it-is-for:
-  en: 6fc64c7e3a438acc
-  zh: cc01c4a4228707ab
+  en: 8e3d000d780efe78
+  zh: 0f8fb1cc21e9126a
 /coharness/choose-a-setup:
-  en: 5e8943db6caab41c
-  zh: f6a94c30000abd84
+  en: 8fe0ea34c986c320
+  zh: b32b34ee9a43d22e
 /coharness/start-as-a-personal-user:
-  en: 530b265113d9bc00
-  zh: 68b29d48cd339c8e
+  en: 7b93fd4302d07916
+  zh: e8bc9d5eb5e6c698
 /coharness/use-it-as-a-team:
-  en: 343dbfc90d8b9988
-  zh: 75f9c40a0f447746
+  en: 0c917bac9338aeb9
+  zh: 6e9445d2cb8320fe
 /coharness/what-it-provides:
-  en: e6d1ce3161b191e0
-  zh: 1a938e7d68f5b44a
+  en: 81b6fa8a9430c6be
+  zh: 85a0d3367099d353
 /coharness/dsh-relationship-and-naming:
   en: 94dc0ea69abec0f9
   zh: 4fa48c2d2c4b0c81
@@ -39,20 +42,20 @@ document:
   en: e56587562eeef7fe
   zh: c8201e8bf3f33231
 /coharness/run-locally/deploy-the-multi-user-gateway:
-  en: c45bf0001f70c1c6
-  zh: 92aa11cd54460745
+  en: 2eaeb77b2e632f4b
+  zh: f074c83eddce2171
 /coharness/repository-map:
-  en: 3b71ec159a9b1f92
-  zh: 57e89a9ba9e82e73
+  en: 872bc3851c1b68ce
+  zh: 296c9690693122a4
 /coharness/development-and-verification:
-  en: 757ee20111333769
-  zh: e43dcb5d894d32fe
+  en: f188de375e83b18a
+  zh: 911a22b58835c151
 /coharness/status-and-compatibility:
-  en: abc3503fc336a48a
-  zh: 1aafe5a78475233f
+  en: 40436209a43e5a13
+  zh: 87fe8e35a87dff86
 /coharness/contributing-and-support:
-  en: 63a1593ef5847c7d
-  zh: 7e8823d089cc2bc3
+  en: c2a718a234745eeb
+  zh: 9511ac58726f82a3
 /coharness/license-and-attribution:
   en: 3dc994514d12696a
   zh: cdeeb983a30c8ba9
