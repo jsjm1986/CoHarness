@@ -43,7 +43,9 @@ Only accounts with the administrator role in normal standing can use the console
 
 ### The layout
 
-The left sidebar is the feature navigation, ordered by frequency of use: users, projects, plugins, models, and usage come first; documents, archives, terminals, SSH, deployment, the maintenance space, webhooks, desktops, remote desktops, and audit follow. The top right corner switches between Chinese and English and signs out. On phones the navigation collapses to the bottom: the first five common features stay visible and the rest fold into "More".
+The left sidebar is the feature navigation, ordered by frequency of use: users, projects, plugins, models, and usage come first; documents, archives, terminals, SSH, deployment, the maintenance space, webhooks, desktops, remote desktops, and audit follow. The bottom of the sidebar switches between Chinese and English and signs out. On phones the navigation collapses to the bottom: the first five common features stay visible and the rest fold into "More".
+
+![Admin console tour: from Users through Projects, Models, and Usage](https://jsjm1986.github.io/CoHarness/assets/admin-tour.gif)
 
 ### Multi-computer management
 
@@ -85,6 +87,8 @@ The list shows each account's username, role, Auto review qualification, account
 
 **New user** asks for a username, an initial password, and a role; the display name is optional. The username is the sign-in name and cannot be changed after creation — choose it carefully. A new account has no capability qualifications at all; grant what it needs on the detail page.
 
+![Creating a user: username, initial password, and role](https://jsjm1986.github.io/CoHarness/assets/admin-user-create.gif)
+
 **Edit user** changes the display name, the role, and the Auto review qualification. Auto review is a session permission mode: a qualified account may choose in a session to let the agent act automatically with fewer step-by-step confirmations. Granting the qualification does not switch it on, nor does it change the default permissions of any existing or new session; the user still has to opt in during the session.
 
 **Reset password** replaces the sign-in password immediately — use it when an employee forgets the password or it may have leaked.
@@ -94,6 +98,8 @@ The list shows each account's username, role, Auto review qualification, account
 ### The user detail page
 
 Open a user to manage every aspect of the account, organized into sections.
+
+![The user detail page: instance, qualifications, model overrides, memberships, and quota](https://jsjm1986.github.io/CoHarness/assets/admin-user-detail.gif)
 
 The **account and instance** section shows the username, display name, Auto review qualification, instance and port, and host directory, and offers edit, password reset, disable, and delete.
 
@@ -140,6 +146,8 @@ The list shows admin-initiated and user-initiated projects together, can filter 
 
 The detail page shows the project's origin (admin-initiated or user-initiated), owner, creator, and member count, and manages it in sections.
 
+![The project detail page: members and directory permissions](https://jsjm1986.github.io/CoHarness/assets/admin-project-detail.gif)
+
 **Project configuration ownership** is an important design to understand: business configuration such as the project Provider, runtime policy, and interface theme is managed by the project settings panel in the user frontend; the console only shows server resources and the currently effective summary. When an administrator needs to change those settings, he switches to the project in the user frontend and opens "Project settings". This split keeps the management surface members see consistent with the one administrators see, avoiding two competing configuration entrances. The section also shows the shared runtime state, and administrators can start, stop, and restart the project instance; stopping affects every online member of the project and interrupts running work, which the page states clearly.
 
 The **project usage** section shows monthly calls, total tokens, company cost, and metering status, broken down into input, output, cache reads, and cache writes. The metering status flags how many calls are missing metering, which helps spot trouble in the metering pipeline. "Configure quota" sets project-level quotas: inherit the regular member quota or set independent token and cost limits — again alerts only, never blocking.
@@ -167,6 +175,8 @@ The models page manages the organization's model assets in one place: which mode
 ### Three views
 
 The page has three views. **Organization models** shows the complete model catalog; **access and pricing** configures the switch, role defaults, and unit prices model by model; **personal registrations** is the audit stream of employees' bring-your-own-key (BYOK) registrations.
+
+![Model governance: per-model switches, role defaults, and user overrides in Access and pricing](https://jsjm1986.github.io/CoHarness/assets/admin-models.gif)
 
 ### Identity versus operation
 
@@ -205,6 +215,8 @@ The monthly summary at the top deliberately separates two measures. **Personal c
 ### The per-user table
 
 The table lists each user's monthly usage, project contribution, pricing configuration, and metering-and-quota state. The contribution column is again analysis-only and never counts toward the personal quota. Deleted users' history is kept as "archived history", separate from personal billing.
+
+![The usage page: monthly overview and the per-user table](https://jsjm1986.github.io/CoHarness/assets/admin-usage.gif)
 
 ### Metering health
 
@@ -261,6 +273,8 @@ Archive operations need confirmation from the instance that owns the conversatio
 ### Viewing and export
 
 An archive's detail shows its ownership, project or workspace, creator, message and event counts, and the content item by item. Export saves the conversation as a file for compliance retention or external analysis.
+
+![Viewing an archived conversation: from the archive list into the itemized detail](https://jsjm1986.github.io/CoHarness/assets/admin-archives.gif)
 
 ### Cleaning up empty drafts
 
@@ -479,6 +493,8 @@ The audit page searches five families of events: administrative operations (ever
 ### Filtering and reading
 
 Filters combine user (username or display name), action name, outcome (success or failure), and time range. Each record shows the time, the user, the action, the request, the result, subject and execution information (subject ID, project ID, configuration revision, instance generation, and more), and the source IP. Actions by the system itself show as "system", and deleted users show as "removed user" — deleting an account never erases its historical traces.
+
+![The audit log: combined filters and event reading](https://jsjm1986.github.io/CoHarness/assets/admin-audit.gif)
 
 ### Typical scenarios
 
