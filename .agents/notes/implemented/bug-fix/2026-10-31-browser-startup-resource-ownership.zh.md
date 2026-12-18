@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决定
 
-Stagehand 4.1.0 接收 CDP URL，其扩展另行建立 WebSocket。提供方启动的 Chromium 在回环地址监听，并放行内置解包扩展的来源。扩展 ID 按 [Chromium 的目录标识算法](https://raw.githubusercontent.com/chromium/chromium/main/components/crx_file/id_util.cc)计算。外部浏览器的监听地址和允许来源由该浏览器的运维者设置。
+Stagehand 接收 CDP URL，其扩展另行建立 WebSocket。提供方启动的 Chromium 在回环地址监听，并放行内置解包扩展的来源。扩展 ID 按 [Chromium 的目录标识算法](https://raw.githubusercontent.com/chromium/chromium/main/components/crx_file/id_util.cc)计算。外部浏览器的监听地址和允许来源由该浏览器的运维者设置。
 
 原生 Stagehand 提供方在启动等待前捕获确切的发起 Agent 和原始 Cordis 资源 Service。同步检查随 Chromium 启动和 Worker 准入传递，也覆盖独立获取。Chromium 在子进程派发前和就绪后检查；Worker 在准入前、分配前和就绪后检查。提供方变化或缺少必需准入会拒绝获取。未使用额度归还原记账器；完成报告失败通过 `ResourceAcquisitionCleanupError` 转移合并并发调用且可重试的清理操作。
 
