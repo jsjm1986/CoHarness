@@ -1876,7 +1876,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-experimental-tool-verify-host`
 
 - `inject`: `tools`
-- `source`: [`packages/experimental/tool-verify-host/src/index.ts:22`](../packages/experimental/tool-verify-host/src/index.ts)
+- `source`: [`packages/experimental/tool-verify-host/src/index.ts:23`](../packages/experimental/tool-verify-host/src/index.ts)
 
 ```ts config-catalog
 /** Deployment limits for a single verification. No connection or task can be configured through the tool arguments. */
