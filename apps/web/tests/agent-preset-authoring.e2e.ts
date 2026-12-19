@@ -49,12 +49,19 @@ describe('web e2e: agent-preset authoring is a host-side copy', () => {
 
   /** Tokenize the lane-owned preset root after general aria normalization. */
   function withPresetRoot(snapshot: string): string {
-    const rootSuffix = `/${userRoot.split('/').pop()!}`
+    const basename = userRoot.split(/[\\/]/).pop()!
+    // The host prints the platform's own path separators, so anchor on the
+    // root basename after either one and normalize the surviving separators —
+    // the golden holds one form on every platform.
+    const rootSuffixes = [`/${basename}`, `\\${basename}`]
     return snapshot.split('\n').map((line) => {
-      const rootStart = line.indexOf(rootSuffix)
-      if (rootStart === -1) return line
-      const pathStart = line.lastIndexOf(' ', rootStart) + 1
-      return `${line.slice(0, pathStart)}{{presetRoot}}${line.slice(rootStart + rootSuffix.length)}`
+      for (const rootSuffix of rootSuffixes) {
+        const rootStart = line.indexOf(rootSuffix)
+        if (rootStart === -1) continue
+        const pathStart = line.lastIndexOf(' ', rootStart) + 1
+        return `${line.slice(0, pathStart)}{{presetRoot}}${line.slice(rootStart + rootSuffix.length).replace(/\\/g, '/')}`
+      }
+      return line
     }).join('\n')
   }
 
