@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 /** The reader, playback controls and the optional Remote share one Client lifetime. */
+import assert from 'node:assert/strict'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
@@ -23,6 +24,23 @@ vi.mock('../src/client/player.ts', () => ({ createPcmPlayer: vi.fn() }))
 const cloud: CloudDestination = { providerId: 'voice' as CloudDestination['providerId'], destination: 'https://speech.invalid' }
 const session = 'one' as SessionId
 const message = 'reply' as MessageId
+
+// The registry erases each component's injection type. Check the controls at their registered slots.
+function assertAction(value: Record<string, unknown> | undefined): asserts value is Record<string, unknown> & ReadAloudActionInjected {
+  assert(value && typeof value.toggle === 'function')
+  assert(value.hooks && typeof value.hooks === 'object' && 'reader' in value.hooks && 'readAloudStatus' in value.hooks)
+}
+
+function assertNotice(value: Record<string, unknown> | undefined): asserts value is Record<string, unknown> & ReadAloudNoticeInjected {
+  assert(value && typeof value.leave === 'function' && typeof value.dismissNotice === 'function')
+  assert(value.hooks && typeof value.hooks === 'object' && 'reader' in value.hooks)
+}
+
+function assertSettings(value: Record<string, unknown> | undefined): asserts value is Record<string, unknown> & ReadAloudSettingsInjected {
+  assert(value && typeof value.configure === 'function' && typeof value.toggleSample === 'function')
+  assert(typeof value.stopSample === 'function' && typeof value.dismissSampleNotice === 'function')
+  assert(value.hooks && typeof value.hooks === 'object' && 'reader' in value.hooks && 'readAloudStatus' in value.hooks)
+}
 
 async function fixture() {
   const ctx = new Context()
@@ -68,11 +86,16 @@ it('mounts all three slots and releases status, playback and approvals on exit',
   const b = await fixture()
   const active = b.ctx.plugin(plugin)
   await active
-  const action = b.ctx.slots.entries('conversation.chat.assistant-actions')[0]!.inject!(session as never) as unknown as ReadAloudActionInjected
-  const notice = b.ctx.slots.entries('conversation.input.overlay')[0]!.inject!(session as never) as unknown as ReadAloudNoticeInjected
-  const preferences = b.ctx.slots.entries('plugins.item')[0]!
-  const settings = preferences.inject!() as unknown as ReadAloudSettingsInjected
+  const action = b.ctx.slots.entries('conversation.chat.assistant-actions')[0]?.inject?.(session as never)
+  const notice = b.ctx.slots.entries('conversation.input.overlay')[0]?.inject?.(session as never)
+  const [preferences] = b.ctx.slots.entries('plugins.item')
+  assert(preferences)
+  const settings = preferences.inject?.()
+  assertAction(action)
+  assertNotice(notice)
+  assertSettings(settings)
   expect(resolveSlotLabel(preferences.options.label)).toBeTruthy()
+  expect(settings.hooks.readAloudStatus).toBe(action.hooks.readAloudStatus)
   expect(notice.hooks.reader).toBe(action.hooks.reader)
   expect(settings.hooks.reader).toBe(action.hooks.reader)
   await settings.configure('tone')
