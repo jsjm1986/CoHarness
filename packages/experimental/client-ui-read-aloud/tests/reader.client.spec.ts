@@ -466,3 +466,31 @@ it('stops a sample on revocation and sends no reply request for it', async () =>
   expect(b.players[0]).toMatchObject({ frames: 1, closed: true })
   expect(b.planned).toEqual([])
 })
+
+it.each(['unavailable', 'closed'])('does not request a plan when cloud approval is %s', async (mode) => {
+  const b = fixture(PLAN, false, mode === 'closed' ? async function* () { yield* [] } : undefined)
+  b.reader.toggle(target, { providerId: 'tone' as CloudDestination['providerId'], destination: 'Cloud' })
+  await settle()
+  expect(b.state().notice?.kind).toBe('failed')
+  expect(b.planned).toEqual([])
+})
+
+it.each(['sample', 'reply'])('ignores a delayed %s approval and its revocation after stopping', async (mode) => {
+  const pending = Promise.withResolvers<VoiceGrant>()
+  const approval: CloudDestination = { providerId: 'tone' as CloudDestination['providerId'], destination: 'Cloud' }
+  const authorize = async function* () { yield await pending.promise }
+  const b = fixture(PLAN, false, authorize, authorize)
+  if (mode === 'sample') {
+    b.reader.toggleSample({ ...HIGH, approval })
+    b.reader.stopSample()
+  } else {
+    b.reader.toggle(target, approval)
+    b.reader.toggle(target)
+  }
+  pending.resolve('expired' as VoiceGrant)
+  await settle()
+  expect(b.planned).toEqual([])
+  expect(b.samples).toEqual([])
+  expect(b.state().notice).toBeNull()
+  expect(b.state().sampleNotice).toBeNull()
+})

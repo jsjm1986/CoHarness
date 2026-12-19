@@ -23,26 +23,36 @@ export function apply(ctx: Context, config: Config): void {
   if (!config.enabled) return
   const options = resolveOptions(config)
   const readiness = new CloudReadiness(() => voiceReadiness(ctx, options))
-  ctx.effect(() => () => { readiness.dispose() }, 'speech-to-text-deepseek: readiness')
+  let credential = new AbortController()
+  ctx.effect(() => () => { credential.abort(); readiness.dispose() }, 'speech-to-text-deepseek: readiness')
   const refresh = (): void => { void readiness.refresh() }
-  ctx.on('credentials/reference-updated', refresh)
+  ctx.on('credentials/reference-updated', (reference) => {
+    if (reference !== options.reference) return
+    const previous = credential
+    credential = new AbortController()
+    previous.abort()
+    refresh()
+  })
   ctx.effect(() => ctx.speechToText.register({
     info: { id: options.providerId, name: 'DeepSeek', location: 'cloud', destination: new URL(options.endpoint).origin, languages: ['auto'] },
     preparation: readiness,
-    transcribe: async (input, signal) => await transcribe(ctx, options, input, signal),
+    transcribe: async (input, signal) => await transcribe(ctx, options, input, signal, credential.signal),
   }), 'speech-to-text-deepseek: provider')
   refresh()
 }
 
-async function transcribe(ctx: Context, options: ResolvedOptions, input: SpeechInput, signal: AbortSignal): Promise<Transcript> {
+async function transcribe(
+  ctx: Context, options: ResolvedOptions, input: SpeechInput, signal: AbortSignal, revoked: AbortSignal,
+): Promise<Transcript> {
   const started = performance.now()
   const seconds = recordingSeconds(input.audio, options.maxDurationSeconds, options.maxRequestBytes)
   const { body, contentType } = multipartBody(input.audio)
-  const headers = await voiceHeaders(ctx, options, signal)
+  const headers = await voiceHeaders(ctx, options, AbortSignal.any([signal, revoked]))
   if (headers === undefined) throw new SpeechTranscriptionError('sign-in-required', 'Missing speech credential')
-  const outcome = await attemptTranscription({ endpoint: options.endpoint, body, contentType, headers,
-    timeoutMs: options.timeoutMs, maxResponseBytes: options.maxResponseBytes }, signal, undefined)
+  const response = await attemptTranscription({ endpoint: options.endpoint, body, contentType, headers,
+    timeoutMs: options.timeoutMs, maxResponseBytes: options.maxResponseBytes }, signal, revoked)
   signal.throwIfAborted()
+  const outcome = revoked.aborted ? { kind: 'revoked' as const } : response
   switch (outcome.kind) {
     case 'text': {
       const audioSeconds = outcome.durationMs === undefined ? seconds : outcome.durationMs / 1000

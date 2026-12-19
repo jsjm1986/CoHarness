@@ -56,6 +56,30 @@ it('sends one credential and releases the connection when the consumer stops', a
   await expect.poll(() => requests[0]?.closed).toBe(true)
 })
 
+it('ends playback normally at the last audio chunk', async () => {
+  const bytes = new Uint8Array([0, 1, 2, 3])
+  const requests = await loopback(audio(bytes))
+  const stream = fixture(true).speak()
+  expect((await stream.next()).value).toEqual(bytes)
+  expect((await stream.next()).done).toBe(true)
+  expect(requests).toHaveLength(1)
+})
+
+it('abandons a stalled audio stream and closes the request after the idle timeout', async () => {
+  const requests = await loopback(silent)
+  await expect(fixture(true, 100).speak().next()).rejects.toMatchObject({ code: 'timeout' })
+  await expect.poll(() => requests[0]?.closed).toBe(true)
+})
+
+it('contains a credential reader failure before sending any text', async () => {
+  const send = vi.fn()
+  vi.stubGlobal('fetch', send)
+  const f = fixture(true)
+  f.resolve.mockImplementationOnce(() => { throw new Error('private credential detail') })
+  await expect(f.speak().next()).rejects.toMatchObject({ code: 'service-unavailable', message: 'Cloud synthesis request failed' })
+  expect(send).not.toHaveBeenCalled()
+})
+
 it('reports an interrupted response even when its first bytes reached the player', async () => {
   await loopback(cut(new Uint8Array([1, 2])))
   const stream = fixture(true).speak()

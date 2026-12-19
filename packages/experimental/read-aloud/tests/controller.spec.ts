@@ -210,6 +210,8 @@ it('names the Session each reading method touches, so access is decided per Sess
   const { api } = fixture()
   const readers = new Map(remoteMethods(api).map(marker => [marker.method, marker.resources]))
   expect(readers.get('follow')).toBeUndefined()
+  expect(readers.get('authorize')?.['session']?.({ sessionId: stored, messageId: first })).toBe(stored)
+  expect(readers.get('authorizeSample')).toBeUndefined()
   expect(readers.get('plan')?.['session']?.({ sessionId: stored, messageId: first })).toBe(stored)
   expect(readers.get('synthesize')?.['session']?.({ sessionId: live, messageId: first, seq: 1, voice: 'low', start: 0, end: 16 })).toBe(live)
   // Saving the preference and the audition touch no Session.
@@ -217,6 +219,18 @@ it('names the Session each reading method touches, so access is decided per Sess
   expect(readers.get('configure')).toBeUndefined()
   expect(readers.has('sample')).toBe(true)
   expect(readers.get('sample')).toBeUndefined()
+})
+
+it('keeps the local voice selection free of cloud authorization details', async () => {
+  const { api } = fixture()
+  const stop = new AbortController()
+  const stream = api.follow(stop.signal)[Symbol.asyncIterator]()
+  try {
+    const first = await stream.next()
+    if (first.done) throw new Error('Missing local synthesis status')
+    expect(first.value.synthesis?.voice).toBe('low')
+    expect(first.value.synthesis).not.toHaveProperty('cloud')
+  } finally { stop.abort(); await stream.return?.() }
 })
 
 it('saves the voice through the synthesis registry', async () => {
@@ -254,10 +268,11 @@ it('reports a refused voice and a missing provider as audition failures and prop
   expect(spoken).toEqual([])
 })
 
-it('separates the fixed audition from reply grants and rejects replay, a different reply or a different Session', async () => {
-  const destination = 'https://fixture.invalid'
+it.each(['https://fixture.invalid', undefined])('separates audition and reply grants and rejects replay (destination %s)', async (endpoint) => {
+  const destination = endpoint ?? 'Cloud'
   const { api, spoken } = fixture({ provider: { info: {
-    id: providerId, name: 'Cloud', location: 'cloud', destination, audio: { encoding: 'pcm-s16le', sampleRate: 1000 },
+    id: providerId, name: 'Cloud', location: 'cloud', ...endpoint ? { destination: endpoint } : {},
+    audio: { encoding: 'pcm-s16le', sampleRate: 1000 },
     voices: ['low', 'high'], maxCharacters: 1000,
   } } })
   const target = { messageId: first, sessionId: stored }

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/speech-to-text-deepseek/README.md
 document:
-  en: c434779e4fe4065e475a97a37c3a4b4772ecc283
-  zh: af06c67a209dc17652c2a66df2501d3c8145e096
+  en: da5b89ea9b8c5ad872428eb1c076e74f3f756a5d
+  zh: 5e12be3397c05ce49681135c791f0837a95885a4
 /:
   en: 22b2b96820b59324
   zh: f1b3e0602b989257
@@ -21,8 +21,8 @@ document:
   en: fa1351a4582241a1
   zh: 259b0f4eda377f80
 /deepseek-ai-dsh-experimental-speech-to-text-deepseek/understand-the-implementation:
-  en: 736477c1da362b23
-  zh: 49cc1d456f16528d
+  en: fdf5bf538cf8b8ec
+  zh: 1e2255466055530f
 /deepseek-ai-dsh-experimental-speech-to-text-deepseek/further-exploration:
   en: 5c64426add9d79d6
   zh: 4e06aa2ead8d2ccd

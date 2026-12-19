@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import type { ReadAloudStatus } from '@deepseek-ai/dsh-experimental-read-aloud/types'
+import type { CloudDestination, ReadAloudStatus } from '@deepseek-ai/dsh-experimental-read-aloud/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -14,16 +14,16 @@ import { ReadAloudSettings, type ReadAloudSettingsProps } from '../src/client/Re
 import { zh } from '../src/client/locales.ts'
 import type { ReaderState } from '../src/client/reader.ts'
 
-afterEach(() => { cleanup(); vi.useRealTimers() })
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
 
 const sessionId = 's1' as SessionId, messageId = 'm1' as MessageId
 const mine = { sessionId, messageId }
 const IDLE: ReaderState = { reading: null, notice: null, sample: null, sampleNotice: null }
 const SYNTHESIS = { voices: ['stella', 'tide'], voice: 'stella', sampleRate: 24_000 }
 
-function action() {
+function action(synthesis: NonNullable<ReadAloudStatus['synthesis']> = SYNTHESIS) {
   const reader = createSnapshotStore<ReaderState>(IDLE, { flush: 'sync' })
-  const status = createSnapshotStore<ReadAloudStatus>({ state: 'ready', synthesis: SYNTHESIS }, { flush: 'sync' })
+  const status = createSnapshotStore<ReadAloudStatus>({ state: 'ready', synthesis }, { flush: 'sync' })
   const toggle = vi.fn()
   const props = {
     sessionId, messageId, toggle, t: makeTranslate(zh, commonZh),
@@ -109,7 +109,7 @@ it('has a sentence for every notice kind and ends the Session reading when it le
   expect(b.leave).toHaveBeenCalledOnce()
 })
 
-function settings(initial: ReadAloudStatus) {
+function settings(initial: ReadAloudStatus, viewMode: ReadAloudSettingsProps['view'] = 'page') {
   const status = createSnapshotStore<ReadAloudStatus>(initial, { flush: 'sync' })
   const reader = createSnapshotStore<ReaderState>(IDLE, { flush: 'sync' })
   const toggleSample = vi.fn(), stopSample = vi.fn(), dismissSampleNotice = vi.fn()
@@ -118,7 +118,7 @@ function settings(initial: ReadAloudStatus) {
   const unused = (): never => { throw new Error('Voice preferences are independent of global workspace state') }
   const props: ReadAloudSettingsProps = {
     useSessions: unused, useWorkspaces: unused, usePanelInfo: unused, useRemoteAccess: unused,
-    view: 'page', configure, toggleSample, stopSample, dismissSampleNotice, t: makeTranslate(zh, commonZh),
+    view: viewMode, configure, toggleSample, stopSample, dismissSampleNotice, t: makeTranslate(zh, commonZh),
     useReadAloudStatus: bindSnapshotSelector(status), useReader: bindSnapshotSelector(reader),
   }
   const view = render(<ReadAloudSettings {...props} />)
@@ -130,6 +130,41 @@ function settings(initial: ReadAloudStatus) {
     refused: async () => { await act(async () => { settle.reject(new Error('Host unreachable')); await settle.promise.catch(() => {}) }) },
   }
 }
+
+it('keeps the settings summary free of playback controls', () => {
+  const b = settings({ state: 'ready', synthesis: SYNTHESIS }, 'summary')
+  expect(b.view.container.textContent).toBe(zh['settings.summary'])
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
+it('asks separately before cloud reading and audition, with immediate stop for either', () => {
+  const cloud: CloudDestination = { destination: 'https://speech.invalid', providerId: 'voice' as CloudDestination['providerId'] }
+  const synthesis = { ...SYNTHESIS, cloud }
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    .mockReturnValueOnce(false).mockReturnValueOnce(true)
+  const reply = action(synthesis)
+  const read = screen.getByRole('button', { name: '朗读' })
+  fireEvent.click(read)
+  expect(reply.toggle).not.toHaveBeenCalled()
+  fireEvent.click(read)
+  expect(reply.toggle).toHaveBeenCalledExactlyOnceWith(messageId, cloud)
+  reply.read({ ...IDLE, reading: { ...mine, phase: 'playing' } })
+  fireEvent.click(read)
+  expect(reply.toggle).toHaveBeenLastCalledWith(messageId)
+  reply.view.unmount()
+  const sample = settings({ state: 'ready', synthesis })
+  const audition = screen.getByRole('button', { name: '试听' })
+  fireEvent.click(audition)
+  expect(sample.toggleSample).not.toHaveBeenCalled()
+  fireEvent.click(audition)
+  expect(sample.toggleSample).toHaveBeenCalledExactlyOnceWith({ voice: 'stella', language: 'zh', sampleRate: 24_000, approval: cloud })
+  sample.read({ ...IDLE, sample: { voice: 'stella', phase: 'loading' } })
+  fireEvent.click(audition)
+  expect(sample.stopSample).toHaveBeenCalledOnce()
+  expect(confirm).toHaveBeenCalledTimes(4)
+  for (const [message] of confirm.mock.calls) expect(message).toContain(cloud.destination)
+  expect(confirm.mock.calls[0]).not.toEqual(confirm.mock.calls[2])
+})
 
 it('states the billing and the supported languages and links the speech synthesis guide when reading is available', () => {
   settings({ state: 'ready', synthesis: SYNTHESIS })

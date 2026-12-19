@@ -1,6 +1,6 @@
 /** Registration lifetime, availability observation, explicit routing, the voice preference, and stream ownership of the registry. */
 import { Context } from '@deepseek-ai/cordis'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import TextToSpeech, { SpeechSynthesisError } from '../src/index.ts'
 import type { SynthesisAvailability, SynthesisProvider, SynthesisProviderId, SynthesisSnapshot } from '../src/types.ts'
 import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
@@ -29,23 +29,24 @@ async function registry(defaultProvider: string = id) {
 }
 
 /** Mount the service behind Loader with a settings stub that publishes user preferences. */
-async function mounted(config: object) {
+async function mounted(config: object, acknowledgement?: Promise<void>) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   const writes: object[] = []
   let current = { voice: '' }
   const listeners = new Set<() => void>()
-  ctx.provide('settings', { register: () => ({
+  const withdraw = ctx.provide('settings', { register: () => ({
     get: () => current,
     watch: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn) } },
     update: async (patch: { voice: string }) => {
       writes.push(patch)
       current = patch
       for (const listener of listeners) listener()
+      await acknowledgement
     },
   }) } as never)
   await liveConfig(ctx, TextToSpeech, config)
-  return { tts: ctx.get('textToSpeech')!, writes }
+  return { tts: ctx.get('textToSpeech')!, writes, withdraw }
 }
 
 async function collect(audio: AsyncIterable<Uint8Array>): Promise<string> {
@@ -221,4 +222,57 @@ it('refuses to save a voice without the settings service', async () => {
   const { tts } = await registry()
   tts.register(provider())
   await expect(tts.configure({ voice: 'high' })).rejects.toThrow('settings service')
+})
+
+it('ends each grant with its exact provider and publishes a refreshed catalog after a volatile update', async () => {
+  const { tts, fiber } = await registry()
+  expect(() => tts.providerLifetime(id)).toThrow('unavailable')
+  const remove = tts.register(provider())
+  const signal = tts.providerLifetime(id)
+  const stop = new AbortController()
+  const events = tts.follow(stop.signal)[Symbol.asyncIterator]()
+  expect((await events.next()).done).toBe(false)
+  const refreshed = events.next()
+  fiber.ctx.emit('loader/volatile-update', [['voice']])
+  expect((await refreshed).done).toBe(false)
+  stop.abort()
+  await events.return?.()
+  await remove()
+  tts.register(provider())
+  expect(signal.aborted).toBe(true)
+  expect(tts.providerLifetime(id).aborted).toBe(false)
+})
+
+it('rejects a voice update when the settings service leaves before its acknowledgement', async () => {
+  const ack = Promise.withResolvers<undefined>()
+  const { tts, withdraw } = await mounted({ defaultProvider: id }, ack.promise)
+  tts.register(provider())
+  const saving = tts.configure({ voice: 'high' })
+  withdraw()
+  await expect.poll(() => tts.resolve({ text: 'a' }).voice).toBe('low')
+  ack.resolve(undefined)
+  await expect(saving).rejects.toThrow('settings changed')
+})
+
+it('retains the newer voice when an earlier settings binding finishes disposal', async () => {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  const inject = vi.spyOn(ctx, 'inject')
+  const tts = new TextToSpeech(ctx, TextToSpeech.Config({ defaultProvider: id }))
+  const bind = inject.mock.calls[0]![1]
+  inject.mockRestore()
+  tts.register(provider())
+  // Give the two settings lifetimes separate owners so the old one can finish last.
+  const mount = (voice: string) => ctx.isolate('settings').plugin(async (owner) => {
+    owner.provide('settings', { register: () => ({ get: () => ({ voice }), watch: () => () => {} }) } as never)
+    await bind(owner, undefined)
+  })
+  const first = mount('low')
+  await first
+  const second = mount('high')
+  await second
+  await first.dispose()
+  expect(tts.resolve({ text: 'a' }).voice).toBe('high')
+  await second.dispose()
+  expect(tts.resolve({ text: 'a' }).voice).toBe('low')
 })

@@ -35,7 +35,7 @@ Enable `speech-to-text-deepseek` through the [voice bundle](../voice-input-bundl
 <details>
 <summary>Maintainer details — click to expand</summary>
 
-Activation checks only credential availability. A call resolves its own key, rejects redirects and submits one multipart `file`. WAV duration, request bytes, response bytes and time are bounded. The Client receives the transcript or a classified failure.
+Activation checks only credential availability. A call resolves its own key, rejects redirects and submits one multipart `file`. WAV duration, request bytes, response bytes and time are bounded. The Client receives the transcript or a classified failure. Updating the selected credential cancels pending uploads and discards late transcripts. A new recording resolves the replacement credential.
 
 </details>
 

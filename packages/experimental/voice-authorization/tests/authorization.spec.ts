@@ -27,6 +27,10 @@ it('binds a grant to the operation, principal and project, checking Session acce
   const first = await stream.next()
   if (first.done) throw new Error('No approval')
   const claim = (change: Partial<VoiceOperation> = {}) => grants.claim(first.value, { ...scope, ...change }, '0', live)
+  const project = participant.scope
+  Object.assign(participant, { scope: { kind: 'personal' } })
+  await expect(claim()).rejects.toThrow('approval required')
+  participant.scope = project
   expect(authorize).toHaveBeenCalledWith(scope.sessionId, 'read')
   for (const change of [
     { sessionId: 'other' as SessionId }, { messageId: 'other' }, { provider: 'asr' },

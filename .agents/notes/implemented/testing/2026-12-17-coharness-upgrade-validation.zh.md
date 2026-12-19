@@ -28,6 +28,12 @@ Status: implemented
 
 致命错误诊断会补充摘要中缺失的栈帧。摘要保留在末尾，便于只读取标准错误流尾部的使用方查看。[源码启动入口](../../../../packages/boot/app-boot/README.zh.md)由操作者决定是否记录堆，因为进程快照可能含凭据和会话内容。
 
+[验证工具](../../../../packages/experimental/tool-verify-host/README.zh.md)在最后一次读取源文件后核对服务实例。Cordis 为调用方提供包装对象，直接比较包装对象会误拒已批准的连接。实际请求仍经过原调用方的包装对象。客户端断线后无法自行确认清理，需从临时 Linux 主机独立核查进程退出、临时目录移除和原仓库内容不变。
+
+[会话恢复](../../../../packages/experimental/session-auto-resume/README.zh.md)在两次持久化写入前记录日志位置。任一次写入期间收到用户消息都会使本次决定失效。旧恢复卡片不能重建已消失的标记。
+
+[听写](../../../../packages/experimental/client-ui-voice-input/README.zh.md)将待确认的麦克风请求绑定到界面显示的云端地址。更换所选凭据会取消请求并阻止迟到的转写进入草稿。[窗口预览](../../../../packages/experimental/cua-window/README.zh.md)可用合成画面和独立浏览器上下文验证，无需操作桌面。
+
 ## 考虑过的替代方案
 
 缩短退避时间会改变服务中断时的应用行为。固定等待会掩盖首个可见帧的变化。把可选插件加入 CLI 会扩大用户可以解析的包范围。

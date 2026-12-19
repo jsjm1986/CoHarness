@@ -150,6 +150,11 @@ it('persists settings and reports disconnection in the detail card', async () =>
   expect(screen.queryByText(zh.local)).toBeNull()
   fireEvent.change(screen.getByLabelText(zh.provider), { target: { value: id } })
   await waitFor(() => { expect(configure).toHaveBeenLastCalledWith({ providerId: id }) })
+  act(() => { store.set({ ...current, catalog: {
+    ...current.catalog!, selection: { providerId: 'cloud' as SpeechProviderId, language: 'fr' },
+  } }) })
+  fireEvent.change(screen.getByLabelText(zh.provider), { target: { value: id } })
+  await waitFor(() => { expect(configure).toHaveBeenLastCalledWith({ providerId: id, language: 'auto' }) })
   act(() => { store.set({ catalog: null, connected: false, error: null }) })
   view.rerender(<VoicePreparation {...props} />)
   expect(screen.getByText(zh.loading)).toBeTruthy()

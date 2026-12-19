@@ -28,6 +28,12 @@ The [headless replay](../../../../snapshots/session/headless.snapshot.ts) instal
 
 Fatal diagnostics supplement the summary with missing stack frames. The summary remains last for consumers that keep a limited stderr tail. The [source launcher](../../../../packages/boot/app-boot/README.md) leaves heap recording under operator control because a process snapshot can contain credentials and Session content.
 
+The [verification tool](../../../../packages/experimental/tool-verify-host/README.md) checks service identity after the last source read. Cordis supplies caller-specific wrappers, so a wrapper comparison can reject the approved connection. Requests still use the original caller’s wrapper. A disconnected client cannot certify cleanup. The disposable Linux host provides an independent observation of process exit, private directory removal and unchanged repository data.
+
+[Session recovery](../../../../packages/experimental/session-auto-resume/README.md) captures the log position before either durable write. A user message arriving during either write invalidates the decision. A missing marker cannot be recreated from an old recovery card.
+
+[Dictation](../../../../packages/experimental/client-ui-voice-input/README.md) binds pending microphone consent to the displayed cloud destination. Replacing the selected credential cancels the request and prevents a late transcript from entering the draft. The [window preview](../../../../packages/experimental/cua-window/README.md) can be checked with a synthetic frame and a private browser context without operating a desktop.
+
 ## Alternatives considered
 
 Reducing the backoff would change application behavior during an outage. A fixed delay would hide changes in the first visible frame. Adding optional plugins to the CLI to satisfy replay would change which packages a user can resolve.
