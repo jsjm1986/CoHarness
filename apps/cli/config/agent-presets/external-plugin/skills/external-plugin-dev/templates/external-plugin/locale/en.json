@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "External Plugin Template",
+    "description": "Serves a small loopback HTTP surface and publishes it through a temporary cloudflared tunnel."
+  }
+}
