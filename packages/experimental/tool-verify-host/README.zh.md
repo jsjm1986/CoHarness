@@ -35,7 +35,7 @@ kind: "package-reference"
 <details>
 <summary>维护者信息 — 点击展开</summary>
 
-Host 每次调用 `verificationAuthorization.resolveForTool()` 获取授权，核验专用主机身份，保存合格会话改动的快照，在批准后复查并将已确认的字节写入临时副本。执行要求文件沙箱完整生效，清理后关闭连接。会话工作目录和常规 SSH 选择保持不变。传输绑定到报告该提交的 SSH 连接。选择文件时更换连接或工作区审阅服务会中止验证。
+Host 每次调用 `verificationAuthorization.resolveForTool()` 获取授权，核验专用主机身份，保存合格会话改动的快照，在批准后复查并将已确认的字节写入临时副本。执行要求文件沙箱完整生效，清理后关闭连接。会话工作目录和常规 SSH 选择保持不变。传输绑定到报告该提交的 SSH 连接。选择文件时更换连接或工作区审阅服务会中止验证。验证工具从注册到卸载期间必须始终有独立授权服务。
 
 </details>
 

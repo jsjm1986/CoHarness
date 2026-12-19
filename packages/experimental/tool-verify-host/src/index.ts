@@ -1,4 +1,5 @@
 /** A single foreground verification task on a separately administered verification machine. */
+import assert from 'node:assert/strict'
 import { isDeepStrictEqual } from 'node:util'
 import { Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
@@ -281,6 +282,8 @@ export function apply(ctx: Context, config: Config): void {
   if (!config.enabled) return
   if (config.timeoutMs > config.maxTimeoutMs) throw new Error('timeoutMs exceeds maxTimeoutMs')
   ctx.effect(() => ctx.inject(['verificationAuthorization', 'approval', 'sandboxPolicy', 'workspaceChanges'], (scope) => {
-    register(scope, config, scope.verificationAuthorization)
+    const authority = scope.get('verificationAuthorization')
+    assert(authority, 'Dedicated verification requires the injected authorization service')
+    register(scope, config, authority)
   }).dispose)
 }
