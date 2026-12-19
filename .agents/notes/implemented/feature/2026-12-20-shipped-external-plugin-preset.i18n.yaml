@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-20-shipped-external-plugin-preset.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-20-shipped-external-plugin-preset.md
+document:
+  en: 606e6cc44d2e6c18dd8874e8cb1b033ecaf0bdfb
+  zh: 47ee611dc79b3a06fe8d53c640c07e9a762be769
+/agent-note-the-shipped-external-plugin-agent-preset:
+  en: 0c9dc32550c44999
+  zh: 76b4375142096240
+/agent-note-the-shipped-external-plugin-agent-preset/problem:
+  en: 0f17fd01728c2bf9
+  zh: 4620c978bedf243b
+/agent-note-the-shipped-external-plugin-agent-preset/decision:
+  en: 3cf2a450e2e08777
+  zh: 428de18986b81a63
+/agent-note-the-shipped-external-plugin-agent-preset/alternatives-considered:
+  en: 108053cdaaf8f96c
+  zh: 04ab8cb412fc6104
+/agent-note-the-shipped-external-plugin-agent-preset/consequences:
+  en: b277f1c8f84c2839
+  zh: ee8a2ac734270fc4
