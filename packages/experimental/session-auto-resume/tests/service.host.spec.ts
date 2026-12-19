@@ -1,11 +1,12 @@
 /** Startup resumption follows the stored markers, the previous run's settle state, and user decisions. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId, SessionSeq, type SessionEvent, type TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createLiveSession } from './helpers/harness.ts'
-import { autoResumeDomain, CONTINUATION_TEXT, turnProjection, wasInterrupted } from '../src/domain.ts'
+import { autoResumeDomain, CONTINUATION_TEXT, proofProjection, turnProjection, wasInterrupted } from '../src/domain.ts'
 import SessionAutoResumeService from '../src/index.ts'
 import type SessionAutoResume from '../src/index.ts'
 import type { SessionAutoResumeRunId, SessionAutoResumeView } from '../src/types.ts'
@@ -67,6 +68,12 @@ const turnEnd = (reason: TurnEndReason): SessionEvent => event('turn/end', { tur
 const fold = (...events: SessionEvent[]) => events.reduce(turnProjection.apply, turnProjection.init())
 
 describe('turn projection', () => {
+  it('cannot arm automatic recovery from the continuation message of a previous recovery', () => {
+    const message = createUserMessage({ content: [{ type: 'text', text: CONTINUATION_TEXT }], source: { kind: 'session-auto-resume' } })
+    const next = proofProjection.apply({ stage: 'step' }, event('user/message', message))
+    expect(next).toEqual({ stage: 'blocked' })
+  })
+
   it.each([
     ['an open Turn', [turnStart], true],
     ['an interrupted Turn', [turnStart, turnEnd({ kind: 'interrupted' })], true],
@@ -94,6 +101,25 @@ describe('turn projection', () => {
 })
 
 describe('running markers', () => {
+  it('does not open a private recovery domain when the Host starts under managed authority', async () => {
+    const run = await start({
+      seed: { running: ['private'], settled: true },
+      beforeService: (ctx) => { ctx.provide('executionAuthorityRequired', true) },
+    })
+    expect(run.ctx.storageDomain.get(autoResumeDomain.name)).toBeUndefined()
+    expect(run.resolveAgent).not.toHaveBeenCalled()
+    expect((await stored(run.pool)).settled).toBe(true)
+  })
+
+  it('does not arm a disposed Turn whose start predates the recovery service', async () => {
+    const run = await start({ logs: { a: 'open' } })
+    const session = run.ctx.sessions.get(sid('a'))!
+    session.append('turn/end', { turn: 1, reason: disposed })
+    const next = createLiveSession(run.ctx, { id: sid('next') })
+    next.append('turn/start', { turn: 1 })
+    await vi.waitFor(async () => { expect((await stored(run.pool)).running).toEqual(['next']) })
+  })
+
   it('blocks recovery markers, decisions and the watch stream on managed Hosts', async () => {
     const run = await start({ seed: { running: ['private'] }, config: { policy: 'ask' } })
     run.ctx.provide('executionAuthorityRequired', true)
@@ -622,7 +648,75 @@ describe('startup', () => {
     await watch.stop()
   })
 
-  it('skips delivery when the service stops while the restoration start is stored', async () => {
+  it('requires a decision when the persisted input cannot be proved from the restored log', async () => {
+    const run = await start({
+      seed: { running: { a: { title: 'Review', readyInput: 'different-message' } }, settled: true },
+      logs: { a: disposed },
+    })
+    const watch = frames(run.service)
+    await vi.waitFor(() => { expect(statuses(watch.latest())).toEqual({ a: 'awaiting-decision' }) })
+    expect(run.agents.get('a')?.followup).not.toHaveBeenCalled()
+    await vi.waitFor(async () => { expect((await stored(run.pool)).markers).toEqual({ a: { title: 'Review', awaitingDecision: true } }) })
+    run.service.decide({ resume: [sid('a')], dismiss: [] })
+    await vi.waitFor(() => { expect(run.agents.get('a')?.followup).toHaveBeenCalledOnce() })
+    await watch.stop()
+  })
+
+  it('leaves archived Sessions unloaded and never continues an SSH or child Session', async () => {
+    const run = await confirmStart({
+      seed: { running: ['archived', 'remote', 'child'], settled: false },
+      beforeService: (ctx) => {
+        ctx.provide('workspaceRegistry', { archivedSessionIds: [sid('archived')] } as never)
+        const remote = createLiveSession(ctx, { id: sid('remote'), meta: { sshTarget: 1 } })
+        const child = createLiveSession(ctx, { id: sid('child'), meta: { origin: 'subagent' } })
+        for (const session of [remote, child]) session.append('turn/start', { turn: 1 })
+      },
+    })
+    await vi.waitFor(async () => { expect((await stored(run.pool)).running).toEqual(['archived']) })
+    expect(run.resolveAgent.mock.calls.map(([id]) => id).sort()).toEqual(['child', 'remote'])
+    for (const agent of run.agents.values()) expect(agent.followup).not.toHaveBeenCalled()
+  })
+
+  it('fails closed if the Turn projection disappears before restoration', async () => {
+    const run = await start({ seed: { running: ['a'], settled: false }, logs: { a: 'open' } })
+    const watch = frames(run.service)
+    const state = vi.spyOn(run.ctx.sessionProjections, 'stateOf').mockReturnValueOnce(undefined)
+    run.service.decide({ resume: [sid('a')], dismiss: [] })
+    await vi.waitFor(() => { expect(watch.latest().items[0]?.error).toContain('projection is no longer available') })
+    expect(run.agents.get('a')?.followup).not.toHaveBeenCalled()
+    state.mockRestore()
+    await watch.stop()
+  })
+
+  it.each(['removed', 'continued', 'appended'])('withholds delivery if the claim or log changes before commit (%s)', async (action) => {
+    const run = await start({ seed: { running: ['a'], settled: false }, logs: { a: 'open' } })
+    await vi.waitFor(async () => { expect((await stored(run.pool)).markers.a?.awaitingDecision).toBe(true) })
+    const domain = run.ctx.storageDomain.get(autoResumeDomain.name) as Domain<typeof autoResumeDomain>
+    const table = domain.table('running')
+    const session = run.ctx.sessions.get(sid('a'))!
+    const watch = frames(run.service)
+    if (action === 'removed') {
+      await table.delete(session.id)
+    } else {
+      const put = table.put.bind(table)
+      vi.spyOn(table, 'put').mockImplementation(async (id, value) => {
+        await put(id, value)
+        if (!value.awaitingDecision) return
+        if (action === 'continued') session.append('turn/start', { turn: 2 })
+        else session.append('session/title', { title: 'changed', messageSeqs: [], source: { kind: 'user' } })
+      })
+    }
+    run.service.decide({ resume: [session.id], dismiss: [] })
+    const expected = action === 'removed' ? { a: 'failed' } : action === 'continued' ? {} : { a: 'awaiting-decision' }
+    await vi.waitFor(() => {
+      expect(run.resolveAgent).toHaveBeenCalledOnce()
+      expect(statuses(watch.latest())).toEqual(expected)
+    })
+    expect(run.agents.get('a')?.followup).not.toHaveBeenCalled()
+    await watch.stop()
+  })
+
+  it.each(['stop', 'new input'])('skips delivery on %s while the restoration start is stored', async (action) => {
     const gate = Promise.withResolvers<undefined>()
     const unsettling = Promise.withResolvers<undefined>()
     const run = await start({
@@ -648,6 +742,16 @@ describe('startup', () => {
     await vi.waitFor(async () => { expect((await stored(run.pool)).settled).toBe(true) })
     run.service.decide({ resume: [sid('a')], dismiss: [] })
     await unsettling.promise
+    if (action === 'new input') {
+      const session = run.ctx.sessions.get(sid('a'))!
+      const watch = frames(run.service)
+      const input = createUserMessage({ content: [{ type: 'text', text: 'updated' }], source: { kind: 'user' } })
+      try { session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [input] }) } finally { gate.resolve(undefined) }
+      await vi.waitFor(() => { expect(statuses(watch.latest())).toEqual({ a: 'awaiting-decision' }) })
+      expect(run.agents.get('a')?.followup).not.toHaveBeenCalled()
+      await watch.stop()
+      return
+    }
     const stopping = run.fiber.dispose()
     gate.resolve(undefined)
     await stopping

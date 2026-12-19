@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/session-auto-resume/README.md
 document:
-  en: f10dad2f8a0f23da01002d2669aec5c6aede8291
-  zh: 8c7f293197edf6042019c933cbf3c20742a80a3c
+  en: e1713864b7c55c48f9ea85017b36c2df3d94cd21
+  zh: 9497a0d3dfd4d9821ad0f368a8c90cade428a8a3
 /:
   en: ce949c50e08546cc
   zh: 44f6306665031ba1
@@ -21,8 +21,8 @@ document:
   en: df41b4efc2a6f9a6
   zh: 3469043c13107eaf
 /deepseek-ai-dsh-experimental-session-auto-resume/understand-the-implementation:
-  en: 5075bb47bb6e7849
-  zh: f71b9c10ce057cfd
+  en: 4b99372a61dc26a5
+  zh: ec64fc82c1dadc40
 /deepseek-ai-dsh-experimental-session-auto-resume/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90

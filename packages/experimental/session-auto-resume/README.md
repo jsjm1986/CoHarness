@@ -31,7 +31,7 @@ Both `policy` and `unsettledPolicy` default to `ask`. Choose `off` to discard ma
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-The Host records the message ID only when disposal precedes the first model request. Automatic recovery checks the stored turn again and durably consumes that permission before enqueuing a continuation. A prior request, a tool call, a crash, an unrecognized event or a missing marker leaves the decision to you. Inspect any external work before continuing manually.
+The Host records the message ID only when disposal precedes the first model request. Automatic recovery checks the stored turn again and durably consumes that permission before enqueuing a continuation. A prior request, a tool call, a crash or an unrecognized event leaves the decision to you. Inspect any external work before continuing manually. A missing marker stops delivery. Any change to the Session log while recovery records the attempt requires another decision.
 
 -----
 

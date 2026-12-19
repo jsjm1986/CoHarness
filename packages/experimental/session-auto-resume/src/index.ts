@@ -260,7 +260,7 @@ export default class SessionAutoResume extends TypertRemoteService {
       const item = this.items.get(sessionId)
       if (item?.status !== 'awaiting-decision') continue
       this.items.set(sessionId, { ...item, status: 'queued' })
-      this.mark(sessionId, current => titled(current?.title))
+      this.mark(sessionId, current => current && titled(current.title))
       this.queue.push(sessionId)
     }
     for (const sessionId of decision.dismiss) {
@@ -362,6 +362,9 @@ export default class SessionAutoResume extends TypertRemoteService {
         const proof = this.automatic.get(sessionId)
         if (resolved.agent.session.header.origin !== undefined || resolved.agent.session.header.sshTarget !== undefined) return 'finished'
         if (proof !== undefined && this.readyInput(resolved.agent.session) !== proof) return 'confirm'
+        // Both storage writes can yield to a new inbox entry. Bind delivery to
+        // the log position whose interruption and input were just checked.
+        const position = resolved.agent.session.seq
         // A continuation that crashes the Host must leave the next start
         // unsettled, so it is sent only once that state is stored.
         const armed = await this.armSettle()
@@ -369,7 +372,6 @@ export default class SessionAutoResume extends TypertRemoteService {
         if (!armed) return 'unarmed'
         // Consume automatic permission before delivery. A crash or unacknowledged
         // flush leaves only a manual decision, even if the old log survives.
-        const position = resolved.agent.session.seq
         const claim = { complete: false }
         const committed = await this.store(async (domain) => {
           const table = domain.table('running')
