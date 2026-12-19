@@ -34,6 +34,8 @@ Status: implemented
 
 [听写](../../../../packages/experimental/client-ui-voice-input/README.zh.md)将待确认的麦克风请求绑定到界面显示的云端地址。更换所选凭据会取消请求并阻止迟到的转写进入草稿。[窗口预览](../../../../packages/experimental/cua-window/README.zh.md)可用合成画面和独立浏览器上下文验证，无需操作桌面。
 
+每条[侧聊](../../../../packages/experimental/client-ui-sidechat/README.zh.md)回复分别订阅父子会话的引用权限。即使当前选中的会话没有变化，权限变化也能让引用按钮消失。直接读取父子两行，避免每条回复都对同级会话排序。点击后、写入草稿前再检查一次。
+
 ## 考虑过的替代方案
 
 缩短退避时间会改变服务中断时的应用行为。固定等待会掩盖首个可见帧的变化。把可选插件加入 CLI 会扩大用户可以解析的包范围。

@@ -34,6 +34,8 @@ The [verification tool](../../../../packages/experimental/tool-verify-host/READM
 
 [Dictation](../../../../packages/experimental/client-ui-voice-input/README.md) binds pending microphone consent to the displayed cloud destination. Replacing the selected credential cancels the request and prevents a late transcript from entering the draft. The [window preview](../../../../packages/experimental/cua-window/README.md) can be checked with a synthetic frame and a private browser context without operating a desktop.
 
+Each [side conversation](../../../../packages/experimental/client-ui-sidechat/README.md) reply subscribes to eligibility for its own parent and child. An access change can hide the quote button without changing the selected Session. Checking the two rows directly avoids sorting all sibling Sessions once per reply. The draft operation repeats the check at click time.
+
 ## Alternatives considered
 
 Reducing the backoff would change application behavior during an outage. A fixed delay would hide changes in the first visible frame. Adding optional plugins to the CLI to satisfy replay would change which packages a user can resolve.

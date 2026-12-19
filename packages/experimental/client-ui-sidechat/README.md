@@ -26,7 +26,7 @@ The side conversation input uses the shared half-pixel neutral border.
 <a id="use-this-package"></a>
 ## Use this package
 
-The Host checks permission through `session.fork`, releases inherited pending work and records a child-specific ignorable marker. The Session panel shows active work, requests for attention, completion and failures. Both conversations retain their own drafts and share the same workspace files. Use **Quote in main conversation** on an assistant reply to append just its visible text to the source draft. Sending still requires a separate action. The read-only default is model guidance. Tool permissions still come from the Host.
+The Host checks permission through `session.fork`, releases inherited pending work and records a child-specific ignorable marker. The Session panel shows active work, requests for attention, completion and failures. Both conversations retain their own drafts and share the same workspace files. Use **Quote in main conversation** on an assistant reply to append just its visible text to the source draft. Sending still requires a separate action. The read-only default is model guidance. Tool permissions still come from the Host. The quote action disappears when the selected parent or the side conversation becomes read-only, or when their project or runtime no longer matches. The action checks access again before inserting text.
 
 -----
 

@@ -33,7 +33,7 @@ export function apply(ctx: ClientContext): void {
   }, SidePanel))
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
     name: 'conversation.chat.assistant-actions', id: 'sidechat.quote', locale: NS,
-    inject: () => ({ hooks: control.hooks, children: control.children, quote: control.quote }),
+    inject: () => ({ hooks: control.hooks, canQuote: control.canQuote, quote: control.quote }),
   }, QuoteSideReply))
   const defaultShortcut = { code: 'KeyS', modifiers: ['primary', 'alt'] } as const
   ctx.effect(() => ctx.shortcuts.register({

@@ -24,6 +24,7 @@ interface SidechatControls {
   fork: (source: SessionId) => Promise<void>
   manage: (source: SessionId, child: SessionId, action: 'rename' | 'copy' | 'archive', title?: string) => Promise<void>
   undo: (source: SessionId, child: SessionId) => void
+  canQuote: (source: SessionId, child: SessionId) => boolean
   quote: (source: SessionId, child: SessionId, text: string) => boolean
   observe: (source: SessionId) => ObservableSnapshot<readonly SessionPanelActivityItem[]>
 }
@@ -45,9 +46,17 @@ export function createSidechat(ctx: ClientContext): SidechatControls {
     return ctx.fiber.uid !== null && current === source && row !== undefined && !row.blank && row.origin !== 'subagent'
       && !row.projectionValues?.sideConversation && row.executionRestriction === undefined
   }
+  const belongs = (source: SessionId, row: SessionSummary) =>
+    row.parentId === source && row.projectionValues?.sideConversation && canShareSession(sessions, row.id, source)
   const children = (source: SessionId) => eligible(source) ? Object.values(list.getSnapshot().byId)
-    .filter(row => row.parentId === source && row.projectionValues?.sideConversation && canShareSession(sessions, row.id, source))
+    .filter(row => belongs(source, row))
     .sort((a, b) => b.updatedAt - a.updatedAt) : []
+  // Every visible reply observes access. Only the menu and activity list need a sorted list of siblings.
+  const editableChild = (source: SessionId, child: SessionId) => {
+    const row = list.getSnapshot().byId[child]
+    return row && row.executionRestriction === undefined && eligible(source) && belongs(source, row) ? row : undefined
+  }
+  const canQuote = (source: SessionId, child: SessionId) => editableChild(source, child) !== undefined
   const open = (source: SessionId, child: SessionId) => {
     if (!children(source).some(row => row.id === child)) return false
     return ctx.bail('workspace/open-session-aside', child) === true
@@ -80,8 +89,8 @@ export function createSidechat(ctx: ClientContext): SidechatControls {
   })
   const manage = (source: SessionId, child: SessionId, action: 'rename' | 'copy' | 'archive', title?: string) =>
     run(source, async () => {
-      const row = children(source).find(candidate => candidate.id === child)
-      if (!row || row.executionRestriction !== undefined) return { notice: 'failed' }
+      const row = editableChild(source, child)
+      if (!row) return { notice: 'failed' }
       if (action === 'copy') return { notice: await writeClipboard(child) ? 'copied' : 'failed' }
       if (action === 'archive') {
         if (row.running || row.pendingInteraction) return { notice: 'failed' }
@@ -91,7 +100,7 @@ export function createSidechat(ctx: ClientContext): SidechatControls {
       const name = title?.trim()
       if (!name) return { notice: 'failed' }
       return sessions.using(child, { source: 'controllerOperation' }, async (reference) => {
-        if (!children(source).some(candidate => candidate.id === child)) return { notice: 'failed' }
+        if (!editableChild(source, child)) return { notice: 'failed' }
         const result = await reference.binding.session.rename(name)
         return result.ok ? undefined : { notice: 'failed' }
       })
@@ -104,7 +113,7 @@ export function createSidechat(ctx: ClientContext): SidechatControls {
     })
   }
   const quote = (source: SessionId, child: SessionId, text: string) => {
-    if (!text.trim() || !children(source).some(row => row.id === child && row.executionRestriction === undefined)) return false
+    if (!text.trim() || !canQuote(source, child)) return false
     const add = ctx.conversation.captureDraftAppender(source)
     return add(text.split(/\r?\n/u).map(line => '> ' + line).join('\n'))
   }
@@ -128,5 +137,5 @@ export function createSidechat(ctx: ClientContext): SidechatControls {
       subscribe: (listener: () => void) => list.subscribe(listener),
     }
   }
-  return { hooks: { feedback, listing: list }, eligible, children, focus, fork, manage, undo, quote, observe }
+  return { hooks: { feedback, listing: list }, eligible, children, focus, fork, manage, undo, canQuote, quote, observe }
 }

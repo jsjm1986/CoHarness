@@ -79,3 +79,77 @@ it('quotes a side reply only into its selected parent and refuses stale or forei
   expect(control.quote(main, side, 'Late')).toBe(false)
   expect(append).toHaveBeenCalledTimes(1)
 })
+
+it('publishes the latest activity and releases listeners after the pane closes', async () => {
+  const { control, sessions, main, side, open } = await setup()
+  const activity = control.observe(main)
+  const changed = vi.fn()
+  const unsubscribe = activity.subscribe(changed)
+  const row = () => activity.getSnapshot().find(item => item.id === side)
+  await sessions.updateSummary(side, { completed: true })
+  expect(row()?.status).toBe('done')
+  await sessions.updateSummary(side, { completionFailed: true })
+  expect(row()?.status).toBe('failed')
+  await sessions.updateSummary(side, { pendingInteraction: 'question' })
+  expect(row()?.status).toBe('attention')
+  expect(changed).toHaveBeenCalled()
+  const action = row()?.action
+  if (action?.kind !== 'goto') throw new Error('Missing navigation')
+  action.onClick()
+  expect(open).toHaveBeenCalledExactlyOnceWith(side)
+  unsubscribe()
+  changed.mockClear()
+  await sessions.updateSummary(side, { projectId: 9 })
+  expect(changed).not.toHaveBeenCalled()
+  expect(row()).toBeUndefined()
+  action.onClick()
+  expect(open).toHaveBeenCalledTimes(1)
+})
+
+it('rejects empty names, refused renames and transport failures without retaining the child', async () => {
+  const { sessions, control, main } = await setup()
+  const rename = vi.fn(async () => ({ ok: false as const, error: { code: 'cancelled' as const, message: 'private', details: {} } }))
+  const projectionValues: NonNullable<SessionSummary['projectionValues']> & { sideConversation: boolean } = { sideConversation: true }
+  const child = await sessions.add({
+    id: 'rename', session: { rename },
+    summary: { parentId: main, projectId: 7, projectionValues },
+  }, { current: false })
+  const failed = { source: main, notice: 'failed' }
+  await control.manage(main, child, 'rename', '  ')
+  expect(rename).not.toHaveBeenCalled()
+  expect(control.hooks.feedback.getSnapshot()).toEqual(failed)
+  await control.manage(main, child, 'rename', '  First  ')
+  expect(rename).toHaveBeenCalledExactlyOnceWith('First')
+  expect(control.hooks.feedback.getSnapshot()).toEqual(failed)
+  rename.mockRejectedValueOnce(new Error('private'))
+  await control.manage(main, child, 'rename', 'Second')
+  expect(control.hooks.feedback.getSnapshot()).toEqual(failed)
+  expect(sessions.retainInfo(child).getSnapshot().referenceCount).toBe(0)
+  const retain = sessions.retain.bind(sessions)
+  vi.spyOn(sessions, 'retain').mockImplementationOnce((target, options) => {
+    const ref = retain(target, options)
+    sessions.list.update((draft) => { Reflect.deleteProperty(draft.byId, child) })
+    return ref
+  })
+  await control.manage(main, child, 'rename', 'After removal')
+  expect(rename).toHaveBeenCalledTimes(2)
+  expect(control.hooks.feedback.getSnapshot()).toEqual(failed)
+  expect(sessions.retainInfo(child).getSnapshot().referenceCount).toBe(0)
+})
+
+it('leaves the second parent’s pending action alone when an earlier fork fails', async () => {
+  const { sessions, control, main, open } = await setup()
+  const first = Promise.withResolvers<SessionId>()
+  const second = Promise.withResolvers<SessionId>()
+  vi.spyOn(sessions, 'fork').mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  const earlier = control.fork(main)
+  const other = await sessions.add({ id: 'another parent' })
+  const latest = control.fork(other)
+  first.reject(new Error('expired'))
+  await earlier
+  expect(control.hooks.feedback.getSnapshot()).toEqual({ source: other, busy: true })
+  second.resolve(main)
+  await latest
+  expect(open).not.toHaveBeenCalled()
+  expect(control.hooks.feedback.getSnapshot()).toEqual({ source: other, notice: 'openFailed' })
+})

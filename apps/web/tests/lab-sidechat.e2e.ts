@@ -45,6 +45,9 @@ it.skipIf(mode === 'record')('opens a side conversation through the shipped pane
     const quote = aside.getByRole('button', { name: 'Quote in main conversation' }).last()
     await quote.click({ timeout: 5000 })
     await expect.poll(() => input.inputValue()).toContain('> DONE')
+    const feedback = aside.getByRole('status').filter({ hasText: 'Added to the main conversation draft' })
+    await feedback.waitFor()
+    const quoted = [await quote.ariaSnapshot(), await feedback.ariaSnapshot()].join('\n')
     const retained = await input.inputValue()
     expect(retained).toContain('Keep this parent draft.')
     expect(retained).not.toContain('Both files have been read')
@@ -63,7 +66,7 @@ it.skipIf(mode === 'record')('opens a side conversation through the shipped pane
     await menu.getByRole('button', { name: 'Undo archive' }).click()
     await menu.getByRole('button', { name: 'Review notes' }).waitFor()
     await compareOrRefreshGolden(join(REPO_ROOT, 'snapshots/web/lab-sidechat.expected.md'),
-      [named, confirming, archived].join('\n'), mode)
+      [quoted, named, confirming, archived].join('\n'), mode)
     expect(await input.inputValue()).toBe(retained)
     expect(errors.pageErrors).toEqual([])
     expect(errors.warnings).toEqual([])

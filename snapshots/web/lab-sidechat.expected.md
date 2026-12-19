@@ -1,3 +1,6 @@
+- button "Quote in main conversation":
+  - img
+- status: Added to the main conversation draft
 - dialog "Side conversations":
   - heading "Side conversations" [level=2]
   - button "Close":
