@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/tool-verify-host/README.md
 document:
-  en: b63a2d8631ac605dac1f242b69bdfd7ab86d8fae
-  zh: c721634cc253afd3a64948fae39099654bf9d116
+  en: ad35a943eb869520b990f3877b5b527a1a843c33
+  zh: 0c318057a774d1b8da67d79741b2d5c70e632297
 /:
   en: aca927be3e7fdc45
   zh: c7d56af8496e3955
@@ -21,8 +21,8 @@ document:
   en: 2ad462b2b6583e8f
   zh: 261c0ecba8eafa30
 /deepseek-ai-dsh-experimental-tool-verify-host/understand-the-implementation:
-  en: 0d35038b0d4db85f
-  zh: fa849a1b96f883c0
+  en: c6cdc46765f2e5d8
+  zh: f150f768de1e876d
 /deepseek-ai-dsh-experimental-tool-verify-host/further-exploration:
   en: 4ecb7efa9b215cbe
   zh: f2a0474c4d9bcad9

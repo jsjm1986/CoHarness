@@ -35,7 +35,7 @@ Enable the plugin only in a managed deployment with workspace change tracking, i
 <details>
 <summary>Maintainer details — click to expand</summary>
 
-The Host calls `verificationAuthorization.resolveForTool()` for every operation. It verifies the dedicated machine identity, snapshots eligible Session changes, checks them again after approval and applies the approved bytes to a temporary copy. It requires full file sandbox enforcement and closes the connection after cleanup. The Session working directory and ordinary SSH selection remain unchanged.
+The Host calls `verificationAuthorization.resolveForTool()` for every operation. It verifies the dedicated machine identity, snapshots eligible Session changes, checks them again after approval and applies the approved bytes to a temporary copy. It requires full file sandbox enforcement and closes the connection after cleanup. The Session working directory and ordinary SSH selection remain unchanged. The transfer stays bound to the SSH connection that described the commit. Replacing the connection or the workspace review provider during selection invalidates the check.
 
 </details>
 

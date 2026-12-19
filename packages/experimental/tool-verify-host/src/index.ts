@@ -281,7 +281,6 @@ export function apply(ctx: Context, config: Config): void {
   if (!config.enabled) return
   if (config.timeoutMs > config.maxTimeoutMs) throw new Error('timeoutMs exceeds maxTimeoutMs')
   ctx.effect(() => ctx.inject(['verificationAuthorization', 'approval', 'sandboxPolicy', 'workspaceChanges'], (scope) => {
-    const authority = scope.get('verificationAuthorization')
-    if (authority) register(scope, config, authority)
+    register(scope, config, scope.verificationAuthorization)
   }).dispose)
 }

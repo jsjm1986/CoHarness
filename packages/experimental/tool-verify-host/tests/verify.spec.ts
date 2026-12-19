@@ -101,7 +101,7 @@ async function fixture(options: {
     if (!definition) throw new Error('Verification unavailable')
     return await definition.execute(input, { callId: 'call', agent, signal: caller.signal } as ToolRunContext)
   }
-  return { definition, grant, caller, session, agent, run, resolve, resolveForTool, request, grants, effectivePolicy,
+  return { ctx, definition, grant, caller, session, agent, run, resolve, resolveForTool, request, grants, effectivePolicy,
     invalidate: () => { invalidate() }, release, fiber }
 }
 
@@ -206,6 +206,7 @@ it('rejects partial confinement even with full Session permissions', async () =>
 it('stops on revocation between manifest approval and upload without waiting for another operation', async () => {
   const f = await fixture()
   f.request.mockResolvedValueOnce('allowed-once').mockImplementationOnce(async () => {
+    operations.dispose.mockRejectedValueOnce(new Error('interrupted shutdown'))
     f.grants[0]!.abort(new Error('access revoked'))
     return 'allowed-once'
   })
@@ -214,6 +215,40 @@ it('stops on revocation between manifest approval and upload without waiting for
   expect(operations.spawn).not.toHaveBeenCalled()
   expect(operations.dispose).toHaveBeenCalled()
   expect(f.release).toHaveBeenCalledTimes(2)
+  expect(operations.dispose).toHaveBeenCalledTimes(2)
+})
+
+it('requires a valid timeout configuration, calling agent and a registered task list', async () => {
+  const f = await fixture()
+  expect(() => { plugin.apply(f.ctx, plugin.Config({ enabled: true, timeoutMs: 200, maxTimeoutMs: 100 })) }).toThrow('timeoutMs')
+  await expect(f.definition!.execute(args, { signal: f.caller.signal } as ToolRunContext)).rejects.toThrow('calling agent')
+  Reflect.deleteProperty(f.grant, 'verificationTasks')
+  await expect(f.run()).rejects.toThrow('Available names: []')
+  expect(f.request).not.toHaveBeenCalled()
+  expect(operations.connect).not.toHaveBeenCalled()
+})
+
+it('checks the helper repository before describing a credential-backed target', async () => {
+  const f = await fixture()
+  f.ctx.provide('credentials', { resolve: vi.fn() } as never)
+  f.grant.config.workspace = '/another/repo'
+  await expect(f.run()).rejects.toThrow('registered verification directory')
+  expect(operations.describe).not.toHaveBeenCalled()
+  expect(operations.dispose).toHaveBeenCalledOnce()
+})
+
+it('reports signal termination and truncated stderr, and refuses a missing output stream', async () => {
+  const f = await fixture()
+  const done = Promise.resolve({ exitCode: null, signal: 'SIGTERM' })
+  const stdout = { readFrom: () => ({ text: '', lossy: false }) }
+  const stderr = { readFrom: () => ({ text: 'tail', lossy: true }) }
+  operations.spawn.mockResolvedValueOnce({ done, collected: { stdout, stderr } })
+    .mockResolvedValueOnce({ done, collected: { stdout } })
+  const result = { ok: false, signal: 'SIGTERM', stdout: '', stderr: 'tail', truncated: true }
+  await expect(f.run()).resolves.toEqual(result)
+  expect(f.definition?.output.render(args, result)).toEqual([{ type: 'text', text: JSON.stringify(result) }])
+  await expect(f.run()).rejects.toThrow('output is unavailable')
+  expect(operations.close).toHaveBeenCalledTimes(2)
 })
 
 it('requires the interactive policy to remain active while the user reviews a manifest', async () => {

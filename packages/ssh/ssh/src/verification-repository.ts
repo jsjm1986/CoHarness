@@ -38,11 +38,13 @@ function treeEntries(tree: Buffer): Entry[] {
   if (rows.pop() !== '' || rows.length > MAX_ENTRIES) throw new Error('Unsupported verification tree')
   let size = 0
   return rows.map((row) => {
-    const [header, path] = row.split('\t')
-    const [mode, kind, id, length] = header?.split(/ +/u) ?? []
+    const tab = row.indexOf('\t')
+    const path = row.slice(tab + 1)
+    const [mode, kind, id, length, extra] = row.slice(0, tab).split(/ +/u)
     const bytes = Number(length)
-    if (path === undefined || header === undefined || row !== header + '\t' + path || !safeVerificationPath(path) || kind !== 'blob'
-      || id === undefined || !oid.test(id) || !['100644', '100755', '120000'].includes(mode ?? '')
+    if (tab < 0 || !safeVerificationPath(path) || kind !== 'blob' || extra !== undefined
+      || id === undefined || !oid.test(id) || (mode !== '100644' && mode !== '100755' && mode !== '120000')
+      || length === undefined || !/^\d+$/u.test(length)
       || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_BLOB_BYTES || (size += bytes) > MAX_TREE_CONTENT) {
       throw new Error('Unsupported verification tree entry or size')
     }

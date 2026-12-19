@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, symbols } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
@@ -45,19 +45,20 @@ async function fixture() {
   return { ctx, cwd, agent, session, select, observe }
 }
 
-function destination(folder = directory) {
+function destination(folder = directory, repository = root) {
   const request = vi.fn(async (method: string, _args: unknown, _schema: unknown, _stop?: AbortSignal) =>
     method === 'verification.describe' ? { directory: folder, commit } : null)
   const remote = new Context()
   pending.push(async () => { await remote.fiber.dispose() })
   const facts: Awaited<SshConnection['ready']> = {
-    protocol: SSH_PROTOCOL_VERSION, workspace: root, root: '/tmp/private', verificationId: randomUUID(),
+    protocol: SSH_PROTOCOL_VERSION, workspace: repository, root: '/tmp/private', verificationId: randomUUID(),
     kind: 'executable', hash: 'b'.repeat(64), platform: 'linux', nodeVersion: process.version, executable: '/opt/helper',
   }
   const transport: Pick<SshConnection, 'ready' | 'request'> = {
     ready: Promise.resolve(facts),
     request: async (method, args, schema, stop) => schema.parse(await request(method, args, schema, stop)),
   }
+  Object.assign(transport, { [symbols.tracker]: { property: 'ctx' } })
   remote.provide('ssh', transport as SshConnection)
   return { remote, request }
 }
@@ -72,6 +73,7 @@ it('sends only explicitly selected and still-matching writes and deletions once,
   expect(request).not.toHaveBeenCalled()
   await expect(plan.open(remote, signal)).rejects.toThrow('not available')
   const description = await plan.describe(remote, signal)
+  await expect(plan.describe(remote, signal)).rejects.toThrow('already described')
   expect(description.directory).toBe(directory)
   expect(description.manifest).toBe([
     'HEAD ' + commit, 'WRITE "chosen" (11 bytes, SHA-256 ' + hash('chosen text') + ')', 'DELETE "removed"',
@@ -129,6 +131,7 @@ it('rechecks source authorization, bytes and destination before releasing any co
   const { ctx, select, observe } = await fixture()
   await observe('source', 'first')
   const change = await select('source')
+  await expect(change.describe(destination(directory, '/another/repo').remote, signal)).rejects.toThrow('Unconfirmed')
   await expect(change.describe(destination('/tmp/unrelated').remote, signal)).rejects.toThrow('directory')
   const { remote, request } = destination()
   await change.describe(remote, signal)
@@ -150,10 +153,14 @@ it('requires the current review event and exact fingerprint for recovered, pre-e
     { path: 'file.txt', sha256: hash('original') }, { path: 'legacy.txt' }, { path: 'gone.txt', sha256: null },
   ] }))
   const service: Pick<WorkspaceChanges, 'verification'> = { verification }
+  Object.assign(service, { [symbols.tracker]: { property: 'ctx' } })
   ctx.provide('workspaceChanges', service as WorkspaceChanges)
   await expect(select('file.txt')).rejects.toThrow('current Session')
+  session.append('workspace/changes', { turn: 0, reviewId: id })
   const event = session.append('workspace/changes', { turn: 1, reviewId: id })
+  session.append('turn/start', { turn: 2 })
   await select('file.txt', 'gone.txt')
+  expect(verification).toHaveBeenCalledTimes(1)
   const position = { createdAt: session.header.createdAt, time: event.time, seq: event.seq }
   expect(verification).toHaveBeenCalledWith(session.id, id, position, signal)
   await expect(select('legacy.txt')).rejects.toThrow('current Session')
@@ -161,4 +168,83 @@ it('requires the current review event and exact fingerprint for recovered, pre-e
   await expect(select('file.txt')).rejects.toThrow('current Session')
   session.append('workspace/changes', { turn: 2, incomplete: true })
   await expect(select('gone.txt')).rejects.toThrow('current Session')
+})
+
+it('rejects a different connection in the same context even when replaced during source authorization', async () => {
+  const { ctx, observe, select } = await fixture()
+  await observe('file', 'source')
+  const plan = await select('file')
+  const { remote, request } = destination()
+  const other = destination()
+  await plan.describe(remote, signal)
+  let replaced = false
+  ctx.on('fs/authorize-target', () => {
+    if (replaced) return
+    replaced = true
+    remote.set('ssh', other.remote.ssh)
+  })
+  await expect(plan.open(remote, signal)).rejects.toThrow('connection changed')
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(other.request).not.toHaveBeenCalled()
+  await plan.close(remote)
+  expect(request.mock.calls.at(-1)?.[0]).toBe('verification.close')
+})
+
+it('requires a mounted source environment and the original project root', async () => {
+  const { ctx, cwd, select } = await fixture()
+  const missing = ctx.sessions.create(SessionId('missing'))
+  const remote = ctx.sessions.create(SessionId('remote'), { meta: { cwd, sshTarget: 42 } })
+  const from = (session: typeof remote) => prepareWorkspace(ctx, { session, ctx } as Agent, ['file'], root, signal, limits)
+  await expect(from(missing)).rejects.toThrow('Session project directory')
+  await expect(from(remote)).rejects.toThrow('filesystem is unavailable')
+  const directory: Pick<Context['workingDirectory'], 'get'> = { get: () => join(cwd, 'sub') }
+  ctx.provide('workingDirectory', directory as Context['workingDirectory'])
+  await expect(select('file')).rejects.toThrow('Session project root')
+})
+
+it('drops previous live observations when the verification source registration is replaced', async () => {
+  const { ctx, observe, select } = await fixture()
+  await observe('file', 'source')
+  await select('file')
+  installVerificationSources(ctx)
+  await expect(select('file')).rejects.toThrow('current Session')
+  await observe('file', 'updated')
+  await select('file')
+})
+
+it('rejects unattributed effects, files removed after an observed write and changes during the read', async () => {
+  const { ctx, cwd, observe, select } = await fixture()
+  const target = await ctx.fs.resolve('file', { cwd, signal })
+  ctx.emit('fs/observed', target, { kind: 'absent' }, undefined)
+  await expect(select('file')).rejects.toThrow('current Session')
+  await observe('file', 'selected')
+  await rm(join(cwd, 'file'))
+  await expect(select('file')).rejects.toThrow('current Session')
+  await observe('file', 'first')
+  const fs = ctx.fs
+  const read = fs.readBytes.bind(fs)
+  const spy = vi.spyOn(fs, 'readBytes').mockImplementationOnce(async (...args) => {
+    const bytes = await read(...args)
+    await writeFile(join(cwd, 'file'), 'replacement')
+    return bytes
+  })
+  try { await expect(select('file')).rejects.toThrow('current Session') } finally { spy.mockRestore() }
+})
+
+it('pins the review service while consulting past turns and releases fingerprint collection on unload', async () => {
+  const { ctx, cwd, session, select } = await fixture()
+  const stop = vi.fn()
+  const enableVerification = vi.fn(() => stop)
+  const verification = vi.fn(async () => ({ cwd: '/old', files: [{ path: 'gone', sha256: null }] }))
+  const service: Pick<WorkspaceChanges, 'verification' | 'enableVerification'> = { verification, enableVerification }
+  const remove = ctx.provide('workspaceChanges', service as WorkspaceChanges)
+  session.append('workspace/changes', { turn: 1, reviewId: '2'.repeat(64) as WorkspaceReviewId })
+  await expect(select('gone')).rejects.toThrow('current Session')
+  expect(enableVerification).toHaveBeenCalledOnce()
+  verification.mockImplementationOnce(async () => {
+    remove()
+    return { cwd, files: [{ path: 'gone', sha256: null }] }
+  })
+  await expect(select('gone')).rejects.toThrow('service changed')
+  expect(stop).toHaveBeenCalledOnce()
 })

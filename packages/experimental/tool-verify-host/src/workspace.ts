@@ -1,7 +1,7 @@
 /** Select Session-owned changes without contacting the verification machine. @module */
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
+import { type Context, symbols } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { environmentForAgent } from '@deepseek-ai/dsh-agent-preset-registry'
 import type { FileSystem, FsObservation, FsTargetKey } from '@deepseek-ai/dsh-fs'
@@ -37,6 +37,13 @@ interface Evidence {
 type Change = { path: string; sha256: null } | { path: string; sha256: string; content: string }
 
 const sources = new WeakMap<Context, WeakMap<Session, Map<FsTargetKey, Evidence>>>()
+
+// Cordis may wrap the same service on every lookup. Keep using the caller-bound
+// proxy for operations and compare only the underlying provider for continuity.
+function provider(value: object | undefined): object | undefined {
+  return (value as { [symbols.original]?: object } | undefined)?.[symbols.original] ?? value
+}
+
 const descriptor = z.object({
   commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
   directory: z.string().min(1),
@@ -101,7 +108,7 @@ async function history(ctx: Context, session: Session, cwd: string, paths: reado
     if (event.data.reviewId === undefined || event.data.incomplete === true) break
     const position = { createdAt: session.header.createdAt, seq: event.seq, time: event.time }
     const review = await service.verification(session.id, event.data.reviewId, position, signal)
-    if (service !== ctx.get('workspaceChanges')) throw new Error('Workspace review service changed during selection.')
+    if (provider(service) !== provider(ctx.get('workspaceChanges'))) throw new Error('Workspace review service changed during selection.')
     if (review === undefined || review.cwd !== cwd) break
     for (const file of review.files) {
       if (remaining.delete(file.path)) known.set(file.path, { seq: event.seq, sha256: file.sha256 })
@@ -183,6 +190,7 @@ export async function prepareWorkspace(
   let binding: { remote: Context; ssh: Context['ssh']; commit: string } | undefined
   let started = false
   let closed = false
+  const stillBound = (remote: Context): boolean => !closed && provider(remote.get('ssh')) === provider(binding?.ssh)
   return {
     async describe(remote, stop) {
       if (binding !== undefined || closed) throw new Error('Verification workspace was already described.')
@@ -202,13 +210,14 @@ export async function prepareWorkspace(
       return { manifest, directory }
     },
     async open(remote, stop) {
-      if (closed || binding?.remote !== remote || remote.ssh !== binding.ssh || started) throw new Error('Verification workspace is not available for this call.')
+      if (closed || binding?.remote !== remote || started) throw new Error('Verification workspace is not available for this call.')
       started = true
       const current = await selectedChanges(ctx, agent, paths, limits, stop)
       if (changes.some((file, index) => file.sha256 !== current[index]?.sha256)) {
         throw new Error('The selected files changed while confirmation was pending.')
       }
       stop.throwIfAborted()
+      if (!stillBound(remote)) throw new Error('Verification connection changed during selection.')
       await binding.ssh.request('verification.open', { commit: binding.commit, changes }, z.null(), stop)
     },
     async close(remote) {

@@ -1,13 +1,13 @@
 /** A local repository and private helper transport exercise dedicated verification without any SSH account. */
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { access, chmod, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { LocalSandboxProvider } from '@deepseek-ai/dsh-sandbox-local'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { SSH_PROTOCOL_VERSION } from '../src/protocol.ts'
-import { helloSchema, preparedSchema } from '../src/schemas.ts'
+import { doneSchema, helloSchema, preparedSchema } from '../src/schemas.ts'
 import * as identities from '../src/verification-identity.ts'
 import { createHelperHarness } from './fixtures/helper.ts'
 
@@ -36,6 +36,7 @@ async function fixture(link = 'ordinary.txt') {
     await writeFile(join(root, 'binary'), Buffer.from([0, 130, 255]))
     await symlink(link, join(root, 'link'))
     git(root, 'add', '.')
+    git(root, 'update-index', '--chmod=+x', 'changed.txt')
     const commit = git(root, 'commit-tree', git(root, 'write-tree'), '-m', 'base')
     git(root, 'update-ref', 'HEAD', commit)
     await writeFile(join(root, 'ordinary.txt'), 'dirty')
@@ -66,6 +67,7 @@ describe.skipIf(process.platform === 'win32')('dedicated verification helper', (
       expect(await identities.readVerificationIdentity(directory, owner)).toBeUndefined()
       await writeFile(file, id + '\n', { mode: 0o600 })
       expect(await identities.readVerificationIdentity(directory, owner)).toBe(id)
+      await expect(identities.readVerificationIdentity(file, owner)).rejects.toMatchObject({ code: 'ENOTDIR' })
       await expect(identities.readVerificationIdentity(directory, owner + 1)).rejects.toThrow('Untrusted')
       await chmod(file, 0o666)
       await expect(identities.readVerificationIdentity(directory, owner)).rejects.toThrow('Untrusted')
@@ -102,11 +104,14 @@ describe.skipIf(process.platform === 'win32')('dedicated verification helper', (
       await host.open()
       await expect(host.open()).rejects.toThrow('Unexpected')
       for (const path of ['changed.txt', 'new/nested.txt']) expect(await readFile(join(directory, path))).toEqual(contents)
+      expect((await stat(join(directory, 'changed.txt'))).mode & 0o777).toBe(0o700)
+      expect((await stat(join(directory, 'new/nested.txt'))).mode & 0o777).toBe(0o600)
       for (const path of ['deleted.txt', '.git', 'untouched']) await expect(access(join(directory, path))).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await readFile(join(directory, 'binary'))).toEqual(Buffer.from([0, 130, 255]))
       expect(await readFile(join(directory, 'link'), 'utf8')).toBe('committed')
       await expect(client.request('verification.close', { directory: root }, z.null())).rejects.toThrow()
       await client.request('verification.close', {}, z.null())
+      await expect(host.open()).rejects.toThrow('workspace unavailable')
       await expect(access(directory)).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await readFile(join(root, 'ordinary.txt'), 'utf8')).toBe('dirty')
       expect(await readFile(join(root, 'deleted.txt'), 'utf8')).toBe('keep in B repository')
@@ -160,13 +165,26 @@ describe.skipIf(process.platform === 'win32')('dedicated verification helper', (
     } finally { await host.close() }
   })
 
+  it('refuses partial enforcement even if the earlier sandbox probe succeeded', async () => {
+    const host = await fixture()
+    try {
+      await host.open()
+      vi.spyOn(LocalSandboxProvider.prototype, 'confine').mockResolvedValueOnce({
+        argv: ['denied'], enforcement: 'partial', denialSignatures: [], runnerFailureRules: [],
+      })
+      const policy = { mode: 'workspace-write', workspaceRoot: host.directory }
+      await expect(host.client.request('sandbox', { argv: ['test'], policy }, z.unknown())).rejects.toThrow('full sandbox')
+      await expect(host.client.request('process.prepare', {}, z.unknown())).rejects.toThrow('unavailable')
+    } finally { await host.close() }
+  })
+
   it('admits only a single sandboxed invocation in the isolated directory and cleans on transport loss', async () => {
     const host = await fixture()
     const { directory, client } = host
     try {
       await host.open()
       const args = { argv: ['approved'], policy: { mode: 'workspace-write', workspaceRoot: directory } }
-      const wrapped = ['sandbox-for-fixture', 'approved']
+      const wrapped = [process.execPath, '-e', 'process.stdout.write(String(process.env.HOME === process.env.TMPDIR))']
       const sandbox = vi.spyOn(LocalSandboxProvider.prototype, 'confine').mockResolvedValue({
         argv: wrapped, enforcement: 'full', denialSignatures: [], runnerFailureRules: [],
       })
@@ -182,7 +200,16 @@ describe.skipIf(process.platform === 'win32')('dedicated verification helper', (
       }
       const prepared = await client.request('process.prepare', command, preparedSchema)
       await expect(client.request('process.prepare', command, preparedSchema)).rejects.toThrow('unavailable')
-      await client.request('process.terminate', { id: prepared.id }, z.null())
+      for (const endpoint of [prepared.streams.stdout!, prepared.streams.stderr!]) {
+        const stream = await host.connectStream(endpoint)
+        stream.end()
+        stream.resume()
+      }
+      await client.request('process.start', { id: prepared.id }, z.object({}).strict())
+      const completed = await client.request('process.done', { id: prepared.id }, doneSchema)
+      expect(completed.outcome.exitCode).toBe(0)
+      expect(Buffer.from(completed.collected.stdout!.tail, 'base64').toString()).toBe('true')
+      expect(await client.request('process.wait', { id: prepared.id }, z.boolean())).toBe(true)
       host.controller.abort()
       await host.serving
       await expect(access(directory)).rejects.toMatchObject({ code: 'ENOENT' })
