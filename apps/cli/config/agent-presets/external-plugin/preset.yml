@@ -1,0 +1,3 @@
+name: 对外服务开发模式
+description: 开发在本机 harness runtime 中运行的对外服务插件：通过临时或运维托管隧道暴露交互入口，让外部访问者或系统触发插件能力。
+order: 5

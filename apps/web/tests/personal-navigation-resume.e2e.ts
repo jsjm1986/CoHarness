@@ -192,6 +192,14 @@ it('refreshes only visible expanded computer sections on page focus without star
   const fixture = await launchPersonalComputersFixture()
   const browser = await computerBrowser()
   const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 680 } })
+  const consoleEvidence: string[] = []
+  const accountApi: string[] = []
+  page.on('console', (message) => { if (message.type() === 'error' || message.type() === 'warning') consoleEvidence.push(`${message.type()}: ${message.text()}`) })
+  page.on('pageerror', (error) => { consoleEvidence.push(`pageerror: ${error.message}`) })
+  page.on('requestfinished', (request) => {
+    const url = new URL(request.url())
+    if (url.pathname.startsWith('/account/api/')) accountApi.push(`${url.pathname}${url.search}`)
+  })
   try {
     await page.goto(fixture.url, { waitUntil: 'networkidle' })
     await page.getByRole('button', { name: 'All computers (20)' }).click()
@@ -218,10 +226,29 @@ it('refreshes only visible expanded computer sections on page focus without star
       const url = new URL(response.url())
       return url.pathname === '/account/api/workbench/rows' && url.searchParams.get('dshRuntime') === personalTargets[0]!.runtimeId
     })
+    const requestsBeforeFocus = accountApi.length
+    consoleEvidence.length = 0
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-    const [authority, rows] = await Promise.all([grants, visibleRows])
-    expect([authority.ok(), rows.ok()]).toEqual([true, true])
-    await Promise.all([authority.finished(), rows.finished()])
+    try {
+      const [authority, rows] = await Promise.all([grants, visibleRows])
+      expect([authority.ok(), rows.ok()]).toEqual([true, true])
+      await Promise.all([authority.finished(), rows.finished()])
+    } catch (error) {
+      const afterFocus = accountApi.slice(requestsBeforeFocus)
+      const visible = await page.evaluate(() => {
+        const names: string[] = []
+        for (const section of document.querySelectorAll('section[aria-label]')) {
+          const rect = section.getBoundingClientRect()
+          if (rect.bottom > 0 && rect.top < document.documentElement.clientHeight) names.push(section.getAttribute('aria-label') ?? '')
+        }
+        return names
+      }).catch(() => ['<evaluate failed>'])
+      const deltas = personalTargets.map(target => `${target.nodeName}:${(fixture.passive.get(target.runtimeId) ?? 0) - (before.get(target.runtimeId) ?? 0)}`)
+      console.error(`[focus-refresh evidence] afterFocus=${JSON.stringify(afterFocus.slice(0, 30))}`)
+      console.error(`[focus-refresh evidence] rowsDeltas=${JSON.stringify(deltas)} geometricallyVisible=${JSON.stringify(visible)}`)
+      console.error(`[focus-refresh evidence] console=${JSON.stringify(consoleEvidence.slice(0, 12))}`)
+      throw error
+    }
     expect(fixture.passive.get(personalTargets[0]!.runtimeId)).toBe(before.get(personalTargets[0]!.runtimeId)! + 1)
     await page.waitForLoadState('networkidle')
     const counts = personalTargets.map(target => (fixture.passive.get(target.runtimeId) ?? 0) - (before.get(target.runtimeId) ?? 0))

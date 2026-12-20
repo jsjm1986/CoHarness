@@ -65,7 +65,7 @@ Options and the current default both come from one `agentPreset.list` call. The 
 
 A locally authored preset is exactly as privileged as the plugins it names, so the list marks `user` rows rather than presenting every preset as shipped and vetted.
 
-Preset files publish one unlocalized `name` and `description`, which Web uses for every `user` row and unknown `system` row. For the four shipped ids (`standard`, `ptc`, `minimal`, and `cordis`) and the legacy `code` label for PTC, Web resolves both fields from its active locale only when the roster marks the row `system`; an identically named `user` preset keeps its file metadata.
+Preset files publish one unlocalized `name` and `description`, which Web uses for every `user` row and unknown `system` row. For the five shipped ids (`standard`, `ptc`, `minimal`, `cordis`, and `external-plugin`) and the legacy `code` label for PTC, Web resolves both fields from its active locale only when the roster marks the row `system`; an identically named `user` preset keeps its file metadata.
 
 The row re-reads on `settings/document-updated` for its own namespace and on `connection/reset`: the roster is a live directory and the default is a settings field, so an external edit or a reconnect can both move it.
 
@@ -82,7 +82,7 @@ A preset publishes its own description, of any length, and the grid sizes every 
 
 A shipped preset opens in the read-only viewer. It is the known-good composition a copy starts from, so reading it is the point; it offers no location and no delete — its install is overwritten by upgrades and is not the user's to manage. The intro carries the guidance a create button used to imply: duplicate an existing preset and make it yours, or let the agent draft one in Creator mode. A confirmed copy or removal starts a new roster read and invalidates older replies.
 
-A known shipped preset also carries its own help: "Mode details" and "How to use" open a read-only reader with curated explanation and example tasks for `standard`, `ptc`, `minimal`, and `cordis`. Help never changes the selection — it exists so a user can choose between shipped modes without starting a session to find out. Custom presets own their capability claims, so the buttons appear only on shipped rows.
+A known shipped preset also carries its own help: "Mode details" and "How to use" open a read-only reader with curated explanation and example tasks for `standard`, `ptc`, `minimal`, `cordis`, and `external-plugin`. Help never changes the selection — it exists so a user can choose between shipped modes without starting a session to find out. Custom presets own their capability claims, so the buttons appear only on shipped rows.
 
 Beside copying sits the conversational entry: when the roster carries the self-referential `cordis` preset, a dashed add-card (the Models page's affordance) stages it and starts a new session — the section closes the settings panel through the shell's owner-prop `close` and the new-session chip's own applier composes the blank session the workspace flow produces. The seat keeps a late roster load from regressing the display: staged pick first, then the composition the current session already carries, then the deployment default.
 

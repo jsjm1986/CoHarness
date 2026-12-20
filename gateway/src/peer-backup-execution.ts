@@ -359,7 +359,7 @@ export class PeerRecoveryExecution {
     return boot.inspectRecoveryProfile({ home, profileDir: join(home, 'profiles', 'web'), cwd, installAnchor: anchor,
       trustedPatchFiles: ['base','web-app'].map(bundle => join(cfg.dshRepoRoot, 'packages', 'bundle', bundle, 'cordis.patch.yml')),
       trustedPackageDirectories: [cfg.modelGovernancePackage, ...(cfg.guardPatch ? [dirname(cfg.guardPatch)] : [])],
-      presetFiles: ['standard','minimal','ptc','cordis'].map(name => join(cfg.dshRepoRoot, 'apps','cli','config','agent-presets',name,'agent.cordis.yml')),
+      presetFiles: ['standard','minimal','ptc','cordis','external-plugin'].map(name => join(cfg.dshRepoRoot, 'apps','cli','config','agent-presets',name,'agent.cordis.yml')),
       trustedPatchText: policyPatchText(cfg, { kind: operationKind(op), admin, steward: false }), approvedItems })
   }
 

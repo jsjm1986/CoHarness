@@ -29,6 +29,13 @@ export default defineConfig({
     // dynamic Cordis lifecycle coverage before parallelizing the remaining files.
     testTimeout: 180_000,
     hookTimeout: 120_000,
+    // Pool files share one Vitest process at CI's --maxWorkers=2, so a server
+    // round trip or renderer state update competes with a second browser lane
+    // for the runner; Vitest's 1 s default poll budget times out on scheduler
+    // stalls alone. Bind it to the budget every Playwright wait in this lane
+    // already carries for the same round trips — a settled condition still
+    // returns immediately, so passing runs pay nothing.
+    expect: { poll: { timeout: 30_000 } },
     fileParallelism: false,
   },
 })
