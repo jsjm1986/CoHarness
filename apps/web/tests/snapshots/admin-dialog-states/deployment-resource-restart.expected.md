@@ -1,0 +1,7 @@
+- dialog "确认重启此 Runtime？":
+  - heading "确认重启此 Runtime？" [level=2]
+  - paragraph: 重启会中断此 Runtime 下所有会话的运行中任务。请先核对占用和结束状态。
+  - button "关闭"
+  - status: 电脑 fixture-computer（10000000-0000-4000-8000-000000000001） 项目 移动验收项目 · 第 92 代 Runtime 33000000-0000-4000-8000-000000000033
+  - button "取消"
+  - button "确认重启"

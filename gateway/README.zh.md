@@ -258,6 +258,8 @@ Gateway 有界保留运行或控制鉴权时验证的 Runtime 身份坐标。个
 
 节点记账锁定与公平队列调度通过迁移105的函数在 PostgreSQL 内执行，保留行锁和当前期限检查，减少逐条语句的网络往返。节点记账与实例活动在配置的 PostgreSQL 语句超时内等待并保留锁。租约取得分配行锁后才检查当前资格；等待期间撤权会拒绝准入。有界锁争用返回503，不重放工作或释放未确认的预留。参见 [Runtime 准入决策](../.agents/notes/implemented/architecture/2026-10-23-gateway-runtime-admission.zh.md)。
 
+Runtime 资源请求在鉴权与准入阶段共用一个按单调时钟计算的连接获取期限。系统从 Runtime 请求超时中为 SQL 和响应预留一个采样周期，最多预留一半时间，剩余时间与数据库连接超时取较小值。仅在连接获取期限还剩至少两个采样周期时，Gateway 才在本地等待队列变化。剩余时间较短时，Gateway 立即查询状态，Runtime 按周期继续轮询。获取连接超时返回 HTTP 503 和 `resource-db-timeout`，等待队列已满返回 HTTP 503 和 `resource-database-busy`，两者均提供 `retryAfterMs`。迟到的连接直接归还连接池。已在执行的语句仍受 PostgreSQL 语句超时约束。
+
 迁移137将冷启动的归属、租约、队列和压力检查及可能分配记录合并为一条数据库语句。Gateway 保留事务至结果处理与提交结束，检查和消耗新鲜额度之间不会持有节点锁等待网络往返。提交确认丢失时保留可能分配状态，由已有启动器清理，不重放启动。
 
 [迁移 138](deploy/postgres/migrations/138_runtime_resource_registration.sql) 通过 `BEGIN` 与 `COMMIT` 之间的一条 PostgreSQL 语句登记 Runtime。该语句在当前代次和节点租约检查、保留身份的登记及序号读取期间持续持有节点锁与实例锁。Gateway 在提交前校验节点中已持久化的策略；无效策略、已撤销代次和写入失败会回滚整个登记。重复登记保留活动预留和下一序号。Runtime 请求期限仍由 `HGW_RUNTIME_REQUEST_TIMEOUT_MS` 配置。

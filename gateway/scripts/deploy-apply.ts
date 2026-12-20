@@ -20,6 +20,8 @@ import {
   migrationPlan,
   runMigrations,
 } from '../src/postgres/database.ts'
+import { verifyGovernanceRebuildSchema } from '../src/peer-governance-rebuild-export.ts'
+import { verify160Triggers } from '../src/postgres/migration-160.ts'
 import { PostgresBackupService } from '../src/postgres/backup-service.ts'
 import { acquireDeploymentDataLock } from '../src/postgres/deployment-lock.ts'
 import { adoptDeploymentInventory } from '../src/postgres/deployment-data.ts'
@@ -148,11 +150,12 @@ try {
   if (verb === 'status' && command.length === 1) {
     const plan = await migrationPlan(pool, cfg.deployMigrationsDir)
     if (maintenance !== undefined) {
-      printState(await (plan.relocations === undefined ? maintenance.state() : maintenance.stateBeforePushUpgrade()))
+      printState(await (plan.coordinationSource === 'push' ? maintenance.stateBeforePushUpgrade() : maintenance.state()))
     }
     console.log(`migration_current=${plan.current}`)
     console.log(`migration_pending=${plan.pending.map(m => m.name).join(',') || 'none'}`)
     if (plan.drifted.length > 0) console.log(`migration_drifted=${plan.drifted.join(',')}`)
+    if (plan.coordinationSource !== undefined) console.log('migration_maintenance=' + plan.coordinationSource)
     if (plan.relocations !== undefined) {
       console.log(`migration_relocations=${plan.relocations.map(({ from, to }) => `${from}->${to}`).join(',')}`)
     }
@@ -170,10 +173,10 @@ try {
   } else if (verb === 'apply' && command.length === 1) {
     if (maintenance !== undefined) {
       const plan = await migrationPlan(pool, cfg.deployMigrationsDir)
-      const state = await (plan.relocations === undefined ? maintenance.state() : maintenance.stateBeforePushUpgrade())
+      const state = await (plan.coordinationSource === 'push' ? maintenance.stateBeforePushUpgrade() : maintenance.state())
       if (state.mode === 'restoring') throw new MaintenanceError(409, 'restore-in-progress')
       if (state.mode !== 'maintenance') {
-        if (plan.relocations !== undefined) throw new MaintenanceError(409, 'push-upgrade-requires-maintenance')
+        if (plan.coordinationSource !== undefined) throw new MaintenanceError(409, plan.coordinationSource + '-upgrade-requires-maintenance')
         console.error('warning: applying outside a maintenance window; run `pg:deploy maintenance enter` first for coordinated upgrades')
       } else if (!state.writersQuiesced) {
         throw new MaintenanceError(409, 'writers-not-quiesced')
@@ -184,6 +187,18 @@ try {
       : await maintenance.logOperation('apply', 'running', null, {})
     try {
       const result = await runMigrations(pool, cfg.deployMigrationsDir, {
+        verify160Upgrade: async (client, source) => {
+          if (maintenance !== undefined) {
+            await maintenance.verify160Upgrade(client)
+          } else {
+            await client.query('LOCK TABLE harness.organizations IN SHARE MODE')
+            if ((await client.query('SELECT 1 FROM harness.organizations LIMIT 1')).rowCount !== 0) {
+              throw new MaintenanceError(409, 'schema-160-upgrade-requires-configured-maintenance')
+            }
+          }
+          await verifyGovernanceRebuildSchema(client, source)
+          await verify160Triggers(client, source)
+        },
         verifyPushUpgrade: async client => {
           if (maintenance !== undefined) {
             await maintenance.verifyPushUpgrade(client)

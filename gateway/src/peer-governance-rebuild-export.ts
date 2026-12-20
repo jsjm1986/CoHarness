@@ -7,7 +7,8 @@ import { transaction,type Queryable } from './postgres/database.ts'
 import { readProjectNameKeyring } from './project-name-keyring.ts'
 import { PeerBackupError } from './peer-backup-repository.ts'
 import type { PeerBackupBinding,PeerBackupExporter,PeerCapture } from './peer-backup-restic.ts'
-import { GOVERNANCE_REBUILD_SCHEMA_VERSION,governanceRebuildDispositions,governanceRebuildManifestSchema,governanceRebuildSafeColumns,
+import { RESOURCE_160, VERIFICATION_160 } from './postgres/migration-160.ts'
+import { GOVERNANCE_REBUILD_SCHEMA_VERSION,governanceRebuildInventory,governanceRebuildDispositions,governanceRebuildManifestSchema,governanceRebuildSafeColumns,
   governanceRebuildSchemaDigest,governanceRebuildTables,governanceRebuildUnrestoredDomains,
   type GovernanceRebuildLimits,type GovernanceRebuildManifest,type GovernanceRebuildTable } from './peer-governance-rebuild-manifest.ts'
 import { parseGovernanceRebuildRecord,readGovernanceRebuildPackage,verifyGovernanceRebuildKeys } from './peer-governance-rebuild-validation.ts'
@@ -20,14 +21,17 @@ function budget():never{throw new PeerBackupError(507,'peer-backup/export-budget
 
 /** Prove every persisted table and column has a reviewed disposition before copying any source data.
  * @param db - source read-only repeatable-read transaction.
+ * @param source160 - reviewed historical layout during coordinated migration. Omit for the installed release layout.
  * @returns actual PostgreSQL types for explicit precision-preserving value projection.
  */
-export async function verifyGovernanceRebuildSchema(db:Queryable):Promise<Map<string,string>>{
+export async function verifyGovernanceRebuildSchema(db:Queryable,source160?:'resource'|'verification'):Promise<Map<string,string>>{
   const actual=(await db.query<{table_name:string;column_name:string;udt_name:string}>(`SELECT c.table_name,c.column_name,c.udt_name FROM information_schema.columns c
     JOIN information_schema.tables t USING(table_catalog,table_schema,table_name)
     WHERE c.table_schema='harness' AND t.table_type='BASE TABLE' ORDER BY c.table_name,c.column_name`)).rows
   actual.sort((a,b)=>(a.table_name+'.'+a.column_name)<(b.table_name+'.'+b.column_name)?-1:(a.table_name+'.'+a.column_name)>(b.table_name+'.'+b.column_name)?1:0)
-  const expected=governanceRebuildDispositions.flatMap(row=>row.columns.map(column=>row.table+'.'+column.name)).sort()
+  const dispositions=source160===undefined?governanceRebuildDispositions
+    :governanceRebuildInventory(160,source160==='resource'?RESOURCE_160.checksum:VERIFICATION_160.checksum)!.dispositions
+  const expected=dispositions.flatMap(row=>row.columns.map(column=>row.table+'.'+column.name)).sort()
   if(actual.length!==expected.length||actual.some((row,index)=>row.table_name+'.'+row.column_name!==expected[index]))invalid()
   return new Map(actual.map(row=>[row.table_name+'.'+row.column_name,row.udt_name]))
 }

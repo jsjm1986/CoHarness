@@ -8,6 +8,7 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Pool, type PoolClient, type PoolConfig, type QueryResultRow } from 'pg'
 import { GatewayPostgresClient } from './client.ts'
+import { hasVerificationLineage, RESOURCE_160, VERIFICATION_160 } from './migration-160.ts'
 import { applyReleasedSql } from './historical-upgrades.ts'
 
 const MIGRATION_LOCK_KEY = 0x48475750
@@ -52,6 +53,8 @@ export interface Queryable {
 export interface GatewayPoolConfig extends PoolConfig {
   traceRole?: 'governance'|'content'
   maxCheckoutQueue?: number
+  /** Absolute monotonic deadline for checkouts inside a Runtime resource exchange. */
+  resourceCheckout?: AsyncLocalStorage<number>
 }
 
 interface CheckoutState {
@@ -90,6 +93,12 @@ export class PostgresCheckoutQueueFullError extends Error {
   }
 }
 
+/** A resource exchange could not obtain a client in its remaining checkout budget. No SQL ran on this checkout. */
+export class ResourceCheckoutTimeout extends Error {
+  readonly code = 'DB_RESOURCE_CHECKOUT_TIMEOUT'
+  constructor() { super('Resource database checkout timed out.') }
+}
+
 function checkoutQueueFull(state: CheckoutState): PostgresCheckoutQueueFullError {
   state.rejected += 1
   return new PostgresCheckoutQueueFullError(state.limit)
@@ -105,7 +114,8 @@ class GatewayPostgresPool extends Pool {
   private readonly awaitingReuse = new Set<() => void>()
   private handoffScheduled = false
 
-  constructor(options: PoolConfig, limit: number, private readonly traceRole: 'governance' | 'content') {
+  constructor(options: PoolConfig, limit: number, private readonly traceRole: 'governance' | 'content',
+    private readonly resourceCheckout?: AsyncLocalStorage<number>) {
     super(options)
     this.checkout = { pending: 0, limit, rejected: 0 }
     this.keepsWarmClients = (this.options.min ?? 0) > 0
@@ -130,11 +140,20 @@ class GatewayPostgresPool extends Pool {
     })
   }
 
-  private acquire(callback: CheckoutCallback, record: (result: ConnectionCheckout) => void): void {
+  private acquire(callback: CheckoutCallback, record: (result: ConnectionCheckout, pending?: boolean) => void): void {
     const shouldOfferHandoff = this.keepsWarmClients && this.idleCount === 0 && this.waitingCount === 0
       && this.totalCount > 0 && this.totalCount < this.options.max
-    const deliver = shouldOfferHandoff || hasOperationTiming() || hasLaunchTiming() ? AsyncLocalStorage.bind(callback) : callback
+    const deadline = this.resourceCheckout?.getStore()
+    const deliver = deadline !== undefined || shouldOfferHandoff || hasOperationTiming() || hasLaunchTiming() ? AsyncLocalStorage.bind(callback) : callback
     let delivered = false
+    let expired = false
+    let timer: NodeJS.Timeout | undefined
+    const timeout = (pending = true): void => {
+      expired = true
+      this.awaitingReuse.delete(borrowReturnedClient)
+      record({ kind: 'failed' }, pending)
+      deliver(new ResourceCheckoutTimeout(), undefined, () => {})
+    }
     const finish = (error: Error | undefined, client: PoolClient | undefined, release: Parameters<CheckoutCallback>[2], handoff = false): void => {
       const setupMs = client === undefined ? undefined : this.freshSetup.get(client)
       if (client !== undefined) this.freshSetup.delete(client)
@@ -144,7 +163,15 @@ class GatewayPostgresPool extends Pool {
       }
       if (handoff && error) return
       delivered = true
+      if (timer !== undefined) clearTimeout(timer)
       this.awaitingReuse.delete(borrowReturnedClient)
+      // pg owns its pending queue until delivery. Keep its slot counted and return any late grant unused.
+      if (expired || (deadline !== undefined && performance.now() >= deadline)) {
+        if (client !== undefined) release()
+        if (expired) record({ kind: 'failed' })
+        else timeout(false)
+        return
+      }
       record(error ? { kind: 'failed' } : setupMs === undefined ? { kind: handoff ? 'handoff' : 'reused' }
         : { kind: 'opened', setupMs })
       deliver(error, client === undefined ? undefined : guardCheckedOutClient(client, this.traceRole), release)
@@ -152,8 +179,17 @@ class GatewayPostgresPool extends Pool {
     const borrowReturnedClient = (): void => {
       super.connect((error, client, release) => finish(error, client, release, true))
     }
+    if (deadline !== undefined) {
+      const remaining = deadline - performance.now()
+      if (remaining <= 0) {
+        queueMicrotask(() => { timeout(false) })
+        return
+      }
+      timer = setTimeout(timeout, remaining)
+    }
     if (shouldOfferHandoff) this.awaitingReuse.add(borrowReturnedClient)
     try { super.connect(finish) } catch (error) {
+      clearTimeout(timer)
       this.awaitingReuse.delete(borrowReturnedClient)
       throw error
     }
@@ -171,12 +207,15 @@ class GatewayPostgresPool extends Pool {
     }
     this.checkout.pending += 1
     const stopCheckout = observeOperationCheckout(this.traceRole)
-    let settled = false
-    const settle = (result: ConnectionCheckout): void => {
+    let observed = false, settled = false
+    const settle = (result: ConnectionCheckout, pending = false): void => {
       if (settled) return
-      settled = true
-      this.checkout.pending -= 1
-      stopCheckout(result)
+      if (!pending) {
+        this.checkout.pending -= 1
+        settled = true
+      }
+      if (!observed) stopCheckout(result)
+      observed = true
     }
     if (callback !== undefined) {
       try { this.acquire(callback, settle) } catch (error) {
@@ -261,7 +300,7 @@ function databaseTunnelUrl(connectionString: string, tunnelPort: string | undefi
 }
 
 export function createPostgresPool(connectionString: string, overrides: GatewayPoolConfig = {}): Pool {
-  const { maxCheckoutQueue, traceRole='governance', ...poolOverrides } = overrides
+  const { maxCheckoutQueue, traceRole='governance', resourceCheckout, ...poolOverrides } = overrides
   const checkoutQueueLimit = checkoutLimit(maxCheckoutQueue)
   const pool = new GatewayPostgresPool({
     connectionString,
@@ -275,7 +314,7 @@ export function createPostgresPool(connectionString: string, overrides: GatewayP
     idle_in_transaction_session_timeout: DEFAULT_DATABASE_IDLE_TRANSACTION_TIMEOUT_MS,
     Client: GatewayPostgresClient,
     ...poolOverrides,
-  }, checkoutQueueLimit, traceRole)
+  }, checkoutQueueLimit, traceRole, resourceCheckout)
   // `pg.Pool` emits an `error` event when an idle client is terminated by the
   // server or network.  Without a listener Node treats that event as
   // uncaught and takes the Gateway down, even though a later checkout could
@@ -524,7 +563,7 @@ export async function transaction<T>(
 interface MigrationFile { version: number; name: string; path: string; checksum: string; sql: string }
 type MigrationRecord = Pick<MigrationFile, 'version' | 'name' | 'checksum'>
 
-/** A published push migration with identical SQL at its canonical version. */
+/** A previously applied migration with identical SQL at its canonical version. */
 interface MigrationRelocation { from: number; to: number }
 
 const PUSH_MIGRATION_LINEAGE = [
@@ -539,12 +578,32 @@ const PUSH_MIGRATION_LINEAGE = [
 ] as const
 const LAST_PUSH_MIGRATION_VERSION = PUSH_MIGRATION_LINEAGE[1].to
 
-function matchesMigration(record: MigrationRecord, migration: MigrationFile | undefined): boolean {
+function matchesMigration(record: MigrationRecord, migration: MigrationRecord | undefined): boolean {
   return migration !== undefined && record.version === migration.version
     && record.name === migration.name && record.checksum === migration.checksum
 }
 
-function pushMigrationRelocations(rows: MigrationRecord[], migrations: MigrationFile[]): MigrationRelocation[] | undefined {
+interface CoordinatedUpgrade {
+  source: 'push' | 'verification' | 'resource'
+  first: number
+  through: number
+  relocations: MigrationRelocation[]
+}
+
+function coordinatedUpgrade(rows: MigrationRecord[], migrations: MigrationFile[]): CoordinatedUpgrade | undefined {
+  if (rows.length === 160 && migrations.length >= 161) {
+    if (!hasVerificationLineage(migrations)) throw new Error('Unrecognized PostgreSQL migration pair at versions 160 and 161')
+    if (!rows.slice(0, 159).every((row, index) => matchesMigration(row, migrations[index]))) return
+    const source = matchesMigration(VERIFICATION_160, rows[159]) ? 'verification'
+      : matchesMigration(RESOURCE_160, rows[159]) ? 'resource' : undefined
+    if (source !== undefined) {
+      return source === 'verification'
+        ? { source, first: 160, through: 161, relocations: [{ from: 160, to: 161 }] }
+        : { source, first: 161, through: 161, relocations: [] }
+    }
+    return
+  }
+
   const common = PUSH_MIGRATION_LINEAGE[0].from - 1
   const fork = rows.slice(common)
   if (fork.length === 0 || fork.length > PUSH_MIGRATION_LINEAGE.length
@@ -558,7 +617,7 @@ function pushMigrationRelocations(rows: MigrationRecord[], migrations: Migration
     if (row.version !== from || row.name !== `${from}_${suffix}` || row.checksum !== checksum) return
     relocations.push({ from, to })
   }
-  return relocations
+  return { source: 'push', first: PUSH_MIGRATION_LINEAGE[0].from, through: LAST_PUSH_MIGRATION_VERSION, relocations }
 }
 
 async function migrationFiles(directory: string): Promise<MigrationFile[]> {
@@ -591,7 +650,9 @@ export interface MigrationPlan {
   pending: Array<{ version: number; name: string }>
   /** Applied versions whose recorded name or checksum differs from the packaged file. */
   drifted: number[]
-  /** Checksummed push migrations to renumber during an explicit coordinated apply. */
+  /** The recognized source determines which maintenance checks are applicable. */
+  coordinationSource?: CoordinatedUpgrade['source']
+  /** Identical SQL to renumber only during an explicit coordinated apply. */
   relocations?: MigrationRelocation[]
   /** Highest packaged version, or 0 when the directory is empty. */
   current: number
@@ -601,7 +662,7 @@ export interface MigrationPlan {
  * Diff the installed ledger against the packaged files without locking or writing it.
  * @param pool - governance database connection.
  * @param directory - complete packaged SQL sequence.
- * @returns installed and pending versions, checksum drift, and any recognized push ledger correction.
+ * @returns installed and pending versions, checksum drift, and any recognized ledger correction.
  */
 export async function migrationPlan(pool: Queryable, directory: string): Promise<MigrationPlan> {
   const migrations = await migrationFiles(directory)
@@ -617,7 +678,8 @@ export async function migrationPlan(pool: Queryable, directory: string): Promise
   }
   const byVersion = new Map(migrations.map(migration => [migration.version, migration]))
   const applied = rows.map(row => row.version)
-  const relocations = pushMigrationRelocations(rows, migrations)
+  const upgrade = coordinatedUpgrade(rows, migrations)
+  const relocations = upgrade?.relocations
   const drifted = relocations === undefined
     ? rows.filter(row => !matchesMigration(row, byVersion.get(row.version))).map(row => row.version)
     : []
@@ -630,7 +692,8 @@ export async function migrationPlan(pool: Queryable, directory: string): Promise
     .filter(migration => !accountedFor.has(migration.version))
     .map(migration => ({ version: migration.version, name: migration.name }))
   return { applied, pending, drifted, current: migrations.at(-1)?.version ?? 0,
-    ...(relocations === undefined ? {} : { relocations }) }
+    ...(upgrade === undefined ? {} : { coordinationSource: upgrade.source }),
+    ...(relocations?.length ? { relocations } : {}) }
 }
 
 /** Verify a release's governance migration prefix without running SQL from the release.
@@ -655,7 +718,7 @@ export async function verifyReleaseMigrationLedger(pool: Pool, directory: string
     }
     const plan = await migrationPlan(tx, directory)
     return (plan.applied.length > 0 || !ledger.occupied)
-      && plan.relocations === undefined
+      && plan.coordinationSource === undefined
       && plan.drifted.length === 0 && plan.applied.every((version, index) => version === index + 1)
       && (!exact || plan.pending.length === 0)
   })
@@ -670,23 +733,29 @@ async function applyMigration(client: PoolClient, migration: MigrationFile): Pro
   )
 }
 
-async function applyPushMigrationLineage(
-  client: PoolClient, migrations: MigrationFile[], existing: MigrationRecord[], relocations: MigrationRelocation[],
+async function applyCoordinatedUpgrade(
+  client: PoolClient, migrations: MigrationFile[], existing: MigrationRecord[], upgrade: CoordinatedUpgrade,
   verify: (client: Queryable) => Promise<void>,
 ): Promise<number[]> {
   const applied: number[] = []
   await client.query('BEGIN')
   try {
     await verify(client)
+    await client.query('LOCK TABLE harness.schema_migrations IN SHARE ROW EXCLUSIVE MODE')
+    const locked = await client.query<MigrationRecord>('SELECT version,name,checksum FROM harness.schema_migrations ORDER BY version')
+    if (locked.rows.length !== existing.length || !locked.rows.every((row, index) => matchesMigration(row, existing[index]))) {
+      throw new Error('PostgreSQL migration ledger changed before coordinated apply')
+    }
+    const { relocations } = upgrade
     for (const { from, to } of relocations) {
       const previous = existing[from - 1]!
       const target = migrations[to - 1]!
       const updated = await client.query(`UPDATE harness.schema_migrations SET version=$1, name=$2
         WHERE version=$3 AND name=$4 AND checksum=$5`, [to, target.name, from, previous.name, previous.checksum])
-      if (updated.rowCount !== 1) throw new Error(`PostgreSQL push migration ledger changed at version ${from}`)
+      if (updated.rowCount !== 1) throw new Error(`PostgreSQL migration ledger changed at version ${from}`)
     }
     const alreadyApplied = new Set(relocations.map(relocation => relocation.to))
-    for (const migration of migrations.slice(PUSH_MIGRATION_LINEAGE[0].from - 1, LAST_PUSH_MIGRATION_VERSION)) {
+    for (const migration of migrations.slice(upgrade.first - 1, upgrade.through)) {
       if (alreadyApplied.has(migration.version)) continue
       await applyMigration(client, migration)
       applied.push(migration.version)
@@ -703,6 +772,8 @@ async function applyPushMigrationLineage(
 export interface MigrationApplyOptions {
   /** Verify quiescence and retain the maintenance fence in the legacy push upgrade transaction. */
   verifyPushUpgrade?: (client: Queryable) => Promise<void>
+  /** Verify the installed 160 schema and hold the maintenance fence. A push-only callback cannot authorize this transition. */
+  verify160Upgrade?: (client: Queryable, source: 'resource' | 'verification') => Promise<void>
 }
 
 /** Outcome of an applied governance migration sequence. */
@@ -711,7 +782,7 @@ export interface MigrationApplyResult {
   applied: number[]
   /** Highest version shipped by the release. */
   current: number
-  /** Published push migrations whose ledger entries moved without replaying their SQL. */
+  /** Previously applied migrations whose ledger entries moved without replaying their SQL. */
   relocations?: MigrationRelocation[]
 }
 
@@ -719,8 +790,10 @@ export interface MigrationApplyResult {
  * Apply checksummed SQL and associated versioned backfills in atomic migration transactions.
  * @param pool - database whose advisory lock serializes all migration runners.
  * @param directory - complete, immutable SQL migration sequence matching this Gateway.
- * @param options - deployment applier's transactional maintenance check for the legacy push ledger.
+ * @param options - deployment applier's transactional maintenance check for a recognized divergent ledger.
  * @returns versions applied by this runner and the latest supported version.
+ * @throws If a recognized fork lacks its deployment check, a checksum differs or a transaction fails. A coordinated
+ * correction and all its missing SQL commit together. Ordinary later migrations commit separately.
  */
 export async function runMigrations(pool: Pool, directory: string, options?: MigrationApplyOptions): Promise<MigrationApplyResult> {
   const migrations = await migrationFiles(directory)
@@ -749,12 +822,17 @@ export async function runMigrations(pool: Pool, directory: string, options?: Mig
     const existing = await client.query<MigrationRecord>(
       'SELECT version, name, checksum FROM harness.schema_migrations ORDER BY version',
     )
-    const relocations = pushMigrationRelocations(existing.rows, migrations)
+    const upgrade = coordinatedUpgrade(existing.rows, migrations)
+    const relocations = upgrade?.relocations
     let installed = existing.rows.length
-    if (relocations !== undefined) {
-      if (options?.verifyPushUpgrade === undefined) throw new Error('PostgreSQL push migration ledger requires coordinated deploy-apply')
-      applied.push(...await applyPushMigrationLineage(client, migrations, existing.rows, relocations, options.verifyPushUpgrade))
-      installed = LAST_PUSH_MIGRATION_VERSION
+    if (upgrade !== undefined) {
+      const { source } = upgrade
+      const check160 = options?.verify160Upgrade
+      const verify = source === 'push' ? options?.verifyPushUpgrade
+        : check160 === undefined ? undefined : (tx: Queryable) => check160(tx, source)
+      if (verify === undefined) throw new Error('PostgreSQL ' + upgrade.source + ' migration ledger requires coordinated deploy-apply')
+      applied.push(...await applyCoordinatedUpgrade(client, migrations, existing.rows, upgrade, verify))
+      installed = upgrade.through
     } else {
       for (const [index, recorded] of existing.rows.entries()) {
         const expected = index + 1
@@ -781,7 +859,7 @@ export async function runMigrations(pool: Pool, directory: string, options?: Mig
         throw error
       }
     }
-    return { applied, current, ...(relocations === undefined ? {} : { relocations }) }
+    return { applied, current, ...(relocations?.length ? { relocations } : {}) }
   } finally {
     let releaseError: true | undefined
     if (locked) {

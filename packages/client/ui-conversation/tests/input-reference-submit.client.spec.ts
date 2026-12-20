@@ -428,6 +428,25 @@ describe('submit transaction hardening', () => {
     expect(shell.notices.getSnapshot()).toBeNull()
   })
 
+  it('protects an empty-draft insertion against attachment changes independent of the text revision', () => {
+    const shell = new SessionInputShell({ actx: {} as ClientContext, defaultSink: vi.fn(), commandImages })
+    const span = shell.actions.captureInsertion()
+    const restore = () => shell.actions.insertText('original', span, { onlyIfEmpty: true })
+    const image = 'image' as DraftAttachmentId
+    const document = 'document' as DraftDocumentId
+    shell.addImages([image])
+    expect(restore()).toBe(false)
+    shell.removeImage(image)
+    shell.addDocuments([document])
+    expect(restore()).toBe(false)
+    shell.removeDocument(document)
+    expect(restore()).toBe(true)
+    expect(shell.snapshot.draft).toBe('original')
+    expect(restore()).toBe(false)
+    shell.setDraft('')
+    expect(restore()).toBe(false)
+  })
+
   it('re-tracks at the caret when a continuing insert-text splice lands (directory descent)', () => {
     const track = vi.fn()
     const shell = new SessionInputShell({

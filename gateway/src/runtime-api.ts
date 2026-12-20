@@ -8,7 +8,7 @@ import { StreamPrincipalRequestError, type StreamPrincipalRenewals, type StreamL
 import { createRuntimeDocumentStoreStream, type RuntimeDocumentStoreHandler } from './runtime-document-store.ts'
 import type { GatewayRuntimeHandler } from './server.ts'
 import { RESOURCE_ACTIVE_MODEL_CHECK_HEADER, RESOURCE_CHANGE_CURSOR_HEADER, RESOURCE_CHANGE_WAIT_TIMING_HEADER, RESOURCE_GRANT_AGE_HEADER,
-  RESOURCE_PHASE_TIMING_HEADER, isResourceAdmissionRequest } from '@deepseek-ai/dsh-resource-budget/wire'
+  RESOURCE_PHASE_TIMING_HEADER, RESOURCE_PRESSURE_HEADER, isResourceAdmissionRequest } from '@deepseek-ai/dsh-resource-budget/wire'
 import { DEFAULT_EXECUTION_WATCH_HEARTBEAT_MS, DEFAULT_UPSTREAM_TIMEOUT_MS } from './config.ts'
 import { activeModelStatusOperation, handleRuntimeResourceApi, scopedModelResourceRequest } from './runtime-resource-api.ts'
 import { hasOperationTiming, recordResourceQueueDiagnostic, timeOperation, timeResourceBearer } from './operation-timing.ts'
@@ -139,6 +139,8 @@ interface RuntimeApiDependencies {
   resourceBudget?: NodeResourceBudget
   /** Maximum local wait for a queued personal model. Zero or absent keeps periodic polling. */
   resourceStatusWaitMs?: number
+  /** Shared checkout deadline covering authentication, queue observation and status verification. */
+  resourceCheckout?: import('node:async_hooks').AsyncLocalStorage<number>
   /** Node-bound execution and Session witnesses for physically placed projects. */
   nodeContent?: Pick<import('./node-content-store.ts').NodeContentStore, 'read' | 'write'>
   executionIdentity?: GatewayExecutionIdentity
@@ -562,6 +564,12 @@ export function createRuntimeApiHandler(
   deps: RuntimeApiDependencies,
 ): GatewayRuntimeHandler {
   const execution = deps.executionIdentity ?? new GatewayExecutionIdentity(deps.context.pool, deps.context.nodeId, deps.nodeContent)
+  const statusWaitMs = (): number => {
+    const wait = deps.resourceStatusWaitMs ?? 0
+    const deadline = deps.resourceCheckout?.getStore()
+    // A long poll needs time for a fresh database checkout after the local wait.
+    return deadline !== undefined && deadline - performance.now() < 2 * wait ? 0 : wait
+  }
   const authenticate = async (req: IncomingMessage, cleanup: boolean, control = false, fresh = false): Promise<RuntimeCredentialSubject | null> => {
     const token = runtimeBearerToken(req)
     if (token === undefined) return null
@@ -884,7 +892,7 @@ export function createRuntimeApiHandler(
           if (operation !== undefined) {
             const budget = deps.resourceBudget
             const seen = req.headers[RESOURCE_CHANGE_CURSOR_HEADER]
-            const waitMs = deps.resourceStatusWaitMs ?? 0
+            const waitMs = statusWaitMs()
             let waiting = false
             let changeWaitMs: number | undefined
             if (waitMs > 0 && typeof seen === 'string' && /^[a-f0-9-]{36}\.\d{1,16}$/u.test(seen)) {
@@ -905,6 +913,7 @@ export function createRuntimeApiHandler(
                 if (changeWaitMs !== undefined) res.setHeader(RESOURCE_CHANGE_WAIT_TIMING_HEADER, changeWaitMs.toFixed(2))
               }
               if (confirmed.state === 'queued' && waiting) res.setHeader(RESOURCE_CHANGE_CURSOR_HEADER, cursor)
+              if (confirmed.pressure !== null) res.setHeader(RESOURCE_PRESSURE_HEADER, confirmed.pressure)
               if (confirmed.state === 'queued' && hasOperationTiming()) recordResourceQueueDiagnostic(budget.queueDiagnostic())
               res.setHeader('cache-control', 'no-store')
               send(res, 200, [{ state: confirmed.state }])
@@ -1003,10 +1012,11 @@ export function createRuntimeApiHandler(
       }
       if (pathname.startsWith('/internal/runtime/resources/')) {
         if (deps.resourceBudget === undefined) { send(res, 503, { error: 'resource-unavailable' }); return true }
+        const waitMs = statusWaitMs()
         return await handleRuntimeResourceApi({ pool: deps.context.pool, principals: deps.principals,
           execution, budget: deps.resourceBudget, personalFence, fencedRequest, bearerMs,
-          waitForQueued: (deps.resourceStatusWaitMs ?? 0) > 0,
-          resourceStatusWaitMs: deps.resourceStatusWaitMs,
+          waitForQueued: waitMs > 0,
+          resourceStatusWaitMs: waitMs,
           waitSignal: () => requestSignal(req, res) }, subject, req, res, pathname, body)
       }
       const url = new URL(req.url ?? '/', 'http://runtime')

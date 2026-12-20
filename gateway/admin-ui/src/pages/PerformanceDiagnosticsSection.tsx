@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { getPerformanceDiagnostics, type BrowserMetric, type PerformanceDiagnosticsSnapshot } from '../performance-api.ts'
 import { Button, ErrorBanner, IconButton, LoadingState, Section, StatusBadge } from '../components/ui.tsx'
 import { adminLanguage, translateCopy } from '../language.ts'
+import { formatDuration, formatMs } from './diagnostic-format.ts'
 import { zh, en } from './performance-diagnostics.copy.ts'
 
 const browserMeasurements = [
@@ -12,12 +13,6 @@ const browserMeasurements = [
   ['sessionCreate', 'browserSessionCreate'], ['sessionSend', 'browserSessionSend'],
 ] as const satisfies readonly (readonly [BrowserMetric, keyof typeof en])[]
 
-function formatMs(value: number | undefined): string {
-  if (value === undefined || !Number.isFinite(value)) return '—'
-  if (value >= 1000) return `${(value / 1000).toFixed(2)} s`
-  return `${value < 10 ? value.toFixed(1) : String(Math.round(value))} ms`
-}
-
 function formatPct(numerator: number, denominator: number, fallback: string): string {
   if (denominator <= 0) return fallback
   return `${((numerator / denominator) * 100).toFixed(1)}%`
@@ -25,15 +20,6 @@ function formatPct(numerator: number, denominator: number, fallback: string): st
 
 function formatMiB(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
-}
-
-function formatDuration(elapsedMs: number): string {
-  const seconds = Math.max(0, Math.floor(elapsedMs / 1000))
-  if (seconds < 60) return `${String(seconds)}s`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${String(minutes)}m ${String(seconds % 60)}s`
-  const hours = Math.floor(minutes / 60)
-  return `${String(hours)}h ${String(minutes % 60)}m`
 }
 
 function readySummary(record: Readonly<Record<string, number>>) {

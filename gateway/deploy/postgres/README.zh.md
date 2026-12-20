@@ -47,6 +47,21 @@ npm run pg:check
 
 迁移 [096](migrations/096_execution_runtime_namespace.sql) 将持久 Runtime 纳入会话与凭据的唯一性和外键。独立 Runtime 可以保留相同的原始 Host Session ID。输入、执行范围、转发与桌面确认只继承会话已记录的 Runtime；未归属历史保持未归属。迁移保留现有输入 ID、参与人集合、哈希、时间戳与 Session JSONL 代际。共享该数据库的所有 Gateway 必须一同升级；旧写入者无法理解含 Runtime 的键。参见[升级指南](../../../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/runtime-usage-execution-ownership/guide.zh.md)。
 
+迁移 [160](migrations/160_resource_diagnostics.sql) 按原因累计调度拒绝次数，并记录占用进入未确认状态的时间。旧的未确认记录保留未知起始时间。原有登记函数签名仍可调用，诊断重载返回观测到的阻塞来源和额度状态。占用时长和心跳均不能触发许可释放。
+
+迁移 [161](migrations/161_verification_hosts.sql) 新增独立的验证机登记表和按项目、操作人分配的授权表。新安装时两张表均为空，新登记的验证机默认停用。同一组织内，数据库禁止验证机与已登记的计算节点或普通 SSH 目标共用地址。撤权时通知对应节点，普通 SSH 会话保持连接。
+
+## 从 160 升级
+
+激活前在候选 Gateway 目录配置目标数据库和组织，运行 `pnpm run pg:deploy status`。账本停在 160 时，普通启动和 `pg:migrate` 会停止。核对迁移文件名和摘要，保留独立且已验证的数据库与受管文件备份。所有组织都须进入维护模式，等写入方全部停机或完成物理隔离后，再运行 `pnpm run pg:deploy apply`。确认状态中没有待执行 SQL、摘要差异或待移动记录，核验候选和回退包都能读取该账本后再退出维护。
+
+| 状态 | 协调迁移的处理 |
+| --- | --- |
+| `migration_maintenance=resource` | 保留 160 及其资源准入记录，执行 161，创建空的验证机登记和授权表。 |
+| `migration_maintenance=verification` 并显示 `migration_relocations=160->161` | 将匹配的账本记录移至 161，不重复执行验证机 SQL。保留原应用时间、机器和授权。在同一事务内执行缺少的资源准入迁移 160。 |
+
+前序账本、SQL 身份、表列或必要触发器不符时，升级停止。先排查安装包与源库记录，再决定是否重试。禁止修改已执行的摘要来绕过核验。两种历史的加密治理备份各自匹配原有清单，重建不导入验证机授权或临时诊断信息。使用 159 或 160 版本回退时，需要从对应的独立备份恢复。
+
 ## 导入 Gateway SQLite 快照
 
 始终导入 SQLite 在线备份，不能直接复制正在使用 WAL 的数据库：
@@ -71,8 +86,6 @@ SQLite 导入接受 schema v7 与 v9，且不修改源文件。v7 源中的所�
 迁移 [032](migrations/032_desktop_qualification.sql)–[042](migrations/042_webhook_repository_filter.sql) 覆盖受管执行面：桌面资格策略与逐会话确认（032/033）、按用户终端资格策略与可撤销的终端会话授权（034/035）、Webhook 投递回执与受理窗口（036）、把每个已见 Provider 投递 ID 绑定到同一回执的正文防重放别名（037）、SSH 目标登记与按用户资格策略及项目共享（038）、管理员管理的 Webhook 端点——保存结构化 Provider 规则、执行账号与运行时目标、受理限值、防重放窗口和只写 AES-256-GCM 签名密钥（039；同时向 `webhook_delivery_receipts` 增加供管理员重跑的已验证事件载荷）、让恢复的会话停留在已登记主机并阻止草稿预留跨目标落盘的会话级 SSH 目标绑定（040）、保存维护窗口、写者收敛纪元、操作台账与备份登记表的部署控制面（041），以及端点的结构化 `owner/repo` 仓库筛选（042）。资格策略变更经既有访问失效外发通知已连接运行时重新解析，无需重启；Webhook 密钥仅在网关内部解密，不出现在任何管理视图。
 
 迁移 [159](migrations/159_desktop_owner_generations.sql) 根据保留的桌面授权和排队请求，恢复各节点上每个用户或项目已记录的最高 Runtime 代次。节点字段只含 UUID 时，资源键中的组织必须与节点所属组织一致。已有的更高代次保持不变。
-
-迁移 [160](migrations/160_verification_hosts.sql) 新增独立的验证机登记表和按项目、操作人分配的授权表。两张表初始均为空，新登记的验证机默认停用。同一组织内，数据库禁止验证机与已登记的计算节点或普通 SSH 目标共用地址。撤权时通知对应节点，普通 SSH 会话保持连接。
 
 ## Gateway 运行时与切换
 

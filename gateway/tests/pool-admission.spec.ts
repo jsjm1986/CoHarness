@@ -1,4 +1,5 @@
 /** Real pg.Pool scheduling driven by fixture-owned clients without a database socket. */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { Client, type Pool, type QueryResult } from 'pg'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { connectFromPool, createPostgresPool, databaseAdmissionUrl, databaseControlUrl, poolAdmissionSnapshot, transaction } from '../src/postgres/database.ts'
@@ -97,7 +98,9 @@ function fixture(limit = 1, connectionTimeoutMillis = 0) {
       return callback === undefined ? Promise.resolve() : undefined
     }
   }
+  const resourceCheckout = new AsyncLocalStorage<number>()
   const pool = createPostgresPool('postgresql://fixture.invalid/not-opened', {
+    resourceCheckout,
     Client: ControlledClient, max: 1, maxCheckoutQueue: limit,
     connectionTimeoutMillis, idleTimeoutMillis: 0,
   })
@@ -108,7 +111,7 @@ function fixture(limit = 1, connectionTimeoutMillis = 0) {
     if (!pool.ending) await pool.end()
   })
   return {
-    pool, clients, queryStarted,
+    pool, clients, queryStarted, resourceCheckout,
     failNextConstructor: (error: Error) => { constructorFailure = error },
     failNextQuery: (error: Error) => { queryFailure = error },
   }
@@ -121,6 +124,43 @@ async function hold(pool: Pool, clients: { accept(error?: Error): void }[]) {
 }
 
 describe('production pool checkout admission', () => {
+  it('returns a late grant unused and counts the native waiter until pg delivers it', async () => {
+    const { pool, clients, resourceCheckout } = fixture()
+    const client = await hold(pool, clients)
+    const query = vi.spyOn(client, 'query')
+    const released = vi.fn()
+    pool.on('release', released)
+    const waiting = resourceCheckout.run(performance.now() + 50, () => pool.query('SELECT 1'))
+    expect(pool.waitingCount).toBe(1)
+    await expect(waiting).rejects.toMatchObject({ code: 'DB_RESOURCE_CHECKOUT_TIMEOUT' })
+    expect(poolAdmissionSnapshot(pool)?.pending).toBe(1)
+    await expect(pool.connect()).rejects.toMatchObject({ code: 'DB_CHECKOUT_QUEUE_FULL' })
+    client.release()
+    expect(released).toHaveBeenCalledTimes(2)
+    expect(poolAdmissionSnapshot(pool)?.pending).toBe(0)
+    expect(query).not.toHaveBeenCalled()
+    await expect(pool.query('SELECT 1')).resolves.toMatchObject({ rowCount: 1 })
+  })
+
+  it('consumes no new native slot after an earlier phase used the entire checkout budget', async () => {
+    const { pool, clients, resourceCheckout } = fixture()
+    await expect(resourceCheckout.run(performance.now() - 1, () => pool.connect()))
+      .rejects.toMatchObject({ code: 'DB_RESOURCE_CHECKOUT_TIMEOUT' })
+    expect(clients).toHaveLength(0)
+    expect(poolAdmissionSnapshot(pool)?.pending).toBe(0)
+  })
+
+  it('rejects a late connection even if the event loop has not fired the checkout timer', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    const { pool, clients, resourceCheckout } = fixture()
+    const waiting = resourceCheckout.run(performance.now() + 100, () => pool.connect())
+    vi.advanceTimersByTime(101)
+    clients[0]!.accept()
+    await expect(waiting).rejects.toMatchObject({ code: 'DB_RESOURCE_CHECKOUT_TIMEOUT' })
+    expect(pool.idleCount).toBe(1)
+    expect(poolAdmissionSnapshot(pool)?.pending).toBe(0)
+  })
+
   it('bounds the native query checkout and recovers after a held client releases', async () => {
     const { pool, clients, queryStarted } = fixture()
     const client = await hold(pool, clients)

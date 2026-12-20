@@ -251,3 +251,128 @@ it.skipIf(databaseUrl === undefined).each([130, 131])(
       }
     }
   }, 120000)
+
+it.skipIf(databaseUrl === undefined).each(['resource', 'verification'] as const)(
+  'coordinates the %s 160 ledger without replaying its SQL or losing data', async source => {
+    const root = await mkdtemp(join(tmpdir(), 'hgw-160-'))
+    const database = 'hgw_lineage_' + randomUUID().replaceAll('-', '') + '_test'
+    const admin = createPostgresPool(databaseUrl!, { max: 1 })
+    let pool: ReturnType<typeof createPostgresPool> | undefined, created = false
+    try {
+      await admin.query('CREATE DATABASE ' + database)
+      created = true
+      const url = new URL(databaseUrl!)
+      url.pathname = '/' + database
+      pool = createPostgresPool(url.href, { max: 4 })
+      const legacy = join(root, 'legacy'), candidate = join(root, 'candidate')
+      await mkdir(legacy)
+      await mkdir(candidate)
+      const files = (await readdir(projectMigrations)).filter(name => /^\d{3}_.+\.sql$/u.test(name)).sort()
+      const verification = source === 'verification'
+      for (const file of files) {
+        await copyFile(join(projectMigrations, file), join(candidate, file))
+        const version = Number(file.slice(0, 3))
+        if (version < 160 || version === (verification ? 161 : 160)) {
+          await copyFile(join(projectMigrations, file), join(legacy, version === 161 ? '160_verification_hosts.sql' : file))
+        }
+      }
+      expect((await runMigrations(pool, legacy)).current).toBe(160)
+      const id = randomUUID(), node = randomUUID(), slug = 'legacy-' + id
+      await pool.query("INSERT INTO harness.organizations(id,slug,display_name) VALUES($1,$2,'Fixture')", [id, slug])
+      await pool.query("INSERT INTO harness.compute_nodes(id,organization_id,name) VALUES($1,$2,'primary')", [node, id])
+      await pool.query('INSERT INTO harness.cluster_control(organization_id) VALUES($1)', [id])
+      if (verification) {
+        const owner = randomUUID(), project = randomUUID(), host = randomUUID()
+        await pool.query(`INSERT INTO harness.users(id,organization_id,username,display_name,home_path)
+          VALUES($1,$2,'operator','Operator','/unused')`, [owner,id])
+        await pool.query(`INSERT INTO harness.projects(id,organization_id,name,created_by,owner_user_id)
+          VALUES($1,$2,'Test',$3,$3)`, [project,id,owner])
+        await pool.query(`INSERT INTO harness.verification_hosts(id,organization_id,node_id,host,configuration,enabled)
+          VALUES($1,$2,$3,'verifier.test','{}',true)`, [host,id,node])
+        await pool.query('INSERT INTO harness.verification_host_grants VALUES($1,$2,$3,$4)', [id,host,project,owner])
+      } else {
+        await pool.query(`INSERT INTO harness.node_resource_state(organization_id,node_id,limits,rejections)
+          VALUES($1,$2,'{}','{"capacity":7}')`, [id,node])
+      }
+      const dataSql = verification
+        ? 'SELECT h.*,g.project_id,g.user_id FROM harness.verification_hosts h JOIN harness.verification_host_grants g ON g.host_id=h.id'
+        : 'SELECT * FROM harness.node_resource_state'
+      const ledger = 'SELECT version,name,checksum,applied_at::text FROM harness.schema_migrations ORDER BY version'
+      const original = (await pool.query(ledger)).rows
+      const data = (await pool.query(dataSql)).rows
+      expect(data).toHaveLength(1)
+      const missing = verification ? 160 : 161
+      const relocated = verification ? { relocations: [{ from: 160, to: 161 }] } : {}
+      const plan = await migrationPlan(pool, candidate)
+      expect(plan).toMatchObject({ coordinationSource: source, ...relocated, drifted: [] })
+      expect(plan.pending.map(file => file.version)).toEqual(files.slice(159).map((_, i) => i + 160).filter(n => n !== (verification ? 161 : 160)))
+      expect(await verifyReleaseMigrationLedger(pool, candidate, false)).toBe(false)
+      expect(await verifyReleaseMigrationLedger(pool, candidate, true)).toBe(false)
+      await expect(runMigrations(pool, candidate)).rejects.toThrow('requires coordinated deploy-apply')
+      await expect(runMigrations(pool, candidate, { verifyPushUpgrade: async () => { throw new Error('Unexpected push-only authorization') } })).rejects.toThrow('requires coordinated deploy-apply')
+      const deploy = (verb: string, name = slug) => execute(process.execPath, [
+        '--import', import.meta.resolve('tsx/esm'), join(gateway, 'scripts/deploy-apply.ts'), verb, '--grace-ms', '0',
+      ], { env: { PATH: process.env.PATH, ...testEnvironment(root, {
+        HGW_ORGANIZATION_SLUG: name, HGW_COMPUTE_NODE_NAME: 'primary', HGW_DEPLOY_MIGRATIONS_DIR: candidate,
+        HGW_DATABASE_URL: url.href, TSX_TSCONFIG_PATH: join(gateway, 'tsconfig.run.json'),
+      }) }, timeout: 45000 })
+      expect((await deploy('status')).stdout).toContain('migration_maintenance=' + source)
+      await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('requires-maintenance') })
+      await pool.query("UPDATE harness.cluster_control SET mode='maintenance',maintenance_epoch=1")
+      await pool.query('UPDATE harness.compute_nodes SET last_heartbeat_at=now(),maintenance_applied_epoch=1,inflight_writes=1')
+      await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('writers-not-quiesced') })
+      await pool.query('UPDATE harness.compute_nodes SET last_heartbeat_at=NULL,inflight_writes=0')
+      await expect(deploy('apply', 'wrong-tenant')).rejects.toMatchObject({ stderr: expect.stringContaining('requires-configured-maintenance') })
+      await pool.query("INSERT INTO harness.organizations(slug,display_name) VALUES('other','Other organization')")
+      await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('requires-maintenance') })
+      await pool.query("DELETE FROM harness.organizations WHERE slug='other'")
+      const trigger = verification ? 'verification_hosts' : 'node_resource_requests'
+      const name = verification ? 'reserve_verification_machine' : 'mark_resource_uncertain'
+      await pool.query('ALTER TABLE harness.' + trigger + ' DISABLE TRIGGER ' + name)
+      await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('lacks required admission triggers') })
+      await pool.query('ALTER TABLE harness.' + trigger + ' ENABLE TRIGGER ' + name)
+      for (const version of [159, 160]) {
+        await pool.query("UPDATE harness.schema_migrations SET checksum=repeat('0',64) WHERE version=$1", [version])
+        expect((await migrationPlan(pool, candidate)).drifted).toContain(version)
+        await expect(runMigrations(pool, candidate)).rejects.toThrow('differs from the applied checksum')
+        await pool.query('UPDATE harness.schema_migrations SET checksum=$1 WHERE version=$2', [original[version-1]!.checksum,version])
+      }
+      await pool.query("UPDATE harness.schema_migrations SET name='160_other.sql' WHERE version=160")
+      await expect(runMigrations(pool, candidate)).rejects.toThrow('differs from the applied checksum')
+      await pool.query('UPDATE harness.schema_migrations SET name=$1 WHERE version=160', [original[159]!.name])
+      await pool.query('ALTER TABLE harness.node_resource_state ADD COLUMN unreviewed integer')
+      await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('governance-schema-unreviewed') })
+      await pool.query('ALTER TABLE harness.node_resource_state DROP COLUMN unreviewed')
+      const path = join(candidate, files[missing-1]!)
+      const sql = await readFile(path)
+      await writeFile(path, Buffer.concat([sql, Buffer.from('\n-- unrelated change\n')]))
+      await expect(runMigrations(pool, candidate)).rejects.toThrow('Unrecognized PostgreSQL migration pair')
+      await writeFile(path, sql)
+      // Fail after the relocation UPDATE to prove transactional rollback with actual DDL.
+      if (verification) {
+        await pool.query("CREATE FUNCTION harness.mark_resource_uncertain() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'")
+        await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('already exists') })
+        await pool.query('DROP FUNCTION harness.mark_resource_uncertain()')
+      }
+      expect((await pool.query(ledger)).rows).toEqual(original)
+      expect((await pool.query(dataSql)).rows).toEqual(data)
+      const result = JSON.parse((await deploy('apply')).stdout.trim())
+      expect(result).toEqual({ applied: plan.pending.map(row => row.version), current: files.length, ...relocated })
+      expect((await pool.query(dataSql)).rows).toEqual(data)
+      const after = (await pool.query(ledger)).rows
+      expect(after.slice(0,159)).toEqual(original.slice(0,159))
+      expect(after[verification ? 160 : 159]).toEqual(verification
+        ? { ...original[159], name: '161_verification_hosts.sql', version: 161 } : original[159])
+      expect(await verifyReleaseMigrationLedger(pool, legacy, true)).toBe(false)
+      expect(await verifyReleaseMigrationLedger(pool, candidate, true)).toBe(true)
+      expect(await runMigrations(pool, candidate)).toEqual({ applied: [], current: files.length })
+      expect((await pool.query(ledger)).rows).toEqual(after)
+      if (verification) await expect(pool.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'verifier.test')", [id]))
+        .rejects.toMatchObject({ code: '23505' })
+    } finally {
+      try { await pool?.end() } finally {
+        try { if (created) await admin.query('DROP DATABASE ' + database + ' WITH (FORCE)') }
+        finally { try { await admin.end() } finally { await rm(root, { recursive: true, force: true }) } }
+      }
+    }
+  }, 120000)

@@ -24,6 +24,12 @@ export const RESOURCE_QUALIFIED_GRANT_HEADER = 'x-dsh-resource-qualified-grant'
 export const RESOURCE_CHANGE_CURSOR_HEADER = 'x-dsh-resource-change-cursor'
 /** Optional observed time from durable queue insertion to grant, in milliseconds. */
 export const RESOURCE_GRANT_AGE_HEADER = 'x-dsh-resource-grant-queue-ms'
+/** Exact Session lineage occupancy observed by the refusing transaction. */
+export const RESOURCE_BLOCKER_HEADER = 'x-dsh-resource-blocker'
+/** Node credit observation associated with admission, without caller identities. */
+export const RESOURCE_PRESSURE_HEADER = 'x-dsh-resource-pressure'
+/** A refused registration consumed its sequence without reserving any capacity. */
+export const RESOURCE_UNRESERVED_HEADER = 'x-dsh-resource-unreserved'
 /** Optional duration in milliseconds spent waiting for a change inside a status exchange. */
 export const RESOURCE_CHANGE_WAIT_TIMING_HEADER = 'x-dsh-resource-change-wait-ms'
 
@@ -74,13 +80,19 @@ export const resourceStatusSchema = z.discriminatedUnion('state', [
 /** Batch size is a protocol limit independent of deployment queue capacity. */
 export const resourceStatusesSchema = z.object({ operations: z.array(resourceOperationSchema).max(RESOURCE_POLL_MAX_OPERATIONS) }).strict()
 
+const errorCode = z.string().min(1).max(128)
 /** Error recovery uses a bounded code while discarding diagnostic fields. */
-export const resourceErrorSchema = z.object({ error: z.string().min(1).max(128) })
+export const resourceErrorSchema = z.object({
+  error: z.union([errorCode, z.object({ code: errorCode }).transform(value => value.code)]),
+})
 
 /** Only exact-owner completion reports may retire a reservation. */
 export const resourceFinishSchema = resourceOperationSchema.extend({
   outcome: z.enum(['quiescent', 'not-started', 'uncertain']),
 }).strict()
+
+/** The coordinator acknowledges a committed completion with an empty JSON object. */
+export const resourceFinishAckSchema = z.object({}).strict()
 
 /** Registration returns the committed policy and next sequence without resetting active work. */
 export const resourceRegistrationSchema = z.object({ nextSequence: positive, policy: resourcePolicySchema }).strict()

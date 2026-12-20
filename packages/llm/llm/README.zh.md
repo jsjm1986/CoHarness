@@ -81,7 +81,7 @@ for await (const chunk of ctx.llm.stream({
 
 每个流都恰好以一个终止 `finish` 分片结束：失败为 `{ kind: 'error', failure }`，取消为 `{ kind: 'aborted', failure }`。失败携带稳定 code，如 `NO_ADAPTER`、`MISSING_CREDENTIAL`、`AUTH`、`RATE_LIMIT` 与 `CONTEXT_WINDOW_EXCEEDED`；消费方依据 code 路由，绝不解析消息文本。`QUOTA` 表示提供方中立的额度耗尽，`ACCOUNT_QUOTA` 专用于当前产品能够充值的第一方账号余额不足。点名未注册提供方的请求会以 `NO_ADAPTER` 失败，格式错误的凭据会以 `INVALID_CREDENTIAL` 失败，而不是表现为不透明的 fetch 错误。本服务从不自行重跑请求：重试是 `dsh-llm-retry` 在 agent 失败步骤扩展点上的职责。
 
-本地 `ResourceAdmissionError` 的原因保留不同的终止 code：`unavailable` 对应 `RESOURCE_BUDGET_UNAVAILABLE`，`cancelled` 对应携带 `ABORTED` 的 aborted 结束，`expired` 对应 `RESOURCE_ADMISSION_EXPIRED`，`refused` 对应 `RESOURCE_ADMISSION_REFUSED`。这些类别不添加提供方 HTTP 状态，也不表示上游限流或自动重试。已校验的详细失败事实优先；任意 SDK 的 `reason` 字段不会获得资源错误 code。
+本地 `ResourceAdmissionError` 通过细分原因选择[具体错误码](src/adapter-failure.ts)，区分队列上限、已有占用、节点压力、权限、协调超时、数据库争用和记账失败。缺少细分原因时，`unavailable`、`expired`、`refused` 分别保留 `RESOURCE_BUDGET_UNAVAILABLE`、`RESOURCE_ADMISSION_EXPIRED`、`RESOURCE_ADMISSION_REFUSED`。取消对应 `ABORTED`。已验证的失败信息优先。外部 SDK 的原因字段不能指定准入细节。准入失败不会附加模型提供方的 HTTP 状态，也不会触发自动重试。
 
 -----
 
@@ -132,7 +132,7 @@ for await (const chunk of ctx.llm.stream({
 
 物理模型流在中间件开始前保留其资源提供者及受管要求。预备、准入和最终请求派发均要求同一提供者仍然有效；撤销、替换或新增必需要求后缺少提供者时，以 `RESOURCE_BUDGET_UNAVAILABLE` 失败，不发送请求。已经取得的许可归还原提供者。恢复准入后使用新的流重试。编排轮次不预留模型容量；其嵌套模型请求分别捕获当前提供者。
 
-适配器迭代器清理超过 `streamCloseTimeoutMs`，或适配器报告传输仍在收尾时，原模型许可继续占用。适配器在传输收尾前返回超时，并保留原有失败代码。运行时等到同一迭代器和所有已报告的传输清理均确认结束后释放许可。缺失、拒绝或非终态确认都会保留不确定占用。已确认结束的流等待许可释放，许可提供方接管后续确认并负责卸载收尾后即可确认交接。
+适配器迭代器清理超过 `streamCloseTimeoutMs`，或适配器报告传输仍在收尾时，原模型许可继续占用。适配器在传输收尾前返回超时，并保留原有失败代码。运行时等到同一迭代器和所有已报告的传输清理均确认结束后释放许可。缺失、拒绝或非终态确认都会保留不确定占用。已确认结束的流等待许可释放，许可提供方接管后续确认并负责卸载收尾后即可确认交接。运行时在关闭未结束的迭代器前先中止受管适配器的信号。许可带有操作 ID 时，`model-resource-cleanup` 记录未确认的清理阶段，以及后续确认、拒绝或非终态返回。传输诊断不含请求内容。
 
 `LlmAdapter.callKind` 默认为 `model`。若适配器的轮次驱动另外受管的模型请求，注册时捕获其 `orchestration` 类型。外层调用使用 `llm/orchestration`，保留必需的策略所有者检查及预备代次，不消耗模型许可，也不进入模型路由授权或模型计量中间件。每个嵌套请求必须使用普通或委派模型操作，分别完成授权、准入及实际用量计量。原生操作工厂拒绝编排路由；可变中间件不能跨执行类型重定向调用。
 

@@ -16,6 +16,7 @@ import { RuntimeAllocationPolicyEditor } from '../components/RuntimeAllocationPo
 import { NodeConfigurationSection } from './NodeConfigurationSection.tsx'
 import { NodeAccessSection } from './NodeAccessSection.tsx'
 import { PerformanceDiagnosticsSection } from './PerformanceDiagnosticsSection.tsx'
+import { ResourceDiagnosticsSection } from './ResourceDiagnosticsSection.tsx'
 import { TunnelAccessSection } from './TunnelAccessSection.tsx'
 import { DeploymentReleases } from './DeploymentReleases.tsx'
 import { NODE_CONFIG_FIELDS } from '../../../src/node-config-fields.ts'
@@ -72,6 +73,7 @@ export function DeploymentPage() {
   const deployment = useDeploymentContext()
   const policyReady = deployment.value !== null
   const computerTarget = adminComputerTarget()
+  const resourceNode = computerTarget ?? deployment.value?.entry.nodeId
   const expectedSections = useMemo<ReadonlySet<DeploymentOverviewSectionKey>>(() => {
     const sections = new Set<DeploymentOverviewSectionKey>(['deployment', 'backups', 'tunnel', 'nodeConfiguration'])
     const value = deployment.value
@@ -302,6 +304,8 @@ export function DeploymentPage() {
       <NodeConfigurationSection />
 
       <PerformanceDiagnosticsSection />
+
+      {resourceNode && <ResourceDiagnosticsSection key={resourceNode} nodeId={resourceNode} />}
 
       {deployment.value?.scope === 'organization' && <Section flush title={t('nodesTitle')} meta={t('nodesMeta')}>
         {state === null ? null : state.nodes.length === 0 ? <EmptyState title={t('nodesEmpty')} /> : (

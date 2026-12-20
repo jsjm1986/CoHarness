@@ -179,7 +179,8 @@ gateway/deploy/postgres/migrations/156_instance_boot_id.sql
 gateway/deploy/postgres/migrations/157_retained_plugin_inventory.sql
 gateway/deploy/postgres/migrations/158_personal_document_digest_timezone.sql
 gateway/deploy/postgres/migrations/159_desktop_owner_generations.sql
-gateway/deploy/postgres/migrations/160_verification_hosts.sql
+gateway/deploy/postgres/migrations/160_resource_diagnostics.sql
+gateway/deploy/postgres/migrations/161_verification_hosts.sql
 gateway/deploy/windows/node-agent-task.ps1
 gateway/lib/access-invalidation.js
 gateway/lib/coharness-release.js
@@ -196,6 +197,7 @@ gateway/lib/node-content-file-relocation.js
 gateway/lib/peer-btrfs-snapshot.js
 gateway/lib/peer-native-project-snapshots.js
 gateway/lib/postgres/node-removal-bindings.js
+gateway/lib/postgres/resource-diagnostics.js
 gateway/lib/project-decision-account.js
 gateway/lib/project-decision-continuation.js
 gateway/lib/project-decision-origin.js

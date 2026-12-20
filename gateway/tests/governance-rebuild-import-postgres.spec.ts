@@ -4,6 +4,7 @@ import { createHash,randomUUID } from 'node:crypto'
 import { mkdir,readFile,realpath,rm,writeFile } from 'node:fs/promises'
 import { join,resolve } from 'node:path'
 import { expect,it } from 'vitest'
+import { RESOURCE_160, VERIFICATION_160 } from '../src/postgres/migration-160.ts'
 import { createPostgresPool,runMigrations } from '../src/postgres/database.ts'
 import { importGovernanceRebuild } from '../src/governance-rebuild-import.ts'
 import { PeerGovernanceRebuildExporter } from '../src/peer-governance-rebuild-export.ts'
@@ -21,9 +22,13 @@ const historicalDigests = new Map([
   [135, 'e9676310059367d8348d7696617006344b6d330c57bc45b4220be1d23683fa7b'],
   [142, 'fd7049d884dd1df330a4140ab8ffc09bfd0c7af19cb57f6df0afb61839366ef7'],
   [143, '9f441b2c745143ea68d2a7bc9f6457d50570a1e6ab4f36bcf75b77905ada0f93'],
+  [159, '5ed230f4baa2e380ea6918073412c75dc015db34c5cd08b69f1f391955cf0f21'],
 ])
 
-it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159])('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async sourceVersion=>{
+it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159,160,'verification-160',161] as const)('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async historyId=>{
+  const verification=historyId==='verification-160'
+  const sourceVersion=verification?160:historyId
+  const checksum=verification?VERIFICATION_160.checksum:undefined
   const url=databaseUrl!,pool=createPostgresPool(url),roots:string[]=[]
   const targetName='governance_rebuild_'+randomUUID().replaceAll('-',''),migrations=resolve(import.meta.dirname,'../deploy/postgres/migrations')
   let target:ReturnType<typeof createPostgresPool>|undefined,created=false
@@ -46,17 +51,19 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
       scopeId:f.org,policyId:randomUUID(),revision:1},payload,signal)
     let selectedPayload=payload
     if(sourceVersion<GOVERNANCE_REBUILD_SCHEMA_VERSION){
-      const inventory=governanceRebuildInventory(sourceVersion)!,manifest:GovernanceRebuildManifest=JSON.parse(await readFile(join(payload,'governance-rebuild.json'),'utf8'))
+      const inventory=governanceRebuildInventory(sourceVersion,checksum)!,manifest:GovernanceRebuildManifest=JSON.parse(await readFile(join(payload,'governance-rebuild.json'),'utf8'))
       const previousDigest=historicalDigests.get(sourceVersion)
       if(previousDigest!==undefined)expect(inventory.digest).toBe(previousDigest)
       expect(manifest.files).toEqual([])
       const rows=(await readFile(join(payload,'governance-rebuild.jsonl'),'utf8')).trimEnd().split('\n').map(line=>JSON.parse(line) as GovernanceRebuildRecord)
-      const bytes=rows.map(record=>JSON.stringify({table:record.table,row:Object.fromEntries(governanceRebuildSafeColumns(record.table,sourceVersion).map(name=>[name,record.row[name]]))})+'\n').join('')
+      const bytes=rows.map(record=>JSON.stringify({table:record.table,row:Object.fromEntries(governanceRebuildSafeColumns(record.table,sourceVersion,checksum).map(name=>[name,record.row[name]]))})+'\n').join('')
       selectedPayload=join(await realpath(roots[0]!),`schema-${sourceVersion}-payload`)
       await mkdir(selectedPayload,{mode:0o700})
       await writeFile(join(selectedPayload,'governance-rebuild.jsonl'),bytes,{mode:0o600,flag:'wx'})
       await writeFile(join(selectedPayload,'governance-rebuild.json'),JSON.stringify({...manifest,
-        schemaMigrations:manifest.schemaMigrations.filter(row=>row.version<=sourceVersion),schemaDigest:inventory.digest,dispositions:inventory.dispositions,
+        schemaMigrations:manifest.schemaMigrations.filter(row=>row.version<=sourceVersion)
+          .map(row=>verification&&row.version===160?{version:160,checksum:VERIFICATION_160.checksum}:row),
+        schemaDigest:inventory.digest,dispositions:inventory.dispositions,
         records:{...manifest.records,bytes:Buffer.byteLength(bytes),sha256:createHash('sha256').update(bytes).digest('hex')},
       })+'\n',{mode:0o600,flag:'wx'})
     }
@@ -69,6 +76,16 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
     const body={operationId:operation,pointId:randomUUID(),targetNodeId:node,targetNodeName:'Replacement primary',bootstrapUserId:account,
       bootstrapPassword:password,isolationMethod:'power-off',evidenceReference:'cloud/verified-off',acknowledgeDataLoss:true}
     const history=data.manifest.schemaMigrations
+    if(sourceVersion===160){
+      const swapped=history.map(row=>row.version===160?{...row,checksum:verification?RESOURCE_160.checksum:VERIFICATION_160.checksum}:row)
+      const mismatch={...data.manifest,schemaMigrations:swapped}
+      await expect(importGovernanceRebuild(target,{...data,manifest:mismatch},body,migrations,signal))
+        .rejects.toMatchObject({code:'peer-backup/governance-schema-mismatch'})
+      await writeFile(join(selectedPayload,'governance-rebuild.json'),JSON.stringify(mismatch))
+      await expect(readGovernanceRebuildPackage(selectedPayload,limits,signal))
+        .rejects.toMatchObject({code:'peer-backup/governance-rebuild-invalid'})
+      await writeFile(join(selectedPayload,'governance-rebuild.json'),JSON.stringify(data.manifest))
+    }
     for(const invalidHistory of [
       history.map((row,index)=>index===0?{...row,checksum:'0'.repeat(64)}:row),
       history.filter((_,index)=>index!==Math.floor(history.length/2)),
@@ -78,6 +95,8 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
       expect((await target.query('SELECT count(*)::int n FROM harness.organizations')).rows[0].n).toBe(0)
     }
     expect(await importGovernanceRebuild(target,data,body,migrations,signal)).toMatchObject({operationId:operation,state:'review'})
+    expect((await target.query('SELECT count(*)::int n FROM harness.verification_hosts')).rows[0]!.n).toBe(0)
+    expect((await target.query('SELECT count(*)::int n FROM harness.verification_host_grants')).rows[0]!.n).toBe(0)
     expect((await target.query('SELECT mode FROM harness.cluster_control WHERE organization_id=$1',[f.org])).rows[0].mode).toBe('restoring')
     expect((await target.query('SELECT status FROM harness.users WHERE id=$1',[member])).rows[0].status).toBe('disabled')
     const credentials=(await target.query<{password_hash:string}>('SELECT password_hash FROM harness.password_credentials WHERE user_id=$1',[account])).rows[0]!

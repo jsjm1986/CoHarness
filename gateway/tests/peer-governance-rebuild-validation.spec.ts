@@ -17,11 +17,30 @@ it('reviews the latest bundled PostgreSQL migration before exporting a recovery 
   expect(GOVERNANCE_REBUILD_SCHEMA_VERSION).toBe(Number(latest?.slice(0, 3)))
 })
 
+it('distinguishes the two 160 inventories by the SQL checksum and rejects an unknown fork', () => {
+  const verifier = governanceRebuildInventory(160, 'a1faedd67c4d3bdb5667cb81bb3e0ed6702cce5e25820dfebb3a008874acd4dd')
+  expect(verifier?.digest).toBe('c726eea3a97c280d5ebc8b673b9cc04e3ba4732018f89537a22a43e5ef7d6b44')
+  expect(governanceRebuildInventory(160)?.digest).toBe('ed9892b92b9a3c8962213867a07b1666bdd27963091a74d07e46c0033b2eb65a')
+  expect(governanceRebuildInventory(160, '0'.repeat(64))).toBeUndefined()
+  expect(verifier?.tables.verification_hosts?.every(column => column.disposition === 'node-owned')).toBe(true)
+  expect(verifier?.tables.node_resource_state).not.toContainEqual(expect.objectContaining({ name: 'rejections' }))
+})
+
 it('leaves old inventories untouched and keeps all dedicated verification access local to the node', () => {
   for (const table of ['verification_host_grants', 'verification_hosts'] as const) {
     expect(governanceRebuildInventory(159)?.tables[table]).toBeUndefined()
-    expect(governanceRebuildInventory(160)?.tables[table]?.length).toBeGreaterThan(0)
+    expect(governanceRebuildInventory(160)?.tables[table]).toBeUndefined()
+    expect(governanceRebuildInventory(161)?.tables[table]?.length).toBeGreaterThan(0)
     expect(governanceRebuildSafeColumns(table)).toEqual([])
+  }
+})
+
+it('preserves pre-diagnostics inventories and excludes transient resource evidence from governance recovery', () => {
+  expect(governanceRebuildInventory(159)?.digest).toBe('5ed230f4baa2e380ea6918073412c75dc015db34c5cd08b69f1f391955cf0f21')
+  for (const [table, name] of [['node_resource_requests', 'uncertain_since'], ['node_resource_state', 'rejections']] as const) {
+    expect(governanceRebuildInventory(159)?.tables[table]).not.toContainEqual(expect.objectContaining({ name }))
+    expect(governanceRebuildInventory(160)?.tables[table]).toContainEqual({ name, disposition: 'ephemeral' })
+    expect(governanceRebuildSafeColumns(table)).not.toContain(name)
   }
 })
 

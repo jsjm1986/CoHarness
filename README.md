@@ -11,7 +11,7 @@ English | [中文](README.zh.md)
 </p>
 
 <p align="center">
-  <a href="https://jsjm1986.github.io/CoHarness/">Official site</a> · <a href="docs/user/guide/index.md">User guide</a> · <a href="SAFETY.md">Safety notice</a>
+  <a href="https://jsjm1986.github.io/CoHarness/">Official site</a> · <a href="gateway/docs/user/README.md">User guide</a> · <a href="gateway/docs/admin/README.md">Admin guide</a> · <a href="SAFETY.md">Safety notice</a>
 </p>
 
 <p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/demo-conversation.gif" alt="The CoHarness workbench in a live session" width="860"></p>
@@ -21,6 +21,72 @@ English | [中文](README.zh.md)
 CoHarness combines the Cordis plugin runtime from [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) with a product layer for authenticated teams. It does not prescribe one fixed kind of agent or one fixed collaboration workflow. A team can assemble the models, tools, roles, context, permissions, delegation paths, and workflows that fit its work, then capture practices proven in real projects as plugins, skills, profiles, bundles, or workflows. The user-facing brand is CoHarness; runtime package names, plugin ids, file conventions, and compatibility-facing APIs intentionally retain the `dsh` vocabulary so upstream alignment remains practical.
 
 CoHarness is an independent derivative project, not a rebranded upstream release. Upstream DSH remains the reference for the underlying plugin and agent-runtime contracts. CoHarness adds and maintains its own Gateway, collaboration, administration, document, deployment, and Android capabilities. Synchronization with upstream is selective and behavior-based; this repository does not promise byte-for-byte or commit-for-commit parity with every upstream release.
+
+<a id="contents"></a>
+
+## Contents
+
+Choose your entry point by role:
+
+- **Regular users and team members**: the [user guide](gateway/docs/user/README.md) walks through personal spaces, project collaboration, conversations, documents, and workspaces with screen recordings of the real interface — most readers start here.
+- **Organization administrators**: the [admin console guide](gateway/docs/admin/README.md) explains users, projects, models, usage, archives, and audit page by page; for deployment and operations see the [deployment manual](gateway/deploy/README.md).
+- **Personal users trying it on one machine**: jump to [Start as a personal user](#individual).
+- **Developers and integrators**: the [architecture document](docs/architecture.md), the [repository map](#repo-layout), and [development and verification](#development).
+
+On this page: [Who it is for](#audience) · [Choose a setup](#deployment-options) · [Start as a personal user](#individual) · [Use it as a team](#team) · [Collaboration philosophy](#philosophy) · [What it provides](#capabilities) · [Run locally](#run) · [Repository map](#repo-layout) · [Development and verification](#development) · [Status and compatibility](#status) · [Contributing and support](#support) · [License and attribution](#license)
+
+<a id="audience"></a>
+
+## Who it is for
+
+- **Personal users** can use the same durable work model on one machine without a Gateway or PostgreSQL.
+- **Team members and project leads** can contribute to shared project work, take over an ongoing task, review agent activity, and respond to decisions within their authority.
+- **Organization administrators** can establish the project, membership, model, usage, audit, and runtime rules that make collaboration accountable.
+- **Integrators and developers** can extend the same collaboration model through plugins, SDKs, JSON-RPC, ACP, and new agent providers.
+
+<a id="deployment-options"></a>
+
+## Choose a setup
+
+| Situation | Recommended setup | What it gives you |
+| --- | --- | --- |
+| Try the product on one computer | Local `dsh web` | A browser workspace using local files and local session storage; no Gateway or PostgreSQL required. |
+| Run repeatable automation | Headless, JSON-RPC, ACP, or an SDK | Non-interactive sessions, streamed events, and integration with scripts or services. |
+| Give a team authenticated access | Gateway plus Web runtimes | Users, personal spaces, shared projects, permissions, model governance, usage, and audit. |
+| Enforce stronger Linux isolation | Gateway with systemd deployment | Per-runtime accounts, mount namespaces, directory grants, and kernel-level project confinement. |
+| Access a hosted workspace on mobile | Web UI or the Android shell | Browser or Capacitor access to an already deployed Gateway; push notifications are optional. |
+
+Linux systemd provides stronger process and directory confinement than macOS; the macOS launcher is intended for trusted-team development or deployments whose host permissions provide the required protection. Read the [safety notice](SAFETY.md), [Gateway reference](gateway/README.md), and [deployment runbook](gateway/deploy/README.md) before exposing a service to users.
+
+<a id="individual"></a>
+
+## Start as a personal user
+
+The shortest local path is:
+
+1. Start the [Web UI](#run-from-source) from the directory that contains the files the agent should use.
+2. Open **Settings → Models** and configure a DeepSeek key or another supported provider.
+3. Choose the workspace directory in the Web UI.
+4. Ask the agent to inspect, explain, edit, or organize the workspace. File changes, commands, and other governed operations can require approval under the active permission policy.
+5. Return to the same workspace later to resume durable sessions and review their conversation and tool history.
+
+The [Web user guide](docs/user/guide/index.md) covers the first session, model configuration, workspaces, and follow-up tasks. Use the [CLI reference](apps/cli/reference/README.md) for headless jobs, profiles, and plugin-managed setups.
+
+<a id="team"></a>
+
+## Use it as a team
+
+The Gateway turns the collaboration model into an authenticated project boundary. Each account has a personal space, while a shared project uses one project-scoped runtime and persistence — including project-scoped memory — so members do not receive disconnected copies of the same conversation. Project members receive `ro` or `rw` access, and a root conversation can be project-visible or creator-private with visibility inherited by its descendants. Permissions are enforced by the host and Gateway, not trusted to the browser.
+
+A team can let one person start an investigation, another add context, a specialist agent inspect code or tests, and an authorized participant decide whether a waiting action may proceed. The shared history records those contributions and decisions, while selected child-agent reports keep the main task useful without importing every internal detail. A member can return to the project later and continue work from the same durable state.
+
+Administrators manage users, projects, invitations, model-route authorization, quotas, usage summaries, audit records, and runtime health. Organization-managed model routes can be authorized per role, user, and project. Personal users may use their own BYOK routes; shared project runtimes remain catalog-controlled. Usage records attribute activity without storing API keys, prompts, or responses in the ledger.
+
+<p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/admin-users.jpg" alt="CoHarness admin center: users and runtime instances" width="860"></p>
+
+Read the [Gateway reference](gateway/README.md) for the control-plane behavior and the [deployment runbook](gateway/deploy/README.md) for PostgreSQL, releases, isolation, TLS, backups, upgrades, and rollback. Administrators can read the [Admin console user guide](gateway/docs/admin/README.md) for a page-by-page tour of every management feature — its purpose, design intent, business rules, and usage scenarios. Team members can follow the [Gateway user guide](gateway/docs/user/README.md), which explains personal and project spaces, conversations, collaboration, documents, and workspaces with screen-recorded walkthroughs.
+
+<a id="philosophy"></a>
 
 ## Collaboration philosophy
 
@@ -41,48 +107,7 @@ Practices that work can be reused and strengthened. A successful delegation patt
 - Human judgment is a first-class part of progressing work.
 - Every task should be possible to continue, hand over, recover, and review.
 
-## Who it is for
-
-- **Personal users** can use the same durable work model on one machine without a Gateway or PostgreSQL.
-- **Team members and project leads** can contribute to shared project work, take over an ongoing task, review agent activity, and respond to decisions within their authority.
-- **Organization administrators** can establish the project, membership, model, usage, audit, and runtime rules that make collaboration accountable.
-- **Integrators and developers** can extend the same collaboration model through plugins, SDKs, JSON-RPC, ACP, and new agent providers.
-
-## Choose a setup
-
-| Situation | Recommended setup | What it gives you |
-| --- | --- | --- |
-| Try the product on one computer | Local `dsh web` | A browser workspace using local files and local session storage; no Gateway or PostgreSQL required. |
-| Run repeatable automation | Headless, JSON-RPC, ACP, or an SDK | Non-interactive sessions, streamed events, and integration with scripts or services. |
-| Give a team authenticated access | Gateway plus Web runtimes | Users, personal spaces, shared projects, permissions, model governance, usage, and audit. |
-| Enforce stronger Linux isolation | Gateway with systemd deployment | Per-runtime accounts, mount namespaces, directory grants, and kernel-level project confinement. |
-| Access a hosted workspace on mobile | Web UI or the Android shell | Browser or Capacitor access to an already deployed Gateway; push notifications are optional. |
-
-CoHarness is in pre-release development. Treat production deployment as an evaluated self-hosting responsibility: public APIs, configuration, database schemas, session formats, and deployment procedures may change. Linux systemd provides stronger process and directory confinement than macOS; the macOS launcher is intended for trusted-team development or deployments whose host permissions provide the required protection. Read the [safety notice](SAFETY.md), [Gateway reference](gateway/README.md), and [deployment runbook](gateway/deploy/README.md) before exposing a service to users.
-
-## Start as a personal user
-
-The shortest local path is:
-
-1. Start the [Web UI](#run-from-source) from the directory that contains the files the agent should use.
-2. Open **Settings → Models** and configure a DeepSeek key or another supported provider.
-3. Choose the workspace directory in the Web UI.
-4. Ask the agent to inspect, explain, edit, or organize the workspace. File changes, commands, and other governed operations can require approval under the active permission policy.
-5. Return to the same workspace later to resume durable sessions and review their conversation and tool history.
-
-The [Web user guide](docs/user/guide/index.md) covers the first session, model configuration, workspaces, and follow-up tasks. Use the [CLI reference](apps/cli/reference/README.md) for headless jobs, profiles, and plugin-managed setups.
-
-## Use it as a team
-
-The Gateway turns the collaboration model into an authenticated project boundary. Each account has a personal space, while a shared project uses one project-scoped runtime and persistence — including project-scoped memory — so members do not receive disconnected copies of the same conversation. Project members receive `ro` or `rw` access, and a root conversation can be project-visible or creator-private with visibility inherited by its descendants. Permissions are enforced by the host and Gateway, not trusted to the browser.
-
-A team can let one person start an investigation, another add context, a specialist agent inspect code or tests, and an authorized participant decide whether a waiting action may proceed. The shared history records those contributions and decisions, while selected child-agent reports keep the main task useful without importing every internal detail. A member can return to the project later and continue work from the same durable state.
-
-Administrators manage users, projects, invitations, model-route authorization, quotas, usage summaries, audit records, and runtime health. Organization-managed model routes can be authorized per role, user, and project. Personal users may use their own BYOK routes; shared project runtimes remain catalog-controlled. Usage records attribute activity without storing API keys, prompts, or responses in the ledger. Linux deployments add systemd and mount-namespace confinement; macOS deployments do not provide that kernel boundary and should be treated accordingly.
-
-<p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/admin-users.jpg" alt="CoHarness admin center: users and runtime instances" width="860"></p>
-
-Read the [Gateway reference](gateway/README.md) for the control-plane behavior and the [deployment runbook](gateway/deploy/README.md) for PostgreSQL, releases, isolation, TLS, backups, upgrades, and rollback.
+<a id="capabilities"></a>
 
 ## What it provides
 
@@ -96,22 +121,9 @@ Read the [Gateway reference](gateway/README.md) for the control-plane behavior a
 | Documents | Named user documents, uploads and downloads, attach-to-conversation workflows, scope-aware browsing, cross-scope copies, snapshot lineage, operation history, collision-safe targets, and PostgreSQL metadata reconciliation while file bytes stay in runtime-owned directories. The default has no per-document size cap; transport, filesystem, and deployment storage limits still apply. |
 | Memory | Durable agent memory scoped to personal, workspace, or project space: profile, guidance, background, and resource entries; a bounded per-session catalog shown to the model; `memory_search`/`memory_read`/`memory_save`/`memory_delete` tools; opt-in extraction and consolidation curation; and Web UI management. |
 | Session retrieval | Authorized queries over live and durable session history, independent of compaction: exact logs, filtered lists, relationship traces, SQLite full-text search, five workspace-authorized model tools, and the Web `/export` command for session ZIP downloads. |
-| Gateway and Admin | PostgreSQL-backed authentication, users, projects, personal and project runtime instances, collaboration, plugin management, model Providers and catalog, quotas, usage, audit records, document catalog, webhook endpoints and delivery, SSH targets, terminals, managed desktops, conversation archives, deployment control, a reserved steward space, push notifications, HTTP/WebSocket proxying, runtime principals, health diagnostics, and a separate Admin SPA. |
+| Gateway and Admin | PostgreSQL-backed authentication, users, projects, personal and project runtime instances, collaboration, plugin management, model Providers and catalog, quotas, usage, audit records, document catalog, webhook endpoints and delivery, SSH targets, terminals, managed desktops, conversation archives, deployment control, a reserved maintenance space, push notifications, HTTP/WebSocket proxying, runtime principals, health diagnostics, and a separate Admin SPA. |
 | Security and deployment | Linux systemd mount namespaces, `dsh-directory-guard`, sandbox policies, Landlock/native launchers, macOS local/launchd operation, Nginx or tunnel frontends, owner-only credential files, immutable production releases, and SQLite-to-PostgreSQL import/rollback tooling. |
 | Integrations | TypeScript SDK, Python SDK and bundled runtime, JSON-RPC, Agent Client Protocol (ACP), an MCP client with resources, Codex and Claude Code hook bridges, optional Codex/Claude subagent providers, and a Capacitor Android shell with optional FCM/JPush/vendor notifications. |
-
-## DSH relationship and naming
-
-The repository keeps these upstream conventions deliberately:
-
-- The npm scope remains `@deepseek-ai/dsh-*` for runtime package compatibility.
-- Cordis plugin names, profile and bundle manifests, `cordis.patch.yml`, `DSH_HOME`, and DSH configuration vocabulary remain available to existing tooling.
-- Upstream architecture, protocol, session-event, and plugin contracts remain the compatibility reference where CoHarness has not added a product-specific layer.
-- CoHarness-owned features are documented as CoHarness behavior and may have different storage, authorization, UI, and deployment contracts from upstream DSH.
-
-Use the [architecture guide](docs/architecture.md) for the plugin model and the [user guide](docs/user/guide/index.md) for the current Web workflow. The [Gateway reference](gateway/README.md) and [deployment runbook](gateway/deploy/README.md) own the hosted multi-user control plane.
-
-The latest upstream comparison is recorded in [`UPGRADE-PLAN-dsh-v0.1.5-rc.2.md`](upgrades/plans/UPGRADE-PLAN-dsh-v0.1.5-rc.2.md), with its machine-readable decision inventory in [`UPGRADE-MANIFEST-dsh-v0.1.5-rc.2.json`](upgrades/manifests/UPGRADE-MANIFEST-dsh-v0.1.5-rc.2.json).
 
 <a id="run"></a>
 
@@ -155,6 +167,8 @@ pnpm run build:production
 
 Follow [gateway/deploy/README.md](gateway/deploy/README.md) for database preparation, migrations, credential files, project roots, runtime confinement, cutover, backup, and rollback. Do not expose a Gateway or runtime port directly when deploying a public service.
 
+<a id="repo-layout"></a>
+
 ## Repository map
 
 | Path | Responsibility |
@@ -172,6 +186,8 @@ Follow [gateway/deploy/README.md](gateway/deploy/README.md) for database prepara
 | [`docs/`](docs) | Architecture, user, developer, protocol, testing, and generated reference documentation. |
 | [`website/`](website) | VitePress projection of selected `docs/` sources into the public documentation site. |
 | [`examples/`](examples) | Runnable Cordis compositions and integration examples. |
+
+<a id="development"></a>
 
 ## Development and verification
 
@@ -195,11 +211,15 @@ npm run test:postgres
 
 PostgreSQL tests require a disposable `HGW_TEST_DATABASE_URL`; provider e2e tests require their documented credentials and self-skip only when the test policy permits it. Keyless snapshots, documentation gates, and built-artifact checks are part of the repository verification process. See [docs/testing.md](docs/testing.md) and [docs/development.md](docs/development.md).
 
+<a id="status"></a>
+
 ## Status and compatibility
 
 CoHarness is in pre-release development. Public APIs, configuration, database schemas, session formats, and deployment procedures may change without compatibility guarantees. PostgreSQL migrations are applied by the Gateway startup runner; SQLite is retained as a stopped-writes import and rollback source rather than the production control plane.
 
 The project targets teams that want to run the complete workspace themselves. A deployment may use only the local DSH runtime, only the Gateway, or both. Features that depend on PostgreSQL, Linux systemd, Android vendor services, Codex, Claude Code, or external model Providers require those dependencies to be configured; they are not silently replaced by an unrelated fallback.
+
+<a id="support"></a>
 
 ## Contributing and support
 
@@ -208,6 +228,8 @@ The project targets teams that want to run the complete workspace themselves. A 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before preparing a change.
 - Use the [developer documentation](docs/user/develop/basic/index.md) for plugins, tools, services, and LLM adapters.
 - For upstream DSH contracts, ecosystem packages, and upstream discussions, consult [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
+
+<a id="license"></a>
 
 ## License and attribution
 

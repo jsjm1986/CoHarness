@@ -2,8 +2,9 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { ProjectNameKeyring } from './project-name-keyring.ts'
+import { RESOURCE_160, VERIFICATION_160 } from './postgres/migration-160.ts'
 
-export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 160
+export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 161
 const dispositions = {safe:'restore-safe',reset:'reset-and-review',node:'node-owned',ephemeral:'ephemeral'} as const
 export type GovernanceColumnDisposition = typeof dispositions[keyof typeof dispositions]
 export interface GovernanceRebuildColumn {name:string;disposition:GovernanceColumnDisposition}
@@ -218,10 +219,24 @@ const schema156Tables = {
     ...columns({ ephemeral: 'boot_id' }),
   ].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
 } as const
-export const governanceRebuildTables = {
+const resource160Tables = {
   ...schema156Tables,
+  node_resource_requests: [
+    ...schema156Tables.node_resource_requests,
+    ...columns({ ephemeral: 'uncertain_since' }),
+  ].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+  node_resource_state: [
+    ...schema156Tables.node_resource_state,
+    ...columns({ ephemeral: 'rejections' }),
+  ].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+} as const
+const verificationTables = {
   verification_host_grants: columns({"node": "organization_id,host_id,project_id,user_id"}),
   verification_hosts: columns({"node": "id,organization_id,node_id,public_id,revision,enabled,host,configuration"}),
+} as const
+export const governanceRebuildTables = {
+  ...resource160Tables,
+  ...verificationTables,
 } as const
 export type GovernanceRebuildTable = keyof typeof governanceRebuildTables
 type GovernanceInventoryTables = Partial<Record<GovernanceRebuildTable,readonly GovernanceRebuildColumn[]>>
@@ -238,12 +253,15 @@ const schema148Inventory=inventory(schema148Tables)
 const schema152Inventory=inventory(schema152Tables)
 const schema153Inventory=inventory(schema153Tables)
 const schema156Inventory=inventory(schema156Tables)
+const resource160Inventory=inventory(resource160Tables)
+const verification160Inventory=inventory({...schema156Tables,...verificationTables})
 const currentInventory=inventory(governanceRebuildTables)
 /** Resolve only reviewed immutable payload inventories; no newer-schema fallback is permitted.
  * @param version - final migration version sealed into the source package.
+ * @param checksum - final SQL checksum from a package. Omit for the canonical sequence.
  * @returns its literal inventory, or undefined for an unsupported package.
  */
-export function governanceRebuildInventory(version:number){
+export function governanceRebuildInventory(version:number,checksum?:string){
   return version===135?schema135Inventory
     :version===136||version===137||version===138?schema136Inventory
     :version===139||version===140||version===141||version===142?schema139Inventory
@@ -253,7 +271,9 @@ export function governanceRebuildInventory(version:number){
     :version===150||version===151||version===152?schema152Inventory
     :version===153||version===154||version===155?schema153Inventory
     :version===156||version===157||version===158||version===159?schema156Inventory
-    :version===160?currentInventory:undefined
+    :version===160&&checksum===VERIFICATION_160.checksum?verification160Inventory
+    :version===160&&(checksum===undefined||checksum===RESOURCE_160.checksum)?resource160Inventory
+    :version===161?currentInventory:undefined
 }
 /** Stable per-column decisions also accompany the encrypted package for administrator review. */
 export const governanceRebuildDispositions = currentInventory.dispositions
@@ -289,10 +309,11 @@ export interface GovernanceRebuildPackage {
 /** Return only explicitly retained columns; restore logic supplies closed admission defaults separately.
  * @param table - a statically known governance table.
  * @param version - reviewed source version; exports default to the installed schema.
+ * @param checksum - final SQL checksum when reading an external package.
  * @returns sorted names permitted in this table's payload.
  */
-export function governanceRebuildSafeColumns(table:GovernanceRebuildTable,version=GOVERNANCE_REBUILD_SCHEMA_VERSION):string[]{
-  const inventory=governanceRebuildInventory(version)
+export function governanceRebuildSafeColumns(table:GovernanceRebuildTable,version=GOVERNANCE_REBUILD_SCHEMA_VERSION,checksum?:string):string[]{
+  const inventory=governanceRebuildInventory(version,checksum)
   if(!inventory)throw new Error('Unsupported governance rebuilding schema')
   return (inventory.tables[table]??[]).filter(column=>column.disposition==='restore-safe').map(column=>column.name)
 }

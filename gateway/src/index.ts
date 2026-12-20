@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { GatewayNodeConnection } from './node-connection.ts'
 import { PostgresDeploymentTopology } from './deployment-topology.ts'
 import { createBrowserDocumentHandler } from './browser-documents.ts'
@@ -48,6 +49,7 @@ import { selectLauncher } from './launcher.ts'
 import { PostgresAuditService } from './postgres/audit-service.ts'
 import { PostgresAuthService } from './postgres/auth-service.ts'
 import { PostgresRuntimeCatalog } from './postgres/runtime-catalog.ts'
+import { PostgresResourceDiagnostics } from './postgres/resource-diagnostics.ts'
 import { PostgresRuntimeAssetAdmission } from './runtime-asset-admission.ts'
 import { RuntimeAssets } from './runtime-assets.ts'
 import { PostgresComputerAccess } from './computer-access.ts'
@@ -58,7 +60,7 @@ import { PostgresCollaborationService } from './postgres/collaboration-service.t
 import { PostgresProgressService } from './postgres/progress-service.ts'
 import { PostgresProgressUsage } from './postgres/progress-usage.ts'
 import {
-  createPostgresPool,
+  createPostgresPool, PostgresCheckoutQueueFullError, ResourceCheckoutTimeout,
   databaseControlUrl, databaseAdmissionUrl,
   databaseUrlFromFile,
   errorCodeForDiagnostics,
@@ -168,7 +170,9 @@ const databaseUrl = await databaseUrlFromFile(effectiveEnvironment)
 const controlDatabaseUrl = databaseControlUrl(databaseUrl, effectiveEnvironment.HGW_DATABASE_CONTROL_TUNNEL_PORT)
 const admissionTunnelPort = effectiveEnvironment.HGW_DATABASE_ADMISSION_TUNNEL_PORT
 const admissionDatabaseUrl = databaseAdmissionUrl(databaseUrl, admissionTunnelPort, effectiveEnvironment.HGW_DATABASE_CONTROL_TUNNEL_PORT)
+const resourceCheckout = new AsyncLocalStorage<number>()
 const pool = createPostgresPool(databaseUrl, {
+  resourceCheckout,
   max: cfg.databaseMaxConnections,
   min: cfg.databaseMinConnections,
   maxCheckoutQueue: cfg.databaseMaxCheckoutQueue,
@@ -176,6 +180,7 @@ const pool = createPostgresPool(databaseUrl, {
 })
 const controlMinConnections = Math.min(2, cfg.databaseControlMaxConnections)
 const controlPool = createPostgresPool(controlDatabaseUrl, {
+  resourceCheckout,
   max: cfg.databaseControlMaxConnections,
   min: controlMinConnections,
   maxCheckoutQueue: cfg.databaseControlMaxCheckoutQueue,
@@ -635,6 +640,7 @@ const deps: GatewayDeps = {
   computerAccess,
   runtimeManagement,
   runtimeCatalog,
+  resourceDiagnostics: new PostgresResourceDiagnostics(context, cfg.runtimeCatalog, cfg.runtimeCleanupTimeoutMs),
   nodeChannels,
   nodeServices,
   nodeServiceProxy,
@@ -695,6 +701,7 @@ const deps: GatewayDeps = {
   governanceRecovery: governanceRebuildAdmission,
   writerSpan,
   releaseAssets,
+  resourceCheckout,
   databasePerformance: () => ({
     ...poolUsage(pool), control: poolUsage(controlPool), accessListener: poolUsage(accessListenerPool),
     ...(admissionPool === pool ? {} : { sessionAdmission: poolUsage(admissionPool) }),
@@ -856,7 +863,9 @@ const server = createGatewayServer(deps, {
       if (subject !== null) return subject
       return isRuntimeShutdownStorageRequest(pathname, req.method)
         && await instanceRepository.authenticateRuntimeShutdownToken(token) !== null ? 'shutdown-storage' : false
-    } catch {
+    } catch (error) {
+      if (resourceCheckout.getStore() !== undefined && (error instanceof ResourceCheckoutTimeout
+        || error instanceof PostgresCheckoutQueueFullError)) throw error
       return false
     }
   },
@@ -913,7 +922,8 @@ const server = createGatewayServer(deps, {
     remoteDesktopBroker,
     executionIdentity,
     executionWriteEpoch: baselineWriteEpoch,
-    resourceStatusWaitMs: cfg.runtimeRequestTimeoutMs >= 2 * cfg.resourceBudget.sampleMs ? cfg.resourceBudget.sampleMs : 0,
+    resourceCheckout,
+    resourceStatusWaitMs: cfg.resourceBudget.sampleMs,
     performanceEnabled: cfg.performanceEnabled,
     nodeContent: contentVolume,
     workspaceCatalog,

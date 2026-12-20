@@ -13,6 +13,8 @@ import type {
 } from '../../../gateway/admin-ui/src/api.ts'
 import type { GovernanceRebuildStatus } from '../../../gateway/src/governance-rebuild-review.ts'
 import type { DeploymentContext, NodeConnectionView } from '../../../gateway/src/deployment-protocol.ts'
+import type { ResourceDiagnosticsPage, ResourceReservation } from '../../../gateway/src/resource-diagnostics.ts'
+import type { RuntimeId } from '../../../gateway/src/runtime-catalog.ts'
 
 interface Reply { status?: number; body: unknown }
 type ReplySource = Reply | ((request: Request) => Reply | Promise<Reply>)
@@ -95,7 +97,8 @@ async function state(page: Page, name: string, surface: Locator): Promise<void> 
   await surface.waitFor({ state: 'visible' })
   if (!matrix && ['remote-endpoint-invalid', 'remote-grant-refused', 'ssh-sharing-refused',
     'ssh-deletion-refused', 'document-trash-refused', 'project-delete-refused', 'webhook-delete-refused',
-    'steward-grant-refused', 'user-membership-remove-refused'].includes(name)) {
+    'steward-grant-refused', 'user-membership-remove-refused', 'deployment-resource-admission',
+    'deployment-resource-details', 'deployment-resource-restart'].includes(name)) {
     await compareOrRefreshGolden(join(dirname(fileURLToPath(import.meta.url)), 'snapshots/admin-dialog-states', `${name}.expected.md`),
       await surface.ariaSnapshot(), webSnapshotMode())
   }
@@ -140,6 +143,68 @@ async function pendingReply(replies: Map<string, ReplySource>, key: string, repl
 
 const runtimeId = '33000000-0000-4000-8000-000000000033'
 const refusal: Reply = { status: 409, body: { error: 'QA write refused. The reviewed record remains unchanged.' } }
+
+it('inspects resource admission on demand and reviews the exact Runtime before restarting', async () => {
+  await visit('/deployment', async (page, replies) => {
+    const nodeId = fixture.nodeId
+    const generation = 92
+    const url = '/admin/api/performance/resources'
+    const summary: ResourceDiagnosticsPage = {
+      nodeId, nodeName: 'fixture-computer', credits: 0, reason: 'cpu',
+      sample: { cpu: 0.94, eventLoopMs: 21, memory: 'normal', memoryAvailableRatio: 0.57, ageMs: 400 },
+      limits: { cpuTarget: 0.85, eventLoopTargetMs: 80, linuxMemoryReserveRatio: 0.12, staleMs: 3000,
+        maxWaitMs: 60000, uncertainWarningMs: 10000 },
+      totals: { queued: 2, active: 3, uncertain: 1 }, rejected: 8, rejections: { 'queue-full': 5, 'user-queue-full': 2 },
+      owners: [{ runtimeId: runtimeId as RuntimeId, kind: 'project', name: '移动验收项目', ownerId: 7, generation,
+        restartable: true, queued: 2, active: 3, uncertain: 1, oldestQueuedMs: 4300, oldestActiveMs: 27000, oldestUncertainMs: 66000 }],
+      reservations: [], nextCursor: null,
+    }
+    const item: ResourceReservation = {
+      sequence: 311, kind: 'process', state: 'uncertain', ageMs: 72000, uncertainMs: 66000,
+      sessionId: 'session-with-a-long-identifier-0123456789' as ResourceReservation['sessionId'],
+      operationId: '55000000-0000-4000-8000-000000000055' as ResourceReservation['operationId'],
+    }
+    const reads: string[] = []
+    let write: Request | undefined
+    replies.set(`GET ${url}`, (request) => {
+      const params = new URL(request.url()).searchParams
+      reads.push(params.toString())
+      return { body: params.has('runtimeId') ? { ...summary, owners: [], reservations: [item] } : summary }
+    })
+    replies.set(`POST /admin/api/runtimes/${runtimeId}/restart`, (request) => {
+      write = request
+      return { status: 409, body: { code: 'INSTANCE_GENERATION_CHANGED', error: 'Generation changed.' } }
+    })
+    expect(await page.evaluate(path => performance.getEntriesByType('resource').some(entry =>
+      new URL(entry.name).pathname === path || entry.name.includes('/ResourceDiagnosticsPanel-')), url)).toBe(false)
+    const panel = page.locator('section').filter({ has: page.getByRole('heading', { name: '资源准入', exact: true }) })
+    const button = (name: string) => panel.getByRole('button', { name, exact: true })
+    await button('查看资源准入').click()
+    await panel.getByText('长时间未确认结束').waitFor()
+    await state(page, 'deployment-resource-admission', panel)
+    await button('查看明细').click()
+    await panel.getByText(item.sessionId!).waitFor()
+    await panel.getByText(item.operationId!).waitFor()
+    await state(page, 'deployment-resource-details', panel)
+    await button('返回 Runtime 列表').click()
+    await button('重启 Runtime').click()
+    const dialog = page.getByRole('dialog', { name: '确认重启此 Runtime？' })
+    await state(page, 'deployment-resource-restart', dialog)
+    expect(await dialog.textContent()).toContain(runtimeId)
+    expect(await dialog.textContent()).toContain(nodeId)
+    expect(await dialog.textContent()).toContain('第 92 代')
+    expect(reads).toEqual(['', `runtimeId=${runtimeId}&generation=92`, ''])
+    expect(write).toBeUndefined()
+    await dialog.getByRole('button', { name: '确认重启', exact: true }).click()
+    await panel.getByRole('alert').getByText(/请刷新后重新核对代次/u).waitFor()
+    assert.isDefined(write)
+    const params = new URL(write.url()).searchParams
+    expect(params.get('dshNode')).toBe(nodeId)
+    expect(params.get('dshRuntime')).toBe(runtimeId)
+    expect(write.postDataJSON()).toEqual({ generation })
+    expect(await button('重启 Runtime').count()).toBe(0)
+  })
+}, timeout)
 
 const catalogReads = [
   ['users', '/users', '/users'], ['user-detail', '/users/1', '/users/1'],

@@ -21,6 +21,8 @@ compact 视口会保留记录的持久选择，同时把事件投影为使用较
 
 Trajectory 助手流使用共享的增量 block 累加器，只在发布可见行时拼接推理和工具参数片段。长推理流不会在每个 chunk 上复制完整前缀。桌面和移动端在助手回复尚无完成时间时显示等待状态，错误状态优先。
 
+轨迹通过[共享错误展示](../runtime/README.zh.md#conversation-assembly)解释资源准入失败，并保留错误码供用户与聊天记录核对。
+
 Trajectory 的 next-step 消息分类器折叠持久的 inbox splice 链和当前领取集合，因此回放与实时 steering 使用同一消息所有权，不需要第二个 next-turn Definition。
 
 浏览器请求减少动态效果时，检查记录和时间线导航会直接滚动到目标而不播放动画，普通记录表和虚拟化记录表均如此。

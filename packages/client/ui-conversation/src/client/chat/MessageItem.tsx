@@ -9,12 +9,13 @@ import type { ReactNode } from 'react'
 import type {
   ModelRetryNode, PendingSubmission, TurnErrorNode, UserMessageNode,
 } from '@deepseek-ai/dsh-client-runtime/client'
-import { isSessionPersistenceFailureMessage } from '@deepseek-ai/dsh-client-runtime/client'
+import { isSessionPersistenceFailureMessage, resourceFailure } from '@deepseek-ai/dsh-client-runtime/client'
 import { IconBranchOutline16, JsonBlock, projectUserText, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, MessageImageSource } from '../contract/slots.ts'
 import { CompactionItem } from './CompactionItem.tsx'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
 import { MessageIconActions } from './MessageIconActions.tsx'
+import { ResourceFailureActions } from './ResourceFailureActions.tsx'
 import { messageSender } from '../message-sender.ts'
 import css from './MessageItem.module.css'
 
@@ -92,6 +93,7 @@ function ModelRetryItem({ node, active, t }: {
         ? t('message.retry.started')
         : t('message.retry.scheduled')
   const seconds = active ? remainingSeconds : scheduledSeconds
+  const resource = resourceFailure(node.failure.code)
 
   return (
     <details className={css.retryRow} data-active={active || undefined}>
@@ -107,7 +109,7 @@ function ModelRetryItem({ node, active, t }: {
         </div>
         <div>
           <span className={css.retryDetailLabel}>{t('message.retry.failure')}</span>
-          {node.failure.message}
+          {resource === undefined ? node.failure.message : t(resource.hint)}
         </div>
       </div>
     </details>
@@ -353,8 +355,23 @@ export const RetryNodeView = memo(function RetryNodeView({ node, t }: ChatNodeVi
 })
 
 /** Terminal turn-error keyed Chat renderer. */
-export const TurnErrorNodeView = memo(function TurnErrorNodeView({ node, t }: ChatNodeViewProps<'turn-error'>) {
-  return <TurnErrorItem node={node.data} t={t} />
+export const TurnErrorNodeView = memo(function TurnErrorNodeView(props: ChatNodeViewProps<'turn-error'>) {
+  const { node, t } = props
+  const { code } = node.data
+  const resource = resourceFailure(code)
+  if (code === undefined || resource === undefined) return <TurnErrorItem node={node.data} t={t} />
+  return (
+    <div className={css.turnErrorRow}>
+      <StateDot state="error" className={css.turnErrorDot} />
+      <div className={css.turnErrorCopy}>
+        <div role="status">
+          <span className={css.turnErrorTitle}>{t('message.turnError')}</span>{' '}
+          <span className={css.turnErrorMessage}>{t(resource.hint)}</span>
+        </div>
+        <ResourceFailureActions {...props} code={code} retryable={resource.retryable} />
+      </div>
+    </div>
+  )
 })
 
 /** Max-tokens turn-end notice keyed Chat renderer. */

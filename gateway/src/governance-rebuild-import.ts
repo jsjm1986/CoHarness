@@ -6,9 +6,10 @@ import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { hashPassword } from './password.ts'
 import { transaction } from './postgres/database.ts'
+import { hasVerificationLineage, VERIFICATION_160 } from './postgres/migration-160.ts'
 import { PeerBackupError } from './peer-backup-repository.ts'
 import { verifyGovernanceRebuildSchema } from './peer-governance-rebuild-export.ts'
-import { GOVERNANCE_REBUILD_SCHEMA_VERSION, governanceRebuildTables, type GovernanceRebuildPackage, type GovernanceRebuildRecord, type GovernanceRebuildTable } from './peer-governance-rebuild-manifest.ts'
+import { GOVERNANCE_REBUILD_SCHEMA_VERSION, governanceRebuildInventory, governanceRebuildTables, type GovernanceRebuildPackage, type GovernanceRebuildRecord, type GovernanceRebuildTable } from './peer-governance-rebuild-manifest.ts'
 import { governanceRebuildRecordDigest } from './peer-governance-rebuild-validation.ts'
 
 const requestSchema=z.object({operationId:z.uuid(),pointId:z.uuid(),targetNodeId:z.uuid(),targetNodeName:z.string().trim().min(1).max(128),
@@ -83,8 +84,13 @@ async function schemaEvidence(tx:PoolClient,packageData:GovernanceRebuildPackage
   await verifyGovernanceRebuildSchema(tx)
   const migrations=(await tx.query<{version:number;name:string;checksum:string}>('SELECT version,name,checksum FROM harness.schema_migrations ORDER BY version')).rows
   const source=packageData.manifest.schemaMigrations
-  if(migrations.at(-1)?.version!==GOVERNANCE_REBUILD_SCHEMA_VERSION||source.length>migrations.length||source.some((row,index)=>
-    row.version!==migrations[index]!.version||row.checksum!==migrations[index]!.checksum))fail('schema-mismatch')
+  const last=source.at(-1)
+  if(!last||governanceRebuildInventory(last.version,last.checksum)?.digest!==packageData.manifest.schemaDigest)fail('schema-mismatch')
+  // A verification-only 160 package has the same 159 predecessors and the exact SQL now at 161.
+  const verificationOnly=source.length===160&&source[159]!.checksum===VERIFICATION_160.checksum&&hasVerificationLineage(migrations)
+  if(migrations.length!==GOVERNANCE_REBUILD_SCHEMA_VERSION||migrations.some((row,i)=>row.version!==i+1)||
+    source.length>migrations.length||source.some((row,index)=>row.version!==index+1||
+      row.checksum!==migrations[verificationOnly&&index===159?160:index]!.checksum))fail('schema-mismatch')
   const files=await readdir(migrationsDirectory),definitions:string[]=[]
   for(const migration of migrations){
     if(!files.includes(migration.name)||!/^\d+_[a-z0-9_]+\.sql$/u.test(migration.name))fail('schema-mismatch')

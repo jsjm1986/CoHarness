@@ -156,9 +156,10 @@ export interface InputActions extends InputDraftActions {
    * refused during adjudication/submission and after any intervening edit.
    * @param text - transcript or other externally produced plain text.
    * @param span - span from {@link captureInsertion}.
+   * @param options - require an empty, unclaimed draft with no attachments at write time.
    * @returns whether the text was applied.
    */
-  insertText(text: string, span: TokenSpan): boolean
+  insertText(text: string, span: TokenSpan, options?: { onlyIfEmpty: true }): boolean
 }
 
 /** One surfaced notice (command results, adjudication failures). seq keys re-render of repeats. */

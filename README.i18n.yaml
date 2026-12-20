@@ -3,35 +3,35 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 document:
-  en: 366b62d7f6f353b03ea5e023621915678ce21bd0
-  zh: 7c343bb6b960da84160cb2622cef779deebe5ebe
+  en: fd5cb9c3433af5577e5131a8d4df5ece16c583f7
+  zh: 160d94e5f9f1560b29c71d1dbe3da2eb46049c29
 /:
   en: 634fb8e1b79aea56
   zh: 634fb8e1b79aea56
 /coharness:
-  en: 3dc4b4cec473ef73
-  zh: 19f5017da7af3668
-/coharness/collaboration-philosophy:
-  en: c78aaabd5b8124a7
-  zh: f96a4b358896eabc
+  en: b343f9d167e0e646
+  zh: 7a9211cf50182d9e
+/coharness/contents:
+  en: 4aa4fa9e9fe3c34b
+  zh: 551b46511fdcd9dd
 /coharness/who-it-is-for:
-  en: 6fc64c7e3a438acc
-  zh: cc01c4a4228707ab
+  en: 8e3d000d780efe78
+  zh: 0f8fb1cc21e9126a
 /coharness/choose-a-setup:
-  en: 5e8943db6caab41c
-  zh: f6a94c30000abd84
+  en: 50ed1734c17ef687
+  zh: 862148e600e59f02
 /coharness/start-as-a-personal-user:
-  en: 530b265113d9bc00
-  zh: 68b29d48cd339c8e
+  en: 7b93fd4302d07916
+  zh: e8bc9d5eb5e6c698
 /coharness/use-it-as-a-team:
-  en: 93a20887c13065c4
-  zh: 5567366f9fd610fb
+  en: 19bd06185593eb2a
+  zh: cb6bc49f6fc4ad91
+/coharness/collaboration-philosophy:
+  en: 3e7bae26fc9ef90a
+  zh: f7233a3f4e02d2fd
 /coharness/what-it-provides:
-  en: e6d1ce3161b191e0
-  zh: 1a938e7d68f5b44a
-/coharness/dsh-relationship-and-naming:
-  en: 94dc0ea69abec0f9
-  zh: 4fa48c2d2c4b0c81
+  en: b58082950b3b429f
+  zh: c6acd27ac2078d19
 /coharness/run-locally:
   en: a5ad02c0b011404f
   zh: f593f9ab38f2db80
@@ -39,20 +39,20 @@ document:
   en: e56587562eeef7fe
   zh: c8201e8bf3f33231
 /coharness/run-locally/deploy-the-multi-user-gateway:
-  en: c45bf0001f70c1c6
-  zh: 92aa11cd54460745
+  en: 2eaeb77b2e632f4b
+  zh: f074c83eddce2171
 /coharness/repository-map:
-  en: 3b71ec159a9b1f92
-  zh: 57e89a9ba9e82e73
+  en: 872bc3851c1b68ce
+  zh: 296c9690693122a4
 /coharness/development-and-verification:
-  en: 757ee20111333769
-  zh: e43dcb5d894d32fe
+  en: f188de375e83b18a
+  zh: 911a22b58835c151
 /coharness/status-and-compatibility:
-  en: abc3503fc336a48a
-  zh: 1aafe5a78475233f
+  en: 40436209a43e5a13
+  zh: 87fe8e35a87dff86
 /coharness/contributing-and-support:
-  en: 63a1593ef5847c7d
-  zh: 7e8823d089cc2bc3
+  en: c2a718a234745eeb
+  zh: 9511ac58726f82a3
 /coharness/license-and-attribution:
   en: 3dc994514d12696a
   zh: cdeeb983a30c8ba9

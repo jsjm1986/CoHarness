@@ -113,6 +113,8 @@ Host 带 placement 的 `session/queue` 快照也会携带待处理 steering。Qu
 
 所有输入框提交都会等待目标 Session 的队列或持久输入回执，再报告成功，包括纯文字和仅文档的消息。HTTP 接收确认本身不会清空草稿。等待录入期间，本次提交占用的文档不能移除或带入其他消息。录入前失败后可再次移除这些文档，文字和文档引用也会保留供重试。成功录入只释放本次提交的引用，用户在仅附件发送期间输入的文字会保留。
 
+资源准入失败时，聊天区显示错误码，并可复制时间、轮次、步骤和错误码。最近一轮在第一步发生可重试的失败时，可把唯一一条纯文本用户消息恢复到空输入框，供发送前核对。含附件、工具、参与者署名、命令、提及或已遮蔽凭据时不提供恢复。`insertText` 使用 `onlyIfEmpty` 时，在插入前再次核对草稿版本、内容、附件和阶段。是否发送由用户决定。
+
 Composer 消息提交会根据所寻址会话的运行状态和 steering 能力解析投递方式。空闲时，Enter 和 Cmd/Ctrl+Enter 都执行普通 Queue 发送。主会话运行期间，由 Host settings 支撑的 `ui-conversation.busyEnter` General Settings 偏好会把普通 Enter 和发送按钮分配为 `Queue`（默认值）或 `Steer`，Cmd/Ctrl+Enter 则执行另一种行为；本地 settings 提供方将其存入 `$DSH_HOME/settings.yaml`，因此该选择会跟随同一个用户 home 跨越 Web 端口。Shift+Enter 仍然换行。草稿为空时，Cmd/Ctrl+Enter 改为按 FIFO 顺序把仍在排队的消息全部插话进运行中的轮次（把 dock 的逐条严格 steer 操作应用于整个队列）；空草稿 + 普通 Enter 仍是无操作。这个整队列手势可用时，文本框 placeholder 会提示该手势；owner 提供的 placeholder 仍然优先。可继续 subagent 在父会话可用时遵循同一投递偏好；one-shot 子会话保持只读。运行中的发送按钮会把可操作的普通消息草稿标记为「排队发送」或「插话发送」；命令、不可用输入和待完成上传仍使用普通「发送消息」标签。`InputActions.submit()` 的其他消费者继续使用 Queue 投递。Composer Steer 复用现有尽力而为的 `session.prompt(mode: 'steer')` 约定：如果当前 next-step 窗口在接纳前关闭，AgentLoop 会把消息接纳为下一条唤醒 Queue 轮次，不显示失败，也不会丢失草稿事务。该持久化边界由[Host settings 支撑的偏好决策](../../../.agents/notes/implemented/bug-fix/2026-08-06-host-backed-web-preferences.zh.md)拥有。
 
 普通会话运行期间，草稿为空或 owner block 使输入不可用时，主指针操作保持为 Stop。可提交的文字、图片或文档会把同一位置切换为已配置投递方式的 Send；清空或成功提交草稿后恢复 Stop。可继续 subagent 则保留相互独立的 Send 与 Stop 操作。[运行中 Send 决策](../../../.agents/notes/implemented/bug-fix/2026-09-22-busy-send-follows-enter-setting.zh.md)将按钮标签和投递方式绑定到同一个实时偏好。

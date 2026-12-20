@@ -1,6 +1,7 @@
 /** Composer submission vocabulary shared by the input and settings domains. */
 
 import type { BusyEnterBehavior } from '../../submission-settings.ts'
+import type { InputState } from '../input/contract.ts'
 
 export type { BusyEnterBehavior } from '../../submission-settings.ts'
 
@@ -9,6 +10,17 @@ export type InputSubmitMode = BusyEnterBehavior
 
 /** Keyboard gesture whose delivery mode the submission policy resolves. */
 export type ComposerSubmitGesture = 'enter' | 'accelerated'
+
+/**
+ * Attachments can change independently of the text revision. Check them both
+ * when offering a new draft and when applying it.
+ * @param input - current composer state.
+ * @returns the revision of an empty, unclaimed draft, otherwise undefined.
+ */
+export function emptyDraftRevision(input: InputState): number | undefined {
+  return input.phase === 'plain' && input.draft === '' && input.imageIds.length === 0 && input.documentIds.length === 0
+    ? input.draftRev : undefined
+}
 
 /**
  * Resolve delivery for one composer gesture from the displayed preference.

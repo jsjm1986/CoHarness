@@ -24,6 +24,7 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { createChatStore } from '../src/client/stores.ts'
+import type { InputState } from '../src/client/input/contract.ts'
 import { ChatSnapshotBuilder } from '../src/client/conversation-nodes/chat-snapshot-builder.ts'
 import { presentationPolicyFor } from '../src/client/presentation-policy.ts'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
@@ -170,12 +171,10 @@ const compaction = (over: Partial<CompactionSummaryNode> = {}): CompactionSummar
   ...over,
 })
 
-/** Empty sessions-list hook for the global standard-kit seat. */
-function emptySessions() {
-  const store = createSnapshotStore<SessionListState>(
+function sessionListStore(init: Partial<SessionListState> = {}) {
+  return createSnapshotStore<SessionListState>(
     { ids: [], byId: {}, archivedById: {}, current: undefined, phase: 'ready',
-      state: 'idle', error: null, subagentsByParent: {}, jobsBySession: {}, observedJobs: {}, currentAddress: undefined })
-  return bindSnapshotSelector(store)
+      state: 'idle', error: null, subagentsByParent: {}, jobsBySession: {}, observedJobs: {}, currentAddress: undefined, ...init })
 }
 
 function emptyWorkspaces() {
@@ -257,7 +256,9 @@ function ToolDisclosureProbe({ tool, useDisclosureReset }: {
   )
 }
 
-function makeHarness(init?: Partial<ConversationSnapshot>) {
+function makeHarness(init?: Partial<ConversationSnapshot>, controls?: Partial<Pick<ChatViewSlotProps,
+  'useSessions' | 'useInput' | 't'
+>>) {
   const { set, source } = makeSource(init)
   const openDetails = vi.fn<(t: SelectionTarget) => void>()
   const openFile = vi.fn<(path: string) => Promise<void>>().mockResolvedValue(undefined)
@@ -387,7 +388,7 @@ function makeHarness(init?: Partial<ConversationSnapshot>) {
   const props: ChatViewSlotProps = {
     sessionId: SID,
     useSession: bindSnapshotSelector(source),
-    useSessions: emptySessions(),
+    useSessions: bindSnapshotSelector(sessionListStore()),
     useWorkspaces: emptyWorkspaces(),
     usePanelInfo: (() => { throw new Error('unused') }),
     useRemoteAccess: () => true,
@@ -428,6 +429,7 @@ function makeHarness(init?: Partial<ConversationSnapshot>) {
     },
     // Mirrors the real lookup chain (conversation namespace, then common).
     t,
+    ...controls,
   }
   const setSelection = (next: SelectionTarget | null): void => { chat.actions.select(next) }
   return {
@@ -595,7 +597,7 @@ describe('Focused Chat disclosures', () => {
       t,
       sessionId: SID,
       useSession: () => { throw new Error('unused') },
-      useSessions: emptySessions(),
+      useSessions: bindSnapshotSelector(sessionListStore()),
       useWorkspaces: emptyWorkspaces(),
       useProjection: () => undefined,
       useInput: () => { throw new Error('unused') },
@@ -867,6 +869,153 @@ describe('Chat node rendering', () => {
     expect(formatRunDuration(3_903_000, t)).toBe('1h 5m 3s')
   })
 
+})
+
+describe('Chat resource failures', () => {
+  const prompt = { ...user(2, '  原始请求\n  第二行', { kind: 'user' }), turn: 1 }
+  const entry = { id: SID, displayTitle: 'Session', running: false, blank: false, updatedAt: 1 }
+  const empty: InputState = { draft: '', draftRev: 7, phase: 'plain', imageIds: [], documentIds: [], occurrences: [], queue: [] }
+  const failure = (code = 'RESOURCE_SESSION_BUSY') => ({ ...turnError(8, code, 'private coordinator details'), step: 1 })
+
+  function showFailure(code?: string, init?: Partial<ConversationSnapshot>) {
+    const sessions = sessionListStore({ ids: [SID], byId: { [SID]: entry }, current: SID })
+    const input = createSnapshotStore(empty)
+    const h = makeHarness({
+      nodes: [prompt, failure(code)],
+      turnTimings: new Map([[1, { startTime: 1_000 }]]),
+      turnEnds: new Map([[1, 8]]),
+      ...init,
+    }, { useSessions: bindSnapshotSelector(sessions), useInput: bindSnapshotSelector(input) })
+    const insert = vi.spyOn(h.props.inputActions, 'insertText').mockReturnValue(true)
+    const submit = vi.spyOn(h.props.inputActions, 'submit')
+    const view = render(<h.ChatView {...h.props} />)
+    return { ...view, ...h, sessions, input, insert, submit }
+  }
+
+  it.each([
+    ['RESOURCE_SESSION_BUSY', '上级会话仍有模型调用', true],
+    ['RESOURCE_PREVIOUS_UNCERTAIN', '上级会话中有模型调用尚未确认结束', false],
+    ['RESOURCE_HOST_PRESSURE', '服务器资源紧张', true],
+    ['RESOURCE_QUEUE_FULL', '服务器的资源队列', true],
+    ['RESOURCE_USER_QUEUE_FULL', '你的资源队列', true],
+    ['RESOURCE_PROJECT_QUEUE_FULL', '当前项目的资源队列', true],
+    ['RESOURCE_QUEUE_BYTES_FULL', '排队请求的总大小', true],
+    ['RESOURCE_RUNTIME_QUEUE_FULL', '当前运行环境的资源队列', true],
+    ['RESOURCE_AUTHORITY_UNAVAILABLE', '重新登录', false],
+    ['RESOURCE_ADMISSION_TIMEOUT', '等待分配资源超时', true],
+    ['RESOURCE_DATABASE_BUSY', '数据库连接池', true],
+    ['RESOURCE_ACCOUNTING_UNCONFIRMED', '自动核对', false],
+    ['RESOURCE_ACCOUNTING_FAILED', '核对失败', false],
+    ['RESOURCE_ADMISSION_UNCERTAIN', '本次资源申请的结果尚未确认', false],
+    ['RESOURCE_ADMISSION_EXPIRED', '时间已超过上限', true],
+    ['RESOURCE_BUDGET_UNAVAILABLE', '运行环境可能正在重启', true],
+    ['RESOURCE_ADMISSION_REFUSED', '资源申请被拒绝', false],
+    ['RESOURCE_METADATA_TOO_LARGE', '请求大小限制', false],
+  ] as const)('shows localized guidance and a safe action for %s', (code, guidance, restore) => {
+    const view = showFailure(code)
+    expect(view.container.textContent).toContain(guidance)
+    expect(view.container.textContent).not.toContain('private coordinator details')
+    expect(view.getByText(code)).toBeTruthy()
+    expect(view.getByRole('button', { name: '复制诊断信息' })).toBeTruthy()
+    expect(view.queryByRole('button', { name: '填回原消息' }) !== null).toBe(restore)
+  })
+
+  it('only inserts the original text at the observed empty draft revision', () => {
+    const h = showFailure()
+    fireEvent.click(h.getByRole('button', { name: '填回原消息' }))
+    expect(h.insert).toHaveBeenCalledWith('  原始请求\n  第二行', { draftRev: 7, start: 0, end: 0 }, { onlyIfEmpty: true })
+    expect(h.submit).not.toHaveBeenCalled()
+    for (const draft of [
+      { ...empty, draft: 'existing' }, { ...empty, phase: 'submitting' as const },
+      { ...empty, imageIds: ['image' as InputState['imageIds'][number]] },
+      { ...empty, documentIds: ['doc' as InputState['documentIds'][number]] },
+    ]) {
+      act(() => { h.input.set(draft) })
+      expect(h.queryByText('填回原消息')).toBeNull()
+    }
+    act(() => { h.input.set({ ...empty, draftRev: 10 }) })
+    expect(h.getByText('填回原消息')).toBeTruthy()
+    act(() => { h.sessions.update((state) => { state.current = undefined }) })
+    expect(h.queryByText('填回原消息')).toBeNull()
+    act(() => { h.sessions.update((state) => {
+      state.current = SID
+      state.byId[SID] = { ...entry, executionRestriction: 'recovery-read-only' }
+    }) })
+    expect(h.queryByText('填回原消息')).toBeNull()
+  })
+
+  it('reports an intervening edit without falling back to replacement or submission', () => {
+    const h = showFailure()
+    h.insert.mockReturnValue(false)
+    fireEvent.click(h.getByText('填回原消息'))
+    expect(h.getByRole('alert').textContent).toContain('已保留当前草稿')
+    expect(h.submit).not.toHaveBeenCalled()
+  })
+
+  it('keeps diagnostics available without replaying busy or historical turns', () => {
+    const h = showFailure()
+    act(() => { h.set({ nodes: [] }) })
+    expect(h.queryByText('填回原消息')).toBeNull()
+    act(() => { h.set({ nodes: [prompt, failure()], running: true }) })
+    expect(h.queryByText('填回原消息')).toBeNull()
+    act(() => { h.set({ running: false, nodes: [prompt, failure(), command({ seq: 10 })] }) })
+    expect(h.queryByText('填回原消息')).toBeNull()
+    act(() => { h.set({
+      running: false, nodes: [prompt, failure(), assistant(12, 'next', 2)], turnEnds: new Map([[1, 8], [2, 13]]),
+    }) })
+    expect(h.queryByText('填回原消息')).toBeNull()
+    expect(h.getByText('复制诊断信息')).toBeTruthy()
+  })
+
+  it('asks the user to review actions for incomplete history, multiple steps, tools or non-plain messages', () => {
+    const h = showFailure()
+    for (const nodes of [
+      [failure()],
+      [prompt, { ...failure(), step: 2 }],
+      [prompt, toolResult(5, 'call', 'bash', 1), failure()],
+      [prompt, assistant(4, 'sent'), failure()],
+      [prompt, { ...prompt, seq: 3 }, failure()],
+      [{ ...prompt, source: { kind: 'user', participant: { displayName: 'Alex' } } }, failure()],
+      [{ ...prompt, source: { kind: 'user', documents: [{ docId: 'document' }] } }, failure()],
+      [{ ...prompt, content: [...prompt.content, { type: 'text' as const, text: 'document' }] }, failure()],
+      ...['/plan now', 'inspect @file', 'sk-' + 'abc123'.repeat(7)].map(text =>
+        [{ ...prompt, ...user(2, text, { kind: 'user' }) }, failure()]),
+    ]) {
+      act(() => { h.set({ nodes }) })
+      expect(h.queryByText('填回原消息')).toBeNull()
+      expect(h.getByText(/避免重复执行/)).toBeTruthy()
+    }
+  })
+
+  it('copies only the stable code, UTC time and turn coordinates and reports denied clipboard writes', async () => {
+    const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const h = showFailure()
+    const copy = h.getByRole('button', { name: '复制诊断信息' })
+    await act(async () => { fireEvent.click(copy) })
+    expect(h.getByText('复制失败')).toBeTruthy()
+    vi.useFakeTimers()
+    try {
+      await act(async () => { fireEvent.click(copy) })
+      expect(h.getByText('复制成功')).toBeTruthy()
+      act(() => { vi.advanceTimersByTime(4_000) })
+      expect(h.queryByText('复制成功')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(writeText).toHaveBeenCalledWith(JSON.stringify({
+      code: 'RESOURCE_SESSION_BUSY', time: '1970-01-01T00:00:08.000Z', turn: 1, step: 1,
+    }))
+  })
+
+  it('uses the same guidance in the automatic retry disclosure without manual retry controls', () => {
+    const attempt = { ...retry(3), failure: { code: 'RESOURCE_DATABASE_BUSY', message: 'private coordinator details' } }
+    const h = makeHarness({ nodes: [prompt, attempt] }, { t: makeTranslate(en, commonEn) })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.container.textContent).toContain('The resource database is busy')
+    expect(view.container.textContent).not.toContain(attempt.failure.message)
+    expect(view.queryByText('Restore message')).toBeNull()
+  })
 })
 
 describe('ChatView', () => {

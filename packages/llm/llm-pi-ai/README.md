@@ -187,6 +187,8 @@ Prepared Messages models implement `deepseek-web-search`; `openai-completions` m
 
 `openai-responses` models also implement `native-stream`. The parent adapter retains the endpoint, model and headers, resolves credentials after admission, disables response storage and reports separate uncached, cached and reasoning token counts. SSE parsing ends at the first completed or incomplete response, independently of network chunking and trailing frames. It bounds response bytes and refuses truncated or malformed streams. Event-writer failure cancels the provider body. This operation supports explicit API-key or configured protocol routes; provider-native OAuth is not projected onto it.
 
+When cancellation outlives the read, the adapter identifies outstanding provider-stream or HTTP response-body cleanup for the [model permit](../llm/README.md). A provider-stream acknowledgement also waits for observed response cancellations.
+
 Ordinary streams recheck runtime authorization in pi-ai’s payload callback before each provider endpoint attempt. A callback refusal retains the runtime failure code and prevents provider dispatch. Catalog routes and other protocols also check before entering pi-ai, where provider-native authentication may perform I/O.
 
 A route naming `apiKeyEnv` resolves its key through the Harness credential service and passes it as pi-ai’s highest-priority request override. Otherwise the `Models` collection uses the Harness-backed credential store and authentication context for stored or ambient provider authentication.

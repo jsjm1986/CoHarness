@@ -312,6 +312,23 @@ export class PostgresMaintenanceService {
   }
 
   /**
+   * Fence all organizations in the shared database while a 160 ledger advances to 161.
+   * @param client - coordinated migration transaction. Locks last until commit or rollback.
+   */
+  async verify160Upgrade(client: Queryable): Promise<void> {
+    await client.query('LOCK TABLE harness.organizations, harness.cluster_control, harness.compute_nodes, harness.instances IN SHARE MODE')
+    const organizations = await client.query<{ id: string }>('SELECT id FROM harness.organizations ORDER BY id')
+    if (!organizations.rows.some(row => row.id === this.context.organizationId)) {
+      throw new MaintenanceError(409, 'schema-160-upgrade-requires-configured-maintenance')
+    }
+    for (const { id } of organizations.rows) {
+      const state = await this.stateWithin(client, true, id)
+      if (state.mode !== 'maintenance') throw new MaintenanceError(409, 'schema-160-upgrade-requires-maintenance')
+      if (!state.writersQuiesced) throw new MaintenanceError(409, 'writers-not-quiesced')
+    }
+  }
+
+  /**
    * Read maintenance state and recent operations while retaining current administrator eligibility.
    * @param actor - authenticated administrator public number.
    * @returns the organization deployment state and its twenty newest operations.
@@ -322,8 +339,8 @@ export class PostgresMaintenanceService {
     }))
   }
 
-  private async stateWithin(queryable: Queryable, physicalIsolation = true): Promise<ClusterState> {
-    const control = await readControl(queryable, this.context.organizationId)
+  private async stateWithin(queryable: Queryable, physicalIsolation = true, organizationId = this.context.organizationId): Promise<ClusterState> {
+    const control = await readControl(queryable, organizationId)
     const nodes = await queryable.query<{
       id: string
       name: string
@@ -357,7 +374,7 @@ export class PostgresMaintenanceService {
          LIMIT 1
        ) observed ON true
        WHERE n.organization_id=$1 ORDER BY n.name`,
-      [this.context.organizationId],
+      [organizationId],
     )
     const epoch = BigInt(control.maintenance_epoch)
     let quiesced = true

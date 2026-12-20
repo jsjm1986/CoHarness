@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { displayFailureMessage, isSessionPersistenceFailureMessage } from '../src/client/sessions/failure-display.ts'
+import { displayFailureMessage, isSessionPersistenceFailureMessage, resourceFailure } from '../src/client/sessions/failure-display.ts'
 
 describe('displayFailureMessage', () => {
   it('keeps provider authentication guidance without credential details', () => {
@@ -15,6 +15,16 @@ describe('displayFailureMessage', () => {
 
   it('keeps unrelated failure copy intact', () => {
     expect(displayFailureMessage({ code: 'TOOL', message: 'tool failed' })).toBe('tool failed')
+    expect(displayFailureMessage('disconnected')).toBe('disconnected')
+    expect(displayFailureMessage({ code: 'OTHER' })).toBe('{"code":"OTHER"}')
     expect(isSessionPersistenceFailureMessage('tool failed')).toBe(false)
+  })
+
+  it('only projects recognized resource codes as display markers', () => {
+    expect(displayFailureMessage({ code: 'RESOURCE_SESSION_BUSY', message: 'private coordinator details' }))
+      .toBe('RESOURCE_SESSION_BUSY')
+    expect(resourceFailure('constructor')).toBeUndefined()
+    expect(resourceFailure('RESOURCE_FUTURE')).toBeUndefined()
+    expect(displayFailureMessage({ code: 'RESOURCE_FUTURE', message: 'app guidance' })).toBe('app guidance')
   })
 })

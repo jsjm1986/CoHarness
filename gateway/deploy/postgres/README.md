@@ -47,6 +47,21 @@ Migration [030](migrations/030_execution_identity.sql) stores runtime-scoped Ses
 
 Migration [096](migrations/096_execution_runtime_namespace.sql) includes the durable Runtime in Session and witness uniqueness and foreign keys. Independent Runtimes may retain equal original Host Session IDs. Inputs, scopes, relays and desktop confirmations inherit only the Session's recorded Runtime; unassigned historical records remain unassigned. The migration preserves existing input IDs, actor sets, hashes, timestamps and Session JSONL generations. Upgrade every Gateway sharing this database together; older writers do not understand the Runtime-qualified keys. See the [upgrade guide](../../../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/runtime-usage-execution-ownership/guide.md).
 
+Migration [160](migrations/160_resource_diagnostics.sql) adds per-cause scheduler refusal counts and timestamps transitions into uncertain occupation. Older uncertain rows keep an unknown start time. The existing registration function signature remains callable. The diagnostic overload returns the observed blocker and credit state. No age or heartbeat releases a permit.
+
+Migration [161](migrations/161_verification_hosts.sql) adds a separate inventory for verification machines and grants for specific projects and operators. New installations start with empty tables. New machines start disabled. The database prevents a registered compute node or ordinary SSH address from being reused for verification in the same organization. Revocation notifies the assigned node without disconnecting ordinary SSH sessions.
+
+## Upgrading from 160
+
+Before activating a release, run `pnpm run pg:deploy status` in the candidate Gateway directory with the target database and organization configured. At 160, ordinary startup and `pg:migrate` stop. Read the migration names and checksums, preserve a verified independent backup of the database and managed files, enter maintenance for every organization and wait for writer convergence. Use `pnpm run pg:deploy apply` only after all writers have stopped or are physically isolated. Confirm that status shows no pending SQL, drift or relocation. Verify both releases against that ledger before leaving maintenance.
+
+| Status | Effect of the coordinated apply |
+| --- | --- |
+| `migration_maintenance=resource` | Preserve 160 and its admission evidence. Install the empty verification tables at 161. |
+| `migration_maintenance=verification` and `migration_relocations=160->161` | Move the matching ledger row to 161 without repeating verification SQL. Retain its timestamp, machines and grants. Apply the missing resource SQL at 160 in the same transaction. |
+
+A mismatch in prior history, SQL identity, table inventory or required triggers blocks the transition. Inspect the package and the source ledger before retrying. Never edit an applied checksum to bypass the check. Both variants of encrypted governance packages use their own inventory. Reconstruction excludes machine grants and transient evidence. A 159 or 160 package requires a separate compatible backup for rollback.
+
 ## Import a Gateway SQLite snapshot
 
 Always import an online SQLite backup, not a copied live WAL database:
@@ -71,8 +86,6 @@ SQLite imports accept schema v7 and v9 without modifying the source. A v7 source
 Migrations [032](migrations/032_desktop_qualification.sql)–[042](migrations/042_webhook_repository_filter.sql) cover the managed-execution surfaces: desktop qualification policies and per-session confirmations (032/033), per-user terminal qualification policies and revocable terminal-session grants (034/035), webhook delivery receipts with intake windows (036), body-replay aliases binding every seen provider delivery id to one receipt (037), SSH target registration with per-user qualification policies and project sharing (038), administrator-managed webhook endpoints storing structured provider rules, the execution account and runtime target, intake limits, replay windows, and a write-only AES-256-GCM signing secret (039; it also adds the retained verified event payload used by administrator redispatch to `webhook_delivery_receipts`), session-recorded SSH target bindings that keep resumed sessions on the registered host and stop draft reservations from materializing under another target (040), the deployment control plane holding maintenance windows, writer-convergence epochs, an operation ledger, and the backup registry (041), and the endpoints' structured `owner/repo` repository filter (042). Qualification-policy changes ride the existing access-invalidation outbox so connected runtimes re-resolve without restart; webhook secrets decrypt only inside the Gateway and never appear in administrative views.
 
 Migration [159](migrations/159_desktop_owner_generations.sql) recovers the highest recorded Runtime generation for each user or project on each node from retained desktop grants and queued requests. For a bare node UUID, the organization in the resource key must match the node. The migration preserves any higher generation already recorded.
-
-Migration [160](migrations/160_verification_hosts.sql) adds a separate inventory for verification machines and grants for specific projects and operators. Both tables start empty. New machines start disabled. The database prevents a registered compute node or ordinary SSH address from being reused for verification in the same organization. Revocation notifies the assigned node without disconnecting ordinary SSH sessions.
 
 ## Gateway runtime and cutover
 

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/llm/README.md
 document:
-  en: 69c9e9b953012e0f7fc4a1551db37b20e90c99ee
-  zh: 41574b290a815f24bf1f916e9f51ed7ddcb470e7
+  en: 80852d55651c46cc30d0c4450c7183d6b95a37a9
+  zh: 85ce076aea385502211e7a2c39c0542d66abdbd9
 /:
   en: 860509fb08c860f4
   zh: b2c4448e8afc1f12
@@ -30,8 +30,8 @@ document:
   en: b48365ba1f5b2e95
   zh: 482004118f77e71c
 /deepseek-ai-dsh-llm/use-this-package/failures-and-recovery:
-  en: 0bd32b4a099b6f34
-  zh: 0055d43156c6e839
+  en: 1407d574920a35c7
+  zh: c381013be8723ace
 /deepseek-ai-dsh-llm/understand-the-implementation:
   en: 90cf789163fd2c6e
   zh: 7891d8ae18974b4f
@@ -42,8 +42,8 @@ document:
   en: 04db3e8b85a87c96
   zh: e53c9f039d67d60f
 /deepseek-ai-dsh-llm/understand-the-implementation/main-flow:
-  en: e159f05024861168
-  zh: 49b115720d717624
+  en: da72f8a2e6211e02
+  zh: bdd5bd373fada7e3
 /deepseek-ai-dsh-llm/understand-the-implementation/invariants:
   en: 0163a050239248e5
   zh: 885c95bedcbe2ff4

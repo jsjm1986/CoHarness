@@ -224,7 +224,9 @@ export class SdkParentControl {
       case '/resource/status': {
         const operation = this.resources.get(id)
         if (operation === undefined) return { state: 'finished' }
-        if (operation.failure !== undefined) return { state: 'failed', reason: operation.failure.reason }
+        if (operation.failure !== undefined) return {
+          state: 'failed', reason: operation.failure.reason, detailReason: operation.failure.detailReason,
+        }
         if (operation.controller.signal.aborted || operation.model?.controller.signal.aborted === true
           || operation.lease?.signal.aborted === true) return { state: 'cancelled' }
         if (operation.lease === undefined) return { state: 'waiting' }

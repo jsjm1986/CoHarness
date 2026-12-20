@@ -8,10 +8,11 @@ import {
   RESOURCE_ACTIVE_MODEL_CHECK_HEADER, RESOURCE_CHANGE_CURSOR_HEADER, RESOURCE_CHANGE_WAIT_TIMING_HEADER, RESOURCE_GRANT_AGE_HEADER,
   RESOURCE_INGRESS_TIMING_HEADER, RESOURCE_MESSAGE_MAX_BYTES, RESOURCE_PHASE_TIMING_HEADER,
   RESOURCE_POLL_MAX_OPERATIONS, RESOURCE_QUALIFIED_GRANT_HEADER,
-  resourceErrorSchema, resourceRegistrationSchema,
+  resourceErrorSchema, resourceFinishAckSchema, resourceRegistrationSchema,
   resourceStatusSchema, type ResourceOrigin, type ResourcePolicy, type ResourceStatus, type ResourceWireRequest,
 } from '@deepseek-ai/dsh-resource-budget/wire'
-import { readGatewayResponseJson, type GatewayRuntime } from './index.ts'
+import { GatewayResponseTooLargeError, readGatewayResponseJson, type GatewayRuntime } from './index.ts'
+import { admissionObservation, refusal, ResourceHttpError, ResourceTransportError, type AdmissionObservation } from './resource-failure.ts'
 import { recordModelResourceFinish } from './model-tail-timing.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 
@@ -104,7 +105,7 @@ function readCoordinatorTiming(
   } catch { /* Invalid optional timing data cannot influence admission. */ }
 }
 
-function reportTiming(timing: ModelResourceTiming, outcome: 'granted' | 'failed'): void {
+function reportTiming(timing: ModelResourceTiming, outcome: 'granted' | 'failed', entry?: Operation, error?: unknown): void {
   const round = (ms: number): number => Math.round(ms * 100) / 100
   const {
     operationId, originKind, startedAt, started, originMs, registrationWaitMs, submitMs, submitCalls, statusMs, statusCalls,
@@ -115,6 +116,10 @@ function reportTiming(timing: ModelResourceTiming, outcome: 'granted' | 'failed'
   try {
     console.info(`[model-resource-timing] ${JSON.stringify({
       operationId, ...(originKind === undefined ? {} : { originKind }), startedAt, outcome,
+      ...(error instanceof ResourceAdmissionError ? { admissionReason: error.reason, detailReason: error.detailReason,
+        retryable: error.retryable } : {}),
+      ...(entry === undefined ? {} : { refusalReason: entry.refusalReason, blocker: entry.observation.blocker,
+        pressure: entry.observation.pressure, phase: entry.phase }),
       elapsedMs: round(performance.now() - started), originMs: round(originMs),
       registrationWaitMs: round(registrationWaitMs), submitMs: round(submitMs), submitCalls,
       statusMs: round(statusMs), statusCalls, lastStatusOperationId, queuedResponses, pollWaitMs: round(pollWaitMs),
@@ -135,12 +140,14 @@ function reportFinishTiming(
   elapsedMs: number,
   phases?: [number, number, number],
   ingress?: [number, number],
+  failure?: ResourceAdmissionError,
 ): void {
   const round = (ms: number): number => Math.round(ms * 100) / 100
   const { operationId, originKind, outcome, retry } = observation
   try {
     console.info(`[model-resource-finish-timing] ${JSON.stringify({
       operationId, originKind, outcome, startedAt, acknowledged, ...(retry ? { retry: true } : {}), elapsedMs: round(elapsedMs),
+      ...(failure === undefined ? {} : { admissionReason: failure.reason, detailReason: failure.detailReason }),
       ...(phases === undefined ? {} : { gatewayHandlerBearerMs: round(phases[0]), gatewayTransactionMs: round(phases[2]) }),
       ...(ingress === undefined ? {} : { gatewayIngressBearerMs: round(ingress[0]), gatewayWriteAdmissionMs: round(ingress[1]) }),
     })}`)
@@ -166,6 +173,11 @@ interface Operation {
   readonly timing: ModelResourceTiming | undefined
   bytes: number
   request?: ResourceWireRequest
+  observation: AdmissionObservation
+  phase: 'origin' | 'registration' | 'request' | 'confirmation' | 'poll'
+  refusalReason?: Extract<ResourceStatus, { state: 'refused' }>['reason']
+  lastPollError?: ResourceAdmissionError | undefined
+  withdrawing?: Promise<void>
   changeCursor?: string | undefined
   qualifiedGrant?: true | undefined
   attempted: boolean
@@ -178,10 +190,27 @@ interface Operation {
   completion: Promise<void>
 }
 
-class ResourceHttpError extends Error {
-  constructor(readonly status: number, readonly code: string) {
-    super('Resource coordinator rejected the operation.')
+function admissionExpiry(entry: Operation): ResourceAdmissionError {
+  const operationId = entry.id
+  if (entry.lastPollError !== undefined) return entry.lastPollError
+  const { pressure } = entry.observation
+  if (pressure === 'memory' || pressure === 'event-loop' || pressure === 'cpu') {
+    return new ResourceAdmissionError('expired', 'The node reported high resource pressure while waiting for capacity. Try again later.',
+      { operationId, detailReason: 'host-pressure' })
   }
+  return new ResourceAdmissionError('expired', 'Resource admission expired. Try again later.', { operationId })
+}
+
+function metadataLimit(size: number, operationId: ResourceOperationId): ResourceAdmissionError {
+  return size > RESOURCE_MESSAGE_MAX_BYTES
+    ? new ResourceAdmissionError('refused', 'Resource metadata exceeds the protocol byte limit.', { operationId, detailReason: 'metadata-too-large' })
+    : new ResourceAdmissionError('refused', 'The Runtime resource metadata queue is full. Try again later.', { operationId, detailReason: 'queue-bytes' })
+}
+
+function statusOf(value: unknown, operationId: ResourceOperationId): ResourceStatus {
+  const parsed = resourceStatusSchema.safeParse(value)
+  if (!parsed.success) throw new ResourceAdmissionError('unavailable', 'Invalid resource coordinator status.', { operationId })
+  return parsed.data
 }
 
 function cancellation(signal: AbortSignal): ResourceAdmissionError {
@@ -225,6 +254,8 @@ export class GatewayResourceBudget extends ResourceBudget {
   }
   private readonly lifetime = new AbortController()
   private readonly operations = new Map<ResourceOperationId, Operation>()
+  // An uncertain acknowledgement retires the local operation before its owner can confirm a late release.
+  private readonly pendingReleases = new Set<Operation>()
   private readonly work = new Set<Promise<void>>()
   private policy: ResourcePolicy | undefined
   private nextSequence = 1
@@ -233,6 +264,8 @@ export class GatewayResourceBudget extends ResourceBudget {
   private pollWork: Promise<void> | undefined
   private pollTimer: ReturnType<typeof setTimeout> | undefined
   private initialized = false
+  private readonly recovering = new Set<Operation>()
+  private terminalFailure: ResourceAdmissionError | undefined
   private closed = false
   private bytes = 0
   private shutdownDeadline: number | undefined
@@ -286,14 +319,21 @@ export class GatewayResourceBudget extends ResourceBudget {
 
   private async acquireForCaller(caller: Context, request: ResourceRequest): Promise<ResourceLease> {
     const policy = this.policy
+    if (this.terminalFailure !== undefined) throw this.terminalFailure
+    if (this.recovering.size > 0) throw this.paused()
     if (!this.initialized || this.closed || policy === undefined) throw new ResourceAdmissionError('unavailable', 'Resource admission is unavailable.')
     if (request.signal?.aborted === true) throw cancellation(request.signal)
     const initialBytes = Buffer.byteLength(JSON.stringify({ kind: request.kind, sessionId: request.sessionId, origin: request.origin }))
-    if ([...this.operations.values()].filter(entry => !entry.delivered).length >= policy.maxQueued
-      || this.bytes + initialBytes > policy.maxQueuedBytes) throw new ResourceAdmissionError('refused', 'The Runtime resource queue is full.')
+    const operationId = randomUUID() as ResourceOperationId
+    if (initialBytes > RESOURCE_MESSAGE_MAX_BYTES || this.bytes + initialBytes > policy.maxQueuedBytes) {
+      throw metadataLimit(initialBytes, operationId)
+    }
+    if ([...this.operations.values()].filter(entry => !entry.delivered).length >= policy.maxQueued) {
+      throw new ResourceAdmissionError('refused', 'The Runtime resource queue is full. Try again later.',
+        { operationId, detailReason: 'runtime-queue-full' })
+    }
     const controller = new AbortController()
     const result = deferred<ResourceLease>(), done = deferred<void>()
-    const operationId = randomUUID() as ResourceOperationId
     const timing: ModelResourceTiming | undefined = request.kind === 'model' && this.owner.runtime.modelTimings ? {
       operationId, startedAt: Date.now(), started: performance.now(), originMs: 0, registrationWaitMs: 0,
       submitMs: 0, submitCalls: 0, statusMs: 0, statusCalls: 0, queuedResponses: 0, pollWaitMs: 0,
@@ -310,7 +350,7 @@ export class GatewayResourceBudget extends ResourceBudget {
       if (entry.completed || entry.controller.signal.aborted) throw cancellation(entry.controller.signal)
       const size = Buffer.byteLength(JSON.stringify({ requestId: entry.id, sequence: this.nextSequence, kind: entry.kind, origin: value }))
       if (size > RESOURCE_MESSAGE_MAX_BYTES || this.bytes - entry.bytes + size > policy.maxQueuedBytes) {
-        throw new ResourceAdmissionError('refused', 'The Runtime resource metadata queue is full.')
+        throw metadataLimit(size, entry.id)
       }
       this.bytes += size - entry.bytes
       entry.bytes = size
@@ -323,7 +363,8 @@ export class GatewayResourceBudget extends ResourceBudget {
       id: operationId, kind: request.kind, controller, result, done, origin,
       signal: AbortSignal.any([this.lifetime.signal, controller.signal, ...request.signal === undefined ? [] : [request.signal]]),
       detach: () => { request.signal?.removeEventListener('abort', onAbort) },
-      timer: setTimeout(() => { controller.abort(new ResourceAdmissionError('expired', 'Resource admission expired.')) }, policy.maxWaitMs),
+      timer: setTimeout(() => { controller.abort(admissionExpiry(entry)) }, policy.maxWaitMs),
+      phase: 'origin', observation: {},
       bytes: initialBytes, timing, attempted: false, registered: false, delivered: false, completed: false,
       quiescent: false, retryingCompletion: false,
       completion: Promise.resolve(),
@@ -342,7 +383,7 @@ export class GatewayResourceBudget extends ResourceBudget {
       reportTiming(timing, 'granted')
       return lease
     }, (error: unknown) => {
-      reportTiming(timing, 'failed')
+      reportTiming(timing, 'failed', entry, error)
       throw error
     })
   }
@@ -352,6 +393,8 @@ export class GatewayResourceBudget extends ResourceBudget {
       await abortable(entry.origin, entry.controller.signal)
       if (entry.completed) return
       if (entry.timing !== undefined) entry.timing.registrationReady = performance.now()
+      entry.phase = 'registration'
+      if (this.recovering.size > 0) throw this.paused()
       this.registrations.add(entry)
       if (!this.registering) this.track(this.drainRegistrations().catch((error: unknown) => { this.failClosed(error) }))
     } catch (error) {
@@ -378,7 +421,8 @@ export class GatewayResourceBudget extends ResourceBudget {
     const principal = runtime.interactive()
     if (request.origin === 'interactive') {
       if (principal === undefined || principal.claims.purpose === 'archive-read') {
-        throw new ResourceAdmissionError('unavailable', 'Resource admission requires a live interactive caller.')
+        throw new ResourceAdmissionError('unavailable', 'Resource admission requires a live interactive caller.',
+          { detailReason: 'authority-unavailable' })
       }
       return { kind: 'principal', assertion: principal.assertion }
     }
@@ -392,11 +436,13 @@ export class GatewayResourceBudget extends ResourceBudget {
     const agent = request.sessionId === undefined ? agents?.currentInitiator() : agents?.get(request.sessionId)
     const sessionId = request.sessionId ?? agent?.id
     if (sessionId !== undefined) {
-      if (authority === undefined) throw new ResourceAdmissionError('unavailable', 'The resource execution origin is unavailable.')
+      if (authority === undefined) throw new ResourceAdmissionError('unavailable', 'The resource execution origin is unavailable.',
+        { detailReason: 'authority-unavailable' })
       const scope = agent === undefined ? await authority.captureSession(sessionId) : authority.capture(agent)
       return { kind: 'session', sessionId, ...(scope.scopeId === undefined ? {} : { scopeId: scope.scopeId }) }
     }
-    if (request.origin === 'execution') throw new ResourceAdmissionError('unavailable', 'Resource admission requires an executing Session.')
+    if (request.origin === 'execution') throw new ResourceAdmissionError('unavailable', 'Resource admission requires an executing Session.',
+      { detailReason: 'authority-unavailable' })
     return principal === undefined || principal.claims.purpose === 'archive-read'
       ? { kind: 'runtime' } : { kind: 'principal', assertion: principal.assertion }
   }
@@ -410,17 +456,19 @@ export class GatewayResourceBudget extends ResourceBudget {
       if (policy === undefined) throw new ResourceAdmissionError('unavailable', 'Resource admission has not initialized.')
       const origin = await abortable(entry.origin, entry.controller.signal)
       while (!entry.controller.signal.aborted && !this.closed) {
+        if (this.recovering.size > 0) throw this.paused()
+        entry.phase = 'request'
         const request: ResourceWireRequest = { requestId: entry.id, sequence: this.nextSequence, kind: entry.kind, origin }
         const size = Buffer.byteLength(JSON.stringify(request))
         if (size > RESOURCE_MESSAGE_MAX_BYTES || this.bytes - entry.bytes + size > policy.maxQueuedBytes) {
-          throw new ResourceAdmissionError('refused', 'The Runtime resource metadata queue is full.')
+          throw metadataLimit(size, entry.id)
         }
         this.bytes += size - entry.bytes
         entry.bytes = size
         entry.request = request
         entry.attempted = true
         let status: ResourceStatus
-        try { status = resourceStatusSchema.parse(await this.post('request', request, undefined, undefined, observation, entry)) } catch (error) {
+        try { status = statusOf(await this.post('request', request, undefined, undefined, observation, entry), entry.id) } catch (error) {
           if (error instanceof ResourceHttpError && (error.code === 'resource-request-conflict' || error.code === 'resource-sequence-gap')) {
             entry.attempted = false
             await this.resynchronize()
@@ -435,61 +483,71 @@ export class GatewayResourceBudget extends ResourceBudget {
         }
         entry.registered = true
         this.nextSequence = request.sequence + 1
-        entry.controller.signal.throwIfAborted()
-        if (!this.available()) { await this.cancel(entry); return }
+        if (status.state === 'refused' && status.reason !== 'authority-unavailable' && entry.observation.unreserved) {
+          entry.refusalReason = status.reason
+          entry.result.reject(refusal(status.reason, entry.observation, entry.id))
+          this.forget(entry)
+          return
+        }
         await this.acceptStatus(entry, request, status, entry.qualifiedGrant === true)
         return
       }
       throw cancellation(entry.controller.signal)
     } catch (error) {
       entry.result.reject(error)
-      if (entry.attempted) {
-        try {
-          await this.complete(entry, 'not-started')
-          if (!entry.registered) await this.resynchronize()
-        } catch (cleanupError) {
-          this.failClosed(cleanupError)
-        }
-      } else this.forget(entry)
+      if (entry.attempted) await this.cancel(entry)
+      else this.forget(entry)
     }
   }
 
-  private async resynchronize(): Promise<void> {
-    const result = resourceRegistrationSchema.parse(await this.post('register', {}))
+  private async resynchronize(signal?: AbortSignal): Promise<void> {
+    const result = resourceRegistrationSchema.parse(await this.post('register', {}, undefined, signal))
     this.nextSequence = result.nextSequence
     this.policy = result.policy
   }
 
   private async acceptStatus(entry: Operation, request: ResourceWireRequest, status: ResourceStatus, qualified = false): Promise<void> {
-    if (entry.completed || entry.delivered) return
+    if (entry.completed || entry.delivered || entry.withdrawing !== undefined) return
+    if (status.state === 'uncertain') {
+      // The exact operation has uncertain accounting. Only its executing owner can prove quiescence.
+      entry.result.reject(new ResourceAdmissionError('refused', 'Resource ownership is unconfirmed. Contact an administrator.',
+        { detailReason: 'uncertain', operationId: entry.id }))
+      this.forget(entry)
+      return
+    }
     if (entry.controller.signal.aborted || this.closed) { await this.cancel(entry); return }
     switch (status.state) {
       case 'active': {
         if (!qualified) {
+          entry.phase = 'confirmation'
           const scopedModel = request.kind === 'model' && request.origin.kind === 'session' && request.origin.scopeId !== undefined
           const response = await this.post(scopedModel ? 'confirm-active-model' : 'statuses',
-            { operations: [{ sequence: request.sequence, requestId: entry.id }] }, undefined, undefined, observeSingle(entry.timing))
-          if (!Array.isArray(response) || response.length !== 1) throw new Error('invalid resource grant check')
-          await this.acceptStatus(entry, request, resourceStatusSchema.parse(response[0]), true)
+            { operations: [{ sequence: request.sequence, requestId: entry.id }] }, undefined,
+            entry.controller.signal, observeSingle(entry.timing), entry)
+          const checked = statusOf(Array.isArray(response) && response.length === 1 ? response[0] : undefined, entry.id)
+          await this.acceptStatus(entry, request, checked, true)
           return
         }
         entry.controller.signal.throwIfAborted()
         if (!this.available()) { await this.cancel(entry); return }
+        if (this.recovering.size > 0) { entry.result.reject(this.paused()); await this.cancel(entry); return }
         entry.delivered = true
         clearTimeout(entry.timer)
         entry.result.resolve({ operationId: entry.id, signal: entry.signal,
           release: (options) => {
-            const completion = this.release(entry)
+            const completion = this.reportCompletion(entry, 'quiescent')
             if (request.kind !== 'model' || !options?.deferAcknowledgement) return completion
             this.track(completion.catch((error: unknown) => {
-              this.ctx.logger.warn('Model resource completion could not be acknowledged.', { error })
+              this.ctx.logger.warn('Model resource completion could not be acknowledged.', { operationId: entry.id,
+                detailReason: error instanceof ResourceAdmissionError ? error.detailReason : undefined })
             }))
             return Promise.resolve()
           },
-          uncertain: () => this.complete(entry, 'uncertain') })
+          uncertain: () => this.reportCompletion(entry, 'uncertain') })
         return
       }
       case 'queued':
+        entry.phase = 'poll'
         if (entry.timing !== undefined) {
           entry.timing.queuedResponses += 1
           entry.timing.pollReady = performance.now()
@@ -497,12 +555,12 @@ export class GatewayResourceBudget extends ResourceBudget {
         this.schedulePoll()
         return
       case 'closed':
-        entry.result.reject(new ResourceAdmissionError('expired', 'Resource admission is no longer queued.'))
+        entry.result.reject(admissionExpiry(entry))
         this.forget(entry)
         return
-      case 'uncertain':
       case 'refused':
-        entry.result.reject(new ResourceAdmissionError('refused', 'Resource admission was refused.'))
+        entry.refusalReason = status.reason
+        entry.result.reject(refusal(status.reason, entry.observation, entry.id))
         await this.cancel(entry)
         return
     }
@@ -524,7 +582,9 @@ export class GatewayResourceBudget extends ResourceBudget {
     }, waiting.length === 1 && waiting[0]?.changeCursor !== undefined ? 0 : policy.sampleMs)
   }
 
-  private awaitingGrant(entry: Operation): boolean { return entry.registered && !entry.delivered && !entry.completed }
+  private awaitingGrant(entry: Operation): boolean {
+    return entry.registered && !entry.delivered && !entry.completed && entry.withdrawing === undefined
+  }
 
   private async poll(): Promise<void> {
     const waiting = [...this.operations.values()].flatMap(entry => this.awaitingGrant(entry)
@@ -548,18 +608,25 @@ export class GatewayResourceBudget extends ResourceBudget {
         }
         const response = await this.post(observed === undefined ? 'statuses' : 'confirm-active-model', {
           operations: batch.map(({ entry, request }) => ({ sequence: request.sequence, requestId: entry.id })),
-        }, undefined, observed?.controller.signal, observation, observed)
-        if (!Array.isArray(response) || response.length !== batch.length) throw new Error('invalid resource status batch')
+        }, undefined, observed?.controller.signal, observation, single)
+        if (!Array.isArray(response) || response.length !== batch.length) {
+          throw new ResourceAdmissionError('unavailable', 'Invalid resource coordinator status batch.')
+        }
         for (const [index, { entry, request }] of batch.entries()) {
+          entry.lastPollError = undefined
+          if (batch.length > 1) entry.observation = {}
           // Another operation's authorization can delay a batched grant.
-          try { await this.acceptStatus(entry, request, resourceStatusSchema.parse(response[index]), batch.length === 1) } catch (error) {
+          try { await this.acceptStatus(entry, request, statusOf(response[index], entry.id), batch.length === 1) } catch (error) {
             entry.result.reject(error)
             await this.cancel(entry)
           }
         }
       } catch (error) {
         if (error instanceof ResourceHttpError && error.status < 500) this.failClosed(error)
-        // Transport failure retains the original queue and its cancellation deadline.
+        // A later poll can still grant the original operation before its queue deadline.
+        else if (error instanceof ResourceAdmissionError) {
+          for (const { entry } of batch) entry.lastPollError = error
+        }
       } finally {
         for (const { entry } of batch) {
           if (!entry.completed && !entry.delivered && entry.timing?.queuedResponses && entry.timing.pollReady === undefined) {
@@ -570,17 +637,73 @@ export class GatewayResourceBudget extends ResourceBudget {
     }
   }
 
-  private async cancel(entry: Operation): Promise<void> {
-    if (entry.completed || entry.delivered) return
-    entry.result.reject(cancellation(entry.controller.signal))
-    try { await this.complete(entry, 'not-started') } catch (error) { this.failClosed(error) }
+  private paused(): ResourceAdmissionError {
+    return new ResourceAdmissionError('unavailable', 'Resource accounting is being checked. Wait before retrying.',
+      { detailReason: 'accounting-unconfirmed' })
   }
 
-  private async release(entry: Operation): Promise<void> {
-    entry.quiescent = true
-    const model = entry.kind === 'model'
+  private cancel(entry: Operation): Promise<void> {
+    if (entry.completed || entry.delivered) return Promise.resolve()
+    entry.result.reject(cancellation(entry.controller.signal))
+    clearTimeout(entry.timer)
+    if (this.closed) return this.complete(entry, 'not-started').catch(() => {
+      this.ctx.logger.warn('Unstarted resource cancellation was not confirmed during shutdown.', { operationId: entry.id })
+    })
+    return entry.withdrawing ??= this.withdraw(entry)
+  }
+
+  /** Fence a possibly committed registration before another sequence can be allocated. */
+  private async withdraw(entry: Operation): Promise<void> {
+    const { signal } = this.lifetime
+    const { requestTimeoutMs, cleanupTimeoutMs } = this.owner.config
+    let backoff = requestTimeoutMs
     try {
-      await this.complete(entry, 'quiescent', { retry: !model })
+      while (!this.closed) {
+        try {
+          const repairing = this.recovering.has(entry)
+          await this.complete(entry, 'not-started', { retry: false, signal, backgroundRetry: repairing })
+          // Only the serial registration owner can have an unconfirmed sequence.
+          if (!entry.registered) {
+            await this.resynchronize(signal)
+            if (this.nextSequence <= (entry.request?.sequence ?? 0)) {
+              throw new Error('Coordinator lost the cancelled resource sequence.')
+            }
+          }
+          return
+        } catch (error) {
+          if (signal.aborted) return
+          if (!(error instanceof ResourceTransportError || (error instanceof ResourceHttpError && error.status >= 500))) {
+            this.failClosed(error)
+            return
+          }
+          if (!this.recovering.has(entry)) {
+            this.recovering.add(entry)
+            this.ctx.logger.warn('Resource admission paused until cancellation is confirmed.', { operationId: entry.id })
+            for (const pending of this.operations.values()) {
+              if (!pending.attempted) pending.controller.abort(this.paused())
+            }
+          }
+          await delay(backoff, undefined, { signal, ref: false })
+          backoff = Math.min(backoff * 2, cleanupTimeoutMs)
+        }
+      }
+    } catch (error) {
+      if (!signal.aborted) this.failClosed(error)
+    } finally {
+      if (this.recovering.delete(entry) && !this.closed && this.recovering.size === 0) {
+        this.ctx.logger.info('Resource accounting confirmed. Admission resumed.')
+      }
+    }
+  }
+
+  private async reportCompletion(entry: Operation, outcome: 'quiescent' | 'uncertain'): Promise<void> {
+    const model = entry.kind === 'model'
+    if (outcome === 'quiescent') {
+      entry.quiescent = true
+      if (model && !this.closed && entry.acknowledged !== 'quiescent') this.pendingReleases.add(entry)
+    }
+    try {
+      await this.complete(entry, outcome, { retry: !model })
     } catch (error) {
       if (!model || this.closed || (error instanceof ResourceHttpError && error.status < 500)) throw error
       if (entry.retryingCompletion) return
@@ -591,12 +714,14 @@ export class GatewayResourceBudget extends ResourceBudget {
 
   private async retryModelCompletion(entry: Operation): Promise<void> {
     const signal = this.lifetime.signal
-    this.ctx.logger.warn('Model resource completion is awaiting acknowledgement.')
+    this.ctx.logger.warn('Model resource completion is awaiting acknowledgement.', { operationId: entry.id })
+    let backoff = this.owner.config.requestTimeoutMs
     try {
       for (;;) {
-        await delay(this.owner.config.requestTimeoutMs, undefined, { signal, ref: false })
+        await delay(backoff, undefined, { signal, ref: false })
+        backoff = Math.min(backoff * 2, this.owner.config.cleanupTimeoutMs)
         try {
-          await this.complete(entry, 'quiescent', { signal, retry: false, backgroundRetry: true })
+          await this.complete(entry, entry.quiescent ? 'quiescent' : 'uncertain', { signal, retry: false, backgroundRetry: true })
           return
         } catch (error) {
           if (error instanceof ResourceHttpError && error.status < 500) {
@@ -636,10 +761,15 @@ export class GatewayResourceBudget extends ResourceBudget {
         try {
           await this.post('finish', { sequence: entry.request.sequence, requestId: entry.id, outcome }, until, signal, observation)
           entry.acknowledged = outcome
+          if (outcome === 'quiescent') this.pendingReleases.delete(entry)
           this.forget(entry)
           return
         } catch (error) {
-          if (!retry || (error instanceof ResourceHttpError && error.status < 500) || Date.now() >= until || signal?.aborted) throw error
+          if (error instanceof ResourceHttpError && error.status < 500) {
+            if (outcome === 'quiescent') this.pendingReleases.delete(entry)
+            throw error
+          }
+          if (!retry || Date.now() >= until || signal?.aborted) throw error
           const retryMs = Math.min(this.policy?.sampleMs ?? this.owner.config.requestTimeoutMs, Math.max(0, until - Date.now()))
           await delay(retryMs, undefined, { signal })
         }
@@ -671,7 +801,10 @@ export class GatewayResourceBudget extends ResourceBudget {
     this.closed = true
     this.initialized = false
     clearTimeout(this.pollTimer)
-    const error = new ResourceAdmissionError('unavailable', 'Resource accounting could not be confirmed.', { cause })
+    const error = new ResourceAdmissionError('unavailable', 'Resource accounting could not be confirmed. Contact an administrator.',
+      { cause, detailReason: 'accounting-failed' })
+    this.terminalFailure = error
+    this.ctx.logger.warn('Resource admission stopped. An administrator must check the Runtime.')
     this.lifetime.abort(error)
     for (const entry of this.operations.values()) entry.controller.abort(error)
   }
@@ -685,10 +818,13 @@ export class GatewayResourceBudget extends ResourceBudget {
     this.shutdownDeadline = until
     for (const entry of this.operations.values()) {
       entry.controller.abort(new ResourceAdmissionError('unavailable', 'Resource admission is stopping.'))
+      if (entry.withdrawing !== undefined) this.track(this.cancel(entry))
     }
     const finished = Promise.all([...this.operations.values()].map(entry => entry.done.promise))
     await settleBefore(finished, until - this.owner.config.requestTimeoutMs)
-    await Promise.allSettled([...this.operations.values()].map(entry => this.complete(entry,
+    const remaining = new Set([...this.operations.values(), ...this.pendingReleases])
+    this.pendingReleases.clear()
+    await Promise.allSettled([...remaining].map(entry => this.complete(entry,
       entry.quiescent ? 'quiescent' : entry.delivered ? 'uncertain' : 'not-started', { deadline: until })))
     await settleBefore(Promise.allSettled([...this.work]), until)
     this.shutdownDeadline = undefined
@@ -702,8 +838,10 @@ export class GatewayResourceBudget extends ResourceBudget {
     const route = confirmingModel ? 'statuses' : action
     const timeout = Math.min(this.owner.config.requestTimeoutMs,
       deadline === undefined ? this.owner.config.requestTimeoutMs : deadline - Date.now())
-    if (timeout <= 0) throw new ResourceAdmissionError('unavailable', 'Resource accounting deadline expired.')
-    const signal = upstream === undefined ? AbortSignal.timeout(timeout) : AbortSignal.any([upstream, AbortSignal.timeout(timeout)])
+    const id = observed?.id ?? observation?.operationId
+    if (timeout <= 0) throw new ResourceTransportError(true, undefined, id)
+    const timer = AbortSignal.timeout(timeout)
+    const signal = upstream === undefined ? timer : AbortSignal.any([upstream, timer])
     const body = JSON.stringify(value)
     if (Buffer.byteLength(body) > RESOURCE_MESSAGE_MAX_BYTES) throw new ResourceAdmissionError('refused', 'Resource metadata exceeds the protocol byte limit.')
     const started = observation === undefined ? undefined : performance.now()
@@ -712,6 +850,7 @@ export class GatewayResourceBudget extends ResourceBudget {
     if (observed !== undefined) observed.changeCursor = undefined
     let response: Response | undefined
     let acknowledged = false
+    let failure: ResourceAdmissionError | undefined
     try {
       response = await this.owner.runtime.request(`/internal/runtime/resources/${route}`, {
         method: 'POST', headers: { 'content-type': 'application/json',
@@ -722,7 +861,16 @@ export class GatewayResourceBudget extends ResourceBudget {
       const payload = await readResourceResponse(response, signal)
       if (!response.ok) {
         const error = resourceErrorSchema.safeParse(payload)
-        throw new ResourceHttpError(response.status, error.success ? error.data.error : 'resource-response')
+        throw new ResourceHttpError(response.status, error.success ? error.data.error : 'resource-response', id)
+      }
+      if (action === 'finish' && (response.status !== 200 || !resourceFinishAckSchema.safeParse(payload).success)) {
+        throw new ResourceHttpError(response.status, 'resource-response', id)
+      }
+      if (observed !== undefined) {
+        const status: unknown = Array.isArray(payload) ? payload[0] : payload
+        if (status !== null && typeof status === 'object' && 'state' in status && (status.state === 'refused' || status.state === 'queued')) {
+          observed.observation = admissionObservation(response.headers)
+        }
       }
       const change = response.headers.get(RESOURCE_CHANGE_CURSOR_HEADER)
       if (observed !== undefined && change !== null && /^[a-f0-9-]{36}\.\d{1,16}$/u.test(change)) observed.changeCursor = change
@@ -734,13 +882,23 @@ export class GatewayResourceBudget extends ResourceBudget {
       }
       acknowledged = true
       return payload
+    } catch (error) {
+      if (signal.aborted) failure = timer.aborted && signal.reason === timer.reason
+        ? new ResourceTransportError(true, error, id) : cancellation(signal)
+      else if (error instanceof ResourceAdmissionError) failure = error
+      else if (error instanceof TypeError || error instanceof DOMException) {
+        failure = new ResourceTransportError(error.name === 'TimeoutError', error, id)
+      } else if ((error instanceof SyntaxError || error instanceof GatewayResponseTooLargeError) && response !== undefined) {
+        failure = new ResourceHttpError(response.status, 'resource-response', id)
+      }
+      throw failure ?? error
     } finally {
       if (started !== undefined && startedAt !== undefined && observation !== undefined && 'outcome' in observation) {
         const finishedPerf = performance.now()
         const elapsedMs = finishedPerf - started
         const phases = readCoordinatorTiming(response, RESOURCE_PHASE_TIMING_HEADER, 3)
         const ingress = readCoordinatorTiming(response, RESOURCE_INGRESS_TIMING_HEADER, 2)
-        reportFinishTiming(observation, startedAt, acknowledged, elapsedMs, phases, ingress)
+        reportFinishTiming(observation, startedAt, acknowledged, elapsedMs, phases, ingress, failure)
         if (observation.sessionId !== undefined) {
           try {
             recordModelResourceFinish(this.owner.runtime, {
