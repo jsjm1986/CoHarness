@@ -773,7 +773,7 @@ export interface MigrationApplyOptions {
   /** Verify quiescence and retain the maintenance fence in the legacy push upgrade transaction. */
   verifyPushUpgrade?: (client: Queryable) => Promise<void>
   /** Verify the installed 160 schema and hold the maintenance fence. A push-only callback cannot authorize this transition. */
-  verify160Upgrade?: (client: Queryable, source: 'resource' | 'verification') => Promise<void>
+  verify160Upgrade?: (client: Queryable, source: 'resource' | 'verification', appliedSql: string) => Promise<void>
 }
 
 /** Outcome of an applied governance migration sequence. */
@@ -829,7 +829,7 @@ export async function runMigrations(pool: Pool, directory: string, options?: Mig
       const { source } = upgrade
       const check160 = options?.verify160Upgrade
       const verify = source === 'push' ? options?.verifyPushUpgrade
-        : check160 === undefined ? undefined : (tx: Queryable) => check160(tx, source)
+        : check160 === undefined ? undefined : (tx: Queryable) => check160(tx, source, migrations[source === 'resource' ? 159 : 160]!.sql)
       if (verify === undefined) throw new Error('PostgreSQL ' + upgrade.source + ' migration ledger requires coordinated deploy-apply')
       applied.push(...await applyCoordinatedUpgrade(client, migrations, existing.rows, upgrade, verify))
       installed = upgrade.through

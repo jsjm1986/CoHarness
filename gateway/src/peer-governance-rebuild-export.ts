@@ -33,7 +33,14 @@ export async function verifyGovernanceRebuildSchema(db:Queryable,source160?:'res
     :governanceRebuildInventory(160,source160==='resource'?RESOURCE_160.checksum:VERIFICATION_160.checksum)!.dispositions
   const expected=dispositions.flatMap(row=>row.columns.map(column=>row.table+'.'+column.name)).sort()
   if(actual.length!==expected.length||actual.some((row,index)=>row.table_name+'.'+row.column_name!==expected[index]))invalid()
-  return new Map(actual.map(row=>[row.table_name+'.'+row.column_name,row.udt_name]))
+  const types=new Map(actual.map(row=>[row.table_name+'.'+row.column_name,row.udt_name]))
+  if(source160==='resource'&&(types.get('node_resource_requests.uncertain_since')!=='timestamptz'||types.get('node_resource_state.rejections')!=='jsonb'))invalid()
+  if(source160==='verification'){
+    const host={id:'uuid',organization_id:'uuid',node_id:'uuid',public_id:'int8',revision:'int8',enabled:'bool',host:'text',configuration:'jsonb'}
+    if(Object.entries(host).some(([column,type])=>types.get('verification_hosts.'+column)!==type)
+      ||actual.some(row=>row.table_name==='verification_host_grants'&&row.udt_name!=='uuid'))invalid()
+  }
+  return types
 }
 
 function scope(table:GovernanceRebuildTable):{join:string;where:string}{

@@ -331,6 +331,20 @@ it.skipIf(databaseUrl === undefined).each(['resource', 'verification'] as const)
       await pool.query('ALTER TABLE harness.' + trigger + ' DISABLE TRIGGER ' + name)
       await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('lacks required admission triggers') })
       await pool.query('ALTER TABLE harness.' + trigger + ' ENABLE TRIGGER ' + name)
+      const routine = verification ? 'separate_verification_host' : 'mark_resource_uncertain'
+      const definition = (await pool.query<{ sql: string }>('SELECT pg_get_functiondef($1::regprocedure) AS sql', ['harness.' + routine + '()'])).rows[0]!.sql
+      await pool.query('CREATE OR REPLACE FUNCTION harness.' + routine + "() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'")
+      await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('admission function mismatch') })
+      await pool.query(definition)
+      const index = verification ? 'verification_host_address' : 'node_resource_nested'
+      await pool.query('ALTER INDEX harness.' + index + ' RENAME TO displaced_index')
+      await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('admission index mismatch') })
+      await pool.query('ALTER INDEX harness.displaced_index RENAME TO ' + index)
+      const alter = 'ALTER TABLE harness.' + trigger + ' ALTER COLUMN ' + (verification ? 'revision' : 'uncertain_since') + ' TYPE '
+      await pool.query(alter + (verification ? 'numeric' : 'timestamp'))
+      await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('governance-schema-unreviewed') })
+      await pool.query(alter + (verification ? 'bigint' : 'timestamptz'))
+      expect((await pool.query(ledger)).rows).toEqual(original)
       for (const version of [159, 160]) {
         await pool.query("UPDATE harness.schema_migrations SET checksum=repeat('0',64) WHERE version=$1", [version])
         expect((await migrationPlan(pool, candidate)).drifted).toContain(version)

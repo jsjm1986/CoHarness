@@ -21,7 +21,7 @@ import {
   runMigrations,
 } from '../src/postgres/database.ts'
 import { verifyGovernanceRebuildSchema } from '../src/peer-governance-rebuild-export.ts'
-import { verify160Triggers } from '../src/postgres/migration-160.ts'
+import { verify160Objects } from '../src/postgres/migration-160.ts'
 import { PostgresBackupService } from '../src/postgres/backup-service.ts'
 import { acquireDeploymentDataLock } from '../src/postgres/deployment-lock.ts'
 import { adoptDeploymentInventory } from '../src/postgres/deployment-data.ts'
@@ -187,7 +187,7 @@ try {
       : await maintenance.logOperation('apply', 'running', null, {})
     try {
       const result = await runMigrations(pool, cfg.deployMigrationsDir, {
-        verify160Upgrade: async (client, source) => {
+        verify160Upgrade: async (client, source, appliedSql) => {
           if (maintenance !== undefined) {
             await maintenance.verify160Upgrade(client)
           } else {
@@ -196,8 +196,8 @@ try {
               throw new MaintenanceError(409, 'schema-160-upgrade-requires-configured-maintenance')
             }
           }
+          await verify160Objects(client, source, appliedSql)
           await verifyGovernanceRebuildSchema(client, source)
-          await verify160Triggers(client, source)
         },
         verifyPushUpgrade: async client => {
           if (maintenance !== undefined) {

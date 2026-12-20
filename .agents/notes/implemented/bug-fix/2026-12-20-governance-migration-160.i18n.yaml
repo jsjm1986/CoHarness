@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-20-governance-migration-160.md
 document:
-  en: 2516900acb7cb2cc9399bbda656b03144264918e
-  zh: d186bcae3bf3bb7a1c80c5510dfcf69913376cc4
+  en: 332b3f508e26b7361f41c1510bda7ff96d83288b
+  zh: 707b2c030f4a195be21faf107fafe87f43b6619d
 /agent-note-preserve-both-postgresql-histories-at-migration-160:
   en: 07a8c220da8e2c65
   zh: 84e40f4b065b9b04
@@ -12,8 +12,8 @@ document:
   en: 577276da9fea5b91
   zh: 1eed4ae018f7b01b
 /agent-note-preserve-both-postgresql-histories-at-migration-160/decision:
-  en: ac22152249517d19
-  zh: 99187270561e304f
+  en: 2d13e9efbebbf73d
+  zh: a9e56a1d23e49769
 /agent-note-preserve-both-postgresql-histories-at-migration-160/alternatives-considered:
   en: cfaccb80c864260f
   zh: 2c3e8ad3026a568c

@@ -60,7 +60,7 @@ Before activating a release, run `pnpm run pg:deploy status` in the candidate Ga
 | `migration_maintenance=resource` | Preserve 160 and its admission evidence. Install the empty verification tables at 161. |
 | `migration_maintenance=verification` and `migration_relocations=160->161` | Move the matching ledger row to 161 without repeating verification SQL. Retain its timestamp, machines and grants. Apply the missing resource SQL at 160 in the same transaction. |
 
-A mismatch in prior history, SQL identity, table inventory or required triggers blocks the transition. Inspect the package and the source ledger before retrying. Never edit an applied checksum to bypass the check. Both variants of encrypted governance packages use their own inventory. Reconstruction excludes machine grants and transient evidence. A 159 or 160 package requires a separate compatible backup for rollback.
+A mismatch in prior history, SQL identity, table inventory, field types, required triggers, routine bodies or admission index blocks the transition. Inspect the package and the source ledger before retrying. Never edit an applied checksum to bypass the check. Both variants of encrypted governance packages use their own inventory. Reconstruction excludes machine grants and transient evidence. A 159 or 160 package requires a separate compatible backup for rollback.
 
 ## Import a Gateway SQLite snapshot
 
