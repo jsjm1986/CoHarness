@@ -49,6 +49,12 @@ function harness(config: Config = {}, revoked?: AbortSignal) {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('Messages Files requests', () => {
+  it.each([
+    { fileUploadConcurrency: 0 }, { fileUploadMaxRetries: 1.5 }, { fileUploadRetryDelayMs: 2_147_483_648 },
+  ])('refuses invalid upload bounds before building a request: %j', (config) => {
+    expect(() => resolveAdapterOptions(config)).toThrow(Object.keys(config)[0])
+  })
+
   it.each(['MODEL_FORBIDDEN', 'MODEL_POLICY_UNAVAILABLE'] as const)('does not replace a Files %s refusal with inline inference', async (code) => {
     const h = harness()
     const refusal = new LlmError('Model authorization changed.', code)

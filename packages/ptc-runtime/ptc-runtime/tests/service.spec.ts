@@ -56,6 +56,7 @@ describe('PtcRuntime service seam', () => {
     expect(runtime.retainsState).toBe(false)
     expect(runtime.executionInstructions).toBe('')
     expect(runtime.timeout).toBeUndefined()
+    expect(() => runtime.registerEnvironmentInitializer('const seed = 1')).toThrow('environment initialization is unsupported')
     await expect(runtime.release({})).resolves.toBeUndefined()
 
     const calls: unknown[] = []

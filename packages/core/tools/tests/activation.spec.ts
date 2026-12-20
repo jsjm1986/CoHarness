@@ -6,10 +6,11 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { AgentToolRegistry, NativeToolRegistry, ToolCompositionError, defineTool, TOOL_ABORTED_BEFORE_DISPATCH, ToolActivationError } from '@deepseek-ai/dsh-tools'
 import type { ToolExecutionInput, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import { ToolEntries } from '../src/entries.ts'
 
 const TEST_MODEL_SELECTION = { provider: 'test', model: 'test' }
 const contexts: Context[] = []
@@ -208,6 +209,7 @@ it('tracks live per-Agent entries, denies future registrations and revokes remov
   source.register({ ...h.tool, name: 'later' })
   expect(h.ctx.tools.getAll(h.agent)).toEqual([])
   expect(() => { source.set(h.agent, ['missing']) }).toThrow('unregistered tool')
+  expect(() => { source.set(h.agent, ['missing', 'absent']) }).toThrow('unregistered tools "missing", "absent"')
   source.set(h.agent, [h.tool.name, 'later'])
   expect(source.get(h.tool.name, h.agent)).toBe(h.tool)
   expect(source.get(h.tool.name, {})).toBeUndefined()
@@ -230,6 +232,33 @@ it('rolls back ambiguous inclusions and cycles without removing the existing ent
   expect(() => registry.include(registry)).toThrow(ToolCompositionError)
   expect(() => h.ctx.tools.include(h.ctx.tools)).toThrow(ToolCompositionError)
   expect(h.ctx.tools.getAll()).toEqual([h.tool])
+})
+
+it('keeps distinct late definitions visible until their owner removes the ambiguity', async () => {
+  const { tool } = await setup()
+  const entries = new ToolEntries('the test registry')
+  const left = new NativeToolRegistry()
+  const right = new NativeToolRegistry()
+  const remove = entries.register(tool)
+  expect(() => entries.register(tool)).toThrow('already registered in the test registry')
+  entries.include(left)
+  const release = entries.include(right)
+  const duplicate = entries.include(left)
+  const long = { ...tool, description: 'x'.repeat(90) + '\nPrivate detail' }
+  const short = { ...tool, description: 'Second source' }
+  left.register(long)
+  right.register(short)
+  expect(entries.getAll()).toEqual([tool, long, short])
+  expect(() => entries.get(tool.name)).toThrow('"' + 'x'.repeat(79) + '…", "Second source"')
+  expect(() => entries.resolveAll()).toThrow(ToolCompositionError)
+  remove()
+  release()
+  expect(entries.resolveAll()).toEqual([long])
+  expect(entries.get(tool.name)).toBe(long)
+  duplicate()
+  expect(entries.getAll()).toEqual([long])
+  expect(() => entries.register(short)).toThrow(ToolCompositionError)
+  expect(entries.resolveAll()).toEqual([long])
 })
 
 it('isolates a late registry conflict to its call and never submits it for approval', async () => {
@@ -270,6 +299,43 @@ it('rejects a same-name replacement made while policy is running outside a model
   })
   expect((await h.execute()).error?.info?.code).toBe('UNKNOWN_TOOL')
   expect(h.calls()).toBe(0)
+})
+
+it('denies an unscoped call when an included tool starts conflicting during policy', async () => {
+  const h = await setup()
+  h.ctx.tools.register(h.tool)
+  const provider = new NativeToolRegistry()
+  h.ctx.tools.include(provider)
+  let checks = 0
+  h.ctx.on('tools/pre-execute', async (_exec, next) => {
+    checks++
+    provider.register({ ...h.tool, description: 'Private provider description' })
+    return next()
+  })
+  const call = () => executeToolFixture(h.ctx, {
+    callId: ToolCallId('unscoped'), name: h.tool.name, arguments: {}, signal: h.controller.signal,
+  })
+  const first = await call()
+  expect(first.error?.info?.code).toBe('INVALID_TOOL_COMPOSITION')
+  expect(first.error?.message).not.toContain('Private provider description')
+  expect((await call()).error?.info?.code).toBe('INVALID_TOOL_COMPOSITION')
+  expect(checks).toBe(1)
+  expect(h.calls()).toBe(0)
+})
+
+it.each([undefined, process.cwd()])('binds the Session SSH target to tool policy with directory %s', async (cwd) => {
+  const h = await setup()
+  const id = h.agent.id
+  const header = Session.create(id).header
+  const session = Session.create(id, undefined, { ...header, sshTarget: 17, ...cwd === undefined ? {} : { cwd } })
+  h.ctx.tools.register(h.tool)
+  const hosts: unknown[] = []
+  h.ctx.on('tools/pre-execute', async (exec, next) => {
+    hosts.push(exec.host)
+    return next()
+  })
+  expect((await h.execute({ agent: { ...h.agent, session } })).isError).toBe(false)
+  expect(hosts).toStrictEqual([cwd === undefined ? { id: '17' } : { id: '17', cwd }])
 })
 
 it('refuses one registry lookup failure before policy without hiding its cause', async () => {

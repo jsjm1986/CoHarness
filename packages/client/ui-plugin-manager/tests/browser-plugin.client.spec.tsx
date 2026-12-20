@@ -10,6 +10,8 @@ import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
 import { stubDeveloperTools, stubMutationScope, TestRemote, usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SettingsMirrorSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ClientEntryState } from '@deepseek-ai/dsh-client-modules/client'
+import type { PluginManagementCatalog } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ClientSessionContext, InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { createNavigationStore } from '../src/client/navigation-store.ts'
 import { apply, inject, NS, PANEL_ID } from '../src/client/index.ts'
 import { PluginManagerTitle } from '../src/client/PluginManagerTitle.tsx'
@@ -26,7 +28,8 @@ async function bench() {
   await ctx.plugin(SlotRegistry).await()
   const locale = new LocaleRuntime(ctx)
   ctx.provide('locale', locale)
-  const list = vi.fn(() => Promise.resolve({
+  type CatalogResult = { ok: true; value: PluginManagementCatalog } | { ok: false; error: Error }
+  const list = vi.fn<(_include: boolean, signal: AbortSignal) => Promise<CatalogResult>>(() => Promise.resolve({
     ok: true as const, value: { managementAvailable: true, manage: true, bundles: [], plugins: [] },
   }))
   const remote = new TestRemote(ctx)
@@ -82,6 +85,36 @@ function declare(slots: SlotRegistry): () => void {
 }
 
 describe('ui-plugin-manager browser plugin', () => {
+  it('limits localized plugin mentions to the current authorized inventory and retires the source on unload', async () => {
+    const b = await bench()
+    const release = vi.fn()
+    const registerSource = vi.fn<InputTriggerServiceContract['registerSource']>(() => release)
+    b.ctx.provide('inputTriggers', { registerSource })
+    const fiber = b.ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    await vi.waitFor(() => { expect(registerSource).toHaveBeenCalledOnce() })
+    const source = registerSource.mock.calls[0]![0]
+    const session: ClientSessionContext = { sessionId: 'target' as ClientSessionContext['sessionId'] }
+    const signal = new AbortController().signal
+    const read = () => source.candidates(session, { query: '', position: 'inline', drilled: false, signal })
+    const catalog: PluginManagementCatalog = {
+      managementAvailable: true, manage: true, plugins: [],
+      bundles: [{
+        name: '@team/example', installed: true, optional: false, removable: true, enabled: true,
+        rows: [], overrides: [], meta: { title: { en: 'Example', zh: '示例' } },
+      }],
+    }
+    b.list.mockResolvedValueOnce({ ok: true, value: catalog })
+    expect(await read()).toMatchObject([{ label: '示例', value: '@[示例](dsh-plugin:@team/example)' }])
+    expect(b.list).toHaveBeenCalledWith(false, signal)
+    b.list.mockResolvedValueOnce({ ok: true, value: { ...catalog, managementAvailable: false } })
+    expect(await read()).toEqual([])
+    b.list.mockResolvedValueOnce({ ok: false, error: new Error('denied') })
+    expect(await read()).toEqual([])
+    await fiber.dispose()
+    expect(release).toHaveBeenCalledOnce()
+  })
+
   it('resets bundle selection when leaving Plugins and releases its panel observer with the registration', async () => {
     const b = await bench()
     const removeRoot = declare(b.slots)

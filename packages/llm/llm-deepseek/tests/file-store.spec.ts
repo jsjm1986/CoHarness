@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { getEventListeners } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -97,9 +98,17 @@ describe('DeepSeekFileStore', () => {
       admissions += 1
       return request()
     }
-    const sameCaller = expect(store.ensureUploaded(VERSION, refusing, POLICY)).rejects.toBeInstanceOf(DispatchRefusal)
-    const second = store.ensureUploaded(VERSION, { ...CONNECTION, dispatchRequest: authorize }, POLICY)
-    release.resolve(undefined)
+    const sameSignal = new AbortController().signal
+    const nextSignal = new AbortController().signal
+    const sameCaller = expect(store.ensureUploaded(VERSION, refusing, POLICY, sameSignal)).rejects.toBeInstanceOf(DispatchRefusal)
+    const second = store.ensureUploaded(VERSION, { ...CONNECTION, dispatchRequest: authorize }, POLICY, nextSignal)
+    try {
+      // Both callers must be subscribed to the same in-flight upload before the owner refuses it.
+      await vi.waitFor(() => {
+        expect(getEventListeners(sameSignal, 'abort')).toHaveLength(1)
+        expect(getEventListeners(nextSignal, 'abort')).toHaveLength(1)
+      })
+    } finally { release.resolve(undefined) }
     await firstFailure
     await sameCaller
     await expect(second).resolves.toMatchObject({ uploaded: true })

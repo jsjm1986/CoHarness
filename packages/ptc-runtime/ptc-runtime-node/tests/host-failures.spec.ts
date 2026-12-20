@@ -36,6 +36,13 @@ function confinement(argv: string[]): ConfinedArgv {
 }
 
 describe('Node runtime host failures', () => {
+  it.each([42, 'unknown'])('refuses an image reference not issued by a binding (%s)', async (id) => {
+    const h = await setup()
+    h.onBoot(() => { h.emit({ t: 'q', m: 'image', a: [id] }) })
+    expect(await h.start()).toMatchObject({ output: [], error: { kind: 'protocol', message: 'invalid program image' } })
+    expect(h.terminate).toHaveBeenCalledOnce()
+  })
+
   it.each<[Config, string]>([
     [{ timeoutMs: 0 }, 'timeoutMs'],
     [{ maxPendingCalls: -1 }, 'maxPendingCalls'],

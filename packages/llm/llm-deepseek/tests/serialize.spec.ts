@@ -300,6 +300,14 @@ describe('Messages request conversion', () => {
     expect(body([createSystemMessage('old'), latest, user()]).system).toBe('part one and part two')
   })
 
+  it('preserves the blank line separating attributed sections in a system snapshot', () => {
+    const system = createMessage({ role: 'system', source: { kind: 'system-prompt', sections: [
+      { name: 'policy', state: 'active', order: 0, contentIndex: 0 },
+      { name: 'mode', state: 'active', order: 1, contentIndex: 1 },
+    ] }, content: [{ type: 'text', text: 'Read only.' }, { type: 'text', text: 'Review.' }] })
+    expect(body([system, user()]).system).toBe('Read only.\n\nReview.')
+  })
+
   it.each([[], [{ type: 'text' as const, text: '' }]].map(content => ({ content })))('clears earlier prompt snapshots with empty content %#', ({ content }) => {
     const cleared = createMessage({ role: 'system', source: { kind: 'system-prompt' }, content })
     const history = [createSystemMessage('old'), user(), cleared]

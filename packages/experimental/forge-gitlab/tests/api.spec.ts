@@ -50,6 +50,16 @@ describe('GitLab REST reads', () => {
     await expect(approvedFixture(fakeGlab(() => { throw new GlabTimeoutError('late') }).run).rest(HOST, 'user', controller.signal)).rejects.toThrow('stopped')
   })
 
+  it('preserves cancellation during a write even when the CLI reports a late timeout', async () => {
+    const controller = new AbortController()
+    const runner = fakeGlab(() => {
+      controller.abort(new Error('withdrawn'))
+      throw new GlabTimeoutError('late')
+    })
+    await expect(approvedFixture(runner.run).write(HOST, ['merge'], controller.signal)).rejects.toThrow('withdrawn')
+    expect(runner.calls).toHaveLength(1)
+  })
+
   it('reads text and its failures', async () => {
     await expect(approvedFixture(fakeGlab(() => output('a\nb')).run).restText(HOST, 'raw', signal)).resolves.toBe('a\nb')
     await expect(approvedFixture(fakeGlab(() => output('', 1, 'glab: 404 File Not Found (HTTP 404)')).run).restText(HOST, 'raw', signal))

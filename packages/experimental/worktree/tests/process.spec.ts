@@ -37,6 +37,30 @@ function rejectDoneOnTerminate(ctx: Context): void {
 }
 
 describe('streamed commands', () => {
+  it('classifies a deadline during executable lookup before any command starts', async () => {
+    const root = await repository()
+    disposers.push(() => rm(root, { recursive: true, force: true }))
+    const ctx = await harness(root)
+    disposers.push(() => ctx.fiber.dispose())
+    const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+    const lookup = vi.spyOn(ctx.subprocess, 'resolveExecutable').mockImplementationOnce((_command, _env, signal) =>
+      new Promise<never>((_resolve, reject) => {
+        signal!.addEventListener('abort', () => { reject(new Error('executable lookup cancelled')) }, { once: true })
+      }))
+    try {
+      const scan = scanCommand(
+        ctx, { timeoutMs: 20, graceMs: 1_000, maxOutputBytes: 1_024 }, ctx.sandboxPolicy.resolve(), root,
+        ['git', 'status'], new AbortController().signal, () => true,
+      )
+      await expect(scan).rejects.toMatchObject({ code: 'WORKTREE_TIMEOUT' })
+      await expect(scan).rejects.toThrow('20ms')
+      expect(spawn).not.toHaveBeenCalled()
+    } finally {
+      lookup.mockRestore()
+      spawn.mockRestore()
+    }
+  })
+
   it('returns the early answer when stopping rejects the outcome of an unacknowledged launch', async () => {
     const root = await repository()
     disposers.push(() => rm(root, { recursive: true, force: true }))

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { archiveIdle } from '../src/client/archive-idle.ts'
 import { derive, derivePair } from '../src/client/session-actions/derived.ts'
 import type {
-  SessionId, SessionListState, SessionSummary, WorkspaceId, WorkspaceView,
+  SessionId, SessionListState, SessionRuntimeTarget, SessionSummary, WorkspaceId, WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ArchivedFilter } from '../src/client/tree.ts'
 import {
@@ -836,6 +836,8 @@ describe('createWorkspaceViewStore', () => {
     store.actions.placeForkOrder('child', 'parent', ['here'], source)
     expect(store.getSnapshot().sessionOrderByAccount.here).toEqual(['one', 'parent'])
     store.actions.setOrderBy('manual')
+    store.actions.placeForkOrder('child', 'absent', ['here'], source)
+    expect(store.getSnapshot().sessionOrderByAccount.here).toEqual(['one', 'parent'])
     store.actions.placeForkOrder('child', 'parent', ['here'], source)
     expect(store.getSnapshot().sessionOrderByAccount.here).toEqual(['one', 'child', 'parent'])
     expect(store.getSnapshot().sessionOrderByAccount.other).toBeUndefined()
@@ -918,6 +920,25 @@ describe('workspace bulk archive', () => {
     items: [workspace('here', members), workspace('other', ['elsewhere'])],
     archivedSessionIds: [], pinnedSessionIds: [sid('pinned')], state: 'idle' as const,
     phase: 'ready' as const, error: null, baselinesReady: true, recentWorkspaceId: undefined,
+  })
+
+  it('only archives sessions owned by the runtime identified for a grouped workspace', async () => {
+    const sessions = list(
+      { ...summary('first', 1), runtime: { kind: 'personal', runtimeId: 'a' } as SessionRuntimeTarget },
+      { ...summary('last', 2), runtime: { kind: 'personal', runtimeId: 'b' } as SessionRuntimeTarget },
+      summary('unbound', 3),
+    )
+    const calls: SessionId[] = []
+    const run = (workspaceRuntimeIds: Record<string, string>) => archiveIdle(wid('here'), {
+      workspaces: () => ({
+        ...workspaces(), items: [workspace('here', ['first', 'last', 'unbound'])], computerGroups: [], workspaceRuntimeIds,
+      }),
+      sessions: () => sessions, drafts: () => [], signal: new AbortController().signal,
+      archive: async (id) => { calls.push(id) },
+    })
+    expect(await run({})).toEqual({ archived: 0, skipped: 3, failed: 0 })
+    expect(await run({ here: 'a' })).toEqual({ archived: 1, skipped: 2, failed: 0 })
+    expect(calls).toEqual(['first'])
   })
 
   it('checks activity and visibility after each write, continuing after a Host refusal without disclosing details', async () => {

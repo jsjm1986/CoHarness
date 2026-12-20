@@ -68,6 +68,33 @@ function call(ctx: Context, name: string, args: unknown, agent?: Agent) {
 }
 
 describe('MCP resource tools', () => {
+  it('serves resources when the prompt registry is isolated from the resource plugin', async () => {
+    const root = new Context()
+    roots.push(root)
+    await root.plugin(SystemPrompt)
+    await root.plugin(ToolRuntime)
+    await root.plugin(NativeToolExecutor)
+    const ctx = root.isolate('systemPrompt')
+    await ctx.plugin(McpResources)
+    ctx.mcpResources.register('docs', { request: async () => ({ resources: [] }) })
+    expect(visibleResourceTools(ctx)).toEqual([...resourceToolNames].sort())
+    expect(await call(ctx, 'list_mcp_resources', { server: 'docs' })).toMatchObject({ isError: false })
+    expect(renderPrompt(await root.systemPrompt.assemble())).not.toContain('MCP resource servers')
+  })
+
+  it('omits a server withdrawn after prompt sections were selected', async () => {
+    const ctx = await setup()
+    const remove = ctx.mcpResources.register('docs', { request: async () => ({ resources: [] }) })
+    ctx.systemPrompt.section({
+      name: 'withdraw-docs',
+      order: ctx.systemPrompt.getSectionOrder('MCP_SERVERS') - 1,
+      text: () => { remove(); return '' },
+    })
+    const prompt = await ctx.systemPrompt.assemble()
+    expect(prompt.sections.find(section => section.name === 'mcp-resource-servers')?.text).toBe('')
+    expect(visibleResourceTools(ctx)).toEqual([])
+  })
+
   it.each(['native', 'ptc'] as const)('omits every MCP contribution with no servers in %s mode', async (mode) => {
     const ctx = await setup(mode)
     expect(visibleResourceTools(ctx)).toEqual([])

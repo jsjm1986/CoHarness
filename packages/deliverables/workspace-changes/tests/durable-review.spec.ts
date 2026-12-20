@@ -12,6 +12,7 @@ import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as Changes from '../src/index.ts'
+import { ReviewStore } from '../src/review-store.ts'
 import { endTurn, git, settle, startTurn, toolCall } from './support.ts'
 
 const roots: string[] = []
@@ -132,6 +133,10 @@ it('records end-of-turn hashes and deletions only while the verification consume
   }
   expect(await turn(1, 'new\n')).toEqual({ cwd, files: [{ path: 'file.txt', sha256: createHash('sha256').update('new\n').digest('hex') }] })
   expect(await turn(2)).toEqual({ cwd, files: [{ path: 'file.txt', sha256: null }] })
+  const save = vi.spyOn(ReviewStore.prototype, 'saveVerification').mockRejectedValueOnce(new Error('no space'))
+  expect(await turn(3, 'local only\n')).toEqual({ cwd, files: [{ path: 'file.txt' }] })
+  expect(save).toHaveBeenCalledOnce()
   other()
-  expect(await turn(3, 'again\n')).toEqual({ cwd, files: [{ path: 'file.txt' }] })
+  expect(await turn(4, 'again\n')).toEqual({ cwd, files: [{ path: 'file.txt' }] })
+  expect(save).toHaveBeenCalledOnce()
 })

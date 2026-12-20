@@ -24,7 +24,7 @@ import { FsError } from '@deepseek-ai/dsh-fs'
 import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import OfficeKit, { OfficeKitError, type OfficeKitErrorCode, type OfficeImagesRequest, type OfficeImagesResult, type OfficeKitSource } from '@deepseek-ai/dsh-office-kit'
-import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
 import * as ToolDocument from '../src/index.ts'
 import { renderImagesContent } from '../src/content.ts'
@@ -452,6 +452,20 @@ describe('Office service failures', () => {
 
   const officeError = (code: OfficeKitErrorCode, message: string) => new OfficeKitError(code, message)
 
+  it('sends an explicit Poppler request only for a PDF and suggests a renderer if unavailable', async () => {
+    const { ctx, kit } = await setup()
+    const args = { operation: 'render', renderer: 'poppler' }
+    const refused = await office(ctx, { ...args, input: 'deck.pptx' })
+    expect(text(refused)).toContain('renderer poppler renders only pdf')
+    expect(kit.renderImages).not.toHaveBeenCalled()
+    await writeFile(join(dir, 'paper.pdf'), '%PDF-1.7')
+    kit.renderImages.mockRejectedValueOnce(officeError('unavailable', 'Poppler missing.'))
+    const result = await office(ctx, { ...args, input: 'paper.pdf' })
+    expect(kit.renderImages).toHaveBeenCalledOnce()
+    expect(kit.renderImages.mock.calls[0]![0]).toMatchObject({ renderer: 'poppler' })
+    expect(text(result)).toContain('Poppler missing. Omit renderer, or choose libreoffice.')
+  })
+
   it.each<[OfficeKitErrorCode, string, string]>([
     ['unavailable', 'LibreOffice Kit is not installed.', `deck.pptx": LibreOffice Kit is not installed.${unavailableHint}`],
     ['busy', 'The document converter has reached its admission limit.', 'Retry after other document operations finish.'],
@@ -696,6 +710,20 @@ describe('PTC dispatch', () => {
 })
 
 describe('output lifetime', () => {
+  it.each(['root', 'missing', 'cycle'])('keeps the highest reachable durable output owner with a %s parent', async (kind) => {
+    const { ctx, kit } = await setup()
+    await ctx.plugin(SessionStore)
+    const childId = SessionId('office-child')
+    const parentId = SessionId('office-parent')
+    const rootId = SessionId('office-root')
+    if (kind === 'root') ctx.sessions.create(rootId)
+    ctx.sessions.create(parentId, { meta: { parentSession: kind === 'cycle' ? childId : rootId } })
+    const session = ctx.sessions.create(childId, { meta: { parentSession: parentId, cwd: dir } })
+    const result = await office(ctx, { operation: 'convert', input: 'deck.pptx', format: 'pdf' }, { session, options: {} })
+    expect(result.isError).toBe(false)
+    expect(kit.convertTo.mock.calls[0]![0].output).toMatchObject({ owner: kind === 'root' ? rootId : parentId })
+  })
+
   it('keeps a subagent conversion until the root Session of its tree is disposed', async () => {
     const { ctx } = await setup({ kit: false })
     await ctx.plugin(OfficeKit, { outputDirectory: join(home, 'office-outputs') })

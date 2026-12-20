@@ -32,6 +32,19 @@ function fixture(pollMs = 60_000, bind?: DesktopExecutionHost['bind']) {
 }
 
 describe('Gateway desktop workflow', () => {
+  it('checks preview access against the caller and withholds a frame if the request closes during capture', async () => {
+    const f = fixture()
+    const request = new AbortController()
+    const capture = f.policy.preview(f.child, request.signal, async (signal) => {
+      expect(f.authorize).toHaveBeenCalledWith(f.child, signal)
+      expect(f.calls.map(call => call.action)).toEqual(['acquire', 'heartbeat'])
+      request.abort(new Error('viewer closed'))
+      expect(signal.aborted).toBe(true)
+      return 'late frame'
+    })
+    await expect(capture).rejects.toThrow('viewer closed')
+  })
+
   it.each(['allow', 'refuse'] as const)('renews with the active caller scope after a superseded actor response (%s)', async (response) => {
     const context = new AsyncLocalStorage<string>()
     let rootIdentity = 'A'

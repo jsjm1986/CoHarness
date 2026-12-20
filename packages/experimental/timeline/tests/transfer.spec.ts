@@ -40,6 +40,20 @@ const imported = (
   })
 
 describe('task-tree transfer through public storage', () => {
+  it.each(['collaboration', 'execution'])('requires a separate authorized continuation under %s authority', async (kind) => {
+    const f = await fixture()
+    if (kind === 'collaboration') {
+      f.ctx.provide('collaboration', { capture: () => ({ authorize: async () => ({ canWrite: true }) }) } as never)
+    } else {
+      f.ctx.provide('executionAuthority', {} as never)
+    }
+    await expect(imported(f, 'managed-checkpoint', false, true)).rejects.toThrow('authorized Session message')
+    expect(f.ctx.timeline.stateOf(f.agent.session).view.trees).toHaveLength(0)
+    expect(await imported(f, 'managed-checkpoint')).toMatchObject({ action: 'import', notified: false })
+    expect(f.ctx.timeline.stateOf(f.agent.session).view.trees).toHaveLength(1)
+    expect(f.adapter.main).toHaveLength(0)
+  })
+
   it('rejects import conflicts and configured tree and task limits', async () => {
     const f = await setup({ maxTrees: 1 })
     fixtures.push(f)

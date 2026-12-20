@@ -68,6 +68,18 @@ describe('GitLab host and account restrictions', () => {
     expect(confirm).not.toHaveBeenCalled()
   })
 
+  it('shows no body on a bodyless request and cancels it if the account disappears after consent', async () => {
+    let signedIn = true
+    const { api, mock } = fixture(async (request) => {
+      expect(request.body).toBeNull()
+      signedIn = false
+      return true
+    }, () => signedIn ? json(user) : output('', 1, 'HTTP 401'))
+    const reply = await api.write(HOST, ['-X', 'DELETE', mrPath(8) + '/notes/2'], signal)
+    expect(reply).toMatchObject({ ok: false, failure: { code: 'failed' } })
+    expect(mock.calls.map(call => call.args.at(-1))).toEqual(['user', 'user'])
+  })
+
   it('cancels the pending decision if the caller or provider is withdrawn', async () => {
     const ctx = new Context()
     try {

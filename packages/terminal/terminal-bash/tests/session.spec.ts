@@ -157,6 +157,26 @@ async function initialize(session: LocalPtySession, terminal: FakeTerminal): Pro
 }
 
 describe('LocalPtySession readiness and output', () => {
+  it('writes operator input verbatim only while the PTY is running without an active send', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const session = new LocalPtySession(terminal, config())
+    await initialize(session, terminal)
+    await session.userInput('输入\r')
+    expect(terminal.writes).toEqual(['输入\r'])
+    const active = session.startSend({ text: 'exit', submit: true })
+    await expect(session.userInput('busy')).rejects.toMatchObject({ code: 'SEND_ACTIVE' })
+    terminal.emitExit()
+    await active.done
+    await expect(session.userInput('late')).rejects.toMatchObject({ code: 'SESSION_EXITED' })
+    const closing = session.close('end of session')
+    await expect(session.userInput('closing')).rejects.toMatchObject({ code: 'SESSION_CLOSING' })
+    await closing
+    expect(terminal.writes).not.toContain('busy')
+    expect(terminal.writes).not.toContain('late')
+    expect(terminal.writes).not.toContain('closing')
+  })
+
   it('polls startup and settles sends without assembling scrollback for status checks', async () => {
     vi.useFakeTimers()
     const terminal = new FakeTerminal()

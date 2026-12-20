@@ -8,7 +8,8 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { describe, expect, it, vi, beforeEach, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { Transport } from '@modelcontextprotocol/client'
+import { SdkErrorCode, SdkHttpError, type Transport } from '@modelcontextprotocol/client'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import McpResources from '@deepseek-ai/dsh-mcp-resources'
@@ -34,6 +35,8 @@ const {
   class MockClient {
     transport: Transport | undefined
     onclose: (() => void) | undefined
+    onerror: ((error: Error) => void) | undefined
+    ping = vi.fn<() => Promise<unknown>>()
     async connect(transport: Transport): Promise<void> {
       this.transport = transport
       const onclose = transport.onclose
@@ -87,6 +90,7 @@ import { Config as ConfigSchema, apply, connectionStatusOf } from '@deepseek-ai/
 import { RECONNECT_DEFAULTS, resolveReconnectPolicy, startConnection } from '@deepseek-ai/dsh-mcp-client/src/connection.ts'
 import { McpStatusCell } from '@deepseek-ai/dsh-mcp-client/src/status.ts'
 import { McpGeneration } from '@deepseek-ai/dsh-mcp-client/src/generation.ts'
+import * as sdk from '../src/sdk.ts'
 
 // ---- Helpers ----
 
@@ -165,6 +169,128 @@ describe('reconnect supervisor', () => {
     mockListTools.mockResolvedValue(listing('remote'))
     mockCallTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
     ctx = await mountRegistry()
+  })
+
+  async function authenticated() {
+    await ctx.plugin(TestCredentials)
+    const ref = credentialRef('MCP_TOKEN')
+    const values = (ctx.credentials as TestCredentials).values
+    values.set(ref, 'first')
+    const config: Config = {
+      transport: 'streamable-http', serverName: 'srv', url: 'https://fixture.invalid/mcp',
+      toolLoading: 'on-demand', toolCallTimeoutMs: 1_000, closeTimeoutMs: 1_000,
+      failOnStartupError: false, headers: { Authorization: 'Bearer ${credential:MCP_TOKEN}' }, expandTemplates: true,
+    }
+    const status = new McpStatusCell(() => {})
+    const handle = startConnection(ctx, config, resolveReconnectPolicy(undefined, 'test'), status)
+    onTestFinished(() => handle.dispose())
+    await expect(handle.ready).resolves.toEqual({})
+    return { handle, status, values, ref, refresh: () => { ctx.emit('credentials/reference-updated', ref) } }
+  }
+
+  it('coalesces stream probes and cancels recovery for concurrent rejected POSTs on disposal', async () => {
+    const { handle, status } = await authenticated()
+    const client = instances[0]!
+    const stream = new SdkHttpError(SdkErrorCode.ClientHttpFailedToOpenStream, 'GET', { status: 404 })
+    client.onerror!(stream)
+    await Promise.resolve()
+    expect(client.ping).not.toHaveBeenCalled()
+    Object.assign(client.transport!, { sessionId: 'live' })
+    client.ping.mockRejectedValueOnce(new Error('probe unavailable'))
+    client.onerror!(new Error('unrelated'))
+    client.onerror!(stream)
+    client.onerror!(stream)
+    await vi.waitFor(() => { expect(client.ping).toHaveBeenCalledOnce() })
+    expect(status.current().state).toBe('connected')
+    for (const code of [404, 400]) {
+      client.onerror!(new SdkHttpError(SdkErrorCode.ClientHttpNotImplemented, 'POST', { status: code, text: 'not initialized' }))
+    }
+    await handle.dispose()
+    await new Promise(resolve => setImmediate(resolve))
+    expect(status.current()).toEqual({ state: 'closed', result: { closeConfirmed: true } })
+    expect(instances).toHaveLength(1)
+  })
+
+  it('rechecks a queued credential event after provider failure and skips unrelated or unchanged references', async () => {
+    const { errors } = captureLogs(ctx)
+    const { handle, status, refresh } = await authenticated()
+    const resolve = vi.spyOn(ctx.credentials, 'resolve').mockRejectedValueOnce(new Error('provider failed'))
+    ctx.emit('credentials/reference-updated', credentialRef('ANOTHER'))
+    expect(resolve).not.toHaveBeenCalled()
+    refresh()
+    refresh()
+    await vi.waitFor(() => { expect(resolve).toHaveBeenCalledTimes(2) })
+    expect(errors).toContainEqual(expect.stringContaining('credential refresh failed'))
+    expect(status.current().state).toBe('connected')
+    expect(instances).toHaveLength(1)
+    await handle.dispose()
+    refresh()
+    expect(resolve).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['rotation', 'disconnect'])('blocks replacement after failed transport cleanup on %s', async (mode) => {
+    const { values, ref, refresh, status } = await authenticated()
+    mockClose.mockImplementationOnce(async function (this: { transport?: Transport }) {
+      this.transport?.onclose?.()
+      throw new Error('incomplete close')
+    })
+    if (mode === 'rotation') {
+      values.set(ref, 'second')
+      refresh()
+    } else {
+      instances[0]!.transport?.onclose?.()
+    }
+    await vi.waitFor(() => { expect(status.current()).toMatchObject({ state: 'failed', reason: 'unclosed-generation' }) })
+    expect(status.closure().closeConfirmed).toBe(true)
+    expect(status.closure().cleanupError).toContain('incomplete close')
+    expect(instances).toHaveLength(1)
+  })
+
+  it('bounds shutdown even if credential resolution outlives the transport', async () => {
+    const { handle, status, refresh } = await authenticated()
+    const pending = Promise.withResolvers<undefined>()
+    const resolve = vi.spyOn(ctx.credentials, 'resolve').mockReturnValueOnce(pending.promise)
+    vi.useFakeTimers()
+    try {
+      refresh()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(resolve).toHaveBeenCalledOnce()
+      const disposal = handle.dispose()
+      await vi.advanceTimersByTimeAsync(1_001)
+      await disposal
+      expect(status.current()).toMatchObject({ state: 'closed', result: { closeConfirmed: true } })
+      expect(status.closure().cleanupError).toContain('MCP cleanup did not settle')
+    } finally {
+      pending.reject(new Error('credential provider withdrawn'))
+      await vi.advanceTimersByTimeAsync(0)
+      vi.useRealTimers()
+    }
+    expect(instances).toHaveLength(1)
+  })
+
+  it('does not open a client when dependency loading completes concurrently with disposal', async () => {
+    const entered = Promise.withResolvers<undefined>()
+    const released = Promise.withResolvers<undefined>()
+    const load = sdk.loadConnectionDependencies
+    const spy = vi.spyOn(sdk, 'loadConnectionDependencies').mockImplementationOnce(async (...args) => {
+      const dependencies = await load(...args)
+      entered.resolve(undefined)
+      await released.promise
+      return dependencies
+    })
+    const handle = startConnection(ctx, stdioConfig(), resolveReconnectPolicy(undefined, 'test'), new McpStatusCell(() => {}))
+    try {
+      await entered.promise
+      const disposal = handle.dispose()
+      released.resolve(undefined)
+      await disposal
+      expect(instances).toHaveLength(0)
+      expect((await handle.ready).error).toBeInstanceOf(Error)
+    } finally {
+      spy.mockRestore()
+      released.resolve(undefined)
+      await handle.dispose()
+    }
   })
 
   it('keeps instructions withdrawn when disposal interrupts initial discovery', async () => {

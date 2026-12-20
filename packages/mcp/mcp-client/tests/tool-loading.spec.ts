@@ -105,6 +105,21 @@ it('registers only the loader for an on-demand generation and lists its tools in
   ].join('\n\n'))
 })
 
+it('keeps the active loader when an old generation or an unused agent is released', async () => {
+  const ctx = await host()
+  const server = await onDemand(ctx)
+  const idle = await createAgent(ctx)
+  const retire = server.loader.publish(new Map())
+  retire()
+  await server.sync([{ name: 'search', inputSchema: object }])
+  retire()
+  await idle.dispose()
+  expect(server.loader.size).toBe(1)
+  const { agent } = await createAgent(ctx)
+  expect(await load(ctx, agent, ['search'])).toMatchObject({ isError: false })
+  expect(ctx.tools.get('mcp__srv__search', agent)).toBeDefined()
+})
+
 it('omits the catalog while no generation is published', async () => {
   const ctx = await host()
   const server = await onDemand(ctx)

@@ -45,6 +45,17 @@ async function setup(limit = 4096, namespaces: ProgramBootData['namespaces'] = [
   return { child, host, state, nativeEnvironment, methods, peer, main, logs, run }
 }
 
+it('drops writes outside an evaluation while still completing their stream callbacks', async () => {
+  const h = await setup()
+  const callback = vi.fn()
+  expect(h.state.stdout.write('before', callback)).toBe(true)
+  await h.run('inspect("during")')
+  expect(h.state.stderr.write('after', callback)).toBe(true)
+  await nextTurn()
+  expect(callback).toHaveBeenCalledTimes(2)
+  expect(h.logs).toEqual(['during\n'])
+})
+
 it('discards output on host request without cancelling binding calls or the next evaluation', async () => {
   const h = await setup()
   await h.peer.discardOutput()

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { AttachmentId, ImageVariantId } from '@deepseek-ai/dsh-attachment/types'
-import type { DeepSeekFileId } from '../src/file-id.ts'
+import { DeepSeekFileScope, type DeepSeekFileId } from '../src/file-id.ts'
 import { deepSeekFileScope, DeepSeekUploadIndex } from '../src/upload-index.ts'
 
 const ATTACHMENT = brandString<AttachmentId>(`sha256:${'a'.repeat(64)}`)
@@ -39,7 +39,8 @@ describe('DeepSeekUploadIndex', () => {
     }
 
     await expect(index.commit(record, 1_000, 1_000)).resolves.toMatchObject({ accepted: true })
-    await expect(index.get(first, VARIANT, 1_000, 1_000)).resolves.toEqual(record)
+    const restored = DeepSeekFileScope(String(first))
+    await expect(new DeepSeekUploadIndex(join(dir, 'index.json')).get(restored, VARIANT, 1_000, 1_000)).resolves.toEqual(record)
     await expect(index.get(second, VARIANT, 1_000, 1_000)).resolves.toBeUndefined()
     await expect(index.get(first, VARIANT, 9_000, 1_000)).resolves.toBeUndefined()
   })

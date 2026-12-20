@@ -1,4 +1,4 @@
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { agentEvents, type Agent, type PreStepDecision } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -420,6 +420,17 @@ describe('Todo update reminder scheduling', () => {
     controller.abort()
     expect(await propose(ctx, await due(ctx), controller.signal))
       .toEqual({ kind: 'enter', messages: [] })
+  })
+
+  it('keeps pending reminders for a later step when the schedule is temporarily unavailable', async () => {
+    const ctx = await loopHarness({ enabled: true, intervalSteps: 1 })
+    const agent = await ctx.agentLoop.create(SessionId('missing-schedule'), { provider: 'mock', model: 'mock' })
+    agent.session.append('todo/write', { todos: [{ content: 'Pending', status: 'pending' }] })
+    appendAssistant(agent.session, 1)
+    const state = vi.spyOn(ctx.sessionProjections, 'stateOf').mockReturnValueOnce(undefined)
+    expect(await propose(ctx, agent)).toEqual({ kind: 'enter', messages: [] })
+    expect(state).toHaveBeenCalledWith(agent.session, 'todoReminder')
+    expect(await propose(ctx, agent)).toMatchObject({ kind: 'enter', messages: [{ source: { kind: 'todo-reminder' } }] })
   })
 
   it('removes its reminder listeners on disposal', async () => {

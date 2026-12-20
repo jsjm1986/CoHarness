@@ -165,6 +165,24 @@ it('rejects caller cancellation and failed consent reads', async () => {
   expect((await f.client.desktop.status({ sessionId: f.id })).result).toMatchObject({ ok: false, error: { code: 'internal' } })
 })
 
+it('omits unavailable previews and clears the withdrawing operator’s selection on revocation', async () => {
+  const f = await fixture()
+  await f.ctx.plugin(ComputerUseRegistry)
+  const read = vi.fn(async () => undefined), clear = vi.fn()
+  const dispose = f.ctx.computerUse.register(ComputerUseProviderName('preview'), { preview: { read, clear } })
+  onTestFinished(async () => { await dispose(); await f.ctx.fiber.dispose() })
+  const user = { ...f.value, confirmed: true }
+  f.read.mockResolvedValue(user)
+  expect((await f.client.desktop.status({ sessionId: f.id, capturePreview: true })).result)
+    .toEqual({ ok: true, value: user })
+  expect(read).toHaveBeenCalledExactlyOnceWith(f.agent, user, true, expect.any(AbortSignal))
+  expect(clear).not.toHaveBeenCalled()
+  f.set.mockResolvedValue(f.value)
+  const target = { sessionId: f.id, rootSessionId: user.rootSessionId, nodeId: user.nodeId, desktop: user.desktop, confirmed: false }
+  expect((await f.client.desktop.confirm(target)).result).toEqual({ ok: true, value: f.value })
+  expect(clear).toHaveBeenCalledExactlyOnceWith(f.agent, user.userId)
+})
+
 it('strips frames on reads and rechecks the interactive operator after authorized capture', async () => {
   const f = await fixture()
   await f.ctx.plugin(ComputerUseRegistry)

@@ -132,6 +132,75 @@ async function until<T>(read: Followed<T>, predicate: (frame: T) => boolean): Pr
 }
 
 describe('ViewerLists', () => {
+  it('resumes polling after starting with no configured hosts', async () => {
+    vi.useFakeTimers()
+    const fake = registry([])
+    const lists = hub(fake)
+    const controller = new AbortController()
+    const read = follow(lists.lists(EVERY, controller.signal))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(read.frames.at(-1)).toEqual({ reading: false, hosts: [] })
+    fake.sourcesNow = [github]
+    await vi.advanceTimersByTimeAsync(timing.listIntervalMs)
+    expect(read.frames.at(-1)?.hosts[0]?.viewer).toBe('octo')
+    controller.abort()
+    await read.done
+  })
+
+  it('clears cached items and badge across scopes as soon as the provider reports a different account', async () => {
+    vi.useFakeTimers()
+    const fake = registry([github])
+    const lists = hub(fake)
+    const controller = new AbortController()
+    const counts = follow(lists.count(controller.signal))
+    const first = follow(lists.lists(EVERY, controller.signal))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(first.frames.at(-1)?.hosts[0]?.viewer).toBe('octo')
+    expect(counts.frames.at(-1)?.reviewRequested).toBe(3)
+    fake.answer = async () => ({ viewer: 'second', items: [summary(9)], total: 1 })
+    const second = follow(lists.lists({ ...EVERY, author: 'other' }, controller.signal))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(first.frames.at(-1)?.hosts[0]).toMatchObject({ viewer: null, lists: { authored: { items: null } } })
+    expect(second.frames.at(-1)?.hosts[0]).toMatchObject({ viewer: 'second', lists: { authored: { items: [summary(9)] } } })
+    expect(counts.frames.at(-1)?.reviewRequested).toBeNull()
+    controller.abort()
+    await Promise.all([first.done, second.done, counts.done])
+  })
+
+  it.each(['unauthenticated', 'tool-missing'] as const)('withdraws retained account data on a %s badge read', async (code) => {
+    vi.useFakeTimers()
+    const fake = registry([github])
+    const lists = hub(fake)
+    const controller = new AbortController()
+    const read = follow(lists.lists(EVERY, controller.signal))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(read.frames.at(-1)?.hosts[0]?.viewer).toBe('octo')
+    fake.answerCount = async () => ({ code, message: 'unavailable' })
+    const counts = follow(lists.count(controller.signal))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(counts.frames).toEqual([{ reviewRequested: 3 }, { reviewRequested: null }])
+    expect(read.frames.at(-1)?.hosts[0]?.viewer).toBeNull()
+    controller.abort()
+    await Promise.all([read.done, counts.done])
+  })
+
+  it('reports the first failure of a newly offered filter without borrowing a cached list', async () => {
+    vi.useFakeTimers()
+    const fake = registry([{ ...github, filters: new Set(['authored']) }])
+    const controller = new AbortController()
+    const read = follow(hub(fake).lists(EVERY, controller.signal))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(read.frames.at(-1)?.hosts[0]?.lists.authored?.items).toEqual([summary(2)])
+    fake.sourcesNow = [github]
+    fake.answer = async () => ({ code: 'not-found', message: 'gone' })
+    await vi.advanceTimersByTimeAsync(timing.listIntervalMs)
+    const current = read.frames.at(-1)?.hosts[0]?.lists
+    expect(current?.involved).toMatchObject({ items: null, failure: { code: 'not-found' } })
+    expect(current?.authored).toMatchObject({ items: [summary(2)], failure: { code: 'not-found' } })
+    controller.abort()
+    await read.done
+  })
+
   it('starts with empty lists, then reads every list of every host and reports each read', async () => {
     const fake = registry([github, { forge: 'gitlab', hosts: ['gitlab.example'], filters: new Set(['authored']), maxItems: 10 }])
     const controller = new AbortController()

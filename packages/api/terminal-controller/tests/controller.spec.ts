@@ -12,6 +12,7 @@ import { SubprocessExecutableNotFoundError, type SubprocessRuntime, type Subproc
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import type { PeerScope, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { TerminalController, type Config } from '../src/index.ts'
 import { resolveShell } from '../src/shells.ts'
 import type { TerminalAttachmentId, WebTerminalId } from '../src/types.ts'
@@ -910,7 +911,36 @@ it('reports revoked process cleanup failures until a later drain releases the ow
   expect(await h.controller.adminList(signal())).toEqual([])
 })
 
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface PrincipalMap {
+    'terminal-test-guest': { readonly kind: 'terminal-test-guest' }
+  }
+}
+
 describe('Agent terminal authorization', () => {
+  it.each([
+    ['owner', 'none', false],
+    ['terminal-test-guest', 'answer', false],
+    ['owner', 'answer', true],
+  ] as const)('limits terminal discovery to interactive owners (%s, %s)', async (kind, interactions, allowed) => {
+    const h = fixture()
+    const interactive = vi.fn(() => [])
+    h.ctx.provide('terminals', { interactive } as never)
+    const invocation: RemoteInvocation = {
+      request: { namespace: 'terminal', method: 'agentTerminals', args: {} },
+      service: 'terminalController', signal: signal(),
+      peer: {
+        ctx: h.ctx, id: 'terminal-peer' as PeerScope['id'], principal: { kind },
+        interactions, signal: signal(), async dispose() {},
+      },
+      uplink() { throw new Error('No terminal uplink') },
+    }
+    const result = h.ctx.extend({ invocation }).terminalController.agentTerminals(h.agent, invocation.signal)
+    if (allowed) await expect(result).resolves.toEqual([])
+    else await expect(result).rejects.toMatchObject({ code: 'terminal/forbidden' })
+    expect(interactive).toHaveBeenCalledTimes(allowed ? 1 : 0)
+  })
+
   it('keeps browser terminals out of the Agent terminal list and refuses control without a backend', async () => {
     const h = fixture()
     const id = 'missing' as import('../src/types.ts').AgentTerminalId
@@ -922,7 +952,7 @@ describe('Agent terminal authorization', () => {
   })
 
   it('checks current authority for every list, output, input and hand-back operation', async () => {
-    const h = fixture()
+    const h = fixture({ maxInputBytes: 4 })
     const id = 'pty-7' as import('../src/types.ts').AgentTerminalId
     const creator = 'operator' as import('../src/authorization.ts').TerminalCreatorId
     const lifetime = new AbortController()
@@ -937,13 +967,14 @@ describe('Agent terminal authorization', () => {
     h.ctx.provide('terminals', stub as never)
     expect(await h.controller.agentTerminals(h.agent, signal())).toEqual([{ id, title: id, control: 'user', running: true }])
     expect(await h.controller.agentOutput(h.agent, id, signal())).toBe('ready')
-    await h.controller.agentInput(h.agent, id, 'text', signal())
-    expect(stub.userInput).toHaveBeenCalledExactlyOnceWith(h.agent, id, creator, 'text')
+    await expect(h.controller.agentInput(h.agent, id, '终端', signal())).rejects.toThrow('exceeds the limit')
+    await h.controller.agentInput(h.agent, id, '终\r', signal())
+    expect(stub.userInput).toHaveBeenCalledExactlyOnceWith(h.agent, id, creator, '终\r')
     expect(await h.controller.handBack(h.agent, id, signal())).toBe(true)
     expect(stub.handBack).toHaveBeenCalledExactlyOnceWith(h.agent, id, creator)
     expect(authorize).toHaveBeenCalledTimes(4)
     lifetime.abort(new Error('revoked'))
-    await expect(h.controller.agentInput(h.agent, id, 'after', signal())).rejects.toThrow('revoked')
+    await expect(h.controller.agentInput(h.agent, id, 'next', signal())).rejects.toThrow('revoked')
     expect(stub.userInput).toHaveBeenCalledOnce()
   })
 })

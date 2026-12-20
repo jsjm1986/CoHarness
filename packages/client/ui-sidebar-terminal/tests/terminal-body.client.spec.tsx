@@ -9,6 +9,7 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { TerminalViewState } from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type { WebTerminalId } from '@deepseek-ai/dsh-api-terminal-controller/types'
 import { TerminalBody, type TerminalBodyProps } from '../src/client/terminal.tsx'
+import { LazyTerminalBody } from '../src/client/LazyTerminalBody.tsx'
 import { TerminalTitle, TerminalRenameItem } from '../src/client/TerminalTitle.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
@@ -78,6 +79,12 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); discon
 const info = { id: 'terminal' as WebTerminalId, title: 'bash', shell: { path: '/bin/bash', name: 'bash', args: ['-i'] }, cwd: '/workspace', cols: 80, rows: 24, state: 'running' as const, exitCode: null }
 const environment = { cwd: '/workspace', maxCols: 200, maxRows: 100, scrollback: 1000, maxInputBytes: 1000 }
 const idle: TerminalViewState = { phase: 'idle', writable: false, environment }
+it('rejects a lazy terminal without its root theme before loading an emulator', () => {
+  const { props: { useTheme, ...unbound }, view } = mount()
+  view.unmount()
+  expect(useTheme).toBeDefined()
+  expect(() => render(<LazyTerminalBody {...unbound} />)).toThrow('The terminal requires the theme root hook')
+})
 const titleSurfaces = [
   {
     name: 'docked tab', selector: '[data-dockkit-tab]',

@@ -46,6 +46,13 @@ async function start() {
 }
 
 describe('write confirmations', () => {
+  it('issues no write channel after the confirmation service has shut down', async () => {
+    const broker = new WriteConfirmations()
+    broker.dispose()
+    const frames = broker.follow(undefined, new AbortController().signal)
+    expect(await frames[Symbol.asyncIterator]().next()).toMatchObject({ done: true })
+  })
+
   it('accepts a single answer from the originating connection, even across peers with identical ids', async () => {
     const { peer, channel, action, reader, decision, id, broker } = await start()
     const other = owner()

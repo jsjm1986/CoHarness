@@ -349,6 +349,7 @@ describe('mode-aware wire contribution', () => {
     const { ctx, systemPrompt } = await setup({ mode: 'ptc' })
     registerEcho(ctx)
     expect(ctx.tools.getAll().map(tool => tool.name)).toEqual([RUN_CODE_NAME])
+    expect(ctx.tools.get(RUN_CODE_NAME)?.name).toBe(RUN_CODE_NAME)
     expect(ctx.tools.get('echo')).toBeUndefined()
     expect(ctx.tools.getBinding('echo')).toBeDefined()
     const assembly = await systemPrompt.assemble()
@@ -3168,6 +3169,22 @@ it.each([
     await Promise.allSettled([pending, disposal])
     await ctx.fiber.dispose()
   }
+})
+
+it('aborts the program before dispatching a binding whose caller already stopped', async () => {
+  const { ctx, runtime } = await setup()
+  onTestFinished(() => ctx.fiber.dispose())
+  const calls = registerEcho(ctx)
+  const reason = new Error('binding cancelled')
+  runtime.behavior = async (request) => {
+    const echo = request.bindings[0]!.functions.echo!
+    await expect(echo({ value: 'skipped' }, AbortSignal.abort(reason))).rejects.toThrow()
+    return { logs: [], error: { kind: 'abort', message: reason.message } }
+  }
+  const result = await runCode(ctx, 'await tools.echo({ value: "skipped" })')
+  expect(result.isError).toBe(true)
+  expect(runtime.lastRequest?.signal?.reason).toBe(reason)
+  expect(calls).toEqual([])
 })
 
 it.each(['tool/ptc-dispatch-start', 'tool/ptc-dispatch'])('settles the program when the Session rejects %s', async (event) => {

@@ -14,7 +14,7 @@ import type { TaskRequest } from '../src/client/actions.ts'
 import { en } from '../src/client/locales.ts'
 import { reportId, taskId, treeId } from '../src/records.ts'
 import { editRequestSchema, TIMELINE_CHANNEL, TIMELINE_EDIT } from '../src/protocol.ts'
-import type { ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection/client'
+import type { ConnectionHandle, ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection/client'
 
 const id = SessionId('timeline-action-test')
 const request: TaskRequest = {
@@ -399,14 +399,26 @@ describe('task controls through normal Session admission', () => {
   })
 })
 
-it('refuses to edit a qualified task when its bound runtime has changed', async () => {
+it('routes qualified edits to their owner using the original session id and rejects a changed owner', async () => {
   const scoped = SessionId(clientSessionKey({ kind: 'project', projectId: 7 }, id))
   const f = fixture(false, scoped)
+  let projectId = 7
+  const fallback = vi.fn()
+  const project: Pick<ConnectionHandle, 'rpc'> = { rpc: { call: f.edit } }
+  const forSession = vi.fn(() => project as ConnectionHandle)
   const requester = createTaskRequester({
-    using: f.using, runtimeIdentityFor: () => ({ kind: 'project', projectId: 8 }),
-  }, { rpc: { call: f.edit } }, key => en[key as keyof typeof en])
-  await expect(requester.removeTree(scoped, treeId.parse('check'))).rejects.toThrow(en.taskRequestUnavailable)
-  expect(f.edit).not.toHaveBeenCalled()
-  await requester.close()
-  await f.requester.close()
+    using: f.using, runtimeIdentityFor: () => ({ kind: 'project', projectId }),
+  }, { rpc: { call: fallback }, forSession }, key => en[key as keyof typeof en])
+  try {
+    await requester.setPriority(scoped, { tree: request.tree.id, task: taskId.parse('verify'), priority: 'P1' })
+    expect(forSession).toHaveBeenCalledWith(scoped)
+    expect(f.edit.mock.calls[0]?.[2]).toMatchObject({ action: 'priority', sessionId: id })
+    projectId = 8
+    await expect(requester.removeTree(scoped, treeId.parse('check'))).rejects.toThrow(en.taskRequestUnavailable)
+    expect(f.edit).toHaveBeenCalledOnce()
+    expect(fallback).not.toHaveBeenCalled()
+  } finally {
+    await requester.close()
+    await f.requester.close()
+  }
 })

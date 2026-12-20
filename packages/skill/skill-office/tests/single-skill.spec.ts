@@ -20,6 +20,15 @@ const workspacePython = 'Follow an explicit user or applicable AGENTS.md require
 const names = ['office']
 
 describe('bundled Office skills', () => {
+  it('uses the workspace Python instructions when registered directly without loader defaults', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SkillRegistry)
+      SkillOffice.apply(ctx)
+      expect((await ctx.skills.get('office'))?.content).toContain(workspacePython)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('keeps the description and the complete body within the context budgets', async () => {
     const ctx = new Context()
     try {

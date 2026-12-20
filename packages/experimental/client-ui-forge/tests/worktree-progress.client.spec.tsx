@@ -92,6 +92,11 @@ describe('WorktreeProgress visibility', () => {
 })
 
 describe('WorktreeProgress running creation', () => {
+  it('announces a fetch failure without inserting a missing branch name into the status', () => {
+    const b = card(requested(null, { failure: failure({ from: null, phase: 'fetch', fetch: true }), waiting: 'creation' }))
+    expect(b.view.getByRole('status').textContent).toBe(en['creation.failed'] + ' · ' + t('creation.fetch', { branch: '' }))
+  })
+
   it('uses the last fetched version only on explicit request after fetching failed', () => {
     const from = 'refs/remotes/origin/feature'
     const b = card(requested(from, { failure: failure({ from, phase: 'fetch', fetch: true }), waiting: 'creation' }))

@@ -30,6 +30,7 @@ describe('linked worktree registration and existing write grants', () => {
     await expect(admittedRepository(fs, policy, target, signal)).rejects.toThrow('require existing write grants')
     const explicit = { ...policy, additionalWritableRoots: [common] }
     const expected = (await fs.resolve(common)).targetKey
+    expect(await checkoutRepository(fs, target, signal, await fs.resolve(checkout))).toBeUndefined()
     expect((await admittedRepository(fs, explicit, target, signal))?.targetKey).toBe(expected)
     expect((await admittedRepository(fs, { ...policy, mode: 'read-only' }, target, signal))?.targetKey).toBe(expected)
     expect(policy).not.toHaveProperty('additionalWritableRoots')
@@ -41,9 +42,11 @@ describe('linked worktree registration and existing write grants', () => {
     const expected = await fs.resolve(common)
     expect(await checkoutRepository(fs, target, signal)).toEqual(expected)
     expect(await checkoutRepository(fs, target, signal, expected)).toBeUndefined()
+    await writeFile(join(common, 'gitdir'), '')
+    expect(await checkoutRepository(fs, target, signal)).toBeUndefined()
   })
 
-  it.each(['missing', 'blank', 'extra line', 'empty back', 'wrong back', 'wrong common', 'not worktrees', 'missing HEAD', 'missing objects', 'missing refs'])(
+  it.each(['missing', 'blank', 'extra line', 'empty back', 'wrong back', 'wrong common', 'not worktrees', 'moved worktrees', 'missing HEAD', 'missing objects', 'missing refs'])(
     'rejects a linked source with %s metadata', async (kind) => {
       const { fs, dotGit, common, admin, target, signal } = await linked()
       if (kind === 'missing') await rm(dotGit)
@@ -52,10 +55,10 @@ describe('linked worktree registration and existing write grants', () => {
       if (kind === 'empty back') await writeFile(join(admin, 'gitdir'), '')
       if (kind === 'wrong back') await writeFile(join(admin, 'gitdir'), '../other/.git')
       if (kind === 'wrong common') await writeFile(join(admin, 'commondir'), '../../..')
-      if (kind === 'not worktrees') {
+      if (kind === 'not worktrees' || kind === 'moved worktrees') {
         await rename(join(common, 'worktrees'), join(common, 'elsewhere'))
         await writeFile(dotGit, `gitdir: ${join(common, 'elsewhere', 'linked')}\n`)
-        await mkdir(join(common, 'worktrees'))
+        if (kind === 'not worktrees') await mkdir(join(common, 'worktrees'))
       }
       if (kind.startsWith('missing ')) await rename(join(common, kind.slice(8)), join(common, 'hidden'))
       expect(await checkoutRepository(fs, target, signal)).toBeUndefined()

@@ -1,6 +1,8 @@
 import { Context } from '@deepseek-ai/cordis'
+import type { AttachmentId } from '@deepseek-ai/dsh-attachment'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { describe, expect, it, vi } from 'vitest'
-import type { PtcRunRequest } from '@deepseek-ai/dsh-ptc-runtime'
+import { PtcImage, type PtcRunRequest } from '@deepseek-ai/dsh-ptc-runtime'
 import { fakeChild, NO_INITIAL_FRAME } from './fake-child.ts'
 import { mountRuntime } from './setup.ts'
 import type { Config } from '../src/config.ts'
@@ -110,6 +112,51 @@ async function retainedChild(config: Config = {}) {
   h.onBoot(() => { booted.resolve(undefined) })
   return { ...h, ctx, runtime, request, booted, controller }
 }
+
+it('rejects initialization when cancellation has already been signalled but the abort listener has yet to run', async () => {
+  const h = await retainedChild({ executionMode: 'persistent-in-memory', scriptPersistence: false, replScoped: false })
+  const remove = h.runtime.registerEnvironmentInitializer('')
+  const combine = AbortSignal.any.bind(AbortSignal)
+  const signals = vi.spyOn(AbortSignal, 'any').mockImplementation((inputs) => {
+    const combined = combine(inputs)
+    if (inputs.includes(h.controller.signal)) combined.addEventListener('abort', (event) => { event.stopImmediatePropagation() })
+    return combined
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const pending = h.start()
+    await h.booted.promise
+    h.controller.abort()
+    h.emit({ t: 'q', i: 'init', m: 'initialized', a: [] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.messages).toContainEqual({ t: 's', i: 'init', e: { message: 'PTC evaluation ended before initialization completed' } })
+    await vi.advanceTimersByTimeAsync(100)
+    expect((await pending).error?.kind).toBe('timeout')
+    expect(h.terminate).toHaveBeenCalledOnce()
+  } finally { signals.mockRestore(); vi.useRealTimers(); await remove() }
+})
+
+it('ignores a valid image selection queued after the evaluation deadline', async () => {
+  const h = await retainedChild()
+  const image = new PtcImage('/images/selected.png', {
+    attachmentId: brandString<AttachmentId>('sha256:selected'), mediaType: 'image/png', bytes: 64, width: 8, height: 4,
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const pending = h.start({ ...h.request, bindings: [{ global: 'tools', functions: { image: async () => image } }] })
+    await h.booted.promise
+    h.emit({ t: 'q', i: 'image', m: 'invoke', a: ['tools', 'image', encodePtcJsonWire(null)] })
+    await vi.advanceTimersByTimeAsync(0)
+    const reply = h.messages.find(raw => (raw as { i?: string }).i === 'image') as { r: { value: [{ id: string }] } }
+    const selection = { t: 'q', m: 'image', a: [reply.r.value[0].id] }
+    h.emit(selection)
+    await vi.advanceTimersByTimeAsync(100)
+    h.emit(selection)
+    await vi.advanceTimersByTimeAsync(0)
+    h.complete({})
+    expect(await pending).toMatchObject({ output: [{ type: 'image', attachment: image.attachment }], error: { kind: 'timeout' } })
+  } finally { vi.useRealTimers(); await h.runtime.release(h.request.stateOwner) }
+})
 
 describe.each(['timeout', 'abort'] as const)('retained %s', (action) => {
   it('continues after output overflow until the original stop condition occurs', async () => {

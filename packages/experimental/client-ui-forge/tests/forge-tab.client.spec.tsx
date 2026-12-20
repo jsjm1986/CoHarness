@@ -44,7 +44,7 @@ function tabInfo(visible: boolean, openResource: SidebarRightTabActions['openRes
   }
 }
 
-function tab(state: ForgePanelState | null, options: { disconnected?: boolean; visible?: boolean; home?: string } = {}) {
+function tab(state: ForgePanelState | null, options: { disconnected?: boolean; visible?: boolean; home?: string } & Pick<ForgeTabProps, 'reviews'> = {}) {
   const panel = createSnapshotStore<PanelSnapshot>({ state, disconnected: options.disconnected ?? false })
   const host = createSnapshotStore<HostDescription | undefined>({
     version: '1', cwd: '/', attachedSessions: 1, home: options.home ?? '/home/octo', canOpenPath: false,
@@ -69,6 +69,7 @@ function tab(state: ForgePanelState | null, options: { disconnected?: boolean; v
   const createChangeRequest = vi.fn<() => void>()
   const openResource = vi.fn<SidebarRightTabActions['openResource']>()
   const props: ForgeTabProps = {
+    ...options.reviews && { reviews: options.reviews },
     useTabInfo: () => tabInfo(useVisibility(current => current), openResource),
     sessionId: SESSION,
     usePanel: bindSnapshotSelector(panel),
@@ -104,6 +105,18 @@ function expansion(view: ReturnType<typeof render>): boolean[] {
 }
 
 describe('ForgeTab connection', () => {
+  it('limits the account review inbox to a visible tab and waits for explicit expansion', () => {
+    const reviews = {
+      open: vi.fn(), refresh: vi.fn(), attach: vi.fn(), stage: vi.fn(),
+      description: vi.fn(), activity: vi.fn(), comment: vi.fn(),
+    }
+    const b = tab(ready(), { visible: false, reviews })
+    expect(b.view.queryByText(en['inbox.title'])).toBeNull()
+    act(() => { b.visibility.set(true) })
+    expect(b.view.getByRole('button', { name: en['inbox.title'] })).toBeTruthy()
+    expect(reviews.open).not.toHaveBeenCalled()
+  })
+
   it('centers a spinner until the first state arrives', () => {
     const b = tab(null)
     expect(b.view.container.querySelector('[data-state="ongoing"]')).not.toBeNull()

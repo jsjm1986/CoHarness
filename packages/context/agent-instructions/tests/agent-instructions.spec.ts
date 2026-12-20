@@ -5904,13 +5904,17 @@ describe('workspace context inbox synchronization', () => {
       let closed = false
       fs.closeGate = cleanupGate.promise.then(() => { closed = true; return undefined })
       pinHarnessHome(home)
+      const pendingDelivery: Array<(exec: ToolExecution, result: ToolExecutionResult) => void> = []
+      ctx.on('internal/listener', (name, callback: (typeof pendingDelivery)[number]) => {
+        if (name === 'tools/result') pendingDelivery.push(callback)
+      })
       const fiber = await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
       const agent = await stubAgent(root)
       const touch = stubToolExecution({
         signal: testToolSignal, callId: ToolCallId('active-file-touch'), name: 'read',
         arguments: { file_path: join('pkg', 'file.txt') }, agent,
       })
-      const pendingDelivery = ctx.events.dispatch('emit', ['tools/result', touch, acceptedResult])
+      expect(pendingDelivery).toHaveLength(1)
       ctx.emit('tools/result', touch, acceptedResult)
       await fs.started.promise
 

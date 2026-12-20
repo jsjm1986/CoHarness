@@ -80,13 +80,13 @@ function props(
   decimals: ProgressPrecision = 2,
   stored?: TimelineView | null  ,
   segmented = false,
-  draft = false,
+  draft: boolean | 'legacy' = false,
 ) {
   return {
     sessionId: 'session',
     useProjection: () => stored ?? value,
     useSession: (selector: (value: unknown) => unknown) =>
-      selector({ blank: draft, running: false, awaitingFirstTurn: false, pendingSubmissions: [] }),
+      selector({ blank: Boolean(draft), running: false, awaitingFirstTurn: false, ...draft === 'legacy' ? {} : { pendingSubmissions: [] } }),
     useStore: (selector: (value: ViewState) => unknown) => selector(state),
     useSettings: (selector: (value: unknown) => unknown) =>
       selector({ value: { progressDecimals: decimals, segmentedProgress: segmented } }),
@@ -97,6 +97,11 @@ function props(
   } as ComponentProps<typeof TaskDock>
 }
 describe('the composer task strip', () => {
+  it('lets a draft without pending submission metadata remove its imported plan', () => {
+    render(<TaskDock {...props(view, 2, view, false, 'legacy')} />)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: en.removeDraftTree }).disabled).toBe(false)
+  })
+
   it('uses the default progress display for a new plan while settings load', () => {
     const loading = props({ ...view, trees: [{ ...tree, tasks: [] }] })
     render(<TaskDock {...loading} useSettings={select => select({

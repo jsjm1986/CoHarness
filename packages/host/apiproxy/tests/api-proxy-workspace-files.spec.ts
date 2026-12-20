@@ -459,16 +459,34 @@ describe('workspaceFiles RPC', () => {
     symlinkSync(join(root, 'inner'), join(root, 'alias'), 'junction')
     symlinkSync(root, join(root, 'inner', 'back'), 'junction')
     symlinkSync(outside, join(root, 'outside'), 'junction')
+    symlinkSync(join(root, 'inner'), join(outside, 'return'), 'junction')
     const list = async (path: string) =>
       expectOk(await api.workspaceFiles.list(request({ sessionId: session.id, path }))).entries.map(row => row.name)
     expect(await list('.')).toEqual(expect.arrayContaining(['alias', 'inner']))
     expect(await list('.')).not.toContain('outside')
     expect(await list('alias')).toEqual(['value'])
+    const stat = (path: string) => api.workspaceFiles.stat(request({ sessionId: session.id, path }))
+    expect(expectOk(await stat('inner/back'))).toMatchObject({ path: 'inner/back', type: 'directory' })
+    expect((await stat('alias/missing')).result).toMatchObject({ ok: false, error: { code: 'workspace-file/not-found' } })
+    expect((await stat('outside/return/value')).result).toMatchObject({ ok: false, error: { code: 'workspace-file/outside-workspace' } })
     const readAlias = () => api.workspaceFiles.read(request({ sessionId: session.id, path: 'alias/value' }), new AbortController().signal)
     expect(expectOk(await readAlias()).text).toBe('inside')
     rmSync(join(root, 'alias'))
     symlinkSync(outside, join(root, 'alias'), 'junction')
     expect((await readAlias()).result).toMatchObject({ ok: false, error: { code: 'workspace-file/outside-workspace' } })
+  })
+
+  it('rechecks the canonical Windows path when a directory link loses its target during inspection', async () => {
+    const { api, ctx, root, session } = await harness()
+    mkdirSync(join(root, 'inner'))
+    symlinkSync(join(root, 'inner'), join(root, 'alias'), 'junction')
+    vi.spyOn(ctx.fs, 'processPath').mockImplementation(target => posix.join('C:/review', relative(root, target.targetKey)))
+    const inspect = vi.spyOn(ctx.fs, 'inspectPath')
+      .mockResolvedValueOnce({ kind: 'symlink' })
+      .mockResolvedValueOnce({ kind: 'missing' })
+    const result = await api.workspaceFiles.stat(request({ sessionId: session.id, path: 'alias' }))
+    expect(inspect).toHaveBeenLastCalledWith(expect.anything(), './inner', 'C:/review', expect.any(AbortSignal))
+    expect(result.result).toMatchObject({ ok: false, error: { code: 'workspace-file/not-found', details: { path: 'alias' } } })
   })
 
   it('rejects traversal, absolute paths, and symlinks', async () => {
@@ -566,6 +584,27 @@ describe('workspaceFiles RPC', () => {
       expect(listing.result).toMatchObject({ ok: false, error: { code: 'internal' } })
     } finally {
       protect()
+    }
+  })
+
+  it.each(['denied', 'unavailable'])('rechecks directory link grants before listing a target (%s)', async (result) => {
+    const { api, ctx, root, session } = await harness()
+    const target = join(root, 'folder', 'private')
+    mkdirSync(target, { recursive: true })
+    symlinkSync(target, join(root, 'alias'), 'junction')
+    let checks = 0
+    const stop = ctx.on('workspace-files/authorize', (_sessionId, path) => {
+      if (path !== target || ++checks === 1) return
+      if (result === 'denied') throw new FsError('grant withdrawn', 'FS_PERMISSION_DENIED')
+      throw new Error('authorization unavailable')
+    })
+    try {
+      const listing = await api.workspaceFiles.list(request({ sessionId: session.id, path: '.' }))
+      expect(checks).toBe(2)
+      if (result === 'denied') expect(expectOk(listing).entries.map(item => item.name)).toEqual(['folder'])
+      else expect(listing.result).toMatchObject({ ok: false, error: { code: 'internal' } })
+    } finally {
+      stop()
     }
   })
 

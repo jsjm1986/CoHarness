@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { createInboxStub } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import { ScheduleRuntime, MAX_TIMER_DELAY_MS } from '../src/runtime.ts'
@@ -58,6 +60,47 @@ it('seeds legacy history only from its actual receipt and appends through wall-c
 })
 
 describe('Host Schedule timer', () => {
+  it('refuses source admission after shutdown and rechecks shutdown after activating a Session', async () => {
+    const id = ScheduleId('stopping')
+    const test = await setup([task(createAfterScheduleRecord(id, 'Later', 300, Date.now(), 'Later'))])
+    test.resolve.mockImplementationOnce(async () => {
+      await test.runtime.dispose()
+      return { agent: test.agent }
+    })
+    await expect(test.runtime.deliverSource(id, { text: 'in flight' })).rejects.toMatchObject({ code: 'SOURCE_CLOSED' })
+    await expect(test.runtime.deliverSource(id, { text: 'late' })).rejects.toMatchObject({ code: 'SOURCE_CLOSED' })
+    expect(test.resolve).toHaveBeenCalledOnce()
+    expect(test.followup).not.toHaveBeenCalled()
+    expect(test.commit).not.toHaveBeenCalled()
+  })
+
+  it('holds every task of a recovered batch while its shared message is already running', async () => {
+    const inbox = createInboxStub()
+    const message = createUserMessage({ content: [{ type: 'text', text: 'batch' }], source: { kind: 'schedule' } })
+    inbox.append('next-step', message)
+    const earlier = new Date(Date.now() - 600_000).toISOString()
+    const records = ['first', 'second'].map(name => ({
+      ...task(createEveryScheduleRecord(ScheduleId(name), name, 300, Date.now() - 300_000, name)),
+      lastDelivery: { scheduledAt: earlier, deliveredAt: earlier, messageId: message.id },
+    }))
+    const test = await setup(records)
+    const running = Promise.withResolvers<undefined>()
+    const whenIdle = vi.fn(() => running.promise)
+    test.resolve.mockResolvedValue({ agent: { ...test.agent, inbox, status: 'running', whenIdle } })
+    try {
+      test.runtime.requestDrive()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(whenIdle).toHaveBeenCalledOnce()
+      expect(inbox.nextStep).toEqual([message])
+      expect(test.followup).not.toHaveBeenCalled()
+      expect(test.commit).not.toHaveBeenCalled()
+      expect(test.flush).not.toHaveBeenCalled()
+    } finally {
+      await test.runtime.dispose()
+      running.resolve(undefined)
+    }
+  })
+
   it('restores the original Session and retains an ended one-shot with its flushed message receipt', async () => {
     const tasks = [task(createAfterScheduleRecord(ScheduleId('once'), 'Remember', 2, Date.now(), 'Remember'))]
     const test = await setup(tasks)

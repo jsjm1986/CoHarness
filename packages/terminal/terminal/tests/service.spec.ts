@@ -870,6 +870,35 @@ describe('TerminalSessionService ownership and lifecycle', () => {
 })
 
 describe('explicit operator control', () => {
+  it('refuses input without taking over a non-interactive, empty, exited or closing terminal', async () => {
+    const ctx = await harness()
+    try {
+      const owner = stubAgent(ctx, 'operator-input')
+      await ctx.agents.register(owner)
+      const operator = 'session-operator' as import('@deepseek-ai/dsh-terminal').TerminalUserId
+      const passive = backend()
+      const input = vi.fn(async () => {})
+      const stub = Object.assign(new StubSession(), { userInput: input })
+      await ctx.plugin({ inject: ['terminals'], apply(scope: Context) {
+        scope.terminals.registerBackend(passive.provider)
+        scope.terminals.registerBackend({ type: 'interactive', async spawn() { return stub } })
+      } })
+      const plain = await ctx.terminals.spawn(owner, { type: 'stub' })
+      await expect(ctx.terminals.userInput(owner, plain.sessionId, operator, 'text')).rejects.toMatchObject({ code: 'FOREIGN_SESSION' })
+      const { sessionId } = await ctx.terminals.spawn(owner, { type: 'interactive' })
+      await expect(ctx.terminals.userInput(owner, sessionId, operator, '')).rejects.toThrow('Empty terminal input')
+      stub.statusValue = { kind: 'exited', exitCode: 0, signal: null }
+      await expect(ctx.terminals.userInput(owner, sessionId, operator, 'late')).rejects.toMatchObject({ code: 'SESSION_EXITED' })
+      expect(ctx.terminals.interactive(owner, operator)).toMatchObject([{ control: 'agent' }])
+      const closing = ctx.terminals.kill(owner, sessionId)
+      await expect(ctx.terminals.userInput(owner, sessionId, operator, 'late')).rejects.toMatchObject({ code: 'SESSION_CLOSING' })
+      await closing
+      expect(input).not.toHaveBeenCalled()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('lets the owning Agent keep reading until the same user returns input, signals and closure', async () => {
     const ctx = await harness()
     try {

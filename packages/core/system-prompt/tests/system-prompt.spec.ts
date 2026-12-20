@@ -32,6 +32,25 @@ function contributed(assembly: PromptAssembly): PromptAssembly['sections'] {
   return assembly.sections.filter(section => !BUILT_IN.includes(section.name))
 }
 
+it.each([
+  { sections: [{ name: '', text: 'empty' }], reason: 'section name must be nonempty' },
+  { sections: [{ name: 'policy', text: 'one' }, { name: 'policy', text: 'two' }], reason: 'duplicate assembled prompt section "policy"' },
+  { sections: [{ name: 'policy', text: 'first', order: Infinity }], reason: 'order must be a finite number' },
+])('rejects invalid waterfall contributions before rendering $reason', ({ sections, reason }) => {
+  expect(() => renderPrompt({ sections, contexts: [], tools: [], variables: {} })).toThrow(reason)
+})
+
+it('retains the replacement and retirement notices alongside their resolved instruction', async (test) => {
+  const ctx = new Context()
+  test.onTestFinished(() => ctx.fiber.dispose())
+  await ctx.plugin(SystemPrompt)
+  const policy = { name: 'mode', text: 'Read only', order: 20, replacement: 'Use this mode', retirement: 'Mode removed' }
+  const remove = ctx.systemPrompt.section(policy)
+  expect(contributed(await ctx.systemPrompt.assemble())).toMatchObject([policy])
+  remove()
+  expect(contributed(await ctx.systemPrompt.assemble())).toEqual([])
+})
+
 describe('SystemPrompt', () => {
   it('retains required user context when optional context is suppressed', async () => {
     const ctx = new Context()

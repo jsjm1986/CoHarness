@@ -563,6 +563,21 @@ describe('close and lifecycle', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
+  it('reports a direct dispatch failure without undoing a committed change', async () => {
+    const { ctx, facility } = await harness()
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    try {
+      const domain = await facility.open(spec)
+      vi.spyOn(ctx, 'emit').mockImplementationOnce(() => { throw new Error('dispatch unavailable') })
+      await expect(domain.global.set({ theme: 'dark' })).resolves.toBeUndefined()
+      expect(warn).toHaveBeenCalledWith("domain 'demo': domain/changed listener failed: Error: dispatch unavailable")
+      expect(domain.global.get()).toEqual({ theme: 'dark' })
+    } finally {
+      warn.mockRestore()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('contains a throwing domain/changed listener without rejecting the committed write', async () => {
     const pool = new MemoryMediaPool()
     const { ctx, facility, changes } = await harness({ pool })

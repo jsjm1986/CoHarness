@@ -9,9 +9,19 @@ import {
   createSystemMessage,
   createToolResultMessage,
   createUserMessage,
+  extractTextContent,
   freezeMessage,
   MessageId,
 } from '@deepseek-ai/dsh-llm'
+
+it('extracts text in order and trims empty blocks only when requested', () => {
+  const blocks = [
+    { type: 'text', text: ' one ' }, { type: 'reasoning', text: 'private' },
+    { type: 'text', text: '  ' }, { type: 'text', text: ' two' },
+  ] as const
+  expect(extractTextContent(blocks)).toBe(' one    two')
+  expect(extractTextContent(blocks, { trim: true, separator: '\n' })).toBe('one\ntwo')
+})
 
 describe('message construction', () => {
   it('detaches and freezes developer tool names without copying their definitions', () => {

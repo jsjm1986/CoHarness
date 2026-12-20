@@ -296,6 +296,42 @@ describe('WorktreeToggle base branch menu', () => {
     expect(b.request).toHaveBeenLastCalledWith('main', 'feature/demo')
   })
 
+  it('respects composition, keeps a refused branch editable and accepts an empty name for generation', async () => {
+    const b = option(editable({ request: { name: null, from: 'main' } }))
+    const pending = deferred<boolean>()
+    b.request.mockReturnValueOnce(pending.promise)
+    fireEvent.click(within(await openMenu(b)).getByRole('menuitem', { name: en['worktree.name'] }))
+    const field = screen.getByRole('textbox', { name: en['worktree.name'] })
+    expect(field).toHaveProperty('value', '')
+    fireEvent.change(field, { target: { value: '  fix-topic  ' } })
+    fireEvent.keyDown(field, { key: 'f' })
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    expect(b.request).not.toHaveBeenCalled()
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(field).toHaveProperty('disabled', true)
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(b.request).toHaveBeenCalledExactlyOnceWith('main', 'fix-topic')
+    await act(async () => { pending.resolve(false) })
+    expect(field).toHaveProperty('disabled', false)
+    fireEvent.change(field, { target: { value: '  ' } })
+    await act(async () => { fireEvent.keyDown(field, { key: 'Enter' }) })
+    expect(b.request).toHaveBeenLastCalledWith('main', undefined)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('discards the name on dismissal and freezes an already open menu when creation starts', async () => {
+    const request = { name: null, from: 'main' }
+    const b = option(editable({ request }))
+    fireEvent.click(within(await openMenu(b)).getByRole('menuitem', { name: en['worktree.name'] }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await openMenu(b)
+    b.publish(editable({ request, creation: creation() }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'release' }))
+    expect(b.request).not.toHaveBeenCalled()
+    expect(b.base()?.disabled).toBe(true)
+  })
+
   it('closes without a request when the chosen base is selected again', async () => {
     const b = option(editable({ request: { name: null, from: 'release' } }))
     const menu = await openMenu(b)

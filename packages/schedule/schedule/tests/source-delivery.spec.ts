@@ -90,6 +90,43 @@ it('keeps the original timer and shares its minimum interval with a persisted ob
   })
 })
 
+it('rejects submissions once the storage owner has drained the runtime', async () => {
+  const { ctx, service, id, resolve } = await start()
+  await ctx.storageDomain.closeAll()
+  await expect(service.submit(id, OBSERVATION)).rejects.toMatchObject({ code: 'SOURCE_TASK_RECEIVER_UNAVAILABLE' })
+  expect(resolve).not.toHaveBeenCalled()
+})
+
+it('leaves the receipt empty if Session persistence declines the observation', async () => {
+  const { service, id, agent, ctx } = await start()
+  const flush = vi.spyOn(ctx.sessions, 'flush').mockResolvedValueOnce(false)
+  try {
+    await expect(service.submit(id, OBSERVATION)).rejects.toThrow('did not acknowledge the reminder')
+    expect(agent.followup).toHaveBeenCalledOnce()
+    expect(await service.history({ sessionId: SESSION, id, limit: 1 })).toMatchObject({ records: [] })
+  } finally { flush.mockRestore() }
+})
+
+it('retains the original receipt when recovery cannot confirm a restored queued message', async () => {
+  const first = await start()
+  await first.service.submit(first.id, OBSERVATION)
+  const message = first.agent.followup.mock.calls[0]![0]
+  await first.ctx.fiber.dispose()
+  const next = await open({ pool: first.pool })
+  await vi.advanceTimersByTimeAsync(60_000)
+  const inbox = createInboxStub()
+  inbox.append('next-turn', message)
+  next.resolve.mockResolvedValue({ agent: { ...next.agent, inbox } })
+  const flush = vi.spyOn(next.ctx.sessions, 'flush').mockResolvedValueOnce(false)
+  try {
+    await expect(next.service.submit(first.id, OBSERVATION)).rejects.toThrow('did not acknowledge the recovered reminder')
+    expect(next.agent.followup).toHaveBeenCalledExactlyOnceWith(message)
+    expect(await next.service.history({ sessionId: SESSION, id: first.id, limit: 2 })).toMatchObject({
+      records: [{ messageId: message.id }],
+    })
+  } finally { flush.mockRestore() }
+})
+
 it('wakes a restored queued identity and refuses a new observation while its execution is outstanding', async () => {
   const first = await start()
   await first.service.submit(first.id, OBSERVATION)

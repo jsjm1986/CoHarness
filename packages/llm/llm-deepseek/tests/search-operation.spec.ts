@@ -1,5 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
-import LlmRuntime, { type GenerateOptions, type PreparedAdapterCall, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { LlmError, type GenerateOptions, type PreparedAdapterCall, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { DeepSeekRequestAuth } from '../src/types.ts'
 import { adapter, MODEL } from './helpers.ts'
@@ -73,6 +73,30 @@ it('refuses credentials before HTTP without invoking request-error handling', as
   const prepared = await f.adapter.prepareCall(options.provider, options.model)
   const operation = operationOf(prepared)
   await expect(operation.run(options, { usage: vi.fn(), dispatch: request => request() })).rejects.toThrow('Credential lookup refused.')
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('rejects native search before dispatch when credentials are missing (custom error %s)', async (custom) => {
+  const dispatch = vi.fn()
+  const route = adapter({}, {
+    resolveAuth: async () => undefined,
+    ...custom ? { missingCredential: () => new LlmError('Select a route.', 'MISSING_CREDENTIAL') } : {},
+  })
+  const request = operationOf(await route.prepareCall(options.provider, options.model))
+  await expect(request.run(options, { dispatch, usage: vi.fn() })).rejects.toMatchObject({
+    code: 'MISSING_CREDENTIAL', message: custom ? 'Select a route.' : 'DeepSeek search requires a credential for the selected route.',
+  })
+  expect(dispatch).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('honors a revoked credential before native search with a caller signal %s', async (caller) => {
+  const reason = new Error('test credential revoked')
+  const f = transport(async () => ({ headers: {}, revoked: AbortSignal.abort(reason) }))
+  const request = operationOf(await f.adapter.prepareCall(options.provider, options.model))
+  const dispatch = vi.fn()
+  await expect(request.run(caller ? { ...options, signal: new AbortController().signal } : options, { dispatch, usage: vi.fn() }))
+    .rejects.toBe(reason)
+  expect(dispatch).not.toHaveBeenCalled()
   expect(f.fetch).not.toHaveBeenCalled()
 })
 

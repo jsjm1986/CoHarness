@@ -419,14 +419,18 @@ it('reconciles an unscoped registry reorder and ignores changes to excluded desc
 it('ignores a previously captured Session callback delivered after its publisher has been disposed', async () => {
   const f = fixture(100)
   try {
-    await f.mount()
     const session = { id: f.rows[0]!.sessionId }
     const event = { type: 'session/title' } as const
-    const callbacks = [...f.ctx.events.dispatch('emit', ['session/event', session, event])]
-    expect(callbacks).not.toHaveLength(0)
+    // Cordis dispatch wrappers skip removed listeners. Retain the publisher's own callback.
+    const callbacks: Array<(owner: typeof session, change: typeof event) => void> = []
+    f.ctx.on('internal/listener', (name, callback: (typeof callbacks)[number]) => {
+      if (name === 'session/event') callbacks.push(callback)
+    })
+    await f.mount()
+    expect(callbacks).toHaveLength(1)
     await f.ctx.fiber.dispose()
     vi.useFakeTimers()
-    for (const callback of callbacks) await callback(session, event)
+    for (const callback of callbacks) callback(session, event)
     expect(vi.getTimerCount()).toBe(0)
     expect(f.reader.read).toHaveBeenCalledOnce()
     expect(f.bodies).toHaveLength(1)
