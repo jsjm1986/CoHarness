@@ -23,7 +23,7 @@
   - heading "Agent 预设" [level=2]
   - paragraph: 预设即一个会话的 Agent 所运行的插件组装 —— 它的工具、提示词与能力。复制一份既有预设改成自己的，或用「创造模式」让 Agent 帮你创建。
   - text: 允许切换 Agent 模式 Beta
-  - paragraph: 开启后，新会话可选择标准、PTC、创造、极简及自定义模式；关闭后统一使用默认模式（默认为标准模式，可自定义）。仅影响新会话。
+  - paragraph: 开启后，新会话可选择标准、PTC、创造、极简、对外服务开发及自定义模式；关闭后统一使用默认模式（默认为标准模式，可自定义）。仅影响新会话。
   - switch "允许切换 Agent 模式" [checked]
   - heading "内置" [level=3]
   - list:
@@ -73,6 +73,18 @@
         - img
         - text: 查看
       - 'button "复制: 创造模式"':
+        - img
+        - text: 复制
+    - listitem:
+      - 'button "设为默认: 对外服务开发模式"':
+        - text: 对外服务开发模式 内置 开发在本机 harness runtime 中运行的对外服务插件：通过临时或运维托管隧道暴露交互入口，让外部访问者或系统触发插件能力。
+        - code: external-plugin
+      - 'button "模式说明: 对外服务开发模式"': 模式说明
+      - 'button "如何使用: 对外服务开发模式"': 如何使用
+      - 'button "查看: 对外服务开发模式"':
+        - img
+        - text: 查看
+      - 'button "复制: 对外服务开发模式"':
         - img
         - text: 复制
   - heading "自定义" [level=3]

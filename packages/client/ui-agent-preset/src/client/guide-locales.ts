@@ -71,6 +71,23 @@ export const guideEn = {
     '> Create a “Code review” mode based on Standard mode. Have it prioritize potential bugs and test gaps, cite file paths and lines, and ask before modifying files. Save it as a selectable preset.',
     'Expected output: a custom preset for new tasks. These review instructions guide the agent; permission settings determine which actions it can execute.',
   ].join('\n\n'),
+  guideExternalPluginIntro: 'Choose External service mode for a new task when the result should serve visitors or systems outside this machine. Describe who will use it, what they submit or read, and how long the service should stay online.',
+  guideExternalPluginExplanation: [
+    '### What it builds',
+    'The agent authors a small plugin that runs inside this runtime and listens only on a private 127.0.0.1 port. A tunnel publishes that one port as the external entry: a temporary cloudflared quick tunnel by default, or an operator-managed named tunnel with your own domain. The DSH web interface itself is never exposed.',
+    '### How outside requests reach the runtime',
+    'Visitor authentication only proves a request comes from a legitimate visitor; it never authorizes model or tool execution. When a submission needs the model, the plugin delegates through an anchored session and waits for the turn to finish, so slow work runs as persistent jobs whose results stay available at a revisit link.',
+    '### Decisions the agent asks first',
+    'Before writing code the agent confirms the tunnel mode, visitor authentication, interaction form, and service lifetime, because each choice changes the shape of the plugin.',
+  ].join('\n\n'),
+  guideExternalPluginUsage: [
+    '### Collect and analyze feedback',
+    '> Build a feedback form for my project. Visitors open a public link, answer three questions, and submit. Analyze each submission with the model, and keep a summary page I can revisit. Use a quick tunnel.',
+    'Expected output: an installed plugin, a public URL to share, and report links that stay valid across plugin reloads.',
+    '### Publish a status page',
+    '> Create a read-only status page for the batch job in this workspace. Refresh the summary every minute and keep it reachable at one fixed address. We have a named tunnel on our own domain.',
+    'Expected output: a plugin configured for named-tunnel operation with a fixed port and public URL.',
+  ].join('\n\n'),
 }
 
 /** Keys merged into the feature’s ordinary locale seat. */
@@ -148,5 +165,22 @@ export const guideZh: Record<PresetGuideKey, string> = {
     '### 创建自己的模式',
     '> 基于标准模式创建「代码审查」模式，优先检查潜在错误和测试缺口，指出文件与行号，修改文件前先询问我。保存成可选择的预设。',
     '预期产出：可在新任务中选择的自定义模式。审查要求用于指导 Agent，实际可执行的操作仍由权限设置决定。',
+  ].join('\n\n'),
+  guideExternalPluginIntro: '当成果需要服务本机之外的访问者或系统时，新建任务选择「对外服务开发模式」。说明谁来使用、他们提交或查看什么，以及服务需要在线多久。',
+  guideExternalPluginExplanation: [
+    '### 它会做出什么',
+    'Agent 会编写一个运行在 Runtime 内部、只监听私有 127.0.0.1 端口的小型插件，再由隧道把这一个端口发布成外部入口：默认使用临时 cloudflared 隧道，也可以使用自有域名的运维托管隧道。DSH 自己的 Web 界面永远不在暴露范围。',
+    '### 外部请求如何触达运行时',
+    '访客认证只证明请求来自合法访客，从不等于模型或工具的执行授权。提交内容需要模型处理时，插件会通过锚定会话委派执行并等待回合结束；慢任务以持久作业运行，结果链接可随时回看。',
+    '### Agent 会先确认的决策',
+    '动手写代码前，Agent 会先确认隧道方式、访客认证、交互形态和服务生命周期，因为每个选择都会改变插件的形态。',
+  ].join('\n\n'),
+  guideExternalPluginUsage: [
+    '### 收集并分析反馈',
+    '> 为我的项目做一个反馈收集表单。访客打开公开链接，回答三个问题后提交。用模型逐份分析提交内容，并保留一个我可以随时回看的汇总页。使用临时隧道。',
+    '预期产出：安装好的插件、可分享的公开地址，以及插件重载后依然有效的报告链接。',
+    '### 发布一个状态页',
+    '> 为这个工作区里的批处理任务做一个只读状态页，每分钟刷新汇总，并始终在同一个固定地址可访问。我们有自有域名的命名隧道。',
+    '预期产出：按命名隧道配置的插件，使用固定端口和公开地址。',
   ].join('\n\n'),
 }

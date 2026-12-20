@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-agent-preset/README.md
 document:
-  en: 15f48bc39e605bb8d95eb5b3976e5f8c336d86ee
-  zh: 03693c9e59c3f330d10d8d618140098be773f792
+  en: bc5541d3d8783a70e52f84942fa9e542c281593f
+  zh: bc64a8c5ec57b123bbe6f7bcc66a246f08bf304a
 /:
   en: bc21e85265ce2411
   zh: 61495d48365178df
@@ -27,11 +27,11 @@ document:
   en: b6a7b16d11b5d2dc
   zh: a5776612e3b0c0a7
 /dsh-client-ui-agent-preset/what-it-reads-and-writes:
-  en: dab4e6720661ac6b
-  zh: 74d54f00192bc98d
+  en: 6985a87af90b6521
+  zh: 9e372b82a7247302
 /dsh-client-ui-agent-preset/the-management-section:
-  en: ecc186d59fb1a328
-  zh: 0a6a99f95f0930b1
+  en: 5159282d20a076a6
+  zh: 3ada02a041366009
 /dsh-client-ui-agent-preset/when-the-surfaces-are-absent:
   en: 438c3744bd2ce942
   zh: 45dc38db54e0080a

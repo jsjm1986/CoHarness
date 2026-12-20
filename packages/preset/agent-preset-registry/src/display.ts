@@ -15,6 +15,8 @@ export type BuiltInPresetCopyKey =
   | 'presetMinimalDescription'
   | 'presetCordisName'
   | 'presetCordisDescription'
+  | 'presetExternalPluginName'
+  | 'presetExternalPluginDescription'
 
 /** Preset fields needed by the display fold. */
 export interface PresetDisplaySource {
@@ -46,6 +48,7 @@ const BUILT_IN_KEYS: Readonly<Partial<Record<string, PresetLocaleKeys>>> = {
   code: { name: 'presetPtcName', description: 'presetPtcDescription' },
   minimal: { name: 'presetMinimalName', description: 'presetMinimalDescription' },
   cordis: { name: 'presetCordisName', description: 'presetCordisDescription' },
+  'external-plugin': { name: 'presetExternalPluginName', description: 'presetExternalPluginDescription' },
 }
 
 /**

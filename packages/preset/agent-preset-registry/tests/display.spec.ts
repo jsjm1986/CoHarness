@@ -13,6 +13,9 @@ describe('presetDisplayName', () => {
     expect(presetDisplayText({ id: 'code', trust: 'system' }, translate)).toEqual({
       name: 'translated:presetPtcName', description: 'translated:presetPtcDescription',
     })
+    expect(presetDisplayText({ id: 'external-plugin', trust: 'system' }, translate)).toEqual({
+      name: 'translated:presetExternalPluginName', description: 'translated:presetExternalPluginDescription',
+    })
     expect(presetDisplayText({ id: 'mine-with-description', trust: 'user', name: 'Mine', description: 'Custom' }, translate))
       .toEqual({ name: 'Mine', description: 'Custom' })
     expect(presetDisplayText({ id: 'mine-without-description', trust: 'user', name: 'Mine' }, translate))
