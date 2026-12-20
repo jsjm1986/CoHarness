@@ -86,7 +86,7 @@ function createProfileLifecycleFixture(): ProfileLifecycleFixture {
   const bundleDir = join(home, 'lifecycle-bundle')
   mkdirSync(bundleDir, { recursive: true })
   writeFileSync(join(bundleDir, 'plugin.mjs'), [
-    "import { existsSync, writeFileSync } from 'node:fs'",
+    "import { existsSync, renameSync, writeFileSync } from 'node:fs'",
     "import { join } from 'node:path'",
     "export const name = 'profile-lifecycle-fixture'",
     'export function apply(ctx, config = {}) {',
@@ -101,7 +101,11 @@ function createProfileLifecycleFixture(): ProfileLifecycleFixture {
     '  }, 20)',
     '  // Echo the mounted generation so the hot-reload e2e can assert both an',
     '  // applied override and its removal reverting to this bundle default.',
-    "  writeFileSync(join(process.env.DSH_HOME, 'config-echo'), String(config.generation ?? 'bundle-default'))",
+    "  const echoTarget = join(process.env.DSH_HOME, 'config-echo')",
+    '  // Publish atomically: a direct write truncates the echo before rewriting it,',
+    '  // and a contended host can schedule the cross-process reader into that window.',
+    "  writeFileSync(echoTarget + '.tmp', String(config.generation ?? 'bundle-default'))",
+    "  renameSync(echoTarget + '.tmp', echoTarget)",
     "  writeFileSync(process.env.RAW_READY_FILE, 'ready')",
     '  void ctx.loader.await().then(() => {',
     "    if (active) writeFileSync(process.env.RAW_SETTLED_FILE, 'settled')",
@@ -259,7 +263,7 @@ function createStartupFixture(): StartupFixture {
     '',
   ].join('\n'))
   writeFileSync(join(bundleDir, 'waiting.mjs'), [
-    "import { existsSync, writeFileSync } from 'node:fs'",
+    "import { existsSync, renameSync, writeFileSync } from 'node:fs'",
     "import { join } from 'node:path'",
     "export const name = 'startup-fixture'",
     'export function apply(ctx, config = {}) {',
@@ -269,18 +273,24 @@ function createStartupFixture(): StartupFixture {
     '    interrupted = true',
     "    process.emit('SIGTERM')",
     '  }, 20)',
-    "  writeFileSync(join(process.env.DSH_HOME, 'config-echo'), String(config.generation ?? 'bundle-default'))",
+    "  const echoTarget = join(process.env.DSH_HOME, 'config-echo')",
+    '  // Publish atomically: a direct write truncates the echo before rewriting it,',
+    '  // and a contended host can schedule the cross-process reader into that window.',
+    "  writeFileSync(echoTarget + '.tmp', String(config.generation ?? 'bundle-default'))",
+    "  renameSync(echoTarget + '.tmp', echoTarget)",
     "  writeFileSync(process.env.RAW_READY_FILE, 'ready')",
     '  ctx.effect(() => () => { clearInterval(heartbeat) })',
     '}',
     '',
   ].join('\n'))
   writeFileSync(join(bundleDir, 'witness.mjs'), [
-    "import { writeFileSync } from 'node:fs'",
+    "import { renameSync, writeFileSync } from 'node:fs'",
     "import { join } from 'node:path'",
     "export const name = 'reload-witness'",
     'export function apply(ctx, config = {}) {',
-    "  writeFileSync(join(process.env.DSH_HOME, 'witness'), String(config.generation ?? 'bundle-default'))",
+    "  const witnessTarget = join(process.env.DSH_HOME, 'witness')",
+    "  writeFileSync(witnessTarget + '.tmp', String(config.generation ?? 'bundle-default'))",
+    "  renameSync(witnessTarget + '.tmp', witnessTarget)",
     '}',
     '',
   ].join('\n'))

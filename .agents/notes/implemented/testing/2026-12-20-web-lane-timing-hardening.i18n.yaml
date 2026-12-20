@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-20-web-lane-timing-hardening.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-12-20-web-lane-timing-hardening.md
+document:
+  en: 3eaa6ea491f74a29081dba74cdbc70e0b2c33b5b
+  zh: e28feeb701ac351e684bf1962cb576d1bfecbda6
+/agent-note-bind-web-lane-poll-budgets-to-the-lane-budget-publish-fixture-state-atomically-and-capture-focus-refresh-failure-evidence:
+  en: eb21e92222fe361a
+  zh: d4605c1d7754102c
+/agent-note-bind-web-lane-poll-budgets-to-the-lane-budget-publish-fixture-state-atomically-and-capture-focus-refresh-failure-evidence/problem:
+  en: 805594f20f500ec3
+  zh: 4402f5639b758656
+/agent-note-bind-web-lane-poll-budgets-to-the-lane-budget-publish-fixture-state-atomically-and-capture-focus-refresh-failure-evidence/decision:
+  en: 1b4aaf6daa085bf0
+  zh: e596046127722cb0
+/agent-note-bind-web-lane-poll-budgets-to-the-lane-budget-publish-fixture-state-atomically-and-capture-focus-refresh-failure-evidence/alternatives-considered:
+  en: fe37c1d7ad1eafff
+  zh: 055b715c4ad803f0
+/agent-note-bind-web-lane-poll-budgets-to-the-lane-budget-publish-fixture-state-atomically-and-capture-focus-refresh-failure-evidence/consequences:
+  en: 65d402cf2f2f782d
+  zh: d4068455295c2e3d
+/agent-note-bind-web-lane-poll-budgets-to-the-lane-budget-publish-fixture-state-atomically-and-capture-focus-refresh-failure-evidence/testing:
+  en: b49dbb0aef1ac2ce
+  zh: 38752142bd89ac68
