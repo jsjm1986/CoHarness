@@ -12,6 +12,7 @@ export type AgentPresetSettingsKey =
   | 'presetPtcName' | 'presetPtcDescription'
   | 'presetMinimalName' | 'presetMinimalDescription'
   | 'presetCordisName' | 'presetCordisDescription'
+  | 'presetExternalPluginName' | 'presetExternalPluginDescription'
   | 'duplicate' | 'duplicateUnavailable' | 'delete' | 'presetId' | 'presetIdPlaceholder' | 'copyOf'
   | 'displayName' | 'displayNamePlaceholder'
   | 'inUse' | 'noDescription' | 'builtInGroup' | 'customGroup'
@@ -62,6 +63,9 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   presetCordisName: 'Creator mode',
   presetCordisDescription:
     'Create custom agent presets, inspect the runtime and install persistent plugins. Session history tools are unavailable by default.',
+  presetExternalPluginName: 'External service mode',
+  presetExternalPluginDescription:
+    'Develop external-service plugins that run in this runtime and expose an interactive entry through a temporary or operator-managed tunnel, so outside visitors or systems can trigger plugin capabilities.',
   duplicate: 'Duplicate',
   duplicateUnavailable: 'This deployment has no writable preset directory',
   delete: 'Delete',
@@ -109,7 +113,7 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   showPicker: 'Allow switching Agent modes',
   showPickerBeta: 'Beta',
   showPickerDescription:
-    'When enabled, new sessions can choose Standard, PTC, Creator, Minimal, and custom modes. '
+    'When enabled, new sessions can choose Standard, PTC, Creator, Minimal, External service, and custom modes. '
     + 'When disabled, all new sessions use the default mode (Standard by default; configurable). '
     + 'Only affects new sessions.',
   readOnly: 'The settings document is read-only in this deployment.',
@@ -150,6 +154,8 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   presetMinimalDescription: '仅提供平台持久 shell 的单工具编码 Agent。',
   presetCordisName: '创造模式',
   presetCordisDescription: '支持创建自定义 Agent 预设、只读运行时检查和持久插件安装。默认不提供会话历史查询工具。',
+  presetExternalPluginName: '对外服务开发模式',
+  presetExternalPluginDescription: '开发在本机 harness runtime 中运行的对外服务插件：通过临时或运维托管隧道暴露交互入口，让外部访问者或系统触发插件能力。',
   duplicate: '复制',
   duplicateUnavailable: '此部署未配置可写的预设目录',
   delete: '删除',
@@ -194,7 +200,7 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   showPicker: '允许切换 Agent 模式',
   showPickerBeta: 'Beta',
   showPickerDescription:
-    '开启后，新会话可选择标准、PTC、创造、极简及自定义模式；'
+    '开启后，新会话可选择标准、PTC、创造、极简、对外服务开发及自定义模式；'
     + '关闭后统一使用默认模式（默认为标准模式，可自定义）。仅影响新会话。',
   readOnly: '当前部署的设置文档为只读。',
   readOnlyProject: 'Agent 模式设置由项目 owner 或组织管理员管理。',
