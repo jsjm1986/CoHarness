@@ -342,13 +342,26 @@ it.skipIf(databaseUrl === undefined).each(['resource', 'verification'] as const)
       await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('lacks required admission triggers') })
       await pool.query('ALTER TABLE harness.' + trigger + ' ENABLE TRIGGER ' + name)
       const routine = verification ? 'separate_verification_host' : 'mark_resource_uncertain'
+      const originalTrigger = (await pool.query<{ sql: string }>(
+        'SELECT pg_get_triggerdef(oid) AS sql FROM pg_trigger WHERE tgrelid=$1::regclass AND tgname=$2', ['harness.' + trigger, name],
+      )).rows[0]!.sql
+      await pool.query('CREATE OR REPLACE TRIGGER ' + name + ' AFTER INSERT ON harness.' + trigger +
+        ' FOR EACH ROW EXECUTE FUNCTION harness.' + routine + '()')
+      await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('lacks required admission triggers') })
+      await pool.query(originalTrigger.replace('CREATE TRIGGER', 'CREATE OR REPLACE TRIGGER'))
       const definition = (await pool.query<{ sql: string }>('SELECT pg_get_functiondef($1::regprocedure) AS sql', ['harness.' + routine + '()'])).rows[0]!.sql
       await pool.query('CREATE OR REPLACE FUNCTION harness.' + routine + "() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'")
+      await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('admission function mismatch') })
+      await pool.query(definition)
+      await pool.query('ALTER FUNCTION harness.' + routine + '() STRICT')
       await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('admission function mismatch') })
       await pool.query(definition)
       const index = verification ? 'verification_host_address' : 'node_resource_nested'
       await pool.query('ALTER INDEX harness.' + index + ' RENAME TO displaced_index')
       await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('admission index mismatch') })
+      await pool.query('CREATE ' + (verification ? 'UNIQUE ' : '') + 'INDEX ' + index + ' ON harness.' + trigger + '(organization_id)')
+      await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('admission index mismatch') })
+      await pool.query('DROP INDEX harness.' + index)
       await pool.query('ALTER INDEX harness.displaced_index RENAME TO ' + index)
       const alter = 'ALTER TABLE harness.' + trigger + ' ALTER COLUMN ' + (verification ? 'revision' : 'uncertain_since') + ' TYPE '
       await pool.query(alter + (verification ? 'numeric' : 'timestamp'))

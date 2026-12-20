@@ -10,7 +10,7 @@ Resource admission and dedicated verification machines each shipped to isolated 
 
 ## Decision
 
-Keep resource admission at 160 and distribute the unchanged verification SQL at 161. Both histories require [explicit maintenance](../../../../gateway/deploy/postgres/README.md). Check the complete prefix, pinned SQL names and digests, source inventory, column types, active triggers, routine bodies, admission index and writer convergence under lock. Move the verification ledger row with its original timestamp only for the recognized preview. Apply the missing SQL in the same transaction. Match each recovery inventory to the original digest before validating rows.
+Keep resource admission at 160 and distribute the unchanged verification SQL at 161. Both histories require [explicit maintenance](../../../../gateway/deploy/postgres/README.md). Check the complete prefix, pinned SQL names and digests, source inventory, column types, enabled trigger definitions, routine bodies and settings, index keys and predicates, and writer convergence under lock. Move the verification ledger row with its original timestamp only for the recognized preview. Apply the missing SQL in the same transaction. Match each recovery inventory to the original digest before validating rows.
 
 ## Alternatives considered
 
