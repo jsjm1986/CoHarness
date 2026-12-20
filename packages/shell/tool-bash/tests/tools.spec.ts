@@ -417,7 +417,8 @@ describe('bash tool', () => {
     try {
       vi.spyOn(ctx.shell, 'execute').mockImplementationOnce((spec) => {
         controller.abort()
-        return Promise.reject(spec.signal?.reason)
+        spec.signal?.throwIfAborted()
+        throw new Error('Bash launch did not receive caller cancellation')
       })
       const result = await executeToolFixture(ctx, {
         name: 'bash', callId: ToolCallId('cancel-launch'), arguments: { command: 'pwd' }, signal: controller.signal,
