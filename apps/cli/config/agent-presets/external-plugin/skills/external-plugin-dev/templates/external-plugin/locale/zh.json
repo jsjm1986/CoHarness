@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "对外服务插件模板",
+    "description": "在本机监听回环 HTTP 入口，并通过临时 cloudflared 隧道发布到公网。"
+  }
+}

@@ -5,3 +5,4 @@
   - menuitem "PTC mode Combine this preset’s tools in one TypeScript program with the PTC SDK. Workflow and session history tools are unavailable by default."
   - menuitem "Minimal mode Single-tool coding agent with the platform-selected persistent shell."
   - menuitem "Creator mode Create custom agent presets, inspect the runtime and install persistent plugins. Session history tools are unavailable by default."
+  - menuitem "External service mode Develop external-service plugins that run in this runtime and expose an interactive entry through a temporary or operator-managed tunnel, so outside visitors or systems can trigger plugin capabilities."

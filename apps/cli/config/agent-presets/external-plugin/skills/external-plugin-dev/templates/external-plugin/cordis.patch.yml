@@ -1,0 +1,9 @@
+# 默认模式（适合没有自有域名和运维隧道的用户）：保持仅配置 id，不填 port 和 publicUrl；
+# 插件会自动绑定本机随机 127.0.0.1 端口，并拉起本机 cloudflared 临时隧道（https://<random>.trycloudflare.com）。
+# 如需切换为自有域名 / 运维托管命名隧道，可在 config 下补充固定 port（如 43111）和 publicUrl（如 'https://ext.example.com'）；
+# 此时插件不启动 cloudflared 子进程。如 cloudflared 不在 PATH 中，可设置 cloudflaredPath 或环境变量 DSH_CLOUDFLARED。
+- insert:
+    - id: external-plugin-template
+      name: '@local/external-plugin-template'
+      config:
+        id: external-plugin-template
