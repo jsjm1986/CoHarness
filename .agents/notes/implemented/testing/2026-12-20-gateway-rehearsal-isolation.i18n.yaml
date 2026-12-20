@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-12-20-gateway-rehearsal-isolation.md
 document:
-  en: db6fb0fc1f1bb8a0f97291a1e7529399f83b908f
-  zh: 4f1aaabf1706fa261cd9d42bd444e61ea74e0215
-/agent-note-gateway-startup-and-takeover-tests-on-shared-hosts:
-  en: 29bb1084c977e415
-  zh: 3327709a42479545
-/agent-note-gateway-startup-and-takeover-tests-on-shared-hosts/problem:
+  en: bf0e5e4fa2bfc837d4e8419d77d899af9e4dc524
+  zh: a0555245b0750f19f0b3f0291aad0aaae4cfc4ff
+/agent-note-gateway-startup-recovery-and-cleanup-tests-on-shared-hosts:
+  en: 495dac70a320d1cf
+  zh: 7271029b6a09e05d
+/agent-note-gateway-startup-recovery-and-cleanup-tests-on-shared-hosts/problem:
   en: 2b126aae862a5dc2
   zh: bec8bca397b44a27
-/agent-note-gateway-startup-and-takeover-tests-on-shared-hosts/decision:
-  en: 27c33c86048364cd
-  zh: df30be522065b8b5
-/agent-note-gateway-startup-and-takeover-tests-on-shared-hosts/alternatives-considered:
-  en: ce6f6dd7572790f5
-  zh: aca4fc907fe867ec
-/agent-note-gateway-startup-and-takeover-tests-on-shared-hosts/consequences:
+/agent-note-gateway-startup-recovery-and-cleanup-tests-on-shared-hosts/decision:
+  en: 533d9510b572a0cb
+  zh: 9ea637d7f595089c
+/agent-note-gateway-startup-recovery-and-cleanup-tests-on-shared-hosts/alternatives-considered:
+  en: b3239411977b3a35
+  zh: d76c423c2e819e05
+/agent-note-gateway-startup-recovery-and-cleanup-tests-on-shared-hosts/consequences:
   en: 85117e4c915b99c0
   zh: 2d66be96f93ab9b4

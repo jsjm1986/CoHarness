@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Pool, PoolClient } from 'pg'
-import { beforeAll, afterAll, describe, expect, it } from 'vitest'
+import { beforeAll, afterAll, describe, expect, it, onTestFinished } from 'vitest'
 import { createPostgresPool, runMigrations, transaction } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { PostgresUserService } from '../src/postgres/user-service.ts'
@@ -20,6 +20,9 @@ import { removeFixtureOrganization } from './postgres-fixture-cleanup.ts'
 import { testConfig } from './test-config.ts'
 
 const url = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
+// A real capture and offline rehearsal each have a 45 s deadline. Use the same
+// outer budget as the rotation drill, including startup and repository shutdown.
+const resticDrillTimeout = 120_000
 const digest = (v: string) => createHash('sha256').update(v).digest('hex')
 describe.skipIf(!url || !/^\/hgw_peer_[0-9a-f]+_test$/u.test(new URL(url).pathname))('peer backup governance', () => {
   let pool: Pool
@@ -59,7 +62,7 @@ describe.skipIf(!url || !/^\/hgw_peer_[0-9a-f]+_test$/u.test(new URL(url).pathna
       await rm(root,{recursive:true,force:true})
       await removeFixtureOrganization(pool,org)
     }
-  },120000)
+  }, resticDrillTimeout)
   it('exports only opaque project coordinates and rejects a content field in restored governance', async () => {
     const org = randomUUID(), node = randomUUID(),
       root = await mkdtemp(join(tmpdir(), 'hgw-peer-governance-fields-')),
@@ -124,16 +127,24 @@ describe.skipIf(!url || !/^\/hgw_peer_[0-9a-f]+_test$/u.test(new URL(url).pathna
       await rm(root, { recursive: true, force: true })
     }
   })
-  it('retains destination approvals and confirmed history, rejects stale attempts, and refuses mixed or incomplete schemas', async () => {
-    const slug = 'peer-' + randomUUID(),
-      root = await mkdtemp(join(tmpdir(), 'hgw-peer-control-'))
-    const org = (
-      await pool.query<{ id: string }>(
-        "INSERT INTO harness.organizations(slug,display_name) VALUES($1,'Peer') RETURNING id",
-        [slug],
-      )
-    ).rows[0]!.id
-    try {
+
+  describe('enrolled receiver', () => {
+    async function enrolledPair() {
+      const slug = 'peer-' + randomUUID(),
+        root = await mkdtemp(join(tmpdir(), 'hgw-peer-control-'))
+      onTestFinished(() => rm(root, { recursive: true, force: true }))
+      const org = (
+        await pool.query<{ id: string }>(
+          "INSERT INTO harness.organizations(slug,display_name) VALUES($1,'Peer') RETURNING id",
+          [slug],
+        )
+      ).rows[0]!.id
+      onTestFinished(async () => {
+        await pool.query('DELETE FROM harness.peer_backup_points WHERE organization_id=$1', [org])
+        await pool.query('DELETE FROM harness.peer_backup_work WHERE organization_id=$1', [org])
+        await pool.query('DELETE FROM harness.peer_backup_policies WHERE organization_id=$1', [org])
+        await removeFixtureOrganization(pool, org)
+      })
       for (const name of ['primary', 'target'])
         await pool.query('INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,$2)', [org, name])
       const a = await resolvePostgresRuntimeContext(pool, slug, 'primary'),
@@ -161,6 +172,16 @@ describe.skipIf(!url || !/^\/hgw_peer_[0-9a-f]+_test$/u.test(new URL(url).pathna
         credential = ('dsh_node_' + randomBytes(32).toString('base64url')) as NodeCredential
       await nodes.enroll(ticket.token, { protocolVersion: 1, platform: 'linux', architecture: 'arm64', credential })
       await nodes.connect(credential, { connectionId: randomUUID(), executionReady: false })
+      return { root, org, a, b, admin, member }
+    }
+
+    it.skipIf(!process.env.HGW_TEST_RESTIC)('captures through an enrolled receiver and rehearses offline after source loss', async () => {
+      const { root, a, b, admin } = await enrolledPair()
+      await actualPeerFlow(a, b, admin.id, root, process.env.HGW_TEST_RESTIC!)
+    }, resticDrillTimeout)
+
+    it('retains destination approvals and confirmed history, rejects stale attempts, and refuses mixed or incomplete schemas', async () => {
+      const { org, a, b, admin, member } = await enrolledPair()
       const ga = new PeerBackupGovernance(a),
         gb = new PeerBackupGovernance(b),
         token = randomBytes(32).toString('hex'),
@@ -293,14 +314,7 @@ describe.skipIf(!url || !/^\/hgw_peer_[0-9a-f]+_test$/u.test(new URL(url).pathna
         await tx.query(PEER_BACKUP_RESTORE_SUFFIX)
         await tx.query('ROLLBACK TO SAVEPOINT before_old_schema')
       })
-      if (process.env.HGW_TEST_RESTIC) await actualPeerFlow(a, b, admin.id, root, process.env.HGW_TEST_RESTIC)
-    } finally {
-      await pool.query('DELETE FROM harness.peer_backup_points WHERE organization_id=$1', [org])
-      await pool.query('DELETE FROM harness.peer_backup_work WHERE organization_id=$1', [org])
-      await pool.query('DELETE FROM harness.peer_backup_policies WHERE organization_id=$1', [org])
-      await removeFixtureOrganization(pool, org)
-      await rm(root, { recursive: true, force: true })
-    }
+    })
   })
 
   it('serializes a manual capture with scheduler admission without a policy/work lock inversion', async () => {

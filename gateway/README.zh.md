@@ -13,6 +13,7 @@ DeepSeek Harness 公网化门户网关：PostgreSQL 支撑的登录/会话、用
 - 以源码启动离线 Session 恢复 worker 时使用 Gateway 的运行时 tsconfig。生产使用编译后的 JavaScript 和该发布中已安装的 Runtime 依赖。
 - PostgreSQL 夹具 URI 必须显式选择以 `_test`、`_accept` 或 `_acceptance` 结尾的数据库；检查的是驱动实际解析出的名称，凭据或查询字段中的后缀不提供资格。必需命令包含项目管理者、管理员、账户、邀请及删除 HTTP 回放。增量组织夹具保留其他组织数据；重置 schema 的迁移与恢复套件要求独占数据库。 单独运行的 spec、诊断及子夹具使用同一选择器；必需启动夹具在运行时准备前拒绝缺失配置。
 - 在共享主机上保留现有服务运行。启动和个人策略测试自行选择第一个 Runtime 端口。[接管检查](../.agents/notes/implemented/testing/2026-12-20-gateway-rehearsal-isolation.zh.md)验证调度恢复后的消息投递。
+- 将 `HGW_TEST_RESTIC` 指向 Restic 可执行文件即可启用[对端恢复演练](tests/peer-backup-postgres.spec.ts)。审批和历史记录检查单独运行。在 Windows 测试机上，只有获准创建临时 SYSTEM 任务后才能设置 `HGW_TEST_WINDOWS_SCHEDULED_TASKS=1`。[测试脚本](tests/fixtures/windows-agent-task-arguments.ps1)确认本次任务、进程和目录均已清理才报告成功。
 - 托管执行：在仓库根目录，将 `HGW_TEST_DATABASE_URL` 指向可丢弃的 PostgreSQL 数据库，再运行 `pnpm run test:gateway:execution`。它需要工作区和 Gateway 运行时依赖，先用普通 Node 检查编译产物的 Runtime 压力准入，再通过真实 Loader 和 HTTP 授权验证，无需模型 API Key；CI 在 Gateway 相关变更时于现有消费者任务中执行它。
 - Web 生命周期：工作区构建后，在本目录运行 `npm run test:built-web-assembly`，并用 `HGW_TEST_DATABASE_URL` 指向名称以 `_test`、`_accept` 或 `_acceptance` 结尾的可丢弃数据库。`npm run test:local-web-assembly` 选择源码启动器。两者通过登录、个人／共享范围选择、不改变执行活跃时间的带修订资源 GET/HEAD、手动停止拒绝、Gateway 崩溃恢复与正常关闭验证发布的 Web 配置，无需模型 API Key。CI 在消费者构建后运行编译产物场景。在仓库根运行 `HGW_TEST_PG_BINDIR=<PostgreSQL-bin> node gateway/tests/run-node-content-postgres.mjs --web-assembly` 会为编译场景持有一次性本地数据库集群；`--assets` 选择聚焦授权和实时撤权的数据库套件。
 

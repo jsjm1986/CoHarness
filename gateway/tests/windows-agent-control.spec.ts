@@ -1,5 +1,6 @@
 /** Manual task controls inspect ownership before any scheduler or process mutation. */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -8,6 +9,7 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 const executable = process.platform === 'win32' ? 'powershell.exe' : 'pwsh'
 const available = spawnSync(executable, ['-NoProfile', '-Command', 'exit 0']).status === 0
 const control = resolve(import.meta.dirname, '../deploy/windows/node-agent-task.ps1')
+const cleanup = resolve(import.meta.dirname, 'fixtures/windows-agent-task-cleanup.ps1')
 
 describe.skipIf(!available)('Windows agent manual control admission', () => {
   it.each(['foreign-script', 'runtime', 'gateway', 'relative-gateway', 'unknown-processes', 'retained-runtime', 'other-install'] as const)(
@@ -64,14 +66,40 @@ try {Assert-AgentControlSafe $task $env:CONTROL;Write-Output 'allowed'}catch{Wri
     expect(result.stderr).toContain('literal task names')
   })
 
+  it('waits for the owned task and wrapper, retries a held directory and reports unrelated I/O errors', () => {
+    const probe = resolve(import.meta.dirname, 'fixtures/windows-agent-cleanup-probe.ps1')
+    const result = spawnSync(executable, ['-NoProfile', '-NonInteractive', '-File', probe, '-Cleanup', cleanup],
+      { encoding: 'utf8', timeout: 20_000 })
+    expect(result.error).toBeUndefined()
+    expect(result.signal).toBeNull()
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('PASS release ordering and error propagation')
+  })
+
   it.runIf(process.platform === 'win32' && process.env.HGW_TEST_WINDOWS_SCHEDULED_TASKS === '1')(
     'round-trips task arguments through Task Scheduler and removes its private tasks', () => {
       const fixture = resolve(import.meta.dirname, 'fixtures/windows-agent-task-arguments.ps1')
       const vss = resolve(import.meta.dirname, '../deploy/node-content/vss-files.cs')
-      const result = spawnSync(executable, ['-NoProfile', '-NonInteractive', '-File', fixture, '-Template', control, '-VssSource', vss],
+      const nonce = randomUUID().replaceAll('-', '')
+      const root = join(tmpdir(), 'dsh-task-proof-' + nonce)
+      const result = spawnSync(executable, ['-NoProfile', '-NonInteractive', '-File', fixture, '-Template', control, '-VssSource', vss, '-Nonce', nonce],
         { encoding: 'utf8', timeout: 100_000 })
+      // A killed PowerShell host cannot run its finally block.
+      onTestFinished(() => {
+        if (!result.stdout?.includes('Created fixture ' + nonce) || !existsSync(root)) return
+        const sweep = spawnSync(executable, ['-NoProfile', '-NonInteractive', '-File', cleanup, '-Nonce', nonce],
+          { encoding: 'utf8', timeout: 25_000 })
+        expect(sweep.error).toBeUndefined()
+        expect(sweep.signal).toBeNull()
+        expect(sweep.status, sweep.stderr).toBe(0)
+        expect(existsSync(root)).toBe(false)
+      }, 30_000)
+      expect(result.error).toBeUndefined()
+      expect(result.signal).toBeNull()
       expect(result.status, result.stderr).toBe(0)
       expect(result.stdout).toContain('PASS guarded uninstall')
+      expect(result.stdout).toContain('PASS fixture tasks, processes and directory released')
+      expect(existsSync(root)).toBe(false)
     }, 110_000,
   )
 

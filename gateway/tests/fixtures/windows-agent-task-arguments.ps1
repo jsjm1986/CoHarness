@@ -1,7 +1,7 @@
 # The caller owns a private fixture directory on a Windows Task Scheduler host.
-param([Parameter(Mandatory=$true)][string]$Template,[Parameter(Mandatory=$true)][string]$VssSource)
+param([Parameter(Mandatory=$true)][string]$Template,[Parameter(Mandatory=$true)][string]$VssSource,
+  [ValidatePattern('^[0-9a-f]{32}$')][string]$Nonce=[Guid]::NewGuid().ToString('N'))
 $ErrorActionPreference='Stop'
-$nonce=[Guid]::NewGuid().ToString('N')
 $taskName='DSH audit '+$nonce
 $peerName='DSH peer '+$nonce
 $root=Join-Path ([IO.Path]::GetTempPath()) ('dsh-task-proof-'+$nonce)
@@ -18,8 +18,9 @@ function Wait-Proof([string]$Path) {
     Start-Sleep -Milliseconds 150
   }
 }
+$null=New-Item -ItemType Directory -Path $root
 try {
-  $null=New-Item -ItemType Directory -Path $root
+  Write-Output "Created fixture $nonce"
   $trustee='*'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   & icacls.exe $root /inheritance:r /grant:r ($trustee+':(OI)(CI)(F)') '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Fixture ACL setup failed' }
@@ -73,12 +74,5 @@ try {
   if (Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($entry,[StringComparison]::OrdinalIgnoreCase) -ge 0 }) { throw 'Uninstall left the fixture agent running' }
   Write-Output 'PASS guarded uninstall removes only the fixture task and its watchdog'
 } finally {
-  foreach ($name in @(($taskName+'-watchdog'),$taskName,$peerName)) {
-    $item=Get-ScheduledTask -TaskPath '\' | Where-Object { $_.TaskName -eq $name }
-    if ($item) { if ($item.State -eq 'Running') { Stop-ScheduledTask -InputObject $item }; Unregister-ScheduledTask -InputObject $item -Confirm:$false }
-  }
-  if ($entry) {
-    Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($entry,[StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-  }
-  if ((Split-Path -Leaf $root) -ceq ('dsh-task-proof-'+$nonce) -and (Test-Path -LiteralPath $root)) { Remove-Item -LiteralPath $root -Recurse -Force }
+  & (Join-Path $PSScriptRoot 'windows-agent-task-cleanup.ps1') -Nonce $nonce
 }
