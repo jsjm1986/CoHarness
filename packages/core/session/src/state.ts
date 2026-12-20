@@ -205,12 +205,46 @@ export class SessionStateRegistry {
     key: string, row: SessionStateRow | undefined, header: SessionHeader, inheritedEventCount: SessionLogOffset,
     events: readonly SessionEvent[], baseSeq: SessionLogOffset, data?: ReadonlySessionData,
   ): SessionStateEntry {
+    const candidate = this.stageRestore(key, row, header, inheritedEventCount, events, baseSeq, data)
+    candidate.publish?.()
+    return candidate.entry
+  }
+
+  /**
+   * Restore all active versioned units at one cut. A rejected view discards every
+   * candidate from this attempt so a retry can fold the authoritative log.
+   * @param checkpoint - candidate state rows by unit key.
+   * @param header - exact Session lifecycle.
+   * @param inheritedEventCount - number of inherited events.
+   * @param events - ordered events from baseSeq.
+   * @param baseSeq - start of the supplied suffix.
+   * @param data - prepared Session whose cells advance only after every view succeeds, or undefined for a detached read.
+   * @param visit - synchronously consume one entry, throwing to reject the batch.
+   */
+  restoreBatch(
+    checkpoint: Readonly<Record<string, SessionStateRow>>, header: SessionHeader, inheritedEventCount: SessionLogOffset,
+    events: readonly SessionEvent[], baseSeq: SessionLogOffset, data: ReadonlySessionData | undefined,
+    visit: (key: string, version: number, entry: SessionStateEntry) => undefined,
+  ): void {
+    const pending: (() => void)[] = []
+    for (const [key, version] of this.persistedVersions()) {
+      const candidate = this.stageRestore(key, checkpoint[key], header, inheritedEventCount, events, baseSeq, data)
+      visit(key, version, candidate.entry)
+      if (candidate.publish !== undefined) pending.push(candidate.publish)
+    }
+    for (const publish of pending) publish()
+  }
+
+  private stageRestore(
+    key: string, row: SessionStateRow | undefined, header: SessionHeader, inheritedEventCount: SessionLogOffset,
+    events: readonly SessionEvent[], baseSeq: SessionLogOffset, data: ReadonlySessionData | undefined,
+  ): { entry: SessionStateEntry; publish?: () => void } {
     const registration = this.registrations.get(key)
     if (registration === undefined || registration.refs === 0) throw new Error(`unregistered session state "${key}"`)
     const def = registration.definition
     const end = events.at(-1)?.seq ?? baseSeq - 1
     const current = data === undefined ? undefined : registration.cells.get(data)
-    if (current !== undefined && current.seq === end && current.failure === undefined) return readCell(registration, current)
+    if (current !== undefined && current.seq === end && current.failure === undefined) return { entry: readCell(registration, current) }
     let cell: StateCell | undefined
     if (row !== undefined && row.ver === def.stateVersion && row.seq >= baseSeq - 1 && row.seq <= end
       && def.stateSchema !== undefined) {
@@ -241,8 +275,17 @@ export class SessionStateRegistry {
       }
       cell = fold({ value: def.init(header, inheritedEventCount), seq: -1 })
     }
-    if (data !== undefined && (current === undefined || current.seq < cell.seq)) registration.cells.set(data, cell)
-    return readCell(registration, cell)
+    const entry = readCell(registration, cell)
+    if (data === undefined) return { entry }
+    const restored = cell
+    return {
+      entry,
+      publish: () => {
+        // A synchronous view can read the live state while validating the batch.
+        const latest = registration.cells.get(data)
+        if (latest === undefined || latest.seq < restored.seq) registration.cells.set(data, restored)
+      },
+    }
   }
 
   private cellFor(registration: Registration, data: ReadonlySessionData): StateCell {

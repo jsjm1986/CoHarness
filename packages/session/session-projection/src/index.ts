@@ -526,12 +526,11 @@ export class SessionProjectionRegistry extends Service {
     const endSeq = events.at(-1)?.seq ?? cursorBefore(baseSeq)
     const snapshot: ProjectionSnapshot = { asOfSeq: endSeq, values: {}, meta: {} }
     const refreshed: ProjectionCheckpoint = {}
-    for (const [key, version] of this.states.persistedVersions()) {
-      const entry = this.states.restore(key, checkpoint[key], header, inheritedEventCount, events, baseSeq, data)
+    this.states.restoreBatch(checkpoint, header, inheritedEventCount, events, baseSeq, data, (key, version, entry) => {
       const registration = this.registrations.get(key)
       if (registration !== undefined && registration.refs > 0) this.addView(snapshot, registration.def, entry)
       refreshed[key] = { ver: version, seq: entry.meta.seq, val: entry.value }
-    }
+    })
     return { snapshot, checkpoint: refreshed }
   }
 

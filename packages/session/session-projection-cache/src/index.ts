@@ -208,9 +208,8 @@ export class SessionProjectionCache extends Service {
     const record = this.storedRecord(meta.id)
     if (record === undefined || !predecessorIdentityMatches(record.identity, expected)) return undefined
     const title = this.viewRecord(record, [PREDECESSOR_TITLE_KEY])
-    if (title === undefined) return undefined
+    if (title?.meta[PREDECESSOR_TITLE_KEY] === undefined) return undefined
     const progress = title.meta[PREDECESSOR_TITLE_KEY]
-    if (progress === undefined) return undefined
     return { ...title, asOfSeq: -1, meta: { [PREDECESSOR_TITLE_KEY]: { ...progress, seq: -1 } } }
   }
 

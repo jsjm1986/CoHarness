@@ -1567,6 +1567,23 @@ describe('default one-shot summarizer', () => {
     expect(adapter.lastOptions?.model).toBe('routed')
   })
 
+  it.each([true, false])('summarizes an imported assistant message without a model name (route present %s)', async (routed) => {
+    const { compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
+    const session = Session.create(SessionId('legacy-route'))
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    session.append('assistant/message', {
+      stream: [], turn: 1, step: 1,
+      message: createMessage({
+        role: 'assistant', content: [{ type: 'text', text: 'imported' }],
+        source: { kind: 'model', provider: 'imported', model: '' },
+      }),
+    }, { surfaceOp: 'append' })
+    if (routed) session.append('request/header', { header: { config: { provider: MODEL, model: MODEL } }, reason: 'initial' })
+    const owner = agent(session, routed ? 'fallback' : MODEL)
+    await expect(compact.runSummarize(promptInput('history'), owner)).resolves.toMatchObject({ provider: MODEL, model: MODEL })
+  })
+
   it('records the model actually dispatched after one-shot stream routing', async () => {
     const { ctx, compact } = await summarizerHarness([{ type: 'text', text: 'unused' }])
     const routedAdapter = new ScriptedAdapter([{ type: 'text', text: 'routed summary' }])

@@ -9,7 +9,7 @@ import type { RenderedPromptSection } from '@deepseek-ai/dsh-system-prompt'
 import { assembleSystemAdmission, type SectionAdmissions } from './section-admission.ts'
 import { createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 
-import type { ContextFormed, ContextSnapshotSection, Message } from '@deepseek-ai/dsh-llm'
+import type { ContextFormed, ContextSnapshotSection, Message, TextBlock } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent, SessionSeq, SurfaceIntent, SystemMessage, UserMessage } from '@deepseek-ai/dsh-session'
 import { isReplacementSurfaceEvent } from '@deepseek-ai/dsh-session'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
@@ -27,11 +27,16 @@ function isOwned(message: UserMessage): boolean {
   return message.source.kind === SOURCE
 }
 
+// Session surface validation requires all attributed blocks to be text and
+// checks every active section index before the event enters the log.
+function attributedBlocks(message: SystemMessage): readonly TextBlock[] {
+  return message.content as readonly TextBlock[]
+}
+
 function textOf(message: Message): string | undefined {
   if (message.role === 'system' && message.source.sections !== undefined) {
     // Match the renderer's separator when reconciling a previously admitted prompt.
-    const { content } = message
-    if (content.every(block => block.type === 'text')) return content.map(block => block.text).join('\n\n')
+    return attributedBlocks(message).map(block => block.text).join('\n\n')
   }
   const [block] = message.content
   return message.content.length === 1 && block?.type === 'text' ? block.text : undefined
@@ -103,8 +108,7 @@ export class SystemPromptProjection {
       for (const section of source.sections) {
         if (section.state === 'retired') active.delete(section.name)
         else {
-          const content = message.content[section.contentIndex]
-          if (content?.type !== 'text') throw new Error('system prompt section has no instruction text')
+          const content = attributedBlocks(message)[section.contentIndex] as TextBlock
           active.set(section.name, { name: section.name, text: content.text, order: section.order })
         }
       }
@@ -122,7 +126,7 @@ export class SystemPromptProjection {
     if (sections === undefined) return message
     if (sections.some(section => section.replacement !== undefined || section.retirement !== undefined)) {
       const first = assembleSystemAdmission({ sections: [], complete: false, needsRebuild: true }, sections)
-      if (first.kind === 'rebuild') message = first.message
+      message = first.message
     }
     this.remember(message, sections)
     return message

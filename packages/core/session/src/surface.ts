@@ -222,9 +222,11 @@ function assertSystemSectionMetadata(source: Record<string, unknown>, content: u
     return
   }
   const invalid = `${subject} has invalid system section attribution`
-  if (!Array.isArray(sections) || !Array.isArray(content)
-    || content.some((block: unknown) => !isRecord(block) || block.type !== 'text' || typeof block.text !== 'string')) {
-    throw new Error(invalid)
+  if (!Array.isArray(sections) || !Array.isArray(content)) throw new Error(invalid)
+  // Adopted arrays may be sparse. Every addressable slot must contain instruction text.
+  const blocks: readonly unknown[] = content
+  for (const block of blocks) {
+    if (!isRecord(block) || block.type !== 'text' || typeof block.text !== 'string') throw new Error(invalid)
   }
   const names = new Set<string>()
   const indices = new Set<number>()

@@ -40,6 +40,42 @@ function replaceOf(seq: number): SurfaceIntent {
 }
 
 describe('SystemPromptProjection', () => {
+  it('adopts an unchanged legacy head and uses attributed deltas for subsequent changes', async (test) => {
+    const ctx = await sessionStore()
+    test.onTestFinished(() => ctx.fiber.dispose())
+    const session = ctx.sessions.create(SessionId('legacy-head'))
+    const first = { name: 'policy', order: 0, text: 'Read only.' }
+    const other = { name: 'mode', order: 1, text: 'Plan.' }
+    const text = 'Read only.\n\nPlan.'
+    commit(session, 1, new SystemPromptProjection(session).reserve(text)[0])
+    const restored = new SystemPromptProjection(session)
+    expect(restored.project(text, CONTINUING, [first, other])).toEqual([])
+    const [delta] = restored.project('Read only.\n\nReview.', CONTINUING, [first, { ...other, text: 'Review.' }])
+    expect(delta).toMatchObject({
+      intent: { surfaceOp: 'append' },
+      message: { content: [{ text: 'The following replaces the earlier instructions from mode.' }, { text: 'Review.' }] },
+    })
+  })
+
+  it('rebuilds changed legacy instructions at the head and retires the older tail', async (test) => {
+    const ctx = await sessionStore()
+    test.onTestFinished(() => ctx.fiber.dispose())
+    const session = ctx.sessions.create(SessionId('legacy-tail'))
+    const existing = new SystemPromptProjection(session)
+    const head = commit(session, 1, existing.reserve('Legacy instructions.')[0])
+    appendUser(session, 'start')
+    const tail = commit(session, 2, existing.project('Revised instructions.', CONTINUING)[0])
+    const sections = [{ name: 'policy', order: 0, text: 'Read only.' }, { name: 'mode', order: 1, text: 'Plan.' }]
+    const text = 'Read only.\n\nPlan.'
+    const changes = new SystemPromptProjection(session).project(text, CONTINUING, sections)
+    expect(changes.map(change => change.intent)).toEqual([replaceOf(tail.seq), replaceOf(head.seq)])
+    for (const change of changes) commit(session, 3, change)
+    expect(session.deriveMessages().map(message => message.content)).toEqual([
+      [{ type: 'text', text: 'Read only.' }, { type: 'text', text: 'Plan.' }], [{ type: 'text', text: 'start' }],
+    ])
+    expect(new SystemPromptProjection(session).project(text, CONTINUING, sections)).toEqual([])
+  })
+
   it('clears multiblock and nontext system nodes rather than treating them as dormant', async () => {
     const ctx = await sessionStore()
     try {

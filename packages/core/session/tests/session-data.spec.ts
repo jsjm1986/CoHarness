@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import SessionStore, { Session, SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, SessionId, SessionLogOffset, SessionSeq, SessionStateRegistry } from '@deepseek-ai/dsh-session'
 
 async function harness() {
   const ctx = new Context()
@@ -84,8 +84,85 @@ describe('Session data and publication ownership', () => {
     expect(view.getState(counter.key)).toEqual({
       value: 1, meta: { seq: 0, stateVersion: undefined, registered: false, error: false },
     })
+    expect(session.snapshotData().getState(counter.key)).toBeUndefined()
+    expect(() => ctx.sessionData.states.restore(counter.key, undefined, view.header,
+      view.inheritedEventCount, view.snapshotEvents(), SessionLogOffset(0))).toThrow('unregistered session state')
     ctx.sessionData.register(counter)
     expect(view.getState(counter.key)?.value).toBe(2)
     expect(view.getStates(['other']).states).toEqual({})
+  })
+
+  it('advances a detached projection to a newer cut without replacing it with an older one', async () => {
+    const { ctx } = await harness()
+    const session = ctx.sessions.create()
+    const view = session.readonlyView()
+    session.append('session/end-seed', {})
+    session.append('turn/start', { turn: 1 })
+    const key = 'test/restore'
+    const registry = new SessionStateRegistry()
+    registry.register(ctx, { key, init: () => 0, apply: (count: number) => count + 1 })
+    const restore = (end: number) => registry.restore(key, undefined, view.header, view.inheritedEventCount,
+      view.snapshotEvents(SessionLogOffset(0), SessionLogOffset(end)), SessionLogOffset(0), view)
+    expect(restore(1).value).toBe(1)
+    expect(restore(2).value).toBe(2)
+    expect(restore(1).value).toBe(1)
+    expect(registry.getState(view, key)).toMatchObject({ value: 2, meta: { seq: 1 } })
+  })
+
+  it('keeps a cell read from the log during batch validation and reuses it on later attempts', async () => {
+    const { ctx } = await harness()
+    const session = ctx.sessions.create()
+    session.append('session/end-seed', {})
+    const view = session.readonlyView()
+    const registry = new SessionStateRegistry()
+    const key = 'test/hydration'
+    registry.register(ctx, {
+      key, init: () => 0, apply: (count: number) => count + 1,
+      stateVersion: 1, stateSchema: { parse: Number },
+    })
+    const checkpoint = { [key]: { ver: 1, seq: SessionSeq(0), val: 99 } }
+    const values: unknown[] = []
+    registry.restoreBatch(checkpoint, view.header, view.inheritedEventCount, view.snapshotEvents(), SessionLogOffset(0), view,
+      (_key, _version, entry) => {
+        values.push(entry.value)
+        expect(registry.getState(view, key)?.value).toBe(1)
+      })
+    expect(values).toEqual([99])
+    expect(registry.restore(key, checkpoint[key], view.header, view.inheritedEventCount,
+      view.snapshotEvents(), SessionLogOffset(0), view).value).toBe(1)
+  })
+
+  it('refuses to advance live and restored folds across a missing event', async () => {
+    const { ctx } = await harness()
+    const session = ctx.sessions.create()
+    session.append('session/end-seed', {})
+    session.append('turn/start', { turn: 1 })
+    const view = session.readonlyView()
+    const key = 'test/continuity'
+    ctx.sessionData.register({ key, init: () => 0, apply: (count: number) => count + 1 })
+    const registry = ctx.sessionData.states
+    const suffix = view.snapshotEvents(SessionLogOffset(1))
+    for (const event of [undefined, suffix[0]]) {
+      expect(() => registry.getState({ ...view, eventAt: () => event }, key)).toThrow('cannot advance across missing seq 0')
+    }
+    expect(() => registry.restore(key, undefined, view.header, view.inheritedEventCount, suffix, SessionLogOffset(0)))
+      .toThrow('cannot restore across missing seq 0')
+    expect(view.getState(key)).toMatchObject({ value: 2, meta: { seq: 1, error: false } })
+  })
+
+  it('reports the first stopped fold while a separate unit continues to the end of the log', async () => {
+    const { ctx } = await harness()
+    const session = ctx.sessions.create()
+    const view = session.readonlyView()
+    const error = new Error('test fold refused the event')
+    const key = 'test/stopped'
+    ctx.sessionData.register({ key, init: () => 0, apply: () => { throw error } })
+    ctx.sessionData.register({ key: 'test/live', init: () => 0, apply: (n: number) => n + 1 })
+    session.append('session/end-seed', {})
+    session.append('turn/start', { turn: 1 })
+    expect(view.getStates()).toMatchObject({
+      asOfSeq: 1, error, states: { [key]: 0, 'test/live': 2 },
+      meta: { [key]: { seq: -1, error: true }, 'test/live': { seq: 1, error: false } },
+    })
   })
 })

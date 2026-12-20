@@ -27,7 +27,7 @@ kind: "package-reference"
 
 创建并持有事件溯源的 `Session` 实例。这里有意不实现持久化：插件订阅 `session/event`，在 `session/flush` 时刷新，并可镜像成对的 `session/created`／`session/disposed` 生命周期。
 
-挂载存储服务时会同时提供 `ctx.sessionData`。`create(id, options?)` 对调用方提供的种子历史取快照，`restore(id, options)` 接管存储事件。把得到的 `SessionData` 交给同一存储服务的 `ctx.sessions.prepare(data)`。只有 `enter` 与 `announce` 才会发布实例。其他存储服务和已卸载的数据服务均拒绝这份输入。显式空种子保留恢复标记，以保持已存空会话的默认权限。
+挂载存储服务时会同时提供 `ctx.sessionData`。`create(id, options?)` 对调用方提供的种子历史取快照，`restore(id, options)` 接管存储事件。把得到的 `SessionData` 交给同一存储服务的 `ctx.sessions.prepare(data)`。只有 `enter` 与 `announce` 才会发布实例。其他存储服务和已卸载的数据服务均拒绝这份输入。显式空种子保留恢复标记，以保持已存空会话的默认权限。恢复待发布会话时，`SessionStateRegistry.restoreBatch` 在所有请求的视图通过校验后才发布新状态。实时读取已到达相同或更高序号时，保留该读取产生的状态。
 
 ### 消息投影
 
@@ -37,7 +37,7 @@ kind: "package-reference"
 
 `session.readonlyView()` 跟随实时日志。`session.snapshotData(length?, persistedEventCount?)` 固定一个前缀，恢复时若补入合成事件，还能注明准确的存储长度。两种视图都能读取事件片段，并通过 `getState` 和 `getStates` 读取宿主状态。派生必须显式给出包含在内的事件序号，父会话已存储的前缀与合成修复事件分开记录。
 
-`system/message` 可标明各文本块所属的提示词分区。指令和变更通知的索引必须在范围内，且每个索引只能使用一次。重置时必须提供分区列表。没有分区信息的旧消息仍可读取。
+`system/message` 可标明各文本块所属的提示词分区。指令和变更通知的索引必须在范围内，且每个索引只能使用一次。重置时必须提供分区列表。没有分区信息的旧消息仍可读取。对于有索引的提示词，每个位置都必须有文本块，重放时同样检查。
 
 <a id="append-admission"></a>
 ### 追加准入

@@ -139,7 +139,7 @@ A history-only step uses the recorded Session surface and preserves both inbox q
 
 #### What the model sees
 
-For each step, the loop sends the session's derived messages and visible tool schemas. Non-empty `system/message` nodes carry the prompt. With `source.sections`, the loop joins text blocks with blank lines for comparison so the first request can retain its original source attribution. An empty rendering clears all prompt versions from derived history. It supplies `provider`, `model`, and `cwd` variable values but no additional fixed prose. The `cwd` variable names the Session's original project directory; the effective directory is the `working-directory:current` runtime context.
+For each step, the loop sends the session's derived messages and visible tool schemas. Non-empty `system/message` nodes carry the prompt. With `source.sections`, the loop joins text blocks with blank lines for comparison so the first request can retain its original source attribution. An empty rendering clears all prompt versions from derived history. It supplies `provider`, `model`, and `cwd` variable values but no additional fixed prose. The `cwd` variable names the Session's original project directory; the effective directory is the `working-directory:current` runtime context. A prompt without section metadata triggers a fresh comparison against the complete rendering.
 
 #### Token effect
 

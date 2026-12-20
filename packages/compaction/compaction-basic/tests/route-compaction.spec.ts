@@ -5,7 +5,7 @@ import { agentEvents } from '@deepseek-ai/dsh-agent'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
-import { createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ReasoningEffortId, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 
@@ -54,8 +54,10 @@ async function harness(sourcePrice: number, targetPrice: number, tail = 'recent 
   const request = () => agentEvents(ctx, agent).waterfall(
     'agent/request', { turn: 1, step: 1, signal: new AbortController().signal }, () => Promise.resolve(selected),
   )
-  const preStep = () => agentEvents(ctx, agent).waterfall(
-    'agent/pre-step', { turn: 1, step: 1, modelSelection: selected, signal: new AbortController().signal, messages: [] },
+  const preStep = (
+    modelSelection: typeof selected & { reasoningEffort?: ReasoningEffortId } = selected,
+  ) => agentEvents(ctx, agent).waterfall(
+    'agent/pre-step', { turn: 1, step: 1, modelSelection, signal: new AbortController().signal, messages: [] },
     async () => ({ kind: 'enter' as const, messages: [] }),
   )
   return { ctx, request, preStep, stream, records, session, image }
@@ -107,6 +109,26 @@ it('prices a model switch before step entry and reuses the result on the same re
   expect(records).toHaveLength(1)
   await expect(request()).resolves.toEqual(selected)
   expect(stream).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the selected effort and drops the previous adapter output reservation during preflight', async () => {
+  const { ctx, preStep, session, stream } = await harness(1, 1)
+  const prior = { config: { ...previous, maxTokens: 950 }, adapterDefaults: { maxTokens: true as const } }
+  session.append('request/header', { header: prior, reason: 'change' })
+  const measure = vi.spyOn(ctx.tokenMeter, 'measure')
+  const selection = { ...selected, reasoningEffort: ReasoningEffortId('high') }
+  await expect(preStep(selection)).resolves.toMatchObject({ kind: 'enter' })
+  expect(measure).toHaveBeenCalledWith(session, { config: selection })
+  expect(stream).not.toHaveBeenCalled()
+  expect(session.requestHeader()).toEqual(prior)
+})
+
+it('keeps the first smaller checkpoint if its retained tail still exceeds the destination threshold', async () => {
+  const { preStep, records, session, stream } = await harness(1_000, 1_000, 'retained text '.repeat(320))
+  await expect(preStep()).rejects.toThrow('still above threshold after 1 compaction attempts')
+  expect(stream).toHaveBeenCalledTimes(1)
+  expect(records).toHaveLength(1)
+  expect(session.requestHeader()?.config).toEqual(previous)
 })
 
 it('rejects a failing switch before the step consumes its messages', async () => {

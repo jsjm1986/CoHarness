@@ -101,7 +101,7 @@ turn/end
 
 `turn/*`, `step/*`, `user/message`, `assistant/*`, and `tool/*` are durable session events; the rest are live extension points across three domains. `agent/pre-step`, `agent/request`, `llm/stream`, and the three `tools/*` events are waterfalls, whose listeners must call `next()` to delegate; `agent/turn-stopping` is serial and has no `next()`.
 
-A `system/message` records the effective instructions before a request. For a prompt with `source.sections`, the loop compares text blocks joined by blank lines to the current rendering. Equal text keeps the original event and request series.
+A `system/message` records the effective instructions before a request. For a prompt with `source.sections`, the loop compares text blocks joined by blank lines to the current rendering. Equal text keeps the original event and request series. The Session verifies section indices and text blocks both on append and on replay. The loop rebuilds section ownership for older prompts without attribution.
 
 Each LLM service records [requests assembled by its loops](../packages/llm/llm/README.md#understand-the-implementation). External orchestration adapters use `llm/orchestration` for the outer step. Each physical model request inside that turn uses its own model waterfall, authorization, capacity and usage attribution; [LLM streaming](subsystems/llm-streaming.md) defines registration kinds.
 

@@ -27,7 +27,7 @@ Event-sourced session log and in-memory store. A `Session` is the append-only so
 
 Creates and holds event-sourced `Session` instances. Persistence is intentionally not implemented here — plugins subscribe to `session/event`, flush on `session/flush`, and may mirror the paired `session/created`/`session/disposed` lifecycle.
 
-Mounting the store also provides `ctx.sessionData`. Use `create(id, options?)` to snapshot a caller-owned seed or `restore(id, options)` to adopt storage events. Pass the resulting `SessionData` to `ctx.sessions.prepare(data)` on the same store. Only `enter` and `announce` publish the instance. Another store or an unloaded data owner cannot accept that input. An explicit empty replay seed keeps the resume marker so a stored empty Session retains its permission defaults.
+Mounting the store also provides `ctx.sessionData`. Use `create(id, options?)` to snapshot a caller-owned seed or `restore(id, options)` to adopt storage events. Pass the resulting `SessionData` to `ctx.sessions.prepare(data)` on the same store. Only `enter` and `announce` publish the instance. Another store or an unloaded data owner cannot accept that input. An explicit empty replay seed keeps the resume marker so a stored empty Session retains its permission defaults. During prepared recovery, `SessionStateRegistry.restoreBatch` publishes new state only after every requested view validates. A live read at the same or a later sequence keeps its state.
 
 ### Message projections
 
@@ -37,7 +37,7 @@ Projection events retain original durable messages and sequence identities. `sur
 
 `session.readonlyView()` follows the live log. `session.snapshotData(length?, persistedEventCount?)` pins a prefix, including its exact stored length when recovery supplied synthetic events. Both readers expose event slices and host states through `getState` and `getStates`. A fork requires an explicit inclusive event sequence and carries its parent’s stored prefix separately from any repair events.
 
-A `system/message` can attribute text blocks to named prompt sections. Each instruction and notice index must be in range and belong to just one section. A reset requires a section list. Older messages without section metadata remain readable.
+A `system/message` can attribute text blocks to named prompt sections. Each instruction and notice index must be in range and belong to just one section. A reset requires a section list. Older messages without section metadata remain readable. For indexed prompts, the store requires a text block at every position, including on replay.
 
 <a id="append-admission"></a>
 ### Append admission

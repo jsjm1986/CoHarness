@@ -429,10 +429,15 @@ export class BasicCompactionEngine extends CompactionEngine {
       prune.pruneSession(agent.session)
       measurement = meter.measure(agent.session, header)
     }
-    if (measurement.totalTokens < spec.thresholdTokens) return null
-
     let result: CompactionResult | null = null
-    for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
+    for (let attempt = 0; ; attempt += 1) {
+      if (measurement.totalTokens < spec.thresholdTokens) return result
+      if (attempt > spec.compactionRetries) {
+        throw new Error(
+          `compaction still above threshold after ${spec.compactionRetries + 1} compaction attempts `
+          + `(${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`,
+        )
+      }
       const range = selectCompactableRange(agent.session, measurement, spec.retainTokens, this.pairing)
       if (range === null) {
         if (result === null && !requireFit) return null
@@ -446,13 +451,7 @@ export class BasicCompactionEngine extends CompactionEngine {
         : await this.compactRegion(range.start, range.end, agent, signal)
       signal.throwIfAborted()
       measurement = meter.measure(agent.session, header)
-      if (measurement.totalTokens < spec.thresholdTokens) return result
     }
-
-    throw new Error(
-      `compaction still above threshold after ${spec.compactionRetries + 1} compaction attempts `
-      + `(${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`,
-    )
   }
 
   /**

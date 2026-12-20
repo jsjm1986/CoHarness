@@ -103,7 +103,7 @@ turn/end
 
 `turn/*`、`step/*`、`user/message`、`assistant/*` 和 `tool/*` 是持久会话事件；其余是分属三个事件域的实时扩展点。`agent/pre-step`、`agent/request`、`llm/stream` 和三个 `tools/*` 事件是 waterfall（瀑布式事件），其监听器必须调用 `next()` 才能委托下去；`agent/turn-stopping` 是 serial 事件，没有 `next()`。
 
-发起请求前，`system/message` 会记录生效的指令。对于含 `source.sections` 的提示词，循环用空行连接各文本块，再与当前渲染结果比较。文本相同时保留原事件和请求序列。
+发起请求前，`system/message` 会记录生效的指令。对于含 `source.sections` 的提示词，循环用空行连接各文本块，再与当前渲染结果比较。文本相同时保留原事件和请求序列。会话在追加和重放时都会校验分区索引和文本块。对于没有标注来源的旧提示词，循环会重新确定各分区的归属。
 
 每个 LLM 服务持有自己的[循环请求归属](../packages/llm/llm/README.zh.md#understand-the-implementation)。外部编排适配器对外层步骤使用 `llm/orchestration`。轮次内的每个实际模型请求分别经过模型 waterfall、授权、容量准入与用量归属；[LLM 流式子系统](subsystems/llm-streaming.zh.md)定义注册类型。
 

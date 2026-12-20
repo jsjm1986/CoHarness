@@ -113,6 +113,13 @@ describe('canonical event payload acceptance', () => {
       expect(() => accept(event({ reset: 1 }))).toThrow('invalid reset')
       expect(() => accept(event({ reset: true }))).toThrow('requires system section attribution')
       expect(() => accept(event({ sections: [] }, [{ type: 'reasoning', text: 'hidden' }]))).toThrow('invalid system section')
+      const attributed = { sections: [active, retired] }
+      const content = [{ type: 'text', text: 'policy' }, { type: 'text', text: 'notice' }]
+      expect(() => accept(event(attributed, content))).not.toThrow()
+      const missingInstruction: unknown[] = []
+      missingInstruction[1] = content[1]
+      expect(() => accept(event(attributed, missingInstruction))).toThrow(/invalid system section|JSON/)
+      expect(() => accept(event(attributed, [{ type: 'text', text: 1 }, content[1]]))).toThrow('invalid system section')
       for (const sections of [
         null, [null], [{ ...active, name: '' }], [active, active], [{ ...active, state: 'unknown' }],
         [{ ...active, order: '0' }], [{ ...retired, contentIndex: 1 }], [{ ...retired, noticeIndex: 0 }],

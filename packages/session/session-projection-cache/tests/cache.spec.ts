@@ -798,6 +798,48 @@ describe('SessionProjectionCache cold-read seeding', () => {
     return events
   }
 
+  it.each(['prepared', 'cold'])('rebuilds a %s view from the log when a stored state cannot be rendered', async (mode) => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
+    roots.push(root)
+    const meta = headerOf(SessionId('legacy-view'))
+    const key = secondaryMarksUnit.key
+    await seedRecord(root, meta.id, {
+      'cache-test/marks': { ver: 1, seq: SessionSeq(1), val: { marks: ['stale'] } },
+      [key]: { ver: 1, seq: SessionSeq(1), val: { marks: ['obsolete'] } },
+    })
+    const { cache, ctx } = await harness({ root })
+    ctx.sessionProjections.register({
+      ...secondaryMarksUnit,
+      wire: {
+        ...secondaryMarksUnit.wire,
+        view(state: MarksState) {
+          if (state?.marks.includes('obsolete')) throw new Error('incompatible cached view')
+          return state ?? { marks: [] }
+        },
+      },
+    })
+    const events = storedLog([['fresh']])
+    const session = Session.create(meta.id, events, meta)
+    const refreshed = mode === 'cold' ? whenWritten(ctx, meta.id) : undefined
+    const snapshot = mode === 'cold'
+      ? cache.coldSnapshot(meta, SessionLogOffset(0), events)
+      : cache.hydratePrepared(session, events)
+    expect(snapshot.values[key]).toEqual({ marks: ['fresh'] })
+    expect(snapshot.values['cache-test/marks']).toEqual({ marks: ['fresh'] })
+    if (mode === 'prepared') {
+      expect(snapshot.asOfSeq).toBe(2)
+      expect(ctx.sessionProjections.snapshot(session)).toMatchObject({ asOfSeq: 3, values: snapshot.values })
+    }
+    if (refreshed !== undefined) await refreshed
+  })
+
+  it('surfaces a missing log prefix directly when there is no checkpoint to discard', async () => {
+    const { cache } = await harness()
+    const meta = headerOf(SessionId('missing-prefix'))
+    expect(() => cache.coldSnapshot(meta, SessionLogOffset(0), storedLog([['fresh']]).slice(1)))
+      .toThrow('cannot restore across missing seq 0')
+  })
+
   it('hydratePrepared seeds from a matching row and retries from the exact log on a malformed one', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
     roots.push(root)

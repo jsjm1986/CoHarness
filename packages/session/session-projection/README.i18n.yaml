@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/session-projection/README.md
 document:
-  en: 0213677814ecd24693a4635f8a00f025c153693a
-  zh: 7c524a8f5e62d217c0571c2e1887937f0d8fa4fc
+  en: 38518752accbc924c2ad035e92e5798a5e1d4ac9
+  zh: 72e6016cac5e6eacc8a95761465b1925f30fc44e
 /:
   en: ab6e765059387cb3
   zh: 61495d48365178df
@@ -27,8 +27,8 @@ document:
   en: 2c2240c73000335d
   zh: 3d8182d0bd759b2b
 /deepseek-ai-dsh-session-projection/contract:
-  en: 6de0a7caf74fd2cb
-  zh: 87b94bc4188231b8
+  en: 0a1c0882a928370e
+  zh: 1895442690f0bc21
 /deepseek-ai-dsh-session-projection/role:
   en: 4b6a636e421800cf
   zh: 90bff7b1a68abceb

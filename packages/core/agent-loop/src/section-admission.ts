@@ -81,6 +81,14 @@ function supersession(complete: boolean, hasInstructions: boolean): string {
  * @returns append deltas or one rebuilt head; none once the same contributions are committed.
  */
 export function assembleSystemAdmission(
+  state: SectionAdmissions & { readonly needsRebuild: true },
+  current: readonly RenderedPromptSection[],
+): Extract<SystemAdmission, { kind: 'rebuild' }>
+export function assembleSystemAdmission(
+  state: SectionAdmissions,
+  current: readonly RenderedPromptSection[],
+): SystemAdmission
+export function assembleSystemAdmission(
   state: SectionAdmissions,
   current: readonly RenderedPromptSection[],
 ): SystemAdmission {

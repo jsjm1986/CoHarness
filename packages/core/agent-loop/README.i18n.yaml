@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/core/agent-loop/README.md
 document:
-  en: 0395570c1ec5ac5032b216d5112ac6d440bf5cc0
-  zh: 954e2beba13ba471bcf2626b0ea0073bbfee3f01
+  en: 6f0fd6a66763ed8d6959d5507986e460194532d2
+  zh: c0e0e5497c8777d8878402c4d243359a5755dc86
 /:
   en: c66a79e8f336e414
   zh: 61495d48365178df
@@ -48,8 +48,8 @@ document:
   en: 5507d83eb979c737
   zh: 0ffde85d627b3933
 /dsh-agent-loop/model-experience/complete-conversation-request/what-the-model-sees:
-  en: c7a7ca3402b64d5d
-  zh: d202221cf425145a
+  en: 22675bdf25eb4702
+  zh: 27bc517da46d986d
 /dsh-agent-loop/model-experience/complete-conversation-request/token-effect:
   en: ad93d8d61968a25d
   zh: 268ff858b0fa96e8

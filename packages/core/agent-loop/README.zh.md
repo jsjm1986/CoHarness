@@ -139,7 +139,7 @@ AgentLoop 要求挂载 session-projection 注册表（`sessionProjections` 在�
 
 #### 模型看到什么
 
-每个步骤中，循环会发送会话的派生消息与可见工具 schema。非空的 `system/message` 节点承载提示词。存在 `source.sections` 时，循环用空行连接文本块再比较，首次请求由此保留原始来源信息。空渲染文本会从派生历史中清除所有提示词版本。它提供 `provider`、`model` 与 `cwd` 变量值，但不添加固定文案。`cwd` 变量指向 Session 的原始项目目录；当前生效目录由 `working-directory:current` 运行时上下文承载。
+每个步骤中，循环会发送会话的派生消息与可见工具 schema。非空的 `system/message` 节点承载提示词。存在 `source.sections` 时，循环用空行连接文本块再比较，首次请求由此保留原始来源信息。空渲染文本会从派生历史中清除所有提示词版本。它提供 `provider`、`model` 与 `cwd` 变量值，但不添加固定文案。`cwd` 变量指向 Session 的原始项目目录；当前生效目录由 `working-directory:current` 运行时上下文承载。旧提示词缺少分区信息时，循环会用完整的渲染结果重新比较。
 
 #### Token 影响
 
