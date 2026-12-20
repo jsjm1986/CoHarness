@@ -1237,7 +1237,8 @@ export class LlmRuntime extends TypertRemoteService {
   ): AsyncGenerator<StreamChunk> {
     let iterator: AsyncIterator<StreamChunk>
     let lease: ResourceLease | undefined
-    const cleanup: { pending?: Promise<void> } = {}
+    const cleanup: ModelCleanup = { stage: 'adapter-start' }
+    let consumer: AbortController | undefined
     let dispatched = false
     let signal = options.signal
     const timing = callKind === 'model' ? {
@@ -1326,7 +1327,8 @@ export class LlmRuntime extends TypertRemoteService {
           ...options.resourceOrigin === undefined ? {} : { origin: options.resourceOrigin },
         })
         if (timing !== undefined) timing.resourceWaitMs = performance.now() - beforeBudget
-        signal = signal === undefined ? lease.signal : AbortSignal.any([signal, lease.signal])
+        consumer = new AbortController()
+        signal = AbortSignal.any([consumer.signal, lease.signal, ...signal === undefined ? [] : [signal]])
         signal.throwIfAborted()
         const bounded = { ...projectedOptions, signal }
         projectedOptions = Object.isFrozen(projectedOptions) ? deepFreeze(bounded) : bounded
@@ -1380,7 +1382,10 @@ export class LlmRuntime extends TypertRemoteService {
         }
         return request()
       }
-      const deferCleanup: LlmDeferCleanup | undefined = lease === undefined ? undefined : (closed) => {
+      const deferCleanup: LlmDeferCleanup | undefined = lease === undefined ? undefined : (closed, source) => {
+        const stage = source ?? 'transport'
+        cleanup.transport = cleanup.transport === undefined || cleanup.transport === stage ? stage : 'transport'
+        if (cleanup.stage === 'adapter-start') cleanup.stage = cleanup.transport
         cleanup.pending = cleanup.pending === undefined ? closed : Promise.all([cleanup.pending, closed]).then(() => {})
         // The iterator can still be delivering a terminal chunk when cleanup fails.
         void cleanup.pending.catch(() => {})
@@ -1392,7 +1397,10 @@ export class LlmRuntime extends TypertRemoteService {
       const withdrawn = withdrawal?.aborted === true && signal?.reason === withdrawal.reason
       const failure = withdrawn ? adapterFailureChunk(withdrawal.reason) : adapterFailureChunk(error, signal)
       if (lease !== undefined) {
-        if (dispatched) await this.retainUncertainPermit(lease, cleanup.pending?.then(() => true))
+        if (dispatched) {
+          consumer?.abort()
+          await this.retainUncertainPermit(lease, cleanup, cleanup.pending?.then(() => true))
+        }
         else await lease.release()
       }
       publishTiming('closed')
@@ -1430,10 +1438,13 @@ export class LlmRuntime extends TypertRemoteService {
       let confirmation = completed ? cleanup.pending?.then(() => true) : undefined
       try {
         if (!completed) {
+          consumer?.abort()
           const close = iterator.return?.bind(iterator)
+          cleanup.stage = close ? 'iterator' : 'missing-return'
           if (close) {
             confirmation = Promise.resolve().then(close).then(async (result) => {
               if (result.done !== true) return false
+              if (cleanup.transport !== undefined) cleanup.stage = cleanup.transport
               await cleanup.pending
               return true
             })
@@ -1444,22 +1455,33 @@ export class LlmRuntime extends TypertRemoteService {
         if (lease !== undefined) {
           if (quiescent) {
             await lease.release(completed ? { deferAcknowledgement: true } : undefined)
-          } else await this.retainUncertainPermit(lease, confirmation)
+          } else await this.retainUncertainPermit(lease, cleanup, confirmation)
         }
       }
     }
   }
 
   /** Keep the exact permit occupied until its transport confirms shutdown. */
-  private async retainUncertainPermit(lease: ResourceLease, confirmation?: Promise<boolean>): Promise<void> {
+  private async retainUncertainPermit(lease: ResourceLease, cleanup: ModelCleanup, confirmation?: Promise<boolean>): Promise<void> {
+    const started = performance.now()
+    const report = (outcome: 'uncertain' | 'confirmed' | 'rejected' | 'nonterminal'): void => {
+      if (lease.operationId === undefined) return
+      try {
+        console.info(`[model-resource-cleanup] ${JSON.stringify({
+          operationId: lease.operationId, stage: cleanup.stage, outcome, elapsedMs: Math.round(performance.now() - started),
+        })}`)
+      } catch { /* Logging failures cannot change permit ownership. */ }
+    }
+    report('uncertain')
     const uncertain = lease.uncertain()
     if (confirmation !== undefined) {
       const logger = this.ctx.logger
       void confirmation.then(async (closed) => {
+        report(closed ? 'confirmed' : 'nonterminal')
         if (!closed) return
         await uncertain.catch(() => { /* confirmed quiescence can supersede an unacknowledged report */ })
         await lease.release()
-      }, () => { /* a rejected close leaves occupation uncertain */ }).catch(() => {
+      }, () => { report('rejected') }).catch(() => {
         logger.warn('Model resource completion after adapter close could not be acknowledged.')
       })
     }
@@ -1593,6 +1615,12 @@ async function nextWithSignal<T>(
       },
     )
   })
+}
+
+interface ModelCleanup {
+  pending?: Promise<void>
+  transport?: 'transport' | NonNullable<Parameters<LlmDeferCleanup>[1]>
+  stage: 'adapter-start' | 'iterator' | 'missing-return' | NonNullable<ModelCleanup['transport']>
 }
 
 /** Await iterator cleanup without allowing a broken adapter to hang disposal. */

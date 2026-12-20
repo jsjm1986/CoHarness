@@ -323,6 +323,16 @@ it('admits isolated child LLM services through the same mandatory parent owner',
   expect(f.releases).toHaveBeenCalledOnce()
 })
 
+it('preserves the parent resource detail without forwarding private coordinator diagnostics', async () => {
+  const f = await fixture(async () => {
+    throw new ResourceAdmissionError('unavailable', 'private diagnostic', { detailReason: 'database-busy' })
+  })
+  const pending = f.child.resourceBudget.acquire({ kind: 'process' })
+  await expect(pending).rejects.toMatchObject({ reason: 'unavailable', detailReason: 'database-busy' })
+  await expect(pending).rejects.not.toThrow('private')
+  expect(f.releases).not.toHaveBeenCalled()
+})
+
 it.each(['unavailable', 'cancelled', 'expired', 'refused'] as const)('preserves the parent resource refusal reason: %s', async (reason) => {
   const f = await fixture(async () => { throw new ResourceAdmissionError(reason, 'Owned parent refusal.') })
   await expect(f.child.resourceBudget.acquire({ kind: 'process' })).rejects.toMatchObject({ reason })

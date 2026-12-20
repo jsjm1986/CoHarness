@@ -14,6 +14,8 @@
 
 `ResourceLease.signal` 取消所属执行，但不释放占用。等待 `release()` 报告已确认的静止状态；等待 `uncertain()` 保留占用，直到之后的精确完成或已确认的 Runtime 停止。报告不确定状态后，来自调用方和提供方的取消仍然有效。连接断开不能证明执行已停止。
 
+`ResourceAdmissionError.reason` 保留准入失败大类，`detailReason` 可进一步标明已观测到的原因。`retryable` 仅表示等待后可重新申请资源，不授权重放轮次。可选的 `operationId` 用于关联提供方自身的诊断记录。
+
 `./wire` 入口定义有界远程消息和已提交的策略。[包参考](../../packages/context/resource-budget/README.zh.md#remote-coordination)说明操作归属与 Gateway 受限的完成认证。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->

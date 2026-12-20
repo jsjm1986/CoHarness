@@ -47,6 +47,8 @@ Migration [030](migrations/030_execution_identity.sql) stores runtime-scoped Ses
 
 Migration [096](migrations/096_execution_runtime_namespace.sql) includes the durable Runtime in Session and witness uniqueness and foreign keys. Independent Runtimes may retain equal original Host Session IDs. Inputs, scopes, relays and desktop confirmations inherit only the Session's recorded Runtime; unassigned historical records remain unassigned. The migration preserves existing input IDs, actor sets, hashes, timestamps and Session JSONL generations. Upgrade every Gateway sharing this database together; older writers do not understand the Runtime-qualified keys. See the [upgrade guide](../../../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/runtime-usage-execution-ownership/guide.md).
 
+Migration [160](migrations/160_resource_diagnostics.sql) adds per-cause scheduler refusal counts and timestamps transitions into uncertain occupation. Older uncertain rows keep an unknown start time. The existing registration function signature remains callable. The diagnostic overload returns the observed blocker and credit state. No age or heartbeat releases a permit.
+
 ## Import a Gateway SQLite snapshot
 
 Always import an online SQLite backup, not a copied live WAL database:

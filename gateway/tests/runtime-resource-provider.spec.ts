@@ -777,6 +777,75 @@ describePg('managed Runtime resource provider', () => {
     await lease.release()
   })
 
+  it('recovers the exact lost registration and cancellation without replaying the interrupted model call', async () => {
+    const f = await fixture(), retrying = barrier(), confirmRetry = barrier()
+    let registrations = 0, requests = 0, finishes = 0, dispatches = 0
+    const { ctx, provider } = await f.mount({
+      timing: { requestTimeoutMs: 500, cleanupTimeoutMs: 1500 },
+      receive: async (pathname, response) => {
+        if (pathname === path('register')) registrations++
+        if (pathname === path('request') && ++requests === 1) {
+          await response.arrayBuffer()
+          throw new DOMException('private endpoint', 'TimeoutError')
+        }
+        if (pathname === path('finish')) {
+          if (++finishes === 1) {
+            await response.arrayBuffer()
+            throw new TypeError('response lost after commit')
+          }
+          retrying.release()
+          await confirmRetry.promise
+        }
+      },
+    })
+    const llm = new LlmRuntime(ctx)
+    llm.registerAdapter(['coordinated'], new class extends LlmAdapter {
+      override async *stream(): AsyncIterable<StreamChunk> {
+        dispatches++
+        yield { type: 'text-delta', index: 0, text: 'next' }
+      }
+    }())
+    await f.grant(2)
+    const completed = vi.spyOn(f.budget, 'finish')
+    const chunks: StreamChunk[] = []
+    for await (const chunk of llm.stream({ provider: 'coordinated', model: 'm', messages: [message()], resourceOrigin: 'infrastructure' })) {
+      chunks.push(chunk)
+    }
+    expect(chunks).toMatchObject([{ type: 'finish', reason: { kind: 'error',
+      failure: { code: 'RESOURCE_ADMISSION_TIMEOUT', message: 'Resource coordination timed out. Try again later.' } } }])
+    await retrying.promise
+    try {
+      await expect(provider.acquire({ kind: 'model', origin: 'infrastructure' })).rejects.toMatchObject({ detailReason: 'accounting-unconfirmed' })
+    } finally { confirmRetry.release() }
+    expect(requests).toBe(1)
+    expect(dispatches).toBe(0)
+    expect(completed.mock.calls).toHaveLength(2)
+    expect(completed.mock.calls[0]?.[1]).toEqual(completed.mock.calls[1]?.[1])
+    expect(completed.mock.calls.map(call => call[2])).toEqual(['not-started', 'not-started'])
+    const current = await vi.waitFor(() => provider.acquire({ kind: 'model', origin: 'infrastructure' }))
+    try {
+      expect(registrations).toBe(2)
+      expect(requests).toBe(2)
+      const { rows } = await pool.query('SELECT sequence::text FROM harness.node_resource_requests WHERE organization_id=$1', [f.organizationId])
+      expect(rows).toEqual([{ sequence: '2' }])
+    } finally { await current.release() }
+  })
+
+  it('reclaims the exact uncertain model reservation on shutdown after a late release was unavailable', async () => {
+    const f = await fixture()
+    const { provider, fiber } = await f.mount()
+    await f.grant(1)
+    const lease = await provider.acquire({ kind: 'model', origin: 'infrastructure' })
+    await lease.uncertain()
+    const finish = vi.spyOn(f.budget, 'finish').mockRejectedValueOnce(new Error('coordinator unavailable'))
+    await lease.release()
+    expect((await f.budget.snapshot()).kinds.model).toMatchObject({ active: 1, uncertain: 1 })
+    await fiber.dispose()
+    expect(finish.mock.calls).toEqual([finish.mock.calls[0], finish.mock.calls[0]])
+    expect(finish.mock.calls[0]).toMatchObject([expect.anything(), { requestId: lease.operationId }, 'quiescent'])
+    expect((await f.budget.snapshot()).kinds.model).toMatchObject({ active: 0, uncertain: 0 })
+  })
+
   it('accepts a late exact completion after bounded provider disposal retains uncertainty', async () => {
     const f = await fixture()
     const { provider, fiber } = await f.mount({ timing: { requestTimeoutMs: 1000, cleanupTimeoutMs: 1200 } })
@@ -909,6 +978,34 @@ describePg('managed Runtime resource provider', () => {
     expect((await iterator.next()).done).toBe(false)
     await iterator.return?.()
     expect((await f.budget.snapshot()).kinds.model).toMatchObject({ active: 1, uncertain: 1 })
+  })
+
+  it('distinguishes a preceding uncertain call from normal contention and retains it through another grant', async () => {
+    const f = await fixture()
+    const sessionId = SessionId(await f.session(f.project))
+    const input = await f.admit(sessionId, f.admin, f.project)
+    const entered = await f.call('enter', { sessionId, inputId: input.inputId, messageId: input.messageId,
+      contentHash: input.contentHash, currentScopeId: null }, undefined, f.project)
+    expect(entered.status).toBe(200)
+    const scopeId = (entered.body as { scopeId: string }).scopeId
+    const { ctx, provider } = await f.mount()
+    ctx.provide('executionAuthority', { current: () => ({ parentSessionId: sessionId, scopeId }) } as never)
+    const acquire = () => provider.acquire({ kind: 'model', sessionId })
+    const finish = vi.spyOn(f.budget, 'finish')
+    await f.grant(1)
+    const first = await acquire()
+    try {
+      await expect(acquire()).rejects.toMatchObject({ reason: 'refused', detailReason: 'nested-capacity' })
+      expect(finish).not.toHaveBeenCalled()
+      await first.uncertain()
+      await expect(acquire()).rejects.toMatchObject({ reason: 'refused', detailReason: 'previous-uncertain', retryable: false })
+      expect(finish).toHaveBeenCalledOnce()
+      await f.grant(1)
+      const fresh = await acquire()
+      await fresh.release()
+      expect((await f.budget.snapshot()).kinds.model).toMatchObject({ active: 1, uncertain: 1 })
+    } finally { await first.release() }
+    expect((await f.budget.snapshot()).kinds.model.active).toBe(0)
   })
 
   it('correlates session-scoped model admission, finish and turn-tail logs end to end', async () => {

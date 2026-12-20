@@ -14,6 +14,8 @@ The [resource-budget package](../../packages/context/resource-budget/README.md) 
 
 `ResourceLease.signal` cancels owned execution without releasing its occupation. Awaited `release()` reports proven quiescence; awaited `uncertain()` retains occupation until a later exact completion or confirmed Runtime stop. Reporting uncertainty preserves cancellation from the caller and provider. Losing a connection does not prove execution stopped.
 
+`ResourceAdmissionError.reason` retains the admission category. An optional `detailReason` identifies the observed cause. `retryable` applies to a new acquisition after a wait. It never authorizes replaying a turn. An optional `operationId` correlates the provider’s own diagnostics.
+
 The `./wire` entry defines the bounded remote messages and committed policy. The [package reference](../../packages/context/resource-budget/README.md#remote-coordination) documents operation ownership and the Gateway's restricted completion authentication.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->

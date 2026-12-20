@@ -30,6 +30,8 @@ Use `dsh-client-locale` to switch the web GUI between the shipped English and Ch
 
 Within a namespace, locale IDs are case-insensitive. A duplicate in the same batch or among existing dictionaries rejects the whole registration before subscribers see any changes.
 
+English and Chinese resource failure messages distinguish admission delays from model output timeouts and direct users to wait, check access or contact an administrator.
+
 Register the definition and each translated namespace as effects owned by the language-pack plugin:
 
 ```js

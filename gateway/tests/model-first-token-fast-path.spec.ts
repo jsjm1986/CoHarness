@@ -9,9 +9,12 @@ import {
   RESOURCE_CHANGE_CURSOR_HEADER,
   RESOURCE_CHANGE_WAIT_TIMING_HEADER,
   RESOURCE_PHASE_TIMING_HEADER,
+  RESOURCE_PRESSURE_HEADER,
   RESOURCE_QUALIFIED_GRANT_HEADER,
+  RESOURCE_UNRESERVED_HEADER,
 } from '@deepseek-ai/dsh-resource-budget/wire'
 import { ExecutionIdentityError, GatewayExecutionIdentity } from '../src/execution-identity.ts'
+import type { NodeResourceBudget } from '../src/node-resource-budget.ts'
 import { OrganizationModelCredentialCipher } from '../src/organization-model-credentials.ts'
 import { PostgresModelGovernanceService } from '../src/postgres/model-governance-service.ts'
 import type { RuntimeId } from '../src/runtime-catalog.ts'
@@ -117,12 +120,13 @@ describe('immediate qualified project model grants and cursor wakeups', () => {
       scopeId: SCOPE_ID, revision: '1', inputs: [INPUT_ID], actors: [{ userId: 7 }],
       primaryActorUserId: 7, unverifiedHistory: false,
     }))
-    const budgetRequest = vi.fn<() => Promise<{ state: 'active' | 'queued' }>>(async () => ({ state: 'active' }))
+    const requestWithDiagnostics = vi.fn<NodeResourceBudget['requestWithDiagnostics']>()
+      .mockResolvedValue({ status: { state: 'active' }, blocker: null, pressure: null })
     const deps = {
       pool: fixtureQueryPool(() => { throw new Error('Unexpected direct query during scoped admission') }),
       principals: {} as never,
       execution: { authorize } as never,
-      budget: { request: budgetRequest, changeCursor: '11111111-1111-4111-8111-111111111111.5' } as never,
+      budget: { requestWithDiagnostics, changeCursor: '11111111-1111-4111-8111-111111111111.5' } as never,
       waitForQueued: true,
     }
     const payload = JSON.stringify({
@@ -177,6 +181,7 @@ describe('immediate qualified project model grants and cursor wakeups', () => {
     expect(r2.status()).toBe(200)
     expect(r2.json()).toEqual({ state: 'refused', reason: 'authority-unavailable' })
     expect(r2.headers.get(RESOURCE_QUALIFIED_GRANT_HEADER)).toBeUndefined()
+    expect(r2.headers.get(RESOURCE_UNRESERVED_HEADER)).toBeUndefined()
 
     // Case 3: queued project model request receives RESOURCE_CHANGE_CURSOR_HEADER for instant wakeup.
     authorize.mockClear()
@@ -184,12 +189,13 @@ describe('immediate qualified project model grants and cursor wakeups', () => {
       scopeId: SCOPE_ID, revision: '1', inputs: [INPUT_ID], actors: [{ userId: 7 }],
       primaryActorUserId: 7, unverifiedHistory: false,
     })
-    budgetRequest.mockResolvedValueOnce({ state: 'queued' as const })
+    requestWithDiagnostics.mockResolvedValueOnce({ status: { state: 'queued' }, blocker: null, pressure: 'memory' })
     const r3 = fakeResponse()
     await handleRuntimeResourceApi(deps, projectSubject, postRequest(), r3.res,
       '/internal/runtime/resources/request', payload)
     expect(r3.status()).toBe(200)
     expect(r3.json()).toEqual({ state: 'queued' })
+    expect(r3.headers.get(RESOURCE_PRESSURE_HEADER)).toBe('memory')
     expect(r3.headers.get(RESOURCE_QUALIFIED_GRANT_HEADER)).toBeUndefined()
     expect(r3.headers.get(RESOURCE_CHANGE_CURSOR_HEADER)).toBe('11111111-1111-4111-8111-111111111111.5')
 
@@ -206,7 +212,7 @@ describe('immediate qualified project model grants and cursor wakeups', () => {
     }])
     const statusDeps = {
       ...deps,
-      budget: { request: budgetRequest, waitForChange, admissions, changeCursor: '11111111-1111-4111-8111-111111111111.6' } as never,
+      budget: { requestWithDiagnostics, waitForChange, admissions, changeCursor: '11111111-1111-4111-8111-111111111111.6' } as never,
       resourceStatusWaitMs: 500,
       bearerMs: 1,
     }

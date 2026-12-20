@@ -80,7 +80,7 @@ kind: "package-reference"
 
 `modelTimings` 默认关闭。受管启动配置随 Gateway 性能诊断启用，将计时元数据写入 Runtime 日志或 systemd 单元日志。采样覆盖[输入与请求准备](../gateway-execution/README.zh.md#execution-authorization)、资源准入、模型尝试到首段文本、流后内存轮次收尾（`[model-turn-tail-timing]`），以及冷启动摘要（首次认证就绪 `200` 时输出 `[runtime-boot-timing]`，若 `boot()` 晚于就绪收敛则追加 `[runtime-boot-settled]`；受管启动失败时输出仅含元数据的 `[runtime-boot-failed]`）。沿用现有日志保留策略。
 
-`model-resource-timing` 记录来源绑定、本地登记、提交、状态请求和轮询间隔，并在来源绑定完成后记录 `originKind`。`statusChangeWaitMs` 是 `statusMs` 中协调器报告的挂起等待时间，`statusChangeWaitSamples` 记录包含该测量的响应次数。核验通过的响应可以报告 `grantQueueMs`，即预留落盘到获得额度的时间。它可能与轮询间隔和状态请求耗时重叠。可用 `operationId` 在所属 Gateway 查询提交和单预留状态请求，批量轮询的最近一次请求可用 `lastStatusOperationId` 查询。
+`model-resource-timing` 记录来源绑定、本地登记、提交、状态请求和轮询间隔，并在来源绑定完成后记录 `originKind`。`statusChangeWaitMs` 是 `statusMs` 中协调器报告的挂起等待时间，`statusChangeWaitSamples` 记录包含该测量的响应次数。核验通过的响应可以报告 `grantQueueMs`，即预留落盘到获得额度的时间。它可能与轮询间隔和状态请求耗时重叠。可用 `operationId` 在所属 Gateway 查询提交和单预留状态请求，批量轮询的最近一次请求可用 `lastStatusOperationId` 查询。失败样本记录阶段以及已核实的拒绝原因、阻塞状态和节点压力。`model-resource-finish-timing` 单独记录完成报告是否得到确认。操作 ID 标识资源协调请求，与模型提供方的请求 ID 无关。
 
 `model-resource-finish-timing` 用 Runtime 自己的时钟测量每次 HTTP 完成请求，包含 `startedAt`、重试时的 `retry: true` 和响应解析，不包含重试间隔。所属 Gateway 在 `finish` 响应返回阶段或入口计时头时，样本还会记录 `gatewayHandlerBearerMs`（处理器复用入口已核验的 `controlSubject` 时为 `0`）、`gatewayTransactionMs`、`gatewayIngressBearerMs` 与 `gatewayWriteAdmissionMs`。用 `operationId` 关联资源准入、模型尝试及轮次收尾样本中的 `resourceOperationId`，以及所属 Gateway 的 `resourceFinish`。`originKind` 表示归属类别，不标识具体调用者或模型用途。`acknowledged` 表示 Runtime 收到并解析了成功响应；为 false 时 Runtime 未能确认结果，但协调器仍可能已提交。`[model-turn-tail-timing]` 在同一 Runtime 时钟上另行关联非重试完成事件与已提交到内存的 `assistant/message` 或 `assistant/attempt`、`step/end`（多步轮次最多保留 16 步）及 `turn/end`，不记录提示、回复正文或异步持久化刷盘耗时。
 
@@ -90,7 +90,7 @@ kind: "package-reference"
 
 个人模型预留可随立即授予的许可携带确认，表明 Gateway 已在同一事务内复核执行范围。Runtime 消费该操作的精确许可。缺少确认时，Runtime 发出带 `x-dsh-active-model-check: 1` 的状态请求。单个个人模型请求排队时，协调器可提供变更游标，让 Runtime 立即发出下一次状态请求。协调器在本地等待压力采样或完成更新，然后核验预留和当前权限。缺少游标或有多个待处理操作时，使用定期批量查询。实际派发模型请求时仍复核当前执行权限。
 
-模型适配器确认静止后，如果提交完成状态失败，可由 Runtime 提供方继续等待确认。回复可以先完成，提供方按请求超时间隔重新提交同一序号和操作 ID。PostgreSQL 保留预留，直到提交完成状态或确认精确 Runtime 代次已停止。明确拒绝会结束重试。提供方销毁时取消等待中的重试，并在现有清理预算内报告已知的静止状态。
+未启动请求的撤销回执因网络或服务端故障丢失时，提供方暂停新申请，使用原序号和操作 ID 重试撤销。若登记也未获确认，提供方会再读取已提交的下一序号。所有者冲突或序号不一致时停止准入。重试模型完成报告时，只有原所有者确认调用结束才能解除不确定占用。重试间隔从 `requestTimeoutMs` 开始倍增，上限为 `cleanupTimeoutMs`。销毁时停止后台重试，并在剩余清理时间内发送最终报告。先前上报过不确定状态、后来确认结束但释放回执丢失的操作也会补报。
 
 <a id="model-experience"></a>
 ## 模型体验

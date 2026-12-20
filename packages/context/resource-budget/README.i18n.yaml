@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/context/resource-budget/README.md
 document:
-  en: 4e9cc2bb2e389ddd229170edc3f143f8523c56f9
-  zh: 73b4687b3722846ca95e954f33f9215d4b371953
+  en: 2f578d018a3c625262236176ea24ab139ecb7dd3
+  zh: 9a5e08e80bb670bf7df4d986a3e57047ce914d09
 /:
   en: 7c0e9906b97c762d
   zh: ebd42c9ff4da819d
@@ -21,8 +21,8 @@ document:
   en: 434e6c48d34078cb
   zh: 371e148dd7990224
 /deepseek-ai-dsh-resource-budget/remote-coordination:
-  en: f0b71d72d30c7b13
-  zh: 8f640ba83ce59c7b
+  en: 1cd9e89c3f92382c
+  zh: 41d42952fc519a3f
 /deepseek-ai-dsh-resource-budget/model-experience:
   en: bda5b07d2bf8c5e8
   zh: 2e2413a1f852bd08

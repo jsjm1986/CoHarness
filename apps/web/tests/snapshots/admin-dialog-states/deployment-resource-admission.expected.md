@@ -1,0 +1,42 @@
+- heading "资源准入" [level=2]
+- text: 按需查看当前电脑的启动额度、排队原因和 Runtime 占用。
+- button "收起资源准入" [expanded]
+- button "刷新资源准入"
+- button "复制本页诊断"
+- text: 以下是读取时的状态，刷新可查看变化。
+- strong: fixture-computer
+- code: 10000000-0000-4000-8000-000000000001
+- group "电脑资源样本":
+  - text: 当前可启动数
+  - strong: "0"
+  - text: CPU 达到阈值 CPU 使用率
+  - strong: 94.0%
+  - text: 阈值 85.0% 事件循环延迟
+  - strong: 21 ms
+  - text: 阈值 80 ms 可用内存
+  - strong: 57.0%
+  - text: 保留 12.0% · 正常
+- text: 采样距读取 400 ms · 有效期 3s 最长排队 1m 0s 等待负载回落，或在核对任务后停止闲置的 Runtime，再刷新查看可用额度。 排队中 2 运行中 3 未确认结束 1
+- strong: 累计拒绝 8
+- text: 电脑队列已满 5 用户队列已满 2 未分类 1
+- heading "Runtime 占用" [level=3]
+- text: 未确认结束的任务仍占用资源。持续 10s 后会标记提醒。请先核对操作是否结束，必要时再重启对应 Runtime。
+- list:
+  - listitem:
+    - strong: 项目 移动验收项目 · 第 92 代
+    - code: 33000000-0000-4000-8000-000000000033
+    - text: 长时间未确认结束
+    - term: 排队中
+    - definition:
+      - strong: "2"
+      - text: 最长 4s
+    - term: 运行中
+    - definition:
+      - strong: "3"
+      - text: 最长 27s
+    - term: 未确认结束
+    - definition:
+      - strong: "1"
+      - text: 最长 1m 6s
+    - button "查看明细"
+    - button "重启 Runtime"

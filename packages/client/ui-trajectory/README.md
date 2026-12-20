@@ -21,6 +21,8 @@ While a staged session is running, the shared Session window expands older pages
 
 Trajectory assistant streams use the shared incremental block accumulator, joining reasoning and tool-argument parts only when a visible row is published. Long reasoning streams therefore avoid copying their complete prefix for every chunk. Desktop and mobile rows show an assistant reply as pending until its completion time is recorded. Errors take precedence.
 
+Trajectory uses the [shared failure display](../runtime/README.md#conversation-assembly) for resource admission errors and retains the code for comparison with Chat.
+
 Trajectory's next-step message classifier folds a persistent inbox splice chain and a current claim set, so replay and live steering use the same message ownership without a second next-turn Definition.
 
 Inspect and timeline navigation scroll to their target without animation when the browser requests reduced motion, in both the regular and virtualized ledger.

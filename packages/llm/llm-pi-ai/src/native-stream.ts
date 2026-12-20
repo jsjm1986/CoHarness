@@ -166,7 +166,7 @@ export function nativeStreamOperations(
             controller.abort()
             const closing = closeResponse(reader, response, pendingResponse)
             if (!timedOut) await closing
-            else if (observer.deferCleanup !== undefined) observer.deferCleanup(closing)
+            else if (observer.deferCleanup !== undefined) observer.deferCleanup(closing, 'response-body')
             else void closing.catch(() => { /* direct operation calls have no permit to settle */ })
           }
         },

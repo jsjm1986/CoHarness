@@ -11,6 +11,7 @@ import type { PersonalExecutionWriteFence } from './execution-identity.ts'
 import type { RuntimeCredentialSubject } from './runtime-api.ts'
 import type { RuntimeTarget } from './instances.ts'
 import type { RuntimeId } from './runtime-catalog.ts'
+import type { ResourcePressureReason } from './resource-diagnostics.ts'
 import { pressureCredits, type NodePressureConfig, type NodePressureObservation, type NodePressureSample } from './node-resource-pressure.ts'
 import type { ResourceQueueDiagnostic } from './operation-timing.ts'
 import { isDatabaseContentionError, transaction } from './postgres/database.ts'
@@ -45,6 +46,13 @@ export interface NodeResourceRequest {
 /** Replayed terminal sequences cannot re-enter admission after their retained row is removed. */
 export type NodeResourceStatus = ResourceStatus
 
+/** Facts from the locked admission decision. Diagnostics stay outside the strict status payload. */
+export interface NodeResourceDecision {
+  readonly status: NodeResourceStatus
+  readonly blocker: 'active' | 'uncertain' | 'both' | null
+  readonly pressure: ResourcePressureReason | null
+}
+
 /** Identity of one Gateway process holding an exclusive local kernel lock. */
 export type GatewayResourceOwnerId = Branded<'GatewayResourceOwnerId'>
 
@@ -72,13 +80,14 @@ export type NodeResourceOrigin = { readonly kind: 'runtime' }
 export interface NodeResourceAdmission {
   readonly status: NodeResourceStatus
   readonly origin?: NodeResourceOrigin
+  readonly pressure?: ResourcePressureReason
 }
 
 /** Safe request rejection, without SQL or owner identifiers. */
 export class NodeResourceBudgetError extends Error {
   constructor(readonly status: 400 | 403 | 409 | 503, readonly reason:
     'request-conflict' | 'unregistered' | 'sequence-gap' | 'operation-conflict' | 'unknown-operation'
-    | 'organization-mismatch' | 'stale-generation' | 'owner-mismatch' | 'database-busy', message: string, options?: ErrorOptions) {
+    | 'organization-mismatch' | 'stale-generation' | 'owner-mismatch' | 'uncertain-operation' | 'database-busy', message: string, options?: ErrorOptions) {
     super(message, options)
     this.name = 'NodeResourceBudgetError'
   }
@@ -93,9 +102,10 @@ interface AdmissionRow {
   origin_kind: NonNullable<NodeResourceRequest['origin']> | null
   principal_admin: boolean
   state: 'queued' | 'active' | 'uncertain'
+  pressure: ResourcePressureReason | null
 }
 
-interface ReservationRow {
+interface ReservationRow extends Pick<NodeResourceDecision, 'blocker' | 'pressure'> {
   limits: unknown
   state: string
   refusal: string | null
@@ -109,9 +119,10 @@ interface RuntimeStartAdmission {
 const NODE = 'organization_id=$1 AND node_id=$2'
 const OWNER = `${NODE} AND runtime_kind=$3 AND runtime_public_id=$4 AND generation=$5`
 const REQUEST = `${OWNER} AND sequence=$6`
-const completionReceiptSql = `SELECT last_sequence, EXISTS (
-    SELECT FROM harness.node_resource_requests WHERE ${REQUEST} AND operation_id::text IS DISTINCT FROM $7::text
-  ) AS owner_mismatch FROM harness.node_resource_runtimes WHERE ${OWNER}`
+const completionReceiptSql = `SELECT last_sequence,request.state,
+    request.sequence IS NOT NULL AND request.operation_id::text IS DISTINCT FROM $7::text AS owner_mismatch
+  FROM (SELECT last_sequence FROM harness.node_resource_runtimes WHERE ${OWNER}) owner
+  LEFT JOIN (SELECT sequence,operation_id,state FROM harness.node_resource_requests WHERE ${REQUEST}) request ON TRUE`
 // Read the registration in a fresh statement after waiting for the node lock. An issued sequence can
 // already be closed, while a legacy reservation with a null operation ID still occupies capacity.
 const completeResourceSql = `WITH receipt AS MATERIALIZED (${completionReceiptSql}), removed AS (
@@ -122,7 +133,7 @@ const completeResourceSql = `WITH receipt AS MATERIALIZED (${completionReceiptSq
     UPDATE harness.node_resource_state SET completed=completed+1 WHERE ${NODE} AND EXISTS (SELECT FROM removed)
   ) SELECT last_sequence,owner_mismatch FROM receipt`
 const resourceRequestSql = (allocation: '$6' | 'authorized.allocation') =>
-  `harness.request_node_resource($1,$2,$3,$4,$5,${allocation},$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`
+  `harness.request_node_resource($1,$2,$3,$4,$5,${allocation},$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,true)`
 // Wait for the node before locking the actor. The scope and generation locks then cover the reservation through commit.
 const personalReservationSql = (lockNode: string) => `WITH locked AS MATERIALIZED (${lockNode}), authorized AS MATERIALIZED (
     SELECT locked.allocation FROM locked CROSS JOIN LATERAL
@@ -145,6 +156,7 @@ const scopedPersonalResourceWithConfiguredPolicySql = personalReservationSql(
 // the scope for fresh authorization without holding the resource lock.
 const qualifiedPersonalModelSql = `WITH reservation AS MATERIALIZED (
     SELECT request.session_id,request.scope_id,request.state,
+      CASE WHEN request.state='queued' THEN harness.resource_credit_reason(policy,clock_timestamp()) END AS pressure,
       EXTRACT(EPOCH FROM request.granted_at-request.created_at)*1000 AS queue_ms
     FROM harness.node_resource_requests request
     JOIN harness.node_resource_runtimes owner USING(organization_id,node_id,runtime_kind,runtime_public_id,generation)
@@ -155,7 +167,7 @@ const qualifiedPersonalModelSql = `WITH reservation AS MATERIALIZED (
       AND (request.state='active' OR ($12::boolean AND request.state='queued' AND request.deadline>clock_timestamp()))
       AND request.origin_kind='session' AND request.scope_id IS NOT NULL
       AND octet_length(request.session_id) BETWEEN 1 AND 256 AND request.actor_public_id=$4 AND policy.limits=$11::jsonb
-  ) SELECT reservation.state,reservation.queue_ms::float8 FROM reservation CROSS JOIN LATERAL
+  ) SELECT reservation.state,reservation.pressure,reservation.queue_ms::float8 FROM reservation CROSS JOIN LATERAL
     harness.authorize_personal_execution_scope($1,$2,$6,$5,$9,$10,$4,reservation.session_id,reservation.scope_id)`
 const admissionErrors = new Map<string, NodeResourceBudgetError['reason']>([
   ['P4201', 'stale-generation'], ['P4202', 'request-conflict'], ['P4203', 'unregistered'],
@@ -465,6 +477,17 @@ export class NodeResourceBudget {
    * @returns bounded admission, idempotent replay, or explicit refusal.
    */
   async request(subject: ResourceOwner, request: NodeResourceRequest, personalFence?: PersonalExecutionWriteFence): Promise<NodeResourceStatus> {
+    return (await this.requestWithDiagnostics(subject, request, personalFence)).status
+  }
+
+  /**
+   * Return the reservation and its evidence from the same database call.
+   * @param subject - authenticated Runtime or Gateway owner.
+   * @param request - attributed registration.
+   * @param personalFence - optional personal model authorization checked inside the transaction.
+   * @returns status and optional occupancy and credit observations from the coordinator.
+   */
+  async requestWithDiagnostics(subject: ResourceOwner, request: NodeResourceRequest, personalFence?: PersonalExecutionWriteFence): Promise<NodeResourceDecision> {
     if ('ownerId' in subject && request.kind !== 'model') throw new Error('Gateway process ownership supports model requests only')
     if (personalFence !== undefined && ('ownerId' in subject || subject.target.kind !== 'user' || subject.target.runtimeId === undefined
       || request.kind !== 'model' || request.origin !== 'session' || request.sessionId === undefined || request.scopeId === undefined
@@ -496,9 +519,10 @@ export class NodeResourceBudget {
     })
   }
 
-  private reservationStatus(row: ReservationRow): NodeResourceStatus {
+  private reservationStatus(row: ReservationRow): NodeResourceDecision {
     resourceLimits.parse(row.limits)
-    return resourceStatusSchema.parse(row.refusal === null ? { state: row.state } : { state: row.state, reason: row.refusal })
+    const status = resourceStatusSchema.parse(row.refusal === null ? { state: row.state } : { state: row.state, reason: row.refusal })
+    return { status, blocker: row.blocker, pressure: row.pressure }
   }
 
   /**
@@ -531,15 +555,15 @@ export class NodeResourceBudget {
    * @returns a qualified active or queued state, or undefined for ordinary accounting and qualification.
    */
   async checkPersonalModel(subject: RuntimeCredentialSubject, operation: Pick<NodeResourceRequest, 'sequence' | 'requestId'>,
-    fence: PersonalExecutionWriteFence, includeQueued: boolean): Promise<{ state: 'queued' | 'active'; queueMs: number | null } | undefined> {
+    fence: PersonalExecutionWriteFence, includeQueued: boolean): Promise<{ state: 'queued' | 'active'; queueMs: number | null; pressure: ResourcePressureReason | null } | undefined> {
     const runtimeId = subject.target.runtimeId
     if (subject.target.kind !== 'user' || runtimeId === undefined || subject.contentBinding !== undefined) return
     const [organization, node, kind, actor, generation] = this.owner(subject)
     try {
-      const { rows: [row] } = await this.pool.query<{ state: 'queued' | 'active'; queue_ms: number | null }>(qualifiedPersonalModelSql,
+      const { rows: [row] } = await this.pool.query<{ state: 'queued' | 'active'; queue_ms: number | null; pressure: ResourcePressureReason | null }>(qualifiedPersonalModelSql,
         [organization, node, kind, actor, generation, runtimeId, operation.sequence, operation.requestId,
           createHash('sha256').update(fence.bearer).digest(), String(fence.epoch), JSON.stringify(this.config), includeQueued])
-      if (row !== undefined) return { state: row.state, queueMs: row.queue_ms }
+      if (row !== undefined) return { state: row.state, queueMs: row.queue_ms, pressure: row.pressure }
     } catch (error) {
       // Let the ordinary status path handle authority refusal and maintenance.
       if (error instanceof Error && 'code' in error && (error.code === 'P4101' || error.code === 'P4104')) return
@@ -565,14 +589,14 @@ export class NodeResourceBudget {
         const row = states.get(operation.sequence)
         if (row !== undefined && row.operation_id !== operation.requestId) throw new NodeResourceBudgetError(409, 'owner-mismatch', 'resource operation does not own this sequence')
         if (row === undefined) return { status: { state: 'closed' } }
-        const status: NodeResourceStatus = { state: row.state }
+        const admission: NodeResourceAdmission = { status: { state: row.state }, ...(row.pressure === null ? {} : { pressure: row.pressure }) }
         switch (row.origin_kind) {
-          case null: return { status }
-          case 'runtime': return { status, origin: { kind: 'runtime' } }
-          case 'principal': return { status, origin: { kind: 'principal', actorId: Number(row.actor_public_id), administrative: row.principal_admin } }
+          case null: return admission
+          case 'runtime': return { ...admission, origin: { kind: 'runtime' } }
+          case 'principal': return { ...admission, origin: { kind: 'principal', actorId: Number(row.actor_public_id), administrative: row.principal_admin } }
           case 'session': {
             if (row.session_id === null) throw new NodeResourceBudgetError(409, 'unknown-operation', 'resource execution origin is incomplete')
-            return { status, origin: { kind: 'session', sessionId: row.session_id,
+            return { ...admission, origin: { kind: 'session', sessionId: row.session_id,
               ...(row.scope_id === null ? {} : { scopeId: row.scope_id }) } }
           }
           default: return assertNeverOrigin(row.origin_kind)
@@ -603,7 +627,7 @@ export class NodeResourceBudget {
     await this.lock(async client => {
       const { sequence, requestId } = operation
       const owner = this.owner(subject), key = [...owner, sequence]
-      const receipt = await client.query<{ last_sequence: string; owner_mismatch: boolean }>(
+      const receipt = await client.query<{ last_sequence: string; owner_mismatch: boolean; state?: string | null }>(
         outcome === 'quiescent' ? completeResourceSql : completionReceiptSql, [...key, requestId],
       )
       const last = Number(receipt.rows[0]?.last_sequence ?? -1)
@@ -613,6 +637,9 @@ export class NodeResourceBudget {
       if (outcome === 'uncertain') {
         await client.query(`UPDATE harness.node_resource_requests SET state='uncertain' WHERE ${REQUEST} AND state='active'`, key)
       } else if (outcome === 'not-started') {
+        if (receipt.rows[0]?.state === 'uncertain') {
+          throw new NodeResourceBudgetError(409, 'uncertain-operation', 'resource operation requires confirmed completion')
+        }
         const removed = await client.query(`DELETE FROM harness.node_resource_requests WHERE ${REQUEST} RETURNING state`, key)
         if (removed.rowCount !== 0) await client.query(`UPDATE harness.node_resource_state SET cancelled=cancelled+1 WHERE ${NODE}`, [this.organizationId, this.nodeId])
       }

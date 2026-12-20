@@ -1,6 +1,6 @@
 /** Node-wide permits held through execution quiescence. @module @deepseek-ai/dsh-resource-budget */
 import { Service, type Context } from '@deepseek-ai/cordis'
-import type { ResourceRequest, ResourceLease } from './types.ts'
+import type { ResourceRequest, ResourceLease, ResourceOperationId } from './types.ts'
 export type { ResourceKind, ResourceOperationId, ResourceOriginIntent, ResourceRequest, ResourceLease } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -11,16 +11,41 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** Specific causes shared by admission providers, the SDK bridge and model failure reporting. */
+export const RESOURCE_ADMISSION_DETAILS = Object.freeze([
+  'queue-full', 'user-queue-full', 'project-queue-full', 'runtime-queue-full', 'queue-bytes', 'metadata-too-large',
+  'nested-capacity', 'previous-uncertain', 'host-pressure', 'authority-unavailable', 'uncertain',
+  'timeout', 'database-busy', 'accounting-unconfirmed', 'accounting-failed',
+] as const)
+
+/** Machine-readable explanation within an existing admission category. */
+export type ResourceAdmissionDetail = typeof RESOURCE_ADMISSION_DETAILS[number]
+
 /** Admission failed before execution; retained accounting is never evidence of quiescence. */
 export class ResourceAdmissionError extends Error {
+  /** Specific failure observed by the provider, if the exchange identified one. */
+  readonly detailReason: ResourceAdmissionDetail | undefined
+  /** Provider-assigned operation for correlating diagnostics, when available. */
+  readonly operationId: ResourceOperationId | undefined
+  /** Retrying admission is appropriate after a wait. Replaying a whole turn requires a separate decision. */
+  readonly retryable: boolean
+
   /**
    * @param reason - stable failure category.
    * @param message - credential-free diagnostic.
-   * @param options - underlying transport or authority failure.
+   * @param options - original failure, specific cause and provider operation when assigned.
    */
-  constructor(readonly reason: 'unavailable' | 'cancelled' | 'expired' | 'refused', message: string, options?: ErrorOptions) {
+  constructor(readonly reason: 'unavailable' | 'cancelled' | 'expired' | 'refused', message: string,
+    options?: ErrorOptions & { detailReason?: ResourceAdmissionDetail; operationId?: ResourceOperationId }) {
     super(message, options)
     this.name = 'ResourceAdmissionError'
+    this.detailReason = options?.detailReason
+    this.operationId = options?.operationId
+    this.retryable = reason !== 'cancelled' && !(reason === 'refused' && this.detailReason === undefined)
+      && this.detailReason !== 'accounting-failed' && this.detailReason !== 'accounting-unconfirmed'
+      && this.detailReason !== 'previous-uncertain'
+      && this.detailReason !== 'uncertain' && this.detailReason !== 'authority-unavailable'
+      && this.detailReason !== 'metadata-too-large'
   }
 }
 

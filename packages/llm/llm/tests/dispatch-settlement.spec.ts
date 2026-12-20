@@ -48,6 +48,27 @@ it('reports an uncertain permit when adapter construction throws after dispatch 
   expect(lease.release).not.toHaveBeenCalled()
 })
 
+it('aborts the managed transport before asking the iterator to close without aborting the caller', async () => {
+  const ctx = await fixture(), lease = permit(), caller = new AbortController()
+  const close = vi.fn()
+  ctx.provide('resourceBudget', { acquire: async () => lease })
+  class Adapter extends LlmAdapter {
+    override async *stream(options: GenerateOptions) {
+      try { yield { type: 'text-delta' as const, index: 0, text: 'partial' } }
+      finally { close(options.signal?.aborted) }
+    }
+  }
+  ctx.effect(() => ctx.llm.registerAdapter(['early-stop'], new Adapter()))
+  const iterator = ctx.llm.stream({ provider: 'early-stop', model: 'm', messages: [], signal: caller.signal })[Symbol.asyncIterator]()
+  await iterator.next()
+  await iterator.return?.()
+  expect(close).toHaveBeenCalledWith(true)
+  expect(caller.signal.aborted).toBe(false)
+  expect(lease.signal.aborted).toBe(false)
+  expect(lease.release).toHaveBeenCalledOnce()
+  expect(lease.uncertain).not.toHaveBeenCalled()
+})
+
 it('retains uncertain capacity when a consumer stops an iterator with no cleanup acknowledgement', async () => {
   const ctx = await fixture(), lease = permit()
   ctx.provide('resourceBudget', { acquire: async () => lease })
@@ -71,7 +92,8 @@ it.each(['done', 'nonterminal', 'rejected'] as const)('settles a timed-out model
   const ctx = await fixture(), lease = permit()
   const closing = Promise.withResolvers<IteratorResult<StreamChunk>>()
   const adapterReturn = vi.fn(() => closing.promise)
-  ctx.provide('resourceBudget', { acquire: async () => lease })
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+  ctx.provide('resourceBudget', { acquire: async () => ({ ...lease, operationId: 'owned-operation' }) })
   const chunk: StreamChunk = { type: 'text-delta', index: 0, text: 'partial' }
   class Adapter extends LlmAdapter {
     override stream(): AsyncIterable<StreamChunk> {
@@ -93,7 +115,14 @@ it.each(['done', 'nonterminal', 'rejected'] as const)('settles a timed-out model
     else closing.resolve(outcome === 'done' ? { done: true, value: undefined } : { done: false, value: chunk })
     await vi.advanceTimersByTimeAsync(0)
     expect(lease.release).toHaveBeenCalledTimes(outcome === 'done' ? 1 : 0)
+    const samples = info.mock.calls.map(([line]) => String(line)).filter(line => line.startsWith('[model-resource-cleanup] '))
+    expect(samples).toEqual([
+      expect.stringContaining('"operationId":"owned-operation","stage":"iterator","outcome":"uncertain"'),
+      expect.stringContaining(`"outcome":"${outcome === 'done' ? 'confirmed' : outcome}"`),
+    ])
+    expect(samples.join('')).not.toContain('cleanup failed')
   } finally {
+    info.mockRestore()
     closing.resolve({ done: true, value: undefined })
     vi.useRealTimers()
   }
@@ -112,8 +141,8 @@ it('releases only after every reported transport stops and uncertainty is acknow
   ctx.provide('resourceBudget', { acquire: async () => lease })
   class Adapter extends LlmAdapter {
     override async *stream(_options: GenerateOptions, _dispatch?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup) {
-      deferCleanup?.(first.promise)
-      deferCleanup?.(second.promise)
+      deferCleanup?.(first.promise, 'provider-stream')
+      deferCleanup?.(second.promise, 'response-body')
       throw new LlmError('The provider stopped responding.', 'TIMEOUT')
     }
   }

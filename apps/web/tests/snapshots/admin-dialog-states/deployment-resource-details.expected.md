@@ -1,0 +1,22 @@
+- heading "资源准入" [level=2]
+- text: 按需查看当前电脑的启动额度、排队原因和 Runtime 占用。
+- button "收起资源准入" [expanded]
+- button "返回 Runtime 列表"
+- button "刷新资源准入"
+- button "复制本页诊断"
+- text: 以下是读取时的状态，刷新可查看变化。
+- strong: fixture-computer
+- code: 10000000-0000-4000-8000-000000000001
+- heading "Runtime 33000000-0000-4000-8000-000000000033 · 第 92 代" [level=3]:
+  - text: Runtime
+  - code: 33000000-0000-4000-8000-000000000033
+  - text: · 第 92 代
+- text: 未确认结束的任务仍占用资源。持续 10s 后会标记提醒。请先核对操作是否结束，必要时再重启对应 Runtime。
+- list:
+  - listitem:
+    - strong: "#311 · 进程"
+    - text: 未确认结束 已持续 1m 12s 未确认时长 1m 6s 长时间未确认结束 会话 ID
+    - code: session-with-a-long-identifier-0123456789
+    - text: 操作 ID
+    - code: 55000000-0000-4000-8000-000000000055
+    - button "复制操作 ID"

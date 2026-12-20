@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { performance } from 'node:perf_hooks'
 import type { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from '@deepseek-ai/cordis'
-import ResourceBudget, { ResourceAdmissionError, type ResourceLease, type ResourceRequest } from '@deepseek-ai/dsh-resource-budget'
+import ResourceBudget, { RESOURCE_ADMISSION_DETAILS, ResourceAdmissionError, type ResourceLease, type ResourceRequest } from '@deepseek-ai/dsh-resource-budget'
 import type { SdkControlId } from './control.ts'
 import type { ParentControlClient } from './managed-client.ts'
 
@@ -68,7 +68,9 @@ export class ManagedSdkBudget extends ResourceBudget {
         if (state.state !== 'waiting') {
           const reason = state.state === 'failed' && ['unavailable', 'cancelled', 'expired', 'refused'].includes(String(state.reason))
             ? state.reason as ResourceAdmissionError['reason'] : 'cancelled'
-          throw new ResourceAdmissionError(reason, 'SDK parent resource admission did not grant the request.')
+          const detailReason = reason === 'cancelled' ? undefined : RESOURCE_ADMISSION_DETAILS.find(detail => detail === state.detailReason)
+          throw new ResourceAdmissionError(reason, 'SDK parent resource admission did not grant the request.',
+            detailReason === undefined ? undefined : { detailReason })
         }
         await delay(this.client.connection.config.pollMs, undefined, { signal })
       }

@@ -7,8 +7,7 @@
 // success so llm-retry's recovery is proven end-to-end in the browser. Sidecar
 // CONTENT is authored here (single-sourced against the fixture via
 // deriveReplayScript — no committed copy of recorded chunks); the file is a
-// per-run artifact in the temp workspace. One recorded base fixture serves all
-// five scenarios.
+// per-run artifact in the temp workspace. One recorded base fixture serves all scenarios.
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -32,12 +31,12 @@ import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './suppor
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/live-interactions', import.meta.url))
 const FIXTURE = join(SNAPSHOT_DIR, 'session.jsonl')
 // One golden pins the empty mid-turn loading state, one pins the sendable draft
-// state, and the remaining four capture cancel, failure, persistence guidance,
-// and retry recovery end states.
+// state, and the others capture cancellation, failure guidance and retry recovery.
 const CANCEL_EXPECTED = join(SNAPSHOT_DIR, 'cancel.expected.md')
 const LOADING_EXPECTED = join(SNAPSHOT_DIR, 'loading.expected.md')
 const RUNNING_DRAFT_EXPECTED = join(SNAPSHOT_DIR, 'running-draft.expected.md')
 const ERROR_EXPECTED = join(SNAPSHOT_DIR, 'error-auth.expected.md')
+const RESOURCE_BUSY_EXPECTED = join(SNAPSHOT_DIR, 'resource-busy.expected.md')
 const PERSISTENCE_ERROR_EXPECTED = join(SNAPSHOT_DIR, 'persistence-error.expected.md')
 const RETRY_EXPECTED = join(SNAPSHOT_DIR, 'retry.expected.md')
 const MODE = webSnapshotMode()
@@ -266,6 +265,51 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     expect(tripwire.warnings).toEqual([])
   }, 120_000)
 
+  it.skipIf(MODE === 'record')('restores a resource-blocked request as an unsent draft and copies safe diagnostics', async () => {
+    const code = 'RESOURCE_SESSION_BUSY'
+    const message = 'Private coordinator diagnostic'
+    await launch(() => ({ patches: [{ at: 0, entry: { kind: 'throw', chunks: [], message, code } }] }))
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-resource-busy'))
+    const { settled } = await sendPrompt()
+    await settled
+    await waitForIdleSessionDot(page)
+    const restore = page.getByRole('button', { name: 'Restore message' })
+    await restore.waitFor({ timeout: 10_000 })
+    const guidance = 'A model call is still running in this session or a parent session.'
+    expect(await page.getByRole('status').filter({ hasText: guidance }).count()).toBe(1)
+    expect(await page.locator('body').textContent()).not.toContain(message)
+    const snapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold!.workspaceCwd)
+    await compareOrRefreshGolden(RESOURCE_BUSY_EXPECTED, snapshot, MODE)
+
+    const copy = page.getByRole('button', { name: 'Copy diagnostics' })
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
+    await copy.click()
+    const end = sessionEvents.find(event => event.type === 'turn/end')
+    if (end === undefined) throw new Error('Missing turn/end after resource refusal')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(JSON.stringify({
+      code, time: new Date(end.time), turn: 1, step: 1,
+    }))
+    await page.setViewportSize({ width: 390, height: 844 })
+    for (const control of [restore, copy, page.getByText(code, { exact: true })]) {
+      await expect.poll(() => control.evaluate((element) => {
+        const bounds = element.getBoundingClientRect()
+        return bounds.width > 0 && bounds.left >= 0 && bounds.right <= innerWidth
+      })).toBe(true)
+    }
+    await restore.click()
+    await expect.poll(() => page.locator('textarea').first().inputValue()).toBe(PROMPT)
+    expect(turnEndReasons(sessionEvents)).toEqual(['error'])
+    expect(sessionEvents.filter(event => event.type === 'turn/start')).toHaveLength(1)
+    expect(await restore.count()).toBe(0)
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.getByRole('tab', { name: 'Trajectory' }).click()
+    await page.locator('tr[data-request-only="true"]').last().getByRole('button', { name: /Request #/ }).click()
+    await page.getByText(guidance, { exact: false }).waitFor({ timeout: 10_000 })
+    expect(await page.locator('body').textContent()).not.toContain(message)
+    expect(tripwire.pageErrors).toEqual([])
+    expect(tripwire.warnings).toEqual([])
+  }, 120_000)
+
   it.skipIf(MODE === 'record')('keeps a terminal request marker inside the trajectory table', async () => {
     await launch(() => ({
       patches: [{ at: 0, entry: { kind: 'throw', chunks: [], message: AUTH_PROVIDER_MESSAGE, code: 'AUTH' } }],
@@ -380,7 +424,8 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
 
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
     await assertFixtureInventory(SNAPSHOT_DIR, [
-      'session.jsonl', 'cancel.expected.md', 'loading.expected.md', 'running-draft.expected.md', 'error-auth.expected.md', 'persistence-error.expected.md', 'retry.expected.md',
+      'session.jsonl', 'cancel.expected.md', 'loading.expected.md', 'running-draft.expected.md',
+      'error-auth.expected.md', 'resource-busy.expected.md', 'persistence-error.expected.md', 'retry.expected.md',
     ])
   })
 })

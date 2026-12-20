@@ -17,6 +17,15 @@ it('reviews the latest bundled PostgreSQL migration before exporting a recovery 
   expect(GOVERNANCE_REBUILD_SCHEMA_VERSION).toBe(Number(latest?.slice(0, 3)))
 })
 
+it('preserves pre-diagnostics inventories and excludes transient resource evidence from governance recovery', () => {
+  expect(governanceRebuildInventory(159)?.digest).toBe('5ed230f4baa2e380ea6918073412c75dc015db34c5cd08b69f1f391955cf0f21')
+  for (const [table, name] of [['node_resource_requests', 'uncertain_since'], ['node_resource_state', 'rejections']] as const) {
+    expect(governanceRebuildInventory(159)?.tables[table]).not.toContainEqual(expect.objectContaining({ name }))
+    expect(governanceRebuildInventory(160)?.tables[table]).toContainEqual({ name, disposition: 'ephemeral' })
+    expect(governanceRebuildSafeColumns(table)).not.toContain(name)
+  }
+})
+
 it('preserves the archive cleanup inventory of old recovery points and keeps new file evidence node-owned', () => {
   expect(governanceRebuildInventory(152)?.digest).toBe('42bd411b8e94e854b6f6edbd13dbc328190fc3e886114d347b2bf5a7642f0ca7')
   expect(governanceRebuildInventory(150)).toEqual(governanceRebuildInventory(152))

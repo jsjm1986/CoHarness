@@ -23,6 +23,7 @@ import type { JsonTreeLabels, MarkdownLabels } from '@deepseek-ai/dsh-client-ui-
 import { structuredPatch } from 'diff'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { RenderMessageImages } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { resourceFailure } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
   AssistantRequestConfig, ConversationPromptSnapshot,
 } from '@deepseek-ai/dsh-client-runtime/client'
@@ -2213,6 +2214,7 @@ export function TrajectoryTable({
     : sessionRequestNumbers?.find(request => selectedRequest.seq === undefined
       ? request.turn === selectedRequest.turn && request.group === selectedRequest.group
       : request.seq === selectedRequest.seq)
+  const resource = resourceFailure(selectedRequestInfo?.error)
   const selectedRequestState: RecordState | undefined = selectedRequest === null
     ? undefined
     : selectedRequestInfo?.status
@@ -3146,7 +3148,7 @@ export function TrajectoryTable({
                         <dd className={selectedRequestState === 'error' ? css.error : undefined}>
                           {selectedRequestInfo.error === COMPACTION_INTERRUPTED_ERROR
                             ? t('layout.compactionInterrupted')
-                            : selectedRequestInfo.error}
+                            : resource === undefined ? selectedRequestInfo.error : t(resource.hint)}
                         </dd>
                       </div>
                     )}

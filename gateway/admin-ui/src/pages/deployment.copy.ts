@@ -1,6 +1,10 @@
 /** Deployment control copy: maintenance windows, node convergence, backups, restores, and the operation ledger. */
 
 export const zh = {
+  resources: '资源准入',
+  resourceHint: '按需查看当前电脑的启动额度、排队原因和 Runtime 占用。',
+  showResources: '查看资源准入',
+  hideResources: '收起资源准入',
   runtimeLimits: '组织 Runtime 配额',
   operationFailed: '无法完成部署操作',
   pageTitle: '部署与迁移',
@@ -131,6 +135,10 @@ export const zh = {
 export type DeploymentCopyKey = keyof typeof zh
 
 export const en = {
+  resources: 'Resource admission',
+  resourceHint: 'Inspect available starts, queue pressure and Runtime usage on this computer.',
+  showResources: 'View resource admission',
+  hideResources: 'Hide resource admission',
   runtimeLimits: 'Organization Runtime limits',
   operationFailed: 'The deployment operation could not be completed',
   pageTitle: 'Deployment and migration',

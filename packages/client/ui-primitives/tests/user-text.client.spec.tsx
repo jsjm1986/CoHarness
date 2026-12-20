@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { projectUserText } from '../src/user-text.tsx'
+import { hasMaskedCredential, projectUserText } from '../src/user-text.tsx'
 
 afterEach(cleanup)
 
@@ -14,6 +14,14 @@ function chips(container: HTMLElement): { label: string; kind: string; title: st
 }
 
 describe('projectUserText', () => {
+  it('flags text a plain editor would reveal and clears the flag for the next message', () => {
+    const key = 'sk-' + 'abc123'.repeat(7)
+    const { container } = render(<>{projectUserText(key, [])}</>)
+    expect(container.textContent).not.toContain(key)
+    expect(hasMaskedCredential(key)).toBe(true)
+    expect(hasMaskedCredential('ordinary text')).toBe(false)
+  })
+
   it('returns one plain run when nothing decorates', () => {
     const { container } = render(<>{projectUserText('plain message', [])}</>)
     expect(container.textContent).toBe('plain message')

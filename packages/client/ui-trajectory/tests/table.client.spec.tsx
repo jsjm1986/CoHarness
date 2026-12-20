@@ -824,13 +824,13 @@ describe('TrajectoryTable', () => {
         index: 1, kind: 'message', text: 'response', timeSeconds: null,
       }] }],
     }]
-    const table = (status: 'running' | 'complete' | 'error') => (
+    const table = (status: 'running' | 'complete' | 'error', failure = 'upstream 503') => (
       <LocalizedTrajectoryTable
         turns={turns} {...FOLD_PROPS} t={translate}
         renderImages={renderImagesStub}
         requestNumbers={[{
           turn: 1, step: 1, group: 'Step 1', number: 1, status,
-          error: 'upstream 503', retry: 1, maxRetries: 2,
+          error: failure, retry: 1, maxRetries: 2,
         }]}
       />
     )
@@ -854,6 +854,10 @@ describe('TrajectoryTable', () => {
     expect(panel.getByText(error, { exact: true })).toBeTruthy()
     expect(panel.queryByText(lastAttemptError)).toBeNull()
     expect(panel.getByText('upstream 503').className).toContain('error')
+
+    view.rerender(table('error', 'RESOURCE_ADMISSION_UNCERTAIN'))
+    expect(panel.getByText(translate('resource.admissionUncertain'))).toBeTruthy()
+    expect(panel.queryByText('RESOURCE_ADMISSION_UNCERTAIN')).toBeNull()
   })
 
   it('marks failed requests and lays coincident request markers left to right', () => {

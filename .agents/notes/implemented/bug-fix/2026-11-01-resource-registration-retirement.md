@@ -12,7 +12,7 @@ One Runtime serializes remote resource identities while several callers resolve 
 
 Origin preparation remains bounded and starts in the caller’s scope. Validated entries enter a removable ready set served by one serial registration drain. Origin failure and cancellation before submission remove local ownership immediately. Cancellation of an attempted registration retains its original completion path and accounting uncertainty. Disposal cancels and joins the same owned preparation and registration work.
 
-An active registration is a capacity reservation. Before delivering its lease, the provider requests a fresh qualification of the captured origin after the node transaction releases its connection. Immediate registrations and active results from a multi-operation poll get an exact-operation check. Authorization for one result in a batch can age while the Gateway checks another result. Refusal reports the exact operation as not started and releases its unused occupation.
+An active registration reserves capacity. An exact transaction-qualified grant can be delivered immediately. The provider rechecks other immediate grants and each active member of a batch. Authority can change while another result is checked. A refusal requires exact cancellation unless the scheduler [confirms no reservation](2026-12-20-resource-admission-recovery.md).
 
 ## Alternatives considered
 

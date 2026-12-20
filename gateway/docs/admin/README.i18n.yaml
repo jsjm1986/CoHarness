@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/docs/admin/README.md
 document:
-  en: d2378865d7b0f03b90922c6caba365f6d38beb30
-  zh: 82b480a5b9d1e455bda0b319f65654a876c90448
+  en: 8d4ddd939b96d5df3e05a28d7ebbbf1952f1dcd8
+  zh: 06b2cdd07812d1d7ec0adec4fb3337c6ea5b60aa
 /:
   en: 7ef006df4ac0918d
   zh: 0806473b22b2c1e9
@@ -245,6 +245,9 @@ document:
 /admin-console-user-guide/deployment/performance-diagnostics:
   en: 0390ae30a55e82f5
   zh: df0b31d491be9f3e
+/admin-console-user-guide/deployment/resource-admission:
+  en: b110950f03985c7d
+  zh: 3e5895750ed3f9ff
 /admin-console-user-guide/deployment/peer-backup:
   en: 33eda8752e1d552d
   zh: ddc8433f06824c3f

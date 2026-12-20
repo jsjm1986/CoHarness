@@ -42,8 +42,9 @@ export type LlmOperationDispatch = <T>(request: () => Promise<T>, credentialSour
 /**
  * Report provider cleanup that outlives a returned timeout or cancellation.
  * @param closed - resolves only after owned transport stops or rejects if its shutdown cannot be confirmed.
+ * @param source - outstanding transport work for permit diagnostics.
  */
-export type LlmDeferCleanup = (closed: Promise<void>) => void
+export type LlmDeferCleanup = (closed: Promise<void>, source?: 'provider-stream' | 'response-body') => void
 
 /** Usage emitted by a completed or failed operation before its terminal outcome. */
 export interface LlmOperationObserver {

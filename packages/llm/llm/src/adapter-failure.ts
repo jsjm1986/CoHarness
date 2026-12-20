@@ -5,7 +5,7 @@
  */
 
 import { HarnessError } from './error.ts'
-import { ResourceAdmissionError } from '@deepseek-ai/dsh-resource-budget'
+import { ResourceAdmissionError, type ResourceAdmissionDetail } from '@deepseek-ai/dsh-resource-budget'
 import type { LlmFailure } from './types.ts'
 
 const RESOURCE_ADMISSION_CODES = {
@@ -14,6 +14,24 @@ const RESOURCE_ADMISSION_CODES = {
   expired: 'RESOURCE_ADMISSION_EXPIRED',
   refused: 'RESOURCE_ADMISSION_REFUSED',
 } as const satisfies Record<ResourceAdmissionError['reason'], string>
+
+const RESOURCE_DETAIL_CODES = {
+  'queue-full': 'RESOURCE_QUEUE_FULL',
+  'user-queue-full': 'RESOURCE_USER_QUEUE_FULL',
+  'project-queue-full': 'RESOURCE_PROJECT_QUEUE_FULL',
+  'runtime-queue-full': 'RESOURCE_RUNTIME_QUEUE_FULL',
+  'queue-bytes': 'RESOURCE_QUEUE_BYTES_FULL',
+  'metadata-too-large': 'RESOURCE_METADATA_TOO_LARGE',
+  'nested-capacity': 'RESOURCE_SESSION_BUSY',
+  'previous-uncertain': 'RESOURCE_PREVIOUS_UNCERTAIN',
+  'host-pressure': 'RESOURCE_HOST_PRESSURE',
+  'authority-unavailable': 'RESOURCE_AUTHORITY_UNAVAILABLE',
+  uncertain: 'RESOURCE_ADMISSION_UNCERTAIN',
+  timeout: 'RESOURCE_ADMISSION_TIMEOUT',
+  'database-busy': 'RESOURCE_DATABASE_BUSY',
+  'accounting-unconfirmed': 'RESOURCE_ACCOUNTING_UNCONFIRMED',
+  'accounting-failed': 'RESOURCE_ACCOUNTING_FAILED',
+} as const satisfies Record<ResourceAdmissionDetail, string>
 
 /**
  * Detach serializable facts from a model admission or adapter failure.
@@ -41,6 +59,10 @@ function resourceAdmissionCode(error: Error): string | undefined {
     if (!(error instanceof ResourceAdmissionError)) return undefined
     const reason: unknown = Object.getOwnPropertyDescriptor(error, 'reason')?.value
     if (typeof reason !== 'string' || !Object.hasOwn(RESOURCE_ADMISSION_CODES, reason)) return undefined
+    const detail: unknown = Object.getOwnPropertyDescriptor(error, 'detailReason')?.value
+    if (reason !== 'cancelled' && typeof detail === 'string' && Object.hasOwn(RESOURCE_DETAIL_CODES, detail)) {
+      return RESOURCE_DETAIL_CODES[detail as ResourceAdmissionDetail]
+    }
     return RESOURCE_ADMISSION_CODES[reason as keyof typeof RESOURCE_ADMISSION_CODES]
   } catch (_admissionErrorReflectionFailed) {
     return undefined
