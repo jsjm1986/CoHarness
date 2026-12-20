@@ -47,6 +47,8 @@ npm run pg:check
 
 迁移 [096](migrations/096_execution_runtime_namespace.sql) 将持久 Runtime 纳入会话与凭据的唯一性和外键。独立 Runtime 可以保留相同的原始 Host Session ID。输入、执行范围、转发与桌面确认只继承会话已记录的 Runtime；未归属历史保持未归属。迁移保留现有输入 ID、参与人集合、哈希、时间戳与 Session JSONL 代际。共享该数据库的所有 Gateway 必须一同升级；旧写入者无法理解含 Runtime 的键。参见[升级指南](../../../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/runtime-usage-execution-ownership/guide.zh.md)。
 
+迁移 [160](migrations/160_resource_diagnostics.sql) 按原因累计调度拒绝次数，并记录占用进入未确认状态的时间。旧的未确认记录保留未知起始时间。原有登记函数签名仍可调用，诊断重载返回观测到的阻塞来源和额度状态。占用时长和心跳均不能触发许可释放。
+
 ## 导入 Gateway SQLite 快照
 
 始终导入 SQLite 在线备份，不能直接复制正在使用 WAL 的数据库：

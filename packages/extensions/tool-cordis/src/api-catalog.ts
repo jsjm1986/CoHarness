@@ -8085,7 +8085,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmDeferCleanup',
-    declaration: 'export type LlmDeferCleanup = (closed: Promise<void>) => void;',
+    declaration: 'export type LlmDeferCleanup = (closed: Promise<void>, source?: \'provider-stream\' | \'response-body\') => void;',
   },
   {
     name: 'LlmDiscoveredModel',

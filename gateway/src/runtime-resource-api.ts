@@ -3,8 +3,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
 import { z } from 'zod'
 import {
-  RESOURCE_ACTIVE_MODEL_CHECK_HEADER, RESOURCE_CHANGE_CURSOR_HEADER, RESOURCE_CHANGE_WAIT_TIMING_HEADER,
-  RESOURCE_MESSAGE_MAX_BYTES, RESOURCE_PHASE_TIMING_HEADER, RESOURCE_QUALIFIED_GRANT_HEADER,
+  RESOURCE_ACTIVE_MODEL_CHECK_HEADER, RESOURCE_BLOCKER_HEADER, RESOURCE_CHANGE_CURSOR_HEADER, RESOURCE_CHANGE_WAIT_TIMING_HEADER,
+  RESOURCE_MESSAGE_MAX_BYTES, RESOURCE_PHASE_TIMING_HEADER, RESOURCE_PRESSURE_HEADER, RESOURCE_QUALIFIED_GRANT_HEADER,
+  RESOURCE_UNRESERVED_HEADER,
   resourceFinishSchema, resourceRequestSchema, resourceStatusesSchema,
   type ResourceOrigin, type ResourceStatus, type ResourceWireRequest,
 } from '@deepseek-ai/dsh-resource-budget/wire'
@@ -199,12 +200,19 @@ export async function handleRuntimeResourceApi(
         const attribution = fence === undefined ? await actor(deps, subject, request.origin)
           : { actorId: subject.target.id, administrative: false }
         const authorized = timing === undefined ? 0 : performance.now()
-        let status = await deps.budget.request(subject, {
+        const decision = await deps.budget.requestWithDiagnostics(subject, {
           sequence: request.sequence, requestId: request.requestId, kind: request.kind, ...attribution, origin: request.origin.kind,
           projectId: subject.target.kind === 'project' ? subject.target.id : 0,
           ...(request.origin.kind === 'session' ? { sessionId: request.origin.sessionId, scopeId: request.origin.scopeId } : {}),
         }, fence)
         const reserved = timing === undefined ? 0 : performance.now()
+        let { status } = decision
+        // A post-grant authority refusal below still owns a reservation and needs cancellation.
+        if (status.state === 'refused') {
+          res.setHeader(RESOURCE_UNRESERVED_HEADER, '1')
+          if (decision.blocker !== null) res.setHeader(RESOURCE_BLOCKER_HEADER, decision.blocker)
+        }
+        if (decision.pressure !== null) res.setHeader(RESOURCE_PRESSURE_HEADER, decision.pressure)
         let postAuthorizeMs = 0
         if (cursor !== undefined && status.state === 'queued') res.setHeader(RESOURCE_CHANGE_CURSOR_HEADER, cursor)
         if (fence !== undefined && status.state === 'active') {
@@ -268,8 +276,11 @@ export async function handleRuntimeResourceApi(
           res.setHeader(RESOURCE_CHANGE_CURSOR_HEADER, cursor)
         }
         if (changeWaitMs !== undefined) res.setHeader(RESOURCE_CHANGE_WAIT_TIMING_HEADER, changeWaitMs.toFixed(2))
-        if (statuses.some(item => item.state === 'queued') && hasOperationTiming()) {
-          recordResourceQueueDiagnostic(deps.budget.queueDiagnostic())
+        const queued = statuses.findIndex(item => item.state === 'queued')
+        if (queued >= 0) {
+          const pressure = admissions[queued]!.pressure
+          if (pressure !== undefined) res.setHeader(RESOURCE_PRESSURE_HEADER, pressure)
+          if (hasOperationTiming()) recordResourceQueueDiagnostic(deps.budget.queueDiagnostic())
         }
         timing?.(performance.now() - observed, observed - started)
         send(200, statuses)

@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-20-resource-admission-recovery.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-20-resource-admission-recovery.md
+document:
+  en: df25bb19642700b4ca3146f989f8aa66b7015515
+  zh: 510c32ba6f230494f2a37c6f4d3ee62517b0932a
+/agent-note-recover-unstarted-resource-requests-without-replaying-model-work:
+  en: 1f8a6f66e60c6c56
+  zh: 419fce3ba58aefe7
+/agent-note-recover-unstarted-resource-requests-without-replaying-model-work/problem:
+  en: 3361863462d1bc70
+  zh: b18da0759ba52c60
+/agent-note-recover-unstarted-resource-requests-without-replaying-model-work/decision:
+  en: e4f9991d7e0e7196
+  zh: 89ef12fc21547131
+/agent-note-recover-unstarted-resource-requests-without-replaying-model-work/alternatives-considered:
+  en: e9f8b399dfda2350
+  zh: c8cf798ed993b15e
+/agent-note-recover-unstarted-resource-requests-without-replaying-model-work/consequences:
+  en: adacbeb303e91a36
+  zh: d0b8673b52274814
+/agent-note-recover-unstarted-resource-requests-without-replaying-model-work/verification:
+  en: 8a410f4fdeaa57b5
+  zh: b507b738ee575917

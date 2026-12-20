@@ -17,6 +17,7 @@ import type {
   InputState, PasteComponent, QueuedMessage, SessionInput, SubmitAttempt,
 } from './contract.ts'
 import type { InputSubmitMode } from '../contract/composer-submission.ts'
+import { emptyDraftRevision } from '../contract/composer-submission.ts'
 import { InputMachine } from './machine.ts'
 import { readPersistedDraft } from './persisted-draft.ts'
 
@@ -97,8 +98,9 @@ export class SessionInputShell implements SessionInput {
       const caret = this.lastCaret ?? snapshot.draft.length
       return { start: caret, end: caret, draftRev: snapshot.draftRev }
     },
-    insertText: (text, span) => {
+    insertText: (text, span, options) => {
       if (this.snapshot.phase === 'adjudicating' || this.snapshot.phase === 'submitting' || this.disposed) return false
+      if (options?.onlyIfEmpty && emptyDraftRevision(this.snapshot) === undefined) return false
       return this.insertText(text, span)
     },
     addImages: ids => this.addImages(ids),

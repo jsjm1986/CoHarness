@@ -82,7 +82,7 @@ import { NodeAccessError, nodeUuidSchema, type NodeServiceIdentityLease } from '
 import { NODE_CHANNEL_PATH, NodeChannelError } from './node-channel-protocol.ts'
 import { NODE_SERVICE_IDENTITY_PATH, NODE_SERVICE_LOCAL_PORT_HEADER, NODE_SERVICE_PROTOCOL_VERSION, NODE_SERVICE_STREAM_PATH, NODE_SERVICE_TARGET_HEADER, NodeServiceError, RELEASE_COMBO_DIGEST_HEADER } from './node-service-stream.ts'
 import { WebhookEndpointError } from './postgres/webhook-endpoint-service.ts'
-import { PostgresCheckoutQueueFullError, type PostgresPoolAdmissionSnapshot } from './postgres/database.ts'
+import { PostgresCheckoutQueueFullError, ResourceCheckoutTimeout, type PostgresPoolAdmissionSnapshot } from './postgres/database.ts'
 import { gatewayClientAddress } from './login-source.ts'
 
 const BROWSER_PERFORMANCE_PATH = '/account/api/performance/browser'
@@ -172,6 +172,10 @@ export interface GatewayDeps {
   nodeServiceProxy?: Pick<import('./node-service-proxy.ts').GatewayNodeServiceProxy, 'http' | 'upgrade'> & Partial<Pick<import('./node-service-proxy.ts').GatewayNodeServiceProxy, 'webhook' | 'closeIdle' | 'diagnostics'>>
   /** Shared process diagnostics; its supplying owner disposes it after all observed listeners close. */
   performance?: GatewayPerformanceObserver
+  /** Administrator-only reads from this computer's durable resource coordinator. */
+  resourceDiagnostics?: Pick<import('./postgres/resource-diagnostics.ts').PostgresResourceDiagnostics, 'page'>
+  /** Shared with this Gateway's pools for the lifetime of a single resource exchange. */
+  resourceCheckout?: import('node:async_hooks').AsyncLocalStorage<number>
   /** Native pool counters, without querying the database or retaining connection details. */
   databasePerformance?: () => DatabasePoolPerformance & { control?: DatabasePoolPerformance; accessListener?: DatabasePoolPerformance }
   /** Durable revocations shared by Gateways using the same organization. */
@@ -1091,11 +1095,26 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
     res.setHeader('content-security-policy-report-only',
       "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'")
     performanceObserver.observeResponse(res, (req.url ?? '').startsWith('/internal/runtime/') ? 'internal' : 'http')
-    void operationTimings.run(req,res,()=>handle(req,res)).catch((error: unknown) => {
+    const resource = req.method === 'POST' && req.url?.startsWith('/internal/runtime/resources/') === true
+    void operationTimings.run(req, res, () => {
+      if (!resource || deps.resourceCheckout === undefined) return handle(req, res)
+      // Leave one sampling interval (at most half the exchange) for SQL and response delivery.
+      const reserve = Math.min(cfg.resourceBudget.sampleMs, cfg.runtimeRequestTimeoutMs / 2)
+      const wait = Math.min(cfg.databaseConnectionTimeoutMs, cfg.runtimeRequestTimeoutMs - reserve)
+      return deps.resourceCheckout.run(performance.now() + wait, () => handle(req, res))
+    }).catch((error: unknown) => {
       if (!res.writableEnded && res.headersSent) {
         res.destroy()
       } else if (!res.writableEnded && !res.destroyed) {
-        if (error instanceof GovernanceAdmissionUnavailableError) {
+        if (resource && (error instanceof ResourceCheckoutTimeout || error instanceof PostgresCheckoutQueueFullError)) {
+          req.resume()
+          res.setHeader('cache-control', 'no-store')
+          res.setHeader('retry-after', String(Math.ceil(cfg.resourceBudget.sampleMs / 1000)))
+          send(res, 503, JSON.stringify({
+            error: error instanceof ResourceCheckoutTimeout ? 'resource-db-timeout' : 'resource-database-busy',
+            retryAfterMs: cfg.resourceBudget.sampleMs,
+          }), 'application/json')
+        } else if (error instanceof GovernanceAdmissionUnavailableError) {
           req.resume(); res.setHeader('cache-control', 'no-store')
           send(res, 503, '{"error":"peer-backup/governance-admission-unavailable"}', 'application/json')
         } else if (runtimeStartForms.has(req)) {
@@ -1149,7 +1168,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         }
       }
       if (!(error instanceof AccessNodeDrainingError) && !(error instanceof BodyTooLargeError) && !(error instanceof RuntimeCapacityError) && !(error instanceof RuntimeCatalogError) && !(error instanceof NodeAccessError)
-        && !(error instanceof NodeServiceError) && !(error instanceof NodeChannelError) && !(error instanceof ComputerAccessError) && !(error instanceof DeploymentTopologyError) && !(error instanceof WebhookEndpointError) && !(error instanceof ProjectDecisionError) && !(error instanceof PostgresCheckoutQueueFullError)) console.error('[gateway] request failed:', error)
+        && !(error instanceof NodeServiceError) && !(error instanceof NodeChannelError) && !(error instanceof ComputerAccessError) && !(error instanceof DeploymentTopologyError) && !(error instanceof WebhookEndpointError) && !(error instanceof ProjectDecisionError) && !(error instanceof ResourceCheckoutTimeout) && !(error instanceof PostgresCheckoutQueueFullError)) console.error('[gateway] request failed:', error)
     }).finally(() => { writerReleases.get(res)?.(); writerReleases.delete(res) })
   })
   if (cfg.nodeService.preparedReadDelegation === true) server.on('connection', (socket) => {
@@ -1437,7 +1456,9 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         const authenticate = handlers.runtimeAuthorize
         try {
           authorized = await (measureIngress ? timeResourceBearer(() => authenticate(req)) : authenticate(req))
-        } catch {
+        } catch (error) {
+          if (pathname.startsWith('/internal/runtime/resources/')
+            && (error instanceof ResourceCheckoutTimeout || error instanceof PostgresCheckoutQueueFullError)) throw error
           req.resume()
           send(res, 503, '{"error":"runtime-authorization-unavailable"}', 'application/json')
           return
@@ -1979,6 +2000,20 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       }
       if (!placement.local) throw new RuntimeCatalogError(503, 'runtime-catalog/remote-unavailable')
       remember?.(placement)
+    }
+
+    if (pathname === '/admin/api/performance/resources') {
+      if (user.role !== 'admin') { sendAdminGate(res, pathname, 'forbidden'); return }
+      res.setHeader('cache-control', 'no-store')
+      if (req.method !== 'GET') {
+        res.setHeader('allow', 'GET')
+        send(res, 405, '{"error":"method-not-allowed"}', 'application/json')
+        return
+      }
+      if (deps.resourceDiagnostics === undefined) throw new RuntimeCatalogError(503, 'runtime-catalog/unavailable')
+      const page = await deps.resourceDiagnostics.page(user, selection)
+      await sendCompressed(req, res, 200, JSON.stringify(page), 'application/json')
+      return
     }
 
     if (pathname === '/admin/api/performance/operations') {

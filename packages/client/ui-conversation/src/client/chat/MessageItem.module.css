@@ -334,6 +334,20 @@
   font: var(--dsw-font-markdown-code-block-small);
 }
 
+.resourceActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dsw-space-1) var(--dsw-space-2);
+  margin-top: var(--dsw-space-1);
+}
+
+@media (max-width: 767px) {
+  .resourceActions .turnErrorCode {
+    flex-basis: 100%;
+  }
+}
+
 .maxTokensTitle {
   margin-right: 6px;
   color: var(--dsw-alias-state-warn-primary);

@@ -898,7 +898,7 @@ interface LlmCallConfigAdapterDefaults {
 
 `PreparedAdapterCall.operations` 包含可选的 `LlmOperationFactories`。每个工厂接收参数与已解析模型配置，返回 `PreparedAdapterOperation<Name>`。预备阶段不执行提供方 I/O 或凭据查询，其 `request` 必须匹配后续协议输入。`run(options, observer)` 拥有执行与传输清理；`LlmOperationObserver.usage()` 报告实际累计计数及凭据来源，包括后续失败前已取得的计数。最后一次报告为准，缺失用量保持缺失。
 
-`LlmDeferCleanup` 接收一个在适配器传输结束后兑现的 Promise。传输在报告超时或取消后仍继续时，普通适配器在迭代器结束前调用 `deferCleanup` 回调，原生操作在 `run()` 结束前调用 `LlmOperationObserver.deferCleanup`。结束确认尚未兑现、缺失或被拒绝时，许可继续占用。
+`LlmDeferCleanup` 接收一个在适配器传输结束后兑现的 Promise。传输在报告超时或取消后仍继续时，普通适配器在迭代器结束前调用 `deferCleanup` 回调，原生操作在 `run()` 结束前调用 `LlmOperationObserver.deferCleanup`。结束确认尚未兑现、缺失或被拒绝时，许可继续占用。可选来源标识 `provider-stream` 或 `response-body`，供清理诊断使用。所有已报告的 Promise 都兑现后才能释放许可。
 
 `LlmRuntime.prepareOperation()` 与 `prepareCall()` 一样捕获适配器代次和模型元数据。返回的 `PreparedLlmOperation<Name>` 暴露冻结元数据、分离并冻结的 `request`，以及代替 `stream()` 的一次性 `run()`。Consumer 在调用 `run()` 前将请求记录到其 Session 事件中。执行以空对话消息和 `GenerateOptions.operation` 经过普通中间件、checkpoint、策略和模型准入。拒绝或取消的操作会失败；未得到实际操作结果时，中间件不能合成成功。不支持的操作以 `MODEL_OPERATION_UNSUPPORTED` 失败。[原生 Messages 搜索](../../packages/web/web-search-deepseek/README.zh.md) 是其中一个 Consumer。
 

@@ -52,6 +52,8 @@ export interface Queryable {
 export interface GatewayPoolConfig extends PoolConfig {
   traceRole?: 'governance'|'content'
   maxCheckoutQueue?: number
+  /** Absolute monotonic deadline for checkouts inside a Runtime resource exchange. */
+  resourceCheckout?: AsyncLocalStorage<number>
 }
 
 interface CheckoutState {
@@ -90,6 +92,12 @@ export class PostgresCheckoutQueueFullError extends Error {
   }
 }
 
+/** A resource exchange could not obtain a client in its remaining checkout budget. No SQL ran on this checkout. */
+export class ResourceCheckoutTimeout extends Error {
+  readonly code = 'DB_RESOURCE_CHECKOUT_TIMEOUT'
+  constructor() { super('Resource database checkout timed out.') }
+}
+
 function checkoutQueueFull(state: CheckoutState): PostgresCheckoutQueueFullError {
   state.rejected += 1
   return new PostgresCheckoutQueueFullError(state.limit)
@@ -105,7 +113,8 @@ class GatewayPostgresPool extends Pool {
   private readonly awaitingReuse = new Set<() => void>()
   private handoffScheduled = false
 
-  constructor(options: PoolConfig, limit: number, private readonly traceRole: 'governance' | 'content') {
+  constructor(options: PoolConfig, limit: number, private readonly traceRole: 'governance' | 'content',
+    private readonly resourceCheckout?: AsyncLocalStorage<number>) {
     super(options)
     this.checkout = { pending: 0, limit, rejected: 0 }
     this.keepsWarmClients = (this.options.min ?? 0) > 0
@@ -130,11 +139,20 @@ class GatewayPostgresPool extends Pool {
     })
   }
 
-  private acquire(callback: CheckoutCallback, record: (result: ConnectionCheckout) => void): void {
+  private acquire(callback: CheckoutCallback, record: (result: ConnectionCheckout, pending?: boolean) => void): void {
     const shouldOfferHandoff = this.keepsWarmClients && this.idleCount === 0 && this.waitingCount === 0
       && this.totalCount > 0 && this.totalCount < this.options.max
-    const deliver = shouldOfferHandoff || hasOperationTiming() || hasLaunchTiming() ? AsyncLocalStorage.bind(callback) : callback
+    const deadline = this.resourceCheckout?.getStore()
+    const deliver = deadline !== undefined || shouldOfferHandoff || hasOperationTiming() || hasLaunchTiming() ? AsyncLocalStorage.bind(callback) : callback
     let delivered = false
+    let expired = false
+    let timer: NodeJS.Timeout | undefined
+    const timeout = (pending = true): void => {
+      expired = true
+      this.awaitingReuse.delete(borrowReturnedClient)
+      record({ kind: 'failed' }, pending)
+      deliver(new ResourceCheckoutTimeout(), undefined, () => {})
+    }
     const finish = (error: Error | undefined, client: PoolClient | undefined, release: Parameters<CheckoutCallback>[2], handoff = false): void => {
       const setupMs = client === undefined ? undefined : this.freshSetup.get(client)
       if (client !== undefined) this.freshSetup.delete(client)
@@ -144,7 +162,15 @@ class GatewayPostgresPool extends Pool {
       }
       if (handoff && error) return
       delivered = true
+      if (timer !== undefined) clearTimeout(timer)
       this.awaitingReuse.delete(borrowReturnedClient)
+      // pg owns its pending queue until delivery. Keep its slot counted and return any late grant unused.
+      if (expired || (deadline !== undefined && performance.now() >= deadline)) {
+        if (client !== undefined) release()
+        if (expired) record({ kind: 'failed' })
+        else timeout(false)
+        return
+      }
       record(error ? { kind: 'failed' } : setupMs === undefined ? { kind: handoff ? 'handoff' : 'reused' }
         : { kind: 'opened', setupMs })
       deliver(error, client === undefined ? undefined : guardCheckedOutClient(client, this.traceRole), release)
@@ -152,8 +178,17 @@ class GatewayPostgresPool extends Pool {
     const borrowReturnedClient = (): void => {
       super.connect((error, client, release) => finish(error, client, release, true))
     }
+    if (deadline !== undefined) {
+      const remaining = deadline - performance.now()
+      if (remaining <= 0) {
+        queueMicrotask(() => { timeout(false) })
+        return
+      }
+      timer = setTimeout(timeout, remaining)
+    }
     if (shouldOfferHandoff) this.awaitingReuse.add(borrowReturnedClient)
     try { super.connect(finish) } catch (error) {
+      clearTimeout(timer)
       this.awaitingReuse.delete(borrowReturnedClient)
       throw error
     }
@@ -171,12 +206,15 @@ class GatewayPostgresPool extends Pool {
     }
     this.checkout.pending += 1
     const stopCheckout = observeOperationCheckout(this.traceRole)
-    let settled = false
-    const settle = (result: ConnectionCheckout): void => {
+    let observed = false, settled = false
+    const settle = (result: ConnectionCheckout, pending = false): void => {
       if (settled) return
-      settled = true
-      this.checkout.pending -= 1
-      stopCheckout(result)
+      if (!pending) {
+        this.checkout.pending -= 1
+        settled = true
+      }
+      if (!observed) stopCheckout(result)
+      observed = true
     }
     if (callback !== undefined) {
       try { this.acquire(callback, settle) } catch (error) {
@@ -261,7 +299,7 @@ function databaseTunnelUrl(connectionString: string, tunnelPort: string | undefi
 }
 
 export function createPostgresPool(connectionString: string, overrides: GatewayPoolConfig = {}): Pool {
-  const { maxCheckoutQueue, traceRole='governance', ...poolOverrides } = overrides
+  const { maxCheckoutQueue, traceRole='governance', resourceCheckout, ...poolOverrides } = overrides
   const checkoutQueueLimit = checkoutLimit(maxCheckoutQueue)
   const pool = new GatewayPostgresPool({
     connectionString,
@@ -275,7 +313,7 @@ export function createPostgresPool(connectionString: string, overrides: GatewayP
     idle_in_transaction_session_timeout: DEFAULT_DATABASE_IDLE_TRANSACTION_TIMEOUT_MS,
     Client: GatewayPostgresClient,
     ...poolOverrides,
-  }, checkoutQueueLimit, traceRole)
+  }, checkoutQueueLimit, traceRole, resourceCheckout)
   // `pg.Pool` emits an `error` event when an idle client is terminated by the
   // server or network.  Without a listener Node treats that event as
   // uncaught and takes the Gateway down, even though a later checkout could

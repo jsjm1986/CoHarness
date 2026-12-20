@@ -91,7 +91,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
         if (!watchdog.signal.aborted || error !== watchdog.signal.reason) throw error
       })
       if (!abandonedRead) await closing
-      else if (deferCleanup !== undefined) deferCleanup(closing.then(() => {}))
+      else if (deferCleanup !== undefined) deferCleanup(closing.then(() => {}), 'provider-stream')
       else void closing.catch(() => { /* direct adapter calls have no permit to settle */ })
     }
   }

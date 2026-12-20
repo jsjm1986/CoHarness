@@ -1,7 +1,7 @@
 /** Remote permit identities and deployment policies are validated before admission. @module */
 import { expect, it } from 'vitest'
 import {
-  resourceFinishSchema, resourceOperationSchema, resourceOriginSchema, resourcePolicySchema,
+  resourceFinishAckSchema, resourceFinishSchema, resourceOperationSchema, resourceOriginSchema, resourcePolicySchema,
   resourceRegistrationSchema, resourceRequestSchema, resourceStatusesSchema, resourceStatusSchema, resourceErrorSchema,
 } from '../src/wire.ts'
 
@@ -38,9 +38,16 @@ it('bounds polls and keeps accounting outcomes distinct from execution authority
   expect(resourceStatusesSchema.safeParse({ operations: Array.from({ length: 513 }, () => ref) }).success).toBe(false)
   expect(resourceFinishSchema.parse({ ...ref, outcome: 'uncertain' })).toEqual({ ...ref, requestId: requestId.toLowerCase(), outcome: 'uncertain' })
   expect(resourceFinishSchema.safeParse({ ...ref, outcome: 'timeout' }).success).toBe(false)
+  expect(resourceFinishAckSchema.parse({})).toEqual({})
+  for (const payload of [null, [], { error: 'resource-owner-mismatch' }]) {
+    expect(resourceFinishAckSchema.safeParse(payload).success).toBe(false)
+  }
   expect(resourceStatusSchema.parse({ state: 'active' })).toEqual({ state: 'active' })
   expect(resourceStatusSchema.safeParse({ state: 'active', canExecute: true }).success).toBe(false)
   expect(resourceErrorSchema.parse({ error: 'resource-request-conflict', message: 'private diagnostic' }))
     .toEqual({ error: 'resource-request-conflict' })
+  expect(resourceErrorSchema.parse({ error: { code: 'DB_CHECKOUT_QUEUE_FULL', message: 'private diagnostic' }, retryAfterMs: 1 }))
+    .toEqual({ error: 'DB_CHECKOUT_QUEUE_FULL' })
+  expect(resourceErrorSchema.safeParse({ error: { code: 'x'.repeat(129) } }).success).toBe(false)
   expect(resourceErrorSchema.safeParse({ error: 'x'.repeat(129) }).success).toBe(false)
 })

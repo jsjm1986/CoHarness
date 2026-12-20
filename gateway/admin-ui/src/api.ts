@@ -1893,8 +1893,12 @@ export function saveRuntimeAllocationPolicy(userId: number | undefined, revision
 export function allocateUserRuntime(userId: number, nodeId: import('../../src/runtime-catalog.ts').RuntimeNodeId, requestId: string) {
   return request<RuntimeAllocationReceipt>(`/admin/api/users/${String(userId)}/runtimes?dshNode=${encodeURIComponent(nodeId)}`, { method: 'POST', body: JSON.stringify({ requestId }) })
 }
-/** Operate one exact allocation; stop, restart and retire compare its displayed generation. */
-export function operateRuntime(runtime: import('../../src/runtime-catalog.ts').RuntimeCatalogEntry, action: 'start' | 'stop' | 'restart' | 'retire') {
+/**
+ * @param runtime - allocation, computer and generation reviewed by the administrator.
+ * @param action - lifecycle operation. Stop, restart and retire compare the displayed generation.
+ * @returns the Gateway response for the selected allocation.
+ */
+export function operateRuntime(runtime: ReviewedRuntime, action: 'start' | 'stop' | 'restart' | 'retire') {
   return request(`/admin/api/runtimes/${encodeURIComponent(runtime.id)}/${action}?dshNode=${encodeURIComponent(runtime.node.id)}&dshRuntime=${encodeURIComponent(runtime.id)}`, {
     method: 'POST', body: JSON.stringify(action === 'start' ? {} : { generation: runtime.generation }),
   })

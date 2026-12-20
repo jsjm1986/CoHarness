@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-01-resource-registration-retirement.md
 document:
-  en: 2d16bca72275e68aff9df22f1ed935408667af28
-  zh: 84a5353d741feb3d358177c519e6c117ee6ff4b1
+  en: 10d2b6df38c8e035c210b72684e7d04dd9925c56
+  zh: 67378cde999f8985499c0b9ae784b0575aaa5b47
 /agent-note-unsubmitted-resource-requests-retire-independently-of-remote-registration:
   en: 6acd485d89af32c7
   zh: d02761694657f02e
@@ -12,8 +12,8 @@ document:
   en: b06a9d5c0d8329d3
   zh: 421d74006b0c5947
 /agent-note-unsubmitted-resource-requests-retire-independently-of-remote-registration/decision:
-  en: 81355c8e64218298
-  zh: e57f57c4d35e0455
+  en: 1620beddd82ba8b2
+  zh: 43ee5b40b278f1ae
 /agent-note-unsubmitted-resource-requests-retire-independently-of-remote-registration/alternatives-considered:
   en: 96fa91e2d4757c40
   zh: e40556d61f728f44

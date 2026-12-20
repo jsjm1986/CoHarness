@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/locale/README.md
 document:
-  en: 4e333d962ade366f5ff5035c178eb65686291df9
-  zh: fbcc47877dcc5765dfdc25cd58d8db1228dd4fe3
+  en: 3038cc88ad37c6d62115cc0f457fd83080d24916
+  zh: fe17b7af3c07f2708af2196b04439632cbb8c5d4
 /:
   en: e718d930813d7467
   zh: aa0a71280cc51dff
@@ -18,8 +18,8 @@ document:
   en: 69700b460f9f3594
   zh: 763859fb7ebf3ddc
 /deepseek-ai-dsh-client-locale/language-pack-registration:
-  en: 6d97eb39a29a68dd
-  zh: e63ec30b664b2c88
+  en: 896386accee3729e
+  zh: 9c5d74935b02f636
 /deepseek-ai-dsh-client-locale/settings-authority:
   en: f138ab2a6c7da3c3
   zh: 06773d6835346284

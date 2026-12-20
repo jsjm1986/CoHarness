@@ -172,7 +172,7 @@ export {
 export { emptyAssistantBlock, IncrementalAssistantBlocks } from './sessions/partial.ts'
 export { assistantStreamFirstTokenTime, isTokenDelta } from './sessions/assistant-timing.ts'
 export { contextForm, contextProducer, sessionRecallLabels, skillInvocationName } from './sessions/context-producer.ts'
-export { displayFailureMessage, isSessionPersistenceFailureMessage } from './sessions/failure-display.ts'
+export { displayFailureMessage, isSessionPersistenceFailureMessage, resourceFailure } from './sessions/failure-display.ts'
 export type {
   ConversationContext, ConversationContextOriginKind,
 } from './sessions/conversation-context.ts'

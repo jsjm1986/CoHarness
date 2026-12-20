@@ -25,7 +25,8 @@ import { UserService } from '../src/users.ts'
 import { GatewayPerformanceObserver } from '../src/performance-observer.ts'
 import { RuntimeCapacityError } from '../src/runtime-capacity.ts'
 import { RuntimeAccountError } from '../src/launcher.ts'
-import { PostgresCheckoutQueueFullError } from '../src/postgres/database.ts'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { PostgresCheckoutQueueFullError, ResourceCheckoutTimeout } from '../src/postgres/database.ts'
 import { PostgresCollaborationService } from '../src/postgres/collaboration-service.ts'
 import { PostgresProjectService } from '../src/postgres/project-service.ts'
 import { MAX_PASSWORD_LENGTH } from '../src/password.ts'
@@ -1228,6 +1229,28 @@ describe('gateway server', () => {
     const response = await fetch(base + pathname, { method: 'POST', body: 'x'.repeat(17) })
     expect(response.status).toBe(503)
     expect(await response.json()).toEqual({ error: 'runtime-authorization-unavailable' })
+    expect(runtime).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['request', new ResourceCheckoutTimeout(), 'resource-db-timeout'],
+    ['finish', new PostgresCheckoutQueueFullError(1), 'resource-database-busy'],
+  ] as const)('reports a resource %s checkout failure during authentication without dispatching', async (route, failure, error) => {
+    const scope = new AsyncLocalStorage<number>()
+    const runtime = vi.fn(async () => true)
+    let remaining: number | undefined
+    const { base, deps } = await setup({}, { runtime, runtimeAuthorize: async () => {
+      remaining = scope.getStore()! - performance.now()
+      throw failure
+    } })
+    deps.resourceCheckout = scope
+    const response = await fetch(`${base}/internal/runtime/resources/${route}`, { method: 'POST', body: '{}' })
+    expect(remaining).toBeGreaterThan(0)
+    expect(remaining).toBeLessThan(deps.cfg.runtimeRequestTimeoutMs)
+    expect(response.status).toBe(503)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('retry-after')).toBe(String(Math.ceil(deps.cfg.resourceBudget.sampleMs / 1000)))
+    expect(await response.json()).toEqual({ error, retryAfterMs: deps.cfg.resourceBudget.sampleMs })
     expect(runtime).not.toHaveBeenCalled()
   })
 

@@ -1,0 +1,44 @@
+- banner:
+  - navigation "Session hierarchy":
+    - button "Reply with a one-sentence description" [disabled]
+  - text: Standard mode
+  - tablist:
+    - tab "Chat" [selected]
+    - tab "Trajectory"
+  - button "Open right sidebar":
+    - img
+- button "System prompt":
+  - img
+  - img
+  - text: System prompt
+- text: Reply with a one-sentence description of event sourcing, then stop.
+- group "Message time and speed": "{{clock}}"
+- button "Copy":
+  - img
+- status: Failed
+- button "Failed" [disabled] [expanded]
+- button "Analysis completed"
+- button "Context injection runtime-context":
+  - img
+  - img
+  - text: Context injection runtime-context
+- status: This turn failed A model call is still running in this session or a parent session. Wait for it to finish before retrying.
+- code: RESOURCE_SESSION_BUSY
+- button "Restore message"
+- button "Copy diagnostics"
+- textbox "Message COHARNESS"
+- button "Add images or documents":
+  - img
+- button "Choose from Documents":
+  - img
+- button "Commands":
+  - img
+- 'button "Access mode, current: Workspace write"': Workspace write
+- button "Select model, current DeepSeek-V4-Flash":
+  - text: DeepSeek-V4-Flash
+  - img
+- button "Send message" [disabled]
+- group "Session statistics":
+  - img
+  - text: 1 turn · 1 step
+- separator "Adjust transcript content width"

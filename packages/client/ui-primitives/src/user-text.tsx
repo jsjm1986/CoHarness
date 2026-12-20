@@ -29,6 +29,17 @@ const SESSION_WIRE_RE = /@\[([^\]\n]+)\]\(dsh-session:[^)\s]+\)/gu
 /** Shared credential scanner; `match` reuses its memo only while the same text is queried. */
 const SECRET_SCANNER = new CredentialScanner(formatTables())
 
+/**
+ * Check whether showing sent text in a plain editor would expose a masked credential.
+ * @param text - original user message.
+ * @returns whether the message renderer masks any part of the text.
+ */
+export function hasMaskedCredential(text: string): boolean {
+  let masked = false
+  SECRET_SCANNER.scan(text, () => { masked = true })
+  return masked
+}
+
 /** Display form of one recognized credential; the original characters never render. */
 interface SecretDecoration {
   readonly start: number

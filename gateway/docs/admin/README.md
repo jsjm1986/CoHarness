@@ -466,6 +466,16 @@ This area manages the current node's listen addresses, managed directories, cred
 
 The performance panel is collapsed by default (to keep page loads cheap); expanding it shows live cumulative metrics for the selected computer: HTTP latency distribution, event-loop utilization, cross-computer connection-pool reuse, passthrough hit rates, remote asset cache hit rates, database pool occupancy, free disk space, clock offsets against other computers, and browser-side samples of page mounts and session operations. When investigating "the system got slow", look here first — at the latency percentiles, pool queues, and disk space in particular.
 
+### Resource admission
+
+In **Deployment and migration**, select the affected computer and open **View resource admission**. Refresh the snapshot to compare available starts, pressure samples and rejection counts. If the sample is stale, check Gateway sampling and database connectivity. For `RESOURCE_DATABASE_BUSY`, check the connection pool in performance diagnostics. Zero starts can also mean the current sample’s credits have been spent.
+
+For `RESOURCE_PREVIOUS_UNCERTAIN`, open the affected Runtime generation. Check the Session, operation ID and elapsed time. Match the ID against `model-resource-timing`, `model-resource-cleanup` and `model-resource-finish-timing` where available. The read-only `GET /admin/api/performance/resources` endpoint requires administrator access to the selected computer. Its pages distinguish queued, active and unconfirmed work.
+
+Copy the page report to share counts and timing without account names, computer names, Session IDs, operation IDs or pagination cursors. Copy one operation ID separately to correlate a call.
+
+An unconfirmed call still occupies capacity. The warning uses `HGW_RUNTIME_CLEANUP_TIMEOUT_MS` and never deletes work. Wait for the original call to close. If cleanup remains unconfirmed, check other work and notify affected users before returning to the Runtime list to confirm a restart. Restart interrupts work in the whole Runtime. If the generation changes or the reply is lost, refresh and check the result before acting again.
+
 ### Peer backup
 
 In a multi-computer deployment you can configure encrypted backup between two managed computers: the source exports, encrypts, and commits in the background; the receiving repository holds recovery points; personal and project Runtimes keep running. The page shows whether recovery points are within their target window and how repository capacity is used, and supports rotating repositories, verifying recovery, reviewing repository retirement, and disaster takeover. This is a complete disaster-recovery system with considerable operational detail — read [Encrypted peer backup](../peer-backup/README.md) before operating it.

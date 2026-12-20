@@ -39,6 +39,7 @@ export async function createExecutionFixture(pool: Pool, options: {
   executionWatchHeartbeatMs?: number
   executionWatchAuthorizationTimeoutMs?: number
   resourceStatusWaitMs?: number
+  resourceCheckout?: import('node:async_hooks').AsyncLocalStorage<number>
   executionWriteEpoch?: bigint
   performanceEnabled?: boolean
   /** Use a credential resolver backed by the fixture's organization. */
@@ -126,6 +127,7 @@ export async function createExecutionFixture(pool: Pool, options: {
     executionWatchHeartbeatMs: options.executionWatchHeartbeatMs ?? 60_000,
     executionWatchAuthorizationTimeoutMs: options.executionWatchAuthorizationTimeoutMs,
     resourceStatusWaitMs: options.resourceStatusWaitMs,
+    resourceCheckout: options.resourceCheckout,
     sshTargets: new PostgresSshTargetService(context),
     collaboration: new PostgresCollaborationService(context),
     governance: options.governance?.(context) ?? { resolveOrganizationCredential: async () => null } })

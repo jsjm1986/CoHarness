@@ -11,6 +11,21 @@ describe('adapter failure normalization', () => {
       .toEqual({ message: 'Local resource admission failed.', code })
   })
 
+  it.each([
+    ['queue-full', 'RESOURCE_QUEUE_FULL', true], ['user-queue-full', 'RESOURCE_USER_QUEUE_FULL', true],
+    ['project-queue-full', 'RESOURCE_PROJECT_QUEUE_FULL', true], ['runtime-queue-full', 'RESOURCE_RUNTIME_QUEUE_FULL', true],
+    ['queue-bytes', 'RESOURCE_QUEUE_BYTES_FULL', true], ['metadata-too-large', 'RESOURCE_METADATA_TOO_LARGE', false],
+    ['nested-capacity', 'RESOURCE_SESSION_BUSY', true], ['previous-uncertain', 'RESOURCE_PREVIOUS_UNCERTAIN', false],
+    ['host-pressure', 'RESOURCE_HOST_PRESSURE', true], ['authority-unavailable', 'RESOURCE_AUTHORITY_UNAVAILABLE', false],
+    ['uncertain', 'RESOURCE_ADMISSION_UNCERTAIN', false], ['timeout', 'RESOURCE_ADMISSION_TIMEOUT', true],
+    ['database-busy', 'RESOURCE_DATABASE_BUSY', true], ['accounting-unconfirmed', 'RESOURCE_ACCOUNTING_UNCONFIRMED', false],
+    ['accounting-failed', 'RESOURCE_ACCOUNTING_FAILED', false],
+  ] as const)('projects %s as a stable failure without leaking the transport cause', (detailReason, code, retryable) => {
+    const error = new ResourceAdmissionError('refused', 'Safe message.', { detailReason, cause: new Error('private') })
+    expect(error.retryable).toBe(retryable)
+    expect(normalizeLlmFailure(error)).toEqual({ code, message: 'Safe message.' })
+  })
+
   it('keeps SDK reason fields outside the owned resource taxonomy', () => {
     const error = Object.assign(new Error('SDK unavailable'), { name: 'ResourceAdmissionError', reason: 'unavailable' })
     expect(normalizeLlmFailure(error)).toEqual({ message: 'SDK unavailable', code: 'UNKNOWN' })
@@ -31,10 +46,19 @@ describe('adapter failure normalization', () => {
   })
 
   it('preserves validated detailed facts carried by an owned admission error', () => {
-    const failure = { message: 'Execution denied.', code: 'EXECUTION_DENIED', status: 403 }
+    const failure = { message: 'Execution denied.', code: 'EXECUTION_DENIED', status: 403,
+      providerRetryAfterMs: 3500, requestId: 'provider-request' }
     const error = Object.assign(new ResourceAdmissionError('refused', failure.message), { code: failure.code, failure })
     expect(normalizeLlmFailure(error)).toEqual(failure)
   })
+
+  it.each([{ message: '' }, { message: null }, { code: '' }, { code: null }, { status: 600 }, { providerRetryAfterMs: -1 }])(
+    'retains the admission code when carried facts are invalid: %j', (invalid) => {
+      const failure = { message: 'SDK error', code: 'SDK_ERROR', ...invalid }
+      const error = Object.assign(new ResourceAdmissionError('unavailable', 'Resource timeout.', { detailReason: 'timeout' }),
+        { code: failure.code, failure })
+      expect(normalizeLlmFailure(error)).toEqual({ code: 'RESOURCE_ADMISSION_TIMEOUT', message: 'Resource timeout.' })
+    })
 
   it.each(['hidden', 'accessor', 'unrecognized', 'throwing'] as const)(
     'contains an unreadable admission reason descriptor: %s', (mode) => {

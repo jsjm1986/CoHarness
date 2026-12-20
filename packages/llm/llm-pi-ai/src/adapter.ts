@@ -718,14 +718,14 @@ export class PiAiAdapter extends LlmAdapter {
         } finally {
           if (exhausted) {
             const pendingResponseCleanup = responseCleanup?.pending()
-            if (pendingResponseCleanup !== undefined) deferCleanup?.(pendingResponseCleanup)
+            if (pendingResponseCleanup !== undefined) deferCleanup?.(pendingResponseCleanup, 'response-body')
           } else {
             attemptController.abort('pi-ai stream consumer stopped')
             if (providerEvents !== undefined) {
               const closing = Promise.all([iterator?.return(undefined), providerEvents.result()])
                 .then(async () => { await responseCleanup?.pending() })
               if (!abandonedRead) await closing
-              else if (deferCleanup !== undefined) deferCleanup(closing)
+              else if (deferCleanup !== undefined) deferCleanup(closing, 'provider-stream')
               else void closing.catch(() => { /* direct adapter calls have no permit to settle */ })
             }
           }
