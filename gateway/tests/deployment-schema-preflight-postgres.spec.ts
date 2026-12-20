@@ -90,8 +90,18 @@ it.skipIf(databaseUrl === undefined).each(scenarios)(
           owner: 'gateway', kind: 'file', path: cfg.organizationModelCredentialKeyFile,
         }])
         await commands.verifyDump(dump.dumpPath, undefined, dump.sha256)
-        await runMigrations(pool, currentMigrations)
-        const state = await maintenance.enterMaintenance(null)
+        if (sourceMaximum === 160) {
+          await maintenance.enterMaintenance(null)
+          await execute(process.execPath, ['--import', import.meta.resolve('tsx/esm'),
+            join(gateway, 'scripts/deploy-apply.ts'), 'apply', '--grace-ms', '0'], {
+            env: { ...process.env, ...env, HGW_DEPLOY_MIGRATIONS_DIR: currentMigrations, TSX_TSCONFIG_PATH: join(gateway, 'tsconfig.run.json') },
+            timeout: 45000,
+          })
+        } else {
+          await runMigrations(pool, currentMigrations)
+          await maintenance.enterMaintenance(null)
+        }
+        const state = await maintenance.state()
         const registry = new PostgresBackupService(context)
         const registered = await registry.record({
           path: dump.dumpPath, migrationVersion: sourceMaximum, writeEpoch: BigInt(state.writeEpoch),
