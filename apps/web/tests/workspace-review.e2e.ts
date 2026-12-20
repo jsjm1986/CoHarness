@@ -355,7 +355,14 @@ describe('web e2e: delivered files and historical review', () => {
       await touchPage.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await touchPage.getByText('The review file is ready.', { exact: true }).waitFor()
       const delivered = touchPage.locator('[data-presented-file]')
-      await auditWorkflowState(touchPage, 'deliverables', 'presented-file-card', delivered)
+      const path = join(scaffold.workspaceCwd, 'review.txt')
+      const card = delivered.getByRole('button', { name: `Preview ${path} in sidebar`, exact: true })
+      const open = delivered.getByRole('button', { name: `Open ${path} in sidebar`, exact: true })
+      await auditWorkflowState(touchPage, 'deliverables', 'presented-file-card', delivered, [card, open], undefined, async () => {
+        const [previewBox, openBox] = await Promise.all([card.boundingBox(), open.boundingBox()])
+        if (previewBox === null || openBox === null) throw new Error('Missing file preview or open action')
+        expect(previewBox.x + previewBox.width).toBeLessThanOrEqual(openBox.x)
+      })
       const changed = touchPage.locator('[data-changed-files]')
       expectTextContrast(await captureTextContrast(touchPage, [
         { label: 'added', text: changed.locator('[class*="added"]').first() },

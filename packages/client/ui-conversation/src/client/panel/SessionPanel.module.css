@@ -15,9 +15,21 @@
   min-width: 28px;
 }
 
-.toggle:hover,
-.toggle[aria-expanded="true"],
-.panel button:hover {
+@media (pointer: coarse) {
+  .toggle, .panel button {
+    min-width: var(--dsw-touch-target);
+    min-height: var(--dsw-touch-target);
+  }
+}
+
+@media (hover: hover) {
+  .toggle:hover, .panel button:hover {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-bg-layer-1);
+  }
+}
+
+.toggle[aria-expanded="true"] {
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-layer-1);
 }

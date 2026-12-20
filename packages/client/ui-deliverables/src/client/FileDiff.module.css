@@ -28,3 +28,7 @@
 .add .sign, .del .sign { color: var(--diff-marker); }
 .context .text { color: var(--dsw-alias-label-secondary); }
 .empty { background: var(--diff-empty-fill); }
+
+@media (pointer: coarse) {
+  .header { height: auto; min-height: calc(var(--dsw-touch-target) + 1px); flex-wrap: wrap; }
+}

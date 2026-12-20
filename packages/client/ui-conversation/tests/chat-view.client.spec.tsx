@@ -490,6 +490,29 @@ describe('Focused Chat disclosures', () => {
     expect(view.queryByRole('tooltip')).toBeNull()
   })
 
+  it.each([
+    { coarse: false, center: 16 },
+    { coarse: true, center: 66 },
+  ])('maps pointer jumps to the visible row after scrolling (coarse=$coarse)', ({ coarse, center }) => {
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      matches: coarse && media === '(pointer: coarse)', media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }))
+    const onNavigate = vi.fn()
+    const items = [1, 2, 3, 4].map(turn => ({
+      turn, anchorKey: 'anchor-' + String(turn), prompt: String(turn), response: '',
+    }))
+    const view = render(<TurnNavigator items={items} activeTurn={1} onNavigate={onNavigate} t={t} />)
+    const rail = view.getByRole('navigation')
+    const scroller = rail.firstElementChild!
+    scroller.scrollTop = coarse ? 44 : 10
+    fireEvent.scroll(scroller)
+    fireEvent.click(rail, { clientY: center })
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith(items[2])
+    fireEvent.click(view.getAllByRole('button')[1]!)
+    expect(onNavigate).toHaveBeenCalledTimes(2)
+    expect(onNavigate).toHaveBeenLastCalledWith(items[1])
+  })
+
   const markers = [
     { turn: 1, startSeq: 0, endSeq: 5 },
     { turn: 2, startSeq: 10, endSeq: 15 },

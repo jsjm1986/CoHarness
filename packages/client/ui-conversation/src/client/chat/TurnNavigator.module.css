@@ -125,6 +125,16 @@
   :global([data-conversation-region="chat"]:has([data-width-handle])) .frame { display: none; }
 }
 
+@media (pointer: coarse) {
+  .frame { width: var(--dsw-touch-target); }
+  .markPosition { height: var(--dsw-touch-target); }
+  .mark { width: 100%; pointer-events: auto; }
+  @container (width < 64px) { .frame { display: none; } }
+  @container (width < 90px) {
+    :global([data-conversation-region="chat"]:has([data-width-handle])) .frame { display: none; }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .frame, .scroller, .markPosition, .mark::before, .markBusy::before, .preview {
     transition: none;

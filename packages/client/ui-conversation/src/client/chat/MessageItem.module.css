@@ -113,6 +113,10 @@
     var(--dsw-motion-ease-standard, var(--ds-ease-in-out));
 }
 
+@media (pointer: coarse) {
+  .compactionButton { height: auto; min-height: var(--dsw-touch-target); }
+}
+
 .compactionButton:not(:disabled) {
   cursor: pointer;
 }

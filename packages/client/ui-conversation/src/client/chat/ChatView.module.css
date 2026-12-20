@@ -293,6 +293,7 @@
 
 @media (pointer: coarse) {
   .scroll { --chat-jump-size: var(--dsw-touch-target); }
+  .toBottom { animation: none; }
 }
 
 /* Compact column rhythm: 12px between rows and 16px content insets keep the

@@ -88,6 +88,13 @@
   font: 400 11px/16px var(--ds-font-family-code);
 }
 
+/* Center expanded text in the reading area above the sticky composer.
+   The scroll region supplies the block size and sets the overlap to zero in flow. */
+:global([data-conversation-scroll]) .body {
+  scroll-margin-block-end: var(--dsh-composer-overlap-height);
+  max-height: clamp(var(--dsw-touch-target), calc(100cqh - var(--dsh-composer-overlap-height) - 2 * var(--dsw-space-2)), 141px);
+}
+
 .toolChanges {
   white-space: nowrap;
 }

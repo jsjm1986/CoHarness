@@ -195,6 +195,8 @@ describe.skipIf(MODE === 'record')('web e2e: background job list', () => {
       await auditJobState(page, 'stop-confirmation', menu.filter({ has: page.locator('[data-kill-state="armed"]') }), [stop], async () => {
         if (await stop.getAttribute('data-kill-state') !== 'armed') await stop.tap()
       })
+      // Start a fresh confirmation after the viewport sweep, even if the last arm is about to expire.
+      await expect.poll(() => stop.getAttribute('data-kill-state'), { timeout: 10_000 }).toBe('idle')
       await page.route(killPattern, refuse)
       await auditJobState(page, 'stop-refused', menu.filter({ has: page.locator('[data-kill-state="failed"]') }), [stop], async () => {
         if (await stop.getAttribute('data-kill-state') === 'failed') return
