@@ -179,7 +179,8 @@ describe('plugin record catalogue output', () => {
   it('limits record declaration changes to the experimental artifact pair and its metadata', () => {
     const root = fixture({
       'tsconfig.host.json': JSON.stringify({ compilerOptions: {
-        target: 'es2024', module: 'esnext', moduleResolution: 'bundler', strict: true, types: [],
+        // The synthetic Session types use no browser globals. Each extraction checks the selected libraries.
+        target: 'es2024', lib: ['es2024'], module: 'esnext', moduleResolution: 'bundler', strict: true, types: [],
         paths: { '@deepseek-ai/dsh-session/types': ['./packages/core/session/src/types.ts'] },
       }, include: ['packages/**/src/**/*.ts'] }),
       [OWNER]: `${OWNER_SOURCE}

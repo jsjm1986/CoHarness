@@ -132,6 +132,6 @@ No direct invalidation; stored values never enter a request prefix.
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-None.
+The [read](tests/local.spec.ts) and [migration](tests/migration.spec.ts) permission checks use synthetic documents inside private temporary directories. To exercise rejection of mode `0644`, set the mode after creation. A restrictive process umask can turn a requested `0644` into `0600`.
 
 </details>

@@ -135,6 +135,6 @@ records:
 <details>
 <summary>维护者的工作上下文——点击展开</summary>
 
-无。
+[读取](tests/local.spec.ts)与[迁移](tests/migration.spec.ts)的权限检查只使用私有临时目录中的合成文档。验证拒绝 `0644` 权限时，应在创建文件后再设置权限。进程的 umask 可能把创建时指定的 `0644` 收紧为 `0600`。
 
 </details>
