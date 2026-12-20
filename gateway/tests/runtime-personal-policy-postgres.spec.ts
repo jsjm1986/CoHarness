@@ -13,7 +13,7 @@ import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { PostgresInstanceRepository } from '../src/postgres/instance-repository.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
-import { testConfig } from './test-config.ts'
+import { freePort, testConfig } from './test-config.ts'
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
 const describePg = databaseUrl === undefined ? describe.skip : describe
@@ -47,7 +47,10 @@ describePg('PostgreSQL personal Runtime policy', () => {
       )).rows[0]!.id
       await pool.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'local')", [organizationId])
       const context = await resolvePostgresRuntimeContext(pool, slug, 'local')
-      const cfg = testConfig(root, { HGW_RUNTIME_MAX_RESIDENT: '1', HGW_RUNTIME_MAX_STARTING: '1' })
+      const cfg = testConfig(root, {
+        HGW_INSTANCE_PORT_BASE: String(await freePort(2)),
+        HGW_RUNTIME_MAX_RESIDENT: '1', HGW_RUNTIME_MAX_STARTING: '1',
+      })
       const users: Array<{ uuid: string; user: UserRow }> = []
       for (const username of ['holder', 'waiting-admin']) {
         const homePath = join(root, username)

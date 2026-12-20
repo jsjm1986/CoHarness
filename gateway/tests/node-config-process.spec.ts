@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
 import { nodeConfigurationAuthority } from '../src/postgres/node-configuration-authority.ts'
-import { testConfig, testEnvironment } from './test-config.ts'
+import { freePort, testConfig, testEnvironment } from './test-config.ts'
 import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { PostgresMaintenanceService } from '../src/postgres/maintenance-service.ts'
@@ -25,14 +25,6 @@ const execute = promisify(execFile)
 const sourceEntry = resolve(import.meta.dirname, '../src/index.ts')
 const configEntry = resolve(import.meta.dirname, '../src/node-config-cli.ts')
 let fixture: { directory: string; pool: Pool; env: NodeJS.ProcessEnv }
-
-async function freePort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>(resolveReady => { server.listen(0, '127.0.0.1', resolveReady) })
-  const port = (server.address() as AddressInfo).port
-  await new Promise<void>((resolveClosed, reject) => { server.close(error => { if (error) reject(error); else resolveClosed() }) })
-  return port
-}
 
 describePg('independent node configuration process', () => {
   beforeEach(async ({ onTestFinished }) => {
