@@ -887,8 +887,7 @@
   },
   "packages/client/ui-subagent/tests/browser-plugin.client.spec.ts": {
     "810a8e63d34628d25866491b3c6455a51b2d114261b67e62b42728b765370993": 1,
-    "dd8e12940453131c477aa5addf4262214b24c1552f2c19e9df256e2aa876b621": 1,
-    "f891c1ec4197820931632ec3c78287d7b70e3cd46ed8bcdc8283c1891731647c": 1
+    "dd8e12940453131c477aa5addf4262214b24c1552f2c19e9df256e2aa876b621": 1
   },
   "packages/client/ui-subagent/tests/conversation-ui.client.spec.tsx": {
     "cf63494e096ba0372772ff56ba75f6e5da1b2fe92f84fc3f6b4dead2969000be": 1

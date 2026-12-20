@@ -72,13 +72,13 @@ it('ignores a queued tree refresh and an already dispatched slot change after di
   const pending: (() => void)[] = []
   const disposers: (() => void)[] = []
   const tree = createSlotTreeSource(new Proxy(runtime.ctx, {
-    get(ctx, key) {
+    get(ctx, key): unknown {
       if (key === 'on') return (_name: string, callback: () => void) => {
         pending.push(callback)
         return () => { pending.length = 0 }
       }
       if (key === 'effect') return (setup: () => () => void) => { disposers.push(setup()) }
-      return Reflect.get(ctx, key) as unknown
+      return Reflect.get(ctx, key)
     },
   }))
   const change = pending[0]!
