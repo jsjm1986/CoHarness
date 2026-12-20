@@ -1,5 +1,5 @@
 /** A read-only editor owns one authorized page and no document history. */
-import { useLayoutEffect, useRef } from 'react'
+import { useCallback } from 'react'
 import { EditorState } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
@@ -18,6 +18,7 @@ function language(path: string) {
 
 /**
  * Display syntax and line numbers relative to the Host page offset.
+ * The view lasts until its container detaches or the path, text or offset changes.
  * @param props - source path, authorized text, and one-based first line.
  * @returns a selectable code viewer with page-local search.
  */
@@ -27,11 +28,9 @@ export default function SourcePage({ path, text, offset, className }: {
   offset: number
   className: string | undefined
 }) {
-  const parent = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    if (parent.current === null) return
+  const mount = useCallback((parent: HTMLDivElement) => {
     const view = new EditorView({
-      parent: parent.current,
+      parent,
       doc: text,
       extensions: [
         EditorState.readOnly.of(true), EditorView.editable.of(false),
@@ -48,5 +47,5 @@ export default function SourcePage({ path, text, offset, className }: {
     })
     return () => { view.destroy() }
   }, [path, text, offset])
-  return <div ref={parent} className={className} data-workspace-file-preview />
+  return <div ref={mount} className={className} data-workspace-file-preview />
 }

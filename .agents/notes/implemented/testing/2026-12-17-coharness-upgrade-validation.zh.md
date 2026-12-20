@@ -36,6 +36,12 @@ Status: implemented
 
 每条[侧聊](../../../../packages/experimental/client-ui-sidechat/README.zh.md)回复分别订阅父子会话的引用权限。即使当前选中的会话没有变化，权限变化也能让引用按钮消失。直接读取父子两行，避免每条回复都对同级会话排序。点击后、写入草稿前再检查一次。
 
+[Host 检查器](../../../../packages/experimental/inspector/README.zh.md)可能对 Vitest 精确统计覆盖率的线程采样。采样 Worker 启用第二个分析器再断开后，V8 可能只保留一次函数命中，丢失两个分支的计数。与其他测试套件的详细样本合并时，这条只有函数计数的样本会被丢弃。子进程承担真实采样、带鉴权的报告请求和关闭流程。在统计覆盖率的进程中，测试 Worker 通过正常端口发送报告，不在被测线程上挂载第二个分析器。
+
+[待发布会话](../../../../packages/core/session/README.zh.md)读到的缓存状态可能通过字段校验，却在投影生成视图时失败。过早发布该状态会让重试在同一序号再次使用坏缓存，即使有完整日志也无法恢复。[投影注册表](../../../../packages/session/session-projection/README.zh.md)在所有请求的视图通过校验后才发布候选状态。期间发生的实时读取保留其进度。缓存和日志格式保持不变。
+
+Cordis 会跳过在分派后、送达前已注销的回调。验证插件自身对迟到事件的处理时，需要在撤销前捕获注册的回调。[插槽检查器](../../../../packages/experimental/client-ui-slot-inspector/README.zh.md)在释放时还会取消排队的微任务。[工作台](../../../../packages/client/ui-workbench/README.zh.md)在 DOM 节点移除时释放对应的只读编辑器。
+
 ## 考虑过的替代方案
 
 缩短退避时间会改变服务中断时的应用行为。固定等待会掩盖首个可见帧的变化。把可选插件加入 CLI 会扩大用户可以解析的包范围。

@@ -66,3 +66,31 @@ it('leaves Factory changes to the next Slot-triggered refresh', async () => {
   await Promise.resolve()
   expect(tree.getSnapshot().some(node => node.type === 'factory' && node.name === 'test.factory')).toBe(true)
 })
+
+it('ignores a queued tree refresh and an already dispatched slot change after disposal', async () => {
+  const { runtime } = await setup()
+  const pending: (() => void)[] = []
+  const disposers: (() => void)[] = []
+  const tree = createSlotTreeSource(new Proxy(runtime.ctx, {
+    get(ctx, key) {
+      if (key === 'on') return (_name: string, callback: () => void) => {
+        pending.push(callback)
+        return () => { pending.length = 0 }
+      }
+      if (key === 'effect') return (setup: () => () => void) => { disposers.push(setup()) }
+      return Reflect.get(ctx, key) as unknown
+    },
+  }))
+  const change = pending[0]!
+  const notices: number[] = []
+  tree.subscribe(() => { notices.push(1) })
+  change()
+  change()
+  const snapshot = tree.getSnapshot()
+  disposers[0]!()
+  expect(pending).toEqual([])
+  change()
+  await Promise.resolve()
+  expect(notices).toEqual([])
+  expect(tree.getSnapshot()).toBe(snapshot)
+})

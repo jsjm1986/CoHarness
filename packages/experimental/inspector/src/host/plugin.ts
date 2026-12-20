@@ -27,6 +27,10 @@ const MANAGED_DEBUGGING_ERROR = 'Inspector requires an independent local runtime
 /** Node's standard code for a feature the running platform cannot provide, such as `worker_threads` in a browser Worker host. */
 const FEATURE_UNAVAILABLE_ON_PLATFORM = 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'
 
+function inspectorRequestUrl(req: IncomingMessage): URL {
+  return new URL(req.url ?? '/', 'http://inspector.invalid')
+}
+
 export { InspectorStartupCleanupError, resolveInspectorOptions, startInspector } from './bridge/controller.ts'
 export type { InspectorAdmission, InspectorEndpoint, InspectorHandle, InspectorOptions, InspectorSpec } from './bridge/controller.ts'
 export type { CordisRuntimeTreeReader } from '../shared/cordis/reader.ts'
@@ -105,7 +109,7 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
         (req, res) => {
           if (blocked || managedDebugging(ctx)) { res.writeHead(403).end(); return }
           const prefix = INSPECTOR_BOOTSTRAP_PATH + '/stalls'
-          const path = new URL(req.url ?? '/', 'http://inspector.invalid').pathname
+          const path = inspectorRequestUrl(req).pathname
           if (path === prefix || path.startsWith(prefix + '/')) {
             if (!spec.profileStalls || worker?.captures === undefined) { res.writeHead(404).end(); return }
             if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }).end(); return }
@@ -179,7 +183,7 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
             return
           }
           if (!ctx.connection.authorizeIndex(req, res)) return
-          const url = new URL(req.url ?? '/', 'http://inspector.invalid')
+          const url = inspectorRequestUrl(req)
           if (url.pathname === DEVTOOLS_PATH || url.pathname === `${DEVTOOLS_PATH}/`) {
             const location = `${url.pathname === DEVTOOLS_PATH ? 'devtools/' : ''}devtools_app.html${url.search}`
             res.writeHead(302, { location }).end()
@@ -222,7 +226,7 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
           }
           const endpoint = new URL(target)
           try {
-            const selected = readInspectorClientSelection(new URL(req.url ?? '/', 'http://inspector.invalid'))
+            const selected = readInspectorClientSelection(inspectorRequestUrl(req))
             if (selected === null) endpoint.searchParams.set(INSPECTOR_SOURCE_SCOPE_QUERY, 'host')
             else if (selected !== undefined) endpoint.searchParams.set(INSPECTOR_CLIENT_QUERY, selected)
           } catch (error) {

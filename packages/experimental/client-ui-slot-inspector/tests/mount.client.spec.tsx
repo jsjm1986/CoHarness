@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { act, fireEvent } from '@testing-library/react'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
-import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
+import { resolveSlotLabel, SlotCore, type LiveCompositionNode } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-experimental-inspector/client'
 import { apply, inject } from '../src/client/index.ts'
 import { apply as applyHost } from '../src/index.ts'
@@ -411,4 +411,182 @@ it('registers only after the tab host declares the slot and unloads with the plu
 
 it('keeps the Host half inert', () => {
   expect(() => { applyHost() }).not.toThrow()
+})
+
+async function renderDeclarations(nodes: LiveCompositionNode[]) {
+  const snapshot = vi.spyOn(SlotCore.prototype, 'snapshot').mockReturnValue(nodes)
+  const { runtime, container, anchor } = await setup()
+  const row = (key: string) => container.querySelector<HTMLElement>('[data-slot-tree-key="' + key + '"]')!
+  const changed = async (next: LiveCompositionNode[]) => {
+    snapshot.mockReturnValue(next)
+    await act(async () => { runtime.ctx.emit('slots/changed', 'sidebar') })
+  }
+  return { container, row, changed, anchor }
+}
+
+function occurrence(element: Element, owner: object, children: object[]): void {
+  const node = (memoizedProps: object, sibling: object | null) =>
+    ({ tag: 0, return: null, memoizedProps, child: null, sibling })
+  const child = children.reduceRight<object | null>((next, props) => node(props, next), null)
+  Object.defineProperty(element, '__reactFiber$view', { value: { ...node(owner, null), child } })
+}
+
+it('matches only unique, active registrations and drops conflicting module attribution', async () => {
+  const declaration: LiveCompositionNode = {
+    type: 'slot', kind: 'keyed', scope: 'root', name: 'sidebar', children: [],
+    occupants: [
+      { key: 'name', priority: 1, active: true },
+      { key: 'name', priority: 0, active: false },
+      { key: 'target', priority: 0, active: true },
+    ],
+  }
+  const { anchor, container, row, changed } = await renderDeclarations([declaration])
+  const owner = { slotKey: 'sidebar', ownerProps: {}, opts: {}, moduleName: 'mounted-owner' }
+  const entry = (key: string, priority: number, module: string) => ({
+    entry: { options: { key, priority }, module }, ownerProps: {}, slotInjected: {},
+    hookContext: undefined, hasHookContext: false,
+  })
+  occurrence(anchor, owner, [entry('name', 1, 'active-owner'), entry('missing', 0, 'old-owner'), entry('target', 0, 'first')])
+  const second = anchor.cloneNode() as Element
+  const empty = anchor.cloneNode() as Element
+  occurrence(second, owner, [entry('target', 0, 'second')])
+  occurrence(empty, owner, [])
+  document.body.append(second, empty)
+  fireEvent.click(row('slot:sidebar'))
+  const details = container.querySelector('aside')!
+  expect(details.textContent).toContain('Shadowed')
+  expect(details.textContent).toContain('key: name')
+  expect(details.querySelector('[title="active-owner"]')).not.toBeNull()
+  expect(details.querySelector('[title="first"], [title="second"], [title="old-owner"]')).toBeNull()
+  const buttons = details.querySelectorAll('button[data-slot-occurrence]')
+  fireEvent.click(buttons[0]!)
+  expect(details.textContent).toContain('mounted-owner')
+  expect(details.textContent).toContain('old-owner')
+  fireEvent.click(buttons[2]!)
+  expect(details.textContent).toContain('No rendered registration')
+  empty.remove()
+  await changed([{ ...declaration }])
+  expect(details.querySelectorAll('[data-slot-inspector-occurrence-details]')).toHaveLength(1)
+  expect(details.querySelector('[aria-pressed="true"]')).toBeNull()
+  anchor.remove()
+  fireEvent.click(details.querySelector('[data-slot-occurrence-locate]')!)
+  expect(details.querySelectorAll('[data-slot-inspector-occurrence-details]')).toHaveLength(0)
+})
+
+it('shows factory ownership for a mounted definition and tolerates missing registration metadata', async () => {
+  const factory: LiveCompositionNode = { type: 'factory', name: 'tools', scope: 'root', children: [] }
+  const { container, row, changed } = await renderDeclarations([factory])
+  fireEvent.click(row('factory:tools'))
+  expect(container.textContent).toContain('This slot renders no DOM occurrence.')
+  for (const extra of [{ module: 'test-module', registrant: 'test-registrant' }, {}]) {
+    const element = document.createElement('span')
+    element.setAttribute('data-slot-factory', 'tools')
+    occurrence(element, { name: 'tools', inputProps: {}, caller: { module: 'tools-owner' } }, [
+      { definition: { name: 'tools', scope: 'root', ...extra } },
+    ])
+    document.body.append(element)
+  }
+  await changed([{ ...factory, registrant: 'factory-owner' }])
+  for (const button of container.querySelectorAll('[data-slot-occurrence]')) fireEvent.click(button)
+  const details = container.querySelector('aside')!
+  expect(details.textContent).toContain('factory-owner')
+  expect(details.textContent).toContain('test-module')
+  expect(details.textContent).toContain('test-registrant')
+  expect(details.textContent).toContain('tools-owner')
+  expect(details.querySelectorAll('[data-slot-inspector-occurrence-details]')).toHaveLength(2)
+})
+
+it('cancels picking and forgets an unregistered target as declarations arrive', async () => {
+  const { container, anchor, changed } = await renderDeclarations([])
+  expect(container.textContent).toContain('No slots')
+  const pick = container.querySelector<HTMLButtonElement>('button[aria-label="Select a slot in the page"]')!
+  fireEvent.click(pick)
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(pick.getAttribute('aria-pressed')).toBe('false')
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => anchor })
+  fireEvent.click(pick)
+  fireEvent.click(window)
+  expect(pick.getAttribute('aria-pressed')).toBe('false')
+  await changed([{ type: 'slot', name: 'different', scope: 'root', kind: 'single', occupants: [], children: [] }])
+  expect(container.querySelector('[aria-selected="true"]')).toBeNull()
+})
+
+it('navigates both ends of a branch, collapses and expands, and handles activation keys', async () => {
+  const { container } = await setup()
+  const root = container.querySelector<HTMLElement>('[data-slot-tree-key="slot:root"]')!
+  const press = (row: HTMLElement, key: string) => fireEvent.keyDown(row, { key })
+  const current = () => container.querySelector<HTMLElement>('[aria-selected="true"]')!
+  const scroll = vi.fn()
+  root.scrollIntoView = scroll
+  press(root, 'Enter')
+  expect(current()).toBe(root)
+  expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+  press(root, 'ArrowLeft')
+  expect(root.getAttribute('aria-expanded')).toBe('false')
+  expect(press(root, 'ArrowLeft')).toBe(true)
+  press(root, 'ArrowRight')
+  expect(root.getAttribute('aria-expanded')).toBe('true')
+  press(root, 'ArrowDown')
+  expect(current().dataset.slotTreeKey).toBe('slot:devtools.bottom.tab')
+  press(current(), 'End')
+  const leaf = current()
+  expect(press(leaf, 'ArrowDown')).toBe(true)
+  expect(press(leaf, 'ArrowRight')).toBe(true)
+  expect(press(leaf, 'Tab')).toBe(true)
+  expect(press(leaf, ' ')).toBe(false)
+  fireEvent.mouseEnter(root)
+  fireEvent.mouseLeave(leaf)
+  expect(current()).toBe(leaf)
+})
+
+it('tracks only the captured splitter pointer and clamps keyboard and drag widths', async () => {
+  const { container } = await setup()
+  const splitter = container.querySelector<HTMLElement>('[role="separator"]')!
+  const width = () => Number(splitter.getAttribute('aria-valuenow'))
+  const capture = vi.fn(), release = vi.fn()
+  splitter.setPointerCapture = capture
+  splitter.hasPointerCapture = vi.fn().mockReturnValueOnce(true).mockReturnValue(false)
+  splitter.releasePointerCapture = release
+  const send = (type: string, pointerId: number, button = 0) => {
+    const event = new MouseEvent(type, { bubbles: true, button, clientX: 400 })
+    Object.defineProperty(event, 'pointerId', { value: pointerId })
+    fireEvent(splitter, event)
+  }
+  for (const [key, value] of [['Home', 20], ['ArrowLeft', 20], ['End', 75], ['ArrowLeft', 73], ['Tab', 73]] as const) {
+    fireEvent.keyDown(splitter, { key })
+    expect(width()).toBe(value)
+  }
+  send('pointerdown', 1, 2)
+  expect(capture).not.toHaveBeenCalled()
+  send('pointerdown', 1)
+  send('pointermove', 2)
+  send('pointerup', 2)
+  vi.stubGlobal('innerWidth', 0)
+  try {
+    send('pointermove', 1)
+    expect(width()).toBe(73)
+    vi.stubGlobal('innerWidth', 1000)
+    send('pointermove', 1)
+    expect(width()).toBe(40)
+    send('pointerup', 1)
+    send('pointerdown', 2)
+    send('pointercancel', 2)
+    expect(release).toHaveBeenCalledExactlyOnceWith(1)
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('moves a grandchild selection to the collapsing ancestor', async () => {
+  const { row } = await renderDeclarations([{
+    type: 'slot', name: 'root', scope: 'root', kind: 'single', occupants: [], children: [{
+      type: 'slot', name: 'nested', scope: 'root', kind: 'list', occupants: [], children: [{
+        type: 'slot', name: 'leaf', scope: 'root', kind: 'single', occupants: [], children: [],
+      }],
+    }],
+  }])
+  fireEvent.click(row('slot:nested').querySelector('button')!)
+  fireEvent.click(row('slot:leaf'))
+  expect(row('slot:leaf').getAttribute('aria-selected')).toBe('true')
+  fireEvent.click(row('slot:root').querySelector('button')!)
+  expect(row('slot:root').getAttribute('aria-selected')).toBe('true')
+  expect(row('slot:leaf')).toBeNull()
 })

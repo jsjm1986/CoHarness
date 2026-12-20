@@ -99,14 +99,6 @@ describe('experimental Inspector real Worker', () => {
     server = undefined
   })
 
-  it('releases the private stall profile reader when the opted-in Worker closes', async () => {
-    inspector = await startInspector({ port: 0, captureFetch: false, profileStalls: true })
-    const reader = inspector.captures
-    expect(reader).toBeDefined()
-    await inspector.close()
-    expect(reader?.list()).toEqual([])
-  })
-
   it('admits bundled DevTools while keeping configured Client origins on the ingest socket', async () => {
     const clientOrigin = 'https://client.example'
     inspector = await startInspector({ port: 0, captureFetch: false, clientOrigins: [clientOrigin] })

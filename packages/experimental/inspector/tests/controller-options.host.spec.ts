@@ -35,3 +35,8 @@ it('accepts canonical Client origins and OS-assigned endpoint ports', () => {
   expect(resolveInspectorOptions({ port: 0, clientOrigins: ['http://localhost:4000'] }))
     .toMatchObject({ port: 0, clientOrigins: ['http://localhost:4000'] })
 })
+
+it('rejects a quoted false in JSON configuration before it can enable CPU collection', () => {
+  const configuration = JSON.parse('{"profileStalls":"false"}') as InspectorOptions
+  expect(() => resolveInspectorOptions(configuration)).toThrow('profileStalls must be boolean')
+})

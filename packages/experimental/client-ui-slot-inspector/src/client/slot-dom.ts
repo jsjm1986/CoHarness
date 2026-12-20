@@ -299,11 +299,9 @@ interface AnchorOccurrence {
 }
 
 function allAnchors(): AnchorOccurrence[] {
-  const seen = new Set<HTMLElement>()
   const result: AnchorOccurrence[] = []
   for (const element of document.querySelectorAll<HTMLElement>('[data-slot], [data-slot-factory]')) {
-    if (seen.has(element) || isInspectorUiNode(element)) continue
-    seen.add(element)
+    if (isInspectorUiNode(element)) continue
     const slot = element.getAttribute('data-slot')
     const factory = element.getAttribute('data-slot-factory')
     if (slot !== null && slot !== '') result.push({ element, target: { type: 'slot', name: slot } })
@@ -520,7 +518,6 @@ export class SlotOverlayController {
   }
 
   private update(): void {
-    if (!this.started) return
     const scene = this.scene
     let nextBoxes = this.boxLayer
     if (scene.boxes !== this.boxesActive) {

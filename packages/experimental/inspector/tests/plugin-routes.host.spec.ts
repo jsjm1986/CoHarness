@@ -14,6 +14,8 @@ import { apply, Config, inject, name, InspectorStartupCleanupError } from '../sr
 import { startInspector, type InspectorHandle } from '../src/host/bridge/controller.ts'
 import { InspectorClientFixture } from './fixtures/client-source.host.ts'
 import { httpFetch } from './api-fetch.ts'
+import type { InspectorWorkerBoot } from '../src/shared/bridge/messages/control.ts'
+import type { MessagePort, WorkerOptions } from 'node:worker_threads'
 
 type AssetMiddleware = (req: IncomingMessage, res: ServerResponse, next: (error?: unknown) => void) => void
 
@@ -32,6 +34,18 @@ vi.mock('serve-static', () => ({
 vi.mock('../src/host/bridge/controller.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/host/bridge/controller.ts')>()
   return { ...actual, startInspector: vi.fn(actual.startInspector) }
+})
+
+// The real V8 sampler runs in stall-profile.host.spec.ts. Enabling another
+// Profiler session in this process discards the test runner's precise counters.
+vi.mock('node:worker_threads', async (importOriginal) => {
+  const threads = await importOriginal<typeof import('node:worker_threads')>()
+  return { ...threads, Worker: class extends threads.Worker {
+    constructor(entry: URL, options: WorkerOptions) {
+      const boot = options.workerData as InspectorWorkerBoot<MessagePort>
+      super(boot.stall ? new URL('./fixtures/stall-report.mjs', import.meta.url) : entry, options)
+    }
+  } }
 })
 
 interface RecordedResponse {
@@ -101,20 +115,22 @@ describe('experimental Inspector Host DevTools routes', () => {
     expect(result.status).toBe(404)
   })
 
-  it('exposes an actual Worker profile only to the authenticated loopback browser until managed execution appears', async () => {
+  it('exposes the Worker profile only to the authenticated loopback browser until managed execution appears', async () => {
     let allowed = false
     const { fiber } = await mount({ profileStalls: true, indexAllowed: () => allowed })
     await fiber.await()
-    const fetch = (path = '', peer = '127.0.0.1') => httpFetch(context!.get('connection') as HostConnectionService,
-      new Request(`http://localhost/api/experimental-inspector/bootstrap/stalls${path}`, { headers: { host: 'localhost' } }), peer)
+    const fetch = (path = '', peer = '127.0.0.1', method = 'GET') => httpFetch(context!.get('connection') as HostConnectionService,
+      new Request(`http://localhost/api/experimental-inspector/bootstrap/stalls${path}`, { method, headers: { host: 'localhost' } }), peer)
+    const rows: IndexInjection[] = []
+    context!.emit('webserver/index-inject', rows)
+    expect(rows).toContainEqual({ kind: 'global', name: '__DSH_INSPECTOR_STALLS__', value: true })
     expect((await fetch()).status).toBe(401)
     allowed = true
     expect((await fetch('', '192.0.2.1')).status).toBe(403)
     expect((await fetch('/unexpected')).status).toBe(404)
-    // Keep V8 executing a local frame while the Worker observes several missed heartbeats.
-    const start = performance.now()
-    const stop = start + 300
-    while (performance.now() < stop) Math.sqrt(performance.now())
+    expect((await fetch('/2', '::1')).status).toBe(404)
+    expect((await fetch('', '::ffff:127.0.0.1')).status).toBe(200)
+    expect((await fetch('', '127.0.0.1', 'POST')).status).toBe(405)
     let id = ''
     await vi.waitFor(async () => {
       const result = await fetch()

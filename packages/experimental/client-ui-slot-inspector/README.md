@@ -48,7 +48,7 @@ The plugin leaves model requests unchanged.
 
 ## Known Limitations and Deferred Work
 
-- **Rendered elements** — React occurrence details depend on the mounted renderer. An unmounted registration can still appear in the tree but has no element to highlight.
+- **Rendered elements** — React occurrence details depend on the mounted renderer. An unmounted registration can still appear in the tree but has no element to highlight. Changes within one microtask are coalesced. Closing the inspector cancels pending tree notifications.
 
 <a id="dev-note"></a>
 ### Dev Note

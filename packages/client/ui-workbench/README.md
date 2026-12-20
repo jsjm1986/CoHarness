@@ -36,7 +36,7 @@ Cross-runtime loading and creation share the current navigation intent. Selectin
 <a id="composition"></a>
 ## Composition
 
-Add to draft checks the file version against the pane’s runtime and rejects a changed directory, Session binding or draft revision. Navigating away cancels the pending insert. Recognized source files open in a read-only, lazily loaded CodeMirror view. Search and line numbers refer to the displayed page. Plain text remains available if the editor cannot load.
+Add to draft checks the file version against the pane’s runtime and rejects a changed directory, Session binding or draft revision. Navigating away cancels the pending insert. Recognized source files open in a read-only, lazily loaded CodeMirror view. Search and line numbers refer to the displayed page. Changing pages or closing the preview releases the editor and its search state. Plain text remains available if the editor cannot load.
 
 Desktop handoff verifies the open resource still belongs to the same Runtime and Session workspace.
 

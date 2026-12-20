@@ -66,13 +66,9 @@ function targetOf(node: LiveCompositionNode): SlotTarget {
 }
 
 function modelOf(nodes: readonly LiveCompositionNode[]): TreeModel {
-  const compareNames = (left: LiveCompositionNode, right: LiveCompositionNode): number => {
-    if (left.name < right.name) return -1
-    if (left.name > right.name) return 1
-    if (left.type < right.type) return -1
-    if (left.type > right.type) return 1
-    return 0
-  }
+  // Factories and ordinary children form separate lists. Keep code-unit order in every locale.
+  const compareNames = (left: LiveCompositionNode, right: LiveCompositionNode): number =>
+    Number(left.name > right.name) - Number(left.name < right.name)
   const orderChildren = (children: readonly LiveCompositionNode[]): LiveCompositionNode[] =>
     [...children].sort(compareNames)
   const roots = [
@@ -87,6 +83,7 @@ function modelOf(nodes: readonly LiveCompositionNode[]): TreeModel {
       const key = identityOf(node)
       byKey.set(key, node)
       if (parent !== undefined) parents.set(key, parent)
+      if (node.children.length === 0) continue
       const ordered = orderChildren(node.children)
       orderedChildren.set(key, ordered)
       visit(ordered, key)
@@ -120,15 +117,12 @@ function rowsOf(model: TreeModel, expanded: ReadonlySet<string>): TreeRow[] {
     for (const node of children) {
       const key = identityOf(node)
       rows.push({ key, node, depth })
-      if (node.children.length > 0 && expanded.has(key)) visit(model.children.get(key) ?? [], depth + 1)
+      const nested = model.children.get(key)
+      if (nested !== undefined && expanded.has(key)) visit(nested, depth + 1)
     }
   }
   visit(model.roots, 0)
   return rows
-}
-
-function packageNameOf(plugin: string | undefined): string | undefined {
-  return plugin === undefined ? undefined : plugin.split('/').at(-1)
 }
 
 function typeLabel(t: SlotInspectorProps['t'], node: LiveCompositionNode): string {
@@ -181,10 +175,11 @@ function OccupantRow({
 }
 
 function jsonTreeLabels(t: SlotInspectorProps['t']): JsonTreeLabels {
+  const copyButtonTitle = (action: string) => t('copy.optionsHint', { action })
   return {
     copied: t('copied'),
     copyValue: t('copy.value'),
-    copyOptions: t('copy.optionsHint', { action: t('copy.value') }),
+    copyOptions: copyButtonTitle(t('copy.value')),
     collapseNode: t('collapse'),
     copyJson: t('copy.json'),
     expandNode: t('expand'),
@@ -192,7 +187,7 @@ function jsonTreeLabels(t: SlotInspectorProps['t']): JsonTreeLabels {
     copyPrettyJson: t('copy.prettyJson'),
     copyFailed: t('copy.failed'),
     copyCompactJson: t('copy.compactJson'),
-    copyButtonTitle: action => t('copy.optionsHint', { action }),
+    copyButtonTitle,
   }
 }
 
@@ -282,7 +277,7 @@ const OccurrenceRow = memo(function OccurrenceRow({
   readonly expanded: boolean
   readonly revision: readonly LiveCompositionNode[]
   readonly onToggle: (element: HTMLElement) => void
-  readonly onLocate: (element: HTMLElement) => void
+  readonly onLocate: (target: SlotTarget, element: HTMLElement) => void
   readonly t: SlotInspectorProps['t']
 }): ReactNode {
   return (
@@ -304,7 +299,7 @@ const OccurrenceRow = memo(function OccurrenceRow({
           <span className={css.occurrenceIndex}>#{index + 1}</span>
           <code className={css.selector}>{selectorOf(target)}</code>
           {occurrence.plugin !== undefined && (
-            <span className={css.occurrencePlugin}>{packageNameOf(occurrence.plugin)}</span>
+            <span className={css.occurrencePlugin}>{occurrence.plugin.split('/').at(-1)}</span>
           )}
         </button>
         <Tooltip label={t('action.reveal')} side="left" portal>
@@ -313,7 +308,7 @@ const OccurrenceRow = memo(function OccurrenceRow({
             className={css.occurrenceLocate}
             data-slot-occurrence-locate=""
             aria-label={t('action.reveal')}
-            onClick={() => { onLocate(occurrence.element) }}
+            onClick={() => { onLocate(target, occurrence.element) }}
           >
             <IconInspectOutline12 size={13} />
           </button>
@@ -334,7 +329,7 @@ function DetailsPane({
   readonly expandedOccurrences: ReadonlySet<Element>
   readonly revision: readonly LiveCompositionNode[]
   readonly onToggle: (element: HTMLElement) => void
-  readonly onLocate: (element: HTMLElement) => void
+  readonly onLocate: (target: SlotTarget, element: HTMLElement) => void
   readonly t: SlotInspectorProps['t']
 }): ReactNode {
   const occupantModules = useMemo(() => {
@@ -463,7 +458,6 @@ export function SlotInspectorView(props: SlotInspectorProps): ReactNode {
   const [treeWidth, setTreeWidth] = useState(56)
   const [highlighter] = useState(() => new SlotHighlightController())
   const [overlay] = useState(() => new SlotOverlayController())
-  const selectTargetRef = useRef<(target: SlotTarget, flash: boolean) => void>(() => undefined)
   const rowRefs = useRef(new Map<string, HTMLElement>())
   const focusedSelection = useRef<string | undefined>(undefined)
   const drag = useRef<{ pointerId: number } | undefined>(undefined)
@@ -505,6 +499,7 @@ export function SlotInspectorView(props: SlotInspectorProps): ReactNode {
     setExpanded(previous => expandedPath(previous, pathTo(model, key)))
     if (flash) highlighter.flash(target)
   }, [model, highlighter])
+  const selectTargetRef = useRef(selectTarget)
   selectTargetRef.current = selectTarget
 
   useEffect(() => () => { highlighter.dispose() }, [highlighter])
@@ -609,20 +604,17 @@ export function SlotInspectorView(props: SlotInspectorProps): ReactNode {
     })
   }, [])
 
-  const locateOccurrence = useCallback((element: HTMLElement): void => {
-    if (selectedTarget === undefined) return
+  const locateOccurrence = useCallback((target: SlotTarget, element: HTMLElement): void => {
     setSelectedOccurrence(element)
-    if (revealOccurrence(selectedTarget, element)) {
-      highlighter.flash(selectedTarget, element)
+    if (revealOccurrence(target, element)) {
+      highlighter.flash(target, element)
       return
     }
     setSelectedOccurrence(undefined)
     setExpandedOccurrences(new Set())
-  }, [selectedTarget, highlighter])
+  }, [highlighter])
 
-  const rowKeyDown = (event: KeyboardEvent<HTMLDivElement>, index: number): void => {
-    const row = rows[index]
-    if (row === undefined) return
+  const rowKeyDown = (event: KeyboardEvent<HTMLDivElement>, row: TreeRow, index: number): void => {
     const move = (nextIndex: number): void => {
       const next = rows[nextIndex]
       if (next !== undefined) {
@@ -646,10 +638,7 @@ export function SlotInspectorView(props: SlotInspectorProps): ReactNode {
       case 'ArrowRight':
         if (row.node.children.length > 0) {
           if (!expanded.has(row.key)) toggle(row.key)
-          else {
-            const next = rows[index + 1]
-            if (next !== undefined) selectTarget(targetOf(next.node), false)
-          }
+          else move(index + 1)
           event.preventDefault()
         }
         break
@@ -791,7 +780,7 @@ export function SlotInspectorView(props: SlotInspectorProps): ReactNode {
                         onMouseLeave={() => {
                           setHovered(current => current === row.key ? undefined : current)
                         }}
-                        onKeyDown={(event) => { rowKeyDown(event, index) }}
+                        onKeyDown={(event) => { rowKeyDown(event, row, index) }}
                         onClick={() => { selectTarget(targetOf(node), true) }}
                       >
                         {disclosure}

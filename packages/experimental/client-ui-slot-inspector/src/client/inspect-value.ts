@@ -10,28 +10,6 @@ const PRIVATE_FIELD = new RegExp([
   'sessionid|settings|prompt|content|text|message|draft|files?|path|cwd|email|address',
 ].join('|'), 'iu')
 
-function inspectString(value: unknown): string {
-  if (typeof value === 'function') {
-    const named = value as { readonly name?: unknown }
-    return typeof named.name === 'string' && named.name !== '' ? `ƒ ${named.name}` : 'ƒ'
-  }
-  if (typeof value === 'symbol') return String(value)
-  if (typeof value === 'bigint') return `${value}n`
-  if (typeof Node !== 'undefined' && value instanceof Node) {
-    if (value instanceof Element) return `<${value.tagName.toLowerCase()}>`
-    return value.nodeName
-  }
-  if (value instanceof Date) return value.toISOString()
-  if (value instanceof Error) return '[Error]'
-  if (value instanceof RegExp) return String(value)
-  if (value instanceof Map) return `Map(${value.size})`
-  if (value instanceof Set) return `Set(${value.size})`
-  if (value instanceof Promise) return 'Promise'
-  if (value instanceof WeakMap) return 'WeakMap'
-  if (value instanceof WeakSet) return 'WeakSet'
-  return Object.prototype.toString.call(value)
-}
-
 function inspectObject(
   value: object,
   depth: number,
@@ -40,9 +18,7 @@ function inspectObject(
   const output: Record<string, unknown> = {}
   const keys = Object.keys(value)
   const limit = Math.min(keys.length, MAX_ENTRIES)
-  for (let index = 0; index < limit; index += 1) {
-    const key = keys[index]
-    if (key === undefined) continue
+  for (const key of keys.slice(0, limit)) {
     try {
       const descriptor = Object.getOwnPropertyDescriptor(value, key)
       if (descriptor === undefined) continue
@@ -73,18 +49,25 @@ function inspectObject(
 
 function inspectValue(value: unknown, depth: number, ancestors: Set<object>): unknown {
   if (value === null) return null
-  const type = typeof value
-  if (type === 'string' || type === 'number' || type === 'boolean' || type === 'undefined') return value
-  if (
-    type === 'function' || type === 'symbol' || type === 'bigint'
-    || value instanceof Date || value instanceof Error || value instanceof RegExp
-    || value instanceof Map || value instanceof Set || value instanceof Promise
-    || value instanceof WeakMap || value instanceof WeakSet
-    || (typeof Node !== 'undefined' && value instanceof Node)
-  ) {
-    return inspectString(value)
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'undefined') return value
+  if (typeof value === 'function') {
+    const named = value as { readonly name?: unknown }
+    return typeof named.name === 'string' && named.name !== '' ? `ƒ ${named.name}` : 'ƒ'
   }
-  if (typeof value !== 'object') return inspectString(value)
+  if (typeof value === 'symbol') return String(value)
+  if (typeof value === 'bigint') return `${value}n`
+  if (typeof Node !== 'undefined' && value instanceof Node) {
+    if (value instanceof Element) return `<${value.tagName.toLowerCase()}>`
+    return value.nodeName
+  }
+  if (value instanceof Date) return value.toISOString()
+  if (value instanceof Error) return '[Error]'
+  if (value instanceof RegExp) return String(value)
+  if (value instanceof Map) return `Map(${value.size})`
+  if (value instanceof Set) return `Set(${value.size})`
+  if (value instanceof Promise) return 'Promise'
+  if (value instanceof WeakMap) return 'WeakMap'
+  if (value instanceof WeakSet) return 'WeakSet'
   if (ancestors.has(value)) return '[Circular]'
   if (depth >= MAX_DEPTH) return Array.isArray(value) ? `[Array(${value.length})]` : '[Object]'
   ancestors.add(value)

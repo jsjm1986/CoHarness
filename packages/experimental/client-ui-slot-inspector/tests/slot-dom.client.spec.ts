@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  SlotHighlightController, SlotOverlayController, SlotPickerSession, describeTarget,
+  SlotHighlightController, SlotOverlayController, SlotPickerSession, countRenderedOccurrences, describeTarget,
   findTargetElements, isInspectorUiNode, pickTargetAtPoint, resolveSlotTarget, revealOccurrence, selectorOf,
 } from '../src/client/slot-dom.ts'
 
@@ -431,4 +431,143 @@ describe('overlay resources', () => {
     expect(cancelled).toHaveBeenCalledTimes(1)
     expect(document.documentElement.hasAttribute('data-slot-inspector-picking')).toBe(false)
   })
+})
+
+it('counts unique anchors, prioritizes slots, and falls back when hit testing is unavailable', () => {
+  const { anchor } = appSlot()
+  anchor.setAttribute('data-slot-factory', 'other')
+  appSlot('')
+  const panel = appSlot().anchor
+  panel.setAttribute('data-slot-inspector-panel', '')
+  panel.append('label')
+  expect(isInspectorUiNode(panel.lastChild)).toBe(true)
+  expect(isInspectorUiNode(document.createTextNode('detached'))).toBe(false)
+  expect(countRenderedOccurrences()).toEqual(new Map([['slot:t.slot', 1]]))
+  expect(resolveSlotTarget(document.body)).toBeUndefined()
+  expect(pickTargetAtPoint(1, 1)).toBeUndefined()
+})
+
+it('rechecks a factory anchor on the next frame and skips it after removal', () => {
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb))
+  vi.stubGlobal('WheelEvent', undefined)
+  const root = document.createElement('div')
+  root.style.overflowY = 'scroll'
+  Object.defineProperty(root, 'scrollHeight', { value: 50 })
+  const intent = vi.fn()
+  root.addEventListener('wheel', intent)
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  const box = document.createElement('div')
+  const scroll = vi.fn()
+  box.scrollIntoView = scroll
+  box.setAttribute('data-slot-factory', 'icon')
+  svg.append(box)
+  root.append(svg)
+  document.body.append(root)
+  const target = { type: 'factory', name: 'icon' } as const
+  expect(revealOccurrence(target, box)).toBe(true)
+  frames.shift()!(0)
+  expect(scroll).toHaveBeenCalledTimes(2)
+  expect(intent).toHaveBeenCalledOnce()
+  expect(revealOccurrence(target, box)).toBe(true)
+  box.remove()
+  frames.shift()!(1)
+  expect(scroll).toHaveBeenCalledTimes(3)
+})
+
+it('marks a shared SVG host once and handles elements without a CSS declaration', () => {
+  const { anchor } = appSlot()
+  anchor.replaceChildren()
+  const xml = document.createElementNS('urn:test', 'label')
+  anchor.append(xml)
+  for (let i = 0; i < 2; i++) anchor.append(document.createElementNS('http://www.w3.org/2000/svg', 'svg'))
+  const detached = document.createElement('div')
+  detached.style.display = 'contents'
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  detached.append(icon)
+  const overlay = new SlotOverlayController()
+  cleanups.push(() => { overlay.dispose() })
+  overlay.setScene({ boxes: true, hover: { type: 'slot', name: 'icon' }, hoverAnchor: detached })
+  overlay.start()
+  expect(xml.getAttribute('data-slot-inspector-box')).toBe('t.slot')
+  expect(anchor.getAttribute('data-slot-inspector-box')).toBe('t.slot')
+  expect(icon.getAttribute('data-slot-inspector-hover')).toBe('icon')
+})
+
+it('coalesces idle scans, skips hidden documents, and rejects callbacks after teardown', () => {
+  vi.useFakeTimers()
+  const idle: IdleRequestCallback[] = []
+  const cancel = vi.fn()
+  vi.stubGlobal('requestIdleCallback', (cb: IdleRequestCallback) => idle.push(cb))
+  vi.stubGlobal('cancelIdleCallback', cancel)
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  const panel = document.createElement('section')
+  panel.setAttribute('data-slot-inspector-panel', '')
+  document.body.append(panel)
+  const { anchor, content } = appSlot()
+  const overlay = new SlotOverlayController()
+  cleanups.push(() => { overlay.dispose() })
+  overlay.setScene({ boxes: true })
+  overlay.start()
+  anchor.setAttribute('data-plugin', 'changed')
+  appSlot('empty').content.remove()
+  panel.click()
+  expect(idle).toHaveLength(0)
+  document.body.click()
+  document.body.click()
+  expect(idle).toHaveLength(1)
+  vi.advanceTimersByTime(1000)
+  expect(cancel).not.toHaveBeenCalled()
+  hidden.mockReturnValue(false)
+  vi.advanceTimersByTime(1000)
+  expect(cancel).toHaveBeenCalledWith(1)
+  expect(content.getAttribute('data-slot-inspector-label')).toContain('changed')
+  overlay.dispose()
+  idle[0]!({ timeRemaining: () => 1, didTimeout: false })
+  expect(content.hasAttribute('data-slot-inspector-box')).toBe(false)
+})
+
+it('refreshes via a fallback timeout and cancels outstanding scans when disabled', () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestIdleCallback', undefined)
+  const overlay = new SlotOverlayController()
+  cleanups.push(() => { overlay.dispose() })
+  overlay.start()
+  overlay.setScene({ boxes: true })
+  const next = appSlot()
+  window.dispatchEvent(new Event('click'))
+  vi.advanceTimersByTime(100)
+  expect(next.content.getAttribute('data-slot-inspector-box')).toBe('t.slot')
+  document.body.click()
+  overlay.setScene({ boxes: false })
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('suppresses application input but permits inspector controls while choosing a target', () => {
+  const panel = document.createElement('section')
+  panel.setAttribute('data-slot-inspector-panel', '')
+  document.body.append(panel)
+  const onPick = vi.fn()
+  const picker = new SlotPickerSession({ onPick, onCancel: vi.fn() })
+  cleanups.push(() => { picker.dispose() })
+  picker.start()
+  const options = { bubbles: true, cancelable: true }
+  for (const target of [window, document.body, panel]) {
+    expect(target.dispatchEvent(new MouseEvent('mousedown', options))).toBe(target === panel)
+    expect(target.dispatchEvent(new KeyboardEvent('keydown', { ...options, key: 'a' }))).toBe(target === panel)
+  }
+  for (const button of [2, 0]) document.body.dispatchEvent(new MouseEvent('click', { ...options, button }))
+  expect(onPick).not.toHaveBeenCalled()
+  picker.dispose()
+  picker.start()
+  expect(document.documentElement.hasAttribute('data-slot-inspector-picking')).toBe(false)
+})
+
+it('performs the first scroll without relying on an animation frame API', () => {
+  vi.stubGlobal('requestAnimationFrame', undefined)
+  const { anchor, content } = appSlot()
+  const scroll = vi.fn()
+  content.scrollIntoView = scroll
+  expect(revealOccurrence({ type: 'slot', name: 't.slot' }, anchor)).toBe(true)
+  expect(scroll).toHaveBeenCalledOnce()
 })

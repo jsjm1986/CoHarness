@@ -80,3 +80,27 @@ it('hides nested prompts, sensitive settings, paths and credential material', ()
   expect(JSON.stringify(inspected)).not.toContain('fixture-')
   expect(inspected['configuration']).toEqual({ apiKey: '[Redacted]', nested: [{ authorization: '[Redacted]' }] })
 })
+
+it('summarizes DOM text, weak collections and anonymous callbacks without exposing payloads', () => {
+  const values = [() => 0, document.createTextNode('private'), new WeakMap(), new WeakSet(), null, undefined, { a: [] }]
+  Reflect.deleteProperty(values, 5)
+  expect(inspectProps({ values })).toEqual({
+    values: ['ƒ', '#text', 'WeakMap', 'WeakSet', null, undefined, { a: [] }],
+  })
+  expect(inspectProps({ a: { b: { c: { d: [1, 2] } } } })).toEqual({ a: { b: { c: { d: '[Array(2)]' } } } })
+})
+
+it('keeps inspecting other props if a proxy withdraws or refuses a descriptor after enumeration', () => {
+  const seen = new Set<PropertyKey>()
+  const props = new Proxy({ gone: 1, locked: 2, visible: 3 }, {
+    getOwnPropertyDescriptor: (target, key) => {
+      if (seen.has(key)) {
+        if (key === 'gone') return undefined
+        if (key === 'locked') throw new Error('inaccessible')
+      }
+      seen.add(key)
+      return Reflect.getOwnPropertyDescriptor(target, key)
+    },
+  })
+  expect(inspectProps(props)).toEqual({ locked: '[Unreadable]', visible: 3 })
+})

@@ -215,6 +215,93 @@ it('reads the committed Fiber after updates and deduplicates shared entry layers
   }
 })
 
+it('discards non-object owner props and missing factory input', () => {
+  const invalidRoot = anchor('data-slot', 'root', fiber({ ownerProps: null }))
+  expect(readOccurrenceDetails(invalidRoot)).toBeUndefined()
+  const invalidFactory = anchor('data-slot-factory', 'row', fiber({ name: 'row', caller: {} }))
+  expect(readOccurrenceDetails(invalidFactory)).toBeUndefined()
+})
+
+function alternatives() {
+  const left = fiber({ ownerProps: { value: 'left' } })
+  const right = fiber({ ownerProps: { value: 'right' } })
+  const a = fiber(null)
+  const b = fiber(null)
+  const stateNode = { current: a }
+  Object.assign(a, { tag: 3, stateNode, alternate: b })
+  Object.assign(b, { tag: 3, stateNode, alternate: a })
+  Object.assign(left, { alternate: right, return: a })
+  Object.assign(right, { alternate: left, return: a })
+  const element = anchor('data-slot', 'root', left)
+  return { left, right, a, b, stateNode, read: () => readOccurrenceDetails(element)?.renderProps }
+}
+
+it.each([
+  ['a', 'left', 'left'], ['a', 'right', 'right'],
+  ['b', 'left', 'right'], ['b', 'right', 'left'],
+] as const)('resolves shared return pointers via parent %s and child %s', (parent, child, expected) => {
+  const pair = alternatives()
+  const other = parent === 'a' ? 'b' : 'a'
+  pair[parent]['child'] = { ...fiber(null), sibling: pair[child] }
+  pair[other]['child'] = fiber(null)
+  expect(pair.read()).toEqual({ value: expected })
+  pair.stateNode.current = pair.b
+  expect(pair.read()).toEqual({ value: expected === 'left' ? 'right' : 'left' })
+  pair.b['alternate'] = null
+  if (expected === 'right') expect(pair.read()).toBeUndefined()
+})
+
+it('follows a shared child list and rejects stale or unrelated branches', () => {
+  const pair = alternatives()
+  for (const child of ['left', 'right'] as const) {
+    const shared = { ...fiber(null), sibling: pair[child] }
+    pair.a['child'] = shared
+    pair.b['child'] = shared
+    expect(pair.read()).toEqual({ value: child })
+  }
+  pair.a['child'] = pair.b['child'] = fiber(null)
+  expect(pair.read()).toBeUndefined()
+  pair.b['child'] = fiber(null)
+  expect(pair.read()).toBeUndefined()
+  pair.a['child'] = pair.left
+  pair.a['stateNode'] = undefined
+  expect(pair.read()).toBeUndefined()
+})
+
+it('skips an unpaired parent on the way to a committed root and rejects detached alternates', () => {
+  const { left, a, read } = alternatives()
+  const intermediate = fiber(null)
+  left['return'] = intermediate
+  expect(read()).toBeUndefined()
+  intermediate['return'] = a
+  expect(read()).toEqual({ value: 'left' })
+})
+
+it('ignores unrelated element properties, malformed React attachments and incomplete entries', () => {
+  const node = document.createElement('span')
+  Object.assign(node, { ordinary: true, __reactFiber$broken: {} })
+  document.body.append(node)
+  expect(readOccurrenceDetails(node)).toBeUndefined()
+  const host = fiber(null)
+  link(fiber({ slotKey: 'card', ownerProps: {}, opts: {} }), host)
+  link(host, fiber({ ...entryProps({}), entry: [] }), fiber(entryProps({ options: { id: 'mounted' } })))
+  expect(readOccurrenceDetails(anchor('data-slot', 'card', host))).toEqual({
+    type: 'slot', renderProps: {}, entries: [{ id: 'mounted', priority: 0 }],
+  })
+})
+
+it('requires a matching factory outlet but accepts a missing definition and anonymous caller', () => {
+  const host = fiber({})
+  const element = anchor('data-slot-factory', 'column', host)
+  link(fiber({ name: 'column', inputProps: {}, caller: null }), host)
+  expect(readOccurrenceDetails(element)).toBeUndefined()
+  const outlet = link(fiber({ name: 'column', inputProps: { label: 'title' }, caller: {} }), host)
+  const expected = { type: 'factory', renderProps: { label: 'title' } }
+  expect(readOccurrenceDetails(element)).toEqual(expected)
+  link(outlet, host, fiber({ definition: { name: 'column', scope: 'root' } }))
+  expect(readOccurrenceDetails(element)).toEqual(expected)
+})
+
 it('follows the current Fiber when a memo subtree is reused for a sibling update', () => {
   const container = document.createElement('div')
   document.body.append(container)

@@ -12,9 +12,7 @@ import type { HostObservable, LiveCompositionNode } from '@deepseek-ai/dsh-clien
 export function createSlotTreeSource(ctx: Context): HostObservable<readonly LiveCompositionNode[]> {
   let snapshot = ctx.slots.snapshot()
   let dirty = false
-  let pendingNotification = false
-  let scheduled = false
-  let disposed = false
+  let state: 'idle' | 'scheduled' | 'disposed' = 'idle'
   const listeners = new Set<() => void>()
   const refresh = (): readonly LiveCompositionNode[] => {
     if (dirty) {
@@ -24,15 +22,13 @@ export function createSlotTreeSource(ctx: Context): HostObservable<readonly Live
     return snapshot
   }
   const schedule = (): void => {
-    if (disposed) return
+    if (state === 'disposed') return
     dirty = true
-    pendingNotification = true
-    if (scheduled) return
-    scheduled = true
+    if (state !== 'idle') return
+    state = 'scheduled'
     queueMicrotask(() => {
-      scheduled = false
-      if (disposed || !pendingNotification) return
-      pendingNotification = false
+      if (state === 'disposed') return
+      state = 'idle'
       refresh()
       for (const listener of [...listeners]) listener()
     })
@@ -40,7 +36,7 @@ export function createSlotTreeSource(ctx: Context): HostObservable<readonly Live
   ctx.effect(() => {
     const unsubscribe = ctx.on('slots/changed', schedule)
     return () => {
-      disposed = true
+      state = 'disposed'
       unsubscribe()
       listeners.clear()
     }

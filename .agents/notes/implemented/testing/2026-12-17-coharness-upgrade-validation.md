@@ -36,6 +36,12 @@ The [verification tool](../../../../packages/experimental/tool-verify-host/READM
 
 Each [side conversation](../../../../packages/experimental/client-ui-sidechat/README.md) reply subscribes to eligibility for its own parent and child. An access change can hide the quote button without changing the selected Session. Checking the two rows directly avoids sorting all sibling Sessions once per reply. The draft operation repeats the check at click time.
 
+The [Host inspector](../../../../packages/experimental/inspector/README.md) can sample the thread that Vitest uses for precise coverage. When the sampling worker enables a second profiler and disconnects, V8 can retain a single function hit and lose both branch counts. A merge with detailed samples from other suites then drops that function-only sample. A child process runs the real sampler, authenticated report request and shutdown together. In the covered process a worker fixture sends a report through the normal port without attaching another profiler.
+
+A [prepared Session](../../../../packages/core/session/README.md) can receive cached state that passes its schema but fails when a projection builds a view. Publishing that state early lets a retry reuse it at the same sequence, even with the complete log available. The [projection registry](../../../../packages/session/session-projection/README.md) now checks every requested view before publishing any candidate. An intervening live read keeps its progress. The cache and log formats stay unchanged.
+
+Cordis skips callbacks removed between dispatch and delivery. A test of a plugin’s own late-event handling must capture the registered callback before withdrawal. The [slot inspector](../../../../packages/experimental/client-ui-slot-inspector/README.md) also cancels a queued microtask on disposal. The [workbench](../../../../packages/client/ui-workbench/README.md) releases each read-only editor when its DOM node detaches.
+
 ## Alternatives considered
 
 Reducing the backoff would change application behavior during an outage. A fixed delay would hide changes in the first visible frame. Adding optional plugins to the CLI to satisfy replay would change which packages a user can resolve.

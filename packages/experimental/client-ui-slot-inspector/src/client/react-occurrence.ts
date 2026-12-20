@@ -181,30 +181,29 @@ function moduleOf(owner: Record<string, unknown>): string | undefined {
   return stringField(owner, 'module')
 }
 
-function isSlotOutletProps(props: Record<string, unknown>): boolean {
-  return typeof props['slotKey'] === 'string'
-    && isObjectLike(props['ownerProps'])
-    && 'opts' in props
+function slotOwner(props: Record<string, unknown>): object | undefined {
+  if (typeof props['slotKey'] !== 'string') return undefined
+  const owner = props['ownerProps']
+  return isObjectLike(owner) && 'opts' in props ? owner : undefined
 }
 
-function isRootOutletProps(props: Record<string, unknown>): boolean {
+function rootOwner(props: Record<string, unknown>): object | undefined {
   const keys = Object.keys(props)
-  return keys.length === 1 && keys[0] === 'ownerProps' && isObjectLike(props['ownerProps'])
+  if (keys.length !== 1 || keys[0] !== 'ownerProps') return undefined
+  const owner = props['ownerProps']
+  return isObjectLike(owner) ? owner : undefined
 }
 
-function isFactoryOutletProps(props: Record<string, unknown>): boolean {
-  return typeof props['name'] === 'string'
-    && isObjectLike(props['inputProps'])
-    && isRecord(props['caller'])
+function factoryInput(props: Record<string, unknown>) {
+  if (typeof props['name'] !== 'string') return undefined
+  const inputProps = props['inputProps']
+  if (!isObjectLike(inputProps)) return undefined
+  const caller = props['caller']
+  return isRecord(caller) ? { inputProps, caller } : undefined
 }
 
 function isOccurrenceOutletProps(props: Record<string, unknown>): boolean {
-  return isSlotOutletProps(props) || isRootOutletProps(props) || isFactoryOutletProps(props)
-}
-
-function objectField(record: Record<string, unknown>, key: string): Readonly<object> | undefined {
-  const value = record[key]
-  return isObjectLike(value) ? value : undefined
+  return slotOwner(props) !== undefined || rootOwner(props) !== undefined || factoryInput(props) !== undefined
 }
 
 function isEntryProps(props: Record<string, unknown>): boolean {
@@ -234,18 +233,10 @@ function entryInfo(entry: unknown): SlotOccurrenceEntryInfo | undefined {
   }
 }
 
-function childrenOf(fiber: FiberNode): FiberNode[] {
+function pushChildren(stack: FiberNode[], fiber: FiberNode): void {
   const children: FiberNode[] = []
   for (let child = childOf(fiber); child !== undefined; child = siblingOf(child)) children.push(child)
-  return children
-}
-
-function pushChildren(stack: FiberNode[], fiber: FiberNode): void {
-  const children = childrenOf(fiber)
-  for (let index = children.length - 1; index >= 0; index -= 1) {
-    const child = children[index]
-    if (child !== undefined) stack.push(child)
-  }
+  for (const child of children.reverse()) stack.push(child)
 }
 
 function collectEntries(outlet: FiberNode): SlotOccurrenceEntryInfo[] {
@@ -253,9 +244,7 @@ function collectEntries(outlet: FiberNode): SlotOccurrenceEntryInfo[] {
   const seenEntries = new WeakSet<object>()
   const stack: FiberNode[] = []
   pushChildren(stack, outlet)
-  while (stack.length > 0) {
-    const fiber = stack.pop()
-    if (fiber === undefined) break
+  for (let fiber = stack.pop(); fiber !== undefined; fiber = stack.pop()) {
     const props = propsOf(fiber)
     if (props !== undefined && isOccurrenceOutletProps(props)) {
       continue
@@ -281,9 +270,8 @@ function findSlotContext(fiber: FiberNode, root: boolean): {
   for (let current: FiberNode | undefined = fiber; current !== undefined; current = parentOf(current)) {
     const props = propsOf(current)
     if (props === undefined) continue
-    if (isSlotOutletProps(props)) {
-      const ownerProps = objectField(props, 'ownerProps')
-      if (ownerProps === undefined) continue
+    const ownerProps = slotOwner(props)
+    if (ownerProps !== undefined) {
       const ownerModule = stringField(props, 'moduleName')
       return {
         ownerProps,
@@ -291,13 +279,9 @@ function findSlotContext(fiber: FiberNode, root: boolean): {
         outlet: current,
       }
     }
-    if (root && isRootOutletProps(props)) {
-      const ownerProps = objectField(props, 'ownerProps')
-      if (ownerProps === undefined) continue
-      return {
-        ownerProps,
-        outlet: current,
-      }
+    if (root) {
+      const owner = rootOwner(props)
+      if (owner !== undefined) return { ownerProps: owner, outlet: current }
     }
   }
   return undefined
@@ -310,11 +294,11 @@ function findFactoryOutlet(fiber: FiberNode, name: string): {
 } | undefined {
   for (let current: FiberNode | undefined = fiber; current !== undefined; current = parentOf(current)) {
     const props = propsOf(current)
-    if (props === undefined || props['name'] !== name || !isFactoryOutletProps(props)) continue
-    const inputProps = objectField(props, 'inputProps')
-    if (inputProps === undefined) continue
-    const caller = props['caller']
-    const ownerModule = isRecord(caller) ? moduleOf(caller) : undefined
+    if (props === undefined || props['name'] !== name) continue
+    const input = factoryInput(props)
+    if (input === undefined) continue
+    const { inputProps, caller } = input
+    const ownerModule = moduleOf(caller)
     return {
       outlet: current,
       inputProps,
@@ -327,9 +311,7 @@ function findFactoryOutlet(fiber: FiberNode, name: string): {
 function findFactoryDefinition(outlet: FiberNode, name: string): Record<string, unknown> | undefined {
   const stack: FiberNode[] = []
   pushChildren(stack, outlet)
-  while (stack.length > 0) {
-    const fiber = stack.pop()
-    if (fiber === undefined) break
+  for (let fiber = stack.pop(); fiber !== undefined; fiber = stack.pop()) {
     const props = propsOf(fiber)
     const definition = props?.['definition']
     if (isRecord(definition) && definition['name'] === name && typeof definition['scope'] === 'string') {
