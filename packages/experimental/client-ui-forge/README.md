@@ -171,6 +171,6 @@ None for a new worktree, as its notice belongs to the first request of the Sessi
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-None.
+The [local diff tests](tests/local-head.host.spec.ts) use a separate Git repository for each worktree path containing a newline. A truncated path can point inside the Session checkout or into a different repository on a branch of the same name. Neither directory may supply uncommitted changes for the requested branch.
 
 </details>

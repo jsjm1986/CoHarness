@@ -171,6 +171,6 @@ Session 在所创建的 worktree 中工作时，`localDiff` 在变基后跟踪�
 <details>
 <summary>维护者的工作上下文——点击展开</summary>
 
-无。
+[本地差异测试](tests/local-head.host.spec.ts)为每个路径含换行符的工作树场景单独创建 Git 仓库。截断后的路径可能落在当前会话的工作树内，也可能指向另一仓库的同名分支。两处目录中的未提交改动都不能计入所请求分支的差异。
 
 </details>

@@ -305,28 +305,26 @@ describe('forgePanel local changes of a branch a worktree has checked out', () =
   })
 
   // A directory's name cannot hold a line break on Windows.
-  it.skipIf(process.platform === 'win32')('reads the branch from its commits unless the listed directory holds a checkout of it', async () => {
-    const { root, repo } = await project()
-    // Git's listing ends each of these paths at the line break: at a missing directory, at one outside every
-    // checkout, and at one inside the Session's checkout, which holds `main`.
-    await git(repo, 'worktree', 'add', '--quiet', '-b', 'missing', join(root, 'missing\nx'))
-    await git(repo, 'worktree', 'add', '--quiet', '-b', 'plain', join(root, 'plain\nx'))
-    await mkdir(join(root, 'plain'))
-    await git(repo, 'worktree', 'add', '--quiet', '-b', 'inside', join(repo, 'inside\nx'))
-    await mkdir(join(repo, 'inside'))
-    // And at another repository that has a branch of the same name checked out.
-    await git(repo, 'worktree', 'add', '--quiet', '-b', 'shared', join(root, 'other\nx'))
-    const other = await repository(root, 'other')
-    await git(other, 'checkout', '--quiet', '-b', 'shared')
-    await writeFile(join(other, 'elsewhere.txt'), 'elsewhere\n')
-    const opened = await open(repo)
-    const { forgePanel } = opened.ctx
-
-    for (const branch of ['missing', 'plain', 'inside', 'shared']) {
+  it.skipIf(process.platform === 'win32').each(['missing', 'plain', 'inside', 'shared'] as const)(
+    'reads commits when the listed directory does not hold the checkout of %s',
+    async (branch) => {
+      const { root, repo } = await project()
+      // The line-oriented listing ends at the newline. Its prefix can even identify a
+      // different repository with a branch of the same name.
+      const prefix = join(branch === 'inside' ? repo : root, branch === 'shared' ? 'other' : branch)
+      await git(repo, 'worktree', 'add', '--quiet', '-b', branch, prefix + '\nx')
+      if (branch === 'plain' || branch === 'inside') await mkdir(prefix)
+      if (branch === 'shared') {
+        const other = await repository(root, 'other')
+        await git(other, 'checkout', '--quiet', '-b', branch)
+        await writeFile(join(other, 'elsewhere.txt'), 'elsewhere\n')
+      }
+      const opened = await open(repo)
+      const { forgePanel } = opened.ctx
       const head = `refs/heads/${branch}`
       const diff = await forgePanel.localDiff(opened.session, whole(head), signal)
-      expect([paths(diff), diff.worktree], branch).toEqual([[], undefined])
-      await expect(forgePanel.localDiff(opened.session, { kind: 'unstaged', head }, signal), branch).rejects.toMatchObject({ code: 'forgePanel/no-working-tree' })
-    }
-  })
+      expect([paths(diff), diff.worktree]).toEqual([[], undefined])
+      await expect(forgePanel.localDiff(opened.session, { kind: 'unstaged', head }, signal)).rejects.toMatchObject({ code: 'forgePanel/no-working-tree' })
+    },
+  )
 })
