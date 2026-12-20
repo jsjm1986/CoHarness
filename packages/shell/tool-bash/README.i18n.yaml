@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/shell/tool-bash/README.md
 document:
-  en: 233c505c4582dcc5d4ef451d97af824fa187403c
-  zh: d7a49a29478f056fb3766ab4ecc2d1084f5a8d3f
+  en: 603d0c3bbd4dfdd165ac13ca0368f130a1abc6e7
+  zh: 359fff78bf502648f77f22f2ab48d099e87fc11d
 /:
   en: 78c0da0038836590
   zh: 61495d48365178df
@@ -21,14 +21,14 @@ document:
   en: 0b27734b46fbf7ef
   zh: 6f0b77578ed0afa8
 /deepseek-ai-dsh-tool-bash/tools/bash:
-  en: 45848081545534ec
-  zh: 8eeaf8a6556c81f7
+  en: e437b01b2eb9dd55
+  zh: 55155f087a586e6f
 /deepseek-ai-dsh-tool-bash/tools/managed-shell-environment:
   en: 66f9ea403b117129
   zh: 51d7e376d2c4ad2f
 /deepseek-ai-dsh-tool-bash/ui-presentation:
-  en: 8d76fbfed1e3fe8b
-  zh: 2b2b37db060ff4f1
+  en: 0e73ac204d722545
+  zh: 9ead1ff48b826a97
 /deepseek-ai-dsh-tool-bash/the-tool-builds-its-request-from-named-args-only:
   en: 03242793cb11115d
   zh: a7d4b9b98ca23e79

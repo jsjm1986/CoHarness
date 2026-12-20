@@ -39,7 +39,7 @@ The plugin also contributes the `tool:bash` prompt section (order 105): check th
 
 | Arg | Type | Notes |
 |---|---|---|
-| `description` | string (required) | One-line, active-voice summary of the command (5-10 words), for UI/log display only — no effect on execution. The schema lists it before `command` and asks the model to emit it first; this guides streaming presentation without enforcing JSON member order. |
+| `description` | string (required in the model schema) | The schema asks the model to emit a 5–10 word, active-voice label before `command`. At execution time either order is valid and the label may be omitted. A supplied label must be a nonblank string. |
 | `command` | string (required) | Run via `bash -c`. No state persists between calls — use `workdir`, not `cd`. |
 | `timeoutMs` | number | Timeout override in milliseconds. The executor applies its configured default and cap. |
 | `workdir` | string | Working directory for this call. Defaults to the Session's current working directory (`ctx.workingDirectory`) so each session runs in its own workspace; a relative `workdir` is resolved against that same directory. |
@@ -64,7 +64,7 @@ The producer also supplies the exact and root tool-call ids to the job registry 
 <a id="ui-presentation"></a>
 ## UI presentation
 
-The tool owns its `presentCall`/`presentResult` render intent. A foreground call is a terminal card carrying command, description, cwd, output, and parsed exit status. Because the card shows the exit as its own pill, the `[exit code: N]` / `[killed by signal: …]` marker the parse consumes leaves the output; every other marker (truncation, timeout, sandbox) stays in it. A background start is a generic execute card because it returns only a job id; the generic `job_*` tools own their own cards. These presenters are pure and replay-safe.
+The tool owns its `presentCall`/`presentResult` render intent. A foreground call is a terminal card carrying the command, any supplied description, cwd, output, and parsed exit status. Because the card shows the exit as its own pill, the `[exit code: N]` / `[killed by signal: …]` marker the parse consumes leaves the output; every other marker (truncation, timeout, sandbox) stays in it. A background start returns a job id. Its generic execute card omits the label block when the caller provides no description. The generic `job_*` tools own their own cards. These presenters are pure and replay-safe.
 
 <a id="the-tool-builds-its-request-from-named-args-only"></a>
 ## The tool builds its request from named args only

@@ -36,7 +36,7 @@ const silentReader = { readFrom: (fromByte: number) => ({ text: '', nextOffset: 
 const testToolSignal = new AbortController().signal
 
 /** Use the newest id returned by the real registry, including settled jobs. */
-function currentId(ctx: Context, owner?: Agent): string {
+function currentId(ctx: Context, owner?: Agent) {
   const id = ctx.jobs.list(owner?.id).at(-1)?.id
   if (id === undefined) throw new Error('background job was not registered')
   return id
@@ -349,7 +349,7 @@ describe('bash tool', () => {
   it.each([
     [{}, /missing required property "command"/],
     [{ command: 42, description: 'd' }, /"command" must be a string/],
-    [{ command: 'x' }, /missing required property "description"/],
+    [{ command: 'x', description: null }, /"description" must be a string/],
     [{ command: 'x', description: 7 }, /"description" must be a string/],
     [{ command: 'x', description: 'd', timeoutMs: 'soon' }, /"timeoutMs" must be a number/],
     [{ command: 'x', description: 'd', workdir: 7 }, /"workdir" must be a string/],
@@ -391,7 +391,7 @@ describe('bash tool', () => {
   it.each([
     ['foreground-only', setup],
     ['job-backed', setupWithJobs],
-  ] as const)('requests description before command in the %s schema', async (_mode, setupContext) => {
+  ] as const)('requires description before command in the %s schema but runs without it', async (_mode, setupContext) => {
     const ctx = await setupContext()
     try {
       const schema = ctx.tools.schemas().find(tool => tool.name === 'bash')!
@@ -399,6 +399,67 @@ describe('bash tool', () => {
         .toEqual(['description', 'command'])
       expect(schema.parameters).toHaveProperty('required', ['description', 'command'])
       expect(schema.description).toContain('Provide `description` before `command` in the arguments.')
+
+      const args = { command: 'printf ok' }
+      const result = await call(ctx, 'bash', args)
+      expect(text(result)).toBe('ok')
+      const bash = ctx.tools.get('bash')!
+      expect(bash.presentCall?.(args)).toStrictEqual({ card: 'terminal', title: args.command })
+      expect(bash.presentResult?.(args, result)).toEqual({ card: 'terminal', output: 'ok', exitCode: 0 })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('preserves caller cancellation during launch without a description', async () => {
+    const ctx = await setup()
+    const controller = new AbortController()
+    try {
+      vi.spyOn(ctx.shell, 'execute').mockImplementationOnce((spec) => {
+        controller.abort()
+        return Promise.reject(spec.signal?.reason)
+      })
+      const result = await executeToolFixture(ctx, {
+        name: 'bash', callId: ToolCallId('cancel-launch'), arguments: { command: 'pwd' }, signal: controller.signal,
+      })
+      expect(result.error?.info).toMatchObject({ name: 'AbortError', code: TOOL_ABORTED })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('reports a job stopped before its descriptionless command could spawn', async () => {
+    const { ctx, bash } = await setupSandboxed()
+    try {
+      const preparing = Promise.withResolvers<undefined>()
+      vi.spyOn(bash, 'execute').mockImplementationOnce(spec => new Promise((_resolve, reject) => {
+        spec.signal?.addEventListener('abort', () => { reject(new Error('preparation stopped')) }, { once: true })
+        preparing.resolve(undefined)
+      }))
+      const pending = call(ctx, 'bash', { command: 'pwd' })
+      await preparing.promise
+      ctx.jobs.kill(currentId(ctx), undefined, 'stop before spawn')
+      const result = await pending
+      expect(result.isError).toBe(true)
+      expect(text(result)).toContain('stop before spawn')
+      expect(ctx.jobs.list()).toEqual([])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps a failed foreground result visible when the command omitted its description', async () => {
+    const { ctx, bash } = await setupSandboxed()
+    try {
+      const execute = bash.execute.bind(bash)
+      vi.spyOn(bash, 'execute').mockImplementationOnce(async spec => ({
+        ...await execute(spec),
+        result: () => Promise.reject(new Error('cannot read command output')),
+      }))
+      const result = await call(ctx, 'bash', { command: 'pwd' })
+      expect(result.isError).toBe(true)
+      expect(text(result)).toContain('cannot read command output')
+      expect(ctx.jobs.list()).toEqual([])
     } finally {
       await ctx.fiber.dispose()
     }
@@ -728,7 +789,7 @@ describe('sandbox escalation through the generic task producer', () => {
     expect(properties['sandbox_permissions']?.description).toContain('asks the user for approval')
 
     for (const args of [
-      { command: 'true', description: 'd', sandbox_permissions: 'workspace-write' },
+      { command: 'true', sandbox_permissions: 'workspace-write' },
       { command: 'true', description: 'd', justification: 'why' },
       { command: 'true', description: 'd', sandbox_permissions: 'workspace-write', justification: ' ' },
     ]) {
@@ -1303,11 +1364,21 @@ describe('tool-owned UI presentation (presentCall / presentResult)', () => {
     })).toBeUndefined()
   })
 
-  it('presentCall validates softly: malformed args (missing required description) return undefined, never throw', async () => {
+  it('shows a background command without a description block when omitted', async () => {
+    const ctx = await setupWithJobs()
+    try {
+      expect(ctx.tools.get('bash')?.presentCall?.({ command: 'ls', run_in_background: true }))
+        .toStrictEqual({ card: 'generic', title: 'ls', kind: 'execute', rawInput: 'ls' })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('presentCall returns undefined for a missing command', async () => {
     const ctx = await setup()
     // `defineTool` soft-validates replayed logged args before presentation. Invalid shapes return
     // undefined for generic UI rendering rather than throwing; `presentCall` accepts `unknown`.
-    expect(ctx.tools.get('bash')?.presentCall?.({ command: 'ls' })).toBeUndefined()
+    expect(ctx.tools.get('bash')?.presentCall?.({ description: 'List files' })).toBeUndefined()
   })
 })
 
