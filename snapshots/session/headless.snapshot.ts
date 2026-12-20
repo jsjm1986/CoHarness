@@ -1255,12 +1255,14 @@ describe('headless recorded-session snapshots', () => {
           prepare: async (cwd) => {
             if (scenario.manifest.workspace?.parent === 'outside-temp') assertWorkspaceOutsideTemp(cwd)
             await mkdir(join(cwd, patchRoot), { recursive: true })
+            // pnpm can also resolve these packages through NODE_PATH. Let patch materialization
+            // verify that any second resolution points to the same workspace directory.
+            await installScenarioPackages(scenario.name, cwd)
             patchSources.forEach((source, index) => {
               if (source.endsWith('.snapshot.yml')) {
                 materializeProfilePatch(source, cwd, 'headless', join(cwd, patchRoot), index)
               }
             })
-            await installScenarioPackages(scenario.name, cwd)
             if (scenario.name === 'plugin-manager-mcp') {
               const profileDir = join(cwd, '.dsh/profiles/headless')
               await mkdir(profileDir, { recursive: true })
