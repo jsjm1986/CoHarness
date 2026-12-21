@@ -1075,6 +1075,42 @@
       }
     },
     {
+      "name": "wait_threads",
+      "description": "Wait for any of up to eight recently contacted chats to finish, stop or need approval or user input. Use the exact original chat: or queue: address. Returns status only. A reply arrives separately. Use timeoutMs 0 for an immediate snapshot. Omit finished targets from the next wait.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "threadId": {
+                  "type": "string",
+                  "description": "Original chat: or queue: address from send_message."
+                },
+                "afterCursor": {
+                  "type": "string",
+                  "description": "Previous status cursor for this same task."
+                }
+              },
+              "required": [
+                "threadId"
+              ]
+            }
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "description": "0 for a snapshot, otherwise up to 120000 ms. Defaults to 120000."
+          }
+        },
+        "required": [
+          "targets"
+        ]
+      }
+    },
+    {
       "name": "web_fetch",
       "description": "Fetch the content of a specific HTTP(S) URL and return it decoded to text.",
       "parameters": {
