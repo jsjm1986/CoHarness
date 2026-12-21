@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Seat-bound disclosure generation semantics: local toggles, one shared reset. */
 import { afterEach, describe, expect, it } from 'vitest'
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { bindDisclosure, bindDisclosureReset, useDisclosure } from '../src/client/chat/use-disclosure.ts'
 import type { UseDisclosure } from '../src/client/contract/slots.ts'
@@ -33,6 +33,16 @@ describe('useDisclosure', () => {
     expect(row.getAttribute('aria-expanded')).toBe('false')
     fireEvent.doubleClick(row)
     expect(row.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('keeps an explicit close idempotent within the same fold generation', () => {
+    const { result } = renderHook(() => useDisclosure(3))
+    act(() => { result.current.setExpanded(true) })
+    expect(result.current.expanded).toBe(true)
+    act(() => { result.current.setExpanded(false) })
+    expect(result.current.expanded).toBe(false)
+    act(() => { result.current.setExpanded(false) })
+    expect(result.current.expanded).toBe(false)
   })
 
   it('keeps each bound invocation independent while one reset collapses all', () => {
