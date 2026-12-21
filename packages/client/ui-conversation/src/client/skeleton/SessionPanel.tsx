@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { IconChecklistOutline14, IconCloseOutline16, IconCopyOutline16, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import { parseClientSessionKey } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ConversationSessionHeaderSlotProps } from '../contract/slots.ts'
-import type { SessionPanelActivityItem as Item } from './activities.ts'
+import type { SessionPanelActivityItem as Item } from '../panel/activities.ts'
 import css from './SessionPanel.module.css'
 
 type Props = Pick<ConversationSessionHeaderSlotProps, 'sessionId' | 'useSessions' | 't' | 'compact' | 'open'>

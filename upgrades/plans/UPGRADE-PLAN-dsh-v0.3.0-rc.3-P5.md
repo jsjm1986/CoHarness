@@ -33,7 +33,7 @@
 
 | 台账条目 | 主题 | 本地实现与证据 |
 | --- | --- | --- |
-| 3.05、3.63、6.12、7.03、8.04、8.137、9.04 | 会话状态分区和停靠、状态包与面板接口、收起时的状态计数、状态面板折叠与详情、面板意外展开 | ui-conversation/src/client/panel/SessionPanel.tsx、activities.ts 与 chat/ChatView.tsx，session-panel.client.spec.tsx、reference-composer.e2e.ts。以现有会话插件提供 ctx.sessionPanelActivities，分组、活动与等待计数、折叠排序、详情、对提供 onStop 的扩展项二次确认停止和会话 ID。首次收起，宽栏恢复本人的停靠偏好，窄栏仅显式临时打开。服务更新不主动弹出面板。 |
+| 3.05、3.63、6.12、7.03、8.04、8.137、9.04 | 会话状态分区和停靠、状态包与面板接口、收起时的状态计数、状态面板折叠与详情、面板意外展开 | ui-conversation/src/client/skeleton/SessionPanel.tsx、panel/activities.ts 与 chat/ChatView.tsx，session-panel.client.spec.tsx、reference-composer.e2e.ts。以现有会话插件提供 ctx.sessionPanelActivities，分组、活动与等待计数、折叠排序、详情、对提供 onStop 的扩展项二次确认停止和会话 ID。首次收起，宽栏恢复本人的停靠偏好，窄栏仅显式临时打开。服务更新不主动弹出面板。 |
 | 3.06、8.05 | 未读与侧栏状态 | runtime/src/client/sessions/{reading,manager,service,pool,lineage}.ts、ui-workspace 的会话行与菜单。按已验证主体、项目和运行时记录已读水位、未读与失败状态。双方有可见内容水位时忽略仅修改元数据造成的时间变化。未建立身份或存储不可用时只保存在内存中。打开、切换、手动标记、首次同步和重连场景见 session-reading.client.spec.ts 与 manager、sessions-service、session-pool。 |
 | 3.12 | 子会话历史分隔 | ui-conversation/src/client/conversation-nodes/inherited-history.ts、MessageItem.tsx。恢复最近一次 session/end-seed 边界，前置更早历史后不重复插入。见 conversation-node-definitions.client.spec.ts、seeded-history.e2e.ts。 |
 | 3.19、5.36、7.09、8.47、8.69 | 长历史与大表格渲染、宽表格和图片间距、宽表格布局约束 | ui-conversation 的 ChatView 分页和滚动锚点、AssistantMarkdown.module.css 与 ui-primitives 的 MarkdownText.module.css。超宽表格由本栏原生滚动，图片保持块间距。见 chat-view.client.spec.tsx 和 composer-draft-scroll、lossless-history-wire、markdown-wide-table、markdown-images 浏览器回放。 |

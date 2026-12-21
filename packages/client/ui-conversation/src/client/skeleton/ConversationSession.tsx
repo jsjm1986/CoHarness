@@ -1,7 +1,7 @@
 /** Strict per-session header/body content inserted into the resident conversation layout. */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
-import { SessionPanel } from '../panel/SessionPanel.tsx'
+import { SessionPanel } from './SessionPanel.tsx'
 import { createPortal } from 'react-dom'
 import type { CSSProperties } from 'react'
 import clsx from 'clsx'

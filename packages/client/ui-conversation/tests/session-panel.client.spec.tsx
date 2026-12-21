@@ -5,7 +5,7 @@ import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-tes
 import { createSnapshotStore, type SessionId, type SessionListState } from '@deepseek-ai/dsh-client-runtime/client'
 import { en as common } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { en } from '../src/client/locales.ts'
-import { SessionPanel } from '../src/client/panel/SessionPanel.tsx'
+import { SessionPanel } from '../src/client/skeleton/SessionPanel.tsx'
 import { SessionPanelActivityHub, type SessionPanelActivityItem } from '../src/client/panel/activities.ts'
 
 const sid = 'active' as SessionId
