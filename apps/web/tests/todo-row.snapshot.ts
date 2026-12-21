@@ -41,18 +41,19 @@ function todoShape(row: Element, panel: Element): string {
 }
 
 describe('assembled todo surfaces', () => {
-  it('renders the parallel plan as a row summary, a separate active count, and the dock plan strip', async () => {
+  it('keeps the active count visible and shows additions once history confirms the initial plan', async () => {
     mountAssembledApp()
 
     const tree = await screen.findByRole('tree', { name: 'Sessions' }, { timeout: 10_000 })
     fireEvent.click(await within(tree).findByText('Fixture 历史会话'))
     // The todo turn is the fixture's last, so wait for its keyed row rather
     // than for chat content in general.
-    const row = await waitFor(() => {
+    const todoRow = (): Element => {
       const found = document.querySelector('[data-tool="todo_write"]')
-      expect(found).not.toBeNull()
-      return found!
-    }, { timeout: 10_000 })
+      if (found === null) throw new Error('missing todo_write row')
+      return found
+    }
+    const row = await waitFor(todoRow, { timeout: 10_000 })
     // The panel is the standing plan the turn's `todo/write` event feeds; it
     // mounts above the composer, outside the row, and starts collapsed — its
     // list only exists once expanded.
@@ -61,7 +62,14 @@ describe('assembled todo surfaces', () => {
     if (toggle === null) throw new Error('the plan strip must expose its expand toggle')
     if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle)
 
-    const shape = todoShape(row, panel)
+    // The running tail cannot rule out an earlier write. Reading from the
+    // first turn establishes that this call added all four items.
+    expect(todoShape(row, panel).split('\n')).toContain('suffix=+1')
+    fireEvent.click(await screen.findByLabelText('Jump to turn 0', { selector: 'button' }, { timeout: 10_000 }))
+    await waitFor(() => {
+      expect(document.querySelector('[data-turn-tail="0"]')).not.toBeNull()
+    }, { timeout: 10_000 })
+    const shape = todoShape(todoRow(), screen.getByTestId('todo-panel'))
     if (REFRESHING_GOLDEN) {
       mkdirSync(dirname(EXPECTED), { recursive: true })
       writeFileSync(EXPECTED, shape)

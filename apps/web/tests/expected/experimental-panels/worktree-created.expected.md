@@ -10,7 +10,6 @@
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"
   - img
-- button "Analysis completed"
 - paragraph: The new worktree is ready for its first message.
 - button "Copy":
   - img
