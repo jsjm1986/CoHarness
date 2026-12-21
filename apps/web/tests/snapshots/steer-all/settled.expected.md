@@ -19,7 +19,7 @@
   - img
 - status: Completed
 - "button \"Completed in {{duration}}\" [disabled]"
-- button "Asked questions"
+- button "Asked questions" [expanded]
 - button "Context injection runtime-context":
   - img
   - img

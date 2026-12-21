@@ -17,6 +17,20 @@ it('reviews the latest bundled PostgreSQL migration before exporting a recovery 
   expect(GOVERNANCE_REBUILD_SCHEMA_VERSION).toBe(Number(latest?.slice(0, 3)))
 })
 
+it('keeps canonical verification at 161 and restores coding view preferences only from 162', () => {
+  const coding = '4cc363f4e77fc5d846ffdbc8fa98e20f6090455f1064a26208d8aeadeccd2891'
+  const verification = 'a1faedd67c4d3bdb5667cb81bb3e0ed6702cce5e25820dfebb3a008874acd4dd'
+  expect(governanceRebuildInventory(161, verification)?.digest).toBe('c73b3624785439676daf454d0083eb3a2fa7c9cabb19592307d2adfd1ee914f0')
+  expect(governanceRebuildInventory(161, coding)).toBeUndefined()
+  expect(governanceRebuildInventory(162, verification)).toBeUndefined()
+  expect(governanceRebuildInventory(162, coding)).toBe(governanceRebuildInventory(162))
+  for (const column of ['coding_view_enabled', 'coding_view_migrated_at']) {
+    expect(governanceRebuildSafeColumns('user_preferences', 160)).not.toContain(column)
+    expect(governanceRebuildSafeColumns('user_preferences', 161)).not.toContain(column)
+    expect(governanceRebuildSafeColumns('user_preferences', 162)).toContain(column)
+  }
+})
+
 it('distinguishes the two 160 inventories by the SQL checksum and rejects an unknown fork', () => {
   const verifier = governanceRebuildInventory(160, 'a1faedd67c4d3bdb5667cb81bb3e0ed6702cce5e25820dfebb3a008874acd4dd')
   expect(verifier?.digest).toBe('c726eea3a97c280d5ebc8b673b9cc04e3ba4732018f89537a22a43e5ef7d6b44')

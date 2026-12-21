@@ -263,6 +263,21 @@ async function openScopePage(page: Page) {
   return scopePage
 }
 
+async function readOnlyCodingView(page: Page): Promise<void> {
+  await page.route(/\/api\/settings\.describe(?:\?.*)?$/, async (route) => {
+    const response = await route.fetch()
+    const body = await response.json() as {
+      result: { value: { namespaces: { ns: string; value: { enabled: boolean }; user: { enabled?: boolean }; writable: boolean }[] } }
+    }
+    const view = body.result.value.namespaces.find(entry => entry.ns === 'ui-settings')
+    if (view === undefined) throw new Error('Missing coding view preference')
+    view.value.enabled = false
+    view.user = { enabled: false }
+    view.writable = false
+    await route.fulfill({ response, json: body })
+  })
+}
+
 async function openSeededSession(page: Page, scaffold: WebScaffold, runtimeId?: string): Promise<void> {
   if (runtimeId === undefined) {
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
@@ -883,24 +898,69 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
     await compareWorkflowGolden(HEADER_GEOMETRY_EXPECTED, renderHeaderGeometry(metrics), MODE)
   }, 60_000)
 
+  it('saves a personal coding view in a read-only project and restores the trajectory after reload', async () => {
+    page = await newWorkflowPage(browser)
+    tripwire = watchConsole(page)
+    await mockGateway(page, 'ro')
+    await readOnlyCodingView(page)
+    let enabled = false
+    let revision = 3
+    const writes: unknown[] = []
+    await page.route('**/account/api/preferences', async (route) => {
+      const request = route.request()
+      if (request.method() === 'PATCH') {
+        const body = request.postDataJSON() as { value: boolean }
+        writes.push(body)
+        enabled = body.value
+        revision++
+      }
+      const values = {
+        locale: { preference: 'en' }, 'ui-theme': { preference: 'system' },
+        'ui-conversation': { busyEnter: 'queue' }, 'ui-settings': { enabled },
+      }
+      await route.fulfill({ json: { revision, migrated: false, values, overrides: values } })
+    })
+    await openSeededSession(page, scaffold)
+    const settings = page.getByRole('button', { name: 'Settings', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
+    const toggle = dialog.getByRole('switch', { name: 'Show coding view', exact: true })
+    const trajectory = page.getByRole('tab', { name: 'Trajectory', exact: true })
+    await settings.click()
+    await expect.poll(() => toggle.isEnabled()).toBe(true)
+    expect(await toggle.getAttribute('aria-checked')).toBe('false')
+    await toggle.click()
+    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true')
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    await trajectory.waitFor()
+    const warnings = tripwire.warnings.length
+    await page.reload({ waitUntil: 'load' })
+    await page.getByText('DONE', { exact: true }).waitFor()
+    await trajectory.waitFor()
+    acknowledgeReloadConnectionLoss(tripwire, warnings)
+    await trajectory.click()
+    await page.getByLabel('Trajectory timeline').waitFor()
+    await settings.click()
+    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('true')
+    await toggle.click()
+    await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false')
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    await trajectory.waitFor({ state: 'hidden' })
+    await page.getByLabel('Trajectory timeline').waitFor({ state: 'hidden' })
+    await page.getByText('DONE', { exact: true }).waitFor()
+    expect(writes).toEqual([true, false].map((value, index) => ({
+      namespace: 'ui-settings', field: 'enabled', operation: 'set', value, expectedRevision: 3 + index,
+    })))
+    await page.getByText('PTC mode', { exact: true }).waitFor()
+  }, 60_000)
+
   it('switches modes for a new project session with a read-only, disabled coding view', async () => {
     page = await newWorkflowPage(browser)
     tripwire = watchConsole(page)
     await mockGateway(page, 'rw')
-    let described = false
-    await page.route(/\/api\/settings\.describe(?:\?.*)?$/, async (route) => {
-      const response = await route.fetch()
-      const body = await response.json() as {
-        result: { value: { namespaces: { ns: string; value: { enabled: boolean }; user: { enabled?: boolean }; writable: boolean }[] } }
-      }
-      const view = body.result.value.namespaces.find(entry => entry.ns === 'ui-settings')
-      if (view === undefined) throw new Error('Missing coding view preference')
-      view.value.enabled = false
-      view.user = { enabled: false }
-      view.writable = false
-      described = true
-      await route.fulfill({ response, json: body })
-    })
+    await readOnlyCodingView(page)
+    const describe = page.waitForResponse(response => new URL(response.url()).pathname === '/api/settings.describe')
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.getByRole('button', { name: 'Switch personal or project scope' }).waitFor()
     const before = new Set(scaffold.ctx.agents.list().map(agent => agent.session.id))
@@ -910,7 +970,7 @@ describe.skipIf(MODE === 'record')('web e2e: project collaboration controls', ()
     const sessionId = created()!.session.id
     await expect.poll(() => page!.evaluate(() => localStorage.getItem('dsh.sessions.current')))
       .toContain(sessionId)
-    await expect.poll(() => described).toBe(true)
+    await describe
     await page.getByRole('button', { name: 'Standard mode', exact: true }).click({ timeout: 15_000 })
     await page.getByRole('menuitem', { name: /^Minimal mode/ }).click()
     await expect.poll(() => {

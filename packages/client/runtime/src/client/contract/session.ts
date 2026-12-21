@@ -90,7 +90,8 @@ export interface ISession {
   /** Whether this target acknowledges a prompt only after durable admission. */
   readonly hasDurableAdmission?: () => boolean
   readonly beginSubmission?: (input: BeginSubmissionInput) => SubmissionHandle
-  /** Read the complete turn owning a call without changing the visible history window.
+  /** Read the complete turn owning a call independently of the visible window.
+   * A lost session or denied read withdraws that window and its retained tail.
    * @param callId - durable root or nested Tool call identity.
    * @param signal - cancellation owned by the detail reader.
    * @returns independently assembled chat nodes; missing calls produce an empty snapshot.
@@ -139,14 +140,14 @@ export interface ISession {
   rename(title: string, options?: { preserveForkNumber?: boolean }): Promise<RpcResult<{ title: string; seq: number }>>
   /**
    * Extend the history window backwards (older messages pagination).
-   * The staged live session may perform the same operation in the background;
-   * callers must treat this as a best-effort window update, not a model-turn
-   * barrier. Failures retain the current nodes and leave the tail pageable.
-   * @returns completion; failures are reflected by the unchanged snapshot.
+   * Usable while a turn is running. Transient errors retain the current nodes
+   * and set historyLoadFailed for retry. Loss of access withdraws the window.
+   * @returns completion of the page request, if any.
    */
   loadOlder(): Promise<void>
   /**
-   * Materialize older pages until an indexed turn-start sequence is resident.
+   * Materialize older pages toward an indexed turn-start sequence. Each request
+   * reads a bounded batch, with a smaller bound while a turn runs.
    * Optional for lightweight external session doubles; the built-in Session
    * implements it for navigation markers that are outside the current tail.
    * @param targetSeq - durable turn-start sequence from the history index.
@@ -157,8 +158,9 @@ export interface ISession {
    * Download omitted historical `assistant/attempt` events for the installed
    * window. Trajectory and inspect handoff call this; Chat does not. No-op
    * when the window already has detail.
-   * @returns when the current range is seq-complete, or when a fill request
-   *   fails (the conversation-tier snapshot remains).
+   * Transient failures keep the conversation available for a retry. A lost
+   * session or denied read withdraws the window and its retained tail.
+   * @returns when the fill settles or the window has been withdrawn.
    */
   ensureHistoryDetail(): Promise<void>
   /**

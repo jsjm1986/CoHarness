@@ -173,6 +173,27 @@ export interface SessionHistoryIndex {
   truncated: boolean
 }
 
+interface HistoryExcerpt {
+  /** Durable message position. The original row replaces this excerpt once it is in range. */
+  seq: number
+  /** Plain text for display only, bounded to 240 Unicode code points. */
+  text: string
+}
+
+/** Positions and display-only excerpts of an open turn and its immediate predecessor. */
+export interface HistoryContext {
+  turn: number
+  startSeq: number
+  prompt?: HistoryExcerpt
+  previous?: {
+    turn: number
+    startSeq: number
+    endSeq: number
+    prompt?: HistoryExcerpt
+    response?: HistoryExcerpt
+  }
+}
+
 /**
  * The projection baseline riding the history tail page: one synchronous cut
  * over every registered projection unit, read from the registry's watermark
@@ -184,6 +205,10 @@ export interface SessionHistoryIndex {
  * is unmounted).
  */
 export interface SessionProjectionsBlock {
+  /** Optional excerpts on an authorized conversation tail. Never sent on the list or live feed. */
+  historyContext?: HistoryContext
+  /** Host wall time sampled for an open turn when sending a history reply. Never cached with the projection. */
+  serverNow?: number
   /** Seq of the last event the values reflect; -1 for an empty log. */
   asOfSeq: number
   /** Whole current value per registered projection key. */

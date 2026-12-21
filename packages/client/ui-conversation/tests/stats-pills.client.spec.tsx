@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Session statistics pills: token/cache totals and time details stay visible in the composer dock. */
-import { afterEach, describe, expect, it } from 'vitest'
-import { fireEvent, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { ConversationSnapshot, SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import { conversationSnapshot } from '@deepseek-ai/dsh-client-test-runtime'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
@@ -10,7 +10,7 @@ import { StatsPills, type StatsPillsProps } from '../src/client/chat/StatsPills.
 import { en } from '../src/client/locales.ts'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
-afterEach(() => { document.body.innerHTML = '' })
+afterEach(cleanup)
 
 const SID = 'stats-pills-session' as SessionId
 const t = makeTranslate(en, commonEn)
@@ -24,8 +24,9 @@ function renderPills(
   values: Record<string, unknown>,
   nodes: ConversationSnapshot['nodes'] = [],
   performanceUsage: 'compact' | 'detailed' = 'detailed',
+  live: Partial<ConversationSnapshot> = {},
 ) {
-  const current = snapshot(nodes)
+  const current = { ...snapshot(nodes), ...live }
   const useSession: StatsPillsProps['useSession'] = selector => selector(current)
   const useProjection = ((key: string) => values[key]) as StatsPillsProps['useProjection']
   const usePerformanceUsage: StatsPillsProps['usePerformanceUsage'] = selector => selector(performanceUsage)
@@ -89,7 +90,53 @@ describe('StatsPills', () => {
     expect(view.container.querySelector('[data-composer-stats]')).toBeNull()
   })
 
-  it('compact mode reduces the row to non-interactive speed and cache-hit figures', () => {
+  it('keeps the first open turn out of the closed counts until the first step finishes', () => {
+    const view = renderPills({
+      turnBoundary: { turn: 1, startSeq: 0, startedAt: 100_000, totalMs: 0 },
+    }, [], 'detailed', { running: true })
+    expect(view.container.querySelector('[data-composer-stats]')).toBeNull()
+  })
+
+  it('offers a completed turn with no counted steps under the statistics label', () => {
+    const view = renderPills({
+      turnBoundary: { turn: 1, startSeq: 0, startedAt: 100_000, endedAt: 110_000, totalMs: 10_000 },
+    })
+    fireEvent.click(view.getByRole('button', { name: 'Session statistics' }))
+    expect(view.getByRole('dialog').textContent).toContain('Total run time10s')
+  })
+
+  it('offers the closed-turn sum in the compact speed pill', () => {
+    const view = renderPills({
+      turnBoundary: { turn: 4, startSeq: 12, startedAt: 90_000, endedAt: 120_000, totalMs: 72_000 },
+      sessionStats: { turns: 4, steps: 8, llmMs: 100, toolMs: 0, ttftSteps: 0, decodeMs: 2_000, decodeTokens: 80 },
+    }, [], 'compact')
+    fireEvent.click(view.getByRole('button', { name: '40 tok/s' }))
+    expect(view.getByRole('dialog').textContent).toContain('Total run time1m 12s')
+  })
+
+  it('includes the active turn only while the statistics dialog is open', () => {
+    vi.useFakeTimers()
+    try {
+      const view = renderPills({
+        turnBoundary: { turn: 2, startSeq: 8, startedAt: 100_000, totalMs: 12_500 },
+      }, [], 'compact', {
+        running: true,
+        hostClock: { serverNow: 142_000, monotonicNow: performance.now(), wallNow: Date.now() },
+      })
+      const anchor = view.getByRole('button')
+      fireEvent.click(anchor)
+      expect(view.getByRole('dialog').textContent).toContain('Total run time54s')
+      act(() => { vi.advanceTimersByTime(500) })
+      expect(view.getByRole('dialog').textContent).toContain('Total run time55s')
+      fireEvent.click(anchor)
+      expect(view.queryByRole('dialog')).toBeNull()
+    } finally {
+      cleanup()
+      vi.useRealTimers()
+    }
+  })
+
+  it('compact mode without host timing keeps speed and cache-hit figures non-interactive', () => {
     const view = renderPills({
       tokenUsage: { uncachedInputTokens: 100, outputTokens: 20, cacheReadTokens: 900, cacheWriteTokens: 0 },
       sessionStats: { turns: 2, steps: 3, llmMs: 61_000, toolMs: 3_000, ttftMs: 400, ttftSteps: 2, decodeMs: 2_000, decodeTokens: 80 },

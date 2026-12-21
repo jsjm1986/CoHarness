@@ -16,6 +16,7 @@ import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 import {
   createSnapshotStore, EMPTY_CONVERSATION_VIEWS, PendingWait,
 } from '@deepseek-ai/dsh-client-runtime/client'
+import type { TurnTiming } from '@deepseek-ai/dsh-agent/types'
 import { RpcId } from '@deepseek-ai/dsh-client-connection/client'
 import type {
   ChatNode, ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, SelectionTarget, UseChatNodeTurnData,
@@ -63,6 +64,10 @@ type RoutedChatNodeOwner = ChatNodeOwnerProps & { readonly node: ChatNode }
 
 /** Mutable detail level consumed by the harness's TurnTail dispatch. */
 let performanceUsageMode: 'compact' | 'detailed' = 'detailed'
+
+function timingSeat(timing: TurnTiming): ChatViewSlotProps['useProjection'] {
+  return (key: string) => key === 'turnBoundary' ? timing : undefined
+}
 
 function snapshotBase(): ConversationSnapshot {
   return {
@@ -464,6 +469,25 @@ function installScrollMetrics(element: HTMLElement, initialHeight: number, clien
   }
 }
 
+/** Keep the same message in flow as pages increase the content above it. */
+function installPrependMetrics(container: HTMLElement, seq: number) {
+  const scroller = container.querySelector('[class*="scroll"]') as HTMLDivElement
+  const current = container.querySelector(`[data-chat-flow-key="fixture:user:${String(seq)}"]`) as HTMLDivElement
+  const metrics = installScrollMetrics(scroller, 800, 200)
+  let offset = 180
+  vi.spyOn(current, 'getBoundingClientRect').mockImplementation(() => {
+    const top = offset - scroller.scrollTop
+    return { top, bottom: top + 40 } as DOMRect
+  })
+  return {
+    scroller,
+    prepend: (height: number) => {
+      offset += height
+      metrics.setHeight(scroller.scrollHeight + height)
+    },
+  }
+}
+
 describe('Focused Chat disclosures', () => {
   const t = makeTranslate(zh, commonZh)
 
@@ -531,6 +555,188 @@ describe('Focused Chat disclosures', () => {
     })
     return new ChatSnapshotBuilder().replace({ nodes: chat.nodes.values(), timeline: chat.timeline })
   }
+
+  const clipped = {
+    running: true,
+    hasMore: true,
+    historyStartSeq: 23,
+    historyContext: {
+      turn: 3, startSeq: 20,
+      prompt: { seq: 21, text: 'Current question' },
+      previous: {
+        turn: 2, startSeq: 10, endSeq: 15,
+        prompt: { seq: 11, text: 'Earlier question' },
+        response: { seq: 14, text: 'Earlier answer' },
+      },
+    },
+  } satisfies Partial<ConversationSnapshot>
+
+  function clippedChat(ended: boolean) {
+    const partial = chatSnapshotFixture({
+      nodes: [toolResult(23, 'work', 'bash', 3)],
+      turnEnds: new Map(ended ? [[3, 25]] : []),
+    })
+    return new ChatSnapshotBuilder().replace({ nodes: partial.nodes.values(), timeline: partial.timeline })
+  }
+
+  function clippedHarness() {
+    const chat = clippedChat(false)
+    const h = makeHarness({ ...clipped, chat })
+    h.props.useProjection = timingSeat({ turn: 3, startSeq: 20 as TurnTiming['startSeq'], startedAt: 1_000, totalMs: 0 })
+    return { ...h, chat }
+  }
+
+  it('replaces only the previews covered by each earlier page, without adding transcript actions', () => {
+    const h = clippedHarness()
+    const view = render(<h.ChatView {...h.props} />)
+    const preview = view.container.querySelector('[data-history-context]')!
+    expect(preview.querySelector('button')).toBeNull()
+    expect(preview.textContent).toBe('上轮提问预览Earlier question上轮回复预览Earlier answer本轮提问预览Current question')
+    const nodes = [assistant(14, 'Earlier answer', 2), user(21, 'Current question')]
+    act(() => { h.set({ historyStartSeq: 14, nodes }) })
+    expect(preview.textContent).toBe('上轮提问预览Earlier question')
+    expect(view.getAllByText('Earlier answer')).toHaveLength(1)
+    expect(view.getAllByText('Current question')).toHaveLength(1)
+    act(() => { h.set({ historyStartSeq: 11, nodes: [user(11, 'Earlier question'), ...nodes] }) })
+    expect(view.container.querySelector('[data-history-context]')).toBeNull()
+    expect(view.getAllByText('Earlier question')).toHaveLength(1)
+  })
+
+  it('keeps the transcript echo until the durable prompt is resident and excludes stale context', () => {
+    const h = clippedHarness()
+    const requestId = RpcId('recovering')
+    const echo = { requestId, placement: 'transcript' as const, time: 1, text: 'Current question', images: [] }
+    act(() => { h.set({ pendingSubmissions: [echo] }) })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.getAllByText('Current question')).toHaveLength(1)
+    expect(view.queryByText('本轮提问预览')).toBeNull()
+    expect(view.getByText('上轮回复预览')).toBeTruthy()
+    const prompt = user(21, 'Current question', { kind: 'user', rpcId: requestId })
+    act(() => { h.set({ historyStartSeq: 20, nodes: [prompt] }) })
+    expect(view.getAllByText('Current question')).toHaveLength(1)
+    act(() => { h.set({ historyContext: { ...clipped.historyContext, startSeq: 19 } }) })
+    expect(view.container.querySelector('[data-history-context]')).toBeNull()
+    act(() => { h.set({ ...clipped, running: false, pendingSubmissions: [] }) })
+    expect(view.container.querySelector('[data-history-context]')).toBeNull()
+  })
+
+  it('retries an indexed partial turn and acknowledges the jump only at the actual prompt', async () => {
+    const h = clippedHarness()
+    h.loadHistoryUntil.mockResolvedValueOnce(false)
+    const { ack, view } = openActivity(h, 22)
+    expect(ack).not.toHaveBeenCalled()
+    act(() => {
+      h.set({
+        chat: h.chat,
+        historyNavigation: {
+          ...historyNavigation,
+          items: markers.map(item => item.turn === 3 ? { ...item, prompt: 'Indexed preview' } : item),
+        },
+      })
+    })
+    const marker = view.getByRole('button', { name: '跳转到第 3 轮' })
+    fireEvent.focus(marker)
+    expect(view.getByRole('tooltip').textContent).toBe('Indexed preview')
+    expect(h.loadHistoryUntil).toHaveBeenCalledExactlyOnceWith(20)
+    expect(ack).not.toHaveBeenCalled()
+    act(() => { h.set({ chat: h.chat, historyLoadFailed: true }) })
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '重试' })) })
+    expect(h.loadHistoryUntil).toHaveBeenCalledTimes(2)
+    expect(ack).not.toHaveBeenCalled()
+    act(() => { h.set({ chat: residentChat(2, 3), historyStartSeq: 10, historyLoadFailed: false }) })
+    await waitFor(() => { expect(ack).toHaveBeenCalledOnce() })
+    expect(marker.getAttribute('aria-current')).toBe('true')
+  })
+
+  it('offers bounded turn recovery without an index and preserves the visible work on failure', async () => {
+    const h = clippedHarness()
+    h.loadHistoryUntil.mockResolvedValue(false)
+    const view = render(<h.ChatView {...h.props} />)
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '补齐本轮' })) })
+    expect(h.loadHistoryUntil).toHaveBeenCalledExactlyOnceWith(20)
+    expect(h.loadOlder).not.toHaveBeenCalled()
+    act(() => { h.set({ chat: h.chat, historyLoadFailed: true }) })
+    expect(view.getByText('未能加载更早的消息')).toBeTruthy()
+    expect(view.getByTestId('tool-seat-work').closest('[hidden]')).toBeNull()
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '重试' })) })
+    expect(h.loadHistoryUntil).toHaveBeenCalledTimes(2)
+    act(() => { h.set({ chat: h.chat, historyLoadFailed: false, historyStartSeq: 19 }) })
+    fireEvent.click(view.getByRole('button', { name: '加载更早' }))
+    expect(h.loadOlder).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    { action: 'Back to bottom', expectedTop: 1_350 - 200 },
+    { action: 'turn completion', expectedTop: 420 - 24 },
+  ])('keeps the intended scroll destination after $action during turn recovery', async ({ action, expectedTop }) => {
+    const h = clippedHarness()
+    const page = Promise.withResolvers<boolean>()
+    h.loadHistoryUntil.mockReturnValue(page.promise)
+    const view = render(<h.ChatView {...h.props} />)
+    const scroller = view.container.querySelector('[class*="scroll"]') as HTMLDivElement
+    const metrics = installScrollMetrics(scroller, 900, 200)
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const top = this.dataset.chatAnchorKey === 'fixture:user:21' ? 420 - scroller.scrollTop : 0
+      return { top, bottom: top + 40 } as DOMRect
+    })
+    try {
+      readerScroll(scroller, 40)
+      fireEvent.click(view.getByRole('button', { name: '补齐本轮' }))
+      act(() => { h.set({ chat: h.chat, loadingOlder: true }) })
+      if (action === 'Back to bottom') {
+        fireEvent.click(view.getByLabelText('回到底部'))
+        expect(scroller.scrollTop).toBe(700)
+      } else {
+        act(() => { h.set({ running: false, chat: clippedChat(true) }) })
+        expect(scroller.scrollTop).toBe(40)
+      }
+      metrics.setHeight(1_350)
+      await act(async () => {
+        h.set({ chat: residentChat(2, 3), running: false, historyStartSeq: 10, loadingOlder: false })
+        page.resolve(true)
+      })
+      expect(h.loadHistoryUntil).toHaveBeenCalledExactlyOnceWith(20)
+      expect(scroller.scrollTop).toBe(expectedTop)
+    } finally {
+      rect.mockRestore()
+    }
+  })
+
+  it('retries one page without turn seeking and keeps the reader on the same row', () => {
+    const h = clippedHarness()
+    delete h.props.loadHistoryUntil
+    h.set({ nodes: [user(23, '当前')], historyLoadFailed: true })
+    const view = render(<h.ChatView {...h.props} />)
+    const { scroller, prepend } = installPrependMetrics(view.container, 23)
+    readerScroll(scroller, 80)
+    expect(h.loadOlder).not.toHaveBeenCalled()
+    fireEvent.click(view.getByRole('button', { name: '重试' }))
+    expect(h.loadOlder).toHaveBeenCalledOnce()
+    prepend(300)
+    act(() => {
+      h.set({ nodes: [user(21, 'Current question'), user(23, '当前')], historyLoadFailed: false, historyStartSeq: 20 })
+    })
+    expect(scroller.scrollTop).toBe(380)
+    expect(view.getAllByText('Current question')).toHaveLength(1)
+  })
+
+  it.each(['detailed', 'verbose', 'compact', 'standard'] as const)('keeps a clipped tool group reachable in %s mode', (mode) => {
+    const h = clippedHarness()
+    h.props.presentation = {
+      getSnapshot: () => presentationPolicyFor(mode),
+      subscribe: () => () => {},
+    }
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.container.querySelector('[data-turn-process]')).toBeNull()
+    const tool = view.getByTestId('tool-seat-work')
+    if (mode === 'compact' || mode === 'standard') {
+      const group = view.getByRole('button', { name: '执行了命令' })
+      expect(tool.closest('[hidden]')).not.toBeNull()
+      fireEvent.click(group)
+      expect(group.getAttribute('aria-expanded')).toBe('true')
+    }
+    expect(tool.closest('[hidden]')).toBeNull()
+  })
 
   function openActivity(h: ReturnType<typeof makeHarness>, seq: number) {
     const requests = createSnapshotStore<{ seq: number; nonce: number } | undefined>({ seq, nonce: 1 })
@@ -724,8 +930,12 @@ describe('Focused Chat disclosures', () => {
     expect(view.queryByRole('button', { name: '已完成分析' })).toBeNull()
     expect(view.getByText('Answer').closest('[hidden]')).toBeNull()
     fireEvent.click(toggle)
-    fireEvent.click(view.getByRole('button', { name: '已完成分析' }))
+    const group = view.getByRole('button', { name: '已完成分析' })
+    expect(group.getAttribute('aria-expanded')).toBe('true')
     expect(view.getByRole('button', { name: /思考/ })).toBeTruthy()
+    fireEvent.click(group)
+    expect(group.getAttribute('aria-expanded')).toBe('false')
+    expect(view.queryByRole('button', { name: /思考/ })).toBeNull()
     fireEvent.click(toggle)
     expect(view.queryByRole('button', { name: '已完成分析' })).toBeNull()
     expect(view.queryByRole('button', { name: /思考/ })).toBeNull()
@@ -744,10 +954,8 @@ describe('Focused Chat disclosures', () => {
     fireEvent.click(processRow)
     expect(memberOf('tool-seat-a')).toBeNull()
 
-    // The unfolded window still leaves the process group collapsed; open it so
-    // its member disclosures become reachable.
     const groupTitle = view.container.querySelector('[data-step-process] [data-process-activity]') as HTMLElement
-    fireEvent.click(groupTitle)
+    expect(groupTitle.getAttribute('aria-expanded')).toBe('true')
     const reasoningRow = view.getByRole('button', { name: /思考/ })
     const contextRow = view.getByRole('button', { name: /工具已更新/ })
     const toolToggle = view.container.querySelector('[data-tool-disclosure="a"]') as HTMLElement
@@ -1083,22 +1291,17 @@ describe('ChatView', () => {
     expect(scroller.scrollTop).toBe(590) // latest 90 + the anchored row's 500px prepend shift
   })
 
-  it('arms a reader anchor for automatic live-history expansion', () => {
+  it('preserves the same reader anchor across successive live-history prepends', () => {
     const h = makeHarness({ nodes: [user(9, '当前')], hasMore: true })
     const view = render(<h.ChatView {...h.props} />)
-    const scroller = view.container.querySelector('[class*="scroll"]') as HTMLDivElement
-    const current = view.container.querySelector('[data-chat-flow-key="fixture:user:9"]') as HTMLDivElement
-    let currentTop = 100
-    Object.defineProperty(scroller, 'scrollHeight', { value: 800, writable: true })
-    Object.defineProperty(scroller, 'clientHeight', { value: 200, writable: true })
-    vi.spyOn(current, 'getBoundingClientRect').mockImplementation(
-      () => ({ top: currentTop, bottom: currentTop + 40 } as DOMRect),
-    )
+    const { scroller, prepend } = installPrependMetrics(view.container, 9)
     readerScroll(scroller, 80)
     act(() => { h.set({ loadingOlder: true, historyWindowMode: 'expanding' }) })
-    currentTop = 700
-    Object.defineProperty(scroller, 'scrollHeight', { value: 1_400, writable: true })
-    act(() => { h.set({ nodes: [user(1, '更早'), user(9, '当前')], loadingOlder: false }) })
+    prepend(300)
+    act(() => { h.set({ nodes: [user(5, '较早'), user(9, '当前')] }) })
+    expect(scroller.scrollTop).toBe(380)
+    prepend(300)
+    act(() => { h.set({ nodes: [user(1, '更早'), user(5, '较早'), user(9, '当前')], loadingOlder: false }) })
     expect(scroller.scrollTop).toBe(680)
   })
 
@@ -1842,6 +2045,95 @@ describe('ChatView', () => {
       cleanup()
       vi.useRealTimers()
     }
+  })
+
+  it('does not count from mount while the open turn is outside the window', () => {
+    vi.useFakeTimers()
+    try {
+      const h = makeHarness({ nodes: [assistant(300, 'working')], running: true })
+      const view = render(<h.ChatView {...h.props} />)
+      act(() => { vi.advanceTimersByTime(4_000) })
+      expect(view.queryByText(/^用时 /)).toBeNull()
+      expect(view.getByRole('status').textContent).toContain('深度求索中')
+    } finally {
+      cleanup()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([-300_000, 300_000])('keeps elapsed time across remount, sleep and resync with device skew %s', (skew) => {
+    vi.useFakeTimers()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    try {
+      const startedAt = new Date(2026, 11, 20, 14, 32, 16).getTime()
+      const serverNow = startedAt + 42_000
+      vi.setSystemTime(serverNow + skew)
+      const hostClock = { serverNow, monotonicNow: performance.now(), wallNow: Date.now() }
+      const h = makeHarness({ nodes: [assistant(302, 'working')], hostClock, running: true })
+      h.props.useProjection = timingSeat({ turn: 1, startSeq: 0 as never, startedAt, totalMs: 20_000 })
+      const first = render(<h.ChatView {...h.props} />)
+      const label = first.getByText('用时 42秒')
+      fireEvent.click(label)
+      expect(first.getByText('开始执行 14:32:16 · 已执行 42秒')).toBeTruthy()
+      first.unmount()
+      act(() => { vi.advanceTimersByTime(3_000) })
+      const beforeSleep = render(<h.ChatView {...h.props} />)
+      expect(beforeSleep.getByText('用时 45秒')).toBeTruthy()
+      hidden.mockReturnValue(true)
+      fireEvent(document, new Event('visibilitychange'))
+      act(() => { vi.advanceTimersByTime(20_000) })
+      expect(beforeSleep.getByText('用时 45秒')).toBeTruthy()
+      hidden.mockReturnValue(false)
+      fireEvent(document, new Event('visibilitychange'))
+      expect(beforeSleep.getByText('用时 1分5秒')).toBeTruthy()
+      vi.setSystemTime(Date.now() + 30_000)
+      fireEvent(window, new Event('pageshow'))
+      expect(beforeSleep.getByText('用时 1分35秒')).toBeTruthy()
+      beforeSleep.unmount()
+      const view = render(<h.ChatView {...h.props} />)
+      act(() => { vi.advanceTimersByTime(500) })
+      expect(view.getByText('用时 1分35秒')).toBeTruthy()
+      act(() => { h.set({ hostClock: {
+        serverNow: startedAt + 96_000, monotonicNow: performance.now(), wallNow: Date.now(),
+      } }) })
+      expect(view.getByText('用时 1分36秒')).toBeTruthy()
+      h.props.useProjection = timingSeat({ turn: 1, startSeq: 0 as never, startedAt, endedAt: startedAt + 97_000, totalMs: 117_000 })
+      view.rerender(<h.ChatView {...h.props} />)
+      expect(view.container.querySelector('[data-running-elapsed]')).toBeNull()
+      h.props.useProjection = timingSeat({ turn: 2, startSeq: 304 as never, startedAt: startedAt + 96_000, totalMs: 117_000 })
+      view.rerender(<h.ChatView {...h.props} />)
+      act(() => { vi.advanceTimersByTime(1_000) })
+      expect(view.getByText('用时 1秒')).toBeTruthy()
+    } finally {
+      cleanup()
+      hidden.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['aborted', '已停止'],
+    ['interrupted', '已停止'],
+    ['error', '处理失败'],
+  ] as const)('keeps the %s status and describes the final duration', (reason, label) => {
+    const chat = chatSnapshotFixture({
+      nodes: [user(1, 'do it'), toolResult(2, 'a', 'bash', 1)],
+      turnTimings: new Map([[1, { startTime: 1_000, endTime: 21_500 }]]),
+      turnEnds: new Map([[1, 3]]),
+      turnEndReasons: new Map([[1, reason]]),
+    })
+    const h = makeHarness({ chat })
+    const view = render(<h.ChatView {...h.props} />)
+    const status = view.getByRole('button', { name: label })
+    expect(status.textContent).toBe(`${label} · 20秒`)
+    expect(status.getAttribute('aria-description')).toBe('用时 20秒')
+  })
+
+  it('recovers the latest settled time with only the final message in view', () => {
+    const h = makeHarness({ nodes: [assistant(16, 'tail without trigger')], turnEnds: new Map([[1, 21_000]]) })
+    h.props.useProjection = timingSeat({ turn: 1, startSeq: 0 as never, startedAt: 1_000, endedAt: 21_000, totalMs: 20_000 })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.getByRole('button', { name: '用时 20秒' })).toBeTruthy()
   })
 
   it('resumes the running clock from turn/start and keeps steering out of its elapsed time', () => {
@@ -2816,11 +3108,14 @@ describe('ChatView', () => {
     await waitFor(() => { expect(h.loadHistoryUntil).toHaveBeenCalledWith(0) })
   })
 
-  it('keeps the older-history control out of an active or expanding conversation', () => {
+  it('offers manual paging after automatic recovery even while the turn runs', () => {
     const h = makeHarness({ nodes: [user(5, '当前')], hasMore: true, running: true, historyWindowMode: 'expanding' })
     const view = render(<h.ChatView {...h.props} />)
     expect(view.queryByText('加载更早')).toBeNull()
-    expect(view.getByText('正在整理当前对话…')).toBeTruthy()
+    expect(view.getByText('正在加载更早的消息…')).toBeTruthy()
+    act(() => { h.set({ historyWindowMode: 'tail' }) })
+    fireEvent.click(view.getByRole('button', { name: '加载更早' }))
+    expect(h.loadOlder).toHaveBeenCalledOnce()
     act(() => { h.set({ running: false, historyWindowMode: 'live' }) })
     expect(view.queryByText('加载更早')).toBeNull()
     act(() => { h.set({ historyWindowMode: 'tail' }) })

@@ -262,6 +262,25 @@ describe('tiered local hydration (Plan B)', () => {
     expect(await preloadLocalSessionTails(PROJECT_SCOPE, 5, now + 5000)).toEqual([])
   })
 
+  it('persists only the initial tail when a warm running prefix would exceed the IndexedDB size limit', async () => {
+    installFakeIndexedDB()
+    const now = 1_700_000_000_000
+    const last = userEntry(2, 'latest')
+    await writeLocalSessionTail(PERSONAL_SCOPE, sid('running'), {
+      entries: [userEntry(0, 'x'.repeat(530000)), last],
+      hasMore: false,
+      omittedSpans: [{ startSeq: 1, endSeq: 1 }],
+      historyDetail: 'conversation',
+      tailSeq: 2,
+      stale: false,
+      liveHistory: { pages: 1, bytes: 530000, initialBase: 2, context: { turn: 1, startSeq: 0 } },
+    }, now)
+    const [persisted] = await preloadLocalSessionTails(PERSONAL_SCOPE, 1, now)
+    expect(persisted?.snapshot).toEqual({
+      entries: [last], hasMore: true, omittedSpans: [], historyDetail: 'conversation', tailSeq: 2, stale: true,
+    })
+  })
+
   it('upgrades an existing v1 IndexedDB store with pre-existing indexes without throwing ConstraintError', async () => {
     installFakeIndexedDB()
     await new Promise<void>((resolve, reject) => {

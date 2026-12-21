@@ -93,7 +93,7 @@ interface Config {
 
 每个发生变化的队列记录一条规范化的 `agent/inbox/spliced` 事件。领取或清空两个队列时，两条事件一起提交。步骤单独发布 `step/start`，随后一起提交初始系统消息和已接收的输入。若提交失败，驱动器把未进入历史的消息放回原队列的最前面。写入器拒绝后续事件时，恢复会话时再补回消息。投影注册表同步折叠该事件，因此 `Session.append()` 返回时实时投影已反映该 splice。插入、编辑、移除、领取与取消都通过同一组标准 splice 坐标回放。普通删除携带 `outcome: 'canceled'` 并发出 `agent/inbox/discarded { message }`；领取使用不带 outcome 的纯删除并发出 `agent/inbox/claimed`。每次插入都会发出 `agent/inbox/inserted { message }`。`MessageId` 在两个待处理列表之间保持唯一。字节配额按 UTF-8 JSON 计算，队列中保留的不可变消息可以复用已测得的大小。需要被移除消息的消费方使用 claimed 或 discarded 通知，而不是依赖 splice 前的 `session/event` 视图。
 
-AgentLoop 要求挂载 session-projection 注册表（`sessionProjections` 在其 inject 列表中），并在其上注册 host-only 的 `turnBoundary` projection。该投影记录打开的轮次和最近的步骤边界，供授权读取方使用，不增加第二条事件流。
+AgentLoop 向 `sessionProjections` 注册 `turnBoundary`。Host 状态记录当前轮次与最近的步骤边界。对于当前轮次和最近已结束的轮次，还会记录追加到文本记录的首条用户输入与最后一条助手消息的序号。正文保留在会话日志中。客户端视图包含最近一轮的轮次编号、开始序号、开始和可选的结束时间戳，以及已结束轮次的累计毫秒数。匹配的 `turn/end` 只累加一次非负时长，包含取消与失败的轮次。步骤变化时沿用原客户端值。
 
 <a id="loop-lifecycle-agentts"></a><a id="understand-the-implementation"></a>
 ### 循环生命周期（`agent.ts`）

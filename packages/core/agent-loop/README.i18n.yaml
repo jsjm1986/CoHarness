@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/core/agent-loop/README.md
 document:
-  en: 6f0fd6a66763ed8d6959d5507986e460194532d2
-  zh: c0e0e5497c8777d8878402c4d243359a5755dc86
+  en: efab02dec122dcf7fb69464d269b9ad2cfea02fe
+  zh: 9b9492ccfdfcd0b6376a94545422a77d88212f5b
 /:
   en: c66a79e8f336e414
   zh: 61495d48365178df
@@ -30,8 +30,8 @@ document:
   en: c757ba891d021ae0
   zh: 6adb6753afe1f6d1
 /dsh-agent-loop/service-agentloop-ctx-key-agentloop/internal-concrete-driver:
-  en: b0b6cd51f13dc9eb
-  zh: c5e7454b17a46b4c
+  en: 13c34b7439de59da
+  zh: d40b713b675ab14d
 /dsh-agent-loop/service-agentloop-ctx-key-agentloop/loop-lifecycle-agent-ts:
   en: 7b37b4ce5f13b64d
   zh: fe9c1ced607a2229

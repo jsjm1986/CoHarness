@@ -280,7 +280,7 @@ interface Inbox {
 type InboxTarget = 'next-turn' | 'next-step'
 ```
 
-可选的 agent-loop projection 会把相同的边界作为 host-only 状态提供给授权读取方。
+agent-loop 投影在 Host 保留步骤边界和最近的消息序号。客户端接收最近一轮的开始序号、轮次编号、起止时间戳和所有已结束轮次的累计用时。
 
 ```ts type-equiv
 /**
@@ -293,6 +293,19 @@ type InboxTarget = 'next-turn' | 'next-step'
  * absence (the step-open decision, for example) may fail loud instead.
  */
 interface TurnBoundaryProjection {
+  /** Client-visible timing, stable across step changes and null before the first turn. */
+  readonly timing: TurnTiming | null
+  /** First human input and last assistant message of this turn, absent until each reaches the transcript. */
+  readonly promptSeq: OptionalSessionSeq
+  readonly responseSeq: OptionalSessionSeq
+  /** Positions of the latest closed turn. Text stays in the Session log. */
+  readonly closedTurn: {
+    readonly turn: number
+    readonly startSeq: SessionSeq
+    readonly endSeq: SessionSeq
+    readonly promptSeq: OptionalSessionSeq
+    readonly responseSeq: OptionalSessionSeq
+  } | null
   /** Seq of the open turn's `turn/start`, or null between turns. */
   readonly openTurnStartSeq: OptionalSessionSeq
   /** Seq of the latest `step/start` event, or null before the first step. */

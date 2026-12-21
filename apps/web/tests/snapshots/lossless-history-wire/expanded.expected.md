@@ -25,7 +25,7 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - button "Thinking WIRE_REASONING_01":
   - img
   - img
@@ -52,7 +52,7 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - button "Thinking WIRE_REASONING_02":
   - img
   - img
@@ -79,7 +79,7 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - button "Thinking WIRE_REASONING_03":
   - img
   - img
@@ -106,7 +106,7 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - button "Thinking WIRE_REASONING_04":
   - img
   - img
@@ -133,7 +133,7 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - button "Thinking WIRE_REASONING_05":
   - img
   - img
@@ -160,7 +160,7 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - button "Thinking WIRE_REASONING_06":
   - img
   - img
@@ -187,13 +187,13 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - button "Thinking WIRE_REASONING_TOOL_CALL":
   - img
   - img
   - text: Thinking WIRE_REASONING_TOOL_CALL
 - paragraph: WIRE_ASSISTANT_TOOL_CALL
-- button "Ran commands"
+- button "Ran commands" [expanded]
 - button "Bash Verify history wire pagination":
   - img
   - img
@@ -218,7 +218,7 @@
   - img
 - status: Stopped
 - button "Stopped" [disabled] [expanded]
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - button "Thinking WIRE_INTERRUPTED_REASONING":
   - img
   - img

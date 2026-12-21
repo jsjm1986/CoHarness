@@ -714,6 +714,10 @@ describe('unary round trip (handler ⇄ client, no network)', () => {
       sessionId: 'scripted-history' as never,
     })
     expect(response.result).toStrictEqual({ ok: true, value: SCRIPTED_HISTORY_PAGE })
+    expect(response.responseBytes).toBe(new TextEncoder().encode(JSON.stringify({
+      ...directBody, rpcId: response.rpcId,
+    })).byteLength)
+    expect(directBody).not.toHaveProperty('responseBytes')
   })
 
   it('carries the tail-page projections block through the wire schema (Zod must not strip it)', async () => {

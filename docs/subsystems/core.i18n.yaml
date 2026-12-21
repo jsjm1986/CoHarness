@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/core.md
 document:
-  en: cf7535f50f4063e0766de9e44170968be21a2f41
-  zh: 13664ce09fe6a1180a18e90c1863adcccea30c7b
+  en: 0c73ef1edf573a324f1ffe2fcf116ede739143b2
+  zh: e31ce39f04f566a9803b7cfaa11b921455bf0434
 /core:
   en: f6ae07d8902e8edf
   zh: c92fef531c6da331
@@ -15,8 +15,8 @@ document:
   en: 21b4ce65b6c5c830
   zh: dd72c7912c548e82
 /core/the-agent-handle:
-  en: 0061cb3615587195
-  zh: bdc3f2951bf50e07
+  en: d2ea8c77475a370b
+  zh: ae6d9e6cb84d170f
 /core/initiating-agent:
   en: 6c8c47ac78de2dde
   zh: c9d527a25a85d1d9

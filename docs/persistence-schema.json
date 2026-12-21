@@ -49468,7 +49468,7 @@
       "digest": "49db03a03165f8f3ee57a7b3182f01189a264d1eea87fb7e46dd8dd1284e38d5",
       "names": [],
       "sources": [
-        "packages/core/agent/src/types.ts:87"
+        "packages/core/agent/src/types.ts:116"
       ]
     },
     {
@@ -52799,7 +52799,7 @@
         "packages/host/apiproxy/src/api/sessions.ts#ModelSelection"
       ],
       "sources": [
-        "packages/host/apiproxy/src/api/sessions.ts:200"
+        "packages/host/apiproxy/src/api/sessions.ts:225"
       ]
     },
     {

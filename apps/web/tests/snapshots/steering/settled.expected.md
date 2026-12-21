@@ -19,7 +19,7 @@
   - img
 - status: Completed
 - "button \"Completed in {{duration}}\" [disabled]"
-- button "Asked questions"
+- button "Asked questions" [expanded]
 - button "Context injection runtime-context":
   - img
   - img
@@ -36,7 +36,7 @@
 - group "Message time and speed": "{{clock}}"
 - button "Copy":
   - img
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - button "Thinking The user selected \"Yes\" and wants me to include the word \"BANANA\" in my final reply. Let me acknowledge their answer.":
   - img
   - img

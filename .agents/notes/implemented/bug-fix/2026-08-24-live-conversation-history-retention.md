@@ -10,13 +10,13 @@ The browser uses a bounded history tail to reduce the cost of re-entering a long
 
 ## Decision
 
-Session history has a staged retention mode. An idle stage opens a conversation-tier tail. Accepting a prompt, observing a running session, or entering a session that is already running changes the mode to `expanding`; older conversation pages are fetched sequentially in one cancellable background operation, up to the retention bound recorded in the [bounded live window note](2026-09-03-bounded-live-window-and-incremental-reconnect.md). The model request and live event stream do not wait for that operation. An expansion that reaches the log head changes the mode to `live`; a failed, non-progressing, or bounded expansion retains the current nodes and returns the normal older-page fallback.
+A staged session opens a conversation tail. When a running turn needs more context, a cancellable background read prepends earlier pages without delaying the model or the live stream. The [bounded live window](2026-09-03-bounded-live-window-and-incremental-reconnect.md) limits automatic reads. The browser keeps every continuous page on failure.
 
-Leaving the staged session clears only the browser event window and invalidates its in-flight history work. Queue state, pending interactions, projections, running status, and the Session object remain resident. The next stage entry reads a fresh tail. Switching between Chat and Trajectory tabs does not leave the stage.
+Leaving the staged session clears only the browser event window and invalidates its in-flight history work. Queue state, pending interactions, projections, running status, and the Session object remain resident. Re-entry reuses a verified recent tail when available. Switching between Chat and Trajectory tabs does not leave the stage.
 
-Gap repair merges the recovered tail, omitted spans, and buffered live events by sequence into the existing window. It never installs a shorter tail over an already-open window, and a tail probe cannot change a complete window back to `hasMore: true`. History mutations share one serialized operation so automatic expansion, manual paging, detail fill, and gap repair cannot publish competing windows.
+Gap repair merges the recovered tail, omitted spans, and buffered live events by sequence into the existing window. A continuous merge keeps the loaded prefix. A disjoint tail can replace the window after a bounded join fails. History mutations share one serialized operation so automatic expansion, manual paging, detail fill, and gap repair cannot publish competing windows.
 
-The browser snapshot publishes `historyWindowMode: 'tail' | 'expanding' | 'live'`. Chat and Trajectory expose older-page controls only for a tail that is not currently running; expansion and live retention never replace visible rows with a paging prompt.
+The browser publishes `historyWindowMode` as `tail`, `expanding` or `live`. [Chat during a run](2026-12-21-running-history-reentry.md) allows manual paging from a partial tail. Trajectory offers its paging control when idle.
 
 ## Alternatives considered
 
@@ -32,6 +32,6 @@ The browser snapshot publishes `historyWindowMode: 'tail' | 'expanding' | 'live'
 
 The active transcript remains readable while output streams, including when a mux gap requires recovery. Background history work uses the conversation tier, yields between pages, and is aborted when the stage changes, so it does not add a request per chunk or block the model. A temporary history failure leaves a usable current window and a manual recovery path.
 
-Stage changes intentionally discard browser-only event nodes; reopening the session may show the tail and an older-page control until the user expands it or starts another live turn. Persistence, session event format, Host history wire fields, and model context are unchanged.
+Session persistence and model context remain independent of the browser window.
 
-Runtime tests cover expansion, cancellation, re-entry, serialized history operations, and non-shrinking gap repair. Browser tests cover active streaming, reader-anchor preservation, hidden paging controls, and tail reload after a session switch.
+Browser checks cover streaming, reading position and returning to a running session.

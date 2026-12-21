@@ -66,6 +66,11 @@
   min-width: 0;
 }
 
+.root[hidden],
+.body[hidden] {
+  display: none;
+}
+
 .content {
   display: flex;
   flex-direction: column;

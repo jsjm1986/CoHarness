@@ -60,7 +60,7 @@
     - text: On completion
     - img
   - text: Show coding view Shows the trajectory and this turn’s code diff
-  - switch "Show coding view" [checked]
+  - switch "Show coding view"
   - text: Open links in Choose where http(s) links in conversations open
   - button "Built-in browser":
     - text: Built-in browser

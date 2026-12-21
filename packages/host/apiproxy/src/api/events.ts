@@ -146,6 +146,8 @@ export type MuxFrame =
     type: 'session/subscribed'
     sessionId: SessionId
     lastSeq: number
+    /** Fresh host wall time for a running session, including reconnects without a history gap. */
+    serverNow?: number
     assistantStream?: SessionAssistantStreamBaseline
   }
   | { type: 'approval/requested'; sessionId: SessionId; approvalId: ApprovalRequestId; toolName: string; callId?: ToolCallId; reason?: string; displayReason?: { readonly en: string; readonly [locale: string]: string } }

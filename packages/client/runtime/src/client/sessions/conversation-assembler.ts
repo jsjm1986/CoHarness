@@ -419,6 +419,19 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     return turn?.status === 'open' && turn.start !== undefined ? turn.turn : undefined
   }
 
+  /**
+   * Inspect the newest two turn boundaries without materializing a Chat view or scanning loaded events.
+   * @returns number of those starts represented in the current contiguous window.
+   */
+  loadedTurnStarts(): number {
+    const { turnOrder, turns } = this.locationIndex.snapshot()
+    let count = 0
+    for (const turn of turnOrder.slice(-2)) {
+      if (turns.get(turn)?.start !== undefined) count++
+    }
+    return count
+  }
+
   get<Target extends Extract<keyof ConversationViewSnapshotMap, string>>(
     target: Target,
   ): ConversationViewSnapshotMap[Target] | undefined {

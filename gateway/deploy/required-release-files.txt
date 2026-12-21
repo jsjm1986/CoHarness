@@ -181,6 +181,7 @@ gateway/deploy/postgres/migrations/158_personal_document_digest_timezone.sql
 gateway/deploy/postgres/migrations/159_desktop_owner_generations.sql
 gateway/deploy/postgres/migrations/160_resource_diagnostics.sql
 gateway/deploy/postgres/migrations/161_verification_hosts.sql
+gateway/deploy/postgres/migrations/162_account_coding_view.sql
 gateway/deploy/windows/node-agent-task.ps1
 gateway/lib/access-invalidation.js
 gateway/lib/coharness-release.js

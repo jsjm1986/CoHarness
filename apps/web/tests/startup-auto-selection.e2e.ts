@@ -98,6 +98,15 @@ function savedHistory(): string {
     cwd: '{{cwd}}', isSeeded: false, delegationDepth: 0 }), ...session.snapshotEvents().map(event => JSON.stringify(event)), ''].join('\n')
 }
 
+// The transcript can paint before the independent model directory resolves.
+// Only the final snapshot includes the selected model.
+async function compareSavedHistory(page: Page, workspaceCwd: string): Promise<void> {
+  await page.getByRole('button', { name: 'Select model, current DeepSeek-V4-Flash', exact: true }).waitFor()
+  await compareOrRefreshGolden(
+    join(REPO_ROOT, 'apps/web/tests/expected/startup-auto-selection/saved-history.expected.md'),
+    await captureStableAria(page, '[data-conversation-scroll]', workspaceCwd), webSnapshotMode())
+}
+
 describe('web e2e: startup auto-selection', () => {
   let scaffold: WebScaffold
   let browser: Browser
@@ -380,9 +389,7 @@ describe('web e2e: startup auto-selection', () => {
       await targetPage.getByText('The saved conversation is ready.', { exact: true }).waitFor()
       expect(calls.filter(path => path === '/api/session.create')).toEqual([])
       expect(projectScaffold.ctx.agents.get(id)).toBeUndefined()
-      const expected = join(REPO_ROOT, 'apps/web/tests/expected/startup-auto-selection/saved-history.expected.md')
-      await compareOrRefreshGolden(expected,
-        await captureStableAria(targetPage, '[data-conversation-scroll]', projectScaffold.workspaceCwd), webSnapshotMode())
+      await compareSavedHistory(targetPage, projectScaffold.workspaceCwd)
       expect(targetTripwire.pageErrors).toEqual([])
     } catch (error) {
       if (projectPage !== undefined) await saveFailureShot(projectPage, 'web-e2e-project-startup-selection')
@@ -709,9 +716,7 @@ describe('web e2e: startup auto-selection', () => {
           expect(history.size).toBe(1)
           expect(targetScaffold.ctx.agents.get(id) === undefined).toBe(true)
         }
-        const expected = join(REPO_ROOT, 'apps/web/tests/expected/startup-auto-selection')
-        await compareOrRefreshGolden(join(expected, 'saved-history.expected.md'),
-          await captureStableAria(targetPage, '[data-conversation-scroll]', targetScaffold.workspaceCwd), webSnapshotMode())
+        await compareSavedHistory(targetPage, targetScaffold.workspaceCwd)
         acknowledgeReloadConnectionLoss(targetTripwire, warningsBefore)
         expect(targetTripwire.pageErrors).toEqual([])
       } finally {

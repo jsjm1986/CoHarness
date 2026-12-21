@@ -433,7 +433,7 @@ Admin 页面标题在浏览器标签页中标识当前页面。较长的账号�
 
 构建后的审计浏览器检查需要临时 `HGW_TEST_DATABASE_URL`、调用方提供的 Playwright 模块文件及浏览器可执行文件。构建 Gateway 和 Admin 后，在 Gateway 目录运行 `node tests/run-built-audit-ui.mjs <gateway-lib> <admin-build> <playwright-module-file> <browser-executable>`。它在两个存储、桌面和窄屏下比较维护的无密钥记录；可选 `DSH_AUDIT_BROWSER_SCREENSHOTS` 保留渲染截图。
 
-项目逻辑设置与服务器资源使用不同的所有权路径。`/account/api/preferences` 按账户保存语言、外观、六项字体字段和会话展示偏好，即使当前处于项目作用域也仍然属于个人。偏好事务会保留当前账号、成员及组织资格；资格撤销的请求返回403。无法读取旧设置时返回503，不提交默认值，因此存储修复后可以重试迁移。账号偏好不要求电脑执行授权，参见[升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/account-preferences/guide.zh.md)。`/account/api/projects/:id/configuration` 返回项目主题策略和能力标记；项目 owner 与组织管理员可以更新它。`/account/api/projects/:id/model-settings` 及其凭据/发现子路径通过加密 PostgreSQL 行和 revision 栅栏管理项目 Provider。其他成员看到的项目设置面板保持只读，但仍会解释每项所有权边界。`/admin` 只汇总这些设置并链接到选定的项目作用域；目录路径、挂载、生命周期、额度和组织模型授权仍由管理员操作。
+项目逻辑设置与服务器资源使用不同的所有权路径。`/account/api/preferences` 按账户保存语言、外观、六项字体字段、代码工作视图和会话展示偏好，即使当前处于项目作用域也仍然属于个人。偏好事务会保留当前账号、成员及组织资格；资格撤销的请求返回403。无法读取旧设置时返回503，不提交默认值，因此存储修复后可以重试迁移。账号偏好不要求电脑执行授权，参见[升级指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/account-preferences/guide.zh.md)。`/account/api/projects/:id/configuration` 返回项目主题策略和能力标记；项目 owner 与组织管理员可以更新它。`/account/api/projects/:id/model-settings` 及其凭据/发现子路径通过加密 PostgreSQL 行和 revision 栅栏管理项目 Provider。其他成员看到的项目设置面板保持只读，但仍会解释每项所有权边界。`/admin` 只汇总这些设置并链接到选定的项目作用域；目录路径、挂载、生命周期、额度和组织模型授权仍由管理员操作。
 
 项目目录、详情、配置与项目邀请在准备完成后再次核验浏览器资格。成员资格或电脑授权撤回时不发布已准备的项目数据；所有者、主题与 `canManage` 采用当前权限，包括角色或所有权变化的情况。项目所属电脑变化后需要重新读取。配置能力采用当前权限，保留的 Steward 空间不声明成员管理能力。项目邀请列表在管理权失效后不再返回其他账号之间的邀请；仍有资格的成员保留本人收发邀请的历史。自定义协作适配器遵循[项目权限指南](../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/project-manager-authority/guide.zh.md)。
 

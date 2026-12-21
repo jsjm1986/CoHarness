@@ -4,7 +4,8 @@ import { z } from 'zod'
 import type { ProjectNameKeyring } from './project-name-keyring.ts'
 import { RESOURCE_160, VERIFICATION_160 } from './postgres/migration-160.ts'
 
-export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 161
+export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 162
+const CODING_VIEW_162_CHECKSUM = '4cc363f4e77fc5d846ffdbc8fa98e20f6090455f1064a26208d8aeadeccd2891'
 const dispositions = {safe:'restore-safe',reset:'reset-and-review',node:'node-owned',ephemeral:'ephemeral'} as const
 export type GovernanceColumnDisposition = typeof dispositions[keyof typeof dispositions]
 export interface GovernanceRebuildColumn {name:string;disposition:GovernanceColumnDisposition}
@@ -234,9 +235,16 @@ const verificationTables = {
   verification_host_grants: columns({"node": "organization_id,host_id,project_id,user_id"}),
   verification_hosts: columns({"node": "id,organization_id,node_id,public_id,revision,enabled,host,configuration"}),
 } as const
-export const governanceRebuildTables = {
+const schema161Tables = {
   ...resource160Tables,
   ...verificationTables,
+} as const
+export const governanceRebuildTables = {
+  ...schema161Tables,
+  user_preferences: [
+    ...schema161Tables.user_preferences,
+    ...columns({ safe: 'coding_view_enabled,coding_view_migrated_at' }),
+  ].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
 } as const
 export type GovernanceRebuildTable = keyof typeof governanceRebuildTables
 type GovernanceInventoryTables = Partial<Record<GovernanceRebuildTable,readonly GovernanceRebuildColumn[]>>
@@ -255,6 +263,7 @@ const schema153Inventory=inventory(schema153Tables)
 const schema156Inventory=inventory(schema156Tables)
 const resource160Inventory=inventory(resource160Tables)
 const verification160Inventory=inventory({...schema156Tables,...verificationTables})
+const schema161Inventory=inventory(schema161Tables)
 const currentInventory=inventory(governanceRebuildTables)
 /** Resolve only reviewed immutable payload inventories; no newer-schema fallback is permitted.
  * @param version - final migration version sealed into the source package.
@@ -273,7 +282,8 @@ export function governanceRebuildInventory(version:number,checksum?:string){
     :version===156||version===157||version===158||version===159?schema156Inventory
     :version===160&&checksum===VERIFICATION_160.checksum?verification160Inventory
     :version===160&&(checksum===undefined||checksum===RESOURCE_160.checksum)?resource160Inventory
-    :version===161?currentInventory:undefined
+    :version===161&&(checksum===undefined||checksum===VERIFICATION_160.checksum)?schema161Inventory
+    :version===162&&(checksum===undefined||checksum===CODING_VIEW_162_CHECKSUM)?currentInventory:undefined
 }
 /** Stable per-column decisions also accompany the encrypted package for administrator review. */
 export const governanceRebuildDispositions = currentInventory.dispositions

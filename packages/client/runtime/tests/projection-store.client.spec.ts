@@ -13,7 +13,7 @@ import { ProjectionValueStore } from '../src/client/sessions/projection-store.ts
 import { Session } from '../src/client/sessions/session.ts'
 import { SessionManager } from '../src/client/sessions/manager.ts'
 import { FakeApiClient, fakeRemote, ok } from './fake-api.client.ts'
-import { entries, plainTurn } from './event-script.client.ts'
+import { entries, ev, plainTurn } from './event-script.client.ts'
 
 // Test-domain keys merged into the projection map (the Service Definition package's
 // pure-type outlet), the same way domain host plugins merge theirs.
@@ -28,6 +28,19 @@ const SID = 'fk-s1' as SessionId
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('ProjectionValueStore semantics', () => {
+  it('resamples a stationary tail and ignores a cached or late sample after re-entry', () => {
+    const store = new ProjectionValueStore()
+    const block = { values: {}, asOfSeq: 33, serverNow: 1_000 }
+    store.seed(block)
+    expect(store.hostClock?.serverNow).toBe(1_000)
+    store.seed({ ...block, serverNow: 81_000 })
+    const fresh = store.hostClock
+    expect(fresh?.serverNow).toBe(81_000)
+    store.seed(block)
+    store.seed({ ...block, serverNow: 81_000 })
+    expect(store.hostClock).toBe(fresh)
+  })
+
   it('reads undefined until a value lands (capability absence)', () => {
     const store = new ProjectionValueStore()
     expect(store.get('test/marks')).toBeUndefined()
@@ -227,6 +240,34 @@ describe('Session tail-page seeding', () => {
 
 describe('manager frame routing', () => {
   const sid = (s: string): SessionId => s as SessionId
+
+  it('keeps samples session-local across offstage starts, live starts and unchanged reconnect cursors', async () => {
+    const api = new FakeApiClient()
+    const manager = new SessionManager(api, fakeRemote(api))
+    const emit = (sessionId: SessionId, time: number) => {
+      manager.handleMuxEnvelope({
+        rpcId: 'clock' as never, payload: { type: 'session/subscribed', sessionId, lastSeq: 0, serverNow: time },
+      })
+    }
+    const start = (sessionId: SessionId) => {
+      manager.handleMuxEnvelope({
+        rpcId: 'start' as never, payload: { type: 'session/event', sessionId, event: ev.turnStart(0, 1) },
+      })
+    }
+    const a = sid('a')
+    const b = sid('b')
+    start(a)
+    emit(b, 5_000)
+    const session = manager.get(a)
+    expect(session.getSnapshot().hostClock?.serverNow).toBe(ev.turnStart(0, 1).time)
+    expect(manager.get(b).getSnapshot().hostClock?.serverNow).toBe(5_000)
+    start(b)
+    expect(manager.get(b).projections.hostClock?.serverNow).toBe(ev.turnStart(0, 1).time)
+    emit(a, 1_800_000_000_000)
+    await Promise.resolve()
+    expect(session.getSnapshot().hostClock?.serverNow).toBe(1_800_000_000_000)
+    expect(api.callsOf('session.history')).toHaveLength(0)
+  })
 
   it('lands session/projection frames before instantiation and the Session adopts the same store', async () => {
     const api = new FakeApiClient()

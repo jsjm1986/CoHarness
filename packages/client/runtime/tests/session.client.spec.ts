@@ -207,6 +207,10 @@ function histResponse(
   }))
 }
 
+async function measuredToolPage(seq: number, responseBytes: number) {
+  return { ...await histResponse([ev.toolResult(seq, 2, `call-${seq}`, 'output', seq)], true), responseBytes }
+}
+
 /** One `agent/assistant-stream` frame in mux wire form. */
 function streamStart(attemptId: string, startedAfterSeq: number, turn: number, step: number): SessionAssistantStreamFrame {
   return { type: 'start', attemptId: LlmAttemptId(attemptId), revision: 1, startedAfterSeq, turn, step }
@@ -336,12 +340,64 @@ describe('open', () => {
     expect(chatSeqs(session.getSnapshot())).toEqual([...Array(12).keys()])
   })
 
+  it('does not request earlier pages when the tail already includes the current and preceding turns', async () => {
+    const { api, session } = makeSession()
+    api.onHistory = () => histResponse([...plainTurn(6, 1, 'earlier', 'reply'), ev.turnStart(12, 2), ev.user(13, 'new')], true)
+    session.handleRunning(true)
+    session.enterStage()
+    await session.open()
+    expect(api.callsOf('session.history')).toHaveLength(1)
+    expect(session.getSnapshot()).toMatchObject({ historyWindowMode: 'tail', hasMore: true, historyStartSeq: 6 })
+    session.dispose()
+  })
+
+  it('skips setup pages when the tail contains the first turn opening', async () => {
+    const { api, session } = makeSession()
+    api.onHistory = () => histResponse([ev.turnStart(12, 1), ev.user(13, 'first')], true, undefined, {
+      asOfSeq: 13, values: { turnBoundary: { turn: 1, startSeq: 12, startedAt: 1, totalMs: 0 } },
+    })
+    session.handleRunning(true)
+    session.enterStage()
+    await session.open()
+    expect(api.callsOf('session.history')).toHaveLength(1)
+    expect(session.getSnapshot()).toMatchObject({ hasMore: true, historyStartSeq: 12 })
+    session.dispose()
+  })
+
+  it('publishes the running question before the preceding answer arrives and avoids a third read', async () => {
+    const { api, session } = makeSession()
+    const pending = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    const context = {
+      turn: 2, startSeq: 12, prompt: { seq: 13, text: 'new' },
+      previous: { turn: 1, startSeq: 6, endSeq: 11, response: { seq: 9, text: 'reply' } },
+    }
+    const projections = { asOfSeq: 14, historyContext: context, values: {
+      turnBoundary: { turn: 2, startSeq: 12, startedAt: 1, totalMs: 0 },
+    } }
+    api.onHistory = payload => payload.beforeSeq === undefined
+      ? histResponse([ev.stepStart(14, 2)], true, undefined, projections)
+      : payload.beforeSeq === 14 ? histResponse([ev.turnStart(12, 2), ev.user(13, 'new')], true)
+        : pending.promise
+    session.handleRunning(true)
+    session.enterStage()
+    await session.open()
+    await vi.waitFor(() => { expect(api.callsOf('session.history')).toHaveLength(3) })
+    expect(session.getSnapshot()).toMatchObject({ historyContext: context, historyStartSeq: 12, loadingOlder: true })
+    expect(chatSeqs(session.getSnapshot())).toEqual([12, 13, 14])
+    pending.resolve(await histResponse(plainTurn(6, 1, 'earlier', 'reply'), true))
+    await vi.waitFor(() => { expect(session.getSnapshot().loadingOlder).toBe(false) })
+    expect(api.callsOf('session.history')).toHaveLength(3)
+    expect(session.getSnapshot().historyContext).toBeUndefined()
+    expect(session.getSnapshot().historyStartSeq).toBe(6)
+    session.dispose()
+  })
+
   it('bounds the live expansion to the retained pages and does not resume it on the next turn', async () => {
     const { api, session } = makeSession()
-    // Six turns of six events each (0..35); every history read serves one turn as a page.
+    // The turn opening is outside every automatically retained page.
     api.onHistory = (payload) => {
       const start = (payload.beforeSeq ?? 36) - 6
-      return histResponse(plainTurn(start, start / 6, `问${String(start)}`, `答${String(start)}`), start > 0)
+      return histResponse(Array.from({ length: 6 }, (_value, offset) => ev.stepStart(start + offset, 1, start + offset)), start > 0)
     }
 
     session.enterStage()
@@ -350,7 +406,7 @@ describe('open', () => {
     await vi.waitFor(() => { expect(session.getSnapshot().historyWindowMode).toBe('expanding') })
     await vi.waitFor(() => { expect(session.getSnapshot().historyWindowMode).toBe('tail') })
 
-    // Tail page + three retained pages; the two oldest turns stay behind the manual paging entry.
+    // Tail page plus three retained pages. A gesture can still recover older history.
     expect(api.callsOf('session.history')).toHaveLength(4)
     expect(chatSeqs(session.getSnapshot())).toEqual([...Array(24).keys()].map(seq => seq + 12))
     expect(session.getSnapshot().hasMore).toBe(true)
@@ -362,10 +418,202 @@ describe('open', () => {
     expect(api.callsOf('session.history')).toHaveLength(4)
     expect(session.getSnapshot().historyWindowMode).toBe('tail')
 
-    // The reader can still page manually once the turn is over.
-    session.handleRunning(false)
+    // The reader can page manually before the turn ends.
     await session.loadOlder()
     expect(chatSeqs(session.getSnapshot())).toEqual([...Array(30).keys()].map(seq => seq + 6))
+  })
+
+  it('keeps verified pages available after an error and resumes with one reader-selected page', async () => {
+    const { api, session } = makeSession()
+    let healthy = false
+    api.onHistory = ({ beforeSeq }) => {
+      if (!healthy && beforeSeq === 9) return Promise.resolve(err({ code: 'internal', message: 'unavailable', details: {} }))
+      const seq = (beforeSeq ?? 11) - 1
+      return histResponse([ev.stepStart(seq, 1, seq)], true)
+    }
+    session.handleRunning(true)
+    session.enterStage()
+    await session.open()
+    await vi.waitFor(() => {
+      expect(session.getSnapshot()).toMatchObject({ historyLoadFailed: true, historyWindowMode: 'tail', historyStartSeq: 9 })
+    })
+    expect(api.callsOf('session.history')).toHaveLength(3)
+    healthy = true
+    await session.loadOlder()
+    expect(api.callsOf('session.history')).toHaveLength(4)
+    expect(session.getSnapshot()).toMatchObject({ historyLoadFailed: false, historyStartSeq: 8, hasMore: true })
+    session.dispose()
+  })
+
+  it('shows the first process page while the opening is remote and drops its preview on a newer turn projection', async () => {
+    const { api, session } = makeSession()
+    const pending = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    const historyContext = { turn: 1, startSeq: 0, prompt: { seq: 1, text: 'request' } }
+    const projections = { asOfSeq: 14, historyContext, values: {
+      turnBoundary: { turn: 1, startSeq: 0, startedAt: 1, totalMs: 0 },
+    } }
+    api.onHistory = ({ beforeSeq }) => beforeSeq === undefined
+      ? histResponse([ev.stepStart(14, 1, 4)], true, undefined, projections)
+      : beforeSeq === 14 ? histResponse([ev.toolResult(13, 1, 'tool', 'result', 3)], true) : pending.promise
+    session.handleRunning(true)
+    session.enterStage()
+    await session.open()
+    await vi.waitFor(() => { expect(api.callsOf('session.history')).toHaveLength(3) })
+    expect(session.getSnapshot()).toMatchObject({ historyContext, historyStartSeq: 13, loadingOlder: true })
+    session.projections.apply('turnBoundary', { turn: 2, startSeq: 16, startedAt: 4, totalMs: 2 }, 16)
+    await vi.waitFor(() => { expect(session.getSnapshot().historyContext).toBeUndefined() })
+    session.dispose()
+    pending.resolve(await histResponse([], false))
+  })
+
+  it('withdraws the preview and resident window when a running predecessor read loses access', async () => {
+    const { api, session } = makeSession()
+    const pending = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    const historyContext = { turn: 2, startSeq: 12, prompt: { seq: 13, text: 'request' } }
+    const projections = { asOfSeq: 14, historyContext, values: {
+      turnBoundary: { turn: 2, startSeq: 12, startedAt: 1, totalMs: 0 },
+    } }
+    api.onHistory = payload => payload.beforeSeq === undefined
+      ? histResponse([ev.stepStart(14, 2)], true, undefined, projections)
+      : pending.promise
+    session.handleRunning(true)
+    session.enterStage()
+    await session.open()
+    expect(session.getSnapshot().historyContext).toEqual(historyContext)
+    pending.resolve(err({ code: 'collaboration-forbidden', message: 'Access revoked',
+      details: { action: 'read', reason: 'forbidden', sessionId: SID } }))
+    await vi.waitFor(() => { expect(session.getSnapshot().openState).toBe('error') })
+    expect(session.getSnapshot().historyContext).toBeUndefined()
+    expect(session.getSnapshot().historyStartSeq).toBeUndefined()
+    expect(chatSeqs(session.getSnapshot())).toEqual([])
+    expect(session.captureWarmTail()).toBeUndefined()
+    session.dispose()
+  })
+
+  it('stops issuing automatic reads at the byte budget and bounds running navigation independently', async () => {
+    const { api, session } = makeSession()
+    api.onHistory = async ({ beforeSeq }) => {
+      const seq = (beforeSeq ?? 15) - 1
+      return { ...await histResponse([ev.stepStart(seq, 1, seq)], true), responseBytes: 256 * 1024 }
+    }
+    session.handleRunning(true)
+    session.enterStage()
+    await session.open()
+    await vi.waitFor(() => { expect(session.getSnapshot().historyWindowMode).toBe('tail') })
+    expect(api.callsOf('session.history')).toHaveLength(3)
+    expect(session.getSnapshot().historyStartSeq).toBe(12)
+    expect(await session.loadHistoryUntil(2)).toBe(false)
+    expect(session.getSnapshot().historyStartSeq).toBe(8)
+    expect(await session.loadHistoryUntil(6)).toBe(true)
+    expect(session.getSnapshot().historyStartSeq).toBe(6)
+    const warm = session.captureWarmTail()
+    expect(warm?.entries.map(entry => entry.event.seq)).toEqual([12, 13, 14])
+    expect(warm?.liveHistory?.initialBase).toBe(14)
+    session.dispose()
+  })
+
+  it.each([
+    { bytes: 8 * 1024, pages: 6, reconnect: false },
+    { bytes: 256 * 1024, pages: 4, reconnect: false },
+    { bytes: 8 * 1024, pages: 1, reconnect: true },
+  ])('limits an idle jump when a turn starts mid-read ($bytes bytes, reconnect=$reconnect)', async ({ bytes, pages, reconnect }) => {
+    const { api, session } = makeSession()
+    onTestFinished(() => { session.dispose() })
+    const tail = [...plainTurn(70, 3, 'earlier', 'answer'), ...plainTurn(76, 4, 'last', 'answer')]
+    const first = deferred<undefined>()
+    const started = deferred<undefined>()
+    api.onHistory = async ({ beforeSeq }) => {
+      if (beforeSeq === undefined) return histResponse(tail, true)
+      if (beforeSeq === 70) {
+        started.resolve(undefined)
+        await first.promise
+      }
+      return measuredToolPage(beforeSeq - 1, bytes)
+    }
+    session.enterStage()
+    await session.open()
+    const jump = session.loadHistoryUntil(0)
+    await started.promise
+    session.handleRunning(true)
+    const repair = reconnect ? session.resync() : undefined
+    first.resolve(undefined)
+    expect(await jump).toBe(false)
+    await repair
+    expect(api.callsOf('session.history')).toHaveLength(1 + pages + Number(reconnect))
+    expect(session.getSnapshot()).toMatchObject({ historyStartSeq: 70 - pages, hasMore: true, historyLoadFailed: false })
+    if (reconnect) expect(api.callsOf('session.history').at(-1)).not.toHaveProperty('beforeSeq')
+  })
+
+  it('aborts stalled background reads and exposes retry without restarting the automatic walk', async () => {
+    const { api, session } = makeSession()
+    const pending = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    vi.useFakeTimers()
+    try {
+      api.onHistory = payload => payload.beforeSeq === undefined
+        ? histResponse([ev.stepStart(14, 2)], true)
+        : pending.promise
+      session.handleRunning(true)
+      session.enterStage()
+      await session.open()
+      expect(session.getSnapshot().historyWindowMode).toBe('expanding')
+      const signal = api.lastHistorySignal
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(signal?.aborted).toBe(true)
+      pending.resolve(await histResponse([ev.user(13, 'late')], true))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(session.getSnapshot()).toMatchObject({ historyWindowMode: 'tail', historyLoadFailed: true, historyStartSeq: 14 })
+      expect(api.callsOf('session.history')).toHaveLength(2)
+    } finally {
+      session.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('repairs a live gap during open ahead of earlier pages even without a subscribed watermark', async () => {
+    const { api, session } = makeSession()
+    const initial = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    api.onHistory = () => initial.promise
+    session.handleRunning(true)
+    session.enterStage()
+    const opening = session.open()
+    session.handleMuxEnvelope('late' as never, { type: 'session/event', sessionId: SID, event: ev.assistant(16, 2, 'latest') })
+    api.onHistory = () => histResponse([...plainTurn(6, 1, 'earlier', 'reply'),
+      ev.turnStart(12, 2), ev.user(13, 'question'), ev.stepStart(14, 2), ev.assistant(15, 2, 'missed')], true)
+    initial.resolve(await histResponse([ev.stepStart(14, 2)], true))
+    await opening
+    expect(api.callsOf('session.history')).toEqual([
+      { sessionId: SID, detail: 'conversation', maxMessages: 50 },
+      { sessionId: SID, detail: 'conversation', maxMessages: 50 },
+    ])
+    expect(chatSeqs(session.getSnapshot())).toEqual([...Array(11).keys()].map(seq => seq + 6))
+    session.dispose()
+  })
+
+  it('prioritizes gap repair over automatic history and never aborts it for a queued jump', async () => {
+    const { api, session } = makeSession()
+    const expansion = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    const repair = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    const tail = [ev.stepStart(14, 2)]
+    api.onHistory = payload => payload.beforeSeq === undefined ? histResponse(tail, true) : expansion.promise
+    session.handleRunning(true)
+    session.enterStage()
+    await session.open()
+    const automatic = api.lastHistorySignal
+    api.onHistory = payload => payload.beforeSeq === undefined ? repair.promise
+      : histResponse([...plainTurn(6, 1, 'earlier', 'reply'), ev.turnStart(12, 2), ev.user(13, 'prompt')], true)
+    const reconnect = session.resync()
+    expect(automatic?.aborted).toBe(true)
+    expansion.resolve(await histResponse([ev.user(13, 'stale')], true))
+    await vi.waitFor(() => { expect(api.callsOf('session.history')).toHaveLength(3) })
+    const repairSignal = api.lastHistorySignal
+    const jump = session.loadHistoryUntil(12)
+    expect(repairSignal?.aborted).toBe(false)
+    repair.resolve(await histResponse([...tail, ev.assistant(15, 2, 'newest')], true))
+    await reconnect
+    expect(await jump).toBe(true)
+    expect(chatSeqs(session.getSnapshot())).toEqual([...Array(10).keys()].map(seq => seq + 6))
+    expect(api.callsOf('session.history')).toHaveLength(4)
+    session.dispose()
   })
 
   it('resets only the browser window when the staged session is left and re-entered', async () => {
@@ -428,6 +676,91 @@ describe('open', () => {
   })
 })
 
+
+describe('history access loss', () => {
+  const unavailable = { code: 'session-not-found', message: 'gone', details: { sessionId: SID } } as const
+
+  function trackedSession() {
+    const api = new FakeApiClient()
+    const withdrawn = vi.fn()
+    const session = new Session(SID, api, fakeRemote(api), { conversation: TEST_CONVERSATION, onWarmTailWithdrawn: withdrawn })
+    onTestFinished(() => { session.dispose() })
+    return { api, session, withdrawn }
+  }
+
+  it.each(['open', 'index', 'detail', 'tool'] as const)('withdraws cached history on a denied %s read and allows a fresh open', async (read) => {
+    const { api, session, withdrawn } = trackedSession()
+    const index = deferred<Awaited<ReturnType<FakeApiClient['onHistoryIndex']>>>()
+    const indexReader = api.onHistoryIndex
+    if (read === 'index') api.onHistoryIndex = () => index.promise
+    const projections = {
+      asOfSeq: 20,
+      historyContext: { turn: 2, startSeq: 12, prompt: { seq: 13, text: 'request' } },
+      values: { turnBoundary: { turn: 2, startSeq: 12, startedAt: 1, totalMs: 0 } },
+    }
+    api.onHistory = async ({ beforeSeq, detail }) => {
+      if (read === 'open' || detail === 'full') return err(unavailable)
+      if (beforeSeq !== undefined) return measuredToolPage(17, 800 * 1024)
+      return histResponse([ev.assistant(20, 2, 'answer')], true, [{ startSeq: 18, endSeq: 19 }], projections)
+    }
+    session.handleRunning(true)
+    session.enterStage()
+    await session.open()
+    if (read !== 'open') {
+      await vi.waitFor(() => { expect(session.getSnapshot().loadingOlder).toBe(false) })
+      expect(session.getSnapshot().historyContext).toEqual(projections.historyContext)
+      if (read === 'index') {
+        index.resolve(err(unavailable))
+        await vi.waitFor(() => { expect(session.getSnapshot().historyNavigation?.state).not.toBe('loading') })
+      } else if (read === 'detail') await session.ensureHistoryDetail()
+      else await expect(session.readCallHistory(ToolCallId('private'))).rejects.toThrow('gone')
+    }
+    expect(withdrawn).toHaveBeenCalledOnce()
+    expect(session.getSnapshot()).toMatchObject({
+      openState: 'error', openError: unavailable, historyDetail: 'conversation', hasMore: false,
+      historyNavigation: { state: 'idle', items: [] },
+    })
+    expect(session.getSnapshot().historyContext).toBeUndefined()
+    expect(session.getSnapshot().historyStartSeq).toBeUndefined()
+    expect(session.eventSource.getSnapshot().entries).toEqual([])
+    expect(chatSeqs(session.getSnapshot())).toEqual([])
+    expect(session.captureWarmTail()).toBeUndefined()
+    api.onHistoryIndex = indexReader
+    api.onHistory = () => histResponse([ev.user(0, 'new')])
+    await session.open()
+    expect(chatSeqs(session.getSnapshot())).toEqual([0])
+    expect(session.getSnapshot()).toMatchObject({ openState: 'open', openError: null })
+  })
+
+  it('keeps the transcript and cache when only the navigation index is unavailable', async () => {
+    const { api, session, withdrawn } = trackedSession()
+    api.onHistoryIndex = async () => err({ code: 'internal', message: 'unavailable', details: {} })
+    api.onHistory = () => histResponse([ev.user(1, 'kept')])
+    session.enterStage()
+    await session.open()
+    await vi.waitFor(() => { expect(session.getSnapshot().historyNavigation?.state).toBe('error') })
+    expect(chatSeqs(session.getSnapshot())).toEqual([1])
+    expect(session.captureWarmTail()?.entries).toHaveLength(1)
+    expect(withdrawn).not.toHaveBeenCalled()
+  })
+
+  it('ignores a denied tool read from a superseded window', async () => {
+    const { api, session, withdrawn } = trackedSession()
+    session.enterStage()
+    await session.open()
+    const pending = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    api.onHistory = () => pending.promise
+    const tool = session.readCallHistory(ToolCallId('old'))
+    session.leaveStage()
+    api.onHistory = () => histResponse([ev.user(1, 'current')])
+    session.enterStage()
+    await session.open()
+    pending.resolve(err(unavailable))
+    await expect(tool).rejects.toMatchObject({ name: 'AbortError' })
+    expect(chatSeqs(session.getSnapshot())).toEqual([1])
+    expect(withdrawn).not.toHaveBeenCalled()
+  })
+})
 
 describe('live event path', () => {
   async function opened(events: SessionEvent[] = plainTurn(0, 0, 'a', 'b')) {
@@ -647,7 +980,7 @@ describe('paging', () => {
     }
   })
 
-  it('drops a discontinuous older page fail-soft (window unchanged, hasMore cleared)', async () => {
+  it('drops a discontinuous older page while keeping the window and a manual retry', async () => {
     const { api, session } = makeSession()
     api.onHistory = payload => payload.beforeSeq === undefined
       ? histResponse(plainTurn(10, 1, '新', '页'), true)
@@ -659,7 +992,8 @@ describe('paging', () => {
       await session.loadOlder()
       const snapshot = session.getSnapshot()
       expect(snapshot.nodes).toEqual(nodesBefore)
-      expect(snapshot.hasMore).toBe(false)
+      expect(snapshot.hasMore).toBe(true)
+      expect(snapshot.historyLoadFailed).toBe(true)
     } finally {
       errorSpy.mockRestore()
     }
@@ -803,6 +1137,50 @@ describe('conversation-tier history', () => {
     expect(api.callsOf('session.history')).toHaveLength(afterFirst)
     expect(api.callsOf('session.history').filter(call =>
       (call as { detail?: string }).detail === 'full')).toHaveLength(1)
+  })
+
+  it('keeps restored diagnostic attempts out of the running warm prefix and leaves their reload to the reader', async () => {
+    const { api, session } = makeSession()
+    onTestFinished(() => { session.dispose() })
+    const opening = [ev.turnStart(12, 1), ev.stepStart(13, 1)]
+    const message = ev.assistant(15, 1, 'draft')
+    const full = [...opening, ev.attempt(14, 1), message]
+    const tail = ev.toolResult(16, 1, 'call', 'output')
+    api.onHistory = async ({ detail, beforeSeq }) => {
+      if (detail === 'full') {
+        return { ...await histResponse(beforeSeq === undefined ? [...full, tail] : full, true), responseBytes: 1024 * 1024 }
+      }
+      if (beforeSeq === undefined) return histResponse([tail], true, undefined, {
+        asOfSeq: 16, values: { turnBoundary: { turn: 1, startSeq: 12, startedAt: 1, totalMs: 0 } },
+      })
+      return { ...await histResponse([...opening, message], true, [{ startSeq: 14, endSeq: 14 }]), responseBytes: 600 }
+    }
+    session.handleRunning(true)
+    session.enterStage()
+    await session.open()
+    await vi.waitFor(() => { expect(session.getSnapshot().loadingOlder).toBe(false) })
+    expect(session.captureWarmTail()?.entries.map(row => row.event.seq)).toEqual([12, 13, 15, 16])
+    await session.ensureHistoryDetail()
+    expect(chatSeqs(session.getSnapshot())).toEqual([12, 13, 14, 15, 16])
+    const warm = session.captureWarmTail()
+    if (warm === undefined) throw new Error('Expected the original tail to remain cacheable')
+    expect(warm.entries.map(row => row.event.seq)).toEqual([16])
+    expect(warm.liveHistory).toMatchObject({ pages: 1, bytes: 600 })
+    session.dispose()
+
+    const reopened = new Session(SID, api, fakeRemote(api), {
+      conversation: TEST_CONVERSATION,
+      projections: session.projections,
+      consumeWarmTail: () => ({ kind: 'snapshot', snapshot: warm }),
+    })
+    onTestFinished(() => { reopened.dispose() })
+    reopened.handleRunning(true)
+    reopened.enterStage()
+    await reopened.open()
+    expect(api.callsOf('session.history')).toHaveLength(3)
+    await reopened.loadOlder()
+    expect(api.callsOf('session.history').at(-1)).toMatchObject({ beforeSeq: 16, detail: 'full' })
+    expect(chatSeqs(reopened.getSnapshot())).toEqual([12, 13, 14, 15, 16])
   })
 
   it('walks older full pages until the window spans are covered', async () => {
@@ -2001,6 +2379,63 @@ describe('remaining branches', () => {
     ])
     expect(chatSeqs(session.getSnapshot())).toEqual(tail.map(event => event.seq))
     expect(session.getSnapshot().hasMore).toBe(true)
+  })
+
+  it.each([
+    { bytes: 181389, pages: 3, cached: 3 },
+    { bytes: 256 * 1024, pages: 2, cached: 2 },
+    { bytes: 800 * 1024, pages: 1, cached: 0 },
+  ])('reuses a disjoint live bridge within the expansion and warm budgets ($bytes bytes)', async ({ bytes, pages, cached }) => {
+    const { api, session } = await stagedExpandedHistory()
+    session.handleRunning(true)
+    api.onHistory = ({ beforeSeq }) => measuredToolPage((beforeSeq ?? 101) - 1, bytes)
+    await session.resync()
+    await vi.waitFor(() => { expect(session.getSnapshot().historyWindowMode).toBe('tail') })
+    expect(api.callsOf('session.history').slice(2)).toMatchObject([
+      { sessionId: SID }, { beforeSeq: 100 }, { beforeSeq: 99 }, { beforeSeq: 98 },
+    ])
+    expect(chatSeqs(session.getSnapshot())).toEqual(Array.from({ length: pages + 1 }, (_, index) => 100 - pages + index))
+    const warm = session.captureWarmTail()
+    expect(warm?.liveHistory).toMatchObject({ pages, bytes: pages * bytes })
+    expect(warm?.liveHistory?.initialBase).toBe(cached === 0 ? undefined : 100)
+    expect(warm?.entries.map(row => row.event.seq)).toEqual(Array.from({ length: cached + 1 }, (_, index) => 100 - cached + index))
+  })
+
+  it('uses the first nonempty reconnect tail as the cache boundary of an empty window', async () => {
+    const { api, session } = makeSession()
+    onTestFinished(() => { session.dispose() })
+    session.enterStage()
+    await session.open()
+    session.handleRunning(true)
+    api.onHistory = ({ beforeSeq }) => measuredToolPage((beforeSeq ?? 101) - 1, 800 * 1024)
+    await session.resync()
+    await vi.waitFor(() => { expect(session.getSnapshot().historyWindowMode).toBe('tail') })
+    await session.loadOlder()
+    expect(chatSeqs(session.getSnapshot())).toEqual([98, 99, 100])
+    expect(session.captureWarmTail()?.entries.map(row => row.event.seq)).toEqual([100])
+  })
+
+  it.each(['denied', 'transient'] as const)('handles a %s read after a verified live bridge page', async (failure) => {
+    const { api, session } = await stagedExpandedHistory()
+    session.handleRunning(true)
+    api.onHistory = async ({ beforeSeq }) => {
+      if (beforeSeq !== 99) return measuredToolPage((beforeSeq ?? 101) - 1, 1000)
+      return failure === 'denied'
+        ? err({ code: 'session-not-found', message: 'gone', details: { sessionId: SID } })
+        : err({ code: 'internal', message: 'unavailable', details: {} })
+    }
+    await session.resync()
+    if (failure === 'denied') {
+      expect(session.getSnapshot()).toMatchObject({ openState: 'error', hasMore: false })
+      expect(session.captureWarmTail()).toBeUndefined()
+      expect(chatSeqs(session.getSnapshot())).toEqual([])
+      return
+    }
+    expect(session.getSnapshot()).toMatchObject({ historyStartSeq: 99, historyLoadFailed: true })
+    expect(api.callsOf('session.history').slice(2)).toMatchObject([{ sessionId: SID }, { beforeSeq: 100 }, { beforeSeq: 99 }])
+    api.onHistory = ({ beforeSeq }) => measuredToolPage((beforeSeq ?? 101) - 1, 1000)
+    await session.loadOlder()
+    expect(chatSeqs(session.getSnapshot())).toEqual([98, 99, 100])
   })
 
   it.each(['responds', 'rejects'] as const)('keeps the loaded window when a superseded Mux bridge %s', async (outcome) => {

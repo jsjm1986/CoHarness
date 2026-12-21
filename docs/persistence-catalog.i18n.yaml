@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/persistence-catalog.md
 document:
-  en: ce9d670d72cb48583cd2dfe0f5ee2b210786592c
-  zh: 31bd6ddb54d61397d52bd14663c174ab5d9319d5
+  en: 5482f14a6bfac5731f6e90d2e4c5a5971c7839bb
+  zh: ab1726e73297b9ee82897c0c222aab1548db4d64
 /:
   en: a11f106978c9dce7
   zh: a11f106978c9dce7
@@ -24,8 +24,8 @@ document:
   en: 9188862058c6986b
   zh: 9188862058c6986b
 /session-persistence-event-catalog/events/agent/agent-inbox-spliced-log-only:
-  en: 01694b19dba8391a
-  zh: cec6ff4cede879e5
+  en: 5ff9e924b2f03afc
+  zh: d41fb38543393f4f
 /session-persistence-event-catalog/events/agent-preset:
   en: 49891ca9be5ac123
   zh: 49891ca9be5ac123
@@ -603,8 +603,8 @@ document:
   en: 0bf77f723b435c4e
   zh: 11ace0876c920136
 /session-persistence-event-catalog/resolved-persistence-types/event-agent-inbox-spliced-data:
-  en: a47018894aabd81b
-  zh: b198e84aefe89e66
+  en: aff835a3ce85f74a
+  zh: ea355ae060649c94
 /session-persistence-event-catalog/resolved-persistence-types/event-agent-inbox-spliced-data-inserted:
   en: 7d5e328624c5786e
   zh: a120a225b99c96e3
@@ -2097,8 +2097,8 @@ document:
   en: 6eb6c48f31a0a549
   zh: bcdf21c437cc885a
 /session-persistence-event-catalog/resolved-persistence-types/packages-host-apiproxy-src-api-sessions-ts-modelselection:
-  en: d3b159ed34435732
-  zh: 3b97e4de4b2786e8
+  en: 903e583b9a29302c
+  zh: 36e4d5fa3ea5d0eb
 /session-persistence-event-catalog/resolved-persistence-types/packages-interaction-commands-src-types-ts-commandsource:
   en: 24200c272cc590a7
   zh: 8f66cf4474df3e8e

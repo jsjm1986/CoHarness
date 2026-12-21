@@ -521,7 +521,11 @@ export class SessionManager {
       },
       projections: this.projectionStore(sessionId),
       consumeWarmTail: () => this.consumeWarmTail(sessionId),
-      onWarmTailWithdrawn: () => { this.localTailHooks?.onSessionRemoved(sessionId) },
+      onWarmTailWithdrawn: () => {
+        this.warmTailCache.delete(sessionId)
+        this.cancelPrefetch(sessionId)
+        this.localTailHooks?.onSessionRemoved(sessionId)
+      },
       ...this.conversation === undefined ? {} : { conversation: this.conversation },
     })
   }
@@ -628,7 +632,8 @@ export class SessionManager {
     const summary = this.summaries.find(candidate => candidate.sessionId === sessionId)
     if (summary === undefined || summary.blank || summary.origin === 'subagent') return
     const existing = this.warmTailCache.peek(sessionId)
-    if (existing !== undefined && !existing.stale) return
+    // A usable stale tail paints immediately and owns the one foreground repair.
+    if (existing !== undefined && this.canUseTail(sessionId, existing)) return
     const controller = new AbortController()
     const inflight: PrefetchInflight = {
       controller,
@@ -645,6 +650,7 @@ export class SessionManager {
       if (response.result.ok && !this.sessions.has(sessionId)
         && this.summaries.some(candidate => candidate.sessionId === sessionId)) {
         const value = response.result.value
+        if (value.projections?.serverNow !== undefined) this.projectionStore(sessionId).observeTime(value.projections.serverNow)
         const omittedSpans = [...(value.omittedSpans ?? [])]
         const tailSeq = warmTailLastSeq(value.events, omittedSpans)
         const snapshot: WarmTailSnapshot = {
@@ -666,10 +672,14 @@ export class SessionManager {
     inflight.promise = promise
   }
 
+  private canUseTail(sessionId: SessionId, snapshot: WarmTailSnapshot): boolean {
+    return !this.persistedTails.has(snapshot)
+      || this.listPhase === 'ready' && this.summaries.some(row => row.sessionId === sessionId)
+  }
+
   private consumeWarmTail(sessionId: SessionId): WarmTailHit | undefined {
     const snapshot = this.warmTailCache.take(sessionId)
-    if (snapshot !== undefined && (!this.persistedTails.has(snapshot)
-      || this.listPhase === 'ready' && this.summaries.some(row => row.sessionId === sessionId))) {
+    if (snapshot !== undefined && this.canUseTail(sessionId, snapshot)) {
       return { kind: 'snapshot', snapshot }
     }
     const inflight = this.prefetchInflight.get(sessionId)
@@ -1313,7 +1323,11 @@ export class SessionManager {
           if (buffer.length === 0) this.pendingBuffers.delete(frame.sessionId)
           return
         }
+        case 'session/subscribed':
+          if (frame.serverNow !== undefined) this.projectionStore(frame.sessionId).observeTime(frame.serverNow)
+          return
         case 'session/event': {
+          if (frame.event.type === 'turn/start') this.projectionStore(frame.sessionId).observeTime(frame.event.time)
           this.warmTailCache.applyMuxEvent(frame.sessionId, frame.event, frame.view)
           const inflight = this.prefetchInflight.get(frame.sessionId)
           if (inflight !== undefined) {

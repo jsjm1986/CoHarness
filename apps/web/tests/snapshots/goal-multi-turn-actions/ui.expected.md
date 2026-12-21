@@ -29,7 +29,6 @@
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"
   - img
-- button "Ran commands and updated the plan"
 - paragraph:
   - strong: Turn 1 / 2
   - text: — 随机选中的包：
@@ -63,9 +62,6 @@
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"
   - img
-- button "Ran commands"
-- button "Updated the plan"
-- button "Updated the plan"
 - paragraph: 两个 turn 都完成了 ✅
 - paragraph:
   - strong: 总结：

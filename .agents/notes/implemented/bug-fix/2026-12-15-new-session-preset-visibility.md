@@ -10,7 +10,7 @@ Project settings omitted the coding view preference, so the browser could hide t
 
 ## Decision
 
-Expose the effective coding view preference as read-only in projects. A blank session reads presets after its own computer connects. Its next handshake triggers a fresh read. The client still rejects responses from a released session or a replaced connection. A confirmed local policy change also refreshes the picker.
+The project Host exposes the coding view field as read-only. The [account preference](2026-12-21-account-coding-view.md) lets each member change their own view. A blank session reads presets after its own computer connects. Its next handshake triggers a fresh read. The client still rejects responses from a released session or a replaced connection. A confirmed local policy change also refreshes the picker.
 
 ## Alternatives considered
 

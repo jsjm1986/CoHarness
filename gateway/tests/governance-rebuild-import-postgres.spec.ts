@@ -18,14 +18,17 @@ import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 import { GOVERNANCE_REBUILD_SCHEMA_VERSION,governanceRebuildInventory,governanceRebuildSafeColumns,type GovernanceRebuildManifest,type GovernanceRebuildRecord } from '../src/peer-governance-rebuild-manifest.ts'
 
 const databaseUrl=postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
-const historicalDigests = new Map([
+const historicalDigests = new Map<number | 'verification-160', string>([
   [135, 'e9676310059367d8348d7696617006344b6d330c57bc45b4220be1d23683fa7b'],
   [142, 'fd7049d884dd1df330a4140ab8ffc09bfd0c7af19cb57f6df0afb61839366ef7'],
   [143, '9f441b2c745143ea68d2a7bc9f6457d50570a1e6ab4f36bcf75b77905ada0f93'],
   [159, '5ed230f4baa2e380ea6918073412c75dc015db34c5cd08b69f1f391955cf0f21'],
+  ['verification-160', 'c726eea3a97c280d5ebc8b673b9cc04e3ba4732018f89537a22a43e5ef7d6b44'],
+  [161, 'c73b3624785439676daf454d0083eb3a2fa7c9cabb19592307d2adfd1ee914f0'],
+  [160, 'ed9892b92b9a3c8962213867a07b1666bdd27963091a74d07e46c0033b2eb65a'],
 ])
 
-it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159,160,'verification-160',161] as const)('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async historyId=>{
+it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159,160,'verification-160',161,162] as const)('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async historyId=>{
   const verification=historyId==='verification-160'
   const sourceVersion=verification?160:historyId
   const checksum=verification?VERIFICATION_160.checksum:undefined
@@ -44,6 +47,10 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
     await pool.query(`INSERT INTO harness.memberships(organization_id,user_id,role) VALUES($1,$2,'admin')`,[f.org,member])
     await pool.query(`INSERT INTO harness.password_credentials(user_id,password_hash) VALUES($1,'old-password')`,[member])
     await pool.query(`UPDATE harness.instances SET desired_state='running',observed_state='ready' WHERE runtime_id=$1`,[f.runtimeId])
+    if(sourceVersion>=161){
+      await pool.query(`INSERT INTO harness.user_preferences(organization_id,user_id,locale_preference,coding_view_enabled,coding_view_migrated_at)
+        VALUES($1,$2,'zh',false,'2026-12-21T00:00:00Z')`,[f.org,account])
+    }
     const retainedRecovery=await f.insert('prepared')
     if(sourceVersion===142)await pool.query('DELETE FROM harness.cluster_control WHERE organization_id=$1',[f.org])
     const limits={maxBytes:4<<20,maxRows:3000},signal=AbortSignal.timeout(60000)
@@ -52,7 +59,7 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
     let selectedPayload=payload
     if(sourceVersion<GOVERNANCE_REBUILD_SCHEMA_VERSION){
       const inventory=governanceRebuildInventory(sourceVersion,checksum)!,manifest:GovernanceRebuildManifest=JSON.parse(await readFile(join(payload,'governance-rebuild.json'),'utf8'))
-      const previousDigest=historicalDigests.get(sourceVersion)
+      const previousDigest=historicalDigests.get(historyId)
       if(previousDigest!==undefined)expect(inventory.digest).toBe(previousDigest)
       expect(manifest.files).toEqual([])
       const rows=(await readFile(join(payload,'governance-rebuild.jsonl'),'utf8')).trimEnd().split('\n').map(line=>JSON.parse(line) as GovernanceRebuildRecord)
@@ -76,8 +83,10 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
     const body={operationId:operation,pointId:randomUUID(),targetNodeId:node,targetNodeName:'Replacement primary',bootstrapUserId:account,
       bootstrapPassword:password,isolationMethod:'power-off',evidenceReference:'cloud/verified-off',acknowledgeDataLoss:true}
     const history=data.manifest.schemaMigrations
-    if(sourceVersion===160){
-      const swapped=history.map(row=>row.version===160?{...row,checksum:verification?RESOURCE_160.checksum:VERIFICATION_160.checksum}:row)
+    if(sourceVersion>=160){
+      const wrong=sourceVersion===161?'4cc363f4e77fc5d846ffdbc8fa98e20f6090455f1064a26208d8aeadeccd2891'
+        :verification?RESOURCE_160.checksum:VERIFICATION_160.checksum
+      const swapped=history.map(row=>row.version===sourceVersion?{...row,checksum:wrong}:row)
       const mismatch={...data.manifest,schemaMigrations:swapped}
       await expect(importGovernanceRebuild(target,{...data,manifest:mismatch},body,migrations,signal))
         .rejects.toMatchObject({code:'peer-backup/governance-schema-mismatch'})
@@ -95,6 +104,12 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
       expect((await target.query('SELECT count(*)::int n FROM harness.organizations')).rows[0].n).toBe(0)
     }
     expect(await importGovernanceRebuild(target,data,body,migrations,signal)).toMatchObject({operationId:operation,state:'review'})
+    if(sourceVersion>=161){
+      const preferences=await target.query(`SELECT locale_preference,coding_view_enabled,coding_view_migrated_at FROM harness.user_preferences
+        WHERE organization_id=$1 AND user_id=$2`,[f.org,account])
+      expect(preferences.rows).toEqual([{locale_preference:'zh',coding_view_enabled:sourceVersion>=162?false:null,
+        coding_view_migrated_at:sourceVersion>=162?new Date('2026-12-21T00:00:00Z'):null}])
+    }
     expect((await target.query('SELECT count(*)::int n FROM harness.verification_hosts')).rows[0]!.n).toBe(0)
     expect((await target.query('SELECT count(*)::int n FROM harness.verification_host_grants')).rows[0]!.n).toBe(0)
     expect((await target.query('SELECT mode FROM harness.cluster_control WHERE organization_id=$1',[f.org])).rows[0].mode).toBe('restoring')

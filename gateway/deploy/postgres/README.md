@@ -51,6 +51,10 @@ Migration [160](migrations/160_resource_diagnostics.sql) adds per-cause schedule
 
 Migration [161](migrations/161_verification_hosts.sql) adds a separate inventory for verification machines and grants for specific projects and operators. New installations start with empty tables. New machines start disabled. The database prevents a registered compute node or ordinary SSH address from being reused for verification in the same organization. Revocation notifies the assigned node without disconnecting ordinary SSH sessions.
 
+Migration [162](migrations/162_account_coding_view.sql) adds an optional coding view override and an import timestamp to `harness.user_preferences`. The first preference transaction imports a boolean `ui-settings.enabled` from the account’s personal settings file if the account has no explicit choice. Reset restores the default of showing coding views. The timestamp prevents a later read from importing the old choice again.
+
+A database at 161 must have the verification migration and its original checksum. The upgrade rejects a different 161 before changing any rows. After applying 162, use a rollback package that recognizes the complete 162 ledger.
+
 ## Upgrading from 160
 
 Before activating a release, run `pnpm run pg:deploy status` in the candidate Gateway directory with the target database and organization configured. At 160, ordinary startup and `pg:migrate` stop. Read the migration names and checksums, preserve a verified independent backup of the database and managed files, enter maintenance for every organization and wait for writer convergence. Use `pnpm run pg:deploy apply` only after all writers have stopped or are physically isolated. Confirm that status shows no pending SQL, drift or relocation. Verify both releases against that ledger before leaving maintenance.

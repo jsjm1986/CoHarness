@@ -201,7 +201,7 @@ Upgrades retain unassigned data from deleted accounts without granting it to a R
 
 Activation rejects a running Gateway, retained release Runtime processes or an unavailable process inventory. Under the activation lock, it checks the candidate's live governance migration ledger against the shipped checksums before changing `current`. A matching prefix lets the candidate apply pending forward migrations during startup. The configured [node content volume](node-content/README.md) must already match its own shipped migration sequence. The controller enables and starts the registered Gateway after those checks. Success requires the exact release, PID and cwd.
 
-A governance ledger ending at either variant of 160 needs an [explicit maintenance upgrade](postgres/README.md) before activation. Use a rollback package with the same checksummed 161 ledger.
+A governance ledger ending at either variant of 160 needs an [explicit maintenance upgrade](postgres/README.md) before activation. Use a rollback package with the same checksummed 162 ledger.
 
 Installations with the [push-only governance migration ledger](../../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/push-migration-lineage/guide.md) require a coordinated apply before activation.
 

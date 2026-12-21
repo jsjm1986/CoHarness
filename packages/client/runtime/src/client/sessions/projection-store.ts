@@ -46,10 +46,22 @@ export type UseProjection = {
  * response vocabulary.
  */
 export interface ProjectionsBaseline {
+  /** Response-time clock sample for a running turn, independent of the durable cursor. */
+  serverNow?: number
   /** The consistent-cut seq (equals the window tail seq by construction). */
   asOfSeq: number
   /** Whole current values by key; a registered key absent here means the capability is absent. */
   values: Partial<SessionProjectionMap>
+}
+
+/**
+ * Session-local correlation between a live Host timestamp and the receiving device.
+ * The monotonic clock drives ticks. The wall clock covers devices that suspend it during sleep.
+ */
+export interface HostClockSample {
+  readonly serverNow: number
+  readonly monotonicNow: number
+  readonly wallNow: number
 }
 
 /** One key's row: the latest finished value and the seq it is consistent with. */
@@ -76,6 +88,22 @@ interface Channel {
  */
 export class ProjectionValueStore {
   private readonly rows = new Map<string, Row>()
+  private clock: HostClockSample | undefined
+
+  /** Latest fresh observation, retained across a Session scope remount for this Runtime. */
+  get hostClock(): HostClockSample | undefined {
+    return this.clock
+  }
+
+  /**
+   * Correlate a live timestamp once. Older replies and warm snapshots must not restart the clock.
+   * @param serverNow - Host wall time at send, in milliseconds.
+   */
+  observeTime(serverNow: number): void {
+    if (this.clock !== undefined && serverNow <= this.clock.serverNow) return
+    this.clock = { serverNow, monotonicNow: performance.now(), wallNow: Date.now() }
+  }
+
   /** A complete snapshot also confirms absence for every omitted key. */
   private baselineSeq = -Infinity
   /** Token-fenced optimistic overlays superseded by durable updates or explicit rollback. */
@@ -193,6 +221,8 @@ export class ProjectionValueStore {
    * @param baseline - the response's projections block.
    */
   seed(baseline: ProjectionsBaseline): void {
+    // A long-running tool can have many fresh replies at exactly the same durable cursor.
+    if (baseline.serverNow !== undefined) this.observeTime(baseline.serverNow)
     if (baseline.asOfSeq <= this.baselineSeq) return
     // Erased walk: the framework crosses the open key space; per-key typing
     // is re-established at the consumer (useProjection's map lookup).

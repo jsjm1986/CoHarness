@@ -1,11 +1,12 @@
 import type { UserRow } from './auth.ts'
 
 /** Namespaces whose values follow an authenticated account across runtimes. */
-export type AccountPreferenceNamespace = 'locale' | 'ui-theme' | 'ui-conversation'
+export type AccountPreferenceNamespace = 'locale' | 'ui-theme' | 'ui-conversation' | 'ui-settings'
 
 /** Fields accepted for each account preference namespace. */
 export type AccountPreferenceField =
   | { namespace: 'locale'; field: 'preference' }
+  | { namespace: 'ui-settings'; field: 'enabled' }
   | { namespace: 'ui-theme'; field: keyof AccountThemePreferences }
   | {
     namespace: 'ui-conversation'
@@ -77,6 +78,7 @@ export interface AccountThemePreferences {
 /** Effective account preferences returned to browser clients. */
 export interface AccountPreferenceValues {
   locale: { preference?: 'zh' | 'en' }
+  'ui-settings': { enabled: boolean }
   'ui-theme': AccountThemePreferences
   'ui-conversation': {
     busyEnter: 'queue' | 'steer'
@@ -98,6 +100,7 @@ export interface AccountPreferencesView {
   /** Explicit account layer; omitted fields inherit product defaults. */
   overrides: {
     locale: { preference?: 'zh' | 'en' }
+    'ui-settings': { enabled?: boolean }
     'ui-theme': Partial<AccountThemePreferences>
     'ui-conversation': {
       busyEnter?: 'queue' | 'steer'
@@ -170,6 +173,7 @@ export class AccountPreferencesInputError extends Error {
 /** Default values used when an account has not selected an explicit value. */
 export const ACCOUNT_PREFERENCE_DEFAULTS: AccountPreferenceValues = {
   locale: {},
+  'ui-settings': { enabled: true },
   'ui-theme': {
     preference: 'system', fontSize: 14, codeFontSize: 11, terminalFontSize: 13,
     textFontFamily: '', codeFontFamily: '', terminalFontFamily: '',
@@ -203,15 +207,17 @@ export function normalizeAccountPreferenceMutation(
   const namespace = row.namespace
   const field = row.field
   const operation = row.operation
-  if (namespace !== 'locale' && namespace !== 'ui-theme' && namespace !== 'ui-conversation') {
+  if (namespace !== 'locale' && namespace !== 'ui-theme' && namespace !== 'ui-conversation' && namespace !== 'ui-settings') {
     throw new AccountPreferencesInputError('unsupported account preference namespace')
   }
   const validField = namespace === 'ui-conversation'
     ? field === 'busyEnter' || field === 'chatContentWidth' || field === 'chatFullWidth' || field === 'chatFontSize'
       || field === 'transcriptView' || field === 'performanceUsage' || field === 'linkOpening'
-    : field === 'preference' || namespace === 'ui-theme'
-      && (field === 'fontSize' || field === 'codeFontSize' || field === 'terminalFontSize'
-        || field === 'textFontFamily' || field === 'codeFontFamily' || field === 'terminalFontFamily')
+    : namespace === 'ui-settings'
+      ? field === 'enabled'
+      : field === 'preference' || namespace === 'ui-theme'
+        && (field === 'fontSize' || field === 'codeFontSize' || field === 'terminalFontSize'
+          || field === 'textFontFamily' || field === 'codeFontFamily' || field === 'terminalFontFamily')
   if (!validField) throw new AccountPreferencesInputError('unsupported account preference field')
   if (operation !== 'set' && operation !== 'unset') {
     throw new AccountPreferencesInputError('account preference operation must be set or unset')
@@ -224,15 +230,15 @@ export function normalizeAccountPreferenceMutation(
     && (field === 'fontSize' || field === 'codeFontSize' || field === 'terminalFontSize')
     ? ACCOUNT_THEME_FONT_SIZES[field] : undefined
   const numericPreferenceField = numericConversationField || themeFontRange !== undefined
-  const booleanConversationField = namespace === 'ui-conversation' && field === 'chatFullWidth'
+  const booleanPreferenceField = field === 'chatFullWidth' || field === 'enabled'
   if (operation === 'set' && numericPreferenceField
     && typeof raw !== 'number' && typeof raw !== 'string') {
     throw new AccountPreferencesInputError('numeric display preference requires a number')
   }
-  if (operation === 'set' && booleanConversationField && typeof raw !== 'boolean') {
-    throw new AccountPreferencesInputError('chatFullWidth preference must be a boolean')
+  if (operation === 'set' && booleanPreferenceField && typeof raw !== 'boolean') {
+    throw new AccountPreferencesInputError(`${field} preference must be a boolean`)
   }
-  if (operation === 'set' && !numericPreferenceField && !booleanConversationField && typeof raw !== 'string') {
+  if (operation === 'set' && !numericPreferenceField && !booleanPreferenceField && typeof raw !== 'string') {
     throw new AccountPreferencesInputError('account preference set requires a string value')
   }
   if (namespace === 'locale' && field === 'preference' && operation === 'set'

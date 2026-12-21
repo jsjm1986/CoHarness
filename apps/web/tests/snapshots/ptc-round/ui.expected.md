@@ -21,7 +21,6 @@
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"
   - img
-- button "Ran code, ran commands, read files"
 - paragraph: DONE
 - button "Copy":
   - img

@@ -50,6 +50,7 @@
   "composer-tab-geometry.e2e.ts": "conversation",
   "connection-recovery.e2e.ts": "lifecycle",
   "conversation-column-overflow.e2e.ts": "conversation",
+  "conversation-elapsed.e2e.ts": "conversation",
   "cordis-tool-round.e2e.ts": "conversation",
   "declared-reasoning.e2e.ts": "conversation",
   "default-model.e2e.ts": "settings",

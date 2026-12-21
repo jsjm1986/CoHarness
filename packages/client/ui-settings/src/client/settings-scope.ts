@@ -329,7 +329,7 @@ export class SettingsScopeBinder extends Service {
     // The shared developer-tool preference rides the provider's lifecycle so
     // every consumer observes one scope instead of rebinding the namespace.
     this.developerTools = new DeveloperToolsPreference(
-      this.bind<DeveloperToolsSettings>({ namespace: DEVELOPER_TOOLS_NAMESPACE }),
+      this.bind<DeveloperToolsSettings>({ namespace: DEVELOPER_TOOLS_NAMESPACE, source: 'account-or-host' }),
     )
   }
 

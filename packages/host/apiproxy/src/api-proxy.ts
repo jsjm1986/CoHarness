@@ -39,7 +39,7 @@ import { errorChain } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, MessageSource } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-model-access'
 import type {} from '@deepseek-ai/dsh-model-provider-config'
-import { foldRequestHeader, isAppendSurfaceEvent, isJsonValue, materializesSession, SessionId as brandSessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { foldRequestHeader, interruptedTurnClosers, isAppendSurfaceEvent, isJsonValue, materializesSession, SessionId as brandSessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { admittedPrompts, hasConversationContent as hasSessionConversationContent } from '@deepseek-ai/dsh-session/surface'
 import type {
   JsonValue,
@@ -117,6 +117,7 @@ import {
   type SessionLogCompressionLevel,
 } from './session-export.ts'
 import { applyHistoryDetail } from './fetch/history-detail.ts'
+import { withHistoryContext } from './history-context.ts'
 import { AssistantStreamRegistry, streamDurableCursor, wireStreamFrame } from './assistant-stream.ts'
 import { expandAssistantStream } from '@deepseek-ai/dsh-llm/assistant-stream'
 import type { AssistantStreamRecord } from '@deepseek-ai/dsh-llm/assistant-stream'
@@ -667,6 +668,19 @@ function isAborted(signal: AbortSignal): boolean {
   return signal.aborted
 }
 
+// Both an attached log and a detached persistence slice are in ascending
+// sequence order. A detached slice need not start at event zero.
+function historyOffset(events: readonly SessionEvent[], seq: number): number {
+  let low = 0
+  let high = events.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if ((events[mid] as SessionEvent).seq < seq) low = mid + 1
+    else high = mid
+  }
+  return low
+}
+
 /**
  * Message-boundary pagination: count maxMessages append-origin messages
  * backwards from the window tail. Replacement copies never entered the
@@ -682,11 +696,11 @@ function paginate(
   beforeSeq: number | undefined,
   maxMessages: number,
 ): { events: SessionEvent[]; hasMore: boolean } {
-  const window = beforeSeq === undefined ? [...events] : events.filter(event => event.seq < beforeSeq)
+  const end = beforeSeq === undefined ? events.length : historyOffset(events, beforeSeq)
   let count = 0
   let cut = 0
-  for (let i = window.length - 1; i >= 0; i--) {
-    const event = window[i] as SessionEvent
+  for (let i = end - 1; i >= 0; i--) {
+    const event = events[i] as SessionEvent
     if (!MESSAGE_TYPES.has(event.type) || !isAppendSurfaceEvent(event)) continue
     count++
     const sources = (event as { sourceEventSeqs?: number[] }).sourceEventSeqs
@@ -699,7 +713,7 @@ function paginate(
       // assistant/message groups with its same-step frame: step/start,
       // retries, and superseded attempts stay on the message's page.
       for (let j = i - 1; j >= 0; j -= 1) {
-        const prior = window[j] as SessionEvent
+        const prior = events[j] as SessionEvent
         const data = prior.data as { turn?: number; step?: number }
         if (data.turn !== event.data.turn || data.step !== event.data.step) break
         groupStart = prior.seq
@@ -710,7 +724,7 @@ function paginate(
       break
     }
   }
-  const page = window.filter(event => event.seq >= cut)
+  const page = events.slice(cut === 0 ? 0 : historyOffset(events, cut), end)
   return { events: page, hasMore: cut > 0 }
 }
 
@@ -1192,11 +1206,13 @@ function subscribeSession(
   session: Session,
   lastSeq: number = session.seq - 1,
   assistantStream?: SessionAssistantStreamBaseline,
+  serverNow?: number,
 ): void {
   queue.push(frame({
     type: 'session/subscribed',
     sessionId: session.id,
     lastSeq,
+    ...serverNow === undefined ? {} : { serverNow },
     ...assistantStream === undefined ? {} : { assistantStream },
   }))
 }
@@ -1746,6 +1762,13 @@ interface HistoryValue {
   omittedSpans?: readonly HistoryOmittedSpan[]
 }
 
+/** Stamp the response outside the immutable history cache, including on hits during long tool calls. */
+function sampleTurnClock(page: HistoryValue): HistoryValue {
+  const timing = page.projections?.values.turnBoundary
+  if (page.projections === undefined || timing == null || timing.endedAt !== undefined) return page
+  return { ...page, projections: { ...page.projections, serverNow: Date.now() } }
+}
+
 /** Safe user-facing message for one typed persistence history failure. */
 function historyPersistenceMessage(prefix: string, code: SessionPersistenceReadError['code']): string {
   switch (code) {
@@ -1799,10 +1822,15 @@ function projectionBlock(snapshot: ProjectionSnapshot): SessionProjectionsBlock 
   }
 }
 
-function projectionsFor(ctx: Context, session: Session): SessionProjectionsBlock | undefined {
+function projectionsFor(
+  ctx: Context, session: Session, events: readonly SessionEvent[], detail: HistoryDetail | undefined,
+): SessionProjectionsBlock | undefined {
   const registry = ctx.get('sessionProjections')
   if (registry === undefined) return undefined
-  return projectionBlock(registry.snapshot(session))
+  const block = projectionBlock(registry.snapshot(session))
+  const timing = block.values.turnBoundary
+  if (detail !== 'conversation' || timing == null || timing.endedAt !== undefined) return block
+  return withHistoryContext(block, events, registry.stateOf(session, 'turnBoundary'))
 }
 
 /**
@@ -1830,7 +1858,7 @@ function listProjectionsFor(
     if (block === undefined) return undefined
     const visible = projectionBlock(block)
     if (includeInbox) return visible
-    const { queuedInbox: _queuedInbox, ...values } = visible.values
+    const { queuedInbox: _queuedInbox, turnBoundary: _turnBoundary, ...values } = visible.values
     return Object.keys(values).length > 0 ? { asOfSeq: visible.asOfSeq, values } : undefined
   } catch (error) {
     retry?.add(meta.id)
@@ -3569,7 +3597,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         startSeq: item.startSeq,
         endSeq: item.endSeq,
         ...(item.prompt === undefined ? {} : { prompt: item.prompt }),
-        ...(item.response === undefined ? {} : { response: item.response }),
+        ...(item.response === undefined || item.response.trimStart().startsWith('<') ? {} : { response: item.response }),
       })),
       truncated: index.truncated,
     }
@@ -3597,16 +3625,27 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     }
   }
 
-  /** Rebuild a bounded cold tail's projections through the existing persistence cache owner. */
+  /**
+   * Match the request-owned page to its baseline. A cold observation closes an
+   * interrupted turn in memory, leaving the durable revision unchanged.
+   */
   async function coldHistoryBaseline(source: HistorySource, signal?: AbortSignal): Promise<SessionProjectionsBlock | undefined> {
     if (source.kind !== 'detached' || !source.bounded) return undefined
     const lastSeq = source.events.at(-1)?.seq ?? -1
     if (!source.hasMore && !source.header.isSeeded && source.events[0]?.seq === 0) {
+      const boundary = source.events.findLastIndex(event => event.type === 'turn/start' || event.type === 'turn/end')
+      if (source.events[boundary]?.type === 'turn/start') {
+        for (const closer of interruptedTurnClosers(source.events.slice(boundary))) source.events.push(closer)
+      }
       return detachedProjectionsFor(ctx, source.header, SessionLogOffset(0), source.events)
     }
     if (!source.header.isSeeded) {
       const cached = ctx.get('sessionProjectionCache')?.cachedSnapshot(source.header, SessionLogOffset(0), undefined, lastSeq)
-      if (cached !== undefined) return projectionBlock(cached)
+      if (cached !== undefined) {
+        const visible = projectionBlock(cached)
+        const timing = visible.values.turnBoundary
+        if (timing == null || timing.endedAt !== undefined) return visible
+      }
     }
     const query = ctx.get('sessionQuery')
     if (query === undefined) return undefined
@@ -3615,12 +3654,18 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       signal === undefined ? {} : { signal },
     )
     try {
-      const baseline = observation.projections
-      if (baseline === undefined) return undefined
-      if (observation.cursor !== lastSeq) {
+      if (observation.source === 'prepared' && observation.revision === source.revision && observation.cursor > lastSeq) {
+        const last = observation.events.at(-1)
+        if (last?.type === 'turn/end' && last.data.reason.kind === 'interrupted') {
+          // The raw window can start mid-step. Only the complete observation
+          // knows the pending calls. Copy its synthetic suffix, never the prefix.
+          for (const closer of observation.events.slice(lastSeq + 1)) source.events.push(closer)
+        }
+      }
+      if (observation.projections !== undefined && observation.cursor !== (source.events.at(-1)?.seq ?? -1)) {
         throw new SessionPersistenceReadError('dependency', 'session persistence changed during projection read')
       }
-      return projectionBlock(baseline)
+      return observation.projections === undefined ? undefined : projectionBlock(observation.projections)
     } finally {
       observation[Symbol.dispose]()
     }
@@ -3650,13 +3695,16 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
    * moments. The caller does its awaiting before this call.
    * @param source - the live or detached session this read is served from.
    * @param includeProjections - whether the caller asked for the baseline (a tail page does).
+   * @param detail - conversation reads include bounded excerpts for a running turn.
+   * @param detachedBaseline - cached projection cut for a detached read, when available.
    * @returns the events and, when asked, the baseline for that same position.
    */
   function historyCutOf(
     source: HistorySource,
     includeProjections: boolean,
+    detail: HistoryDetail | undefined,
     detachedBaseline?: SessionProjectionsBlock,
-  ): { events: SessionEvent[]; projections?: SessionProjectionsBlock } {
+  ): { events: readonly SessionEvent[]; projections?: SessionProjectionsBlock } {
     if (source.kind === 'detached') {
       // A bounded detached range cannot reconstruct a whole-log projection.
       // Prefer the identity-checked persisted projection cache; compatibility
@@ -3668,9 +3716,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         : undefined
       return { events: source.events, ...projections === undefined ? {} : { projections } }
     }
-    // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-    const events = [...source.session.snapshotEvents()]
-    const projections = includeProjections ? projectionsFor(ctx, source.session) : undefined
+    const events = historySourceEvents(source)
+    const projections = includeProjections ? projectionsFor(ctx, source.session, events, detail) : undefined
     return { events, ...projections === undefined ? {} : { projections } }
   }
 
@@ -5025,7 +5072,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           && beforeSeq === undefined && toolCallId === undefined && detail === 'conversation'
         const reply = (value: HistoryValue): RpcResponse<HistoryValue> => {
           const restriction = ctx.get('agentExecutionAdmission')?.restriction(sessionId)
-          const { restoredSelection, ...page } = value
+          const { restoredSelection, ...page } = sampleTurnClock(value)
           if (restorePersonal && restoredSelection !== undefined) {
             const archived = archivedInputError(sessionId)
             if (archived !== undefined) return err(request, archived)
@@ -5124,6 +5171,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           if (beforeSeq === undefined) {
             try {
               detachedBaseline = await coldHistoryBaseline(source, signal)
+              if (source.kind === 'detached') sourceSignature = historySourceSignature(source)
             } catch (error: unknown) {
               if (!(error instanceof SessionPersistenceReadError) || error.code !== 'dependency') throw error
               // The baseline fold can still race a resume that the page walk
@@ -5143,7 +5191,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               sourceSignature = historySourceSignature(source)
             }
           }
-          const cut = historyCutOf(source, beforeSeq === undefined, detachedBaseline)
+          const cut = historyCutOf(source, beforeSeq === undefined, detail, detachedBaseline)
           const page = historyPage(ctx, cut.events, beforeSeq, maxMessages, scope?.key)
           const value: HistoryValue = historyValue({
             events: page.events,
@@ -6000,7 +6048,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         } = request.payload
         const reply = (value: HistoryValue) => {
           const restriction = ctx.get('agentExecutionAdmission')?.restriction(childSessionId)
-          return ok(request, restriction === undefined ? value : { ...value, executionRestriction: restriction.code })
+          const page = sampleTurnClock(value)
+          return ok(request, restriction === undefined ? page : { ...page, executionRestriction: restriction.code })
         }
         if (signal?.aborted) {
           return err(request, { code: 'cancelled', message: 'subagent history read was cancelled', details: {} })
@@ -6070,7 +6119,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const events = historySourceEvents(source)
         const projections = beforeSeq === undefined
           ? subagentHistoryProjections(ctx, childSessionId, () => source.kind === 'attached'
-            ? projectionsFor(ctx, source.session)
+            ? projectionsFor(ctx, source.session, events, detail)
             : source.bounded
               ? detachedBaseline ?? listProjectionsFor(ctx, source.header, undefined, true)
               : detachedProjectionsFor(ctx, source.header, source.inheritedEventCount, source.events))
@@ -7133,7 +7182,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             const stream = assistantStreams.snapshot(session.id)
             const title = stream.titleEvent
             streamBaseOrdinals.set(session.id, stream.ordinal)
-            subscribeSession(queue, session, lastSeq, stream.baseline)
+            const serverNow = ctx.agents.get(session.id)?.status === 'running' ? Date.now() : undefined
+            subscribeSession(queue, session, lastSeq, stream.baseline, serverNow)
             if (stream.baseline.activeAttempt !== undefined && title?.seq === through && title.seq > replayEnd) {
               publishEvent(session, title)
             }

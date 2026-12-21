@@ -187,6 +187,8 @@ export interface RpcRequest<P> {
 
 /** Signature-layer narrow form, response side: rpcId always echoes the matching request. */
 export interface RpcResponse<T> {
+  /** Decoded HTTP body bytes measured locally for history reads. Other transports may omit this. */
+  responseBytes?: number
   rpcId: RpcId
   result: RpcResult<T>
 }

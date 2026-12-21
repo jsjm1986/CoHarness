@@ -18,7 +18,7 @@
   - img
 - status: Stopped
 - button "Stopped" [disabled] [expanded]
-- button "Ran commands"
+- button "Ran commands" [expanded]
 - button "Context injection runtime-context":
   - img
   - img

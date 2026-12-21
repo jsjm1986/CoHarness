@@ -54,7 +54,23 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
     /** Pending agent input reconstructed from durable inbox splices. */
     inbox: InboxWireState
+    /** Most recent turn and accumulated wall time, independent of history pagination. */
+    turnBoundary: TurnTiming | null
   }
+}
+
+/** Latest logged turn and the sum of all closed turn intervals in this session. */
+export interface TurnTiming {
+  /** Host-assigned turn number. */
+  readonly turn: number
+  /** Sequence of the opening event, stable across paging and reconnects. */
+  readonly startSeq: SessionSeq
+  /** Host wall time in milliseconds at turn/start. */
+  readonly startedAt: number
+  /** Host wall time at turn/end, absent while the turn is open. */
+  readonly endedAt?: number | undefined
+  /** Sum in milliseconds through the last turn/end, excluding gaps and any open turn. */
+  readonly totalMs: number
 }
 
 /**
@@ -67,6 +83,19 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
  * absence (the step-open decision, for example) may fail loud instead.
  */
 export interface TurnBoundaryProjection {
+  /** Client-visible timing, stable across step changes and null before the first turn. */
+  readonly timing: TurnTiming | null
+  /** First human input and last assistant message of this turn, absent until each reaches the transcript. */
+  readonly promptSeq: OptionalSessionSeq
+  readonly responseSeq: OptionalSessionSeq
+  /** Positions of the latest closed turn. Text stays in the Session log. */
+  readonly closedTurn: {
+    readonly turn: number
+    readonly startSeq: SessionSeq
+    readonly endSeq: SessionSeq
+    readonly promptSeq: OptionalSessionSeq
+    readonly responseSeq: OptionalSessionSeq
+  } | null
   /** Seq of the open turn's `turn/start`, or null between turns. */
   readonly openTurnStartSeq: OptionalSessionSeq
   /** Seq of the latest `step/start` event, or null before the first step. */

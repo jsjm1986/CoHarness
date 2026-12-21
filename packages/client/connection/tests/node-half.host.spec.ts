@@ -6,7 +6,9 @@ import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import type { AddressInfo } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { ApiProxy } from '@deepseek-ai/dsh-host-apiproxy/api'
+import { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import { SessionSeq } from '@deepseek-ai/dsh-session'
+import type { ApiProxy, HistoryEntry } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
@@ -632,13 +634,23 @@ describe('connection node half', () => {
     const page = {
       events: [{
         event: {
-          type: 'assistant/message' as const,
-          seq: 10,
+          type: 'assistant/message',
+          seq: SessionSeq(10),
           time: 1010,
-          data: { content: [{ type: 'text' as const, text: 'done' }], source: { kind: 'model' as const } },
-          surfaceOp: 'append' as const,
+          data: {
+            stream: [],
+            turn: 1,
+            step: 1,
+            message: {
+              id: MessageId('00000000-0000-4000-8000-000000000010'),
+              role: 'assistant',
+              content: [{ type: 'text', text: 'done' }],
+              source: { kind: 'model', provider: 'fixture', model: 'test' },
+            },
+          },
+          surfaceOp: 'append',
         },
-      }],
+      } satisfies HistoryEntry],
       hasMore: false,
       omittedSpans: [{ startSeq: 2, endSeq: 9 }],
     }
