@@ -413,3 +413,72 @@ it.skipIf(databaseUrl === undefined).each(['resource', 'verification'] as const)
       }
     }
   }, 120000)
+
+it.skipIf(databaseUrl === undefined).each(['verification', 'coding-preview'] as const)(
+  'checks the %s ledger at 161 before adding account preferences at 162', async source => {
+    const root = await mkdtemp(join(tmpdir(), 'hgw-161-'))
+    const database = 'hgw_coding_' + randomUUID().replaceAll('-', '') + '_test'
+    const admin = createPostgresPool(databaseUrl!, { max: 1 })
+    let pool: ReturnType<typeof createPostgresPool> | undefined, created = false
+    try {
+      await admin.query('CREATE DATABASE ' + database)
+      created = true
+      const url = new URL(databaseUrl!)
+      url.pathname = '/' + database
+      pool = createPostgresPool(url.href, { max: 1 })
+      const legacy = join(root, 'legacy'), candidate = join(root, 'candidate')
+      await mkdir(legacy)
+      await mkdir(candidate)
+      const files = (await readdir(projectMigrations)).filter(name => /^\d{3}_.+\.sql$/u.test(name)).sort().slice(0, 162)
+      expect(files.slice(-2)).toEqual(['161_verification_hosts.sql', '162_account_coding_view.sql'])
+      for (const [index, name] of files.entries()) {
+        const original = join(projectMigrations, name)
+        await copyFile(original, join(candidate, name))
+        if (index < 160 || (index === 160 && source === 'verification')) await copyFile(original, join(legacy, name))
+        if (index === 161 && source === 'coding-preview') await copyFile(original, join(legacy, '161_account_coding_view.sql'))
+      }
+      expect((await runMigrations(pool, legacy)).current).toBe(161)
+      const id = randomUUID(), user = randomUUID()
+      await pool.query("INSERT INTO harness.organizations(id,slug,display_name) VALUES($1,$2,'Fixture')", [id, 'prefs-' + id])
+      await pool.query(`INSERT INTO harness.users(id,organization_id,username,display_name,home_path)
+        VALUES($1,$2,'member','Member','/unused')`, [user, id])
+      await pool.query(`INSERT INTO harness.user_preferences(organization_id,user_id,locale_preference,revision,theme_fonts_migrated_at)
+        VALUES($1,$2,'zh',12,now())`, [id, user])
+      const ledger = 'SELECT * FROM harness.schema_migrations ORDER BY version'
+      const original = (await pool.query(ledger)).rows
+      const preference = 'SELECT * FROM harness.user_preferences WHERE user_id=$1'
+      const [before] = (await pool.query(preference, [user])).rows
+      const preview = source === 'coding-preview'
+      expect(await verifyReleaseMigrationLedger(pool, candidate, false)).toBe(!preview)
+      expect(await verifyReleaseMigrationLedger(pool, candidate, true)).toBe(false)
+      expect(await migrationPlan(pool, candidate)).toMatchObject({
+        drifted: preview ? [161] : [], pending: [{ version: 162, name: files[161] }],
+      })
+      if (preview) {
+        const reject = '161_verification_hosts.sql differs from the applied checksum'
+        await expect(runMigrations(pool, candidate)).rejects.toThrow(reject)
+        await expect(runMigrations(pool, candidate, { verify160Upgrade: async () => {
+          throw new Error('The 160 repair must never run for a 161 ledger')
+        } })).rejects.toThrow(reject)
+        expect((await pool.query(ledger)).rows).toEqual(original)
+        expect((await pool.query(preference, [user])).rows).toEqual([before])
+        return
+      }
+      expect(await runMigrations(pool, candidate)).toEqual({ applied: [162], current: 162 })
+      expect((await pool.query(ledger)).rows.slice(0, 161)).toEqual(original)
+      expect((await pool.query(preference, [user])).rows).toEqual([{
+        ...before, coding_view_enabled: null, coding_view_migrated_at: null,
+      }])
+      await pool.query('UPDATE harness.user_preferences SET coding_view_enabled=false,coding_view_migrated_at=now() WHERE user_id=$1', [user])
+      const saved = (await pool.query(preference, [user])).rows
+      expect(await runMigrations(pool, candidate)).toEqual({ applied: [], current: 162 })
+      expect((await pool.query(preference, [user])).rows).toEqual(saved)
+      expect(await verifyReleaseMigrationLedger(pool, candidate, true)).toBe(true)
+      expect(await verifyReleaseMigrationLedger(pool, legacy, true)).toBe(false)
+    } finally {
+      try { await pool?.end() } finally {
+        try { if (created) await admin.query('DROP DATABASE ' + database + ' WITH (FORCE)') }
+        finally { try { await admin.end() } finally { await rm(root, { recursive: true, force: true }) } }
+      }
+    }
+  }, 120000)

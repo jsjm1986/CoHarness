@@ -331,13 +331,13 @@ const historyContextSchema = z.object({
  * was already parsed by its provider's own schema on the host side, and
  * deep-validating here would import every domain's schema into the carrier.
  */
-export const sessionProjectionsBlockSchema = z.object({
+export const sessionProjectionsBlockSchema: z.ZodType<Wire<SessionProjectionsBlock>> = z.object({
   historyContext: historyContextSchema.optional(),
   serverNow: z.number().int().nonnegative().optional(),
   // -1 = empty log (the lastSeq convention of session/subscribed).
   asOfSeq: z.number().int().min(-1),
   values: z.record(z.string(), z.unknown()),
-}) as unknown as z.ZodType<Wire<SessionProjectionsBlock>>
+})
 
 /** Create receipt with the caller's decoder for an optional logical or fetch-encoded history page.
  * @param history - page decoder returning the same logical history as a separate active Session read.
