@@ -1,0 +1,8 @@
+- term: Previous prompt preview
+- definition: Note 0
+- term: Previous reply preview
+- definition: Finished 2
+- term: Current prompt preview
+- definition: Inspect the build output and summarize errors.
+- button "Load this turn"
+- button "Retry"

@@ -1,4 +1,4 @@
-/** Actual account font persistence across authenticated Gateway computer contexts. */
+/** Account font and coding view persistence across authenticated Gateway computer contexts. */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -84,7 +84,19 @@ try {
   await writeFile(legacy, raw.replace('fontSize: 18', 'fontSize: 22'))
   const reset = await remote.describe(); assert.equal(reset.values['ui-theme'].fontSize, 14); assert.equal('fontSize' in reset.overrides['ui-theme'], false)
   console.log(JSON.stringify({ scenario: 'reset-retained', fontSize: 14, revision: reset.revision, accountRoute: true }))
+  const codingView = { namespace: 'ui-settings', field: 'enabled', operation: 'set' }
+  const saved = await first.mutate({ ...codingView, value: false, expectedRevision: reset.revision, userId: actors[1].id })
+  assert.equal(saved.overrides['ui-settings'].enabled, false)
+  const secondComputer = (await remote.describe()).values['ui-settings'].enabled
+  const otherAccount = (await other.describe()).values['ui-settings'].enabled
+  assert.equal(secondComputer, false)
+  assert.equal(otherAccount, true)
+  await remote.mutate({ ...codingView, value: true, expectedRevision: saved.revision })
+  const firstComputer = (await first.describe()).values['ui-settings'].enabled
+  assert.equal(firstComputer, true)
+  console.log(JSON.stringify({ scenario: 'coding-view', secondComputer, otherAccount, firstComputer }))
   await pool.query("UPDATE harness.users SET status='disabled' WHERE organization_id=$1 AND public_id=$2", [organizationId, actors[0].id])
+  await assert.rejects(() => remote.mutate({ ...codingView, value: false }), error => error.status === 401 || error.status === 403)
   await assert.rejects(() => remote.mutate({ namespace: 'ui-theme', field: 'fontSize', operation: 'set', value: 21 }), error => error.status === 401 || error.status === 403)
   assert.equal((await other.describe()).values['ui-theme'].fontSize, 14)
   console.log(JSON.stringify({ scenario: 'revoked-account', denied: true, otherAccountFontSize: 14 }))

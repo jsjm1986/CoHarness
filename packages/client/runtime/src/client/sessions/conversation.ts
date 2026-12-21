@@ -11,10 +11,12 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { LlmRetryEventData } from '@deepseek-ai/dsh-llm-retry/types'
 import type { TodoItem } from '@deepseek-ai/dsh-session/types'
+import type { SessionProjectionsBlock } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type {
   RpcError, RpcId, SessionId, SubagentAddress, ToolCallView, ToolResultView,
 } from '@deepseek-ai/dsh-api-remotes/client'
 import type { RemoteFailure } from '@deepseek-ai/dsh-typert-protocol'
+import type { HostClockSample } from './projection-store.ts'
 import type { SessionPendingEntry } from './pending.ts'
 import type { ContextProducerView, KnownContextForm } from './context-producer.ts'
 import type {
@@ -650,6 +652,8 @@ export interface ConversationSnapshot {
   turnEnds: ReadonlyMap<number, number>
   /** Latest loaded turn while it remains open; undefined when no turn is in flight. */
   openTurn: number | undefined
+  /** Last clock correlation for this session, without a per-second snapshot publication. */
+  hostClock?: HostClockSample
   partial: PartialAssistant | null
   runningCalls: readonly RunningToolCall[]
   pending: readonly SessionPendingEntry[]
@@ -671,6 +675,12 @@ export interface ConversationSnapshot {
   openError: RpcError | null
   hasMore: boolean
   loadingOlder: boolean
+  /** Inclusive lower edge of the resident history, including omission spans. Absent for an empty window. */
+  historyStartSeq?: number
+  /** Display-only excerpts for a verified running turn whose recent history is clipped. */
+  historyContext?: SessionProjectionsBlock['historyContext']
+  /** The latest attempt to read earlier history failed. Retained rows remain usable during a retry. */
+  historyLoadFailed?: boolean
   /**
    * Whether the current stage retains a bounded tail, is expanding it in the
    * background, or has retained the live history. The UI must not expose an

@@ -372,6 +372,11 @@
   caret-color: var(--dsw-alias-state-business-primary);
 }
 
+/* The native selection sits above the backdrop that paints the draft. */
+.grow .input::selection {
+  background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent);
+}
+
 .input,
 .mirror,
 .backdrop {
@@ -767,7 +772,7 @@
    Chip family colors; clone keeps rounded ends on soft-wrap fragments. */
 .textRef {
   background-color: transparent;
-  color: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-state-business-label);
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
@@ -796,7 +801,7 @@
    reserves the icon's advance while the backdrop paints the domain glyph. */
 .chip {
   position: relative;
-  color: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-state-business-label);
   background: transparent;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;

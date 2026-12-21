@@ -12,7 +12,7 @@ import type { RequestPayload, ResponseValue } from './rpc-map.ts'
 import { rpcIdSchema } from './rpc.schema.ts'
 import type { Wire } from './rpc.schema.ts'
 import type {
-  HistoryEntry, HistoryOmittedSpan, ModelCatalogFailure, ModelCatalogModel, ModelProviderGroup, ModelReasoning,
+  HistoryContext, HistoryEntry, HistoryOmittedSpan, ModelCatalogFailure, ModelCatalogModel, ModelProviderGroup, ModelReasoning,
   ModelReasoningEffort, ModelSelection, SessionDraftId, SessionHistoryIndexItem,
   SessionListMetadata, SessionProjectionsBlock, SessionSearchItem, SessionSummary,
 } from './sessions.ts'
@@ -299,12 +299,40 @@ export const historyEntrySchema: z.ZodType<Wire<HistoryEntry>> = z.object({
   view: toolEventViewSchema.optional(),
 }) as unknown as z.ZodType<Wire<HistoryEntry>>
 
+/** Maximum length of one plain-text history excerpt, in Unicode code points. */
+export const HISTORY_EXCERPT_CODE_POINTS = 240
+const historyPosition = z.number().int().nonnegative()
+const historyExcerpt = z.object({
+  seq: historyPosition,
+  text: z.string().min(1).refine(text => truncateUnicodeCodePoints(text, HISTORY_EXCERPT_CODE_POINTS) === text),
+})
+
+const historyContextSchema = z.object({
+  turn: historyPosition,
+  startSeq: historyPosition,
+  prompt: historyExcerpt.optional(),
+  previous: z.object({
+    turn: historyPosition,
+    startSeq: historyPosition,
+    endSeq: historyPosition,
+    prompt: historyExcerpt.optional(),
+    response: historyExcerpt.optional(),
+  }).optional(),
+}).refine(({ startSeq, prompt, previous }) =>
+  (prompt === undefined || prompt.seq > startSeq)
+  && (previous === undefined || (previous.startSeq < previous.endSeq && previous.endSeq < startSeq
+    && [previous.prompt, previous.response].every(item =>
+      item === undefined || (previous.startSeq < item.seq && item.seq < previous.endSeq)))),
+) satisfies z.ZodType<Wire<HistoryContext>>
+
 /**
  * Projection baseline passthrough: `values` stays a wide record — each value
  * was already parsed by its provider's own schema on the host side, and
  * deep-validating here would import every domain's schema into the carrier.
  */
 export const sessionProjectionsBlockSchema = z.object({
+  historyContext: historyContextSchema.optional(),
+  serverNow: z.number().int().nonnegative().optional(),
   // -1 = empty log (the lastSeq convention of session/subscribed).
   asOfSeq: z.number().int().min(-1),
   values: z.record(z.string(), z.unknown()),

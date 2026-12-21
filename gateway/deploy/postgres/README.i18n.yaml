@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/deploy/postgres/README.md
 document:
-  en: d9404d45bdadc3cc705b4b6898d073bcfb5be3a2
-  zh: eee233aa8f59266c6160b4c2b3cc0cfdd67b7ebe
+  en: 16a9a3fdc7afccb524b64b49b2ce3e7a47f6e3cb
+  zh: 6735a717e51cd7b1470000faff5e73ab88dba014
 /local-postgresql-control-plane:
   en: 1b46bc3e1b1e3377
   zh: 1f273d4682df985f
@@ -12,8 +12,8 @@ document:
   en: 16ad764891a907f6
   zh: e3d3fae91d94dbb8
 /local-postgresql-control-plane/schema-and-conversation-data:
-  en: d940720a040f0dc7
-  zh: ee66d90f855d6f8f
+  en: 873851f06ab726af
+  zh: 8a42545a6668cded
 /local-postgresql-control-plane/import-a-gateway-sqlite-snapshot:
   en: d184194eb23f4b58
   zh: bd268645387b4322

@@ -23,7 +23,6 @@
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"
   - img
-- button "Called tools"
 - paragraph: CORDIS_UI_READY
 - button "Copy":
   - img
@@ -58,7 +57,6 @@
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"
   - img
-- button "Called tools"
 - paragraph: CORDIS_UI_DONE
 - button "Copy":
   - img

@@ -1,7 +1,7 @@
 /** Account-preference backend hidden behind the shared SettingsScope face. */
 
 import type {
-  AccountPreferenceMutation, AccountPreferencesTransport, AccountPreferencesView,
+  AccountPreferenceMutation, AccountPreferenceNamespace, AccountPreferencesTransport, AccountPreferencesView,
   AccountPreferencesRequestError,
 } from '@deepseek-ai/dsh-client-connection/client'
 import {
@@ -25,7 +25,7 @@ export interface AccountPreferencesMirrorSnapshot {
   status: 'idle' | 'loading' | 'ready' | 'unavailable'
   view: AccountPreferencesView | undefined
   error: string | null
-  /** True only when the endpoint is not part of this deployment. */
+  /** Last confirmed absence of the endpoint, retained during a new probe. */
   unsupported: boolean
 }
 
@@ -120,38 +120,15 @@ export class AccountPreferencesMirror {
 
   /** Project one namespace into the shared Host-like view.
    * @param ns - account namespace to project.
-   * @returns the Host-like view, or undefined for an unknown namespace/unloaded mirror.
+   * @returns the account view when both the endpoint and namespace are available.
    */
   namespace(ns: string): AccountNamespaceView | undefined {
-    const view = this.store.getSnapshot().view
-    if (view === undefined) return undefined
-    const base = ns === 'locale'
-      ? {}
-      : ns === 'ui-theme'
-        ? { preference: 'system' }
-        : {
-          busyEnter: 'queue',
-          chatContentWidth: 748,
-          chatFullWidth: false,
-          chatFontSize: 14,
-          transcriptView: 'detailed',
-          performanceUsage: 'detailed',
-          linkOpening: 'sidebar',
-        }
-    const value = ns === 'locale'
-      ? view.values.locale
-      : ns === 'ui-theme'
-        ? view.values['ui-theme']
-        : ns === 'ui-conversation'
-          ? view.values['ui-conversation']
-          : undefined
-    const user = ns === 'locale'
-      ? view.overrides.locale
-      : ns === 'ui-theme'
-        ? view.overrides['ui-theme']
-        : ns === 'ui-conversation'
-          ? view.overrides['ui-conversation']
-          : undefined
+    const { view, unsupported } = this.store.getSnapshot()
+    if (unsupported || view === undefined || !Object.hasOwn(ACCOUNT_DEFAULTS, ns)) return undefined
+    const key = ns as AccountPreferenceNamespace
+    const base = ACCOUNT_DEFAULTS[key]
+    const value = view.values[key]
+    const user = view.overrides[key]
     if (value === undefined || user === undefined) return undefined
     return { ns, value, base, user, revision: view.revision, writable: true, owner: 'account' }
   }
@@ -166,7 +143,6 @@ export class AccountPreferencesMirror {
       this.store.update((state) => {
         state.status = 'loading'
         state.error = null
-        state.unsupported = false
       })
       if (!owns()) return
       const view = await transport.describe(controller.signal)
@@ -274,7 +250,7 @@ export class AccountSettingsScopeController<T> implements SettingsScope<T> {
         namespace: this.spec.namespace as AccountPreferenceMutation['namespace'],
         field: input.field as AccountPreferenceMutation['field'],
         operation: input.operation,
-        ...(input.operation === 'set' ? { value: input.value as string | number } : {}),
+        ...(input.operation === 'set' ? { value: input.value as string | number | boolean } : {}),
       }
       const transport = this.transport
       /* v8 ignore next -- enqueue returns immediately when transport is absent. */
@@ -311,6 +287,12 @@ export class AccountSettingsScopeController<T> implements SettingsScope<T> {
         if (generation === this.generation) this.pendingRevision = undefined
         await this.mirror.load(true)
         if (this.disposed || generation !== this.generation) return
+        // A failed refresh can retain a cached revision. A different Gateway
+        // can also omit the namespace that accepted the original request.
+        if (this.getSnapshot().status !== 'ready' || this.mirror.getSnapshot().error !== null) {
+          this.setWrite({ status: 'error', code: errorCode(error), message: messageOf(error) })
+          return
+        }
         try {
           await attempt()
         } catch (retryError: unknown) {
@@ -386,6 +368,16 @@ export class AccountSettingsScopeController<T> implements SettingsScope<T> {
   }
 }
 
+const ACCOUNT_DEFAULTS = {
+  locale: {},
+  'ui-theme': { preference: 'system' },
+  'ui-settings': { enabled: true },
+  'ui-conversation': {
+    busyEnter: 'queue', chatContentWidth: 748, chatFullWidth: false, chatFontSize: 14,
+    transcriptView: 'detailed', performanceUsage: 'detailed', linkOpening: 'sidebar',
+  },
+} satisfies { [K in AccountPreferenceNamespace]: Partial<NonNullable<AccountPreferencesView['values'][K]>> }
+
 /**
  * Fields the account preference endpoint accepts per namespace — the routing
  * table of {@link AccountOrHostSettingsScopeController}. Mirrors the wire
@@ -394,6 +386,7 @@ export class AccountSettingsScopeController<T> implements SettingsScope<T> {
  */
 const ACCOUNT_FIELDS: Record<string, readonly string[]> = {
   locale: ['preference'],
+  'ui-settings': ['enabled'],
   'ui-theme': ['preference', 'fontSize', 'codeFontSize', 'terminalFontSize', 'textFontFamily', 'codeFontFamily', 'terminalFontFamily'],
   'ui-conversation': [
     'busyEnter', 'chatContentWidth', 'chatFullWidth', 'chatFontSize',
@@ -402,7 +395,7 @@ const ACCOUNT_FIELDS: Record<string, readonly string[]> = {
 }
 
 /**
- * A source that starts with account storage and falls back only on 404/501.
+ * Use account storage unless the endpoint is absent or predates the coding view namespace.
  * The account endpoint accepts a fixed field whitelist per namespace; fields
  * outside it keep reading and writing Host settings while the account layer
  * stays authoritative for the whitelisted remainder.
@@ -421,11 +414,11 @@ export class AccountOrHostSettingsScopeController<T> implements SettingsScope<T>
     account: AccountSettingsScopeController<T>,
     private readonly host: SettingsScope<T>,
     private readonly mirror: AccountPreferencesMirror,
-    namespace: string,
+    private readonly namespace: string,
   ) {
     this.account = account
     this.accountFields = ACCOUNT_FIELDS[namespace] ?? []
-    this.store = createSnapshotStore(this.mergedSnapshot())
+    this.store = createSnapshotStore(this.currentSnapshot())
     this.accountStop = account.subscribe(() => { this.publish() })
     // Fields the account endpoint does not own read and write through the Host
     // scope even while the account layer is active, so the Host subscription
@@ -475,26 +468,27 @@ export class AccountOrHostSettingsScopeController<T> implements SettingsScope<T>
   }
 
   /**
-   * The authoritative source for account-owned fields: Host while the mirror
-   * marks the endpoint unsupported, the account scope otherwise. Deriving it
-   * per publication lets a recovered endpoint resume account persistence
-   * instead of pinning the session to the first transient failure.
+   * A successful response from an older Gateway can omit coding views.
+   * An unanswered account read never grants permission to write Host settings.
    */
   private get active(): SettingsScope<T> {
-    return this.mirror.getSnapshot().unsupported ? this.host : this.account
+    const { unsupported, view } = this.mirror.getSnapshot()
+    const legacy = this.namespace === 'ui-settings' && view !== undefined && view.values['ui-settings'] === undefined
+    return unsupported || legacy ? this.host : this.account
   }
 
   private publish(): void {
     /* v8 ignore next -- the composite detaches its listeners during disposal. */
     if (this.disposed) return
-    this.store.set(this.active === this.account ? this.mergedSnapshot() : this.host.getSnapshot())
+    this.store.set(this.currentSnapshot())
   }
 
   /**
    * Publish the account snapshot with the layers it does not own refilled
    * from Host storage and the more urgent of the two write states.
    */
-  private mergedSnapshot(): SettingsScopeSnapshot<T> {
+  private currentSnapshot(): SettingsScopeSnapshot<T> {
+    if (this.active === this.host) return this.host.getSnapshot()
     const account = this.account.getSnapshot()
     const host = this.host.getSnapshot()
     return {

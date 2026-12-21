@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-09-03-bounded-live-window-and-incremental-reconnect.md
 document:
-  en: 18bceddf3cf651f78c73be4b4dd8eda1dff6b309
-  zh: 3ab278ef29a546c7b8f23aa569266d42b271a991
+  en: 54e24b1c32397b183019f684f3ca49eeb4b6699e
+  zh: 8f5a112dd9cba881ea67725a4de32eb9cedb96b9
 /agent-note-bound-the-live-history-window-and-make-reconnect-catch-up-incremental:
   en: ecff0ab01027318d
   zh: 9d20e8871719a89f
@@ -12,11 +12,11 @@ document:
   en: 00e3b2315396b691
   zh: 0f3b6c640c03c0df
 /agent-note-bound-the-live-history-window-and-make-reconnect-catch-up-incremental/decision:
-  en: 45349da48e63b9be
-  zh: 102b8d2257728b5a
+  en: 53175144277fd1f4
+  zh: b94bc64078f4ae5d
 /agent-note-bound-the-live-history-window-and-make-reconnect-catch-up-incremental/alternatives-considered:
-  en: 10f8931316cb59b7
-  zh: 167d6f6ffa96f1b4
+  en: 249ca2c6fece06f8
+  zh: 1ae0748778f1a96b
 /agent-note-bound-the-live-history-window-and-make-reconnect-catch-up-incremental/consequences:
-  en: 9c894eb1898c6fef
-  zh: 79dbe86f81bc5817
+  en: bfe2ab540d0325af
+  zh: bd2aed1b42f44c97

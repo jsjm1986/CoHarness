@@ -49,6 +49,8 @@ Migration [096](migrations/096_execution_runtime_namespace.sql) includes the dur
 
 Migration [160](migrations/160_resource_diagnostics.sql) adds per-cause scheduler refusal counts and timestamps transitions into uncertain occupation. Older uncertain rows keep an unknown start time. The existing registration function signature remains callable. The diagnostic overload returns the observed blocker and credit state. No age or heartbeat releases a permit.
 
+Migration [161](migrations/161_account_coding_view.sql) adds an optional coding view override and an import timestamp to `harness.user_preferences`. The first preference transaction imports a boolean `ui-settings.enabled` from the account’s personal settings file if the account has no explicit choice. Reset restores the default of showing coding views. The timestamp prevents a later read from importing the old choice again.
+
 ## Import a Gateway SQLite snapshot
 
 Always import an online SQLite backup, not a copied live WAL database:

@@ -24,6 +24,7 @@ const VIEW: AccountPreferencesView = {
   migrated: true,
   values: {
     locale: { preference: 'zh' },
+    'ui-settings': { enabled: true },
     'ui-theme': { ...ACCOUNT_PREFERENCE_DEFAULTS['ui-theme'], preference: 'dark' },
     'ui-conversation': {
       busyEnter: 'steer', chatContentWidth: 840, chatFullWidth: true, chatFontSize: 15,
@@ -32,6 +33,7 @@ const VIEW: AccountPreferencesView = {
   },
   overrides: {
     locale: { preference: 'zh' },
+    'ui-settings': {},
     'ui-theme': { preference: 'dark' },
     'ui-conversation': {
       busyEnter: 'steer', chatContentWidth: 840, chatFullWidth: true, chatFontSize: 15,
@@ -146,6 +148,24 @@ describe('Gateway account preferences route', () => {
     })
     expect(bad.status).toBe(400)
     expect(calls).toBe(0)
+  })
+
+  it('accepts only the boolean coding view field and leaves Agent mode policy outside account preferences', async () => {
+    const { base, cookie, deps } = await setup()
+    const mutate = vi.spyOn(deps.userPreferences!, 'mutate')
+    const patch = (field: string, value: unknown, namespace = 'ui-settings') =>
+      fetch(`${base}/account/api/preferences`, {
+        method: 'PATCH', headers: { cookie, origin: base, 'content-type': 'application/json' },
+        body: JSON.stringify({ namespace, field, operation: 'set', value, expectedRevision: 4 }),
+      })
+    for (const invalid of ['false', null, 0, undefined]) expect((await patch('enabled', invalid)).status).toBe(400)
+    expect((await patch('modeSelectionEnabled', true)).status).toBe(400)
+    expect((await patch('preference', 'en')).status).toBe(400)
+    expect((await patch('enabled', false, 'ui-conversation')).status).toBe(400)
+    expect((await patch('enabled', false)).status).toBe(200)
+    expect(mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ username: 'admin' }), {
+      namespace: 'ui-settings', field: 'enabled', operation: 'set', value: false, expectedRevision: 4,
+    })
   })
 
   it('accepts account-owned conversation display fields', async () => {

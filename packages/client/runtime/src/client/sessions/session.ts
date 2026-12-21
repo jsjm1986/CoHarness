@@ -14,7 +14,7 @@ import type {
   SubagentAddress, SubagentPromptRequestId, ToolEventView,
 } from '@deepseek-ai/dsh-api-remotes/client'
 import { PromptTargetUnverified, type PreparedSessionApi } from '../prepare-runtime.ts'
-import type { RequestPayload } from '@deepseek-ai/dsh-host-apiproxy/api'
+import type { RequestPayload, SessionProjectionsBlock } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { transportError } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type {
   BeginSubmissionInput, PendingSubmissionRetirement, SessionFace, SubmissionHandle,
@@ -36,7 +36,6 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { SessionRemotes } from './remotes.ts'
 import { ProjectionValueStore } from './projection-store.ts'
-import type { ProjectionsBaseline } from './projection-store.ts'
 import { PromptRecovery, promptInputProof } from '../prompt-recovery.ts'
 import { resolvedClientTimeZone } from '../time-zone.ts'
 import { SessionQueueMirror } from './queue-mirror.ts'
@@ -54,12 +53,16 @@ export type WarmTailHit =
 const MAX_HISTORY_EXPANSION_PAGES = 64
 
 /**
- * Older pages the automatic live expansion adds behind the tail page. A running
- * staged session keeps at most tail + this many pages resident (4 × PAGE_MESSAGES
- * messages), so every later stream publication rebuilds a bounded node set instead
- * of the whole log; history past the bound stays behind the ordinary paging entry.
+ * Maximum number of predecessor pages added automatically behind a running
+ * session's tail. A reader can extend the resident window beyond this limit.
  */
 const LIVE_HISTORY_RETAINED_PAGES = 3
+
+// Stop before requesting another predecessor once the decoded Fetch responses reach
+// two standard Web pages. One indivisible message can take the last response over.
+const LIVE_HISTORY_BYTES = 512 * 1024
+const LIVE_HISTORY_TIMEOUT_MS = 4_000
+const MAX_WARM_PREFIX_BYTES = 768 * 1024
 
 /** Delay between completed-turn index refreshes; keeps a streaming session off the RPC hot path. */
 const HISTORY_INDEX_REFRESH_DELAY_MS = 750
@@ -68,7 +71,8 @@ const HISTORY_INDEX_REFRESH_DELAY_MS = 750
 interface HistoryPage {
   entries: HistoryEntry[]
   hasMore: boolean
-  projections?: ProjectionsBaseline
+  projections?: SessionProjectionsBlock
+  responseBytes?: number
   omittedSpans: HistoryOmittedSpan[]
 }
 
@@ -132,6 +136,8 @@ export class Session implements SessionFace {
   private views: (ToolEventView | undefined)[] = []
   private baseSeq = 0
   private initialTailBaseSeq: number | null = null
+  /** Oldest contiguous background page eligible for re-entry. Manual and diagnostic pages stay on stage. */
+  private warmBaseSeq: number | null = null
   private lastExecutionRestriction: 'recovery-read-only' | undefined
   private hasMore = false
   private openState: OpenState = 'cold'
@@ -149,9 +155,12 @@ export class Session implements SessionFace {
   private historyWindowMode: HistoryWindowMode = 'tail'
   /** Older pages the live expansion has added to the current window; reset with the window. */
   private liveHistoryPages = 0
+  private liveHistoryBytes = 0
+  private historyContext: ConversationSnapshot['historyContext']
+  private historyLoadFailed = false
   /** One serialized history mutation; detail fills and older-page reads share it. */
   private historyOperation: Promise<void> | null = null
-  private historyExpansionPromise: Promise<void> | null = null
+  private expansionController: AbortController | null = null
   private historyAbortController: AbortController | null = null
   /** Full-session turn markers are fetched separately from the event window. */
   private historyNavigation: HistoryNavigationSnapshot = {
@@ -181,6 +190,7 @@ export class Session implements SessionFace {
   /** Authoritative stream-only inbox snapshot; pending work never hits history. */
   private readonly queueMirror = new SessionQueueMirror()
   private readonly disposeInboxProjection: () => void
+  private readonly disposeTurnProjection: () => void
   /** Session-owned business Context engine over the contiguous raw window. */
   private readonly conversation: ConversationNodeAssembler
   /**
@@ -305,6 +315,11 @@ export class Session implements SessionFace {
       this.snapshotCache = this.buildSnapshot()
     })
     this.snapshotCache = this.buildSnapshot()
+    this.disposeTurnProjection = this.projections.faceOf('turnBoundary').subscribe(() => {
+      if (this.historyContext !== undefined && this.currentHistoryContext() !== this.snapshotCache.historyContext) {
+        this.notifier.markDirty()
+      }
+    })
     this.disposeInboxProjection = this.projections.faceOf('queuedInbox').subscribe(() => {
       const inbox = this.projections.values().queuedInbox
       if (inbox !== undefined) {
@@ -321,13 +336,18 @@ export class Session implements SessionFace {
   }
 
   async readCallHistory(callId: ToolCallId, signal?: AbortSignal): Promise<ChatSnapshot> {
+    const generation = this.openGeneration
     const readSignal = signal === undefined ? this.lifetime.signal : AbortSignal.any([this.lifetime.signal, signal])
     readSignal.throwIfAborted()
     const response = this.address === undefined
       ? await this.api.sessions.history({ sessionId: this.sessionId, toolCallId: callId, detail: 'full' }, readSignal)
       : await this.api.subagents.history({ ...this.address, toolCallId: callId, detail: 'full' }, readSignal)
     readSignal.throwIfAborted()
-    if (!response.result.ok) throw new Error(response.result.error.message)
+    if (generation !== this.openGeneration) throw new DOMException('Session history was superseded', 'AbortError')
+    if (!response.result.ok) {
+      this.withdrawInaccessibleHistory(response.result.error)
+      throw new Error(response.result.error.message)
+    }
     const definitions = this.options.conversation
     if (definitions === undefined) throw new Error('Tool history requires Conversation definitions')
     const reader = new ConversationNodeAssembler(definitions.events, definitions.views)
@@ -370,7 +390,7 @@ export class Session implements SessionFace {
       this.recoverSubmissionReceipts()
     }
     if (this.running) this.beginLiveHistory()
-    else this.notifier.markDirty()
+    this.notifier.markDirty()
   }
 
   /**
@@ -807,16 +827,15 @@ export class Session implements SessionFace {
   }
 
   /**
-   * Capture this Session's bounded tail page before its scope leaves the stage.
-   * Expanded older pages beyond the initial tail boundary are trimmed so cached
-   * off-stage tails stay strictly bounded in memory.
+   * Capture the initial tail and, during a live turn, its bounded automatic prefix.
+   * User-directed pages do not extend the warm window.
    * @returns bounded tail snapshot, or undefined when the Session is not cacheable.
    */
   captureWarmTail(): WarmTailSnapshot | undefined {
     if (this.openState !== 'open' || this.removed || this.address !== undefined || this.unverifiedWarmSeq !== undefined) return undefined
-    const cutSeq = this.initialTailBaseSeq !== null && this.baseSeq < this.initialTailBaseSeq
-      ? this.initialTailBaseSeq
-      : null
+    const excess = this.events.at(-MAX_WARM_TAIL_EVENTS - 1)
+    const cutSeq = this.running && this.warmBaseSeq !== null && (excess === undefined || excess.seq < this.warmBaseSeq)
+      ? this.warmBaseSeq : this.initialTailBaseSeq
     const entries: HistoryEntry[] = []
     let trimmedOlder = false
     for (let index = 0; index < this.events.length; index++) {
@@ -841,7 +860,7 @@ export class Session implements SessionFace {
       || (this.subscribedLastSeq !== null && this.subscribedLastSeq > (tailSeq ?? -1))
     const historyNavigation = !stale
       && this.historyNavigation.state === 'ready'
-      && this.historyNavigation.asOfSeq >= (tailSeq ?? -1)
+      && (this.running || this.historyNavigation.asOfSeq >= (tailSeq ?? -1))
       ? this.historyNavigation
       : undefined
     return {
@@ -849,6 +868,11 @@ export class Session implements SessionFace {
       hasMore: this.hasMore || trimmedOlder,
       omittedSpans,
       historyDetail: this.historyDetail,
+      ...(this.running ? { liveHistory: {
+        pages: this.liveHistoryPages, bytes: this.liveHistoryBytes,
+        ...(cutSeq !== this.initialTailBaseSeq && this.initialTailBaseSeq !== null ? { initialBase: this.initialTailBaseSeq } : {}),
+        ...(stale ? {} : { context: this.historyContext }),
+      } } : {}),
       ...(this.lastExecutionRestriction === undefined ? {} : { executionRestriction: this.lastExecutionRestriction }),
       ...(historyNavigation === undefined ? {} : { historyNavigation }),
       tailSeq,
@@ -856,27 +880,15 @@ export class Session implements SessionFace {
     }
   }
 
-  /** Page up: pull one earlier page with the window's first seq as beforeSeq and prepend. */
+  /** Pull one earlier page, preserving the current window when a retry is needed. */
   async loadOlder(): Promise<void> {
     if (this.openState !== 'open' || !this.hasMore || this.loadingOlder) return
-    const generation = this.openGeneration
-    try {
-      await this.enqueueHistoryOperation(async (signal) => {
-        if (generation !== this.openGeneration || this.openState !== 'open' || !this.hasMore) return
-        const page = await this.fetchHistoryPage({ beforeSeq: this.baseSeq, maxMessages: PAGE_MESSAGES }, signal)
-        // oxlint-disable-next-line typescript/no-unnecessary-condition -- stage leave/resync can supersede the awaited page.
-        if (page === undefined || generation !== this.openGeneration || this.openState !== 'open') return // keep the window as-is; open already succeeded
-        this.applyOlderPage(page)
-      }, true)
-    } catch (error) {
-      console.error('[web-runtime] loadOlder failed:', error)
-    }
+    await this.readEarlier(this.baseSeq - 1)
   }
 
   /**
-   * Materialize enough older pages for one index marker to become visible.
-   * User navigation cancels a background expansion so an explicit jump is not
-   * queued behind an unattended full-history walk.
+   * Move toward a durable turn start. A turn starting mid-jump tightens its remaining
+   * budget. A pending gap repair takes priority after the current page.
    * @param targetSeq - the marker's durable turn-start sequence.
    * @returns true when the target sequence is now inside the resident window.
    */
@@ -886,50 +898,16 @@ export class Session implements SessionFace {
     if (this.openState !== 'open') return false
     if (this.windowContains(targetSeq)) return true
     if (!this.hasMore) return false
-    // A reader gesture has priority over the automatic live expansion. The
-    // expansion operation observes this abort and leaves the ordinary paging
-    // state available for the explicit request below.
-    if (this.historyExpansionPromise !== null) this.historyAbortController?.abort()
     const generation = this.openGeneration
-    try {
-      await this.enqueueHistoryOperation(async (signal) => {
-        if (generation !== this.openGeneration || this.openState !== 'open') return
-        const pages: HistoryPage[] = []
-        let beforeSeq = this.baseSeq
-        let hasMore = this.hasMore
-        let previousOldest = Number.POSITIVE_INFINITY
-        for (let guard = 0; guard < MAX_HISTORY_EXPANSION_PAGES && hasMore; guard++) {
-          signal.throwIfAborted()
-          const page = await this.fetchHistoryPage({ beforeSeq, maxMessages: PAGE_MESSAGES }, signal)
-          if (page === undefined) return
-          const oldest = logicalBaseSeq(page.entries.map(entry => entry.event), page.omittedSpans)
-          const pageTail = logicalTailSeq(page.entries.map(entry => entry.event), page.omittedSpans)
-          if (oldest === null || pageTail === null || pageTail + 1 !== beforeSeq
-            || oldest >= beforeSeq || oldest >= previousOldest) return
-          pages.push(page)
-          hasMore = page.hasMore
-          if (targetSeq >= oldest) break
-          previousOldest = oldest
-          beforeSeq = oldest
-        }
-        // oxlint-disable-next-line typescript/no-unnecessary-condition -- the queued operation may be superseded while a page awaits.
-        if (generation !== this.openGeneration || this.openState !== 'open' || pages.length === 0) return
-        this.applyOlderPages(pages, hasMore)
-        this.notifier.markDirty()
-      }, true)
-    } catch (error: unknown) {
-      if (!(error instanceof Error && error.name === 'AbortError')) {
-        console.error('[web-runtime] history navigation jump failed:', error)
-      }
-    }
-    // oxlint-disable-next-line typescript/no-unnecessary-condition -- the generation/state can change after the awaited operation.
-    return generation === this.openGeneration && this.openState === 'open' && this.windowContains(targetSeq)
+    this.cancelLiveHistory()
+    await this.readEarlier(targetSeq)
+    return generation === this.openGeneration && this.windowContains(targetSeq)
   }
 
   /**
    * Download omitted historical chunks for the installed window. Idempotent
    * once `historyDetail` is `'full'`.
-   * @returns when fill settles or is already complete.
+   * @returns when fill settles or is already complete. Loss of access withdraws the window.
    */
   async ensureHistoryDetail(): Promise<void> {
     if (this.historyDetail === 'full') return
@@ -1066,6 +1044,7 @@ export class Session implements SessionFace {
   handleMuxEnvelope(rpcId: RpcId, frame: MuxFrame): void {
     switch (frame.type) {
       case 'session/event': {
+        if (frame.event.type === 'turn/start') this.projections.observeTime(frame.event.time)
         this.acceptLiveEvent(frame.event, frame.view)
         return
       }
@@ -1083,6 +1062,10 @@ export class Session implements SessionFace {
         return
       }
       case 'session/subscribed': {
+        if (frame.serverNow !== undefined) {
+          this.projections.observeTime(frame.serverNow)
+          this.notifier.markDirty()
+        }
         this.subscribedLastSeq = frame.lastSeq
         this.pendingStreamBaseline = frame.assistantStream
         // New mux-generation baseline: the host pushes this session's queue
@@ -1151,7 +1134,11 @@ export class Session implements SessionFace {
     if (this.running === running) return
     this.running = running
     if (running) this.beginLiveHistory()
-    else this.scheduleHistoryNavigationRefresh()
+    else {
+      this.historyContext = undefined
+      this.cancelLiveHistory()
+      this.scheduleHistoryNavigationRefresh()
+    }
     this.notifier.markDirty()
   }
 
@@ -1219,12 +1206,13 @@ export class Session implements SessionFace {
     this.recovery?.close()
     this.lifetime.abort(new Error('session disposed'))
     this.disposeInboxProjection()
+    this.disposeTurnProjection()
     this.openGeneration++
     this.historyAbortController?.abort(new Error('session disposed'))
     this.historyAbortController = null
     this.resetHistoryNavigation()
     this.unverifiedWarmSeq = undefined
-    this.historyExpansionPromise = null
+    this.cancelLiveHistory()
     this.openPromise = null
     this.fillPromise = null
     const failures: unknown[] = []
@@ -1253,7 +1241,14 @@ export class Session implements SessionFace {
     this.historyAbortController = null
     this.resetHistoryNavigation()
     this.unverifiedWarmSeq = undefined
-    this.historyExpansionPromise = null
+    this.cancelLiveHistory()
+    this.historyOperation = null
+    this.loadingOlder = false
+    this.historyLoadFailed = false
+    this.historyContext = undefined
+    this.repairPromise = null
+    this.receiptRecoveryPromise = null
+    this.stitching = false
     this.openPromise = null
     this.openState = 'cold'
     this.openError = null
@@ -1262,6 +1257,28 @@ export class Session implements SessionFace {
     this.omittedSpans = []
     this.baseSeq = 0
     this.eventSource.replace([], false)
+  }
+
+  /** Apply a current generation's authoritative read refusal to all history views, buffered frames and cached tails. */
+  private withdrawInaccessibleHistory(error: RpcError): boolean {
+    if (error.code !== 'session-not-found' && error.code !== 'collaboration-forbidden') return false
+    this.resetOpenWindow()
+    this.liveBuffer = []
+    this.subscribedLastSeq = null
+    this.muxRecovery = undefined
+    this.pendingStreamBaseline = undefined
+    this.stagedViews.clear()
+    this.assistantStream.replace([])
+    this.conversation.replaceWindow([], false)
+    this.fillPromise = null
+    this.historyDetail = 'conversation'
+    this.historyWindowMode = 'tail'
+    this.hasMore = false
+    this.openState = 'error'
+    this.openError = error
+    this.notifier.markDirty()
+    this.options.onWarmTailWithdrawn?.()
+    return true
   }
 
   /** Requested-frame arrival: the wait enters the pending map under its own key. */
@@ -1332,7 +1349,9 @@ export class Session implements SessionFace {
         )
         if (controller.signal.aborted || generation !== this.openGeneration || this.openState !== 'open') return
         if (!response.result.ok) {
-          this.updateHistoryNavigation({ state: 'error', error: response.result.error })
+          if (!this.withdrawInaccessibleHistory(response.result.error)) {
+            this.updateHistoryNavigation({ state: 'error', error: response.result.error })
+          }
           return
         }
         const value = response.result.value
@@ -1402,6 +1421,7 @@ export class Session implements SessionFace {
       snapshot.projections,
       snapshot.omittedSpans,
       snapshot.executionRestriction,
+      snapshot.liveHistory,
     )
     this.openState = 'open'
     this.prepareEmptyReceipt()
@@ -1411,12 +1431,14 @@ export class Session implements SessionFace {
     } else {
       this.scheduleHistoryNavigationRead()
     }
-    this.recoverSubmissionReceipts()
-    if (this.stageActive && this.running) this.beginLiveHistory()
     const tailSeq = this.windowTailSeq()
     const needsRepair = snapshot.stale
       || (this.subscribedLastSeq !== null && this.subscribedLastSeq > (tailSeq ?? -1))
     if (needsRepair) void this.repairGap(this.subscribedLastSeq ?? Number.POSITIVE_INFINITY)
+    else {
+      this.recoverSubmissionReceipts()
+      if (this.running) this.beginLiveHistory()
+    }
     this.notifier.markDirty()
   }
 
@@ -1440,9 +1462,10 @@ export class Session implements SessionFace {
         if (generation !== this.openGeneration) return
         if (candidate !== undefined && candidate.result.ok) prefetched = candidate
       }
-      let { result } = initial ?? prefetched ?? await this.history({ maxMessages: PAGE_MESSAGES }, controller.signal)
+      const { result } = initial ?? prefetched ?? await this.history({ maxMessages: PAGE_MESSAGES }, controller.signal)
       if (generation !== this.openGeneration) return
       if (!result.ok) {
+        if (this.withdrawInaccessibleHistory(result.error)) return
         this.openState = 'error'
         this.openError = result.error
         return
@@ -1455,20 +1478,14 @@ export class Session implements SessionFace {
         result.value.omittedSpans,
         result.value.executionRestriction,
       )
-      // Gap detection: baseline past the window tail and liveBuffer did not cover it -> pull the tail page once more.
+      // An uncovered live event can establish a gap even before a subscription baseline arrives.
       const tailSeq = this.windowTailSeq()
-      if (this.subscribedLastSeq !== null && (tailSeq !== null || prepared !== undefined) && this.subscribedLastSeq > (tailSeq ?? -1)) {
-        result = (await this.history({ maxMessages: PAGE_MESSAGES }, controller.signal)).result
+      if (this.liveBuffer.length !== 0 || (this.subscribedLastSeq !== null && (tailSeq !== null || prepared !== undefined)
+        && this.subscribedLastSeq > (tailSeq ?? -1))) {
+        const page = await this.fetchHistoryPage({ maxMessages: PAGE_MESSAGES }, controller.signal)
         if (generation !== this.openGeneration) return
-        if (result.ok) {
-          if (result.value.executionRestriction === 'recovery-read-only') this.options.onRecoveryReadOnly?.()
-          this.installWindow(
-            result.value.events,
-            result.value.hasMore,
-            result.value.projections,
-            result.value.omittedSpans,
-            result.value.executionRestriction,
-          )
+        if (page !== undefined) {
+          this.installWindow(page.entries, page.hasMore, page.projections, page.omittedSpans, this.lastExecutionRestriction)
         }
       }
       this.openState = 'open'
@@ -1501,20 +1518,25 @@ export class Session implements SessionFace {
   private installWindow(
     entries: HistoryEntry[],
     hasMore: boolean,
-    projections?: ProjectionsBaseline,
+    projections?: SessionProjectionsBlock,
     omittedSpans?: readonly HistoryOmittedSpan[],
     executionRestriction?: 'recovery-read-only',
+    liveHistory?: WarmTailSnapshot['liveHistory'],
   ): void {
     this.events = entries.map(e => e.event)
     this.views = entries.map(e => e.view)
     this.omittedSpans = [...(omittedSpans ?? [])]
     const initialBase = logicalBaseSeq(this.events, this.omittedSpans)
     this.baseSeq = initialBase ?? 0
-    this.initialTailBaseSeq = initialBase
+    this.initialTailBaseSeq = liveHistory?.initialBase ?? initialBase
+    this.warmBaseSeq = initialBase
+    this.historyLoadFailed = false
+    this.historyContext = this.unverifiedWarmSeq === undefined ? liveHistory?.context ?? projections?.historyContext : undefined
     this.lastExecutionRestriction = executionRestriction
     this.hasMore = hasMore
     this.historyWindowMode = 'tail'
-    this.liveHistoryPages = 0
+    this.liveHistoryPages = liveHistory?.pages ?? 0
+    this.liveHistoryBytes = liveHistory?.bytes ?? 0
     const visible = this.events.findLast(hasConversationContent)
     if (visible !== undefined) this.markConversationContent(visible.seq)
     if (this.events.some(event => event.type === 'turn/start')) this.firstPromptPendingTurn = false
@@ -1586,6 +1608,9 @@ export class Session implements SessionFace {
     }
     this.events.push(event)
     this.views.push(view)
+    if (tailSeq === null) this.baseSeq = event.seq
+    if (this.historyContext !== undefined && (event.type === 'turn/start' || event.type === 'turn/end')
+      && event.seq > this.historyContext.startSeq) this.historyContext = undefined
     if (hasConversationContent(event)) this.markConversationContent(event.seq)
     if (event.type === 'turn/start') this.firstPromptPendingTurn = false
     if (event.type === 'turn/end') this.scheduleHistoryNavigationRefresh()
@@ -1898,40 +1923,108 @@ export class Session implements SessionFace {
     this.options.onEngaged?.(this, visibleContentSeq)
   }
 
-  /** Start one cancellable background expansion for the staged live session (no-op once the window holds its retained pages). */
+  /** A superseded or unverified tail never contributes a preview. */
+  private currentHistoryContext(): ConversationSnapshot['historyContext'] {
+    const context = this.historyContext
+    if (context === undefined || !this.running || !this.hasMore || this.openState !== 'open' || this.removed
+      || this.unverifiedWarmSeq !== undefined || this.baseSeq <= (context.previous?.startSeq ?? context.startSeq)) return
+    const timing = this.projections.values().turnBoundary
+    if (timing?.startSeq === context.startSeq && timing.turn === context.turn && timing.endedAt === undefined) return context
+  }
+
+  /** The first turn has no preceding exchange, even when setup events precede its opening. */
+  private liveHistoryGoal(): number | undefined {
+    const context = this.currentHistoryContext()
+    if (context !== undefined) return context.previous?.startSeq ?? context.startSeq
+    const timing = this.projections.values().turnBoundary
+    return this.running && timing?.turn === 1 && timing.endedAt === undefined ? timing.startSeq : undefined
+  }
+
+  /** A queued initial check can be satisfied by a reader jump or receipt recovery before its turn. */
+  private needsLiveHistory(): boolean {
+    if (this.historyLoadFailed || this.liveHistoryPages >= LIVE_HISTORY_RETAINED_PAGES || this.liveHistoryBytes >= LIVE_HISTORY_BYTES) {
+      return false
+    }
+    // A restored full-detail tail without any of its previously read pages would
+    // immediately request the dropped diagnostic data again. Manual reads can resume there.
+    if (this.historyDetail === 'full' && this.liveHistoryPages > 0 && this.baseSeq === this.initialTailBaseSeq) return false
+    const goal = this.liveHistoryGoal()
+    return goal === undefined ? this.conversation.loadedTurnStarts() < 2 : this.baseSeq > goal
+  }
+
+  /** Start only from an installed window. A pending open or repair schedules its own expansion on completion. */
   private beginLiveHistory(): void {
-    if (!this.stageActive || this.historyWindowMode === 'live' || this.historyWindowMode === 'expanding'
-      || this.liveHistoryPages >= LIVE_HISTORY_RETAINED_PAGES) return
+    if (!this.stageActive || this.openState !== 'open' || this.stitching || this.liveBuffer.length !== 0 || this.unverifiedWarmSeq !== undefined
+      || this.expansionController !== null) return
+    if (!this.hasMore) {
+      this.historyWindowMode = 'live'
+      this.notifier.markDirty()
+      return
+    }
+    if (!this.needsLiveHistory()) return
     this.historyWindowMode = 'expanding'
+    const controller = new AbortController()
+    this.expansionController = controller
     this.notifier.markDirty()
-    const operation = this.enqueueHistoryOperation(signal => this.expandHistory(signal), true)
-    this.historyExpansionPromise = operation
-    void operation.catch((error: unknown) => {
-      if (!(error instanceof Error && error.name === 'AbortError')) {
-        console.error('[web-runtime] live history expansion failed:', error)
-      }
-      if (this.stageActive && this.historyWindowMode === 'expanding') {
-        this.historyWindowMode = 'tail'
-        this.notifier.markDirty()
-      }
-    }).finally(() => {
-      if (this.historyExpansionPromise === operation) this.historyExpansionPromise = null
+    void this.readEarlier(undefined, controller).finally(() => {
+      if (this.expansionController !== controller) return
+      this.expansionController = null
+      this.historyWindowMode = this.hasMore ? 'tail' : 'live'
+      this.notifier.markDirty()
     })
+  }
+
+  /** Cancel only the automatic read, even when it is queued behind a different operation. */
+  private cancelLiveHistory(): void {
+    if (this.expansionController === null) return
+    this.expansionController.abort()
+    this.expansionController = null
+    this.historyWindowMode = 'tail'
+    this.notifier.markDirty()
+  }
+
+  /** Automatic reads have their own deadline. A reader-directed operation owns its transport timeout. */
+  private async readEarlier(targetSeq: number | undefined, controller = new AbortController()): Promise<void> {
+    const generation = this.openGeneration
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    try {
+      await this.enqueueHistoryOperation(async (signal) => {
+        if (!this.hasMore || (targetSeq === undefined ? !this.needsLiveHistory() : this.windowContains(targetSeq))) return
+        this.historyLoadFailed = false
+        if (targetSeq === undefined) {
+          timeout = setTimeout(() => {
+            if (controller.signal.aborted) return
+            this.historyLoadFailed = true
+            controller.abort()
+          }, LIVE_HISTORY_TIMEOUT_MS)
+        }
+        await this.walkHistory(signal, targetSeq)
+      }, true, controller)
+    } catch (error) {
+      if (generation === this.openGeneration && !controller.signal.aborted) {
+        this.historyLoadFailed = true
+        console.error('[web-runtime] earlier history read failed:', error)
+      }
+    } finally {
+      clearTimeout(timeout)
+      if (generation === this.openGeneration) this.notifier.markDirty()
+    }
   }
 
   /**
    * Serialize history mutations so automatic pages, detail fills, and gap
-   * repairs cannot install competing windows. Older pages are collected before
-   * one publication, which keeps the reader's current DOM stable.
+   * repairs cannot install competing windows. Queued work belongs to one generation.
    */
   private enqueueHistoryOperation(
     operation: (signal: AbortSignal) => Promise<void>,
     olderBusy: boolean,
+    controller = new AbortController(),
   ): Promise<void> {
+    const generation = this.openGeneration
     const previous = this.historyOperation
     const current = (async () => {
       if (previous !== null) await previous.catch(() => undefined)
-      const controller = new AbortController()
+      if (generation !== this.openGeneration || controller.signal.aborted) return
       this.historyAbortController = controller
       if (olderBusy) {
         this.loadingOlder = true
@@ -1941,7 +2034,7 @@ export class Session implements SessionFace {
         await operation(controller.signal)
       } finally {
         if (this.historyAbortController === controller) this.historyAbortController = null
-        if (olderBusy) {
+        if (olderBusy && generation === this.openGeneration) {
           this.loadingOlder = false
           this.notifier.markDirty()
         }
@@ -1953,30 +2046,21 @@ export class Session implements SessionFace {
     })
   }
 
-  /** Read one validated page without changing the installed window. */
+  /** Read one page. Only a current denial of access may withdraw the installed window. */
   private async fetchHistoryPage(
     payload: { beforeSeq?: number; maxMessages?: number },
     signal: AbortSignal,
     history?: IApiClient['sessions']['history'],
   ): Promise<HistoryPage | undefined> {
     const generation = this.openGeneration
-    const { result } = history === undefined ? await this.history(payload, signal)
+    const { result, responseBytes } = history === undefined ? await this.history(payload, signal)
       : await history({ sessionId: this.sessionId, ...payload,
         detail: this.historyDetail === 'conversation' ? 'conversation' : 'full' }, signal)
+    if (signal.aborted || generation !== this.openGeneration) return undefined
     if (!result.ok) {
-      if (!signal.aborted && generation === this.openGeneration && this.unverifiedWarmSeq !== undefined
-        && (result.error.code === 'session-not-found' || result.error.code === 'collaboration-forbidden')) {
-        this.resetOpenWindow()
-        this.conversation.replaceWindow([], false)
-        this.openState = 'error'
-        this.openError = result.error
-        this.hasMore = false
-        this.options.onWarmTailWithdrawn?.()
-        this.notifier.markDirty()
-      }
+      this.withdrawInaccessibleHistory(result.error)
       return undefined
     }
-    if (signal.aborted || generation !== this.openGeneration) return undefined
     if (result.value.executionRestriction === 'recovery-read-only') {
       this.lastExecutionRestriction = result.value.executionRestriction
       this.options.onRecoveryReadOnly?.()
@@ -1984,30 +2068,94 @@ export class Session implements SessionFace {
     return {
       entries: result.value.events,
       hasMore: result.value.hasMore,
+      ...(responseBytes === undefined ? {} : { responseBytes }),
       ...(result.value.projections === undefined ? {} : { projections: result.value.projections }),
       omittedSpans: [...(result.value.omittedSpans ?? [])],
     }
   }
 
-  /** Apply one older page after asserting its logical tail touches the window. */
-  private applyOlderPage(page: HistoryPage): boolean {
-    if (page.entries.length === 0 && page.omittedSpans.length === 0) {
-      this.hasMore = page.hasMore
-      this.conversation.prepend([], this.hasMore)
-      this.eventSource.prepend([], this.hasMore)
-      return true
+  /**
+   * Find the opening of the current and previous turns or a reader's explicit target.
+   * Publish the first useful prefix promptly, then batch remaining pages. Keep every
+   * verified prefix on failure so a retry resumes from its own oldest sequence.
+   * A disjoint repair supplies its already fetched predecessors, newest first, for
+   * one synchronous prepend under the same retention limits.
+   */
+  private async walkHistory(signal: AbortSignal, targetSeq: number | undefined, recovered?: readonly HistoryPage[]): Promise<void> {
+    const generation = this.openGeneration
+    const automatic = targetSeq === undefined
+    const isCurrent = () => generation === this.openGeneration && !signal.aborted
+    const goal = targetSeq ?? this.liveHistoryGoal()
+    const maxPages = automatic ? LIVE_HISTORY_RETAINED_PAGES - this.liveHistoryPages : MAX_HISTORY_EXPANSION_PAGES
+    const maxBytes = automatic ? LIVE_HISTORY_BYTES : Infinity
+    let runningJump = this.running
+    let bytes = automatic ? this.liveHistoryBytes : 0
+    let beforeSeq = this.baseSeq
+    let hasMore = this.hasMore
+    let resident = this.events.length
+    let starts = this.conversation.loadedTurnStarts()
+    let published = false
+    const pages: HistoryPage[] = []
+    const publish = (): void => {
+      if (pages.length === 0 && this.hasMore === hasMore) return
+      this.applyOlderPages(pages, hasMore)
+      if (automatic) {
+        this.liveHistoryPages += pages.length
+        this.liveHistoryBytes = bytes
+      }
+      pages.length = 0
+      this.notifier.markDirty()
     }
-    const olderTail = logicalTailSeq(page.entries.map(entry => entry.event), page.omittedSpans)
-    if (olderTail === null || olderTail + 1 !== this.baseSeq) {
-      // Continuity assertion: on violation drop the page fail-soft rather than render an out-of-order stream.
-      console.error(`[web-runtime] history page discontinuous: tail seq ${olderTail} vs baseSeq ${this.baseSeq}`)
-      this.hasMore = false
-      this.conversation.prepend([], false)
-      this.eventSource.prepend([], false)
-      return false
+    try {
+      for (let count = 0; count < maxPages && bytes < maxBytes && hasMore; count++) {
+        if (!isCurrent()) return
+        if (!automatic) {
+          runningJump ||= this.running
+          if (count > 0 && this.stitching) break
+          if (runningJump && (count >= 2 * LIVE_HISTORY_RETAINED_PAGES || bytes >= 2 * LIVE_HISTORY_BYTES)) break
+        }
+        const page = recovered === undefined
+          ? await this.fetchHistoryPage({ beforeSeq, maxMessages: PAGE_MESSAGES }, signal)
+          : recovered[count]
+        if (!isCurrent()) return
+        if (page === undefined) {
+          this.historyLoadFailed = true
+          return
+        }
+        const events = page.entries.map(entry => entry.event)
+        const oldest = logicalBaseSeq(events, page.omittedSpans)
+        const tail = logicalTailSeq(events, page.omittedSpans)
+        if (oldest === null && !page.hasMore) {
+          hasMore = false
+          break
+        }
+        if (oldest === null || oldest >= beforeSeq || tail !== beforeSeq - 1) {
+          console.error(`[web-runtime] history page discontinuous before seq ${String(beforeSeq)}`)
+          this.historyLoadFailed = true
+          break
+        }
+        pages.push(page)
+        bytes += page.responseBytes ?? 0
+        resident += page.entries.length
+        if (automatic && this.warmBaseSeq === beforeSeq && page.responseBytes !== undefined
+          && bytes <= MAX_WARM_PREFIX_BYTES && resident <= MAX_WARM_TAIL_EVENTS) this.warmBaseSeq = oldest
+        beforeSeq = oldest
+        hasMore = page.hasMore
+        if (goal === undefined) {
+          for (const event of events) if (event.type === 'turn/start') starts++
+          if (starts >= 2) break
+        } else if (oldest <= goal) break
+        if (automatic && recovered === undefined && !published && events.length > 0) {
+          publish()
+          published = true
+        }
+        if (automatic && recovered === undefined && hasMore && count + 1 < maxPages && bytes < maxBytes) {
+          await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+        }
+      }
+    } finally {
+      if (generation === this.openGeneration) publish()
     }
-    this.applyOlderPages([page], page.hasMore)
-    return true
   }
 
   /** Merge a batch of contiguous older pages and publish one prepend. */
@@ -2016,11 +2164,7 @@ export class Session implements SessionFace {
     const fresh = pages.flatMap(page => page.entries)
       .filter(entry => !existing.has(entry.event.seq))
       .sort((left, right) => left.event.seq - right.event.seq)
-    const freshSeqs = new Set(fresh.map(entry => entry.event.seq))
-    this.events = [
-      ...fresh.map(entry => entry.event),
-      ...this.events.filter(event => !freshSeqs.has(event.seq)),
-    ]
+    this.events = [...fresh.map(entry => entry.event), ...this.events]
     this.views = [
       ...fresh.map(entry => entry.view),
       ...this.views,
@@ -2040,92 +2184,6 @@ export class Session implements SessionFace {
   }
 
   /**
-   * Add the retained older pages for the active stage without blocking the
-   * model. The walk stops at the retention bound or at the log head; partial
-   * progress is retained, and a bounded or failed walk leaves the normal
-   * manual paging entry available after the current turn.
-   */
-  private async expandHistory(signal: AbortSignal): Promise<void> {
-    const generation = this.openGeneration
-    if (!this.stageActive) return
-    if (this.openState !== 'open') await this.open()
-    // oxlint-disable-next-line typescript/no-unnecessary-condition -- leaveStage/resync may run while open() yields.
-    if (!this.stageActive || generation !== this.openGeneration) return
-    if (this.openState !== 'open') {
-      this.historyWindowMode = 'tail'
-      this.notifier.markDirty()
-      return
-    }
-    if (!this.hasMore) {
-      this.historyWindowMode = 'live'
-      this.notifier.markDirty()
-      return
-    }
-    // beginLiveHistory only starts a walk with pages left; an exhausted budget skips the loop and lands in 'tail'.
-    const budget = LIVE_HISTORY_RETAINED_PAGES - this.liveHistoryPages
-
-    const pages: HistoryPage[] = []
-    let beforeSeq = this.baseSeq
-    let hasMore: boolean = this.hasMore
-    let previousOldest = Number.POSITIVE_INFINITY
-    let complete = false
-    let failure: unknown
-    for (let guard = 0; guard < budget; guard++) {
-      // oxlint-disable-next-line typescript/no-unnecessary-condition -- stage and generation can change during the awaited page.
-      if (!this.stageActive || generation !== this.openGeneration || signal.aborted) return
-      let page: HistoryPage | undefined
-      try {
-        page = await this.fetchHistoryPage({ beforeSeq, maxMessages: PAGE_MESSAGES }, signal)
-      } catch (error: unknown) {
-        // oxlint-disable-next-line typescript/no-unnecessary-condition -- cancellation can arrive while the carrier awaits.
-        if (signal.aborted) throw error instanceof Error ? error : new Error(String(error))
-        failure = error
-        break
-      }
-      if (page === undefined) break
-      hasMore = page.hasMore
-      if (page.entries.length === 0 && page.omittedSpans.length === 0) {
-        complete = !hasMore
-        break
-      }
-      const pageTail = logicalTailSeq(page.entries.map(entry => entry.event), page.omittedSpans)
-      const oldest = logicalBaseSeq(page.entries.map(entry => entry.event), page.omittedSpans)
-      if (pageTail === null || oldest === null || pageTail + 1 !== beforeSeq
-        || oldest >= beforeSeq || oldest >= previousOldest) {
-        console.error(`[web-runtime] live history expansion stopped at seq ${String(oldest)}`)
-        break
-      }
-      pages.push(page)
-      if (!hasMore) {
-        complete = true
-        break
-      }
-      previousOldest = oldest
-      beforeSeq = oldest
-      await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
-    }
-
-    // oxlint-disable-next-line typescript/no-unnecessary-condition -- leaveStage/resync may run during the final page merge.
-    if (!this.stageActive || generation !== this.openGeneration || signal.aborted) return
-    if (pages.length > 0) {
-      this.applyOlderPages(pages, hasMore)
-      this.liveHistoryPages += pages.length
-    } else if (!hasMore) {
-      this.hasMore = false
-      this.conversation.prepend([], false)
-      this.eventSource.prepend([], false)
-    }
-    this.historyWindowMode = complete && !this.hasMore ? 'live' : 'tail'
-    this.notifier.markDirty()
-    if (failure !== undefined) {
-      if (failure instanceof Error) throw failure
-      const detail = typeof failure === 'string' ? failure : JSON.stringify(failure)
-      throw new Error(detail)
-    }
-  }
-
-  /**
-   * Resync-lite: repull the tail page and merge it into the existing window.
    * A recovery read must never turn an active conversation into a bounded tail;
    * events with missing predecessors wait in the live buffer. A watermark
    * requested during a repair requires another read only if it is still uncovered.
@@ -2136,29 +2194,34 @@ export class Session implements SessionFace {
       this.repairRequestedThrough = Math.max(this.repairRequestedThrough, requiredThrough)
       return this.repairPromise
     }
+    this.cancelLiveHistory()
     this.stitching = true
     // runRepair awaits before it can settle, so the promise is registered before its finally runs.
-    const repair = this.runRepair()
+    const repair = this.runRepair(this.openGeneration)
     this.repairPromise = repair
     return repair
   }
 
   /** The repair loop body: one tail merge per request, failures logged and the buffer kept for the next repair. */
-  private async runRepair(): Promise<void> {
+  private async runRepair(generation: number): Promise<void> {
     try {
       do {
         this.repairRequestedThrough = -1
         await this.enqueueHistoryOperation(signal => this.mergeTail(signal), false)
+        if (generation !== this.openGeneration) return
       } while (this.repairRequestedThrough > (this.windowTailSeq() ?? -1))
       this.recoverSubmissionReceipts()
     } catch (error) {
       // A repair in flight when the scope disposes rejects with the lifetime
       // abort reason — teardown, not a repair failure.
-      if (!this.lifetime.signal.aborted) console.error('[web-runtime] gap repair failed:', error)
+      if (generation === this.openGeneration) console.error('[web-runtime] gap repair failed:', error)
     } finally {
-      this.repairRequestedThrough = -1
-      this.stitching = false
-      this.repairPromise = null
+      if (generation === this.openGeneration) {
+        this.repairRequestedThrough = -1
+        this.stitching = false
+        this.repairPromise = null
+        if (this.running) this.beginLiveHistory()
+      }
     }
   }
 
@@ -2239,36 +2302,40 @@ export class Session implements SessionFace {
     }
   }
 
-  /** Read up to the live-history page budget to join a disjoint tail to the resident window. */
+  /**
+   * A successful join returns one continuous page. Otherwise the verified
+   * predecessors follow the tail in fetch order so live retention can reuse them.
+   * An incomplete list with more history available marks a failed read.
+   */
   private async readTailBridge(
     tail: HistoryPage,
     beforeSeq: number,
     signal: AbortSignal,
     history: IApiClient['sessions']['history'] | undefined,
-  ): Promise<HistoryPage | undefined> {
+  ): Promise<{ page: HistoryPage; predecessors?: HistoryPage[] }> {
     const pages = [tail]
     let earliest = tail
     for (let remaining = LIVE_HISTORY_RETAINED_PAGES; remaining > 0 && earliest.hasMore; remaining--) {
       const predecessor = await this.fetchHistoryPage({ beforeSeq, maxMessages: PAGE_MESSAGES }, signal, history)
-      if (predecessor === undefined) return undefined
+      if (predecessor === undefined) break
       const events = predecessor.entries.map(entry => entry.event)
       const base = logicalBaseSeq(events, predecessor.omittedSpans)
       const end = logicalTailSeq(events, predecessor.omittedSpans)
-      if (base === null || base >= beforeSeq || end !== beforeSeq - 1) return undefined
+      if (base === null || base >= beforeSeq || end !== beforeSeq - 1) break
       pages.push(predecessor)
       if (base <= (this.windowTailSeq() ?? -1) + 1) {
         pages.reverse()
-        return {
+        return { page: {
           ...tail,
           hasMore: predecessor.hasMore,
           entries: pages.flatMap(page => page.entries),
           omittedSpans: pages.flatMap(page => page.omittedSpans),
-        }
+        } }
       }
       earliest = predecessor
       beforeSeq = base
     }
-    return undefined
+    return { page: tail, predecessors: pages.slice(1) }
   }
 
   /** Merge a recovered tail, with a bounded backward bridge for the staged window. */
@@ -2296,23 +2363,25 @@ export class Session implements SessionFace {
     }
     let pageBase = logicalBaseSeq(page.entries.map(entry => entry.event), page.omittedSpans)
     let tailSeq = this.windowTailSeq()
+    let predecessors: HistoryPage[] | undefined
     if (this.stageActive && pageBase !== null && tailSeq !== null && pageBase > tailSeq + 1) {
-      let bridged: HistoryPage | undefined
-      try { bridged = await this.readTailBridge(page, pageBase, active, recovery?.history) }
-      catch (error) {
+      try {
+        const bridge = await this.readTailBridge(page, pageBase, active, recovery?.history)
+        page = bridge.page
+        predecessors = bridge.predecessors
+      } catch (error) {
         if (!active.aborted) throw error
         return
       }
       if (!isCurrent()) return
-      if (bridged !== undefined) {
-        page = bridged
-        pageBase = logicalBaseSeq(page.entries.map(entry => entry.event), page.omittedSpans)
-      }
+      pageBase = logicalBaseSeq(page.entries.map(entry => entry.event), page.omittedSpans)
       tailSeq = this.windowTailSeq()
     }
-    if (pageBase !== null && tailSeq !== null && pageBase > tailSeq + 1) {
+    if (pageBase !== null && (tailSeq === null || pageBase > tailSeq + 1)) {
       this.installWindow(page.entries, page.hasMore, page.projections, page.omittedSpans, this.lastExecutionRestriction)
-      if (this.stageActive && this.running) this.beginLiveHistory()
+      if (predecessors !== undefined && this.running && this.liveBuffer.length === 0 && this.needsLiveHistory()) {
+        await this.walkHistory(active, undefined, predecessors)
+      }
       return
     }
     const existing = new Set(this.events.map(event => event.seq))
@@ -2322,13 +2391,12 @@ export class Session implements SessionFace {
     const appendOnly = tailSeq !== null
       && fresh.every(entry => entry.event.seq > tailSeq)
       && page.omittedSpans.every(span => span.startSeq > tailSeq)
-    // A tail probe preserves an existing bounded window's older prefix. It can
-    // also create one when the resident window was empty: events admitted after
-    // that complete empty window can now sit before the recovered tail. A
-    // nonempty complete window already contains every predecessor it overlaps.
+    // A nonempty complete window already contains every predecessor it overlaps.
     const previousHasMore = this.hasMore
     this.hasMore = page.hasMore && (previousHasMore || tailSeq === null)
+    if (this.hasMore && this.historyWindowMode === 'live') this.historyWindowMode = 'tail'
     if (page.projections !== undefined) this.projections.seed(page.projections)
+    this.historyContext = page.projections?.historyContext
     if (appendOnly) {
       // The ordinary reconnect case: everything missed lies past the tail, so
       // the resident rows keep their node identity and only new rows assemble.
@@ -2368,6 +2436,7 @@ export class Session implements SessionFace {
     }
     const chat = (this.conversation.snapshot('chat') as ChatSnapshot | undefined) ?? EMPTY_CHAT_SNAPSHOT
     const legacy = chat.legacy
+    const context = this.currentHistoryContext()
     return {
       sessionId: this.sessionId,
       views: this.conversation,
@@ -2376,6 +2445,7 @@ export class Session implements SessionFace {
       turnTimings: legacy.turnTimings,
       turnEnds: legacy.turnEnds,
       openTurn: this.conversation.openTurn(),
+      ...this.projections.hostClock === undefined ? {} : { hostClock: this.projections.hostClock },
       partial: legacy.partial,
       runningCalls: legacy.runningCalls,
       pending: this.pendingCache.value,
@@ -2397,6 +2467,9 @@ export class Session implements SessionFace {
       openError: this.openError,
       hasMore: this.hasMore,
       loadingOlder: this.loadingOlder,
+      ...(this.events.length || this.omittedSpans.length ? { historyStartSeq: this.baseSeq } : {}),
+      ...(context === undefined ? {} : { historyContext: context }),
+      historyLoadFailed: this.historyLoadFailed,
       historyWindowMode: this.historyWindowMode,
       historyDetail: this.historyDetail,
       historyNavigation: this.historyNavigation,
@@ -2414,7 +2487,7 @@ export class Session implements SessionFace {
     executionRestriction?: 'recovery-read-only'
     events: HistoryEntry[]
     hasMore: boolean
-    projections?: ProjectionsBaseline
+    projections?: SessionProjectionsBlock
     omittedSpans?: readonly HistoryOmittedSpan[]
   }>> {
     const detail = this.historyDetail === 'conversation' ? 'conversation' as const : 'full' as const
@@ -2446,18 +2519,18 @@ export class Session implements SessionFace {
         // oxlint-disable-next-line typescript/no-unnecessary-condition -- later iterations follow an awaited history request.
         if (generation !== this.openGeneration || this.openState !== 'open') return
         if (this.omittedSpans.length === 0) break
-        const { result } = await this.history({
+        const page = await this.fetchHistoryPage({
           ...beforeSeq === undefined ? {} : { beforeSeq },
           maxMessages: PAGE_MESSAGES,
         }, signal)
-        // oxlint-disable-next-line typescript/no-unnecessary-condition -- callbacks can replace the generation while history() yields.
+        // oxlint-disable-next-line typescript/no-unnecessary-condition -- a read denial can withdraw the window while the page awaits.
         if (generation !== this.openGeneration || this.openState !== 'open') return
-        if (!result.ok || result.value.events.length === 0) break
-        const oldest = result.value.events.reduce(
+        if (page === undefined || page.entries.length === 0) break
+        const oldest = page.entries.reduce(
           (min, entry) => Math.min(min, entry.event.seq),
           Number.POSITIVE_INFINITY,
         )
-        this.mergeHistoryEntries(result.value.events.filter(({ event }) => event.seq >= windowBase && event.seq <= windowTail))
+        this.mergeHistoryEntries(page.entries.filter(({ event }) => event.seq >= windowBase && event.seq <= windowTail))
         this.dropCoveredSpans()
         const detailInputs: ConversationEventInput[] = []
         for (const [index, event] of this.events.entries()) {
@@ -2472,7 +2545,7 @@ export class Session implements SessionFace {
         this.conversation.replaceWindow(detailInputs, this.hasMore)
         this.eventSource.replace(detailInputs.map(input => sessionEventLikeEntry(input.event)), this.hasMore)
         this.notifier.markDirty()
-        if (oldest <= windowBase || !result.value.hasMore || oldest >= previousOldest) break
+        if (oldest <= windowBase || !page.hasMore || oldest >= previousOldest) break
         previousOldest = oldest
         beforeSeq = oldest
       }
@@ -2500,6 +2573,12 @@ export class Session implements SessionFace {
     }
     for (const entry of incoming) {
       if (bySeq.has(entry.event.seq)) continue
+      // Rows restored inside an automatic prefix were absent from its measured
+      // responses. Only the original tail remains eligible for warm re-entry.
+      if (this.warmBaseSeq !== null && this.initialTailBaseSeq !== null
+        && entry.event.seq >= this.warmBaseSeq && entry.event.seq < this.initialTailBaseSeq) {
+        this.warmBaseSeq = this.initialTailBaseSeq
+      }
       bySeq.set(entry.event.seq, { event: entry.event, view: entry.view })
     }
     const sorted = [...bySeq.entries()].sort((left, right) => left[0] - right[0])

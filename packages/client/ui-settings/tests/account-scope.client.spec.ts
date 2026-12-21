@@ -9,6 +9,8 @@ import {
   AccountSettingsScopeController,
 } from '../src/client/account-scope.ts'
 import type { SettingsScope, SettingsScopeSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
+import { DeveloperToolsPreference } from '../src/client/developer-tools.ts'
+import type { DeveloperToolsSettings } from '../src/developer-tools-settings.ts'
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason?: unknown) => void } {
   let resolve!: (value: T) => void
@@ -121,6 +123,22 @@ function hostScope(): SettingsScope<unknown> {
     set: vi.fn(async () => {}),
     unset: vi.fn(async () => {}),
   }
+}
+
+function codingViewScope(enabled: boolean, hostWritable: boolean) {
+  const api = transport()
+  const mirror = new AccountPreferencesMirror(api)
+  mirror.accept({
+    ...initial,
+    values: { ...initial.values, 'ui-settings': { enabled } },
+    overrides: { ...initial.overrides, 'ui-settings': { enabled } },
+  })
+  const account = new AccountSettingsScopeController<DeveloperToolsSettings>(api, { namespace: 'ui-settings' }, mirror)
+  const snapshot = { ...hostScope().getSnapshot(), value: { enabled: false }, writable: hostWritable }
+  const hostSet = vi.fn(async () => {})
+  const host = { ...hostScope(), getSnapshot: () => snapshot, set: hostSet }
+  const scope = new AccountOrHostSettingsScopeController(account, host, mirror, 'ui-settings')
+  return { api, mirror, scope, hostSet }
 }
 
 describe('account settings scope', () => {
@@ -864,6 +882,68 @@ describe('account settings scope', () => {
       await mirror.ensure()
       expect(scope.getSnapshot()).toMatchObject({ mode: 'account', status: 'ready', writable: true })
       expect(fetcher).toHaveBeenCalledTimes(2)
+    } finally {
+      await scope.dispose()
+      await mirror.dispose()
+    }
+  })
+
+  it('publishes the Host value and permissions together when a refresh finds no account endpoint', async () => {
+    const { api, mirror, scope } = codingViewScope(true, false)
+    try {
+      await mirror.ensure()
+      const current = mirror.getSnapshot().view!
+      expect(scope.getSnapshot()).toMatchObject({ mode: 'account', writable: true, value: { enabled: true } })
+      api.describe = vi.fn().mockRejectedValueOnce(Object.assign(new Error('unsupported'), { status: 501 })).mockResolvedValue(current)
+      await mirror.load(true)
+      expect(scope.getFieldControlState('enabled')).toMatchObject({ mode: 'host', writable: false })
+      expect(scope.getSnapshot()).toMatchObject({ mode: 'host', writable: false, value: { enabled: false } })
+      await mirror.load(true)
+      expect(scope.getSnapshot()).toMatchObject({ mode: 'account', writable: true, value: { enabled: true } })
+    } finally {
+      await scope.dispose()
+      await mirror.dispose()
+    }
+  })
+
+  it.each(['legacy', 'unavailable'])('reports a coding view conflict without retrying against a %s Gateway', async (gateway) => {
+    const { api, mirror, scope, hostSet } = codingViewScope(false, true)
+    if (gateway === 'unavailable') api.describe = vi.fn().mockRejectedValue(Object.assign(new Error('offline'), { status: 503 }))
+    const mutate = vi.fn().mockRejectedValue(conflictError())
+    api.mutate = mutate
+    try {
+      const preference = new DeveloperToolsPreference(scope)
+      await expect(preference.setEnabled(true)).rejects.toThrow('not saved')
+      expect(mutate).toHaveBeenCalledTimes(1)
+      expect(hostSet).not.toHaveBeenCalled()
+      expect(scope.getSnapshot().mode).toBe(gateway === 'legacy' ? 'host' : 'account')
+      expect(preference.enabled.getSnapshot()).toBe(false)
+    } finally {
+      await scope.dispose()
+      await mirror.dispose()
+    }
+  })
+
+  it('keeps coding view with an older Gateway’s Host until the account advertises the field', async () => {
+    const api = transport()
+    const mirror = new AccountPreferencesMirror(api)
+    const account = new AccountSettingsScopeController(api, { namespace: 'ui-settings' }, mirror)
+    const hostSet = vi.fn(async () => {})
+    const snapshot = { ...hostScope().getSnapshot(), value: { enabled: false } }
+    const host = { ...hostScope(), getSnapshot: () => snapshot, set: hostSet }
+    const scope = new AccountOrHostSettingsScopeController(account, host, mirror, 'ui-settings')
+    try {
+      await mirror.ensure()
+      expect(scope.getSnapshot()).toMatchObject({ mode: 'host', value: { enabled: false } })
+      await scope.set('enabled', true)
+      expect(hostSet).toHaveBeenCalledExactlyOnceWith('enabled', true)
+      expect(api.calls).toEqual([])
+      mirror.accept({
+        ...initial, revision: 1,
+        values: { ...initial.values, 'ui-settings': { enabled: true } },
+        overrides: { ...initial.overrides, 'ui-settings': {} },
+      })
+      expect(scope.getSnapshot()).toMatchObject({ mode: 'account', value: { enabled: true }, user: {} })
     } finally {
       await scope.dispose()
       await mirror.dispose()

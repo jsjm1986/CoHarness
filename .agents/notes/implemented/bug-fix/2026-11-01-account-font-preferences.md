@@ -14,7 +14,7 @@ The account field router, browser JSON reader and Gateway accept the six existin
 
 PostgreSQL migration103 adds six nullable override columns and an independent font-import timestamp. The first account transaction imports valid missing font values from the account’s own personal settings file. Existing appearance, explicit fonts and empty-string font lists are retained. Importing an override advances the revision; completing an empty import still records its timestamp. Storage failure commits neither imports nor the timestamp. The source file is retained.
 
-Reset removes an override after import has completed. The timestamp prevents a later read from restoring that old file value. An existing row with every font explicit completes its import without reading an unnecessary legacy file. Browser availability and errors follow the selected account scope;404/501 preserve standalone Host fallback.
+Reset removes an override after import has completed. The timestamp prevents a later read from restoring that old file value. When every font is explicit, only a pending [coding view import](2026-12-21-account-coding-view.md) can require the legacy file. Browser availability and errors follow the selected account scope;404/501 preserve standalone Host fallback.
 
 ## Alternatives considered
 

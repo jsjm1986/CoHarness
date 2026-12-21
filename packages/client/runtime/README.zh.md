@@ -29,7 +29,7 @@ kind: "package-reference"
 
 `SlotRegistry.bindStore(handle, sessionId?)` 解析已注册 handle 对应的框架实例。服务消费方与渲染入口共享该实例，并通过已声明的 actions 写入；未注册的 handle 或缺失的 Session 作用域会抛错。
 
-`Session.readCallHistory(callId, signal)` 通过已注册的 Conversation 定义组装独立聊天快照。它使用该 Session 的普通传输或带父地址的子会话传输，不改变可见历史，并随读取者或 Session 生命周期取消。调用者持有读取结果，不另建 Session 或持久缓存。
+`Session.readCallHistory(callId, signal)` 通过已注册的 Conversation 定义组装独立聊天快照。它使用该 Session 的普通传输或带父地址的子会话传输，不改变可见历史，并随读取者或 Session 生命周期取消。调用者持有读取结果，不另建 Session 或持久缓存。任一历史读取明确返回会话不存在或无协作权限时，运行时清除可见历史和尾页缓存。
 
 池化浏览器 Session 键编码所属 runtime 与原始 Host ID。列表、作用域 store、Workbench 窗格、保留的 binding、文件观察及已声明的 Remote 事件地址使用该键；runtime 保留原始 wire ID 和持久事件。多个 runtime 共有的裸 ID 会被拒绝，不会任意选择归属。`host.describe.runtimeTarget` 在打开历史前固定引导连接身份。已保留的 generation 不能改标为另一个 runtime。同一页面只在浏览器 Session 键、Runtime 和电脑均相符时才复用被中断的打开草稿。每个新建请求保留独立标识。即使编辑器复用了已保存的草稿，调用方仍能获知本次选择触发的准备操作何时结束。
 
@@ -203,11 +203,19 @@ Sessions Pool 保存当前账号下已连接且已核验的 Runtime 和电脑组
 <a id="conversation-assembly"></a>
 ## Conversation 组装
 
+会话在视图切换期间保留 Host 采样时间与本地接收时钟。预取时在收到响应的那一刻记录样本，重新打开缓存页不会将时钟拨回。重新订阅或读取历史时，即使事件序号没变也能校时，无需重新发布投影。
+
 会话重放与[模型流](../../llm/llm/README.zh.md)一致，保留使用完整自定义元素名的普通 XML 示例。
 
 `resourceFailure(code)` 为已知的资源错误选择本地化提示，并标明能否恢复草稿。未知错误码沿用常规错误展示。
 
-每个 `Session` 都把连续事件窗口交给 `ConversationNodeAssembler`。`open()` 与 `loadOlder()` 在该会话尚未补全时请求 `detail: 'conversation'`；`ensureHistoryDetail()` 拉取 `detail: 'full'` 并按 seq 合并。窗口的 `baseSeq` 与尾部包含 `omittedSpans`，因此 conversation 档空洞不是 mux 缺口（[两档会话历史传输](../../../.agents/notes/implemented/architecture/2026-08-18-conversation-history-tier.zh.md)）。处于舞台的会话从 `historyWindowMode: 'tail'` 开始；接受 prompt 或观察到 `running` 后在后台最多补齐 `LIVE_HISTORY_RETAINED_PAGES` 页更早页面（[有界活动窗口](../../../.agents/notes/implemented/bug-fix/2026-09-03-bounded-live-window-and-incremental-reconnect.zh.md)），空闲且处于舞台的阅读器接近顶部时会自动请求一页更早历史。较早历史控件在自动分页失败或触及上限时保留为无障碍重试入口。释放最后一个引用会销毁浏览器窗口；再次获取引用时重新读取尾页。模型请求和实时事件流不等待补齐。普通会话在第一页完成后还会异步请求有界的 `session.historyIndex`；索引只包含轮次范围和简短预览，尚未驻留的标记会先读取所需的更早页面再跳转。插件注册业务 Definition，把单个事件映射为稳定的 `{kind, id}`，在唯一 start 事件处创建 State，折叠有关联的 update，再为已注册的视图目标构造最终节点。Assembler 负责 Context 索引、只读前序 Context 查询，以及引用稳定的 Turn/Step Location 索引。实时 append 只对每个 Definition 求值一次，并且只更新命中的 Context；加载更早分页时保留已有 Context 与节点身份，只匹配新 prepend 的事件，并重放前序依赖或 Location 事实发生变化的 Context。恢复尾页的序号与已打开窗口相接时，重连会将尾页合并进窗口。两者不相接时，处于舞台的会话最多向前读取三页，只有这些页连续接上已加载窗口才一起合并。读取的页面无法在上限内接上窗口，或会话不在舞台上时，恢复会安装已读到的尾页。补载明细只填充请求时的窗口。对话与事件视图保留实时回答片段，等待流结束帧发布暂存消息。
+每个 `Session` 都把连续事件窗口交给 `ConversationNodeAssembler`。`open()` 与 `loadOlder()` 在该会话尚未补全时请求 `detail: 'conversation'`；`ensureHistoryDetail()` 拉取 `detail: 'full'` 并按 seq 合并。窗口的 `baseSeq` 与尾部包含 `omittedSpans`，因此 conversation 档空洞不是 mux 缺口（[两档会话历史传输](../../../.agents/notes/implemented/architecture/2026-08-18-conversation-history-tier.zh.md)）。
+
+进入会话时先打开尾页。运行期间，浏览器检查是否已有本轮和上一轮的起点。找到两者、向前补满三页、已接收的 Fetch 响应达到 512 KiB 或经过四秒时停止自动补页。最后一个响应可能超过字节阈值。首张连续的补页到达后即可阅读，无需等待后续请求。实时缺口修复可取消自动补页。切回时可复用已验证的内存尾页及其进度，总计最多保留 600 个事件，额外响应最多 768 KiB。手动加载的页面不会扩大该缓存。补齐详情后，原字节计数无法涵盖的额外前缀不再进入缓存。切回过期尾页时只发起一次刷新，修复缺口时复用已获取的连续页面。
+
+辅助导航索引 `session.historyIndex` 独立加载。切回时，同轮连续的工具和步骤事件可以在本地更新末条标记。遇到缺口、新问题或新回答时重新读取索引。仅有部分内容的轮次仍可通过导航标记请求轮首。运行期间每次跳转最多向前补六页，响应达到 1 MiB 时停止，之后可从已加载的最早连续页继续。空闲时启动的长距离跳转若遇到新一轮开始，会在当前页后停止。只有空闲时滚到顶部附近才会自动请求一页。详见[运行中历史恢复](../../../.agents/notes/implemented/bug-fix/2026-12-21-running-history-reentry.zh.md)。
+
+插件注册业务 Definition，把单个事件映射为稳定的 `{kind, id}`，在唯一 start 事件处创建 State，折叠有关联的 update，再为已注册的视图目标构造最终节点。Assembler 负责 Context 索引、只读前序 Context 查询，以及引用稳定的 Turn/Step Location 索引。实时 append 只对每个 Definition 求值一次，并且只更新命中的 Context；加载更早分页时保留已有 Context 与节点身份，只匹配新 prepend 的事件，并重放前序依赖或 Location 事实发生变化的 Context。恢复尾页的序号与已打开窗口相接时，重连会将尾页合并进窗口。两者不相接时，处于舞台的会话最多向前读取三页，只有这些页连续接上已加载窗口才一起合并。读取的页面无法在上限内接上窗口，或会话不在舞台上时，恢复会安装已读到的尾页。补载明细只填充请求时的窗口。对话与事件视图保留实时回答片段，等待流结束帧发布暂存消息。
 
 `IncrementalAssistantBlocks` 用追加的 chunk 片段维护助手输出。文本、推理和工具参数前缀只在消费方请求快照时拼接并清理，因此长流不会在每个 chunk 上复制完整前缀。
 

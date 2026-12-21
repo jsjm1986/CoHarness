@@ -42,8 +42,6 @@ export function apply(ctx: Context): void {
   const namespace = 'sidebarBrowser'
   const t = ctx.locale.bind(namespace)
   const connection = ctx.get('connection') as ConnectionHandle
-  const disposers: Array<() => void> = []
-  ctx.effect(() => () => { for (const dispose of disposers.reverse()) dispose() }, 'ui-sidebar-browser.persistence')
   const store = createScopedBrowserStore({
     key: sessionId => sessionPersistenceKey(ctx.sessions, sessionId as SessionId,
       connection.hostDescription.getSnapshot()?.executionAuthorityRequired,
@@ -55,7 +53,7 @@ export function apply(ctx: Context): void {
       return () => { for (const dispose of stop) dispose() }
     },
     origin: () => window.location.origin,
-    onDispose: (dispose) => { disposers.push(dispose) },
+    onDispose: (dispose) => { ctx.effect(() => dispose, 'ui-sidebar-browser.persistence') },
   })
   ctx.effect(() => ctx.locale.register(namespace, { zh, en }), 'ui-sidebar-browser.copy')
   ctx.effect(() => ctx.sidebarRightTabs.register(browserDefinition(t)), 'ui-sidebar-browser.type')

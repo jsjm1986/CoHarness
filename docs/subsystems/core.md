@@ -276,7 +276,7 @@ interface Inbox {
 type InboxTarget = 'next-turn' | 'next-step'
 ```
 
-The optional agent-loop projection exposes the same boundaries as host-only state for authority readers.
+The agent-loop projection keeps step boundaries and recent message positions on the Host. Clients receive the latest turn’s start sequence, number and timestamps, plus the total duration of closed turns.
 
 ```ts type-equiv
 /**
@@ -289,6 +289,19 @@ The optional agent-loop projection exposes the same boundaries as host-only stat
  * absence (the step-open decision, for example) may fail loud instead.
  */
 interface TurnBoundaryProjection {
+  /** Client-visible timing, stable across step changes and null before the first turn. */
+  readonly timing: TurnTiming | null
+  /** First human input and last assistant message of this turn, absent until each reaches the transcript. */
+  readonly promptSeq: OptionalSessionSeq
+  readonly responseSeq: OptionalSessionSeq
+  /** Positions of the latest closed turn. Text stays in the Session log. */
+  readonly closedTurn: {
+    readonly turn: number
+    readonly startSeq: SessionSeq
+    readonly endSeq: SessionSeq
+    readonly promptSeq: OptionalSessionSeq
+    readonly responseSeq: OptionalSessionSeq
+  } | null
   /** Seq of the open turn's `turn/start`, or null between turns. */
   readonly openTurnStartSeq: OptionalSessionSeq
   /** Seq of the latest `step/start` event, or null before the first step. */

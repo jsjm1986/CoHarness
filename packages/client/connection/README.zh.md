@@ -63,7 +63,7 @@ Host 的 `rpcTimeoutMs` 配置浏览器有界 RPC 调用，默认值保留为 30
 
 通用 RPC 流在调用方中止时显式取消 response reader，包括正在等待下一帧的读取。结束时移除 abort 监听，并等待正文取消完成后再释放 reader；清理同时失败时保留原始读取错误或取消原因。独立的缓冲 RPC 通道使用配置的请求体上限。答复回执以及带 Session ID 的作业请求都发送至所属 Runtime。相对于文档的私有 URL 保留服务所在的挂载前缀。
 
-浏览器 connection 还会按需提供 Gateway 的账户偏好和项目 Provider 设置 transport。账户偏好请求使用同源、revision 校验和不含敏感值的响应，覆盖语言、外观与六项字体字段、忙碌 Enter、会话展示和链接打开偏好；项目模型请求覆盖项目 Provider 描述、加密凭据状态、端点发现和 mutation 应答，凭据值不会进入响应。不提供这些路由的 Host 会让 transport 保持缺失，调用方应显示明确的不可用状态，而不是回退到另一个账户的设置。
+浏览器 connection 还会按需提供 Gateway 的账户偏好和项目 Provider 设置 transport。账户偏好请求使用同源、revision 校验和不含敏感值的响应，覆盖语言、外观与六项字体字段、忙碌 Enter、会话展示、代码工作视图和链接打开偏好；项目模型请求覆盖项目 Provider 描述、加密凭据状态、端点发现和 mutation 应答，凭据值不会进入响应。不提供这些路由的 Host 会让 transport 保持缺失，调用方应显示明确的不可用状态，而不是回退到另一个账户的设置。
 
 <a id="api-browser-trust-fence"></a>
 ## /api 浏览器信任栅栏

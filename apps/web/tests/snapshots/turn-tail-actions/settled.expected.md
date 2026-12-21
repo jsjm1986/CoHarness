@@ -17,7 +17,7 @@
   - img
 - status: Stopped
 - button "Stopped" [disabled] [expanded]
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - button "Context injection runtime-context":
   - img
   - img
@@ -27,7 +27,7 @@
   - img
   - text: Thinking The user wants me to begin with "Reading the workspace now." and call bash with "echo alpha" in the same message. Then after the tool result, reply with the single word DONE and stop.
 - paragraph: Reading the workspace now.
-- button "Ran commands"
+- button "Ran commands" [expanded]
 - button "Bash Print alpha to stdout":
   - img
   - img

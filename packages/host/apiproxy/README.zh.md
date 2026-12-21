@@ -106,9 +106,15 @@ Mux 与 Host stream 仅合并尚未完成的授权请求。每批发布都会复
 
 `session.history` 会读取已附加 Session 的内存状态，或通过持久化的有界分页读取 detached 历史，而不会恢复或发布 agent，然后按追加来源的消息边界分页：`maxMessages` 统计以追加方式进入 surface 的 `user/message` 和 `assistant/message` 事件，因此仅供模型使用的替换副本不占用配额。每一页仍是一段连续的原始事件区间，从而让压缩（compaction）的仅日志 `compaction/summary` 记录与引用它的替换留在同一页。带索引的冷读取使用 512 KiB 持久化页，并把一次 Host 操作限制在 4 MiB 窗口内；长流尚未达到消息配额时，调用方可用 `beforeSeq` 继续读取。Web 的 `detail: 'conversation'` 尾页会在每个 Runtime 内按已附加／分离的来源类型、追加日志身份（分离来源还使用持久化 revision）、请求页大小和投影注册集 revision 放入有界缓存。并行的读后 revision 检查会立即被观察，并在请求结束前等待完成，包括投影失败或取消的路径。分离来源校验使用按 id 查询的 `SessionPersistence.readRevision()`，不扫描会话目录；会话事件、工具注册表或投影 key 变化会使条目失效，其他历史请求仍走未缓存路径。冷读分页游走中出现 `dependency` 失败（打开动作自带的 resume 已附加该会话并追加了生命周期事件，或其他写入者改变了 revision）时，Host 先等待已宣告的进行中创建完成，再由此时已附加的日志提供数据，或按新 revision 重走一次分页，仍失败才把错误交给客户端。冷 projection baseline 折叠也享有同样的恢复：会话若在分页游走与折叠之间附加，tail 改从驻留日志切出，缓存写入随之丢弃已过时的分离 revision 对。没有 seek 分页实现的提供方保留兼容的完整检查路径。
 
-`session.historyIndex` 是导航条使用的独立提示性读取。它最多返回 2,000 个轮次范围及 160 个 Unicode code point 的问答预览；冷会话使用带索引的 persistence 提供方，结果绝不包含事件或流式 chunk 正文。浏览器在刷新期间保留上一次成功的索引；选择尚未加载的标记时，只读取到该标记所需的更早页面。
+分离会话的末轮意外中断时，带索引的完整尾页可在内存中生成收尾事件。部分尾页可复用同一持久化版本的预备快照中的收尾事件。返回的事件与投影以相同序号结束。历史读取不会把收尾事件写入日志。
+
+`session.historyIndex` 是导航条使用的独立提示性读取。它最多返回 2,000 个轮次范围及 160 个 Unicode code point 的问答预览；冷会话使用带索引的 persistence 提供方，结果绝不包含事件或流式 chunk 正文。浏览器在刷新期间保留上一次成功的索引；选择尚未加载的标记时，只读取到该标记所需的更早页面。对驻留会话，Host 只读取入选标记的文本。预览排除注入的提示、工具调用、中断的回复和以标签开头的回复。
 
 `session.history` 与 `subagent.history` 会在该会话记录的组合中计算工具卡片 presenter：已附着会话使用现有 Agent 作用域，冷读持有 preset 的常驻作用域直到投影完成，无需恢复 Agent。带索引的冷读只从 blank 前缀恢复 `agent-preset/selected`，遇到首个可见对话事件就停止，不会为了选择 presenter 检查大型 tail。因此已附着的 subagent 会显示 child-local presenter；冷读对于只存在于 child 作用域的 presenter 保留通用卡片。
+
+正在执行的轮次在历史尾页中携带 `projections.serverNow`。每次回复时重新采样，包括命中缓存时。运行中的会话在 `session/subscribed` 中也会收到新的 `serverNow`。会话列表省略计时投影。
+
+已挂接的会话仍在运行时，如果对话尾页截断了最近两轮，响应可携带 `projections.historyContext`。Host 在获准读取的事件快照中按序号最多查找三条消息。每条预览包含事件序号和最多 240 个 Unicode 码点的纯文本。注入的输入、推理块、工具调用和中断的回答不进入预览。列表、实时投影帧和更早的页面不携带预览。Fetch 客户端通过 `responseBytes` 提供解码后的响应正文字节数，供本地分页使用。Fetch 在预览消失的分界点两侧计算完整响应大小。如果文本本身已超出剩余预算，可跳过对该条被舍弃记录的编码。
 
 `session.history` 的尾页（不带 `beforeSeq`）可携带 `projections` 块，记录 `ctx.sessionProjections`（`@deepseek-ai/dsh-session-projection`）中各个客户端可见单元的水位线快照。`asOfSeq` 是这些值共同反映到的最后一个事件 seq（空日志为 `-1`）。网关订阅注册表的变更流，发送包含 `{sessionId, key, value, seq}` 的 `session/projection` mux 帧。每个单元在注册表中校验自己的视图，客户端保留 seq 最大的值。同一 Session 的多个 `contextBreakdown` 值在 mux 队列中等待时，只发送最新的待发送值，并按它原本的发布位置与持久化事件一起按序发送。更早的历史页省略该块，两个投影入口均需挂载注册表。网关的 `sessionListMetadata` 单元为 `session.list` 记录非空内容和最新真人 prompt 的时间。注册表和 attachments 服务同时挂载时，网关的 `imageLimits` 单元通过基线公开 prompt 准入限制，供客户端在提交前显示并执行这些限制。
 

@@ -633,6 +633,8 @@ export interface ChatNodeOwnerProps {
   /** Render a historical image group through the attachment slot. */
   renderMessageImages: RenderMessageImages
   fileMentions: (owner: TurnTailOwnerProps) => MarkdownFileMentions | undefined
+  /** Logged start missing from the loaded window, only for the matching settled turn. */
+  recoveredTurnStart?: number | undefined
   /** Turn-process disclosure controller for the process summary row. `foldable`
    *  gates the toggle itself; `hasContent` reports process evidence to collapse. */
   turnProcess?: {
@@ -1165,7 +1167,7 @@ export interface ChatViewInjected {
    */
   openFile: (path: string, options?: { line?: number }) => Promise<void>
   loadOlder: () => void
-  /** Materialize older pages for an index-only turn marker before scrolling. */
+  /** Materialize older pages for a clipped or index-only turn before scrolling. Without it, readers can page manually. */
   loadHistoryUntil?: (targetSeq: number) => Promise<boolean>
   /** Resolve a session-authorized historical image for inline display. */
   loadImage: (attachment: ImageAttachmentRef) => Promise<string>

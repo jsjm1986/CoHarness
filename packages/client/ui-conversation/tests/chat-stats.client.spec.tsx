@@ -338,6 +338,15 @@ describe('StatsLine', () => {
     expect(view.container.textContent).toBe('1 turn · 1 step')
   })
 
+  it('keeps elapsed wall time independent of model and overlapping tool totals', () => {
+    const { source } = makeSource()
+    const view = render(<StatsLine {...props(source, {
+      turnBoundary: { turn: 8, startSeq: 90, startedAt: 0, endedAt: 29_000, totalMs: 155_000 },
+      sessionStats: sessionStats({ turns: 8, steps: 40, toolMs: 300_000 }),
+    })} />)
+    expect(view.container.textContent).toContain('Total run time 2m 35s')
+  })
+
   it('renders whole-session counts from the sessionStats projection over the paged window', () => {
     // The bug's acceptance at unit level: one loaded page must not scope the
     // counter — the durable projection's totals win over the window fold.

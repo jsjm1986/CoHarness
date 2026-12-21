@@ -19,7 +19,6 @@
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"
   - img
-- button "Asked questions"
 - paragraph: DONE
 - button "Copy":
   - img

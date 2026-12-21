@@ -194,6 +194,11 @@
 .older {
   display: flex;
   justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--dsw-space-2);
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
 }
 
 .older button {
@@ -214,6 +219,31 @@
 .older button:disabled {
   cursor: default;
   opacity: 0.6;
+}
+
+.historyContext {
+  margin: 0;
+  padding-inline-start: var(--dsw-space-3);
+  border-inline-start: 0.5px solid var(--dsw-alias-border-l3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--dsw-space-3);
+}
+
+.historyContext dt {
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.historyContext dd {
+  margin: var(--dsw-space-1) 0 0;
+  color: var(--dsw-alias-label-primary);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 
 /* Back-to-bottom: zero-height sticky slot so the control does not extend
@@ -292,7 +322,10 @@
 
 @media (pointer: coarse) {
   .scroll { --chat-jump-size: var(--dsw-touch-target); }
+  .older button { min-height: var(--dsw-touch-target); }
 }
+
+:global([data-viewport='compact']) .older button { min-height: var(--dsw-touch-target); }
 
 /* Compact column rhythm: 12px between rows and 16px content insets keep the
    transcript aligned with the input card's edge family while reclaiming a

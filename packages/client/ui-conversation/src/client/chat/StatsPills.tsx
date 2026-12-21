@@ -16,7 +16,9 @@ import type {} from '@deepseek-ai/dsh-session-stats/client'
 import type { TokenUsageProjection } from '@deepseek-ai/dsh-token-meter/client'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
 import stripCss from '../contract/ComposerStatsStrip.module.css'
-import { formatTokensPerSecond, formatTurnStepCounts } from './message-chrome.ts'
+import type { TurnTiming } from '@deepseek-ai/dsh-agent/types'
+import { TurnClock } from './TurnClock.tsx'
+import { formatRunDuration, formatTokensPerSecond, formatTurnStepCounts } from './message-chrome.ts'
 import { deriveStats, type WindowStats } from './window-stats.ts'
 import { billedInputTokens, cacheHitPercent, formatExactTokens, formatTokens } from '../contract/token-format.ts'
 import { MEASURE_STYLE, useStatDialog } from './stat-dialog.ts'
@@ -64,22 +66,26 @@ function exactCount(value: number, t: ChatViewSlotProps['t']): string {
 /** External open state one pill's dialog reads and writes (the row's exclusive slot). */
 type PillDialog = Pick<ReturnType<typeof useStatDialog>, 'open' | 'setOpen'>
 
-function TimePill({ stats, t, dialog }: {
+function TimePill({ stats, t, dialog, timing, clock, compact }: {
   stats: WindowStats
+  timing: TurnTiming | null | undefined
+  clock: ConversationSnapshot['hostClock']
+  compact: boolean
   t: ChatViewSlotProps['t']
   dialog: PillDialog
 }) {
   const { open, setOpen, rootRef, panelRef, pos } = useStatDialog(dialog)
-  const counts = formatTurnStepCounts(stats.turns, stats.steps, t)
+  const counts = stats.steps === 0 ? t('stats.details') : formatTurnStepCounts(stats.turns, stats.steps, t)
   const tps = stats.decodeMs > 0
     ? t('message.tokensPerSecond', {
       tps: formatTokensPerSecond(stats.decodeTokens / (stats.decodeMs / 1_000)),
     })
     : null
+  const summary = compact ? tps ?? t('stats.details') : counts
   const label = (
     <span className={css.label}>
-      {counts}
-      {tps !== null && (
+      {summary}
+      {!compact && tps !== null && (
         <span className={css.detail}>
           <span className={css.sep} aria-hidden>·</span>
           {tps}
@@ -89,7 +95,7 @@ function TimePill({ stats, t, dialog }: {
   )
   // A window without one timed figure has no dialog rows to show, so the pill
   // stays a plain reading instead of a button opening an empty dialog.
-  if (stats.llmMs <= 0 && stats.toolMs <= 0 && stats.ttftSteps <= 0 && stats.decodeMs <= 0) {
+  if (timing == null && (compact || (stats.llmMs <= 0 && stats.toolMs <= 0 && stats.ttftSteps <= 0 && stats.decodeMs <= 0))) {
     return (
       <span className={css.anchor}>
         <span className={css.pill}>
@@ -106,7 +112,7 @@ function TimePill({ stats, t, dialog }: {
         className={css.pill}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={tps === null ? counts : `${counts} · ${tps}`}
+        aria-label={compact || tps === null ? summary : `${counts} · ${tps}`}
         onClick={() => { setOpen(!open) }}
       >
         <IconGaugeOutline16 />
@@ -128,6 +134,14 @@ function TimePill({ stats, t, dialog }: {
           </div>
           <div className={dialogCss.titleRule} aria-hidden />
           <dl className={dialogCss.details} data-session-stats-details>
+            {timing != null && (
+              <>
+                <dt>{t('stats.dialog.totalTime')}</dt>
+                <dd>{timing.endedAt === undefined && clock !== undefined
+                  ? <TurnClock key={timing.startSeq} clock={clock} startTime={timing.startedAt} totalMs={timing.totalMs} t={t} />
+                  : formatRunDuration(timing.totalMs, t).map(part => part.text).join('')}</dd>
+              </>
+            )}
             {stats.llmMs > 0 && (
               <>
                 <dt>{t('stats.dialog.llmTime')}</dt>
@@ -247,6 +261,9 @@ export const StatsPills = memo(function StatsPills({ useSession, useProjection, 
   const mode = usePerformanceUsage(value => value)
   const settledNodes = useSession(s => s.chat.legacy.nodes)
   const usage = useProjection('tokenUsage')
+  const timing = useProjection('turnBoundary')
+  const running = useSession(s => s.running)
+  const clock = useSession(s => s.hostClock)
   // One exclusive slot for both dialogs: opening either pill closes the other.
   const [openPill, setOpenPill] = useState<'time' | 'usage' | null>(null)
   // Every figure rides the durable sessionStats projection, so paging and
@@ -259,37 +276,32 @@ export const StatsPills = memo(function StatsPills({ useSession, useProjection, 
   // billing (e.g. every request failed) shows its counts without a usage pill.
   const hasTokens = usage !== undefined
     && (billedInputTokens(usage) > 0 || usage.outputTokens > 0)
-  if (mode === 'compact') {
-    const speed = stats.decodeMs > 0
-      ? t('message.tokensPerSecond', { tps: formatTokensPerSecond(stats.decodeTokens / (stats.decodeMs / 1_000)) })
-      : null
-    const cacheHit = hasTokens ? cacheHitPercent(usage) : null
-    if (speed === null && cacheHit === null) return null
-    return (
-      <div className={stripCss.strip} data-composer-stats role="group" aria-label={t('stats.details')}>
-        {speed !== null && <span className={css.pill}><IconGaugeOutline16 />{speed}</span>}
-        {cacheHit !== null && (
-          <span className={css.pill}><IconDatabaseOutline16 />{t('stats.cacheHit', { percent: cacheHit })}</span>
-        )}
-      </div>
-    )
-  }
-  if (stats.steps === 0 && !hasTokens) return null
-  // data-composer-stats: InputBar's `.root:has([data-composer-stats])` rule
-  // tightens the composer's bottom clearance only while this row renders.
+  const compact = mode === 'compact'
+  const cacheHit = hasTokens ? cacheHitPercent(usage) : null
+  // The first live turn already has its clock above the composer. Don't add a row of zero counts.
+  const hasCompletedTime = timing != null && (timing.endedAt !== undefined || timing.totalMs > 0)
+  const showTime = hasCompletedTime || (compact ? stats.decodeMs > 0 : stats.steps > 0)
+  const showUsage = compact ? cacheHit !== null : hasTokens
+  if (!showTime && !showUsage) return null
   return (
     <div className={stripCss.strip} data-composer-stats role="group" aria-label={t('stats.details')}>
-      {stats.steps > 0 && (
+      {showTime && (
         <TimePill
           stats={stats}
           t={t}
+          timing={timing}
+          clock={running ? clock : undefined}
+          compact={compact}
           dialog={{
             open: openPill === 'time',
             setOpen: (open) => { setOpenPill(open ? 'time' : null) },
           }}
         />
       )}
-      {hasTokens && (
+      {compact && cacheHit !== null && (
+        <span className={css.pill}><IconDatabaseOutline16 />{t('stats.cacheHit', { percent: cacheHit })}</span>
+      )}
+      {!compact && hasTokens && (
         <UsagePill
           usage={usage}
           t={t}

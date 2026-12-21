@@ -9,7 +9,7 @@ import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: merges the sessionStats key into SessionProjectionMap for useProjection.
 import type {} from '@deepseek-ai/dsh-session-stats/client'
 import type { ComposerBarProps } from '../contract/slots.ts'
-import { formatTokensPerSecond, formatTurnStepCounts } from './message-chrome.ts'
+import { formatRunDuration, formatTokensPerSecond, formatTurnStepCounts } from './message-chrome.ts'
 import { deriveStats } from './window-stats.ts'
 import { formatTokens } from '../stats.ts'
 import { billedInputTokens, cacheHitPercent } from '../contract/token-format.ts'
@@ -66,6 +66,7 @@ export const StatsLine = memo(function StatsLine({ useSession, useProjection, t 
   // back to the window-scoped fold wholesale (same field names), paid only
   // while no projection value is served.
   const projected = useProjection('sessionStats')
+  const timing = useProjection('turnBoundary')
   const stats = useMemo(() => projected ?? deriveStats(settledNodes), [projected, settledNodes])
   // Pipe-separated groups (figma stats strip); a group with no data drops out whole.
   const groups: string[] = []
@@ -85,6 +86,9 @@ export const StatsLine = memo(function StatsLine({ useSession, useProjection, t 
       }))
     }
     if (speeds.length > 0) groups.push(speeds.join(' · '))
+  }
+  if (timing != null && timing.totalMs > 0) {
+    groups.push(`${t('stats.dialog.totalTime')} ${formatRunDuration(timing.totalMs, t).map(part => part.text).join('')}`)
   }
   // Context occupancy deliberately lives on the composer's ContextMeter ring,
   // not here — one home per fact.

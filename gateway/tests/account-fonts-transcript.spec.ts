@@ -1,4 +1,4 @@
-/** Account fonts use authenticated storage across actual Gateway node contexts. */
+/** Account display preferences use authenticated storage across actual Gateway node contexts. */
 import { execFile } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,7 +9,7 @@ import { expect, it } from 'vitest'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 
 const databaseUrl = postgresTestDatabaseUrl(process.env.HGW_TEST_DATABASE_URL)
-it.skipIf(databaseUrl === undefined)('persists account fonts across computer contexts and refuses a revoked account', async () => {
+it.skipIf(databaseUrl === undefined)('persists account fonts and coding view across computer contexts and refuses a revoked account', async () => {
   const mode = process.env.DSH_EXAMPLE_MODE ?? 'src'
   if (mode !== 'src' && mode !== 'lib') throw new Error('DSH_EXAMPLE_MODE must be src or lib')
   const root = await mkdtemp(join(tmpdir(), 'account-font-replay-'))

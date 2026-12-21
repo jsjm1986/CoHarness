@@ -34,7 +34,7 @@ export interface AccountThemePreferences {
 }
 
 /** Account preference namespace accepted by the Gateway. */
-export type AccountPreferenceNamespace = 'locale' | 'ui-theme' | 'ui-conversation'
+export type AccountPreferenceNamespace = 'locale' | 'ui-theme' | 'ui-conversation' | 'ui-settings'
 
 /** One validated account preference response. */
 export interface AccountPreferencesView {
@@ -42,6 +42,8 @@ export interface AccountPreferencesView {
   values: {
     locale: { preference?: 'zh' | 'en' }
     'ui-theme': AccountThemePreferences
+    /** Older Gateways leave coding view storage with the Host. */
+    'ui-settings'?: { enabled: boolean }
     'ui-conversation': {
       busyEnter: 'queue' | 'steer'
       chatContentWidth: number
@@ -55,6 +57,7 @@ export interface AccountPreferencesView {
   overrides: {
     locale: { preference?: 'zh' | 'en' }
     'ui-theme': Partial<AccountThemePreferences>
+    'ui-settings'?: { enabled?: boolean }
     'ui-conversation': {
       busyEnter?: 'queue' | 'steer'
       chatContentWidth?: number
@@ -72,7 +75,7 @@ export interface AccountPreferencesView {
 export interface AccountPreferenceMutation {
   namespace: AccountPreferenceNamespace
   field:
-    | 'preference' | 'busyEnter' | 'chatContentWidth' | 'chatFullWidth' | 'chatFontSize'
+    | 'preference' | 'enabled' | 'busyEnter' | 'chatContentWidth' | 'chatFullWidth' | 'chatFontSize'
     | 'transcriptView' | 'performanceUsage' | 'linkOpening'
     | 'fontSize' | 'codeFontSize' | 'terminalFontSize'
     | 'textFontFamily' | 'codeFontFamily' | 'terminalFontFamily'
@@ -261,18 +264,30 @@ function optionalConversation(value: unknown): {
 export function parseAccountPreferences(value: unknown): AccountPreferencesView {
   const root = object(value)
   const values = object(root.values)
+  const overrides = object(root.overrides)
   if (typeof root.migrated !== 'boolean') throw new Error('invalid account preferences response')
+  let codingView
+  if (values['ui-settings'] !== undefined || overrides['ui-settings'] !== undefined) {
+    const enabled = object(values['ui-settings']).enabled
+    const override = object(overrides['ui-settings']).enabled
+    if (typeof enabled !== 'boolean' || (override !== undefined && typeof override !== 'boolean')) {
+      throw new Error('invalid account preferences response')
+    }
+    codingView = { enabled, user: override === undefined ? {} : { enabled: override } }
+  }
   return {
     revision: revision(root.revision),
     values: {
       locale: optionalLocale(values.locale),
       'ui-theme': theme(values['ui-theme']),
+      ...(codingView === undefined ? {} : { 'ui-settings': { enabled: codingView.enabled } }),
       'ui-conversation': conversation(values['ui-conversation']),
     },
     overrides: {
-      locale: optionalLocale(object(root.overrides).locale),
-      'ui-theme': optionalTheme(object(root.overrides)['ui-theme']),
-      'ui-conversation': optionalConversation(object(root.overrides)['ui-conversation']),
+      locale: optionalLocale(overrides.locale),
+      'ui-theme': optionalTheme(overrides['ui-theme']),
+      ...(codingView === undefined ? {} : { 'ui-settings': codingView.user }),
+      'ui-conversation': optionalConversation(overrides['ui-conversation']),
     },
     migrated: root.migrated,
   }

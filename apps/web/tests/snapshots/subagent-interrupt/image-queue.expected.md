@@ -26,7 +26,7 @@
   - img
 - status: Stopped
 - button "Stopped" [disabled] [expanded]
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - button "Context injection runtime-context":
   - img
   - img

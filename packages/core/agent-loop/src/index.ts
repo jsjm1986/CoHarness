@@ -20,11 +20,12 @@ import type {
   ResumeAgentOptions,
   SessionStartSource,
   TurnBoundaryProjection,
+  TurnTiming,
 } from '@deepseek-ai/dsh-agent'
 import { inboxProjectionDefinition, restoreUnenteredClaim, type InboxLimits } from './inbox.ts'
 import { errorChain } from '@deepseek-ai/dsh-llm'
 import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
-import { interruptedTurnClosers, SessionId, SessionLogOffset, SessionPreparation, SessionSeq } from '@deepseek-ai/dsh-session'
+import { interruptedTurnClosers, isAppendSurfaceEvent, SessionId, SessionLogOffset, SessionPreparation, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session, SessionHeader } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -49,7 +50,26 @@ const INACTIVE_STATES: ReadonlySet<FiberState> = new Set([
   FiberState.FAILED,
 ])
 
+const turnTimingSchema: zod.ZodType<TurnTiming | null> = zod.object({
+  turn: zod.number().int().nonnegative(),
+  startSeq: zod.number().int().nonnegative().transform(SessionSeq),
+  startedAt: zod.number().nonnegative(),
+  endedAt: zod.number().nonnegative().optional(),
+  totalMs: zod.number().nonnegative(),
+}).nullable()
+
+const messageSeq = zod.number().int().nonnegative().transform(SessionSeq)
 const turnBoundaryProjectionSchema: zod.ZodType<TurnBoundaryProjection> = zod.object({
+  timing: turnTimingSchema,
+  promptSeq: messageSeq.nullable(),
+  responseSeq: messageSeq.nullable(),
+  closedTurn: zod.object({
+    turn: zod.number().int().nonnegative(),
+    startSeq: messageSeq,
+    endSeq: messageSeq,
+    promptSeq: messageSeq.nullable(),
+    responseSeq: messageSeq.nullable(),
+  }).nullable(),
   openTurnStartSeq: zod.number().int().nonnegative().transform(SessionSeq).nullable(),
   lastStepStartSeq: zod.number().int().nonnegative().transform(SessionSeq).nullable(),
   lastStepBoundary: zod.object({
@@ -62,9 +82,13 @@ const turnBoundaryProjectionSchema: zod.ZodType<TurnBoundaryProjection> = zod.ob
 /** Host projection of agent turn and step boundaries. */
 export const turnBoundaryProjectionDefinition = {
   key: 'turnBoundary',
-  stateVersion: 2,
+  stateVersion: 4,
   stateSchema: turnBoundaryProjectionSchema,
   init: (): TurnBoundaryProjection => ({
+    timing: null,
+    promptSeq: null,
+    responseSeq: null,
+    closedTurn: null,
     openTurnStartSeq: null,
     lastStepStartSeq: null,
     lastStepBoundary: null,
@@ -73,9 +97,36 @@ export const turnBoundaryProjectionDefinition = {
   apply: (state, event): TurnBoundaryProjection => {
     switch (event.type) {
       case 'turn/start':
-        return { ...state, openTurnStartSeq: event.seq, lastTurn: event.data.turn }
-      case 'turn/end':
-        return { ...state, openTurnStartSeq: null }
+        return {
+          ...state,
+          openTurnStartSeq: event.seq,
+          promptSeq: null,
+          responseSeq: null,
+          lastTurn: event.data.turn,
+          timing: { turn: event.data.turn, startSeq: event.seq, startedAt: event.time, totalMs: state.timing?.totalMs ?? 0 },
+        }
+      case 'turn/end': {
+        const { timing } = state
+        if (timing === null || timing.endedAt !== undefined || timing.turn !== event.data.turn) return state
+        return {
+          ...state,
+          openTurnStartSeq: null,
+          closedTurn: {
+            turn: timing.turn, startSeq: timing.startSeq, endSeq: event.seq,
+            promptSeq: state.promptSeq, responseSeq: state.responseSeq,
+          },
+          timing: { ...timing, endedAt: event.time, totalMs: timing.totalMs + Math.max(0, event.time - timing.startedAt) },
+        }
+      }
+      case 'user/message':
+        return state.openTurnStartSeq !== null && state.promptSeq === null
+          && isAppendSurfaceEvent(event) && event.data.source.kind === 'user'
+          ? { ...state, promptSeq: event.seq }
+          : state
+      case 'assistant/message':
+        return state.openTurnStartSeq !== null && event.data.turn === state.lastTurn && isAppendSurfaceEvent(event)
+          ? { ...state, responseSeq: event.seq }
+          : state
       case 'step/start':
         return { ...state, lastStepStartSeq: event.seq, lastStepBoundary: { kind: 'start', seq: event.seq } }
       case 'step/end':
@@ -83,6 +134,10 @@ export const turnBoundaryProjectionDefinition = {
       default:
         return state
     }
+  },
+  wire: {
+    viewSchema: turnTimingSchema,
+    view: state => state.timing,
   },
 } satisfies ProjectionDefinition<'turnBoundary', TurnBoundaryProjection>
 

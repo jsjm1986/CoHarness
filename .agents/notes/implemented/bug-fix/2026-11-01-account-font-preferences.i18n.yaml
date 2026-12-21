@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-01-account-font-preferences.md
 document:
-  en: aaba6c780aaee6a6fd2d64137aa80721d087a8be
-  zh: 5f59deafe3202ca208951e03e61c42ddf12784e2
+  en: 020067e95bc644bb0e080c6f083615346f3b91d1
+  zh: 06653af3c18f36c535c1a4d56d742b862daa2b3c
 /agent-note-shared-project-font-controls-retain-account-ownership:
   en: 52a4e28633d34b1f
   zh: b8beb7c781f5b2ab
@@ -12,8 +12,8 @@ document:
   en: 020c94613773bc77
   zh: 0d75237e439fbfa6
 /agent-note-shared-project-font-controls-retain-account-ownership/decision:
-  en: 28c4326ca1bf121f
-  zh: a51b50e106efcf97
+  en: 2a2cd2ce245902e9
+  zh: 48d815306385c51e
 /agent-note-shared-project-font-controls-retain-account-ownership/alternatives-considered:
   en: a07703878594ad81
   zh: 1c0b5da34493d0bc

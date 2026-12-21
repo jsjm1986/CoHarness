@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-21-account-coding-view.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-21-account-coding-view.md
+document:
+  en: a3eb10a8fbc240536825601b692a7293d41dc5fb
+  zh: 31b08f5ffa5886375f7ee0d8e376c0c62da14152
+/agent-note-save-coding-view-visibility-on-the-signed-in-account:
+  en: 5e717de872b8a090
+  zh: 58674f2975fdd898
+/agent-note-save-coding-view-visibility-on-the-signed-in-account/problem:
+  en: ab4cced4b7abb301
+  zh: a170a3bec55e43c4
+/agent-note-save-coding-view-visibility-on-the-signed-in-account/decision:
+  en: 9aaf231f8e9b33b2
+  zh: 05d1b2c018bd5465
+/agent-note-save-coding-view-visibility-on-the-signed-in-account/alternatives-considered:
+  en: 12047d257faaffb6
+  zh: 140dd69f65279bde
+/agent-note-save-coding-view-visibility-on-the-signed-in-account/consequences:
+  en: c635858135380fe6
+  zh: 8dfe025754ef6688

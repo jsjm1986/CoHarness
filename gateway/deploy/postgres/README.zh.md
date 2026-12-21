@@ -49,6 +49,8 @@ npm run pg:check
 
 迁移 [160](migrations/160_resource_diagnostics.sql) 按原因累计调度拒绝次数，并记录占用进入未确认状态的时间。旧的未确认记录保留未知起始时间。原有登记函数签名仍可调用，诊断重载返回观测到的阻塞来源和额度状态。占用时长和心跳均不能触发许可释放。
 
+迁移 [161](migrations/161_account_coding_view.sql) 在 `harness.user_preferences` 中增加可选的代码工作视图偏好及导入时间戳。账号没有明确选择时，首次偏好事务从该账号的个人设置文件导入布尔值 `ui-settings.enabled`。重置后默认显示代码工作视图。时间戳可防止后续读取再次导入旧选择。
+
 ## 导入 Gateway SQLite 快照
 
 始终导入 SQLite 在线备份，不能直接复制正在使用 WAL 的数据库：

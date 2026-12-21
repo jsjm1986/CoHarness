@@ -10,7 +10,7 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Called tools"
+- button "Called tools" [expanded]
 - button "Context injection runtime-context":
   - img
   - img

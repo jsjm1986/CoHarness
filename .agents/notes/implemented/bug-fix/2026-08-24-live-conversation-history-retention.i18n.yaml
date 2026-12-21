@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-08-24-live-conversation-history-retention.md
 document:
-  en: 495af2b76850507a4b39b03509f75990ff028076
-  zh: e76cc3921bfeafb88e0a8083bc00bc0571730a94
+  en: 83c65198010d9046373dc9f3513e3ddc9fb6281f
+  zh: aca5cfa5c967bdd93e367830140ea55e730034df
 /agent-note-retain-the-active-conversation-history-window:
   en: c561684fe94c174b
   zh: f321f5339f96196b
@@ -12,11 +12,11 @@ document:
   en: 63ff94a600b17ae3
   zh: 4655aff1a0a0c21a
 /agent-note-retain-the-active-conversation-history-window/decision:
-  en: 0ce1d51a2b4d275c
-  zh: db48cf5e5ba98aa1
+  en: a54b3d6621b82871
+  zh: e102c6e5582dd926
 /agent-note-retain-the-active-conversation-history-window/alternatives-considered:
   en: 7bce478814215dad
   zh: 2047d1557b11b06e
 /agent-note-retain-the-active-conversation-history-window/consequences:
-  en: 9d8e547d79c127be
-  zh: 404aabca8702c62d
+  en: 132a36ef828ab8a7
+  zh: 829ed524fd196432

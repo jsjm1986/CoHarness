@@ -9,6 +9,7 @@ import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { clientSessionKey } from '../src/client/index.ts'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import { FakeApiClient, deferred, fakeRemote, ok } from './fake-api.client.ts'
+import { ev } from './event-script.client.ts'
 
 const sid = (id: string): SessionId => id as SessionId
 
@@ -55,6 +56,27 @@ describe('WarmTailCache', () => {
     expect(cache.peek(sid('s1'))).toBeUndefined()
   })
 
+  it('drops the cached index when the final marker cannot cover the new events', () => {
+    const cache = new WarmTailCache()
+    const id = sid('progress')
+    const last = { turn: 1, startSeq: 0, endSeq: 1 }
+    const progress = ev.stepStart(2, 1)
+    for (const [items, event] of [
+      [[], progress],
+      [[{ ...last, endSeq: 0 }], progress],
+      [[last], ev.stepStart(3, 1)],
+      [[last], ev.stepStart(2, 2)],
+      [[last], ev.turnStart(2, 2)],
+      [[last], ev.assistant(2, 1, 'Answer')],
+    ] as const) {
+      cache.set(id, {
+        entries: [{ event }], omittedSpans: [], hasMore: true, historyDetail: 'conversation', tailSeq: event.seq, stale: false,
+        historyNavigation: { state: 'ready', items, asOfSeq: 1, totalTurns: 1, truncated: false, error: null },
+      })
+      expect(cache.take(id)?.historyNavigation).toBeUndefined()
+    }
+  })
+
   it('rereads a conversation page when an off-stage assistant retry can change its omitted spans', () => {
     const cache = new WarmTailCache()
     const id = sid('retry')
@@ -67,6 +89,17 @@ describe('WarmTailCache', () => {
     cache.set(id, { ...page, historyDetail: 'full' })
     cache.applyMuxEvent(id, attempt)
     expect(cache.peek(id)?.entries[1]?.event).toEqual(attempt)
+  })
+
+  it('invalidates a cached running preview when its turn ends off stage', () => {
+    const cache = new WarmTailCache()
+    const id = sid('running')
+    cache.set(id, {
+      entries: [userEntry(1, 'running')], omittedSpans: [], historyDetail: 'conversation',
+      hasMore: true, tailSeq: 1, stale: false, liveHistory: { pages: 0, bytes: 0, context: { turn: 1, startSeq: 0 } },
+    })
+    cache.applyMuxEvent(id, ev.turnEnd(2, 1))
+    expect(cache.peek(id)?.stale).toBe(true)
   })
 
   it('appends consecutive live mux events and marks stale on gaps or truncates on rewind', () => {
@@ -114,6 +147,54 @@ describe('SessionRuntime warm tail LRU, SWR, and prefetch', () => {
     const svc = new SessionRuntime(ctx, api, fakeRemote(api), undefined, { persistSelection: false })
     return { ctx, api, svc }
   }
+
+  it('reuses the index across contiguous tool progress but refreshes it for an answer', async () => {
+    const { ctx, api, svc } = await createBench()
+    const active = sid('running')
+    const other = sid('other')
+    const marker = { turn: 1, startSeq: 0, endSeq: 1, prompt: 'Question' }
+    api.onList = async () => ok({
+      items: [active, other].map(sessionId => ({ sessionId, updatedAt: 1, running: sessionId === active, blank: false })),
+    })
+    api.onHistory = async () => ok({
+      events: [{ event: ev.turnStart(0, 1) }, userEntry(1, 'Question')], hasMore: false,
+    })
+    let reads = 0
+    api.onHistoryIndex = async ({ sessionId }) => {
+      if (sessionId === active) reads++
+      const item = sessionId === active && reads > 1 ? { ...marker, endSeq: 5, response: 'Answer' } : marker
+      return ok({ items: [item], asOfSeq: item.endSeq, totalTurns: 1, truncated: false })
+    }
+    const send = (event: HistoryEntry['event']) => {
+      svc.handleMuxEnvelope({
+        rpcId: 'live-tool' as never, payload: { type: 'session/event', sessionId: active, event } as never,
+      })
+    }
+    const index = () => svc.binding(active)?.session.getSnapshot().historyNavigation
+    try {
+      await svc.refresh()
+      svc.open(active)
+      await vi.waitFor(() => { expect(index()?.state).toBe('ready') })
+      send(ev.stepStart(2, 1))
+      svc.open(other)
+      await vi.waitFor(() => { expect(svc.binding(other)?.session.getSnapshot().openState).toBe('open') })
+      send(ev.toolCall(3, 1, 'call', 'bash', '{}'))
+      send(ev.toolResult(4, 1, 'call', 'output'))
+      svc.open(active)
+      await vi.waitFor(() => { expect(index()?.state).toBe('ready') })
+      expect(reads).toBe(1)
+      expect(index()).toMatchObject({ asOfSeq: 4, items: [{ ...marker, endSeq: 4 }] })
+      expect(marker.endSeq).toBe(1)
+
+      svc.open(other)
+      send(ev.assistant(5, 1, 'Answer'))
+      svc.open(active)
+      await vi.waitFor(() => { expect(index()?.items.at(-1)?.response).toBe('Answer') })
+      expect(reads).toBe(2)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
 
   it('reopens a recently visited session synchronously with 0 history and 0 subagent RPCs', async () => {
     const { ctx, api, svc } = await createBench()
@@ -242,6 +323,98 @@ describe('SessionRuntime warm tail LRU, SWR, and prefetch', () => {
       svc.open(ids[0]!)
       await vi.waitFor(() => { expect(api.callsOf('session.history').length).toBe(callsBefore + 1) })
     } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('preserves the live preview and recent tools on a warm switch without repeating three large reads', async () => {
+    const { ctx, api, svc } = await createBench()
+    const main = sid('running')
+    const other = sid('idle')
+    api.onList = async () => ok({
+      items: [
+        { sessionId: main, updatedAt: 2, running: true, blank: false },
+        { sessionId: other, updatedAt: 1, running: false, blank: false },
+      ],
+    })
+    const historyContext = { turn: 1, startSeq: 0, prompt: { seq: 1, text: 'review' } }
+    api.onHistory = async ({ sessionId, beforeSeq }) => {
+      if (sessionId === other) return ok({ events: [userEntry(0, 'idle')], hasMore: false })
+      const seq = (beforeSeq ?? 12) - 1
+      const projections = { asOfSeq: seq, historyContext, values: { turnBoundary: {
+        turn: 1, startSeq: 0, startedAt: 1000, totalMs: 0,
+      } } }
+      return {
+        ...ok({
+          events: [{ event: ev.toolResult(seq, 1, `call-${seq}`, 'output', seq) }], hasMore: true,
+          ...(beforeSeq === undefined ? { projections } : {}),
+        }),
+        responseBytes: 181389,
+      }
+    }
+    try {
+      await svc.refresh()
+      svc.prefetch(main)
+      svc.open(main)
+      const snapshot = () => svc.binding(main)!.session.getSnapshot()
+      await vi.waitFor(() => { expect(snapshot().historyStartSeq).toBe(8) })
+      expect(snapshot().historyContext).toEqual(historyContext)
+      expect(api.callsOf('session.history')).toHaveLength(4)
+
+      svc.open(other)
+      await vi.waitFor(() => { expect(svc.binding(other)?.session.getSnapshot().openState).toBe('open') })
+      const calls = api.callsOf('session.history').length
+      svc.open(main)
+      expect(snapshot()).toMatchObject({ historyContext, historyStartSeq: 8, loadingOlder: false, historyWindowMode: 'tail' })
+      expect(svc.binding(main)!.eventSource.getSnapshot().entries.map(entry => entry.event.seq)).toEqual([8, 9, 10, 11])
+      expect(api.callsOf('session.history')).toHaveLength(calls)
+      svc.open(other)
+      await vi.waitFor(() => { expect(svc.binding(other)?.session.getSnapshot().openState).toBe('open') })
+      svc.handleMuxEnvelope({
+        rpcId: 'live-thinking' as never,
+        payload: { type: 'session/assistant-stream', sessionId: main, frame: {
+          type: 'start', attemptId: 'next-attempt' as never, revision: 1, startedAfterSeq: 11, turn: 1, step: 12,
+        } },
+      })
+      const beforeReopen = api.callsOf('session.history').length
+      svc.prefetch(main)
+      svc.open(main)
+      await vi.waitFor(() => { expect(snapshot().historyContext).toEqual(historyContext) })
+      expect(snapshot().historyStartSeq).toBe(8)
+      expect(api.callsOf('session.history')).toHaveLength(beforeReopen + 1)
+      svc.handleMuxEnvelope({
+        rpcId: 'live-end' as never, payload: { type: 'session/event', sessionId: main, event: ev.turnEnd(12, 1) },
+      })
+      expect(snapshot().historyContext).toBeUndefined()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps the original receive time when a prefetched turn opens later', async () => {
+    const { ctx, api, svc } = await createBench()
+    const sessionId = sid('prefetch-clock')
+    api.onList = async () => ok({
+      items: [{ sessionId, updatedAt: 2, running: true, blank: false }],
+    })
+    api.onHistory = async () => ok({
+      events: [userEntry(0, 'clock')], hasMore: false,
+      projections: { asOfSeq: 0, serverNow: 55_000, values: {} },
+    })
+    const mono = vi.spyOn(performance, 'now').mockReturnValue(5_000)
+    try {
+      await svc.refresh()
+      svc.prefetch(sessionId)
+      await Promise.resolve()
+      await Promise.resolve()
+      mono.mockReturnValue(9_000)
+      svc.open(sessionId)
+      const snapshot = svc.binding(sessionId)?.session.getSnapshot()
+      expect(snapshot?.openState).toBe('open')
+      expect(snapshot?.hostClock).toMatchObject({ serverNow: 55_000, monotonicNow: 5_000 })
+      expect(api.callsOf('session.history')).toHaveLength(1)
+    } finally {
+      mono.mockRestore()
       await ctx.fiber.dispose()
     }
   })

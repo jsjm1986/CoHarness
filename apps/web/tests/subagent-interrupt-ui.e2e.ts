@@ -220,6 +220,8 @@ describe.skipIf(MODE === 'record')('web e2e: composer interrupt for a running co
       const send = page.getByRole('button', { name: 'Send message' })
       expect(await send.count()).toBe(1)
       expect(await send.isDisabled()).toBe(true)
+      // A warm history tail can paint before the preset catalog resolves its display name.
+      await page.getByRole('banner').getByText('Standard mode', { exact: true }).waitFor()
       await compareWorkflowGolden(
         OFFLINE_COMPOSER_EXPECTED,
         await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd),

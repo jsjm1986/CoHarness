@@ -17,6 +17,13 @@ it('reviews the latest bundled PostgreSQL migration before exporting a recovery 
   expect(GOVERNANCE_REBUILD_SCHEMA_VERSION).toBe(Number(latest?.slice(0, 3)))
 })
 
+it('restores the coding view choice and its import marker from schema 161 onward', () => {
+  for (const column of ['coding_view_enabled', 'coding_view_migrated_at']) {
+    expect(governanceRebuildSafeColumns('user_preferences', 160)).not.toContain(column)
+    expect(governanceRebuildSafeColumns('user_preferences', 161)).toContain(column)
+  }
+})
+
 it('preserves pre-diagnostics inventories and excludes transient resource evidence from governance recovery', () => {
   expect(governanceRebuildInventory(159)?.digest).toBe('5ed230f4baa2e380ea6918073412c75dc015db34c5cd08b69f1f391955cf0f21')
   for (const [table, name] of [['node_resource_requests', 'uncertain_since'], ['node_resource_state', 'rejections']] as const) {

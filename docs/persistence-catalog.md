@@ -203,7 +203,7 @@ Sources: [`packages/core/session/src/types.ts:534`](../packages/core/session/src
 }
 ```
 
-Source: [`packages/core/agent/src/types.ts:87`](../packages/core/agent/src/types.ts)
+Source: [`packages/core/agent/src/types.ts:116`](../packages/core/agent/src/types.ts)
 
 ### `agent-preset/*`
 
@@ -2159,7 +2159,7 @@ SHA-256: `b5d13efcc034a31a8aebab712ee016b4d20d999bafd90ffd3c48b94427e34eac`
 
 SHA-256: `80acb785f8aad137568c3c3ad3e4a987ec3765b80176052f91c0c5dd3a9ec7c1`
 
-Sources: [`packages/core/agent/src/types.ts:87`](../packages/core/agent/src/types.ts)
+Sources: [`packages/core/agent/src/types.ts:116`](../packages/core/agent/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -8107,7 +8107,7 @@ Sources: [`packages/host/apiproxy/src/api/sessions.ts:28`](../packages/host/apip
 
 SHA-256: `f09e5e7acf5ff5ccd193ff2eeec015fa2ff7c29d98bc465f8c3302058d47e29b`
 
-Sources: [`packages/host/apiproxy/src/api/sessions.ts:200`](../packages/host/apiproxy/src/api/sessions.ts)
+Sources: [`packages/host/apiproxy/src/api/sessions.ts:225`](../packages/host/apiproxy/src/api/sessions.ts)
 
 | Property | Presence | Type |
 |---|---|---|

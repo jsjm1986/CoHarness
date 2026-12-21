@@ -2,7 +2,7 @@
 import { settingsFieldControlState, type ObservableSnapshot, type SettingsScope } from '@deepseek-ai/dsh-client-runtime/client'
 import type { DeveloperToolsSettings } from '../developer-tools-settings.ts'
 
-/** Shared preference; Host-backed features stay disabled until an accepted value arrives. */
+/** Coding views stay hidden until the account or standalone Host supplies an accepted preference. */
 export class DeveloperToolsPreference {
   /** Accepted enablement, observable through renderer-bound hooks. */
   readonly enabled: ObservableSnapshot<boolean>
@@ -35,14 +35,15 @@ export class DeveloperToolsPreference {
   }
 
   /**
-   * Persist a Host choice with ordered writes.
+   * Persist a coding view choice with ordered writes.
    * @param enabled - requested developer-tool mode.
-   * @returns settlement after Host acceptance; rejects after a refused write recovers.
+   * @returns settlement after acceptance. Rejects if storage changes or the write fails.
    */
   async setEnabled(enabled: boolean): Promise<void> {
+    const source = settingsFieldControlState(this.scope, 'enabled').mode
     await this.scope.set('enabled', enabled)
-    const write = this.scope.getSnapshot().write
-    if (write.status === 'blocked' || write.status === 'error') {
+    const { mode, write } = settingsFieldControlState(this.scope, 'enabled')
+    if (mode !== source || write.status === 'blocked' || write.status === 'error') {
       throw new Error('Developer tools preference was not saved')
     }
   }

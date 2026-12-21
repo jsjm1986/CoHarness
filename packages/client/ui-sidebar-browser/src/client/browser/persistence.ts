@@ -53,14 +53,21 @@ export interface BrowserPersistenceOptions {
 
 /**
  * Restore history only after current account, runtime, and Session ownership is known.
+ * Only the current instance subscribes for a scope. A scope can retire on a
+ * view switch, so its cleanup preserves the owner's saved Browser history.
  * @param options - identity proof, invalidations, and plugin lifetime.
  * @returns a store handle shared by Browser body and title slots.
  */
 export function createScopedBrowserStore(options: BrowserPersistenceOptions): BrowserStore {
   const handle = createBrowserStore()
+  const releases = new Map<string, () => void>()
+  options.onDispose(() => {
+    for (const release of releases.values()) release()
+  })
   return { ...handle, create(scopeKey) {
     const instance = handle.create(scopeKey)
     if (scopeKey === undefined) return instance
+    releases.get(scopeKey)?.()
     let key = options.key(scopeKey)
     let restoring = false
     const restore = (): void => {
@@ -78,7 +85,13 @@ export function createScopedBrowserStore(options: BrowserPersistenceOptions): Br
       key = next
       restore()
     })
-    options.onDispose(() => { stopIdentity(); stopStore() })
-    return instance
+    const release = (): void => {
+      if (releases.get(scopeKey) !== release) return
+      releases.delete(scopeKey)
+      stopIdentity()
+      stopStore()
+    }
+    releases.set(scopeKey, release)
+    return { ...instance, clearPersisted: release }
   } }
 }

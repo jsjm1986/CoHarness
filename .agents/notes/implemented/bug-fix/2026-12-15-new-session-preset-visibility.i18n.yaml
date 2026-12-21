@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-15-new-session-preset-visibility.md
 document:
-  en: 62f632d06315e0cef08e62cad7a4ca3ffb4a931c
-  zh: f58283c9213b770755715ad0a2aa7a8301678fac
+  en: c587eca9898acf903af5bd075f198d8d44240098
+  zh: 951cdce5437e015888161524d45b8b50d8865025
 /agent-note-keep-new-session-presets-available-across-connections:
   en: 7753e6f1d2abc9c5
   zh: 576d7dd09b228756
@@ -12,8 +12,8 @@ document:
   en: 59e424391619f1e1
   zh: 8f62dbe4a86b9dcd
 /agent-note-keep-new-session-presets-available-across-connections/decision:
-  en: 40fa169fe9f0f073
-  zh: 24be0f177e9dcc6b
+  en: 81db9cc4615ca8dd
+  zh: ccb1ede8b743fb28
 /agent-note-keep-new-session-presets-available-across-connections/alternatives-considered:
   en: 631819999d6cdb52
   zh: b6e26d92c091dfe2

@@ -18,7 +18,6 @@ import type { ReplayEntry, ReplayHold, ReplayOverrideDoc } from '@deepseek-ai/ds
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { createChatScrollFixture, type ChatScrollFixture } from './chat-scroll-fixture.ts'
 import {
-  captureStableAria,
   expandTurnProcesses,
   launchWebScaffold,
   seedSession,
@@ -633,7 +632,7 @@ describe('web e2e: long Chat scroll contract', () => {
       await expectBottom(world.page)
 
       let releaseHistory = (): void => {}
-      let held = false
+      const olderReads: number[] = []
       let releaseGate: (() => void) | undefined
       const gate = new Promise<void>((resolve) => { releaseGate = resolve })
       releaseHistory = () => { releaseGate?.() }
@@ -642,9 +641,9 @@ describe('web e2e: long Chat scroll contract', () => {
           method?: string
           payload?: { beforeSeq?: number }
         }
-        if (!held && request.method === 'session.history' && request.payload?.beforeSeq !== undefined) {
-          held = true
-          await gate
+        if (request.method === 'session.history' && request.payload?.beforeSeq !== undefined) {
+          olderReads.push(request.payload.beforeSeq)
+          if (olderReads.length === 1) await gate
         }
         await route.continue()
       })
@@ -656,21 +655,19 @@ describe('web e2e: long Chat scroll contract', () => {
         await world.page.getByRole('button', { name: 'Send message', exact: true }).click()
         await world.page.getByText(LIVE_TEXT_FIRST, { exact: false }).last().waitFor({ timeout: 15_000 })
         const beforeRows = await loadedFlowRows(world.page)
-        await expect.poll(() => held, { timeout: 10_000 }).toBe(true)
-        // The active stage expands its history in the background; the old-page
-        // control must not replace the transcript while the model is running.
-        expect(await world.page.getByRole('button', { name: 'Load earlier', exact: true }).count()).toBe(0)
-        await compareWorkflowGolden(
-          LIVE_HISTORY_EXPECTED,
-          await captureStableAria(world.page, '[data-history-expanding]', world.scaffold.workspaceCwd),
-          MODE,
-        )
+        // The recent turns are resident. Streaming leaves the earlier page to the reader.
+        const older = world.page.getByRole('button', { name: 'Load earlier', exact: true })
+        await older.waitFor()
+        expect(olderReads).toEqual([])
+        await compareWorkflowGolden(LIVE_HISTORY_EXPECTED, await older.ariaSnapshot(), MODE)
         await auditWorkflowState(world.page, 'conversation', 'streaming-while-history-loads',
           world.page.locator('[data-streaming="true"]').first(),
           [world.page.getByRole('button', { name: 'Stop generating', exact: true })])
 
         await verifyStopRetry(world.page)
         await wheelToHistoryStart(world.page)
+        await older.click()
+        await expect.poll(() => olderReads.length, { timeout: 10_000 }).toBe(1)
         await wheelTranscript(world.page, 420)
         const readerAnchor = await visibleFlowAnchor(world.page)
         const chunksAfterAnchor = world.assistantFrames.filter(frame => frame.type === 'chunk').length
@@ -692,7 +689,6 @@ describe('web e2e: long Chat scroll contract', () => {
       await settled
       await expect.poll(() => world.page.locator('[data-streaming="true"]').count(), { timeout: 15_000 }).toBe(0)
       await world.page.getByText(LIVE_TEXT_DONE, { exact: false }).last().waitFor({ timeout: 15_000 })
-      await world.page.unroute(/\/api\/session\.history(?:\?.*)?$/)
 
       let additionalPages = 0
       while (additionalPages < 8) {
@@ -701,7 +697,9 @@ describe('web e2e: long Chat scroll contract', () => {
         await loadEarlierWithAnchor(world.page)
         additionalPages += 1
       }
-      expect(additionalPages).toBe(0)
+      await world.page.unroute(/\/api\/session\.history(?:\?.*)?$/)
+      expect(olderReads.length).toBeGreaterThan(1)
+      expect(olderReads).toEqual([...new Set(olderReads)].sort((left, right) => right - left))
       // The whole log is loaded: turn 1's unique marker renders in the
       // transcript (scoped: the sidebar search row also carries it) and no
       // page remains.

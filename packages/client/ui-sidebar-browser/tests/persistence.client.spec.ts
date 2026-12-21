@@ -21,7 +21,7 @@ function setup() {
     subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     onDispose: (dispose) => { disposers.push(dispose) },
   })
-  return { values, handle, listeners,
+  return { values, handle, listeners, disposers,
     setKey(next: string | undefined) { key = next; for (const listener of listeners) listener() },
     dispose() { for (const dispose of disposers) dispose() },
   }
@@ -44,6 +44,32 @@ it('restores canonical history only for its verified owner and omits transient s
   expect(store.getSnapshot().byTab[tab]?.navigation.status).toBe('empty')
   setupState.dispose()
   expect(setupState.listeners.size).toBe(0)
+})
+
+it('releases each retired scope without deleting navigation or detaching a replacement', () => {
+  const state = setup()
+  const { handle, listeners, disposers } = state
+  const original = handle.create('one')
+  const navigation = new BrowserNavigation()
+  navigation.navigate({ kind: 'https', url: 'https://example.test/', title: 'example.test' })
+  original.actions.replace(tab, navigation.snapshot)
+  const replacement = handle.create('one')
+  expect(listeners.size).toBe(1)
+  original.clearPersisted()
+  original.actions.forget(tab)
+  expect(listeners.size).toBe(1)
+  replacement.clearPersisted()
+  expect(listeners.size).toBe(0)
+  for (let i = 0; i < 80; i++) handle.create('one').clearPersisted()
+  expect(listeners.size).toBe(0)
+  expect(disposers).toHaveLength(1)
+  const restored = handle.create('one')
+  expect(BrowserNavigation.current(restored.getSnapshot().byTab[tab])?.url).toBe('https://example.test/')
+  handle.create('other')
+  expect(listeners.size).toBe(2)
+  state.dispose()
+  expect(listeners.size).toBe(0)
+  restored.clearPersisted()
 })
 
 it('rejects damaged storage, foreign-origin policy violations and invalid history pointers', () => {

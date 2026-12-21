@@ -22,9 +22,10 @@ const historicalDigests = new Map([
   [142, 'fd7049d884dd1df330a4140ab8ffc09bfd0c7af19cb57f6df0afb61839366ef7'],
   [143, '9f441b2c745143ea68d2a7bc9f6457d50570a1e6ab4f36bcf75b77905ada0f93'],
   [159, '5ed230f4baa2e380ea6918073412c75dc015db34c5cd08b69f1f391955cf0f21'],
+  [160, 'ed9892b92b9a3c8962213867a07b1666bdd27963091a74d07e46c0033b2eb65a'],
 ])
 
-it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159,160])('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async sourceVersion=>{
+it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159,160,161])('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async sourceVersion=>{
   const url=databaseUrl!,pool=createPostgresPool(url),roots:string[]=[]
   const targetName='governance_rebuild_'+randomUUID().replaceAll('-',''),migrations=resolve(import.meta.dirname,'../deploy/postgres/migrations')
   let target:ReturnType<typeof createPostgresPool>|undefined,created=false

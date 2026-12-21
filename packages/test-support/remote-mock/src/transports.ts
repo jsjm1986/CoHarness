@@ -14,8 +14,9 @@ import type {
 } from '@deepseek-ai/dsh-client-connection/client'
 
 /** Namespace defaults the Host resolves under user overrides. */
-const ACCOUNT_BASE: AccountPreferencesView['values'] = {
+const ACCOUNT_BASE: Required<AccountPreferencesView['values']> = {
   locale: {},
+  'ui-settings': { enabled: true },
   'ui-theme': {
     preference: 'system', fontSize: 14, codeFontSize: 11, terminalFontSize: 13,
     textFontFamily: '', codeFontFamily: '', terminalFontFamily: '',
@@ -40,6 +41,7 @@ export class MockAccountPreferences implements AccountPreferencesTransport {
   private revision = 0
   private readonly overrides: Record<AccountPreferenceNamespace, Record<string, string | number | boolean>> = {
     locale: {},
+    'ui-settings': {},
     'ui-theme': {},
     'ui-conversation': {},
   }
@@ -76,11 +78,13 @@ export class MockAccountPreferences implements AccountPreferencesTransport {
       revision: this.revision,
       values: {
         locale: { ...ACCOUNT_BASE.locale, ...this.overrides.locale },
+        'ui-settings': merge(ACCOUNT_BASE['ui-settings'], this.overrides['ui-settings']),
         'ui-theme': merge(ACCOUNT_BASE['ui-theme'], this.overrides['ui-theme']),
         'ui-conversation': merge(ACCOUNT_BASE['ui-conversation'], this.overrides['ui-conversation']),
       },
       overrides: {
         locale: { ...this.overrides.locale },
+        'ui-settings': { ...this.overrides['ui-settings'] },
         'ui-theme': { ...this.overrides['ui-theme'] },
         'ui-conversation': { ...this.overrides['ui-conversation'] },
       },

@@ -17,7 +17,7 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Asked questions"
+- button "Asked questions" [expanded]
 - button "Thinking The user wants me to use the ask_user_question tool with specific parameters. Let me do exactly that.":
   - img
   - img
@@ -37,7 +37,7 @@
   - text: Execution requested
   - time: "{{clock}}"
   - img
-- button "Analysis completed"
+- button "Analysis completed" [expanded]
 - group "Reply to earlier pending questions":
   - button "Reply to earlier pending questions · Open question details": Reply to earlier pending questions Green, Answered after the timeout
   - text: "{{clock}}"

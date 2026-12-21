@@ -15,7 +15,7 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type {
-  ChatConversationViewNode, ConversationTimelineSnapshot, PendingSubmission, TurnNavigationItem,
+  ChatConversationViewNode, ConversationSnapshot, PendingSubmission, TurnNavigationItem,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import { Button, CoHarnessMascot, IconChevronDownOutline14, MarkdownDelegateProvider, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { fileMediaUrl, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
@@ -27,7 +27,7 @@ import { PendingSteeringBubble, PendingSubmissionBubble } from './MessageItem.ts
 import { ChatGroupSeat } from './ChatGroupSeat.tsx'
 import { ChatNodeSeat } from './ChatNodeSeat.tsx'
 import { TurnNavigator } from './TurnNavigator.tsx'
-import { formatRunDuration } from './message-chrome.ts'
+import { TurnClock } from './TurnClock.tsx'
 import css from './ChatView.module.css'
 import a11yCss from './accessibility.module.css'
 
@@ -175,14 +175,6 @@ function isFolderOpenPath(path: string): boolean {
   return path === '.'
 }
 
-function runningTurnStartTime(timeline: ConversationTimelineSnapshot): number | null {
-  let latest: number | null = null
-  for (const turn of timeline.turns.values()) {
-    if (turn.status === 'open' && turn.start !== undefined) latest = turn.start.time
-  }
-  return latest
-}
-
 function nodeTurn(node: { readonly location: { readonly kind: string; readonly turn?: { readonly turn: number } } }): number | undefined {
   return node.location.kind === 'turn' || node.location.kind === 'step'
     ? node.location.turn?.turn
@@ -195,10 +187,10 @@ const TURN_PROCESS_INDEPENDENT: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Turns whose process window cannot collapse. Live, stopped, and failed Turns
- * keep their evidence open; a Turn holding an interleaved human input (one
- * anchored after its opening input, or any input when no opening input exists)
- * keeps it too — the transcript itself is part of the answer there.
+ * The whole-turn disclosure appears only after a known end. A clipped
+ * Turn with neither boundary keeps its evidence visible, as do stopped
+ * and failed Turns. Interleaved human input after the opening prompt
+ * (or any input without an opening prompt) also keeps the process open.
  * Node locations carry the current lifecycle, so outcome reads stay correct
  * even when the timeline reference is stale.
  * @param order - visible Chat Node keys in presentation order.
@@ -221,7 +213,7 @@ function alwaysOpenTurns(
       const turn = location.turn
       const reason = (turn.end?.data as { readonly reason?: { readonly kind?: string } } | undefined)
         ?.reason?.kind
-      if (turn.status === 'open' || reason === 'aborted' || reason === 'interrupted' || reason === 'error') {
+      if (turn.status !== 'closed' || reason === 'aborted' || reason === 'interrupted' || reason === 'error') {
         always.add(turn.turn)
       }
     }
@@ -277,29 +269,11 @@ function observedInputs(
 /** Brand wordmark spelled out letter-by-letter so the status pulse can stagger it. */
 const TURN_STATUS_WORD = 'COHARNESS'.split('')
 
-/** Show the running Turn's elapsed time after its first full second. */
-function TurnStatus({ startTime, t }: {
-  /** The running turn's logged `turn/start` time; null falls back to mount
-   *  time when that boundary is outside the window. */
-  startTime: number | null
-  /** The owning view's locale seat. */
+function TurnStatus({ startTime, clock, t }: {
+  startTime: number | undefined
+  clock: ConversationSnapshot['hostClock']
   t: ChatViewSlotProps['t']
 }) {
-  const [mountedAt] = useState(Date.now)
-  const anchor = startTime ?? mountedAt
-  const [now, setNow] = useState(() => mountedAt)
-  const elapsedMs = Math.max(0, now - anchor)
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>
-    const tick = (): void => {
-      const time = Date.now()
-      setNow(time)
-      const elapsed = Math.max(0, time - anchor)
-      timer = setTimeout(tick, 1_000 - elapsed % 1_000)
-    }
-    tick()
-    return () => { clearTimeout(timer) }
-  }, [anchor])
   return (
     <div className={css.turnStatus} role="status" aria-live="polite">
       <span className={a11yCss.visuallyHidden}>{t('chat.deepDiving')}</span>
@@ -310,21 +284,44 @@ function TurnStatus({ startTime, t }: {
         ))}
       </span>
       <span className={css.turnStatusDots} aria-hidden><i /><i /><i /></span>
-      {elapsedMs >= 1_000 && (
-        <span className={css.turnStatusClock} aria-hidden>
-          {t('chat.elapsed', { duration: formatRunDuration(elapsedMs, t).map(part => part.text).join('') })}
-        </span>
-      )}
+      {startTime !== undefined && <TurnClock key={startTime} startTime={startTime} clock={clock} t={t} />}
     </div>
   )
 }
+
+/** Preview only the messages strictly before the first resident event. */
+const HistoryContextPreview = memo(function HistoryContextPreview({ context, before, hasEcho, t }: {
+  readonly context: NonNullable<ConversationSnapshot['historyContext']>
+  readonly before: number
+  readonly hasEcho: boolean
+  readonly t: ChatViewSlotProps['t']
+}) {
+  const rows = [
+    ['chat.previousPromptPreview', context.previous?.prompt],
+    ['chat.previousReplyPreview', context.previous?.response],
+    ['chat.currentPromptPreview', hasEcho ? undefined : context.prompt],
+  ] as const
+  const missing = rows.flatMap(([label, message]) => message !== undefined && message.seq < before
+    ? [{ label, text: message.text }] : [])
+  if (missing.length === 0) return null
+  return (
+    <dl data-history-context="" className={css.historyContext}>
+      {missing.map(({ label, text }) => (
+        <div key={label}>
+          <dt>{t(label)}</dt>
+          <dd dir="auto">{text}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+})
 
 /**
  * The chat view slot entry: pure component over the composed props; each
  * ordered business Node crosses the keyed renderer seat.
  */
 export const ChatView = memo(function ChatView({
-  useSession, useSessions, useStore, renderSlot, sessionId, openFile, openDetails, openExternalLink, loadOlder,
+  useSession, useSessions, useProjection, useStore, renderSlot, sessionId, openFile, openDetails, openExternalLink, loadOlder,
   loadHistoryUntil, loadImage, inspectCall, chatScroll, forkAt,
   fileMediaAddress, fileMentions, presentation, useRevealTarget, ackReveal, t,
 }: ChatViewSlotProps) {
@@ -353,6 +350,9 @@ export const ChatView = memo(function ChatView({
   const openError = useSession(s => s.openError)
   const hasMore = useSession(s => s.hasMore)
   const historyWindowMode = useSession(s => s.historyWindowMode)
+  const historyContext = useSession(s => s.historyContext)
+  const historyStartSeq = useSession(s => s.historyStartSeq)
+  const historyLoadFailed = useSession(s => s.historyLoadFailed)
   const loadingOlder = useSession(s => s.loadingOlder)
   const selectedCallId = useStore(s => s.selection?.callId)
   const presentationPolicy = useSyncExternalStore(
@@ -366,7 +366,11 @@ export const ChatView = memo(function ChatView({
   const openSkill = useCallback((name: string) => { setSelectedSkill({ sessionId, name }) }, [sessionId])
   const closeSkill = useCallback(() => { setSelectedSkill(null) }, [])
   const [activeTurn, setActiveTurn] = useState<number | null>(null)
-  const [jump, setJump] = useState<{ turn: number; revealNonce: number | undefined } | null>(null)
+  const [jump, setJump] = useState<{
+    turn: number
+    startSeq: number | undefined
+    revealNonce: number | undefined
+  } | null>(null)
   const [processOpen, setProcessOpen] = useState<ReadonlyMap<number, boolean>>(new Map())
   // Cache turnProcess handles per turn so unchanged turns preserve prop identity
   // and memo(ChatNodeSeat) skips reconciling them on unrelated ChatView renders.
@@ -459,7 +463,17 @@ export const ChatView = memo(function ChatView({
     owner => renderSlot('conversation.message.images', { ...owner, loadImage }),
     [loadImage, renderSlot],
   )
-  const runningTurnStart = useMemo(() => runningTurnStartTime(timeline), [timeline])
+  const timing = useProjection('turnBoundary')
+  const clock = useSession(s => s.hostClock)
+  const activeBoundary = running && timing?.endedAt === undefined ? timing : undefined
+  const clipped = activeBoundary != null && historyStartSeq !== undefined && activeBoundary.startSeq < historyStartSeq
+    ? activeBoundary : undefined
+  // Older hosts only have the last in-window turn. A missing start must never turn a remount into a new run.
+  const lastTurn = timeline.turnOrder.at(-1)
+  const tailTurn = lastTurn === undefined ? undefined : timeline.turns.get(lastTurn)
+  const runningTurnStart = timing === undefined
+    ? tailTurn?.status === 'open' ? tailTurn.start?.time : undefined
+    : timing?.endedAt === undefined && clock !== undefined ? timing?.startedAt : undefined
   // An empty opening control follows the first local transcript echo, never steering.
   const tailKey = order.at(-1)
   const tailNode = tailKey === undefined ? undefined : nodeStore.get(tailKey)
@@ -468,10 +482,8 @@ export const ChatView = memo(function ChatView({
     && tailNode.location.turn.status === 'open'
     && tailNode.location.turn.turn !== lastInputTurn
   /**
-   * Merge the full-session index with loaded anchors. Index-only markers keep
-   * their durable range and become clickable after `loadHistoryUntil` brings
-   * that range into the resident window. Loaded rows always win for previews
-   * and anchor identity; live-only turns are retained until the next refresh.
+   * Until the opening event arrives, use the index marker for both the
+   * preview and the paging target, even when later tools are resident.
    */
   // The builder replaces its items array only on an actual rebuild, so the
   // array identity below — not the stable index object — tracks loaded turns.
@@ -490,30 +502,23 @@ export const ChatView = memo(function ChatView({
         const rightSeq = right.marker?.startSeq ?? right.loaded?.startSeq ?? Number.MAX_SAFE_INTEGER
         return leftSeq - rightSeq || left.turn - right.turn
       })
-    return turns.map(({ turn, marker }) => {
-      const current = loadedByTurn.get(turn)
-      if (current !== undefined) {
-        return marker === undefined
-          ? current
-          : {
-            ...current,
-            startSeq: marker.startSeq,
-            endSeq: marker.endSeq,
-            loaded: true,
-          }
+    return turns.map(({ marker, loaded: current }) => {
+      if (marker === undefined) return current
+      const endSeq = Math.max(marker.endSeq, current?.endSeq ?? marker.endSeq)
+      if (current !== undefined && (historyStartSeq === undefined || marker.startSeq >= historyStartSeq)) {
+        return { ...current, startSeq: marker.startSeq, endSeq, loaded: true }
       }
-      if (marker === undefined) return undefined
       return {
         turn: marker.turn,
         anchorKey: '',
         startSeq: marker.startSeq,
-        endSeq: marker.endSeq,
+        endSeq,
         loaded: false,
         prompt: marker.prompt ?? '',
         response: marker.response ?? '',
       }
     }).filter((item): item is TurnNavigationItem => item !== undefined)
-  }, [historyNavigation, loaded])
+  }, [historyNavigation, historyStartSeq, loaded])
 
   const processByTurn = useMemo(() => {
     const result = new Map<number, TurnProcessChatData>()
@@ -544,9 +549,8 @@ export const ChatView = memo(function ChatView({
   const foldedTurns = useMemo(() => {
     const turns = new Map<number, TurnProcessChatData>()
     for (const [turn, process] of processByTurn) {
-      const open = processOpen.get(turn)
-        ?? (!presentationPolicy.foldCompletedTurns
-          || (deferCollapse && turn === latestTurn) || openTurns.always.has(turn))
+      if (!presentationPolicy.foldCompletedTurns || openTurns.always.has(turn)) continue
+      const open = processOpen.get(turn) ?? (deferCollapse && turn === latestTurn)
       if (!open) turns.set(turn, process)
     }
     return turns
@@ -633,14 +637,14 @@ export const ChatView = memo(function ChatView({
   const followSigRef = useRef<string | null>(null)
 
   const firstKey = order[0]
-  const firstSeq = firstKey === undefined ? null : nodeStore.get(firstKey)?.anchorSeq ?? null
+  const firstSeq = historyStartSeq ?? (firstKey === undefined ? null : nodeStore.get(firstKey)?.anchorSeq ?? null)
   const lastKey = order.at(-1) ?? null
   const lastNode = lastKey === null ? undefined : nodeStore.get(lastKey)
   const lastSteeringId = pendingSteering[pendingSteering.length - 1]?.id ?? null
   const lastSubmissionId = visibleSubmissions.at(-1)?.requestId ?? null
   const followSig = `${openState}:${firstSeq}:${lastKey}:${order.length}:${running ? 1 : 0}:${lastSteeringId ?? ''}:${lastSubmissionId ?? ''}`
 
-  const loadOlderAnchored = useCallback((): void => {
+  const armPagingAnchor = useCallback((): void => {
     const local = listRef.current
     /* v8 ignore next -- ref-null guard: the paging control and scroll listener run after mount. */
     if (local !== null) {
@@ -653,8 +657,12 @@ export const ChatView = memo(function ChatView({
         }
       }
     }
+  }, [])
+
+  const loadOlderAnchored = useCallback((): void => {
+    armPagingAnchor()
     loadOlder()
-  }, [loadOlder])
+  }, [armPagingAnchor, loadOlder])
 
   /** Request one older page on an upward scroll to the head, with one request per head. */
   const maybeAutoLoadOlder = useCallback((el: HTMLElement): void => {
@@ -662,13 +670,15 @@ export const ChatView = memo(function ChatView({
       autoLoadHeadRef.current = undefined
       return
     }
-    if (el.scrollHeight <= 0 || openState !== 'open' || !hasMore || running
+    if (el.scrollHeight <= 0 || openState !== 'open' || !hasMore || running || historyLoadFailed
       || historyWindowMode !== 'tail' || loadingOlder) return
     const head = `${sessionId}:${firstSeq === null ? 'empty' : String(firstSeq)}:${String(order.length)}`
     if (autoLoadHeadRef.current === head) return
     autoLoadHeadRef.current = head
     loadOlderAnchored()
-  }, [firstSeq, hasMore, historyWindowMode, loadOlderAnchored, loadingOlder, openState, order.length, running, sessionId])
+  }, [
+    firstSeq, hasMore, historyLoadFailed, historyWindowMode, loadOlderAnchored, loadingOlder, openState, order.length, running, sessionId,
+  ])
 
   const toBottom = (el: HTMLElement): void => {
     anchorRef.current = null
@@ -688,15 +698,7 @@ export const ChatView = memo(function ChatView({
     // Automatic live-history expansion has no click handler to arm the
     // prepend anchor. Capture the reader's current row before its merged page
     // lands; a pinned reader intentionally keeps following the tail instead.
-    if (loadingOlder && anchorRef.current === null && !atBottomRef.current) {
-      const row = pagingAnchor(local, el)
-      if (row !== null && row.dataset.chatAnchorKey !== undefined) {
-        anchorRef.current = {
-          key: row.dataset.chatAnchorKey,
-          top: flowTop(row, el),
-        }
-      }
-    }
+    if (loadingOlder && anchorRef.current === null && !atBottomRef.current) armPagingAnchor()
     // Open completed: jump to the bottom once — unless a scroll position
     // survives from a previous mount (view-tab switch away and back), which
     // is restored instead of snapping the reader back to the floor.
@@ -731,7 +733,6 @@ export const ChatView = memo(function ChatView({
     // unrelated tail/composer growth while the request was in flight.
     if (anchorRef.current !== null && firstSeq !== null && firstSeqRef.current !== null && firstSeq < firstSeqRef.current) {
       const anchor = anchorRef.current
-      anchorRef.current = null
       const row = anchorElement(local, anchor.key)
       if (row !== null) el.scrollTop += flowTop(row, el) - anchor.top
       // The one-shot correction compensates the prepend's own landing, but
@@ -743,6 +744,8 @@ export const ChatView = memo(function ChatView({
       // correction must own the continuous case: hand the row over as a
       // restored anchor, cleared only by real reader input.
       if (row !== null) restoredAnchorRef.current = { key: anchor.key, top: flowTop(row, el) }
+      // One expansion can prepend in stages while the reader stays still.
+      anchorRef.current = loadingOlder && row !== null ? restoredAnchorRef.current : null
       observedTopRef.current = el.scrollTop
       firstSeqRef.current = firstSeq
       /* v8 ignore next -- ?? arm: a prepend adds nodes, so the flow list here is never empty. */
@@ -949,17 +952,22 @@ export const ChatView = memo(function ChatView({
     if (!loadingOlder) anchorRef.current = null
   }, [loadingOlder])
 
-  const navigateToTurn = useCallback((item: TurnNavigationItem, revealNonce?: number): void => {
-    const request = { turn: item.turn, revealNonce }
-    if (item.loaded === false || item.anchorKey === '') {
-      if (loadHistoryUntil === undefined || item.startSeq === undefined) return
-      void loadHistoryUntil(item.startSeq).then((reached) => {
+  const navigateToTurn = useCallback((
+    item: Pick<TurnNavigationItem, 'turn' | 'startSeq' | 'anchorKey' | 'loaded'>,
+    revealNonce?: number,
+  ): void => {
+    const clippedStart = clipped?.turn === item.turn ? clipped.startSeq : undefined
+    const startSeq = clippedStart ?? item.startSeq
+    const request = { turn: item.turn, startSeq, revealNonce }
+    if (item.loaded === false || item.anchorKey === '' || clippedStart !== undefined) {
+      if (loadHistoryUntil === undefined || startSeq === undefined) return
+      void loadHistoryUntil(startSeq).then((reached) => {
         // A later history page can still satisfy an unacknowledged activity.
         if (!reached && revealNonce === undefined) setJump(current => current === request ? null : current)
       })
     }
     setJump(request)
-  }, [loadHistoryUntil])
+  }, [clipped, loadHistoryUntil])
 
   const revealTarget = useRevealTarget(v => v)
   // Paging may finish before the requested row is mounted. Only its committed
@@ -973,9 +981,12 @@ export const ChatView = memo(function ChatView({
     const target = navigationItems.find(item => item.turn === jump.turn)
     const local = listRef.current
     if (local === null || target === undefined || target.anchorKey === '') return
+    // The turn can end before paging finishes. Its process row cannot stand in for the requested opening.
+    if (jump.startSeq !== undefined && target.startSeq !== jump.startSeq) return
     const row = anchorElement(local, target.anchorKey)
     if (row === null) return
     const el = scrollerOf(local)
+    anchorRef.current = null
     restoredAnchorRef.current = null
     el.scrollTop = Math.max(0, el.scrollTop + flowTop(row, el) - 24)
     observedTopRef.current = el.scrollTop
@@ -998,6 +1009,12 @@ export const ChatView = memo(function ChatView({
     navigateToTurn(item, revealTarget.nonce)
   }, [revealTarget, navigationItems, navigateToTurn])
 
+  const loadTurn = clipped !== undefined && loadHistoryUntil !== undefined ? () => {
+    armPagingAnchor()
+    // Retrying keeps the reader's anchor or an outstanding activity selection.
+    if (historyLoadFailed) void loadHistoryUntil(clipped.startSeq)
+    else navigateToTurn({ turn: clipped.turn, startSeq: clipped.startSeq, anchorKey: '' })
+  } : undefined
   return (
     <MarkdownDelegateProvider openExternalLink={openExternalLink} openFile={requestOpenFile} fileImages={fileImages}>
       <div className={css.root}>
@@ -1018,12 +1035,23 @@ export const ChatView = memo(function ChatView({
                 {t('chat.expandingHistory')}
               </div>
             )}
-            {hasMore && !running && historyWindowMode === 'tail' && (
+            {openState === 'open' && hasMore && historyWindowMode === 'tail' && (
               <div className={css.older}>
-                <button type="button" disabled={loadingOlder} onClick={loadOlderAnchored}>
-                  {loadingOlder ? t('loading') : t('chat.loadOlder')}
+                {historyLoadFailed && !loadingOlder && <span role="status">{t('chat.loadOlderFailed')}</span>}
+                <button type="button" disabled={loadingOlder} onClick={loadTurn ?? loadOlderAnchored}>
+                  {loadingOlder ? t('loading') : historyLoadFailed ? t('chat.retryHistory')
+                    : loadTurn === undefined ? t('chat.loadOlder') : t('chat.loadTurn')}
                 </button>
               </div>
+            )}
+            {openState === 'open' && hasMore && historyStartSeq !== undefined && historyContext !== undefined
+              && activeBoundary?.turn === historyContext.turn && activeBoundary.startSeq === historyContext.startSeq && (
+              <HistoryContextPreview
+                context={historyContext}
+                before={historyStartSeq}
+                hasEcho={transcriptSubmissions.length > 0}
+                t={t}
+              />
             )}
             {entries.map((entry) => {
               if (entry.kind === 'group') {
@@ -1064,10 +1092,7 @@ export const ChatView = memo(function ChatView({
                 ? getTurnProcess(
                   turn,
                   !foldedTurns.has(turn),
-                  // The window exists once the Turn boundary is loaded; the
-                  // toggle's outcome gate lives on `turnProcessAlwaysOpen`.
-                  presentationPolicy.foldCompletedTurns
-                    && (turnLocation?.start !== undefined || turnLocation?.status === 'closed'),
+                  presentationPolicy.foldCompletedTurns && turnLocation?.status === 'closed',
                   !openTurns.interleaved.has(turn)
                     && ((contentfulTurns.get(turn) ?? 0) > 0 || process?.inlineReasoning === true),
                 )
@@ -1090,6 +1115,9 @@ export const ChatView = memo(function ChatView({
                   presentation={presentationPolicy}
                   {...entry.groupPart === undefined ? {} : { groupPart: entry.groupPart }}
                   {...turnProcess === undefined ? {} : { turnProcess }}
+                  recoveredTurnStart={timing != null && timing.endedAt !== undefined && timing.turn === turn
+                    && turnLocation?.start === undefined && turnLocation?.end?.time === timing.endedAt
+                    && (node?.kind === 'turn-process' || node?.kind === 'turn-tail') ? timing.startedAt : undefined}
                   renderSlot={renderSlot}
                   t={t}
                 />
@@ -1108,7 +1136,7 @@ export const ChatView = memo(function ChatView({
                 t={t}
               />
             )}
-            {running && <TurnStatus startTime={runningTurnStart} t={t} />}
+            {running && <TurnStatus startTime={runningTurnStart} clock={clock} t={t} />}
             {pendingSteering.map(item => (
               <PendingSteeringBubble
                 key={item.id}
@@ -1141,6 +1169,7 @@ export const ChatView = memo(function ChatView({
                 className={css.toBottom}
                 aria-label={t('chat.toBottom')}
                 onClick={() => {
+                  setJump(null)
                   const local = listRef.current
                   /* v8 ignore next -- ref-null guard: the button only renders alongside the mounted list. */
                   if (local !== null) toBottom(scrollerOf(local))

@@ -19,7 +19,6 @@
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"
   - img
-- button "Analysis completed"
 - paragraph: LIGHTHOUSE
 - button "Copy":
   - img

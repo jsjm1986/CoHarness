@@ -748,6 +748,7 @@ printf '%s\n' "$*" > "$CAPTURE"
     'gateway/deploy/postgres/migrations/150_project_decisions.sql',
     'gateway/deploy/postgres/migrations/159_desktop_owner_generations.sql',
     'gateway/deploy/postgres/migrations/160_resource_diagnostics.sql',
+    'gateway/deploy/postgres/migrations/161_account_coding_view.sql',
     'gateway/deploy/node-content/migrations/019_project_decisions.sql',
     'gateway/deploy/node-content/migrations/020_retryable_project_decisions.sql',
     'gateway/lib/access-invalidation.js',

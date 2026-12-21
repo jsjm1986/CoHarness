@@ -22,7 +22,6 @@
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"
   - img
-- button "Asked questions"
 - paragraph: Work continued while the question stayed open.
 - button "Copy":
   - img
@@ -37,7 +36,6 @@
   - text: Execution requested
   - time: "{{clock}}"
   - img
-- button "Analysis completed"
 - status: Completed
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"

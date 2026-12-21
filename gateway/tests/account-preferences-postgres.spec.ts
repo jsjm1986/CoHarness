@@ -201,6 +201,37 @@ describePg('PostgreSQL account preference authority', () => {
     } finally { await f.close() }
   })
 
+  it.each([false, true])('imports a disabled coding view once and preserves later choices (existing account: %s)', async existing => {
+    const f = await fixture(), service = new PostgresAccountPreferencesService(f.context, f.cfg)
+    const directory = join(f.cfg.usersRoot, f.user.username, 'dsh'), file = join(directory, 'settings.yaml')
+    try {
+      if (existing) {
+        await pool.query(`INSERT INTO harness.user_preferences(organization_id,user_id,theme_fonts_migrated_at)
+          VALUES($1,$2,now())`, [f.context.organizationId, f.internal])
+      }
+      await mkdir(directory, { recursive: true })
+      const source = 'ui-settings:\n  enabled: false\nui-theme:\n  fontSize: 17\n'
+      await writeFile(file, source)
+      const first = await service.describe(f.user)
+      expect(first).toMatchObject({ revision: 1, migrated: true, values: { 'ui-settings': { enabled: false } } })
+      expect(first.values['ui-theme'].fontSize).toBe(existing ? 14 : 17)
+      const field = { namespace: 'ui-settings', field: 'enabled' } as const
+      await expect(service.mutate(f.user, { ...field, operation: 'set', value: true, expectedRevision: 0 }))
+        .rejects.toMatchObject({ code: 'account-preferences-conflict' })
+      const saved = await service.mutate(f.user, { ...field, operation: 'set', value: true, expectedRevision: 1 })
+      expect(saved.overrides['ui-settings']).toEqual({ enabled: true })
+      await service.mutate(f.user, { ...field, operation: 'set', value: false, expectedRevision: 2 })
+      const reopened = new PostgresAccountPreferencesService(f.context, f.cfg)
+      expect((await reopened.describe(f.user)).values['ui-settings'].enabled).toBe(false)
+      await reopened.mutate(f.user, { ...field, operation: 'unset', expectedRevision: 3 })
+      const reset = await reopened.describe(f.user)
+      expect(reset.revision).toBe(4)
+      expect(reset.values['ui-settings']).toEqual({ enabled: true })
+      expect(reset.overrides['ui-settings']).toEqual({})
+      expect(await readFile(file, 'utf8')).toBe(source)
+    } finally { await f.close() }
+  })
+
   it('imports absent fonts for an existing account without replacing explicit appearance or built-in fonts', async () => {
     const f = await fixture(), service = new PostgresAccountPreferencesService(f.context, f.cfg)
     const directory = join(f.cfg.usersRoot, f.user.username, 'dsh'), file = join(directory, 'settings.yaml')
@@ -218,14 +249,17 @@ describePg('PostgreSQL account preference authority', () => {
     } finally { await f.close() }
   })
 
-  it.skipIf(process.platform === 'win32')('keeps six explicit account fonts without reading an unavailable legacy file', async () => {
+  it.skipIf(process.platform === 'win32')('keeps explicit account fonts and coding view without reading an unavailable legacy file', async () => {
     const f = await fixture(), service = new PostgresAccountPreferencesService(f.context, f.cfg)
     const directory = join(f.cfg.usersRoot, f.user.username, 'dsh'), file = join(directory, 'settings.yaml')
     try {
       await pool.query(`INSERT INTO harness.user_preferences(organization_id,user_id,font_size,code_font_size,terminal_font_size,
-        text_font_family,code_font_family,terminal_font_family,revision) VALUES($1,$2,19,14,17,'','','',5)`, [f.context.organizationId, f.internal])
+        text_font_family,code_font_family,terminal_font_family,coding_view_enabled,revision)
+        VALUES($1,$2,19,14,17,'','','',false,5)`, [f.context.organizationId, f.internal])
       await mkdir(directory, { recursive: true }); await symlink('settings.yaml', file)
-      expect(await service.describe(f.user)).toMatchObject({ revision: 5, values: { 'ui-theme': { fontSize: 19, codeFontSize: 14, terminalFontSize: 17 } } })
+      expect(await service.describe(f.user)).toMatchObject({ revision: 5, values: {
+        'ui-theme': { fontSize: 19, codeFontSize: 14, terminalFontSize: 17 }, 'ui-settings': { enabled: false },
+      } })
       expect((await f.state())[0].record.theme_fonts_migrated_at).not.toBeNull()
     } finally { await f.close() }
   })
