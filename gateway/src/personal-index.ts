@@ -13,6 +13,9 @@ export interface PersonalIndexPublication {
 
 export interface PersonalIndexReceipt { generation: number; revision: number; digest: string }
 
+/** Multiple assignments are omitted. Unassigned roots use the published working directory. */
+export interface PersonalMembership { session: string; workspace: string | null; cwd: string | null; sshTarget: number | null }
+
 /** @param value - strictly parsed node directory snapshot. @returns stable fingerprint for cutover verification. */
 export function publicationDigest(value: PersonalWorkspaceSnapshot): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -23,6 +26,7 @@ export type PersonalIndexRequest =
   | { op: 'patch'; owner: PersonalIndexOwner; input: { generation: number; delta: PersonalCatalogDelta } }
   | { op: 'page'; owner: PersonalIndexOwner; input: RowSelection }
   | { op: 'contains'; owner: PersonalIndexOwner; sessionId: string }
+  | { op: 'memberships'; owner: PersonalIndexOwner; ids: readonly string[] }
   | { op: 'close' }
 
 export interface PersonalIndexPage {
@@ -65,6 +69,15 @@ export class PersonalNodeIndex {
   /** Look up one original Session ID in the exact account and Runtime's committed publication. */
   async contains(owner: PersonalIndexOwner, sessionId: string): Promise<boolean> {
     return await this.request({ op: 'contains', owner, sessionId }) as boolean
+  }
+
+  /**
+   * @param owner - verified personal directory.
+   * @param ids - one bounded page of conversation ids including the source.
+   * @returns one row per unambiguously grouped root.
+   */
+  async memberships(owner: PersonalIndexOwner, ids: readonly string[]): Promise<PersonalMembership[]> {
+    return await this.request({ op: 'memberships', owner, ids }) as PersonalMembership[]
   }
 
   /** Drain accepted writes and release the node-local database worker. */

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { ProjectNameKeyring } from './project-name-keyring.ts'
 
-export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 161
+export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 162
 const dispositions = {safe:'restore-safe',reset:'reset-and-review',node:'node-owned',ephemeral:'ephemeral'} as const
 export type GovernanceColumnDisposition = typeof dispositions[keyof typeof dispositions]
 export interface GovernanceRebuildColumn {name:string;disposition:GovernanceColumnDisposition}
@@ -229,11 +229,18 @@ const schema160Tables = {
     ...columns({ ephemeral: 'rejections' }),
   ].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
 } as const
-export const governanceRebuildTables = {
+const schema161Tables = {
   ...schema160Tables,
   user_preferences: [
     ...schema160Tables.user_preferences,
     ...columns({ safe: 'coding_view_enabled,coding_view_migrated_at' }),
+  ].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+} as const
+export const governanceRebuildTables = {
+  ...schema161Tables,
+  user_preferences: [
+    ...schema161Tables.user_preferences,
+    ...columns({ safe: 'thread_messages_enabled,thread_messages_cross_project,thread_messages_collaborators' }),
   ].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
 } as const
 export type GovernanceRebuildTable = keyof typeof governanceRebuildTables
@@ -252,6 +259,7 @@ const schema152Inventory=inventory(schema152Tables)
 const schema153Inventory=inventory(schema153Tables)
 const schema156Inventory=inventory(schema156Tables)
 const schema160Inventory=inventory(schema160Tables)
+const schema161Inventory=inventory(schema161Tables)
 const currentInventory=inventory(governanceRebuildTables)
 /** Resolve only reviewed immutable payload inventories; no newer-schema fallback is permitted.
  * @param version - final migration version sealed into the source package.
@@ -268,7 +276,8 @@ export function governanceRebuildInventory(version:number){
     :version===153||version===154||version===155?schema153Inventory
     :version===156||version===157||version===158||version===159?schema156Inventory
     :version===160?schema160Inventory
-    :version===161?currentInventory:undefined
+    :version===161?schema161Inventory
+    :version===162?currentInventory:undefined
 }
 /** Stable per-column decisions also accompany the encrypted package for administrator review. */
 export const governanceRebuildDispositions = currentInventory.dispositions

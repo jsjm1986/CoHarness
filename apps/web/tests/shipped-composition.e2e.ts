@@ -67,6 +67,7 @@ const EXPECTED_TOOLS = [
   'update_goal',
   'userdoc_list',
   'userdoc_read',
+  'wait_threads',
   'web_fetch',
   'web_search',
   'workflow',

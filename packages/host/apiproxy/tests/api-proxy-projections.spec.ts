@@ -237,7 +237,7 @@ describe('session.history projections block', () => {
         content: [{ type: 'text', text: 'injected' }], source: { kind: 'fixture' },
       }), { surfaceOp: 'append' })
       const opening = session.append('user/message', createUserMessage({
-        content: [{ type: 'text', text: '  Human  question  ' }], source: { kind: 'user' },
+        content: [{ type: 'text', text: '  Human  question  ' }], source: { kind: 'user', rpcId: RpcId('opening') },
       }), { surfaceOp: 'append' })
       seedMessages(session, 5)
       const read = async (detail: 'full' | 'conversation', maxMessages: number) => {
@@ -247,7 +247,7 @@ describe('session.history projections block', () => {
       }
       const clipped = await read('conversation', 1)
       expect(clipped).toEqual({
-        turn: 2, startSeq: current.seq, prompt: { seq: opening.seq, text: 'Human question' },
+        turn: 2, startSeq: current.seq, prompt: { seq: opening.seq, text: 'Human question', rpcId: 'opening' },
         previous: {
           turn: 1, startSeq: first.seq, endSeq: end.seq,
           prompt: { seq: first.seq + 1, text: 'm0' },

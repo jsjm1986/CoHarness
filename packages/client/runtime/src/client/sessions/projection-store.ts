@@ -255,6 +255,16 @@ export class ProjectionValueStore {
     }
   }
 
+  /** Discard both durable values and speculative overlays when access to the session is lost. */
+  withdraw(): void {
+    const keys = new Set([...this.rows.keys(), ...this.optimistic.keys()])
+    this.clock = undefined
+    this.baselineSeq = -Infinity
+    this.rows.clear()
+    this.optimistic.clear()
+    for (const key of keys) this.changed(key)
+  }
+
   private changed(key: string): void {
     this.valuesCache = undefined
     // Projection frames arrive once per streamed unit during bursts; the

@@ -8,7 +8,7 @@ import type { ReactNode } from 'react'
 import type {
   ModelRetryNode, PendingSubmission, TurnErrorNode, UserMessageNode,
 } from '@deepseek-ai/dsh-client-runtime/client'
-import { isSessionPersistenceFailureMessage, resourceFailure } from '@deepseek-ai/dsh-client-runtime/client'
+import { isSessionPersistenceFailureMessage, resourceFailure, threadMessageKind } from '@deepseek-ai/dsh-client-runtime/client'
 import { JsonBlock, projectUserText, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, MessageImageSource } from '../contract/slots.ts'
 import { CompactionItem } from './CompactionItem.tsx'
@@ -175,7 +175,8 @@ function UserStyleBubble({
   deliveryStatus?: string
   t: ChatViewSlotProps['t']
 }): ReactNode {
-  const { text, images: contentImages, rest } = contentParts(content)
+  const forwarded = threadMessageKind(source, content)
+  const { text, images: contentImages, rest } = contentParts(forwarded === undefined ? content : content.slice(1))
   const images = previewImages ?? contentImages
   const truncated = (total: number): string => t('json.truncated', { total })
   const showBubble = text !== '' || rest.length > 0
@@ -183,6 +184,11 @@ function UserStyleBubble({
   return (
     <div className={css.userRow} data-pending-steering={pending || undefined} data-time-hover-root>
       <div className={css.userStack}>
+        {forwarded !== undefined && (
+          <span className={css.sender} data-thread-message={forwarded}>
+            {t(forwarded === 'MESSAGE' ? 'message.fromAgent' : 'message.fromChat')}
+          </span>
+        )}
         {sender !== undefined && (
           <div className={css.sender} data-message-sender>
             <span className={css.senderName}>{sender.name}</span>
@@ -212,7 +218,8 @@ function UserStyleBubble({
  * @param props - Pending message content and conversation translator.
  * @returns the pending steering bubble.
  */
-export function PendingSteeringBubble({ content, renderMessageImages, t }: {
+export function PendingSteeringBubble({ content, source, renderMessageImages, t }: {
+  source?: unknown
   content: readonly unknown[]
   renderMessageImages: ChatNodeOwnerProps['renderMessageImages']
   t: ChatViewSlotProps['t']
@@ -220,6 +227,7 @@ export function PendingSteeringBubble({ content, renderMessageImages, t }: {
   return (
     <UserStyleBubble
       content={content}
+      source={source}
       renderMessageImages={renderMessageImages}
       pending
       t={t}

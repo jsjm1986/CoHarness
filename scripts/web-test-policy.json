@@ -173,6 +173,7 @@
   "subagent-interrupt.e2e.ts": "subagent",
   "submission-history-receipt.e2e.ts": "conversation",
   "swipe-check.e2e.ts": "mobile",
+  "thread-messaging.e2e.ts": "conversation",
   "timed-question-claim.e2e.ts": "conversation",
   "todo-row.snapshot.ts": "conversation",
   "tool-details.e2e.ts": "conversation",

@@ -23,9 +23,10 @@ const historicalDigests = new Map([
   [143, '9f441b2c745143ea68d2a7bc9f6457d50570a1e6ab4f36bcf75b77905ada0f93'],
   [159, '5ed230f4baa2e380ea6918073412c75dc015db34c5cd08b69f1f391955cf0f21'],
   [160, 'ed9892b92b9a3c8962213867a07b1666bdd27963091a74d07e46c0033b2eb65a'],
+  [161, '2a98e815be458543ec09dbccb4ab12c89b153763c8346936b89833c492893ef1'],
 ])
 
-it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159,160,161])('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async sourceVersion=>{
+it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159,160,161,162])('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async sourceVersion=>{
   const url=databaseUrl!,pool=createPostgresPool(url),roots:string[]=[]
   const targetName='governance_rebuild_'+randomUUID().replaceAll('-',''),migrations=resolve(import.meta.dirname,'../deploy/postgres/migrations')
   let target:ReturnType<typeof createPostgresPool>|undefined,created=false
@@ -40,6 +41,8 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
       VALUES($1,'closed-member','Member','/private/old-home') RETURNING id`,[f.org])).rows[0]!.id
     await pool.query(`INSERT INTO harness.memberships(organization_id,user_id,role) VALUES($1,$2,'admin')`,[f.org,member])
     await pool.query(`INSERT INTO harness.password_credentials(user_id,password_hash) VALUES($1,'old-password')`,[member])
+    await pool.query(`INSERT INTO harness.user_preferences(organization_id,user_id,thread_messages_enabled,thread_messages_cross_project,thread_messages_collaborators)
+      VALUES($1,$2,false,true,true)`,[f.org,member])
     await pool.query(`UPDATE harness.instances SET desired_state='running',observed_state='ready' WHERE runtime_id=$1`,[f.runtimeId])
     const retainedRecovery=await f.insert('prepared')
     if(sourceVersion===142)await pool.query('DELETE FROM harness.cluster_control WHERE organization_id=$1',[f.org])
@@ -82,6 +85,10 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
     expect(await importGovernanceRebuild(target,data,body,migrations,signal)).toMatchObject({operationId:operation,state:'review'})
     expect((await target.query('SELECT mode FROM harness.cluster_control WHERE organization_id=$1',[f.org])).rows[0].mode).toBe('restoring')
     expect((await target.query('SELECT status FROM harness.users WHERE id=$1',[member])).rows[0].status).toBe('disabled')
+    expect((await target.query(`SELECT thread_messages_enabled,thread_messages_cross_project,thread_messages_collaborators
+      FROM harness.user_preferences WHERE user_id=$1`,[member])).rows[0]).toEqual({
+        thread_messages_enabled:sourceVersion<162,thread_messages_cross_project:sourceVersion>=162,thread_messages_collaborators:sourceVersion>=162,
+      })
     const credentials=(await target.query<{password_hash:string}>('SELECT password_hash FROM harness.password_credentials WHERE user_id=$1',[account])).rows[0]!
     expect(await verifyPassword(credentials.password_hash,password)).toBe(true)
     expect((await target.query('SELECT desired_state,observed_state,runtime_token_hash FROM harness.instances WHERE runtime_id=$1',[f.runtimeId])).rows[0])

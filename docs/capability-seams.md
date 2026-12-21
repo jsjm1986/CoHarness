@@ -311,6 +311,9 @@ flowchart LR
   svc_cordisInspectStreams["ctx.cordisInspectStreams<br/>Client inspect stream registration"]
   pkg_schedule["schedule"]
   svc_schedule["ctx.schedule<br/>Host scheduled messages"]
+  pkg_thread_messaging["thread-messaging"]
+  svc_threadMessages["ctx.threadMessages<br/>Cross-chat messaging"]
+  pkg_client_ui_thread_messaging["client-ui-thread-messaging"]
   pkg_api_remotes["api-remotes"]
   svc_sessionController["ctx.sessionController<br/>Host Session resolution surface"]
   pkg_experimental_api_speech_to_text["experimental-api-speech-to-text"]
@@ -496,6 +499,7 @@ flowchart LR
   pkg_system_prompt --> svc_systemPrompt
   pkg_terminal --> svc_terminals
   pkg_terminal_bash --> svc_terminals
+  pkg_thread_messaging --> svc_threadMessages
   pkg_token_meter --> svc_tokenMeter
   pkg_tool_subagent --> svc_subagentModelSelection
   pkg_tools --> svc_tools
@@ -667,6 +671,7 @@ flowchart LR
   svc_terminalController --> pkg_gateway_execution
   svc_terminalController --> pkg_host_apiproxy
   svc_terminals --> pkg_tool_terminal
+  svc_threadMessages --> pkg_client_ui_thread_messaging
   svc_tokenMeter --> pkg_compaction_basic
   svc_toolResultPruner --> pkg_compaction_basic
   svc_tools --> pkg_agent_loop
@@ -828,6 +833,7 @@ flowchart LR
 | `ctx.cordisInspect` | `core` | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | - | [`tool-cordis`](../packages/extensions/tool-cordis) | - | Registers host inspect providers, mirrors the client provider manifest, and routes client queries through the dynamic Cordis transport. |
 | `ctx.cordisInspectStreams` | `core` | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | - | [`host-apiproxy`](../packages/host/apiproxy) | - | Binds each collaboration browser connection to its authenticated user and releases its manifest when the stream closes. |
 | `ctx.schedule` | `core` | [`schedule`](../packages/schedule/schedule) | - | - | - | Stores tasks independently of Session activation and queues due messages in the original Session. |
+| `ctx.threadMessages` | `core` | [`thread-messaging`](../packages/session/thread-messaging) | - | [`client-ui-thread-messaging`](../packages/client/ui-thread-messaging) | - | Checks both conversations on each send and delivers a steer or queued prompt through the recipient inbox. |
 | `ctx.sessionController` | `core` | [`api-remotes`](../packages/api/remotes) | - | [`schedule`](../packages/schedule/schedule) | - | Resolves Session identities to their live Agents for other Host API domains, preserving the resolver's typed refusal codes. |
 | `ctx.speechController` | `core` | [`experimental-api-speech-to-text`](../packages/experimental/api-speech-to-text) | - | - | - | Validates bounded browser audio before provider dispatch. |
 | `ctx.remoteDesktop` | `seam` | [`remote-desktop`](../packages/remote-desktop/remote-desktop) | [`remote-desktop-vnc`](../packages/remote-desktop/remote-desktop-vnc) | [`remote-desktop-stream`](../packages/remote-desktop/remote-desktop-stream), `remote-desktop-controller` | - | resolve maps an authenticated actor to a grant-bounded spec; attach returns a live session and serveStream pumps its channel. |

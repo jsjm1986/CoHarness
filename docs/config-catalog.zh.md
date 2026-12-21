@@ -4425,6 +4425,25 @@ export type ShellDialect = 'bash' | 'pwsh'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-terminal-bash -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-thread-messaging -->
+<a id="deepseek-aidsh-thread-messaging"></a>
+
+## `@deepseek-ai/dsh-thread-messaging`
+
+- `inject`: `apiProxy` · `settings` · `workspaceRegistry` · `sessionProjections` · `sessionReferenceResolver`
+- `source`: [`packages/session/thread-messaging/src/index.ts:77`](../packages/session/thread-messaging/src/index.ts)
+
+```ts config-catalog
+/** Limits automatic exchanges between two root Agents for one task. */
+export interface Config {
+  /** Maximum task and response pairs before a fresh user instruction is needed. */
+  maxRounds: number
+  /** Maximum interval between authority checks while the model is actively waiting. */
+  waitCheckMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-thread-messaging -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-time-context -->
 <a id="deepseek-aidsh-time-context"></a>
 
@@ -5605,6 +5624,7 @@ export interface Config {
 | `@deepseek-ai/dsh-client-ui-skill` | — | [`packages/client/ui-skill/src/index.ts`](../packages/client/ui-skill/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-subagent` | — | [`packages/client/ui-subagent/src/index.ts`](../packages/client/ui-subagent/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-theme` | — | [`packages/client/ui-theme/src/index.ts`](../packages/client/ui-theme/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-thread-messaging` | — | [`packages/client/ui-thread-messaging/src/index.ts`](../packages/client/ui-thread-messaging/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-tool` | — | [`packages/client/ui-tool/src/index.ts`](../packages/client/ui-tool/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-trajectory` | — | [`packages/client/ui-trajectory/src/index.ts`](../packages/client/ui-trajectory/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-usage-alert` | — | [`packages/client/ui-usage-alert/src/index.ts`](../packages/client/ui-usage-alert/src/index.ts) |

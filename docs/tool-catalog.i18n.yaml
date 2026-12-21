@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/tool-catalog.md
 document:
-  en: 72735897c1b8eb8c84db27b3e2ba1cd8b144218f
-  zh: 0fc61f1c198e215f096fb93ed75227e67be2027f
+  en: 9fe51d7a31a965644424058f75e6e66b47c30a30
+  zh: a47efcd27c15e0233be71c5058df28e1e964369e
 /:
   en: 0be8ffbf23193557
   zh: ce2c69aa86875171
@@ -12,8 +12,8 @@ document:
   en: ddbe8316ec6b1363
   zh: b2d705c03641df84
 /tool-schema-catalog/tool-package-map:
-  en: b0de7df5f2ac8dc8
-  zh: f865410b4636b024
+  en: 37a3026c2bb43503
+  zh: 991a6ae2c0455383
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762
@@ -291,8 +291,14 @@ document:
   en: 775cdaa4c161e8a5
   zh: 91ba232126ab640e
 /tool-schema-catalog/deepseek-ai-dsh-tool-subagent-control/send-message:
-  en: 03bed4d34de8a294
-  zh: 9094595c55772a1d
+  en: 59e5e75b08e51584
+  zh: 8f3dde3616a64fb0
+/tool-schema-catalog/deepseek-ai-dsh-thread-messaging:
+  en: 85b88a1f33902171
+  zh: 85b88a1f33902171
+/tool-schema-catalog/deepseek-ai-dsh-thread-messaging/wait-threads:
+  en: b1f7a928ae56f8b4
+  zh: 1d295d7f45f6fbd6
 /tool-schema-catalog/deepseek-ai-dsh-tool-jobs:
   en: 9be673b1604d0114
   zh: 9be673b1604d0114

@@ -950,6 +950,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Stores tasks independently of Session activation and queues due messages in the original Session.',
   },
   {
+    key: 'threadMessages',
+    pkg: 'thread-messaging',
+    title: 'Cross-chat messaging',
+    mode: 'core',
+    consumers: ['client-ui-thread-messaging'],
+    note: 'Checks both conversations on each send and delivers a steer or queued prompt through the recipient inbox.',
+  },
+  {
     key: 'sessionController',
     pkg: 'api-remotes',
     title: 'Host Session resolution surface',

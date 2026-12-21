@@ -75,6 +75,9 @@
       "path": "../../memory/memory"
     },
     {
+      "path": "../../session/thread-messaging"
+    },
+    {
       "path": "../../settings/settings"
     },
     {

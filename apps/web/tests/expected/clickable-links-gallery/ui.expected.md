@@ -14,7 +14,7 @@
 - "button \"Completed in {{duration}}\" [expanded]":
   - text: "Completed in {{duration}}"
   - img
-- button "Wrote files, called tools, searched code, etc."
+- button "Wrote files, called tools, searched code, etc." [expanded]
 - button "Write":
   - img
   - img

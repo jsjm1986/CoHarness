@@ -239,6 +239,87 @@ function feedStream(session: Session, frame: SessionAssistantStreamFrame): void 
 }
 
 describe('open', () => {
+  it('merges a clipped catch-up during open with the first tail and buffered settlement', async () => {
+    const { api, session } = makeSession()
+    onTestFinished(() => { session.dispose() })
+    const initial = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    const second = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    api.onHistory = () => initial.promise
+    const opening = session.open()
+    session.handleMuxEnvelope('start' as never, { type: 'session/subscribed', sessionId: SID, lastSeq: 8 })
+    api.onHistory = () => second.promise
+    initial.resolve(await histResponse([...plainTurn(0, 1, 'previous', 'answer'), ev.turnStart(6, 2), ev.user(7, 'current')]))
+    await vi.waitFor(() => { expect(api.callsOf('session.history')).toHaveLength(2) })
+    session.handleMuxEnvelope('end' as never, { type: 'session/event', sessionId: SID, event: ev.turnEnd(9, 2) })
+    second.resolve(await histResponse([ev.assistant(8, 2, 'done')], true))
+    await opening
+    expect(chatSeqs(session.getSnapshot())).toEqual([...Array(10).keys()])
+    expect(session.getSnapshot()).toMatchObject({ hasMore: false, historyCoverage: 'complete' })
+  })
+
+  it('retains the prompt and previous answer through a concurrent completion, compact reply and later page', async () => {
+    const { api, session } = makeSession()
+    onTestFinished(() => { session.dispose() })
+    const historyContext = {
+      turn: 2, startSeq: 6, prompt: { seq: 7, text: 'latest' },
+      previous: { turn: 1, startSeq: 0, endSeq: 5, response: { seq: 3, text: 'previous' } },
+    }
+    const timing = { turn: 2, startSeq: 6, startedAt: 100, totalMs: 20 }
+    const projections = { asOfSeq: 8, values: { turnBoundary: timing }, historyContext }
+    api.onHistory = () => histResponse([ev.stepStart(8, 2)], true, undefined, projections)
+    session.handleRunning(true)
+    await session.open()
+    const late = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    api.onHistory = () => late.promise
+    const recovery = session.resync()
+    session.handleMuxEnvelope('finish' as never, { type: 'session/event', sessionId: SID, event: ev.turnEnd(9, 2) })
+    session.projections.apply('turnBoundary', { ...timing, endedAt: 120 }, 9)
+    session.handleRunning(false)
+    expect(session.getSnapshot().historyContext).toEqual(historyContext)
+    late.resolve(await histResponse([], false, undefined, { asOfSeq: 8, values: { turnBoundary: timing } }))
+    await recovery
+    expect(session.getSnapshot()).toMatchObject({ historyContext, hasMore: true, historyCoverage: 'partial' })
+    expect(session.captureWarmTail()?.liveHistory?.context).toEqual(historyContext)
+    expect(session.projections.values().turnBoundary?.endedAt).toBe(120)
+    api.onHistory = () => histResponse([...plainTurn(0, 1, 'old', 'previous'), ev.turnStart(6, 2), ev.user(7, 'latest')])
+    await session.loadOlder()
+    expect(session.getSnapshot().historyContext).toBeUndefined()
+    expect(chatSeqs(session.getSnapshot())).toEqual([...Array(10).keys()])
+  })
+
+  it('leaves large process details on demand when both recent turns already have excerpts', async () => {
+    const { api, session } = makeSession()
+    onTestFinished(() => { session.dispose() })
+    const historyContext = {
+      turn: 2, startSeq: 6, prompt: { seq: 7, text: 'latest' },
+      previous: { turn: 1, startSeq: 0, endSeq: 5, response: { seq: 3, text: 'previous' } },
+    }
+    const projections = { asOfSeq: 14, values: { turnBoundary: { turn: 2, startSeq: 6, startedAt: 1, totalMs: 0 } }, historyContext }
+    api.onHistory = ({ beforeSeq }) => beforeSeq === undefined
+      ? histResponse([ev.stepStart(14, 2)], true, undefined, projections)
+      : measuredToolPage(beforeSeq - 1, 180 * 1024)
+    session.handleRunning(true)
+    session.enterStage()
+    await session.open()
+    await vi.waitFor(() => { expect(session.getSnapshot().historyWindowMode).toBe('tail') })
+    expect(api.callsOf('session.history')).toHaveLength(2)
+    expect(session.getSnapshot()).toMatchObject({ historyContext, historyStartSeq: 13 })
+    await session.loadOlder()
+    expect(session.getSnapshot().historyStartSeq).toBe(12)
+  })
+
+  it('does not duplicate missing detail ranges on repeated reconnects', async () => {
+    const { api, session } = makeSession()
+    onTestFinished(() => { session.dispose() })
+    const omitted = [{ startSeq: 1, endSeq: 1 }]
+    api.onHistory = () => histResponse([ev.turnStart(0, 1), ev.assistant(2, 1, 'answer')], false, omitted)
+    await session.open()
+    await session.resync()
+    await session.resync()
+    expect(session.captureWarmTail()?.omittedSpans).toEqual(omitted)
+    expect(session.getSnapshot().historyCoverage).toBe('partial')
+  })
+
   it('reads durable admission from the owning Session on every presentation call', () => {
     const { session } = makeSession()
     const policy = vi.spyOn(session, 'hasDurableAdmission')
@@ -680,10 +761,13 @@ describe('open', () => {
 describe('history access loss', () => {
   const unavailable = { code: 'session-not-found', message: 'gone', details: { sessionId: SID } } as const
 
-  function trackedSession() {
+  function trackedSession(child = false) {
     const api = new FakeApiClient()
     const withdrawn = vi.fn()
-    const session = new Session(SID, api, fakeRemote(api), { conversation: TEST_CONVERSATION, onWarmTailWithdrawn: withdrawn })
+    const session = new Session(SID, api, fakeRemote(api), {
+      conversation: TEST_CONVERSATION, onWarmTailWithdrawn: withdrawn,
+      ...child ? { address: { parentSessionId: PARENT, childSessionId: SID, mode: 'continuable' as const } } : {},
+    })
     onTestFinished(() => { session.dispose() })
     return { api, session, withdrawn }
   }
@@ -730,6 +814,34 @@ describe('history access loss', () => {
     await session.open()
     expect(chatSeqs(session.getSnapshot())).toEqual([0])
     expect(session.getSnapshot()).toMatchObject({ openState: 'open', openError: null })
+  })
+
+  it.each(['subagent-not-found', 'subagent-unauthorized'] as const)('withdraws child history and delayed queue data on %s', async (code) => {
+    const { api, session, withdrawn } = trackedSession(true)
+    api.onSubagentHistory = () => histResponse([ev.user(0, 'private')])
+    session.enterStage()
+    await session.open()
+    expect(chatSeqs(session.getSnapshot())).toEqual([0])
+    const items = [{
+      id: 'secret' as never, rpcId: 'private' as never, placement: 'queued' as const,
+      message: createUserMessage({ content: [{ type: 'text', text: 'private' }] as never, source: { kind: 'user' } as never }),
+    }]
+    session.projections.apply('queuedInbox', items, 1)
+    session.projections.setOptimistic('title', 'private')
+    await vi.waitFor(() => { expect(session.getSnapshot().queue).toHaveLength(1) })
+    api.onSubagentHistory = async () => err(code === 'subagent-not-found'
+      ? { code, message: 'gone', details: { parentSessionId: PARENT, childSessionId: SID } }
+      : { code, message: 'gone', details: { childSessionId: SID } })
+    await expect(session.readCallHistory(ToolCallId('private'))).rejects.toThrow('gone')
+    session.handleMuxEnvelope('late' as never, { type: 'session/queue', sessionId: SID, items })
+    await flushSubmissionFrame()
+    expect(withdrawn).toHaveBeenCalledOnce()
+    expect(session.getSnapshot()).toMatchObject({ openState: 'error', queue: [] })
+    expect(chatSeqs(session.getSnapshot())).toEqual([])
+    expect(session.projections.values()).toEqual({})
+    api.onSubagentHistory = () => histResponse([ev.user(1, 'fresh')])
+    await session.open()
+    expect(chatSeqs(session.getSnapshot())).toEqual([1])
   })
 
   it('keeps the transcript and cache when only the navigation index is unavailable', async () => {
@@ -1018,6 +1130,39 @@ describe('paging', () => {
 })
 
 describe('history navigation index', () => {
+  it('coalesces completions while an index read is pending and rejects older revisions', async () => {
+    const { api, session } = makeSession()
+    onTestFinished(() => { session.dispose() })
+    const gate = deferred<Awaited<ReturnType<FakeApiClient['onHistoryIndex']>>>()
+    api.onHistory = () => histResponse([ev.turnStart(0, 1)])
+    api.onHistoryIndex = () => gate.promise
+    session.enterStage()
+    await session.open()
+    await vi.waitFor(() => { expect(api.callsOf('session.historyIndex')).toHaveLength(1) })
+    vi.useFakeTimers()
+    try {
+      const finish = (seq: number) => {
+        session.handleMuxEnvelope('end' as never, {
+          type: 'session/event', sessionId: SID, event: ev.turnEnd(seq, 1),
+        })
+      }
+      const revision = (asOfSeq: number) => ok({ asOfSeq, totalTurns: 1, items: [], truncated: false })
+      finish(1)
+      await vi.advanceTimersByTimeAsync(750)
+      expect(api.callsOf('session.historyIndex')).toHaveLength(1)
+      api.onHistoryIndex = async () => revision(1)
+      gate.resolve(revision(0))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(api.callsOf('session.historyIndex')).toHaveLength(2)
+      api.onHistoryIndex = async () => revision(0)
+      finish(2)
+      await vi.advanceTimersByTimeAsync(750)
+      expect(session.getSnapshot().historyNavigation).toMatchObject({ asOfSeq: 1, state: 'ready' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('loads bounded turn markers after the tail without delaying the first page', async () => {
     const { api, session } = makeSession()
     const tail = plainTurn(12, 3, '当前问题', '当前回答')

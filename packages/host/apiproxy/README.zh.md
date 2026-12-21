@@ -108,13 +108,13 @@ Mux 与 Host stream 仅合并尚未完成的授权请求。每批发布都会复
 
 分离会话的末轮意外中断时，带索引的完整尾页可在内存中生成收尾事件。部分尾页可复用同一持久化版本的预备快照中的收尾事件。返回的事件与投影以相同序号结束。历史读取不会把收尾事件写入日志。
 
-`session.historyIndex` 是导航条使用的独立提示性读取。它最多返回 2,000 个轮次范围及 160 个 Unicode code point 的问答预览；冷会话使用带索引的 persistence 提供方，结果绝不包含事件或流式 chunk 正文。浏览器在刷新期间保留上一次成功的索引；选择尚未加载的标记时，只读取到该标记所需的更早页面。对驻留会话，Host 只读取入选标记的文本。预览排除注入的提示、工具调用、中断的回复和以标签开头的回复。
+`session.historyIndex` 是导航条使用的独立提示性读取。它最多返回 2,000 个轮次范围及 160 个 Unicode code point 的问答预览；冷会话使用带索引的 persistence 提供方，结果绝不包含事件或流式 chunk 正文。浏览器在刷新期间保留上一次成功的索引；选择尚未加载的标记时，只读取到该标记所需的更早页面。对驻留会话，Host 只读取入选标记的文本。预览排除注入的提示、工具调用、中断的回复和以标签开头的回复。每个代理仅复用一份有界的已挂接会话索引。再次读取时复核权限和版本，连续步骤只更新尾部，无需重新扫描先前轮次。
 
 `session.history` 与 `subagent.history` 会在该会话记录的组合中计算工具卡片 presenter：已附着会话使用现有 Agent 作用域，冷读持有 preset 的常驻作用域直到投影完成，无需恢复 Agent。带索引的冷读只从 blank 前缀恢复 `agent-preset/selected`，遇到首个可见对话事件就停止，不会为了选择 presenter 检查大型 tail。因此已附着的 subagent 会显示 child-local presenter；冷读对于只存在于 child 作用域的 presenter 保留通用卡片。
 
-正在执行的轮次在历史尾页中携带 `projections.serverNow`。每次回复时重新采样，包括命中缓存时。运行中的会话在 `session/subscribed` 中也会收到新的 `serverNow`。会话列表省略计时投影。
+正在执行的轮次在历史尾页中携带 `projections.serverNow`。每次回复时重新采样，包括命中缓存时。运行中的会话在 `session/subscribed` 中也会收到新的 `serverNow`。会话列表省略计时投影。冷会话的分页以已持久化的 `turn/end` 结尾时，可从相同修订、相同游标的完整读取结果更新过期检查点。恢复时临时生成的事件不会写入该检查点。
 
-已挂接的会话仍在运行时，如果对话尾页截断了最近两轮，响应可携带 `projections.historyContext`。Host 在获准读取的事件快照中按序号最多查找三条消息。每条预览包含事件序号和最多 240 个 Unicode 码点的纯文本。注入的输入、推理块、工具调用和中断的回答不进入预览。列表、实时投影帧和更早的页面不携带预览。Fetch 客户端通过 `responseBytes` 提供解码后的响应正文字节数，供本地分页使用。Fetch 在预览消失的分界点两侧计算完整响应大小。如果文本本身已超出剩余预算，可跳过对该条被舍弃记录的编码。
+已挂接的会话仍在运行时，如果对话尾页截断了最近两轮，响应可携带 `projections.historyContext`。本轮提问可携带长度受限的 `rpcId`，用于匹配本地回显。Host 在获准读取的事件快照中按序号最多查找三条消息。每条预览包含事件序号和最多 240 个 Unicode 码点的纯文本。注入的输入、推理块、工具调用和中断的回答不进入预览。列表、实时投影帧和更早的页面不携带预览。Fetch 客户端通过 `responseBytes` 提供解码后的响应正文字节数，供本地分页使用。Fetch 在预览消失的分界点两侧计算完整响应大小。如果文本本身已超出剩余预算，可跳过对该条被舍弃记录的编码。
 
 `session.history` 的尾页（不带 `beforeSeq`）可携带 `projections` 块，记录 `ctx.sessionProjections`（`@deepseek-ai/dsh-session-projection`）中各个客户端可见单元的水位线快照。`asOfSeq` 是这些值共同反映到的最后一个事件 seq（空日志为 `-1`）。网关订阅注册表的变更流，发送包含 `{sessionId, key, value, seq}` 的 `session/projection` mux 帧。每个单元在注册表中校验自己的视图，客户端保留 seq 最大的值。同一 Session 的多个 `contextBreakdown` 值在 mux 队列中等待时，只发送最新的待发送值，并按它原本的发布位置与持久化事件一起按序发送。更早的历史页省略该块，两个投影入口均需挂载注册表。网关的 `sessionListMetadata` 单元为 `session.list` 记录非空内容和最新真人 prompt 的时间。注册表和 attachments 服务同时挂载时，网关的 `imageLimits` 单元通过基线公开 prompt 准入限制，供客户端在提交前显示并执行这些限制。
 
@@ -125,6 +125,8 @@ Mux 与 Host stream 仅合并尚未完成的授权请求。每批发布都会复
 `session.fork` 将可选事件锚点映射到该锚点处或其后的首个 `turn/end`，使消息操作可包含该消息所在的完整轮次。锚点省略或超过末尾时，选择最后一个已完成轮次；若锚点已在日志中，而其所在轮次仍开放，则返回 `fork-unavailable`，不会向较早位置裁剪。发布后的子会话会先继承源会话的种子历史、cwd、日志中最新的 `ModelSelection` 及谱系，再加入源 Workspace。如果附加到 Workspace 失败，`workspace-attach-failed` 会携带已发布的子会话 id，供客户端对账。[SessionStore fork 决策](../../../.agents/notes/implemented/feature/2026-06-30-session-store-fork-api.zh.md)记录了为何锚点要映射到该 `turn/end`。
 
 Host 用 `promptReceiptLookupTimeoutMs`（默认 30,000 毫秒）限制 `session.promptStatus` 对归档回执的扫描时间。存储未在该时限内返回时，响应为 `prompt-durability-unavailable`。只有扫描到归档输入历史末尾时才返回 `unknown`。
+
+在 `session.promptStatus` 中传入 `watch` 可凭原参与人的回执观察已确认的活动跨对话任务。进度只含状态和游标，不读取归档历史、不重复刷盘、不启动智能体。只有实际消费该任务的轮次才能将它标记为完成。内存中没有对应回执时返回 `unknown`，先前已持久化的受理记录不受影响。任务自入队起跟踪，回执确认前发生的取消仍会生效。重试同一回执不会重新创建已回收的状态。
 
 会话模型选择属于会话领域约定。`session.models` 将当前 `ModelSelection` 与按提供方分组的建议性模型、精确模型的推理元数据和逐提供方查询失败记录分开返回。该选择可能不在这些分组中，也绝不会作为合成行注入；客户端可以提示用户作出另一项选择，而无需把目录变成路由白名单。`session.selectModel` 校验由适配器持有的可选推理强度，并指定下次组装提示词时使用的完整选择。目录成员关系不构成校验：适配器可以解析未列出的模型，而不可用的提供方或不受支持的推理强度会返回 `model-unavailable`。`session.models` 还会报告 `routable`，即当前是否有适配器为所选提供方提供服务。该值刻意不从分组推导，因为适配器可以服务未公布的模型。`session.prompt` 会依据同一事实，在开启轮次之前以 `model-unavailable` 拒绝；客户端禁用 composer 只是提示性设计，这个方法始终可被调用。模型选择投影的 `lastUsed` 保留实际推理档位。`next` 优先采用待生效选择，否则省略适配器补出的默认档位。
 

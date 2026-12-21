@@ -777,6 +777,30 @@ describe('Workspace registry ordering', () => {
 })
 
 describe('Workspace session ordering', () => {
+  it('indexes individual membership and archive changes without projecting other Sessions', async () => {
+    const dir = await makeDir('indexed-membership')
+    const result = await harness({ sessions: [header('one', dir), header('two', dir)] })
+    const { registry } = result
+    const workspace = registry.list()[0]!
+    const id = SessionId('one')
+    const members = vi.spyOn(workspace, 'sessionIds', 'get')
+    expect(registry.hasSession(workspace.id, id)).toBe(true)
+    expect(registry.hasSession(WorkspaceId('missing'), id)).toBe(false)
+    expect(registry.hasSession(workspace.id, SessionId('missing'))).toBe(false)
+    expect(registry.isArchived(id)).toBe(false)
+    await registry.archiveSession(id)
+    expect(registry.isArchived(id)).toBe(true)
+    expect(registry.hasSession(workspace.id, id)).toBe(true)
+    await registry.unarchiveSession(id)
+    expect(registry.isArchived(id)).toBe(false)
+    await workspace.detachSession(id)
+    expect(registry.hasSession(workspace.id, id)).toBe(false)
+    expect(registry.hasSession(workspace.id, SessionId('two'))).toBe(true)
+    await workspace.attachSession(id)
+    expect(registry.hasSession(workspace.id, id)).toBe(true)
+    expect(members).not.toHaveBeenCalled()
+  })
+
   it('prepends new attaches and keeps repeat attach idempotent', async () => {
     const dir = await makeDir('attach-order')
     const result = await harness()
@@ -911,6 +935,7 @@ describe('exclusive Workspace session ownership', () => {
         if (refreshPath) {
           await first.registry.archivedEntries()
           expect(source.sessionIds).toEqual([])
+          expect(first.registry.hasSession(source.id, session.id)).toBe(false)
         }
         const originalRecord = structuredClone(storedRecord(pool, source.id))
         const destinationRecord = structuredClone(storedRecord(pool, destination.id))

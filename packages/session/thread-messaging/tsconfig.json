@@ -1,0 +1,60 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../context/collaboration"
+    },
+    {
+      "path": "../../context/execution-authority"
+    },
+    {
+      "path": "../../context/gateway-runtime"
+    },
+    {
+      "path": "../../context/session-reference"
+    },
+    {
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../../host/apiproxy"
+    },
+    {
+      "path": "../../settings/settings"
+    },
+    {
+      "path": "../../typert/protocol"
+    },
+    {
+      "path": "../../workspace/workspace"
+    },
+    {
+      "path": "../session-projection"
+    },
+    {
+      "path": "../../subagent/tool-subagent-control"
+    },
+    {
+      "path": "../session-persistence"
+    },
+    {
+      "path": "../session-projection-cache"
+    }
+  ]
+}

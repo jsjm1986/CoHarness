@@ -65,6 +65,12 @@
     - id: memory
       name: '@deepseek-ai/dsh-memory'
 
+    - id: thread-messaging
+      name: '@deepseek-ai/dsh-thread-messaging'
+      config:
+        maxRounds: 8
+        waitCheckMs: 10000
+
     - id: workspace
       name: '@deepseek-ai/dsh-workspace'
 
@@ -319,6 +325,9 @@
 
     - id: ui-conversation
       name: '@deepseek-ai/dsh-client-ui-conversation'
+
+    - id: ui-thread-messaging
+      name: '@deepseek-ai/dsh-client-ui-thread-messaging'
 
     - id: ui-sidebar-right
       name: '@deepseek-ai/dsh-client-ui-sidebar-right'

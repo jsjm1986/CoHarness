@@ -330,7 +330,7 @@ export const ChatView = memo(function ChatView({
   const nodeStore = useSession(s => s.chat.nodes)
   const timeline = useSession(s => s.chat.timeline)
   const navigation = useSession(s => s.chat.navigation)
-  const historyNavigation = useSession(s => s.historyNavigation)
+  const historyMarkers = useSession(s => s.historyNavigation?.items)
   const inbox = useSession(s => s.queue)
   const pendingSubmissions = useSession(s => s.pendingSubmissions ?? EMPTY_PENDING_SUBMISSIONS)
   // Workspace root off the session list row: path summaries display relative to it.
@@ -465,9 +465,13 @@ export const ChatView = memo(function ChatView({
   )
   const timing = useProjection('turnBoundary')
   const clock = useSession(s => s.hostClock)
-  const activeBoundary = running && timing?.endedAt === undefined ? timing : undefined
-  const clipped = activeBoundary != null && historyStartSeq !== undefined && activeBoundary.startSeq < historyStartSeq
-    ? activeBoundary : undefined
+  // The end projection and running status can arrive in either order. The
+  // authorized excerpts belong to the same turn until its messages arrive.
+  const context = openState === 'open' && hasMore && historyContext !== undefined
+    && timing?.turn === historyContext.turn && timing.startSeq === historyContext.startSeq
+    ? historyContext : undefined
+  const clipped = timing != null && historyStartSeq !== undefined && timing.startSeq < historyStartSeq
+    && (context !== undefined || (running && timing.endedAt === undefined)) ? timing : undefined
   // Older hosts only have the last in-window turn. A missing start must never turn a remount into a new run.
   const lastTurn = timeline.turnOrder.at(-1)
   const tailTurn = lastTurn === undefined ? undefined : timeline.turns.get(lastTurn)
@@ -491,10 +495,25 @@ export const ChatView = memo(function ChatView({
   const navigationItems = useMemo(() => {
     // Keep the last successful index visible while a debounced refresh is in
     // flight; a transient network failure must not make the rail collapse.
-    const indexed = historyNavigation?.items ?? []
-    if (indexed.length === 0) return loaded
+    const indexed = historyMarkers ?? []
+    if (indexed.length === 0 && context === undefined) return loaded
     const loadedByTurn = new Map(loaded.map(item => [item.turn, item]))
     const indexedByTurn = new Map(indexed.map(item => [item.turn, item]))
+    // The full index can be pending or sampled. A tool-only page still
+    // knows where to seek both openings from its own authorized snapshot.
+    const previous = context?.previous
+    if (previous !== undefined && !indexedByTurn.has(previous.turn)) {
+      indexedByTurn.set(previous.turn, {
+        turn: previous.turn, startSeq: previous.startSeq, endSeq: previous.endSeq,
+        prompt: previous.prompt?.text ?? '', response: previous.response?.text ?? '',
+      })
+    }
+    if (context !== undefined && !indexedByTurn.has(context.turn)) {
+      indexedByTurn.set(context.turn, {
+        turn: context.turn, startSeq: context.startSeq, endSeq: context.prompt?.seq ?? context.startSeq,
+        prompt: context.prompt?.text ?? '',
+      })
+    }
     const turns = [...new Set([...indexedByTurn.keys(), ...loadedByTurn.keys()])]
       .map(turn => ({ turn, marker: indexedByTurn.get(turn), loaded: loadedByTurn.get(turn) }))
       .sort((left, right) => {
@@ -518,7 +537,7 @@ export const ChatView = memo(function ChatView({
         response: marker.response ?? '',
       }
     }).filter((item): item is TurnNavigationItem => item !== undefined)
-  }, [historyNavigation, historyStartSeq, loaded])
+  }, [historyMarkers, context, historyStartSeq, loaded])
 
   const processByTurn = useMemo(() => {
     const result = new Map<number, TurnProcessChatData>()
@@ -1044,12 +1063,11 @@ export const ChatView = memo(function ChatView({
                 </button>
               </div>
             )}
-            {openState === 'open' && hasMore && historyStartSeq !== undefined && historyContext !== undefined
-              && activeBoundary?.turn === historyContext.turn && activeBoundary.startSeq === historyContext.startSeq && (
+            {context !== undefined && historyStartSeq !== undefined && (
               <HistoryContextPreview
-                context={historyContext}
+                context={context}
                 before={historyStartSeq}
-                hasEcho={transcriptSubmissions.length > 0}
+                hasEcho={visibleSubmissions.some(item => item.requestId === context.prompt?.rpcId)}
                 t={t}
               />
             )}
@@ -1141,6 +1159,7 @@ export const ChatView = memo(function ChatView({
               <PendingSteeringBubble
                 key={item.id}
                 content={item.content}
+                source={item}
                 renderMessageImages={renderMessageImages}
                 t={t}
               />

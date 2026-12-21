@@ -51,6 +51,8 @@ npm run pg:check
 
 迁移 [161](migrations/161_account_coding_view.sql) 在 `harness.user_preferences` 中增加可选的代码工作视图偏好及导入时间戳。账号没有明确选择时，首次偏好事务从该账号的个人设置文件导入布尔值 `ui-settings.enabled`。重置后默认显示代码工作视图。时间戳可防止后续读取再次导入旧选择。
 
+迁移 [162](migrations/162_account_thread_messages.sql) 将跨对话消息权限保存在 `harness.user_preferences` 中。默认允许账号在同一项目或个人工作区内向自己的其他对话发送消息。跨项目发送和协作者之间互发消息各有独立开关，均需主动开启。
+
 ## 导入 Gateway SQLite 快照
 
 始终导入 SQLite 在线备份，不能直接复制正在使用 WAL 的数据库：

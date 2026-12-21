@@ -44,6 +44,7 @@
     "tests/account-init-reconnect.e2e.ts",
     "tests/conversation-preparation-error.e2e.ts",
     "tests/conversation-elapsed.e2e.ts",
+    "tests/thread-messaging.e2e.ts",
     "tests/conversation-rendering-ownership.e2e.ts",
     "tests/frontend-responsiveness.e2e.ts",
     "tests/minimal-preset.snapshot.ts",

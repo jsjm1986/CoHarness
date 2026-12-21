@@ -375,6 +375,21 @@ get(id: WorkspaceId): Workspace | undefined
 list(): Workspace[]
 
 /**
+ * Check one Session against the same committed membership and canonical cwd as Workspace.sessionIds.
+ * @param workspaceId - Workspace to check.
+ * @param sessionId - Session whose membership is requested.
+ * @returns whether the Session is visible in the Workspace.
+ */
+hasSession(workspaceId: WorkspaceId, sessionId: SessionId): boolean
+
+/**
+ * Check one Session against the committed archive without scanning the archive order.
+ * @param sessionId - Session to check.
+ * @returns whether the Session is archived.
+ */
+isArchived(sessionId: SessionId): boolean
+
+/**
  * Delete one workspace registration while retaining its directory and every
  * session log. A failed table deletion normally restores the prior order
  * and retains the entity. If restoration also fails, the cache drops the

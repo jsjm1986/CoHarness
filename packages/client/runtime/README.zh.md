@@ -29,7 +29,7 @@ kind: "package-reference"
 
 `SlotRegistry.bindStore(handle, sessionId?)` 解析已注册 handle 对应的框架实例。服务消费方与渲染入口共享该实例，并通过已声明的 actions 写入；未注册的 handle 或缺失的 Session 作用域会抛错。
 
-`Session.readCallHistory(callId, signal)` 通过已注册的 Conversation 定义组装独立聊天快照。它使用该 Session 的普通传输或带父地址的子会话传输，不改变可见历史，并随读取者或 Session 生命周期取消。调用者持有读取结果，不另建 Session 或持久缓存。任一历史读取明确返回会话不存在或无协作权限时，运行时清除可见历史和尾页缓存。
+`Session.readCallHistory(callId, signal)` 通过已注册的 Conversation 定义组装独立聊天快照。它使用该 Session 的普通传输或带父地址的子会话传输，不改变可见历史，并随读取者或 Session 生命周期取消。调用者持有读取结果，不另建 Session 或持久缓存。任一历史读取明确返回根会话或指定子会话不存在、无权访问时，客户端清除可见历史、队列、投影和尾页缓存。重新打开前忽略迟到的历史帧。
 
 池化浏览器 Session 键编码所属 runtime 与原始 Host ID。列表、作用域 store、Workbench 窗格、保留的 binding、文件观察及已声明的 Remote 事件地址使用该键；runtime 保留原始 wire ID 和持久事件。多个 runtime 共有的裸 ID 会被拒绝，不会任意选择归属。`host.describe.runtimeTarget` 在打开历史前固定引导连接身份。已保留的 generation 不能改标为另一个 runtime。同一页面只在浏览器 Session 键、Runtime 和电脑均相符时才复用被中断的打开草稿。每个新建请求保留独立标识。即使编辑器复用了已保存的草稿，调用方仍能获知本次选择触发的准备操作何时结束。
 
@@ -211,7 +211,7 @@ Sessions Pool 保存当前账号下已连接且已核验的 Runtime 和电脑组
 
 每个 `Session` 都把连续事件窗口交给 `ConversationNodeAssembler`。`open()` 与 `loadOlder()` 在该会话尚未补全时请求 `detail: 'conversation'`；`ensureHistoryDetail()` 拉取 `detail: 'full'` 并按 seq 合并。窗口的 `baseSeq` 与尾部包含 `omittedSpans`，因此 conversation 档空洞不是 mux 缺口（[两档会话历史传输](../../../.agents/notes/implemented/architecture/2026-08-18-conversation-history-tier.zh.md)）。
 
-进入会话时先打开尾页。运行期间，浏览器检查是否已有本轮和上一轮的起点。找到两者、向前补满三页、已接收的 Fetch 响应达到 512 KiB 或经过四秒时停止自动补页。最后一个响应可能超过字节阈值。首张连续的补页到达后即可阅读，无需等待后续请求。实时缺口修复可取消自动补页。切回时可复用已验证的内存尾页及其进度，总计最多保留 600 个事件，额外响应最多 768 KiB。手动加载的页面不会扩大该缓存。补齐详情后，原字节计数无法涵盖的额外前缀不再进入缓存。切回过期尾页时只发起一次刷新，修复缺口时复用已获取的连续页面。
+进入会话时先打开尾页。运行期间，浏览器检查是否已有本轮和上一轮的起点。找到两者、向前补满三页、已接收的 Fetch 响应达到 512 KiB 或经过四秒时停止自动补页。已有本轮问题和上轮回答的预览时，字节预算降为三分之一。最后一个响应可能超过字节阈值。`historyCoverage` 独立于详情档位，区分未加载、部分加载和完整窗口。重叠补页保留早先的行，按序号合并缺失区间。流式读取复用当前快照，追加普通文本时跳过已解析的前缀。首张连续的补页到达后即可阅读，无需等待后续请求。实时缺口修复可取消自动补页。切回时可复用已验证的内存尾页及其进度，总计最多保留 600 个事件，额外响应最多 768 KiB。手动加载的页面不会扩大该缓存。补齐详情后，原字节计数无法涵盖的额外前缀不再进入缓存。切回过期尾页时只发起一次刷新，修复缺口时复用已获取的连续页面。
 
 辅助导航索引 `session.historyIndex` 独立加载。切回时，同轮连续的工具和步骤事件可以在本地更新末条标记。遇到缺口、新问题或新回答时重新读取索引。仅有部分内容的轮次仍可通过导航标记请求轮首。运行期间每次跳转最多向前补六页，响应达到 1 MiB 时停止，之后可从已加载的最早连续页继续。空闲时启动的长距离跳转若遇到新一轮开始，会在当前页后停止。只有空闲时滚到顶部附近才会自动请求一页。详见[运行中历史恢复](../../../.agents/notes/implemented/bug-fix/2026-12-21-running-history-reentry.zh.md)。
 

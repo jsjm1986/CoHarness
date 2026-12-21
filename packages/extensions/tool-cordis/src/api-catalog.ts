@@ -4615,6 +4615,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'threadMessages',
+    summary: 'One host-wide registration.',
+    description: 'One host-wide registration. No session subscription, timer or directory read runs on startup.',
+    methods: [
+      {
+        signature: '@Remote(\'request\') async request(request: ThreadMessageRequest): Promise<ThreadMessageResult>',
+        description: 'Manage the caller\'s chat collaboration switches.',
+        parameters: [{ name: 'request', description: 'a browser operation scoped to the current authenticated transport.' }],
+        returns: 'effective account settings.',
+      },
+    ],
+  },
+  {
     key: 'timer',
     summary: 'Disposable timer helpers mixed into Cordis contexts.',
     description: 'Disposable timer helpers mixed into Cordis contexts.',
@@ -5415,6 +5428,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'a fresh ordered array of workspace entities.',
       },
       {
+        signature: 'hasSession(workspaceId: WorkspaceId, sessionId: SessionId): boolean',
+        description: 'Check one Session against the same committed membership and canonical cwd as Workspace.sessionIds.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to check.' }, { name: 'sessionId', description: 'Session whose membership is requested.' }],
+        returns: 'whether the Session is visible in the Workspace.',
+      },
+      {
+        signature: 'isArchived(sessionId: SessionId): boolean',
+        description: 'Check one Session against the committed archive without scanning the archive order.',
+        parameters: [{ name: 'sessionId', description: 'Session to check.' }],
+        returns: 'whether the Session is archived.',
+      },
+      {
         signature: 'delete(id: WorkspaceId): Promise<boolean>',
         description: 'Delete one workspace registration while retaining its directory and every session log. A failed table deletion normally restores the prior order and retains the entity. If restoration also fails, the cache drops the entity and recovery completes deletion. Unknown ids are an idempotent no-op.',
         parameters: [{ name: 'id', description: 'Workspace registration to remove.' }],
@@ -6172,6 +6197,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'subagent/chat-route',
+    mode: 'bail',
+    signature: '\'subagent/chat-route\'(): ChatRoute | undefined',
+    summary: 'Resolve the optional chat transport used by the standard send_message tool.',
+    description: 'Resolve the optional chat transport used by the standard send_message tool.',
+    parameters: [],
+  },
+  {
     name: 'subagent/cleanup-retain',
     mode: 'emit',
     signature: '\'subagent/cleanup-retain\'(parent: Agent, retry: () => Promise<void>, released: Promise<void>, claim: () => boolean): void',
@@ -6806,6 +6839,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ChangeResult',
     declaration: 'export interface ChangeResult {\n    changed: boolean;\n    application: \'applied\' | \'restart-required\' | \'overridden\' | \'failed\' | \'cancelled\';\n    restartReason?: RestartReason;\n    stage: \'install\' | \'enable\' | \'remove\' | \'configure\';\n    target: string;\n    enabled?: boolean;\n    error?: ManagementError;\n    warnings?: string[];\n    packageResult?: PackageResult;\n    bundle?: string;\n    version?: string;\n    pendingBuilds?: string[];\n    approvedBuilds?: string[];\n    registries?: Registry[];\n    failedAt?: \'registry\' | \'spec-host\';\n}',
+  },
+  {
+    name: 'ChatRoute',
+    declaration: 'export interface ChatRoute {\n    readonly guidance: string;\n    install(scope: Context): void;\n    send(address: string, message: string, exec: ToolRunContext): Promise<string>;\n}',
   },
   {
     name: 'ChecksRollup',
@@ -10554,6 +10591,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TextProps',
     declaration: 'export interface TextProps {\n    readonly color?: string | undefined;\n    readonly bold?: boolean | undefined;\n    readonly dimColor?: boolean | undefined;\n    readonly italic?: boolean | undefined;\n    readonly underline?: boolean | undefined;\n    readonly children?: UiNode | undefined;\n}',
+  },
+  {
+    name: 'ThreadMessageRequest',
+    declaration: 'export type ThreadMessageRequest = {\n    action: \'settings\';\n} | {\n    action: \'configure\';\n    field: \'enabled\' | \'crossProject\' | \'collaborators\';\n    value: boolean;\n};',
+  },
+  {
+    name: 'ThreadMessageResult',
+    declaration: 'export interface ThreadMessageResult {\n    settings: ThreadMessageSettings;\n}',
+  },
+  {
+    name: 'ThreadMessageSettings',
+    declaration: 'export interface ThreadMessageSettings {\n    enabled: boolean;\n    crossProject: boolean;\n    collaborators: boolean;\n}',
   },
   {
     name: 'TimedUserQuestionResult',

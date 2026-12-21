@@ -1003,3 +1003,71 @@ it('maps transient reservedProjectDraft persistence errors to a typed RPC error 
     try { await ctx?.fiber.dispose() } finally { await rm(root, { recursive: true, force: true }) }
   }
 })
+
+it('waits from an acknowledged memory receipt and wakes on queue cancellation without storage reads or another flush', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-watched-receipt-'))
+  const { ctx, agent, sessionId } = await harness(undefined, { withRegistry: true, persistenceRoot: root })
+  try {
+    const writer = await ctx.sessionPersistence.create(agent.session.header)
+    ctx.effect(() => () => writer.close())
+    const inbox = sessionBackedInbox(agent)
+    Object.assign(agent, { followup: (message: UserMessage) => { inbox.splice('next-turn', Infinity, 0, [message]) } })
+    const api = createApiProxy(ctx, { defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: root })
+    const requestId = RpcId('thread-message-NEW_TASK-' + 'b'.repeat(64))
+    const task = { sessionId, requestId, watch: { timeoutMs: 0 } }
+    expect(expectValue(await api.sessions.promptStatus(request(task)))).toEqual({ state: 'unknown' })
+    const accepted = await api.sessions.prompt(request({
+      sessionId, requestId, mode: 'queue', durable: true, content: [{ type: 'text', text: 'review' }],
+    }))
+    expect(expectValue(accepted)).toEqual({ accepted: true })
+    const flush = vi.spyOn(ctx.sessions, 'flush')
+    const page = vi.spyOn(ctx.sessionPersistence, 'readPage')
+    const event = vi.spyOn(ctx.sessionPersistence, 'readCommittedEvent')
+    expect(expectValue(await api.sessions.promptStatus(request(task)))).toMatchObject({ state: 'accepted', progress: { status: 'queued' } })
+    const controller = new AbortController()
+    const watching = { ...task, watch: { timeoutMs: 3000 } }
+    const aborted = api.sessions.promptStatus(request(watching), controller.signal)
+    controller.abort()
+    expect((await aborted).result).toMatchObject({ ok: false, error: { code: 'cancelled' } })
+    const waiting = api.sessions.promptStatus(request(watching))
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    inbox.remove(inbox.nextTurn[0]!.id)
+    const result = await waiting
+    expect(expectValue(result)).toMatchObject({ state: 'accepted', progress: { status: 'interrupted' } })
+    expect(flush).not.toHaveBeenCalled()
+    expect(page).not.toHaveBeenCalled()
+    expect(event).not.toHaveBeenCalled()
+  } finally { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) }
+})
+
+it('keeps a cancellation during durable confirmation and never recreates a queued status on an evicted retry', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-watched-receipt-'))
+  const { ctx, agent, sessionId } = await harness(undefined, { withRegistry: true, persistenceRoot: root })
+  try {
+    const writer = await ctx.sessionPersistence.create(agent.session.header)
+    ctx.effect(() => () => writer.close())
+    const inbox = sessionBackedInbox(agent)
+    Object.assign(agent, { followup: (message: UserMessage) => { inbox.splice('next-turn', Infinity, 0, [message]) } })
+    const api = createApiProxy(ctx, { defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: root })
+    const requestId = RpcId('thread-message-NEW_TASK-' + 'b'.repeat(64))
+    const task = { sessionId, requestId, watch: { timeoutMs: 0 } }
+    expect(expectValue(await api.sessions.promptStatus(request(task)))).toEqual({ state: 'unknown' })
+    const send = (id: RpcId) => api.sessions.prompt(request({
+      sessionId, requestId: id, mode: 'queue', durable: true, content: [{ type: 'text', text: 'review' }],
+    }))
+    const flush = ctx.sessions.flush.bind(ctx.sessions)
+    vi.spyOn(ctx.sessions, 'flush').mockImplementationOnce(async (...args) => {
+      inbox.remove(inbox.nextTurn[0]!.id)
+      return flush(...args)
+    })
+    expect(expectValue(await send(requestId))).toEqual({ accepted: true })
+    expect(expectValue(await api.sessions.promptStatus(request(task)))).toMatchObject({ progress: { status: 'interrupted' } })
+    for (let i = 0; i < 8; i++) {
+      expect(expectValue(await send(RpcId('thread-message-NEW_TASK-' + String(i).repeat(64))))).toEqual({ accepted: true })
+    }
+    expect(expectValue(await api.sessions.promptStatus(request(task)))).toEqual({ state: 'unknown' })
+    expect(expectValue(await send(requestId))).toEqual({ accepted: true })
+    expect(inbox.nextTurn).toHaveLength(8)
+    expect(expectValue(await api.sessions.promptStatus(request(task)))).toEqual({ state: 'unknown' })
+  } finally { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }) }
+})

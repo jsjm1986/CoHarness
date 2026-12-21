@@ -344,6 +344,13 @@ describePg('organization computer use', () => {
     await catalog.publish({ organizationId: f.organization, target: { kind: 'user', id: f.member.id, runtimeId }, generation }, {
       revision: 1, items, conversations: ids.map(sessionId => ({ sessionId, updatedAt: 10, title: sessionId, blank: false })),
     })
+    const verifyThreadScope = async () => {
+      expect(await catalog.writablePersonalSession(f.member.id, runtimeId, 'a', true)).toBe(true)
+      expect(await catalog.writablePersonalSession(f.member.id, runtimeId, 'absent', true)).toBe(false)
+      expect(await catalog.personalThreadPeers(f.member.id, runtimeId, 'a', ids)).toEqual(new Set(['a']))
+      await expect(catalog.personalThreadPeers(f.admin.id, runtimeId, 'a', ids)).rejects.toMatchObject({ code: 'forbidden' })
+    }
+    await verifyThreadScope()
 
     const sql = vi.spyOn(pool, 'query')
     try {
@@ -360,7 +367,24 @@ describePg('organization computer use', () => {
     await expect(read({ ...owner, user: f.admin }, first)).rejects.toMatchObject({ code: 'forbidden' })
     await expect(read({ ...owner, environment: { id: runtimeId, nodeId: f.b.nodeId as RuntimeNodeId } }, first))
       .rejects.toMatchObject({ code: 'runtime-catalog/target-mismatch' })
+    const free = ['unassigned', 'same', 'another', 'ssh1', 'ssh2', 'ssh3', 'unknown1', 'unknown2'].map(sessionId => ({
+      sessionId, updatedAt: 11, blank: false,
+      ...sessionId.startsWith('unknown') ? {} : { cwd: sessionId === 'another' ? '/other' : '/same' },
+      ...sessionId.startsWith('ssh') ? { sshTarget: sessionId === 'ssh2' ? 8 : 7 } : {},
+    }))
+    await catalog.publish({ organizationId: f.organization, target: { kind: 'user', id: f.member.id, runtimeId }, generation }, {
+      revision: 2, items, conversations: [...ids.map(sessionId => ({ sessionId, updatedAt: 10, blank: false })), ...free],
+    })
+    const verifyDirectoryScope = async () => {
+      expect(await catalog.personalThreadPeers(f.member.id, runtimeId, 'unassigned', ['a', 'same', 'another', 'absent', 'ssh1']))
+        .toEqual(new Set(['same']))
+      expect(await catalog.personalThreadPeers(f.member.id, runtimeId, 'ssh1', ['same', 'ssh2', 'ssh3'])).toEqual(new Set(['ssh3']))
+      expect(await catalog.personalThreadPeers(f.member.id, runtimeId, 'unknown1', ['unknown2'])).toEqual(new Set())
+    }
+    await verifyDirectoryScope()
     await catalog.promotePersonal(f.admin.id, runtimeId)
+    await verifyThreadScope()
+    await verifyDirectoryScope()
     const readLocal = local.page.bind(local)
     vi.spyOn(local, 'page').mockImplementationOnce(async (target, selection) => {
       const result = await readLocal(target, selection)

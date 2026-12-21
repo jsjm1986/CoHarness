@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-21-running-history-reentry.md
 document:
-  en: 89c61bc3a807b965f91bf6459c43241f5e1444d8
-  zh: ece004b492d62e4e884c3b356ed3fd6e42851efa
+  en: f431780064a79e285d97918b364109cd958f30c0
+  zh: e7a940b7cd26dcbde9eb752120481b231807e7d0
 /agent-note-recover-recent-questions-and-steps-when-returning-to-a-running-turn:
   en: 7c3887daaf0bc1e0
   zh: 5c87a6a24185646e
@@ -12,8 +12,8 @@ document:
   en: fd84229ffab43125
   zh: 072f477a6c681aeb
 /agent-note-recover-recent-questions-and-steps-when-returning-to-a-running-turn/decision:
-  en: 27e0b08acf33d9dc
-  zh: abcc86c69dc9aaa1
+  en: a96f635d9ad9495d
+  zh: dd4cb4f72ee1f4fb
 /agent-note-recover-recent-questions-and-steps-when-returning-to-a-running-turn/alternatives-considered:
   en: 6c255aa467c171c5
   zh: 0f863821cfee1a32

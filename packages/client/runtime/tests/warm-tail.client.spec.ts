@@ -91,7 +91,7 @@ describe('WarmTailCache', () => {
     expect(cache.peek(id)?.entries[1]?.event).toEqual(attempt)
   })
 
-  it('invalidates a cached running preview when its turn ends off stage', () => {
+  it('keeps the previous preview on completion off stage until the next turn starts', () => {
     const cache = new WarmTailCache()
     const id = sid('running')
     cache.set(id, {
@@ -99,6 +99,8 @@ describe('WarmTailCache', () => {
       hasMore: true, tailSeq: 1, stale: false, liveHistory: { pages: 0, bytes: 0, context: { turn: 1, startSeq: 0 } },
     })
     cache.applyMuxEvent(id, ev.turnEnd(2, 1))
+    expect(cache.peek(id)?.stale).toBe(false)
+    cache.applyMuxEvent(id, ev.turnStart(3, 2))
     expect(cache.peek(id)?.stale).toBe(true)
   })
 
@@ -385,7 +387,7 @@ describe('SessionRuntime warm tail LRU, SWR, and prefetch', () => {
       svc.handleMuxEnvelope({
         rpcId: 'live-end' as never, payload: { type: 'session/event', sessionId: main, event: ev.turnEnd(12, 1) },
       })
-      expect(snapshot().historyContext).toBeUndefined()
+      expect(snapshot().historyContext).toEqual(historyContext)
     } finally {
       await ctx.fiber.dispose()
     }

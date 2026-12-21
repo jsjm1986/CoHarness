@@ -132,6 +132,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   speechController: 'voice-input.md',
   speechToText: 'voice-input.md',
   sessions: 'session.md',
+  threadMessages: 'session.md',
   settings: 'settings.md',
   sessionTitle: 'session-title.md',
   skills: 'skills.md',
@@ -345,6 +346,9 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
  * appear on more than one page.
  */
 export const LINK_MAP: Readonly<Record<string, string>> = {
+  ThreadMessageRequest: 'session.md',
+  ThreadMessageResult: 'session.md',
+  ChatRoute: 'subagent.md',
   ResourceKind: 'resource-budget.md',
   ResourceLease: 'resource-budget.md',
   ResourceRequest: 'resource-budget.md',

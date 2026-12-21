@@ -43,6 +43,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-session-query` | `session_event_read`, `session_event_search`, `session_event_trace`, `session_handoff`, `session_search`, `session_trace` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `a calling Agent for workspace authority` | `tool/call`, `tool/result` | - | The six read-only tools hide provider cursors, authorize every result from the immutable calling agent session, and layer project readability over workspace equality when collaboration is mounted. The standard preset mounts the package; compositions that need enforced deadlines or bounded inline output also mount the generic timeout or spill policies. |
 | `@deepseek-ai/dsh-tool-subagent` | `list_subagent_models`, `subagent` | `ctx.tools`, `ctx.subagents`, `ctx.systemPrompt`, `ctx.sessionProjections` | `tool/call`, `tool/result`, `child session events through the chosen provider` | `subagent`, `subagent_fork` | The registered tool name is the load-time `toolName` config (default `subagent`); the schema above is that default with model selection off, while `list_subagent_models` is the fixed companion registered when a Session enables discovery. Web presets sample the Plugins preference for each new top-level Session and preserve that decision for its child Sessions; `subagent_fork` remains fixed-route. Each instance's description, `run_in_background` parameter, and system-prompt policy follow its own `backgroundMode` and `enableRunInBackground`, so the two shipped schemas are not identical: `subagent` is `continuable` and defaults omitted calls to background with automatic settlement delivery, while `subagent_fork` stays `one-shot` and defaults them to foreground — see `packages/bundle/base/cordis.patch.yml` and `examples/acp-agent/cordis.yml`. |
 | `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`, `list_agents`, `send_message` | `ctx.tools`, `ctx.subagents`, `ctx.agents and ctx.sessionProjections (list_agents only)` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries). |
+| `@deepseek-ai/dsh-thread-messaging` | `wait_threads` | `ctx.tools`, `ctx.apiProxy`, `send_message in the same preset` | `tool/call`, `tool/result` | - | The Web bundle mounts this tool alongside send_message. Only root Agents can wait on their own admitted chat tasks. |
 | `@deepseek-ai/dsh-tool-jobs` | `job_kill`, `job_list`, `job_output` | `ctx.tools`, `ctx.jobs`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `user/message via agent.inject() for background completion notices` | - | The kind-agnostic background-job controller: background bash commands, PTY sends, and subagents are read, listed, and killed through the same three tools. Loading the plugin attaches the controller that arms producers' `ctx.jobs.start()`. |
 | `@deepseek-ai/dsh-experimental-tool-agent-team` | `team_task_create`, `team_task_get`, `team_task_list`, `team_task_update` | `ctx.tools`, `ctx.systemPrompt`, `ctx.agentTeams`, `ctx.subagents`, `an exact live Agent in a Team-enabled root tree` | `tool/call`, `team/mode`, `team/task`, `tool/result` | - | The four shared-task tools register conditionally on `ctx.agentTeams.isEnabled(caller)`, so they appear only inside a Team-mode root Session tree; the catalog mounts with the mode forced on. Teammate creation, messaging, and interruption stay with the ordinary subagent tools. The shipped dsh-base bundle keeps the package disabled; the documented Agent Teams profile patch enables it. |
 | `@deepseek-ai/dsh-experimental-tool-subagent-oar` | `subagent_oar` | `ctx.tools`, `ctx.subagents`, `ctx.jobs at execution` | `tool/call`, `child session events through the chosen provider`, `tool/result` | `subagent_oar` | One-shot external-runtime delegation: `runtime` enumerates the load-time `providers` map aliases — the catalog shows the shipped `codex`/`claude` pair — and each call resolves the named provider through `ctx.subagents` at execution. The tool requires a one-shot provider with independent context and a `ctx.jobs` registry for background completion delivery; the experimental package mounts in no shipped bundle. |
@@ -2577,6 +2578,53 @@ Send a message to an agent. A working agent receives it at its next step; an idl
 Source: [`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts)
 
 The globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries).
+
+<a id="deepseek-aidsh-thread-messaging"></a>
+
+## `@deepseek-ai/dsh-thread-messaging`
+
+### `wait_threads`
+
+Wait for any of up to eight recently contacted chats to finish, stop or need approval or user input. Use the exact original chat: or queue: address. Returns status only. A reply arrives separately. Use timeoutMs 0 for an immediate snapshot. Omit finished targets from the next wait.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "description": "Original chat: or queue: address from send_message."
+          },
+          "afterCursor": {
+            "type": "string",
+            "description": "Previous status cursor for this same task."
+          }
+        },
+        "required": [
+          "threadId"
+        ]
+      }
+    },
+    "timeoutMs": {
+      "type": "integer",
+      "description": "0 for a snapshot, otherwise up to 120000 ms. Defaults to 120000."
+    }
+  },
+  "required": [
+    "targets"
+  ]
+}
+```
+
+Source: [`packages/session/thread-messaging/src/wait.ts`](../packages/session/thread-messaging/src/wait.ts)
+
+The Web bundle mounts this tool alongside send_message. Only root Agents can wait on their own admitted chat tasks.
 
 <a id="deepseek-aidsh-tool-jobs"></a>
 

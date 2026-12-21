@@ -21,7 +21,6 @@
 - "button \"Completed in {{duration}}\"":
   - text: "Completed in {{duration}}"
   - img
-- button "Read files"
 - paragraph: UPLOAD_ROUND_OK
 - button "Copy":
   - img

@@ -677,7 +677,9 @@ export interface ConversationSnapshot {
   loadingOlder: boolean
   /** Inclusive lower edge of the resident history, including omission spans. Absent for an empty window. */
   historyStartSeq?: number
-  /** Display-only excerpts for a verified running turn whose recent history is clipped. */
+  /** Resident transcript coverage, independent of the requested diagnostic detail. */
+  historyCoverage?: 'notLoaded' | 'partial' | 'complete'
+  /** Verified excerpts stay visible through completion until full rows or a newer turn replace them. */
   historyContext?: SessionProjectionsBlock['historyContext']
   /** The latest attempt to read earlier history failed. Retained rows remain usable during a retry. */
   historyLoadFailed?: boolean

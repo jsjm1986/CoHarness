@@ -1,4 +1,5 @@
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
+import { threadMessageKind } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { MuxFrame } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { QueuedMessage } from './conversation.ts'
@@ -49,15 +50,18 @@ export class SessionQueueMirror {
    * @param items - complete host queue snapshot.
    */
   replace(items: QueueItems): void {
-    this.current = items.map(item => ({
-      id: item.id,
-      messageId: item.message.id,
-      ...(item.rpcId === undefined ? {} : { rpcId: item.rpcId }),
-      placement: item.placement,
-      content: item.message.content,
-      preview: previewOf(item.message.content),
-      text: textOf(item.message),
-    }))
+    this.current = items.map((item) => {
+      const forwarded = threadMessageKind(item, item.message.content) !== undefined
+      return {
+        id: item.id,
+        messageId: item.message.id,
+        ...(item.rpcId === undefined ? {} : { rpcId: item.rpcId }),
+        placement: item.placement,
+        content: item.message.content,
+        preview: previewOf(forwarded ? item.message.content.slice(1) : item.message.content),
+        text: forwarded ? null : textOf(item.message),
+      }
+    })
   }
 
   /**

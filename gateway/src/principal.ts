@@ -167,6 +167,16 @@ export class GatewayPrincipalSigner {
   }
 
   /**
+   * Bind one collaboration task to its actor, endpoints, receipt and body across Runtime restarts.
+   * @param binding - canonical task identity assembled by the Gateway.
+   * @returns a domain-separated signature used only to verify the reply destination.
+   */
+  chatReplyProof(binding: string): string {
+    return sign(null, Buffer.from(JSON.stringify(['dsh-chat-reply-v1', this.organization, binding])),
+      this.privateKey).toString('base64url')
+  }
+
+  /**
    * Create one compact Ed25519 assertion bound to a runtime generation.
    * @param input - current server-owned identity, scope and generation.
    * @param notAfter - earliest known session or node deadline, when a fresh admission supplies one.

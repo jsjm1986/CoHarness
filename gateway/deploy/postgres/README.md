@@ -51,6 +51,8 @@ Migration [160](migrations/160_resource_diagnostics.sql) adds per-cause schedule
 
 Migration [161](migrations/161_account_coding_view.sql) adds an optional coding view override and an import timestamp to `harness.user_preferences`. The first preference transaction imports a boolean `ui-settings.enabled` from the account’s personal settings file if the account has no explicit choice. Reset restores the default of showing coding views. The timestamp prevents a later read from importing the old choice again.
 
+Migration [162](migrations/162_account_thread_messages.sql) stores thread messaging permissions in `harness.user_preferences`. Accounts can message their own conversations in one project or personal Workspace by default. Cross-project delivery and messaging between collaborators each require a separate opt-in.
+
 ## Import a Gateway SQLite snapshot
 
 Always import an online SQLite backup, not a copied live WAL database:

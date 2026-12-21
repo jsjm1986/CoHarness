@@ -11,6 +11,36 @@ const item = (id: string, sessionIds: string[]) => ({ workspaceId: id, title: id
 const session = (sessionId: string, title = sessionId) => ({ sessionId, title, blank: false, updatedAt: 12 })
 
 describe('personal directory publications', () => {
+  it('indexes peer lookups by session when reopening an existing directory', () => {
+    const db = new DatabaseSync(':memory:')
+    try {
+      openPersonalIndex(db)
+      db.exec('DROP INDEX members_by_session')
+      openPersonalIndex(db)
+      const plan = db.prepare('EXPLAIN QUERY PLAN SELECT workspace FROM members WHERE owner=? AND session IN (?,?)')
+        .all('owner', 'one', 'two')
+      expect(plan).toContainEqual(expect.objectContaining({ detail: expect.stringContaining('owner=? AND session=?') }))
+    } finally { db.close() }
+  })
+
+  it('scopes thread peers by account and marks ambiguous Workspace membership', () => {
+    const db = new DatabaseSync(':memory:')
+    try {
+      const apply = openPersonalIndex(db)
+      apply({ op: 'publish', owner, input: { generation: 1, snapshot: {
+        revision: 1, items: [item('a', ['one', 'both']), item('b', ['both', 'outside'])],
+        conversations: ['one', 'both', 'outside', 'free'].map(id => ({ ...session(id), cwd: '/root', ...(id === 'one' ? { sshTarget: 7 } : {}) })),
+      } } })
+      const ids = ['one', 'both', 'free']
+      const groups = apply({ op: 'memberships', owner, ids })
+      expect(groups).toHaveLength(2)
+      expect(groups).toEqual(expect.arrayContaining([
+        { session: 'free', workspace: null, cwd: '/root', sshTarget: null }, { session: 'one', workspace: 'a', cwd: '/root', sshTarget: 7 },
+      ]))
+      expect(apply({ op: 'memberships', owner: { ...owner, userId: 4 }, ids })).toEqual([])
+    } finally { db.close() }
+  })
+
   it('writes only the title and receipt for a one-title change in a complete legacy publication', () => {
     const db = new DatabaseSync(':memory:')
     try {

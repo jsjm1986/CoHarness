@@ -833,6 +833,22 @@ Source: [`packages/subagent/subagent/src/index.ts`](../../packages/subagent/suba
 
 ### `subagent/*` events
 
+<a id="subagentchat-route--bail"></a>
+
+#### `subagent/chat-route` — bail
+
+Resolve the optional chat transport used by the standard send_message tool.
+
+```ts cordis-catalog
+/**
+ * Resolve the optional chat transport used by the standard send_message tool.
+ * @mode bail
+ */
+'subagent/chat-route'(): ChatRoute | undefined
+```
+
+Source: [`packages/subagent/tool-subagent-control/src/index.ts`](../../packages/subagent/tool-subagent-control/src/index.ts)
+
 <a id="subagentcleanup-retain--emit"></a>
 
 #### `subagent/cleanup-retain` — emit

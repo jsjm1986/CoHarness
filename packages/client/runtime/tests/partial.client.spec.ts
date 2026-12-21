@@ -5,11 +5,68 @@
 
 import { describe, expect, it } from 'vitest'
 import type { StreamChunk } from '@deepseek-ai/dsh-api-remotes/client'
-import { IncrementalAssistantBlocks, PartialAccumulator } from '../src/client/sessions/partial.ts'
+import { emptyAssistantBlock, IncrementalAssistantBlocks, isVisibleAssistantChunk, PartialAccumulator } from '../src/client/sessions/partial.ts'
 
 const chunk = (c: Record<string, unknown>): StreamChunk => c as unknown as StreamChunk
 
 describe('PartialAccumulator', () => {
+  it('coalesces unchanged text snapshots until a split tagged prefix releases its answer', () => {
+    const blocks = new IncrementalAssistantBlocks()
+    blocks.textDelta(0, '  ')
+    expect(blocks.snapshot()).toEqual([{ kind: 'text', text: '  ' }])
+    blocks.textDelta(0, '\n<Thi')
+    const hidden = blocks.snapshot()
+    expect(hidden).toEqual([{ kind: 'text', text: '' }])
+    for (const fragment of ['nking>', 'private', '</think', 'ing>']) {
+      blocks.textDelta(0, fragment)
+      expect(blocks.snapshot()).toBe(hidden)
+    }
+    blocks.textDelta(0, 'answer')
+    const first = blocks.snapshot()
+    blocks.textDelta(0, ' suffix')
+    expect(blocks.snapshot()).toEqual([{ kind: 'text', text: 'answer suffix' }])
+    expect(first).toEqual([{ kind: 'text', text: 'answer' }])
+    expect(hidden).toEqual([{ kind: 'text', text: '' }])
+  })
+
+  it('keeps empty deltas off the snapshot path and classifies a reused block independently', () => {
+    const blocks = new IncrementalAssistantBlocks()
+    blocks.textDelta(2, '正文')
+    blocks.reasoningDelta(0, 'step')
+    const first = blocks.snapshot()
+    blocks.textDelta(2, '')
+    blocks.reasoningDelta(0, '')
+    expect(blocks.snapshot()).toBe(first)
+    blocks.textDelta(2, ' <think>example</think>')
+    expect(blocks.snapshot()[1]).toEqual({ kind: 'text', text: '正文 <think>example</think>' })
+    blocks.start(2, 'text')
+    blocks.textDelta(2, '<analysis>private')
+    expect(blocks.snapshot()[1]).toEqual({ kind: 'text', text: '' })
+    expect(blocks.snapshot()[0]).toBe(first[0])
+    blocks.end(2, { type: 'text', text: 'final' })
+    expect(blocks.snapshot()[1]).toEqual({ kind: 'text', text: 'final' })
+  })
+
+  it('coalesces repeated empty tool deltas and preserves late identity, arguments and replacement', () => {
+    const blocks = new IncrementalAssistantBlocks()
+    blocks.start(0, 'tool-call')
+    const opening = blocks.snapshot()
+    blocks.toolCallDelta(0, '', undefined, '')
+    expect(blocks.snapshot()).toBe(opening)
+    blocks.toolCallDelta(0, 'first', undefined, '')
+    blocks.toolCallDelta(0, 'second', 'read', '')
+    const named = blocks.snapshot()
+    expect(named).toEqual([{ kind: 'tool-call', callId: 'first', name: 'read', argsRaw: '' }])
+    blocks.toolCallDelta(0, 'second', 'read', '')
+    expect(blocks.snapshot()).toBe(named)
+    blocks.replace([{ kind: 'reasoning', text: 'a' }, ...named])
+    blocks.reasoningDelta(0, 'b')
+    blocks.toolCallDelta(1, 'second', undefined, '{}')
+    expect(blocks.snapshot()).toEqual([
+      { kind: 'reasoning', text: 'ab' }, { kind: 'tool-call', callId: 'first', name: 'read', argsRaw: '{}' },
+    ])
+  })
+
   it('keeps long reasoning and tool prefixes incremental while snapshots stay stable', () => {
     const blocks = new IncrementalAssistantBlocks()
     blocks.start(0, 'reasoning')
@@ -32,6 +89,7 @@ describe('PartialAccumulator', () => {
     acc.push(chunk({ type: 'block-start', index: 1, blockType: 'reasoning' }))
     acc.push(chunk({ type: 'block-start', index: 2, blockType: 'tool-call' }))
     acc.push(chunk({ type: 'block-start', index: 3, blockType: 'no-such' }))
+    expect(acc.toPartial().blocks).toEqual(['text', 'reasoning', 'tool-call', 'no-such'].map(emptyAssistantBlock))
     expect(acc.toPartial().blocks).toEqual([
       { kind: 'text', text: '' },
       { kind: 'reasoning', text: '' },
@@ -94,6 +152,10 @@ describe('PartialAccumulator', () => {
     const acc = new PartialAccumulator(1, 0)
     acc.push(chunk({ type: 'text-delta', index: 0, text: 'x' }))
     const before = acc.toPartial()
+    acc.push(chunk({ type: 'text-delta', index: 0, text: '' }))
+    expect(acc.toPartial()).toBe(before)
+    expect(['block-start', 'text-delta', 'reasoning-delta', 'tool-call-delta', 'block-end'].every(isVisibleAssistantChunk)).toBe(true)
+    expect(['usage', 'finish', 'future-variant'].some(isVisibleAssistantChunk)).toBe(false)
     expect(acc.push(chunk({ type: 'usage', usage: {} }))).toBe(false)
     expect(acc.push(chunk({ type: 'finish', reason: 'stop' }))).toBe(false)
     expect(acc.push(chunk({ type: 'future-variant' }))).toBe(false)

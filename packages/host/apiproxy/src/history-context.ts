@@ -2,6 +2,7 @@ import type { TurnBoundaryProjection } from '@deepseek-ai/dsh-agent'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { HistoryContext, SessionProjectionsBlock } from './api/sessions.ts'
+import { threadMessageKind } from './api/thread-message.ts'
 import { truncateUnicodeCodePoints } from './api/session-search.ts'
 import { HISTORY_EXCERPT_CODE_POINTS } from './api/sessions.schema.ts'
 
@@ -34,8 +35,12 @@ export function withHistoryContext(
   const prompt = (seq: number | null): HistoryContext['prompt'] => {
     if (seq === null) return undefined
     const event = events[seq]
-    return event?.type === 'user/message' && event.data.source.kind === 'user'
-      ? excerpt(seq, event.data.content, false) : undefined
+    if (event?.type !== 'user/message' || event.data.source.kind !== 'user') return undefined
+    const { source, content } = event.data
+    const result = excerpt(seq, threadMessageKind(source, content) === undefined ? content : content.slice(1), false)
+    if (result !== undefined && seq === boundary.promptSeq && 'rpcId' in source
+      && source.rpcId.length > 0 && source.rpcId.length <= 256) result.rpcId = source.rpcId
+    return result
   }
   const context: HistoryContext = { turn: boundary.lastTurn, startSeq: boundary.openTurnStartSeq }
   const opening = prompt(boundary.promptSeq)
