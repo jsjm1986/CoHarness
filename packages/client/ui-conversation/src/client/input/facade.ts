@@ -7,7 +7,7 @@
  * event listeners onto it.
  */
 import type { ClientContext, ObservableSnapshot, SessionEventSource, SessionEventLikeEntry, SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import { createSnapshotStore, threadMessageKind } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type {
   ArbitrateKey, ArbitrateOutcome, CommandClaim, ConsumeTokenRequest, PickOutcome,
@@ -93,8 +93,8 @@ interface LoadedPrompt {
 
 /**
  * The recallable human prompts of a loaded event window, newest first:
- * their joined text blocks, skipping prompts without text and folding
- * consecutive repeats.
+ * their joined text blocks, skipping cross-chat deliveries and prompts
+ * without text, and folding consecutive repeats.
  * @param entries - the loaded window, oldest first.
  * @returns prompts newest first.
  */
@@ -103,7 +103,9 @@ function loadedPrompts(entries: readonly SessionEventLikeEntry[]): readonly Load
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]
     if (entry?.type !== 'event' || entry.event.type !== 'user/message' || entry.event.data.source.kind !== 'user') continue
-    const text = entry.event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+    const { source, content } = entry.event.data
+    if (threadMessageKind(source, content) !== undefined) continue
+    const text = content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
     if (text.trim() === '') continue
     const last = prompts.at(-1)
     if (last?.text === text) last.oldest = entry.event.seq

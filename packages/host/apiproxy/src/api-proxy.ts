@@ -185,6 +185,7 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import { approvalResponsePayloadSchema } from './api/approvals.schema.ts'
 import { promptInputJson, promptProofJson } from './api/prompt-wire.ts'
 import type { ResponseValue } from './api/rpc-map.ts'
+import { PromptWatches } from './prompt-watches.ts'
 import { promptFingerprint, promptReceipt, promptReceiptKey, promptReceiptProjection } from './prompt-receipts.ts'
 import { inboxProjectionDefinition } from './inbox-projection.ts'
 import { modelSelectionProjectionDefinition } from './model-selection-projection.ts'
@@ -307,6 +308,8 @@ export const PROJECT_TYPERT_REGISTRY_AUTHORIZED: ReadonlySet<string> = new Set([
   // captures the participant itself and requires `rw` project membership.
   'memory/save',
   'memory/delete',
+  // The Gateway authorizes the source, recipient and account switches on each request.
+  'threadMessages/request',
   'dynamicCordisRunner/resolveRequestRun',
   'dynamicCordisRunner/invoke',
   'dynamicCordisRunner/syncInspectManifest',
@@ -2095,6 +2098,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   const coldSummaryCacheMaxEntries = defaults.coldSummaryCacheMaxEntries ?? DEFAULT_COLD_SUMMARY_CACHE_MAX_ENTRIES
   const coldSummaryCacheMaxBytes = defaults.coldSummaryCacheMaxBytes ?? DEFAULT_COLD_SUMMARY_CACHE_MAX_BYTES
   const coldSummaries = new ColdSummaryCache(coldSummaryCacheMaxEntries, coldSummaryCacheMaxBytes)
+  /** One bounded marker list per proxy, without retaining its Session or any authorization. */
+  let residentIndex: { source: WeakRef<Session>; maxItems: number; value: SessionHistoryIndex } | undefined
   const desktopCopies = new DesktopDocumentCopies(defaults.desktopCopyMaxBytes ?? DEFAULT_DESKTOP_COPY_MAX_BYTES,
     defaults.desktopCopyMaxFiles ?? DEFAULT_DESKTOP_COPY_MAX_FILES, defaults.desktopCopyMinRetentionMs)
   const catalogLifetime = new AbortController()
@@ -2113,6 +2118,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   } | undefined
   ctx.effect(() => async () => {
     catalogLifetime.abort()
+    residentIndex = undefined
     await Promise.allSettled([...activeEventStreams, ...backgroundWork])
     snapshotListing = undefined
     coldSummaries.close()
@@ -2160,6 +2166,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   /** Open `events.mux` consumer count — the liveness signal for page-dispatched requests. */
   let liveEventClients = 0
   const pendingApprovals = new Map<RpcId, PendingApproval>()
+  const promptWatches = new PromptWatches(pendingApprovals, pendingQuestions, catalogLifetime.signal)
   const muxQueues = new Set<MuxSubscription>()
   const assistantStreams = new AssistantStreamRegistry()
   const imageAdmissionChains = new WeakMap<Agent, Promise<void>>()
@@ -2303,6 +2310,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
   ctx.on('session/event', (session, event) => {
     clearHistoryTail(session.id)
+    promptWatches.accept(session, event)
+    if (event.type === 'agent/inbox/spliced' && event.data.outcome === 'canceled') {
+      const queued = ctx.get('sessionProjections')?.stateOf(session, 'queuedInbox')
+      if (queued) promptWatches.cancelMissing(session, queued.items)
+    }
     if (event.type === 'session/title') assistantStreams.recordTitle(session.id, event)
     const draft = draftSessions.get(session.id)
     if (draft === undefined || !materializesSession(event)) return
@@ -2313,7 +2325,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   })
   ctx.on('session/disposed', (session) => {
     draftSessions.delete(session.id)
+    promptWatches.remove(session)
     clearHistoryTail(session.id)
+    if (residentIndex?.source.deref() === session) residentIndex = undefined
     assistantStreams.forget(session.id)
   })
   ctx.on('agent/assistant-stream', ({ agent, frame: streamFrame }) => {
@@ -3000,6 +3014,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
   /** Send one already-correlated frame only to principals allowed to read its session. */
   function broadcastEnvelope(envelope: RpcRequest<MuxFrame>): void {
+    const { payload } = envelope
+    if (payload.type === 'approval/requested' || payload.type === 'question/requested') promptWatches.notify(payload.sessionId)
     for (const subscription of muxQueues) subscription.publish(envelope)
   }
 
@@ -3573,15 +3589,29 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   ): Promise<SessionHistoryIndex | undefined> {
     const attached = ctx.sessions.get(sessionId)
     if (attached !== undefined) {
-      // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-      const events = attached.snapshotEvents()
-      const index = historyIndexFromEvents(events, `attached:${String(events.at(-1)?.seq ?? -1)}`, maxItems)
-      return {
-        asOfSeq: index.asOfSeq,
-        totalTurns: index.totalTurns,
-        items: index.items,
-        truncated: index.truncated,
+      const cached = residentIndex?.source.deref() === attached && residentIndex.maxItems === maxItems
+        ? residentIndex.value : undefined
+      const asOfSeq = attached.seq - 1
+      let value = cached
+      if (value?.asOfSeq !== asOfSeq) {
+        // Each appended event can add at most one turn. Reuse earlier ranges
+        // only if even this upper bound leaves the marker list unsampled.
+        const prefix = cached !== undefined && cached.totalTurns + asOfSeq - cached.asOfSeq <= maxItems
+          ? cached.items.slice(0, -1) : []
+        const from = SessionLogOffset((prefix.at(-1)?.endSeq ?? -1) + 1)
+        // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
+        const events = attached.snapshotEvents(from)
+        const index = historyIndexFromEvents(events, `attached:${String(asOfSeq)}`, maxItems,
+          prefix.length === 0 ? cached : undefined)
+        value = {
+          asOfSeq,
+          totalTurns: prefix.length + index.totalTurns,
+          items: prefix.length === 0 ? index.items : prefix.concat(index.items),
+          truncated: index.truncated,
+        }
+        if (!catalogLifetime.signal.aborted) residentIndex = { source: new WeakRef(attached), maxItems, value }
       }
+      return { ...value, items: value.items.map(item => ({ ...item })) }
     }
     const persistence = ctx.get('sessionPersistence')
     const hasIndex = persistence !== undefined
@@ -3639,21 +3669,29 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       }
       return detachedProjectionsFor(ctx, source.header, SessionLogOffset(0), source.events)
     }
-    if (!source.header.isSeeded) {
-      const cached = ctx.get('sessionProjectionCache')?.cachedSnapshot(source.header, SessionLogOffset(0), undefined, lastSeq)
-      if (cached !== undefined) {
-        const visible = projectionBlock(cached)
-        const timing = visible.values.turnBoundary
-        if (timing == null || timing.endedAt !== undefined) return visible
-      }
+    const cache = source.header.isSeeded ? undefined : ctx.get('sessionProjectionCache')
+    const cached = cache?.cachedSnapshot(source.header, SessionLogOffset(0), undefined, lastSeq)
+    if (cached !== undefined) {
+      const visible = projectionBlock(cached)
+      const timing = visible.values.turnBoundary
+      if (timing == null || timing.endedAt !== undefined) return visible
     }
     const query = ctx.get('sessionQuery')
     if (query === undefined) return undefined
-    const observation = await query.observeSession(
-      source.header.id,
-      signal === undefined ? {} : { signal },
-    )
+    // Refresh an obsolete checkpoint only for a durable, closed tail. An interrupted
+    // observation may include synthetic closers and must stay in memory.
+    const refresh = source.events.at(-1)?.type === 'turn/end' ? cache : undefined
+    const observation = await query.observeSession(source.header.id, {
+      ...signal === undefined ? {} : { signal },
+      ...refresh === undefined ? {} : { projectionMode: 'none' },
+    })
     try {
+      if (refresh !== undefined) {
+        if (observation.source !== 'prepared' || observation.revision !== source.revision || observation.cursor !== lastSeq) {
+          throw new SessionPersistenceReadError('dependency', 'session persistence changed during projection read')
+        }
+        return projectionBlock(refresh.coldSnapshot(observation.header, observation.inheritedEventCount, observation.events))
+      }
       if (observation.source === 'prepared' && observation.revision === source.revision && observation.cursor > lastSeq) {
         const last = observation.events.at(-1)
         if (last?.type === 'turn/end' && last.data.reason.kind === 'interrupted') {
@@ -5681,6 +5719,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const confirm = async (): Promise<RpcResponse<{ accepted: true }>> => {
           try {
             if (receipt !== undefined && await confirmPromptReceipt(agent.session, receipt.key, undefined, observe)) {
+              if (requestId?.startsWith('thread-message-NEW_TASK-')) promptWatches.confirm(agent.session, receipt.key)
               return ok(request, { accepted: true as const })
             }
           } catch { /* The caller queries the same receipt after a write failure. */ }
@@ -5781,7 +5820,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       },
 
       async promptStatus(request, signal): Promise<RpcResponse<ResponseValue<'session.promptStatus'>>> {
-        const { sessionId, requestId, confirmInput } = request.payload
+        const { sessionId, requestId, confirmInput, watch } = request.payload
         const unavailable = () => err<{ state: 'accepted' | 'unknown' }>(request, { code: 'prompt-durability-unavailable',
           message: 'The input receipt could not be read on this Runtime.', details: { sessionId } })
         let authorized = await authorizeSession(sessionId, 'read')
@@ -5799,7 +5838,19 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           authorized = await authorizeSession(sessionId, 'read')
         }
         if ('error' in authorized) return err(request, authorized.error)
-        const key = promptReceiptKey(sessionId, projectParticipant(authorized.authority)?.userId, requestId)
+        const submitter = projectParticipant(authorized.authority)?.userId
+        const key = promptReceiptKey(sessionId, submitter, requestId)
+        if (watch !== undefined) {
+          const attached = ctx.sessions.get(sessionId)
+          if (attached === undefined) return ok(request, { state: 'unknown' as const })
+          const progress = await promptWatches.wait(attached, key, watch, signal, submitter)
+          if (signal?.aborted) return err(request, { code: 'cancelled', message: 'Task wait cancelled.', details: {} })
+          if (!progress) return ok(request, { state: 'unknown' as const })
+          const current = await authorizeSession(sessionId, 'read')
+          if ('error' in current) return err(request, current.error)
+          if (promptReceiptKey(sessionId, projectParticipant(current.authority)?.userId, requestId) !== key) return unavailable()
+          return ok(request, { state: 'accepted' as const, progress })
+        }
         const accepted = async (digest: string): Promise<RpcResponse<ResponseValue<'session.promptStatus'>>> => {
           if (!confirmInput) return ok(request, { state: 'accepted' as const })
           signal?.throwIfAborted()

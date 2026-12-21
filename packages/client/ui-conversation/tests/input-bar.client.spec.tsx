@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { RpcId } from '@deepseek-ai/dsh-client-connection/client'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 import {
   createSnapshotStore, EMPTY_CHAT_SNAPSHOT, EMPTY_CONVERSATION_VIEWS, MutableSessionEventSource,
@@ -660,6 +661,23 @@ describe('draft navigation', () => {
       expect(shell.snapshot.draft).toBe(draft)
     }
     expect(fireEvent.keyDown(textarea, { key: 'ArrowDown' })).toBe(true)
+    expect(sink).not.toHaveBeenCalled()
+  })
+
+  it.each(['MESSAGE', 'NEW_TASK'])('skips cross-chat %s deliveries when recalling a human prompt', (kind) => {
+    const events = prompts()
+    events.append({ type: 'event', event: {
+      type: 'user/message', seq: 5 as SessionEvent['seq'], time: 0, surfaceOp: 'append', data: {
+        role: 'user', id: 'delivery' as SessionEvent<'user/message'>['data']['id'],
+        source: { kind: 'user', rpcId: RpcId(`thread-message-${kind}-delivery`) },
+        content: [{ type: 'text', text: '【来自其他对话】Message' }, { type: 'text', text: 'Check the build' }],
+      },
+    } })
+    const { textarea, sink } = bench({ events })
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' })
+    expect(textarea.value).toBe('second')
+    fireEvent.keyDown(textarea, { key: 'ArrowDown' })
+    expect(textarea.value).toBe('')
     expect(sink).not.toHaveBeenCalled()
   })
 

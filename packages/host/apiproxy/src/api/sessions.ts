@@ -18,6 +18,12 @@ import type { QueuedInboxItem, ToolEventView } from './events.ts'
 import type { WorkspaceId, WorkspaceView } from './workspace.ts'
 import type { UserDocIdType, UserDocPromptAttachment } from '@deepseek-ai/dsh-userdoc'
 
+/** Status of the turn consuming an authenticated chat task. Cursors carry no message content. */
+export interface PromptProgress {
+  status: 'queued' | 'running' | 'approval' | 'input' | 'completed' | 'failed' | 'interrupted'
+  cursor: string
+}
+
 /** Timing category for a Host's durable prompt admission. */
 export type PromptAdmissionPhase = 'sessionAuthority' | 'agentReadiness' | 'admissionWait' | 'executionStamp'
   | 'inboxAppend' | 'inboxPublish' | 'inboxWake' | 'flushReceipt' | 'readReceipt'
@@ -184,7 +190,7 @@ interface HistoryExcerpt {
 export interface HistoryContext {
   turn: number
   startSeq: number
-  prompt?: HistoryExcerpt
+  prompt?: HistoryExcerpt & { rpcId?: RpcId }
   previous?: {
     turn: number
     startSeq: number
@@ -595,9 +601,14 @@ export interface SessionsApi {
   }>, observe?: PromptAdmissionObserver):
   Promise<RpcResponse<{ accepted: true }>>
 
-  /** Read an original submitter's committed acceptance. With confirmInput, return the salted proof for this exact request. */
-  promptStatus(request: RpcRequest<{ sessionId: SessionId; requestId: RpcId; confirmInput?: true }>, signal?: AbortSignal):
-  Promise<RpcResponse<{ state: 'accepted' | 'unknown'; inputProof?: string }>>
+  /** Read the original submitter's receipt. A watch observes a live chat delivery without reading stored history. */
+  promptStatus(request: RpcRequest<{
+    sessionId: SessionId
+    requestId: RpcId
+    confirmInput?: true
+    watch?: { timeoutMs: number; afterCursor?: string }
+  }>, signal?: AbortSignal):
+  Promise<RpcResponse<{ state: 'accepted' | 'unknown'; inputProof?: string; progress?: PromptProgress }>>
 
   /** Reads one durable image after proving that this session's log references its id. */
   attachment(request: RpcRequest<{ sessionId: SessionId; attachmentId: AttachmentIdType }>):

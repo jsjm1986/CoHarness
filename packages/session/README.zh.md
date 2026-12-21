@@ -35,6 +35,7 @@ session 组让对话持久保存，恢复已发布的日志格式，并使已提
 | [`session-projection/`](session-projection/README.zh.md) | 定义并驱动会话投影单元 | `ctx.sessionProjections` |
 | [`working-directory/`](working-directory/README.zh.md) | 拥有每个 Session 的有效执行目录与用户上下文变更 | `ctx.workingDirectory` |
 | [`tool-working-directory/`](tool-working-directory/README.zh.md) | 通过单一工具读取或更改活动目录 | `working_directory` |
+| [`thread-messaging/`](thread-messaging/README.zh.md) | 授权跨对话查询，通过接收方收件箱投递消息 | `ctx.threadMessages` |
 | [`session-projection-cache/`](session-projection-cache/README.zh.md) | 持久化并恢复投影检查点 | `ctx.sessionProjectionCache` |
 | [`session-stats/`](session-stats/README.zh.md) | 提供全日志会话计数与墙钟时间（`sessionStats` 单元） | 注册到 `ctx.sessionProjections` |
 

@@ -735,6 +735,66 @@ describe('cold history recovery view', () => {
     expect(readPage).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['closed', 'live', 'changed revision', 'changed cursor'] as const)(
+    'rebuilds a missing checkpoint only for the complete matching durable turn (%s)', async (mode) => {
+      const ctx = new Context()
+      onTestFinished(() => ctx.fiber.dispose())
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(UserQuestionService)
+      await ctx.plugin(SessionProjectionRegistry)
+      ctx.sessionProjections.register(turnBoundaryProjectionDefinition)
+      const sessionId = sid('indexed-older')
+      const meta = header(sessionId, 1000)
+      const revision = SessionPersistenceRevision('closed:4')
+      const events: SessionEvent[] = [
+        userMessage(0, 'older'),
+        { type: 'turn/start', seq: SessionSeq(1), time: 2001, data: { turn: 1 } },
+        userMessage(2, 'question'),
+        { type: 'turn/end', seq: SessionSeq(3), time: 2003, data: { turn: 1, reason: { kind: 'completed' } } },
+      ]
+      const readPage = vi.fn(async (): Promise<SessionPersistencePage> => ({
+        meta, revision, events: events.slice(2), startSeq: 2, endSeq: 3, hasMore: true,
+        nextCursor: 'older' as never, uncompressedBytes: 512,
+      }))
+      ctx.provide('sessionPersistence', { readPage, revision: async () => revision, locate: () => undefined } as never)
+      const block = ctx.sessionProjections.restore({}, events, SessionLogOffset(0), meta, SessionLogOffset(0)).snapshot
+      const cachedSnapshot = vi.fn<() => typeof block | undefined>(() => undefined)
+      const coldSnapshot = vi.fn(() => {
+        cachedSnapshot.mockReturnValue(block)
+        return {
+          ...block,
+          values: { ...block.values, title: 'stale title' },
+          meta: { ...block.meta, title: { seq: SessionSeq(1), stateVersion: 1, registered: true, error: true } },
+          error: new Error('private fold failure'),
+        }
+      })
+      ctx.provide('sessionProjectionCache', { cachedSnapshot, coldSnapshot } as never)
+      const dispose = vi.fn()
+      const observeSession = vi.fn(async () => ({
+        source: mode === 'live' ? 'live' : 'prepared', header: meta, events, inheritedEventCount: SessionLogOffset(0),
+        revision: mode === 'changed revision' ? SessionPersistenceRevision('new:4') : revision,
+        cursor: mode === 'changed cursor' ? 4 : 3, [Symbol.dispose]: dispose,
+      }))
+      ctx.provide('sessionQuery', { observeSession } as never)
+      const read = () => createApiProxy(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
+        .sessions.history(request({ sessionId, maxMessages: 1 }))
+      const { result } = await read()
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(observeSession).toHaveBeenCalledWith(sessionId, { projectionMode: 'none' })
+      if (mode !== 'closed') {
+        expect(result).toMatchObject({ ok: false, error: { code: 'internal' } })
+        expect(coldSnapshot).not.toHaveBeenCalled()
+        return
+      }
+      expect(result.ok && result.value.projections).toEqual({ asOfSeq: block.asOfSeq, values: block.values })
+      expect(coldSnapshot).toHaveBeenCalledWith(meta, 0, events)
+      expect((await read()).result).toEqual(result)
+      expect(readPage).toHaveBeenCalledTimes(2)
+      expect(observeSession).toHaveBeenCalledOnce()
+      expect(coldSnapshot).toHaveBeenCalledOnce()
+    },
+  )
+
   it.each(['complete', 'partial', 'cached open', 'changed revision', 'unrelated append'] as const)(
     'aligns an indexed crash tail with its in-memory recovery only for the same stored prefix (%s)', async (mode) => {
       const ctx = new Context()

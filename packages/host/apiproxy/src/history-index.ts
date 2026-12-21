@@ -1,6 +1,7 @@
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/surface'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
+import { threadMessageKind } from './api/thread-message.ts'
 import type { SessionHistoryIndex, SessionHistoryIndexItem } from './api/sessions.ts'
 
 /** Maximum marker count accepted by the browser navigation surface. */
@@ -26,7 +27,9 @@ function preview(content: readonly ContentBlock[], assistant: boolean): string |
     if (block.type !== 'text') continue
     const raw = block.text
     const prefix = raw.length <= limit ? raw : PREVIEW_PREFIX.exec(raw)?.[0] ?? ''
-    const part = prefix.replace(/\s+/gu, ' ').trim()
+    // Keep an ordinary sentence intact. Replacing every single space creates
+    // a separate match and substring for every word across the entire index.
+    const part = prefix.replace(/\s{2,}|[^\S ]/gu, ' ').trim()
     if (part === '') continue
     // Match history-context's treatment of legacy tagged thinking, including partial tags.
     if (assistant && part.startsWith('<')) return undefined
@@ -51,7 +54,9 @@ function turnMarker(events: readonly SessionEvent[], start: TurnStart, next: Tur
       && event.data.source.kind === 'user') first = event
     if (event.type === 'assistant/message' && event.data.turn === start.turn && isAppendSurfaceEvent(event)) last = event
   }
-  const prompt = first === undefined ? undefined : preview(first.data.content, false)
+  const prompt = first === undefined ? undefined : preview(
+    threadMessageKind(first.data.source, first.data.content) === undefined ? first.data.content : first.data.content.slice(1), false,
+  )
   const response = last === undefined || last.data.interrupted || last.data.message.content.some(part => part.type === 'tool-call')
     ? undefined : preview(last.data.message.content, true)
   return {
@@ -63,16 +68,6 @@ function turnMarker(events: readonly SessionEvent[], start: TurnStart, next: Tur
   }
 }
 
-function sampledOrdinals(total: number, maximum: number): number[] {
-  if (total <= maximum) return Array.from({ length: total }, (_, index) => index)
-  if (maximum === 1) return [0]
-  const result = new Set<number>([0, total - 1])
-  for (let index = 0; index < maximum; index++) {
-    result.add(Math.round(index * (total - 1) / (maximum - 1)))
-  }
-  return [...result].sort((left, right) => left - right)
-}
-
 /**
  * Build a bounded navigation index from an already resident session view.
  * The result contains turn ranges and short previews only; stream chunks and
@@ -80,12 +75,15 @@ function sampledOrdinals(total: number, maximum: number): number[] {
  * @param events - ordered session events.
  * @param revision - source revision represented by the events.
  * @param maxItems - maximum markers to return.
- * @returns bounded navigation metadata.
+ * @param previous - optional earlier index for the same append-only Session.
+ * When omitted, compute all selected previews from the supplied events.
+ * @returns bounded navigation metadata. Treat shared markers as immutable.
  */
 export function historyIndexFromEvents(
   events: readonly SessionEvent[],
   revision: string,
   maxItems = HISTORY_INDEX_MAX_ITEMS,
+  previous?: SessionHistoryIndex,
 ): SessionHistoryIndex & { revision: string } {
   if (!Number.isSafeInteger(maxItems) || maxItems < 1 || maxItems > HISTORY_INDEX_MAX_ITEMS) {
     throw new RangeError('history index maxItems is outside the supported range')
@@ -95,12 +93,24 @@ export function historyIndexFromEvents(
     const event = events[index] as SessionEvent
     if (event.type === 'turn/start') starts.push({ turn: event.data.turn, startSeq: event.seq, index })
   }
-  const ordinals = sampledOrdinals(starts.length, maxItems)
-  const items: SessionHistoryIndexItem[] = ordinals.map((ordinal) => {
-    const start = starts[ordinal]
-    if (start === undefined) throw new RangeError('history index ordinal is outside the turn list')
-    return turnMarker(events, start, starts[ordinal + 1])
-  })
+  const count = Math.min(maxItems, starts.length)
+  const items: SessionHistoryIndexItem[] = []
+  let cursor = 0
+  for (let i = 0; i < count; i++) {
+    // Sampled ordinals are strictly increasing. A one-marker request selects the first.
+    const ordinal = count === starts.length || count === 1 ? i : Math.round(i * (starts.length - 1) / (count - 1))
+    const start = starts[ordinal] as TurnStart
+    if (previous !== undefined) {
+      let prior = previous.items[cursor]
+      while (prior !== undefined && prior.startSeq < start.startSeq) prior = previous.items[++cursor]
+      // Only a subsequent turn/start seals a range, even when turn/end is already present.
+      if (prior?.startSeq === start.startSeq && prior.endSeq < previous.asOfSeq) {
+        items.push(prior)
+        continue
+      }
+    }
+    items.push(turnMarker(events, start, starts[ordinal + 1]))
+  }
   return {
     revision,
     asOfSeq: events.at(-1)?.seq ?? -1,

@@ -264,7 +264,7 @@ it.skipIf(MODE === 'record')('restores a running turn across a byte cut, warm re
     release.resolve(undefined)
   }
   await load.waitFor()
-  expect(requests.length).toBeLessThanOrEqual(3)
+  expect(requests).toHaveLength(1)
   expect(new Set(requests).size).toBe(requests.length)
   const autoCount = requests.length
   const snapshot = await captureStableAria(page, '[data-history-context]', scaffold.workspaceCwd)
@@ -276,6 +276,12 @@ it.skipIf(MODE === 'record')('restores a running turn across a byte cut, warm re
   expect(await preview.getByText(prompt).count()).toBe(1)
   expect(requests).toHaveLength(autoCount)
   await page.setViewportSize({ width: 760, height: 900 })
+  await page.getByRole('button', { name: 'Stop generating', exact: true }).click()
+  await settled
+  await clock.waitFor({ state: 'detached' })
+  await preview.getByText(prompt, { exact: true }).waitFor()
+  await preview.getByText('Finished 2', { exact: true }).waitFor()
+  const completed = await captureStableAria(page, '[data-history-context]', scaffold.workspaceCwd)
   const control = await load.ariaSnapshot()
   rejectNextPage = true
   await load.click()
@@ -295,12 +301,9 @@ it.skipIf(MODE === 'record')('restores a running turn across a byte cut, warm re
     await row.waitFor()
     expect(await row.count()).toBe(1)
   }
-  expect(await clock.isVisible()).toBe(true)
-  await page.getByRole('button', { name: 'Stop generating', exact: true }).click()
-  await settled
-  await clock.waitFor({ state: 'detached' })
+  expect(await clock.isVisible()).toBe(false)
   expect(await preview.count()).toBe(0)
   expect(log).toEqual({ pageErrors: [], warnings: [] })
   const expected = fileURLToPath(new URL('./snapshots/conversation-elapsed/reentry.expected.md', import.meta.url))
-  await compareOrRefreshGolden(expected, [snapshot, control, failedControl].join('\n'), MODE)
+  await compareOrRefreshGolden(expected, [snapshot, completed, control, failedControl].join('\n'), MODE)
 })

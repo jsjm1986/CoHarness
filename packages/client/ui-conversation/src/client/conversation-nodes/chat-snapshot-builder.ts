@@ -5,7 +5,7 @@ import type {
   ConversationViewBuilder, ConversationViewDefinition, LegacyConversationSlice,
   PartialAssistant, RunningToolCall,
 } from '@deepseek-ai/dsh-client-runtime/client'
-import { sessionRecallLabels, skillInvocationName } from '@deepseek-ai/dsh-client-runtime/client'
+import { sessionRecallLabels, skillInvocationName, threadMessageKind } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ChatNode } from '../contract/chat-nodes.ts'
 import { isRunningTool } from '../contract/chat-nodes.ts'
 import { orderedVisibleChatNodes, ProcessFlowProjector } from './process-groups.ts'
@@ -51,9 +51,12 @@ function turnNavigationItem(
   const user = loaded.find(node => node.kind === 'user' || node.kind === 'steering')
   const anchor = user ?? loaded[0]
   if (anchor === undefined) return undefined
-  const prompt = user === undefined
-    ? ''
-    : preview(user.data.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+  let prompt = ''
+  if (user !== undefined) {
+    const { content, source } = user.data
+    const body = threadMessageKind(source, content) === undefined ? content : content.slice(1)
+    prompt = preview(body.flatMap(block => block.type === 'text' ? [block.text] : []))
+  }
   let response = ''
   for (const node of loaded.toReversed()) {
     if (node.kind !== 'assistant-step') continue

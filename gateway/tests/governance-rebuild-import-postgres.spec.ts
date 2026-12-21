@@ -23,12 +23,13 @@ const historicalDigests = new Map<number | 'verification-160', string>([
   [142, 'fd7049d884dd1df330a4140ab8ffc09bfd0c7af19cb57f6df0afb61839366ef7'],
   [143, '9f441b2c745143ea68d2a7bc9f6457d50570a1e6ab4f36bcf75b77905ada0f93'],
   [159, '5ed230f4baa2e380ea6918073412c75dc015db34c5cd08b69f1f391955cf0f21'],
+  [160, 'ed9892b92b9a3c8962213867a07b1666bdd27963091a74d07e46c0033b2eb65a'],
   ['verification-160', 'c726eea3a97c280d5ebc8b673b9cc04e3ba4732018f89537a22a43e5ef7d6b44'],
   [161, 'c73b3624785439676daf454d0083eb3a2fa7c9cabb19592307d2adfd1ee914f0'],
-  [160, 'ed9892b92b9a3c8962213867a07b1666bdd27963091a74d07e46c0033b2eb65a'],
+  [162, '79f5455523d38760044318af6068fface364fd2e45eb2f65f688d266a545a68c'],
 ])
 
-it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159,160,'verification-160',161,162] as const)('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async historyId=>{
+it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159,160,'verification-160',161,162,163] as const)('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async historyId=>{
   const verification=historyId==='verification-160'
   const sourceVersion=verification?160:historyId
   const checksum=verification?VERIFICATION_160.checksum:undefined
@@ -46,6 +47,8 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
       VALUES($1,'closed-member','Member','/private/old-home') RETURNING id`,[f.org])).rows[0]!.id
     await pool.query(`INSERT INTO harness.memberships(organization_id,user_id,role) VALUES($1,$2,'admin')`,[f.org,member])
     await pool.query(`INSERT INTO harness.password_credentials(user_id,password_hash) VALUES($1,'old-password')`,[member])
+    await pool.query(`INSERT INTO harness.user_preferences(organization_id,user_id,thread_messages_enabled,thread_messages_cross_project,thread_messages_collaborators)
+      VALUES($1,$2,false,true,true)`,[f.org,member])
     await pool.query(`UPDATE harness.instances SET desired_state='running',observed_state='ready' WHERE runtime_id=$1`,[f.runtimeId])
     if(sourceVersion>=161){
       await pool.query(`INSERT INTO harness.user_preferences(organization_id,user_id,locale_preference,coding_view_enabled,coding_view_migrated_at)
@@ -85,6 +88,7 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
     const history=data.manifest.schemaMigrations
     if(sourceVersion>=160){
       const wrong=sourceVersion===161?'4cc363f4e77fc5d846ffdbc8fa98e20f6090455f1064a26208d8aeadeccd2891'
+        :sourceVersion===162?'ee0deebabf155d9ac7c6ae5d7b63376b30c597244729e0d7b022de6e1b20c50b'
         :verification?RESOURCE_160.checksum:VERIFICATION_160.checksum
       const swapped=history.map(row=>row.version===sourceVersion?{...row,checksum:wrong}:row)
       const mismatch={...data.manifest,schemaMigrations:swapped}
@@ -114,6 +118,10 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
     expect((await target.query('SELECT count(*)::int n FROM harness.verification_host_grants')).rows[0]!.n).toBe(0)
     expect((await target.query('SELECT mode FROM harness.cluster_control WHERE organization_id=$1',[f.org])).rows[0].mode).toBe('restoring')
     expect((await target.query('SELECT status FROM harness.users WHERE id=$1',[member])).rows[0].status).toBe('disabled')
+    expect((await target.query(`SELECT thread_messages_enabled,thread_messages_cross_project,thread_messages_collaborators
+      FROM harness.user_preferences WHERE user_id=$1`,[member])).rows[0]).toEqual({
+        thread_messages_enabled:sourceVersion<163,thread_messages_cross_project:sourceVersion>=163,thread_messages_collaborators:sourceVersion>=163,
+      })
     const credentials=(await target.query<{password_hash:string}>('SELECT password_hash FROM harness.password_credentials WHERE user_id=$1',[account])).rows[0]!
     expect(await verifyPassword(credentials.password_hash,password)).toBe(true)
     expect((await target.query('SELECT desired_state,observed_state,runtime_token_hash FROM harness.instances WHERE runtime_id=$1',[f.runtimeId])).rows[0])

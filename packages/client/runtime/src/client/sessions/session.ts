@@ -173,6 +173,7 @@ export class Session implements SessionFace {
   }
   private historyNavigationPromise: Promise<void> | null = null
   private historyNavigationAbortController: AbortController | null = null
+  private historyNavigationRefreshPending = false
   private historyNavigationRefreshTimer: ReturnType<typeof setTimeout> | null = null
   /** Inclusive seq ranges of omitted historical chunks; part of the logical window. */
   private omittedSpans: HistoryOmittedSpan[] = []
@@ -834,7 +835,8 @@ export class Session implements SessionFace {
   captureWarmTail(): WarmTailSnapshot | undefined {
     if (this.openState !== 'open' || this.removed || this.address !== undefined || this.unverifiedWarmSeq !== undefined) return undefined
     const excess = this.events.at(-MAX_WARM_TAIL_EVENTS - 1)
-    const cutSeq = this.running && this.warmBaseSeq !== null && (excess === undefined || excess.seq < this.warmBaseSeq)
+    const retainRecent = this.running || this.historyContext !== undefined
+    const cutSeq = retainRecent && this.warmBaseSeq !== null && (excess === undefined || excess.seq < this.warmBaseSeq)
       ? this.warmBaseSeq : this.initialTailBaseSeq
     const entries: HistoryEntry[] = []
     let trimmedOlder = false
@@ -868,7 +870,7 @@ export class Session implements SessionFace {
       hasMore: this.hasMore || trimmedOlder,
       omittedSpans,
       historyDetail: this.historyDetail,
-      ...(this.running ? { liveHistory: {
+      ...(retainRecent ? { liveHistory: {
         pages: this.liveHistoryPages, bytes: this.liveHistoryBytes,
         ...(cutSeq !== this.initialTailBaseSeq && this.initialTailBaseSeq !== null ? { initialBase: this.initialTailBaseSeq } : {}),
         ...(stale ? {} : { context: this.historyContext }),
@@ -1042,6 +1044,8 @@ export class Session implements SessionFace {
    * @param frame - the routed frame.
    */
   handleMuxEnvelope(rpcId: RpcId, frame: MuxFrame): void {
+    if (this.historyAccessDenied && (frame.type === 'session/queue' || frame.type === 'session/event'
+      || frame.type === 'session/assistant-stream' || frame.type === 'session/subscribed')) return
     switch (frame.type) {
       case 'session/event': {
         if (frame.event.type === 'turn/start') this.projections.observeTime(frame.event.time)
@@ -1135,7 +1139,6 @@ export class Session implements SessionFace {
     this.running = running
     if (running) this.beginLiveHistory()
     else {
-      this.historyContext = undefined
       this.cancelLiveHistory()
       this.scheduleHistoryNavigationRefresh()
     }
@@ -1259,10 +1262,14 @@ export class Session implements SessionFace {
     this.eventSource.replace([], false)
   }
 
+  /** A rejected history read also invalidates delayed data frames until a fresh open. */
+  get historyAccessDenied(): boolean {
+    return this.openError !== null && deniesHistory(this.openError)
+  }
+
   /** Apply a current generation's authoritative read refusal to all history views, buffered frames and cached tails. */
   private withdrawInaccessibleHistory(error: RpcError): boolean {
-    if (error.code !== 'session-not-found' && error.code !== 'collaboration-forbidden'
-      && error.code !== 'subagent-not-found' && error.code !== 'subagent-unauthorized') return false
+    if (!deniesHistory(error)) return false
     this.resetOpenWindow()
     this.liveBuffer = []
     this.subscribedLastSeq = null
@@ -1270,6 +1277,8 @@ export class Session implements SessionFace {
     this.pendingStreamBaseline = undefined
     this.stagedViews.clear()
     this.assistantStream.replace([])
+    this.queueMirror.reset()
+    this.projections.withdraw()
     this.conversation.replaceWindow([], false)
     this.fillPromise = null
     this.historyDetail = 'conversation'
@@ -1330,7 +1339,8 @@ export class Session implements SessionFace {
     if (this.historyNavigationRefreshTimer !== null) return
     this.historyNavigationRefreshTimer = setTimeout(() => {
       this.historyNavigationRefreshTimer = null
-      this.beginHistoryNavigation()
+      if (this.historyNavigationPromise !== null) this.historyNavigationRefreshPending = true
+      else this.beginHistoryNavigation()
     }, HISTORY_INDEX_REFRESH_DELAY_MS)
   }
 
@@ -1356,6 +1366,10 @@ export class Session implements SessionFace {
           return
         }
         const value = response.result.value
+        if (value.asOfSeq < this.historyNavigation.asOfSeq) {
+          this.updateHistoryNavigation({ state: 'ready' })
+          return
+        }
         this.updateHistoryNavigation({
           state: 'ready',
           asOfSeq: value.asOfSeq,
@@ -1374,7 +1388,12 @@ export class Session implements SessionFace {
     })()
     this.historyNavigationPromise = operation
     void operation.finally(() => {
-      if (this.historyNavigationPromise === operation) this.historyNavigationPromise = null
+      if (this.historyNavigationPromise !== operation) return
+      this.historyNavigationPromise = null
+      if (this.historyNavigationRefreshPending) {
+        this.historyNavigationRefreshPending = false
+        if (this.historyNavigation.asOfSeq < (this.windowTailSeq() ?? -1)) this.beginHistoryNavigation()
+      }
     }).catch(() => undefined)
   }
 
@@ -1396,6 +1415,7 @@ export class Session implements SessionFace {
     this.historyNavigationAbortController?.abort()
     this.historyNavigationAbortController = null
     this.historyNavigationPromise = null
+    this.historyNavigationRefreshPending = false
     if (this.historyNavigationRefreshTimer !== null) {
       clearTimeout(this.historyNavigationRefreshTimer)
       this.historyNavigationRefreshTimer = null
@@ -1486,7 +1506,12 @@ export class Session implements SessionFace {
         const page = await this.fetchHistoryPage({ maxMessages: PAGE_MESSAGES }, controller.signal)
         if (generation !== this.openGeneration) return
         if (page !== undefined) {
-          this.installWindow(page.entries, page.hasMore, page.projections, page.omittedSpans, this.lastExecutionRestriction)
+          const base = logicalBaseSeq(page.entries.map(entry => entry.event), page.omittedSpans)
+          if (base !== null && (tailSeq === null || base > tailSeq + 1)) {
+            this.installWindow(page.entries, page.hasMore, page.projections, page.omittedSpans, this.lastExecutionRestriction)
+          } else {
+            this.mergeOverlappingTail(page, tailSeq, base)
+          }
         }
       }
       this.openState = 'open'
@@ -1610,7 +1635,7 @@ export class Session implements SessionFace {
     this.events.push(event)
     this.views.push(view)
     if (tailSeq === null) this.baseSeq = event.seq
-    if (this.historyContext !== undefined && (event.type === 'turn/start' || event.type === 'turn/end')
+    if (this.historyContext !== undefined && event.type === 'turn/start'
       && event.seq > this.historyContext.startSeq) this.historyContext = undefined
     if (hasConversationContent(event)) this.markConversationContent(event.seq)
     if (event.type === 'turn/start') this.firstPromptPendingTurn = false
@@ -1927,10 +1952,10 @@ export class Session implements SessionFace {
   /** A superseded or unverified tail never contributes a preview. */
   private currentHistoryContext(): ConversationSnapshot['historyContext'] {
     const context = this.historyContext
-    if (context === undefined || !this.running || !this.hasMore || this.openState !== 'open' || this.removed
+    if (context === undefined || !this.hasMore || this.openState !== 'open' || this.removed
       || this.unverifiedWarmSeq !== undefined || this.baseSeq <= (context.previous?.startSeq ?? context.startSeq)) return
     const timing = this.projections.values().turnBoundary
-    if (timing?.startSeq === context.startSeq && timing.turn === context.turn && timing.endedAt === undefined) return context
+    if (timing?.startSeq === context.startSeq && timing.turn === context.turn) return context
   }
 
   /** The first turn has no preceding exchange, even when setup events precede its opening. */
@@ -1941,9 +1966,17 @@ export class Session implements SessionFace {
     return this.running && timing?.turn === 1 && timing.endedAt === undefined ? timing.startSeq : undefined
   }
 
+  /** When both turns are readable, spend one page share on process details before yielding to the reader. */
+  private liveHistoryBudget(): number {
+    const context = this.currentHistoryContext()
+    return context?.prompt !== undefined && context.previous?.response !== undefined
+      ? LIVE_HISTORY_BYTES / LIVE_HISTORY_RETAINED_PAGES : LIVE_HISTORY_BYTES
+  }
+
   /** A queued initial check can be satisfied by a reader jump or receipt recovery before its turn. */
   private needsLiveHistory(): boolean {
-    if (this.historyLoadFailed || this.liveHistoryPages >= LIVE_HISTORY_RETAINED_PAGES || this.liveHistoryBytes >= LIVE_HISTORY_BYTES) {
+    if (this.historyLoadFailed || this.liveHistoryPages >= LIVE_HISTORY_RETAINED_PAGES
+      || this.liveHistoryBytes >= this.liveHistoryBudget()) {
       return false
     }
     // A restored full-detail tail without any of its previously read pages would
@@ -2088,7 +2121,7 @@ export class Session implements SessionFace {
     const isCurrent = () => generation === this.openGeneration && !signal.aborted
     const goal = targetSeq ?? this.liveHistoryGoal()
     const maxPages = automatic ? LIVE_HISTORY_RETAINED_PAGES - this.liveHistoryPages : MAX_HISTORY_EXPANSION_PAGES
-    const maxBytes = automatic ? LIVE_HISTORY_BYTES : Infinity
+    const maxBytes = automatic ? this.liveHistoryBudget() : Infinity
     let runningJump = this.running
     let bytes = automatic ? this.liveHistoryBytes : 0
     let beforeSeq = this.baseSeq
@@ -2385,23 +2418,27 @@ export class Session implements SessionFace {
       }
       return
     }
-    const existing = new Set(this.events.map(event => event.seq))
-    const fresh = page.entries
-      .filter(entry => !existing.has(entry.event.seq))
-      .sort((left, right) => left.event.seq - right.event.seq)
+    this.mergeOverlappingTail(page, tailSeq, pageBase)
+  }
+
+  /** A smaller catch-up or a projection-only reply cannot revoke earlier transcript coverage. */
+  private mergeOverlappingTail(page: HistoryPage, tailSeq: number | null, pageBase: number | null): void {
     const appendOnly = tailSeq !== null
-      && fresh.every(entry => entry.event.seq > tailSeq)
+      && (pageBase === null || pageBase >= this.baseSeq)
+      && this.omittedSpans.every(span => pageBase === null || span.endSeq < pageBase)
       && page.omittedSpans.every(span => span.startSeq > tailSeq)
     // A nonempty complete window already contains every predecessor it overlaps.
     const previousHasMore = this.hasMore
-    this.hasMore = page.hasMore && (previousHasMore || tailSeq === null)
+    if (pageBase !== null && pageBase <= this.baseSeq) this.hasMore = page.hasMore && (previousHasMore || tailSeq === null)
     if (this.hasMore && this.historyWindowMode === 'live') this.historyWindowMode = 'tail'
     if (page.projections !== undefined) this.projections.seed(page.projections)
-    this.historyContext = page.projections?.historyContext
+    if (page.projections?.historyContext !== undefined) this.historyContext = page.projections.historyContext
     if (appendOnly) {
       // The ordinary reconnect case: everything missed lies past the tail, so
       // the resident rows keep their node identity and only new rows assemble.
-      for (const entry of fresh) this.appendLive(entry.event, entry.view)
+      for (const entry of page.entries) {
+        if (entry.event.seq > tailSeq) this.appendLive(entry.event, entry.view)
+      }
       this.omittedSpans = [...this.omittedSpans, ...page.omittedSpans]
       if (this.hasMore !== previousHasMore) {
         this.conversation.prepend([], this.hasMore)
@@ -2467,6 +2504,8 @@ export class Session implements SessionFace {
       openState: this.openState,
       openError: this.openError,
       hasMore: this.hasMore,
+      historyCoverage: this.openState !== 'open' ? 'notLoaded'
+        : this.hasMore || this.omittedSpans.length > 0 ? 'partial' : 'complete',
       loadingOlder: this.loadingOlder,
       ...(this.events.length || this.omittedSpans.length ? { historyStartSeq: this.baseSeq } : {}),
       ...(context === undefined ? {} : { historyContext: context }),
@@ -2590,18 +2629,25 @@ export class Session implements SessionFace {
 
   /** Drop omitted spans whose seqs are now present as loaded events. */
   private dropCoveredSpans(): void {
-    this.omittedSpans = this.omittedSpans.filter((span) => {
-      // Count loaded rows inside the span instead of iterating the numeric
-      // interval. A malformed or very old span can be millions of sequence
-      // numbers wide while the actual window contains only a few rows.
-      const expected = span.endSeq - span.startSeq + 1
-      if (!Number.isSafeInteger(expected) || expected > this.events.length) return true
-      let covered = 0
-      for (const event of this.events) {
-        if (event.seq >= span.startSeq && event.seq <= span.endSeq) covered++
+    if (this.omittedSpans.length === 0) return
+    const missing: HistoryOmittedSpan[] = []
+    let index = 0
+    let through = -1
+    for (const span of this.omittedSpans.sort((a, b) => a.startSeq - b.startSeq)) {
+      let start = Math.max(span.startSeq, through + 1)
+      if (start > span.endSeq) continue
+      through = span.endSeq
+      while (index < this.events.length) {
+        const event = this.events[index]
+        if (event === undefined || event.seq > through) break
+        index++
+        if (event.seq < start) continue
+        if (event.seq > start) missing.push({ startSeq: start, endSeq: event.seq - 1 })
+        start = event.seq + 1
       }
-      return covered !== expected
-    })
+      if (start <= through) missing.push({ startSeq: start, endSeq: through })
+    }
+    this.omittedSpans = missing
   }
 }
 
@@ -2632,6 +2678,11 @@ function logicalTailSeq(
 /** Convert one wire history row into the assembler's transport-neutral input. */
 function conversationInput(entry: HistoryEntry): ConversationEventInput {
   return { event: entry.event, view: entry.view }
+}
+
+function deniesHistory(error: RpcError): boolean {
+  return error.code === 'session-not-found' || error.code === 'collaboration-forbidden'
+    || error.code === 'subagent-not-found' || error.code === 'subagent-unauthorized'
 }
 
 /** A generic command row alone remains control-plane content; every other visible Chat Node activates the conversation. */

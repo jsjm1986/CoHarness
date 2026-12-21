@@ -8,7 +8,7 @@ import type { PostgresRuntimeContext } from './postgres/runtime-context.ts'
 import type { RuntimeCredentialSubject } from './runtime-api.ts'
 import type { UserRow } from './auth.ts'
 import { transaction } from './postgres/database.ts'
-import { publicationDigest, type PersonalNodeIndex } from './personal-index.ts'
+import { publicationDigest, type PersonalMembership, type PersonalNodeIndex } from './personal-index.ts'
 import { getProjectContentBinding, NodeContentUnavailable, type NodeContentBinding, type NodeContentStore } from './node-content-store.ts'
 import { lockAdministrator } from './postgres/administrator-authority.ts'
 import { CollaborationDeniedError } from './collaboration.ts'
@@ -212,8 +212,8 @@ export class PostgresWorkspaceCatalog {
     return { runtimeId,items:[],workspaces:items,indexed:data !== undefined,nextCursor:null }
   }
 
-  /** Recheck a captured personal composer by exact owner, computer, Runtime and Session, including current archive state. */
-  async writablePersonalSession(userId: number, runtimeId: RuntimeId, sessionId: string): Promise<boolean> {
+  /** Recheck a captured personal composer by exact owner, computer, Runtime and Session. Root-only callers exclude inherited subagent sessions from the legacy store. */
+  async writablePersonalSession(userId: number, runtimeId: RuntimeId, sessionId: string, rootOnly = false): Promise<boolean> {
     const check = async () => (await this.context.pool.query<{ promoted: boolean; legacy: boolean }>(`SELECT p.runtime_id IS NOT NULL promoted,
       CASE WHEN p.runtime_id IS NULL THEN (r.id IS NOT NULL OR EXISTS(SELECT FROM harness.runtime_workspace_catalog c
         CROSS JOIN LATERAL jsonb_array_elements(c.conversations) e WHERE c.organization_id=a.organization_id AND c.runtime_id=a.id
@@ -227,14 +227,68 @@ export class PostgresWorkspaceCatalog {
         AND u.status='active' AND u.deleted_at IS NULL AND harness.computer_use_allowed(a.organization_id,u.id,a.node_id)
         AND ($6::uuid IS NULL OR harness.entry_node_visible(a.organization_id,$6,a.node_id))
         AND (r.id IS NULL OR r.creator_user_id=u.id AND r.project_id IS NULL AND r.status='active' AND r.closed_at IS NULL)
+        AND (NOT $7::boolean OR r.id IS NULL OR r.id=r.root_session_id)
         AND NOT EXISTS(SELECT FROM harness.conversation_archive_records d WHERE d.organization_id=a.organization_id AND d.runtime_id=a.id
           AND d.root_session_id=coalesce(r.root_session_id,$5) AND (d.state IN ('trash','purged') OR d.restored_at IS NULL))`,
-    [this.context.organizationId,this.context.nodeId,runtimeId,userId,sessionId,this.entryNodeId ?? null])).rows[0]
+    [this.context.organizationId,this.context.nodeId,runtimeId,userId,sessionId,this.entryNodeId ?? null,rootOnly])).rows[0]
     const before = await check()
     if (!before?.promoted) return before?.legacy === true
     if (!this.local) throw new NodeContentUnavailable()
     const found = await this.local.contains({organizationId:this.context.organizationId,nodeId:this.context.nodeId,runtimeId,userId},sessionId)
     return found && (await check())?.promoted === true
+  }
+
+  /**
+   * Compare already authorized personal roots with one batch read at the current placement.
+   * @param userId - authenticated personal owner.
+   * @param runtimeId - exact local allocation.
+   * @param source - writable root in this allocation.
+   * @param candidates - bounded page of authorized targets or one recipient.
+   * @returns the peers in the same unique Workspace. Unassigned roots must share a working directory.
+   */
+  async personalThreadPeers(userId: number, runtimeId: RuntimeId, source: string, candidates: string[]): Promise<Set<string>> {
+    const ids = [source, ...candidates]
+    const { organizationId, nodeId } = this.context
+    const read = async () => (await this.context.pool.query<{ promoted: boolean; rows: PersonalMembership[] }>(`
+      SELECT p.runtime_id IS NOT NULL promoted,CASE WHEN p.runtime_id IS NULL THEN (
+        WITH published AS MATERIALIZED (
+          SELECT v->>'sessionId' session,v->>'cwd' cwd,(v->>'sshTarget')::bigint ssh FROM jsonb_array_elements(c.conversations) v
+          WHERE v->>'sessionId'=ANY($5::text[])
+        ), roots AS (
+          SELECT * FROM published UNION ALL
+          SELECT r.id,r.cwd,r.ssh_target_id FROM harness.conversation_sessions r WHERE r.organization_id=a.organization_id AND r.runtime_id=a.id
+            AND r.creator_user_id=u.id AND r.id=r.root_session_id AND r.id=ANY($5::text[])
+            AND NOT EXISTS(SELECT FROM published WHERE session=r.id)
+        ), assignments AS (
+          SELECT v.session,w->>'workspaceId' workspace FROM jsonb_array_elements(c.items) w
+          CROSS JOIN LATERAL jsonb_array_elements_text(w->'sessionIds') v(session) WHERE v.session=ANY($5::text[])
+        )
+        SELECT COALESCE(jsonb_agg(scoped),'[]'::jsonb) FROM (
+          SELECT session,cwd,ssh "sshTarget",MIN(workspace) workspace FROM roots LEFT JOIN assignments USING(session)
+          GROUP BY session,cwd,ssh HAVING COUNT(DISTINCT workspace)<=1) scoped
+      ) END rows
+      FROM harness.runtime_environments a JOIN harness.users u ON u.id=a.owner_id AND u.organization_id=a.organization_id
+      LEFT JOIN harness.personal_directory_placement p ON p.organization_id=a.organization_id AND p.runtime_id=a.id AND p.node_id=a.node_id AND p.owner_id=u.id
+      LEFT JOIN harness.runtime_workspace_catalog c ON c.organization_id=a.organization_id AND c.runtime_id=a.id AND p.runtime_id IS NULL
+      WHERE a.organization_id=$1 AND a.node_id=$2 AND a.id=$3 AND a.owner_kind='user' AND a.retired_at IS NULL
+        AND u.public_id=$4 AND harness.computer_use_allowed(a.organization_id,u.id,a.node_id)`,
+    [organizationId, nodeId, runtimeId, userId, ids])).rows[0]
+    const current = await read()
+    if (!current) throw new CollaborationDeniedError('forbidden')
+    let rows = current.rows
+    if (current.promoted) {
+      if (!this.local) throw new NodeContentUnavailable()
+      rows = await this.local.memberships({ organizationId, nodeId, runtimeId, userId }, ids)
+      if (!(await read())?.promoted) throw new CollaborationDeniedError('forbidden')
+    }
+    const groups = new Map(rows.map(row => [row.session, row]))
+    const origin = groups.get(source)
+    if (!origin || (origin.workspace === null && !origin.cwd)) return new Set()
+    return new Set(candidates.filter((id) => {
+      const row = groups.get(id)
+      return row !== undefined && row.sshTarget === origin.sshTarget && row.workspace === origin.workspace
+        && (origin.workspace !== null || origin.cwd === row.cwd)
+    }))
   }
 
   /** A collaborative composer needs a live, unarchived inherited root at its exact published storage location. */

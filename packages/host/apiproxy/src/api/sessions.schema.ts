@@ -311,7 +311,7 @@ const historyExcerpt = z.object({
 const historyContextSchema = z.object({
   turn: historyPosition,
   startSeq: historyPosition,
-  prompt: historyExcerpt.optional(),
+  prompt: historyExcerpt.extend({ rpcId: rpcIdSchema.optional() }).optional(),
   previous: z.object({
     turn: historyPosition,
     startSeq: historyPosition,
@@ -418,10 +418,20 @@ export const sessionPromptRequestSchema = z.object({
   { message: 'durable prompt admission requires a bounded requestId' })
 
 /** Receipt lookup for one immutable browser intent in the authenticated Session. */
-export const sessionPromptStatusRequestSchema = z.object({ sessionId: sessionIdSchema, requestId: rpcIdSchema.refine(id => id.length > 0 && id.length <= 256), confirmInput: z.literal(true).optional() }) satisfies z.ZodType<Wire<RequestPayload<'session.promptStatus'>>>
+export const sessionPromptStatusRequestSchema = z.object({
+  sessionId: sessionIdSchema, requestId: rpcIdSchema.refine(id => id.length > 0 && id.length <= 256),
+  confirmInput: z.literal(true).optional(),
+  watch: z.strictObject({ timeoutMs: z.int().min(0).max(120_000), afterCursor: z.string().max(128).optional() }).optional(),
+}).refine(value => !value.watch || !value.confirmInput && /^thread-message-NEW_TASK-[a-f0-9]{64}$/u.test(value.requestId)) satisfies z.ZodType<Wire<RequestPayload<'session.promptStatus'>>>
 
 /** A positive receipt represents a flushed input. */
-export const sessionPromptStatusValueSchema = z.object({ state: z.enum(['accepted', 'unknown']), inputProof:z.string().regex(/^[a-f0-9]{64}$/u).optional() }) satisfies z.ZodType<Wire<ResponseValue<'session.promptStatus'>>>
+export const sessionPromptStatusValueSchema = z.object({
+  state: z.enum(['accepted', 'unknown']), inputProof: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+  progress: z.strictObject({
+    status: z.enum(['queued', 'running', 'approval', 'input', 'completed', 'failed', 'interrupted']),
+    cursor: z.string().min(1).max(128),
+  }).optional(),
+}) satisfies z.ZodType<Wire<ResponseValue<'session.promptStatus'>>>
 
 /** session.prompt response value. */
 export const sessionPromptValueSchema = z.object({

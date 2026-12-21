@@ -562,7 +562,7 @@ describe('Focused Chat disclosures', () => {
     historyStartSeq: 23,
     historyContext: {
       turn: 3, startSeq: 20,
-      prompt: { seq: 21, text: 'Current question' },
+      prompt: { seq: 21, text: 'Current question', rpcId: RpcId('recovering') },
       previous: {
         turn: 2, startSeq: 10, endSeq: 15,
         prompt: { seq: 11, text: 'Earlier question' },
@@ -604,7 +604,7 @@ describe('Focused Chat disclosures', () => {
 
   it('keeps the transcript echo until the durable prompt is resident and excludes stale context', () => {
     const h = clippedHarness()
-    const requestId = RpcId('recovering')
+    const requestId = clipped.historyContext.prompt.rpcId
     const echo = { requestId, placement: 'transcript' as const, time: 1, text: 'Current question', images: [] }
     act(() => { h.set({ pendingSubmissions: [echo] }) })
     const view = render(<h.ChatView {...h.props} />)
@@ -616,8 +616,76 @@ describe('Focused Chat disclosures', () => {
     expect(view.getAllByText('Current question')).toHaveLength(1)
     act(() => { h.set({ historyContext: { ...clipped.historyContext, startSeq: 19 } }) })
     expect(view.container.querySelector('[data-history-context]')).toBeNull()
-    act(() => { h.set({ ...clipped, running: false, pendingSubmissions: [] }) })
+    act(() => { h.set({ ...clipped, running: false, pendingSubmissions: [], hasMore: false }) })
     expect(view.container.querySelector('[data-history-context]')).toBeNull()
+  })
+
+  it('keeps a clipped prompt alongside a different submission even when their text is identical', () => {
+    const h = clippedHarness()
+    const echo = { requestId: RpcId('follow-up'), placement: 'transcript' as const, time: 1, text: 'Current question', images: [] }
+    h.set({ chat: h.chat, pendingSubmissions: [echo] })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.getByText('本轮提问预览')).toBeTruthy()
+    expect(view.getAllByText('Current question')).toHaveLength(2)
+    act(() => { h.set({ chat: h.chat, pendingSubmissions: [] }) })
+    expect(view.getAllByText('Current question')).toHaveLength(1)
+  })
+
+  it.each(['status', 'projection'])('retains the clipped exchange when %s settles first and a page is late', async (first) => {
+    const h = clippedHarness()
+    h.set({ chat: h.chat, loadingOlder: true })
+    const view = render(<h.ChatView {...h.props} />)
+    const close = () => { act(() => { h.set({ chat: clippedChat(true), running: false }) }) }
+    const project = () => {
+      h.props.useProjection = timingSeat({ turn: 3, startSeq: 20 as never, startedAt: 1, endedAt: 25, totalMs: 24 })
+      view.rerender(<h.ChatView {...h.props} />)
+    }
+    const exchange = () => {
+      for (const text of ['Current question', 'Earlier question', 'Earlier answer']) {
+        expect(view.getAllByText(text)).toHaveLength(1)
+      }
+    }
+    if (first === 'status') close()
+    else project()
+    exchange()
+    if (first === 'status') project()
+    else close()
+    exchange()
+    expect(view.container.querySelector('[data-running-elapsed]')).toBeNull()
+    act(() => { h.set({ chat: clippedChat(true), loadingOlder: false }) })
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '补齐本轮' })) })
+    expect(h.loadHistoryUntil).toHaveBeenCalledExactlyOnceWith(20)
+    act(() => { h.set({ historyStartSeq: 11, nodes: [
+      user(11, 'Earlier question'), assistant(14, 'Earlier answer', 2), user(21, 'Current question'),
+    ] }) })
+    expect(view.container.querySelector('[data-history-context]')).toBeNull()
+    exchange()
+  })
+
+  it('can recover the previous opening from the authorized excerpt when the turn index is absent', async () => {
+    const h = clippedHarness()
+    const view = render(<h.ChatView {...h.props} />)
+    const previous = view.getByRole('button', { name: '跳转到第 2 轮' })
+    fireEvent.focus(previous)
+    expect(view.getByRole('tooltip').textContent).toBe('Earlier questionEarlier answer')
+    await act(async () => { fireEvent.click(previous) })
+    expect(h.loadHistoryUntil).toHaveBeenCalledExactlyOnceWith(10)
+    h.props.useProjection = timingSeat({ turn: 4, startSeq: 26 as never, startedAt: 26, totalMs: 24 })
+    view.rerender(<h.ChatView {...h.props} />)
+    expect(view.container.querySelector('[data-history-context]')).toBeNull()
+    expect(view.queryByRole('button', { name: '跳转到第 2 轮' })).toBeNull()
+  })
+
+  it('uses the supplied turn positions even when neither opening has a text preview', async () => {
+    const h = clippedHarness()
+    h.set({
+      chat: h.chat,
+      historyContext: { turn: 3, startSeq: 20, previous: { turn: 2, startSeq: 10, endSeq: 15 } },
+    })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.container.querySelector('[data-history-context]')).toBeNull()
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '跳转到第 3 轮' })) })
+    expect(h.loadHistoryUntil).toHaveBeenCalledExactlyOnceWith(20)
   })
 
   it('retries an indexed partial turn and acknowledges the jump only at the actual prompt', async () => {
@@ -1402,6 +1470,31 @@ describe('ChatView', () => {
     expect(branchButtons[0]!.getAttribute('aria-disabled')).toBeNull()
     fireEvent.click(branchButtons[0]!)
     expect(h.forkAt).toHaveBeenCalledWith(3)
+  })
+
+  it.each(['MESSAGE', 'NEW_TASK'] as const)('shows only the %s body in pending and loaded messages and turn previews', (kind) => {
+    const rpcId = RpcId(`thread-message-${kind}-delivery`)
+    const header = '【来自其他对话】Message'
+    const text = 'Check the build'
+    const content = [{ type: 'text', text: header }, { type: 'text', text }] as const
+    const label = kind === 'MESSAGE' ? zh['message.fromAgent'] : zh['message.fromChat']
+    const h = makeHarness({ queue: [{
+      id: 'pending' as never, messageId: 'message' as never, placement: 'steering', content, rpcId, preview: text, text: null,
+    }] })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.getByText(label)).toBeTruthy()
+    expect(view.getByText(text)).toBeTruthy()
+    expect(view.container.textContent).not.toContain(header)
+
+    const first = { ...user(1, 'First'), turn: 1 }
+    const next = { ...user(11, text, { kind: 'user', rpcId }), turn: 2, content }
+    const chat = chatSnapshotFixture({ nodes: [first, next], turnStarts: new Map([[1, 0], [2, 10]]) })
+    act(() => { h.set({ queue: [], chat: new ChatSnapshotBuilder().replace({ nodes: chat.nodes.values(), timeline: chat.timeline }) }) })
+    expect(view.getByText(label)).toBeTruthy()
+    expect(view.getByText(text)).toBeTruthy()
+    fireEvent.focus(view.getByRole('button', { name: '跳转到第 2 轮' }))
+    expect(view.getByRole('tooltip').textContent).toBe(text)
+    expect(view.container.textContent).not.toContain(header)
   })
 
   it('keeps a later pending occurrence visible when it reuses a durable MessageId', () => {

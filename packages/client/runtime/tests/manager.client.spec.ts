@@ -277,6 +277,32 @@ describe('list lifecycle', () => {
     expect(manager.getListSnapshot().items.find(item => item.sessionId === S1)?.title).toBeUndefined()
   })
 
+  it('drops stale list and mux projections after access loss until the Session reopens', async () => {
+    const api = new FakeApiClient()
+    const manager = new SessionManager(api, fakeRemote(api))
+    const session = manager.get(S1)
+    const list = deferred<Awaited<ReturnType<FakeApiClient['onList']>>>()
+    api.onList = () => list.promise
+    const refresh = manager.refreshList()
+    api.onHistory = async () => err({ code: 'session-not-found', message: 'gone', details: { sessionId: S1 } })
+    await session.open()
+    list.resolve(ok({ items: [{ ...summary(S1), projections: { asOfSeq: 8, values: { title: 'stale' } } }] as never[] }))
+    await refresh
+    const push = (title: string) => {
+      manager.handleMuxEnvelope({
+        rpcId: 'title' as never, payload: { type: 'session/projection', sessionId: S1, key: 'title', value: title, seq: 9 } as never,
+      })
+    }
+    expect(session.projections.get('title')).toBeUndefined()
+    push('late')
+    expect(session.projections.get('title')).toBeUndefined()
+    api.onHistory = async () => ok({ events: [], hasMore: false })
+    await session.open()
+    push('fresh')
+    expect(session.projections.get('title')).toBe('fresh')
+    manager.dispose()
+  })
+
   it('seeds cold titles from the list rows\' projections block under higher-seq-wins', async () => {
     const api = new FakeApiClient()
     const manager = new SessionManager(api, fakeRemote(api))

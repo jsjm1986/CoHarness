@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/session/thread-messaging/README.md
+document:
+  en: b65c6a57e4205a9d9ea0b5a41251213eaae6f57f
+  zh: 5e88a6b85496c2e8b84ec95f42cf0b46abf2ad7c
+/:
+  en: 52c542570b107a92
+  zh: 46f0c438f6057a7b
+/deepseek-ai-dsh-thread-messaging:
+  en: d472bc2d44432498
+  zh: d9264538946d71c4
+/deepseek-ai-dsh-thread-messaging/summary:
+  en: 4b6ed5cd43e055f0
+  zh: a0c7e2c1e43c59bb
+/deepseek-ai-dsh-thread-messaging/table-of-contents:
+  en: 76368b6b1da79c80
+  zh: ddafa933c150c4d1
+/deepseek-ai-dsh-thread-messaging/use-this-package:
+  en: 24b06f030db4fd35
+  zh: dac94e5474d5a0a0
+/deepseek-ai-dsh-thread-messaging/understand-the-implementation:
+  en: d1743b3b5a00f59d
+  zh: d058c419cfd64273
+/deepseek-ai-dsh-thread-messaging/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-thread-messaging/model-experience/tool-schema-and-delivery:
+  en: 95560edc17c03cb2
+  zh: 6c5c4284ed6e0b24
+/deepseek-ai-dsh-thread-messaging/model-experience/tool-schema-and-delivery/what-the-model-sees:
+  en: 92ab1dbd79ccc87d
+  zh: 2a7f6f01c94c7087
+/deepseek-ai-dsh-thread-messaging/model-experience/tool-schema-and-delivery/token-effect:
+  en: c99c62fe110130c0
+  zh: b48116d0b2b70532
+/deepseek-ai-dsh-thread-messaging/model-experience/tool-schema-and-delivery/kv-cache-effect:
+  en: 3da36572cfc58853
+  zh: 2947ddfc31e7a746
+/deepseek-ai-dsh-thread-messaging/known-limitations-and-deferred-work:
+  en: d24020f91fb59811
+  zh: 07df0f1ba8e67afd
+/deepseek-ai-dsh-thread-messaging/known-limitations-and-deferred-work/dev-note:
+  en: 324d63e9e07ae7a9
+  zh: daab389b6bd74071

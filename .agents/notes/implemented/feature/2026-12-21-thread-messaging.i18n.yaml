@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-21-thread-messaging.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-21-thread-messaging.md
+document:
+  en: a537532a8e4108a657b074e081482b9683c655d6
+  zh: 3910260edc656967cc4befbe7328c788296623a2
+/agent-note-deliver-cross-chat-messages-through-the-destination-inbox:
+  en: 3495decd27292131
+  zh: 3acf83ac6cd2f401
+/agent-note-deliver-cross-chat-messages-through-the-destination-inbox/problem:
+  en: cfdb736ba0a7d220
+  zh: 7db774f882843521
+/agent-note-deliver-cross-chat-messages-through-the-destination-inbox/decision:
+  en: 61a92511aa374366
+  zh: b57c7c602fb1fe4d
+/agent-note-deliver-cross-chat-messages-through-the-destination-inbox/alternatives-considered:
+  en: 557b664095be44c4
+  zh: 2bec05b3f367b852
+/agent-note-deliver-cross-chat-messages-through-the-destination-inbox/consequences:
+  en: d97579420434099f
+  zh: 16c37a4893ed1992

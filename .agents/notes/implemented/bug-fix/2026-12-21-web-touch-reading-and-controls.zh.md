@@ -13,6 +13,7 @@ Status: implemented
 [交付卡片](../../../../packages/client/ui-deliverables/src/client/Deliverables.module.css)为操作区单独预留一列。标题栏换行时，文件选择器和审阅按钮仍保留触控尺寸。新增和删除行数分别采用主题中的成功和错误文字颜色。
 
 [轮次导航栏](../../../../packages/client/ui-conversation/src/client/chat/TurnNavigator.tsx)根据主要指针类型确定行距。绘制、指针定位和将当前轮次滚动到可见区域都使用这一行距。触屏上每个按钮直接接收点按，导航栏为宽度调节柄留出空间。[展开的上下文](../../../../packages/client/ui-conversation/src/client/chat/ContextInjectionRow.module.css)按输入区实测遮挡高度设置高度上限与底部滚动边距。
+
 切换模型时，选中行可能已经被禁用，仍保留为零的 tabIndex。每次按 Tab 时，对话框都会重新确定可循环聚焦的首尾控件，跳过禁用控件和 tabIndex 为负的控件。请求期间和请求完成后，键盘焦点都留在设置面板内。
 
 ## Alternatives considered

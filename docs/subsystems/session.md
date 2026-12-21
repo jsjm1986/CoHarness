@@ -1229,6 +1229,23 @@ Types: [CreateSessionOptions](persistence.md) · [PrepareSessionOptions](persist
 
 Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
 
+<a id="ctxthreadmessages--threadmessaging"></a>
+
+### `ctx.threadMessages` — `ThreadMessaging`
+
+One host-wide registration. No session subscription, timer or directory read runs on startup.
+
+```ts cordis-catalog
+/**
+ * Manage the caller's chat collaboration switches.
+ * @param request - a browser operation scoped to the current authenticated transport.
+ * @returns effective account settings.
+ */
+@Remote('request') async request(request: ThreadMessageRequest): Promise<ThreadMessageResult>
+```
+
+Source: [`packages/session/thread-messaging/src/index.ts`](../../packages/session/thread-messaging/src/index.ts)
+
 <a id="session-events"></a>
 
 ### `session/*` events

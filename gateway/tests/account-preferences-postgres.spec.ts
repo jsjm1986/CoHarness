@@ -58,6 +58,30 @@ describePg('PostgreSQL account preference authority', () => {
     }
   }
 
+  it('reads eligible thread message defaults without writes and imports display settings on first change', async () => {
+    const f = await fixture(), store = new PostgresAccountPreferencesService(f.context, f.cfg)
+    try {
+      const directory = join(f.cfg.usersRoot, f.user.username, 'dsh')
+      await mkdir(directory, { recursive: true })
+      await writeFile(join(directory, 'settings.yaml'), 'ui-settings:\n  enabled: false\n')
+      expect(await store.threadMessageSettings([f.user.id, f.user.id + 1])).toEqual(new Map([[f.user.id,
+        { enabled: true, crossProject: false, collaborators: false }]]))
+      expect(await f.state()).toEqual([])
+      const settings = { enabled: false, crossProject: true, collaborators: true }
+      await Promise.all([
+        store.setThreadMessageSettings(f.user, 'enabled', false),
+        store.setThreadMessageSettings(f.user, 'collaborators', true),
+      ])
+      expect(await store.setThreadMessageSettings(f.user, 'crossProject', true)).toEqual(settings)
+      expect(await f.state()).toMatchObject([{ record: { coding_view_enabled: false, coding_view_migrated_at: expect.any(String) } }])
+      await store.mutate(f.user, { namespace: 'ui-settings', field: 'enabled', operation: 'set', value: true })
+      expect(await store.threadMessageSettings([f.user.id])).toEqual(new Map([[f.user.id, settings]]))
+      await pool.query("UPDATE harness.memberships SET status='disabled' WHERE user_id=$1", [f.internal])
+      expect(await store.threadMessageSettings([f.user.id])).toEqual(new Map())
+      await expect(store.setThreadMessageSettings(f.user, 'enabled', true)).rejects.toMatchObject({ code: 'forbidden' })
+    } finally { await f.close() }
+  })
+
   for (const operation of ['describe', 'mutate'] as const) {
     it.each(['disabled-account', 'deleted-account', 'disabled-membership', 'missing-membership', 'disabled-organization', 'current'] as const)(`${operation} checks current authority after checkout: %s`, async change => {
       const f = await fixture(), reader = createPostgresPool(databaseUrl!, { max: 1 })

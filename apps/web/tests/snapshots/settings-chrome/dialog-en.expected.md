@@ -13,6 +13,9 @@
     - button "Agent presets":
       - img
       - text: Agent presets
+    - button "Cross-chat messaging":
+      - img
+      - text: Cross-chat messaging
     - button "Archived sessions":
       - img
       - text: Archived sessions

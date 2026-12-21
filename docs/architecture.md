@@ -137,13 +137,13 @@ The session log is the source of the context the model sees. `deriveMessages()` 
 
 A **seam** is a swappable capability with three roles: a **Service Definition** declaring the interface, a **Service Provider** implementing it, and a **Consumer** using it, commonly a model-facing tool. A package may combine roles, but one role alone is not a seam; adding a capability means designing all three ([capability graph](capability-seams.md)).
 
-Seams are why one provider swap changes the whole product. Filesystem and subprocess providers share one execution world, so pointing them at a remote sandbox moves Bash, PTY, and LSP with them, with no provider forks. [Subagent providers](subsystems/subagent.md) vary just as widely behind one interface, from a fresh child agent to a delegated turn in another product.
+Filesystem and subprocess providers share one execution world, so pointing them at a remote sandbox moves Bash, PTY, and LSP with them, with no provider forks. [Subagent providers](subsystems/subagent.md) vary just as widely behind one interface, from a fresh child agent to a delegated turn in another product.
 
 [Experimental Agent Teams](subsystems/agent-team.md) is a private opt-in coordination seam on `ctx.agentTeams`, with a durable roster, task board, and mailbox layered over continuable subagents.
 
 ## Browser presentation
 
-The Host folds `turn/start` and `turn/end` into [turn timing](../packages/core/agent-loop/README.md). The browser advances the clock locally. A clipped history tail can include [read-only excerpts](../packages/host/apiproxy/README.md) while older messages load.
+Hosts derive [turn timing](../packages/core/agent-loop/README.md) from `turn/start` and `turn/end`. Browsers update elapsed time locally and show [read-only excerpts](../packages/host/apiproxy/README.md) while loading clipped history.
 
 The [client runtime](../packages/client/runtime/README.md) retains the current Session plus an explicit staged set, sharing one connection and bounded history windows. The [conversation plugin](../packages/client/ui-conversation/README.md) owns Session rendering and provides a root-scoped viewport capability; the optional [Workspace workbench](../packages/client/ui-workbench/README.md) composes up to four panes through its slots. Its account catalog is ACL-filtered and starts target runtimes lazily through the SessionRuntimePool, so each pane keeps an independent principal, event stream, and scope resources. Pane selection changes browser viewing state, while Session logs, model requests, sandbox policy, and Collaboration authorization retain their existing owners.
 

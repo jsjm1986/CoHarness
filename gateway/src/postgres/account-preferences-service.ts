@@ -27,6 +27,7 @@ import {
   normalizeAccountPreferenceMutation,
 } from '../account-preferences.ts'
 import type { GatewayConfig } from '../config.ts'
+import type { ThreadMessageSettings } from '../thread-messages.ts'
 import { transaction } from './database.ts'
 import type { PostgresRuntimeContext } from './runtime-context.ts'
 import { lockActiveAccount, type ActiveAccount } from './account-authority.ts'
@@ -283,6 +284,47 @@ export class PostgresAccountPreferencesService implements GatewayAccountPreferen
     return transaction(this.context.pool, async (client) => {
       const account = await lockActiveAccount(client, this.context, user.id)
       return viewOf(await this.ensureRow(client, account))
+    })
+  }
+
+  /**
+   * Read permissions in one query without importing unrelated settings on a directory lookup.
+   * @param publicIds - authenticated actor or creators of already visible conversations.
+   * @returns current choices keyed by public id, omitting ineligible accounts.
+   */
+  async threadMessageSettings(publicIds: readonly number[]): Promise<Map<number, ThreadMessageSettings>> {
+    const result = await this.context.pool.query<ThreadMessageSettings & { id: string }>(`SELECT u.public_id::text id,
+      COALESCE(p.thread_messages_enabled,true) enabled,
+      COALESCE(p.thread_messages_cross_project,false) "crossProject",
+      COALESCE(p.thread_messages_collaborators,false) collaborators
+      FROM harness.users u JOIN harness.organizations o ON u.organization_id=o.id AND o.status='active'
+      JOIN harness.memberships m ON m.organization_id=u.organization_id AND m.user_id=u.id AND m.status='active'
+      LEFT JOIN harness.user_preferences p ON p.organization_id=u.organization_id AND p.user_id=u.id
+      WHERE u.organization_id=$1 AND u.public_id=ANY($2::bigint[]) AND u.status='active' AND u.deleted_at IS NULL`,
+    [this.context.organizationId, publicIds])
+    return new Map(result.rows.map(({ id, ...settings }) => [Number(id), settings]))
+  }
+
+  /**
+   * Import existing account preferences before creating a row for a first explicit choice.
+   * @param user - account verified by a current browser principal.
+   * @param field - the one switch edited by the caller.
+   * @param value - its requested state. Other switches retain their latest committed values.
+   * @returns settings committed for that account.
+   */
+  async setThreadMessageSettings(user: UserRow, field: keyof ThreadMessageSettings, value: boolean): Promise<ThreadMessageSettings> {
+    return transaction(this.context.pool, async client => {
+      const account = await lockActiveAccount(client, this.context, user.id)
+      await this.ensureRow(client, account)
+      const result = await client.query<ThreadMessageSettings>(`UPDATE harness.user_preferences SET
+        thread_messages_enabled=CASE WHEN $3='enabled' THEN $4 ELSE thread_messages_enabled END,
+        thread_messages_cross_project=CASE WHEN $3='crossProject' THEN $4 ELSE thread_messages_cross_project END,
+        thread_messages_collaborators=CASE WHEN $3='collaborators' THEN $4 ELSE thread_messages_collaborators END,
+        revision=revision+1,updated_at=now() WHERE organization_id=$1 AND user_id=$2
+        RETURNING thread_messages_enabled enabled,thread_messages_cross_project "crossProject",thread_messages_collaborators collaborators`,
+      [this.context.organizationId, account.id, field, value])
+      if (result.rows[0] === undefined) throw new Error('thread message settings update returned no row')
+      return result.rows[0]
     })
   }
 

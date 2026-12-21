@@ -923,7 +923,7 @@ export class SessionManager {
           // from overwriting a newer push frame or tail baseline.
           for (const s of result.value.items) {
             const block = s.projections
-            if (block === undefined) continue
+            if (block === undefined || this.sessions.get(s.sessionId)?.historyAccessDenied) continue
             const store = this.projectionStore(s.sessionId)
             const values = block.values as Record<string, unknown>
             for (const key of Object.keys(values)) store.apply(key, values[key], block.asOfSeq)
@@ -1226,6 +1226,7 @@ export class SessionManager {
       }
     }
     if (frame.type === 'session/projection') {
+      if (this.sessions.get(frame.sessionId)?.historyAccessDenied) return
       // Finished host-computed value: land it in the resident store whether or
       // not the Session is instantiated (list rows read the 'title' key).
       // Frame-batched like the store's own per-key channel: projections arrive

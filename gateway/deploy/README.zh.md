@@ -203,7 +203,7 @@ RELEASE_NAME=coharness-REVISION
 
 激活会拒绝仍在运行的 Gateway、留存的 release Runtime 进程或无法读取的进程清单。控制器持有激活锁，对照候选携带的迁移文件核对治理库的实时版本和校验和，再切换 `current`。已应用的记录与迁移序列前缀一致时，候选可在启动时执行后续向前迁移。配置的[节点内容卷](node-content/README.zh.md)须事先与其单独的迁移序列完全一致。通过检查后启用并启动已注册的 Gateway，再核对精确 release、PID 和 cwd。
 
-治理库停在任一版本的 160 时，激活前须在[维护窗口内显式升级](postgres/README.zh.md)。回退包也必须能核验相同的 162 账本。
+治理库停在任一版本的 160 时，激活前须在[维护窗口内显式升级](postgres/README.zh.md)。回退包也必须能核验相同的 163 账本。
 
 使用[仅含推送迁移的治理库](../../docs/upgrade-guide/v0.2.1-rc.1.coharness.1/push-migration-lineage/guide.zh.md)的部署须在激活前完成协调迁移。
 

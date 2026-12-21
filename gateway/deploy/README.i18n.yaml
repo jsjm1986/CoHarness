@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/deploy/README.md
 document:
-  en: a98ecd95a995d7d334c1de4e743baabac0266471
-  zh: 14e4643e3fd71da66fed2ead45aa93540524a313
+  en: 3ea0611709c767b765eb7a50ab6fb8addaf17f09
+  zh: 527d913df3a9fccb5eb5dde19c2543cb6d8b2fd5
 /production-deployment-runbook:
   en: bab9204fe333e354
   zh: dda096b4b8c30c4b
@@ -33,8 +33,8 @@ document:
   en: 6381007832bdb568
   zh: 6e4727e1fad60137
 /production-deployment-runbook/macos-variant-launchd-tunnel-entry:
-  en: 192a813fe114c43c
-  zh: bc1685ffb77e9d23
+  en: 49dd9a4301524fcc
+  zh: 6fc679a790764c66
 /production-deployment-runbook/upgrades-and-backup:
   en: 4c6a963ec9d3a868
   zh: eb865d6939e8d8ba

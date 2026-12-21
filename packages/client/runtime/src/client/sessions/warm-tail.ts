@@ -145,9 +145,9 @@ export class WarmTailCache {
     if (!entry.stale && event.seq === nextExpected && entry.entries.length < MAX_WARM_TAIL_EVENTS) {
       entry.entries.push(view === undefined ? { event } : { event, view })
       entry.tailSeq = event.seq
-      if ((event.type === 'turn/start' || event.type === 'turn/end')
+      if (event.type === 'turn/start'
         && (entry.liveHistory?.context !== undefined || entry.projections?.historyContext !== undefined)) entry.stale = true
-      if (entry.stale || entry.liveHistory === undefined) delete entry.historyNavigation
+      if (entry.stale || event.type === 'turn/end' || entry.liveHistory === undefined) delete entry.historyNavigation
       return
     }
     entry.stale = true

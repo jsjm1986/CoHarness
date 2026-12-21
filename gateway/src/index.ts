@@ -826,10 +826,11 @@ const invalidateAccess: GatewayAccessInvalidation = (subject) => {
   proxyHandlers.invalidateAccess(subject)
   nodeServiceProxy.invalidate(subject)
 }
+const directoryRows = workbenchRows(context, workspaceCatalog, collaboration, cfg.runtimeCatalog, contentVolume)
 const server = createGatewayServer(deps, {
   governanceRecovery: governanceRebuild,
   peerBackups,
-  workbenchRows: workbenchRows(context, workspaceCatalog, collaboration, cfg.runtimeCatalog, contentVolume),
+  workbenchRows: directoryRows,
   nodeDrafts: draftStore,
   browserDocuments: createBrowserDocumentHandler({ locations: documentLocations, organizationId: context.organizationId,
     overview: documentCatalog, overviewConcurrency: cfg.nodeService.maxConnections, overviewDeadlineMs: cfg.documentOverviewDeadlineMs,
@@ -918,6 +919,12 @@ const server = createGatewayServer(deps, {
   }),
   admin: createAdminApiHandler(deps, documentAdmin, invalidateAccess),
   runtime: createRuntimeApiHandler({
+    threadMessages: {
+      waiting: new Map(),
+      users, settings: userPreferences, router: runtimeRouter, catalog: runtimeCatalog,
+      workspace: workspaceCatalog, collaboration, rows: directoryRows, instances,
+      maxResponseBytes: cfg.upstreamResponseLimitBytes, upstreamTimeoutMs: cfg.upstreamTimeoutMs,
+    },
     remoteDesktop: managedRemoteDesktop,
     remoteDesktopBroker,
     executionIdentity,

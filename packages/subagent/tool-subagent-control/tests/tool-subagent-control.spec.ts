@@ -298,6 +298,23 @@ describe('dsh-tool-subagent-control', () => {
     ])
   })
 
+  it('advertises chat addresses only when installed and routes them through the ordinary send_message tool', async () => {
+    const { ctx, parent, adapter } = await setupWith(new MockAdapter([textResponse('done')]), false)
+    const send = vi.fn(async () => 'receipt')
+    const remove = ctx.on('subagent/chat-route', () => ({ guidance: 'Contact a named chat', send, install: vi.fn() }))
+    parent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Ask Build for help' }] }))
+    await parent.whenIdle()
+    expect(JSON.stringify(adapter.requests[0]!.messages)).toContain('Contact a named chat')
+    for (const agent of ['chat:Build', 'queue:Build', 'reply:']) {
+      const result = await callTool(ctx, 'send_message', { agent, message: 'Check the build' }, parent)
+      expect(result.isError).toBe(false)
+      expect(send).toHaveBeenLastCalledWith(agent, 'Check the build', expect.objectContaining({ agent: parent }))
+    }
+    remove()
+    expect((await callTool(ctx, 'send_message', { agent: 'chat:Build', message: 'Test' }, parent)).isError).toBe(true)
+    expect(send).toHaveBeenCalledTimes(3)
+  })
+
   it('reports a delivery failure as an errored, not-delivered result', async () => {
     const { ctx, parent } = await setup([])
     const result = await callTool(ctx, 'send_message', {

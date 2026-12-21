@@ -444,10 +444,18 @@ it.skipIf(databaseUrl === undefined).each(['resource', 'verification'] as const)
     }
   }, 120000)
 
-it.skipIf(databaseUrl === undefined).each(['verification', 'coding-preview'] as const)(
-  'checks the %s ledger at 161 before adding account preferences at 162', async source => {
-    const root = await mkdtemp(join(tmpdir(), 'hgw-161-'))
-    const database = 'hgw_coding_' + randomUUID().replaceAll('-', '') + '_test'
+const preferenceLedgers: { source: string; through: number; drifted: number[] }[] = [
+  { source: 'before diagnostics', through: 159, drifted: [] },
+  { source: 'verification', through: 161, drifted: [] },
+  { source: 'coding view', through: 162, drifted: [] },
+  { source: 'coding preview', through: 161, drifted: [161] },
+  { source: 'coding and messages preview', through: 162, drifted: [161, 162] },
+  { source: 'verification with misplaced messages', through: 162, drifted: [162] },
+]
+it.skipIf(databaseUrl === undefined).each(preferenceLedgers)(
+  'checks the $source ledger at $through before upgrading to 163', async ({ through, drifted }) => {
+    const root = await mkdtemp(join(tmpdir(), 'hgw-preferences-'))
+    const database = 'hgw_prefs_' + randomUUID().replaceAll('-', '') + '_test'
     const admin = createPostgresPool(databaseUrl!, { max: 1 })
     let pool: ReturnType<typeof createPostgresPool> | undefined, created = false
     try {
@@ -459,49 +467,63 @@ it.skipIf(databaseUrl === undefined).each(['verification', 'coding-preview'] as 
       const legacy = join(root, 'legacy'), candidate = join(root, 'candidate')
       await mkdir(legacy)
       await mkdir(candidate)
-      const files = (await readdir(projectMigrations)).filter(name => /^\d{3}_.+\.sql$/u.test(name)).sort().slice(0, 162)
-      expect(files.slice(-2)).toEqual(['161_verification_hosts.sql', '162_account_coding_view.sql'])
+      const files = (await readdir(projectMigrations)).filter(name => /^\d{3}_.+\.sql$/u.test(name)).sort().slice(0, 163)
+      expect(files.slice(-4)).toEqual([
+        '160_resource_diagnostics.sql', '161_verification_hosts.sql', '162_account_coding_view.sql', '163_account_thread_messages.sql',
+      ])
       for (const [index, name] of files.entries()) {
-        const original = join(projectMigrations, name)
-        await copyFile(original, join(candidate, name))
-        if (index < 160 || (index === 160 && source === 'verification')) await copyFile(original, join(legacy, name))
-        if (index === 161 && source === 'coding-preview') await copyFile(original, join(legacy, '161_account_coding_view.sql'))
+        const version = index + 1
+        await copyFile(join(projectMigrations, name), join(candidate, name))
+        if (version > through) continue
+        // The divergent ledger placed the coding and messaging SQL one version too early.
+        const applied = drifted.includes(version) ? files[index + 1]! : name
+        await copyFile(join(projectMigrations, applied), join(legacy, name.slice(0, 3) + applied.slice(3)))
       }
-      expect((await runMigrations(pool, legacy)).current).toBe(161)
+      expect((await runMigrations(pool, legacy)).current).toBe(through)
       const id = randomUUID(), user = randomUUID()
       await pool.query("INSERT INTO harness.organizations(id,slug,display_name) VALUES($1,$2,'Fixture')", [id, 'prefs-' + id])
       await pool.query(`INSERT INTO harness.users(id,organization_id,username,display_name,home_path)
         VALUES($1,$2,'member','Member','/unused')`, [user, id])
       await pool.query(`INSERT INTO harness.user_preferences(organization_id,user_id,locale_preference,revision,theme_fonts_migrated_at)
         VALUES($1,$2,'zh',12,now())`, [id, user])
+      const coding = (through === 162 && !drifted.includes(162)) || drifted.includes(161)
+      if (coding) {
+        await pool.query('UPDATE harness.user_preferences SET coding_view_enabled=false,coding_view_migrated_at=now() WHERE user_id=$1', [user])
+      }
+      if (drifted.includes(162)) {
+        await pool.query('UPDATE harness.user_preferences SET thread_messages_enabled=false,thread_messages_cross_project=true WHERE user_id=$1', [user])
+      }
       const ledger = 'SELECT * FROM harness.schema_migrations ORDER BY version'
       const original = (await pool.query(ledger)).rows
       const preference = 'SELECT * FROM harness.user_preferences WHERE user_id=$1'
       const [before] = (await pool.query(preference, [user])).rows
-      const preview = source === 'coding-preview'
-      expect(await verifyReleaseMigrationLedger(pool, candidate, false)).toBe(!preview)
+      expect(await verifyReleaseMigrationLedger(pool, candidate, false)).toBe(drifted.length === 0)
       expect(await verifyReleaseMigrationLedger(pool, candidate, true)).toBe(false)
-      expect(await migrationPlan(pool, candidate)).toMatchObject({
-        drifted: preview ? [161] : [], pending: [{ version: 162, name: files[161] }],
-      })
-      if (preview) {
-        const reject = '161_verification_hosts.sql differs from the applied checksum'
+      const pending = files.slice(through).map(name => ({ version: Number(name.slice(0, 3)), name }))
+      const plan = await migrationPlan(pool, candidate)
+      expect(plan).toMatchObject({ drifted, pending })
+      expect(plan.coordinationSource).toBeUndefined()
+      expect(plan.relocations).toBeUndefined()
+      if (drifted.length) {
+        const reject = files[drifted[0]! - 1] + ' differs from the applied checksum'
         await expect(runMigrations(pool, candidate)).rejects.toThrow(reject)
         await expect(runMigrations(pool, candidate, { verify160Upgrade: async () => {
-          throw new Error('The 160 repair must never run for a 161 ledger')
+          throw new Error('The 160 repair must never run for a later ledger')
         } })).rejects.toThrow(reject)
         expect((await pool.query(ledger)).rows).toEqual(original)
         expect((await pool.query(preference, [user])).rows).toEqual([before])
         return
       }
-      expect(await runMigrations(pool, candidate)).toEqual({ applied: [162], current: 162 })
-      expect((await pool.query(ledger)).rows.slice(0, 161)).toEqual(original)
+      expect(await runMigrations(pool, candidate)).toEqual({ applied: pending.map(row => row.version), current: 163 })
+      expect((await pool.query(ledger)).rows.slice(0, through)).toEqual(original)
       expect((await pool.query(preference, [user])).rows).toEqual([{
-        ...before, coding_view_enabled: null, coding_view_migrated_at: null,
+        coding_view_enabled: null, coding_view_migrated_at: null, ...before,
+        thread_messages_enabled: true, thread_messages_cross_project: false, thread_messages_collaborators: false,
       }])
-      await pool.query('UPDATE harness.user_preferences SET coding_view_enabled=false,coding_view_migrated_at=now() WHERE user_id=$1', [user])
+      await pool.query(`UPDATE harness.user_preferences SET coding_view_enabled=false,coding_view_migrated_at=now(),
+        thread_messages_enabled=false,thread_messages_cross_project=true,thread_messages_collaborators=true WHERE user_id=$1`, [user])
       const saved = (await pool.query(preference, [user])).rows
-      expect(await runMigrations(pool, candidate)).toEqual({ applied: [], current: 162 })
+      expect(await runMigrations(pool, candidate)).toEqual({ applied: [], current: 163 })
       expect((await pool.query(preference, [user])).rows).toEqual(saved)
       expect(await verifyReleaseMigrationLedger(pool, candidate, true)).toBe(true)
       expect(await verifyReleaseMigrationLedger(pool, legacy, true)).toBe(false)

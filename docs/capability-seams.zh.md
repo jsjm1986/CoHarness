@@ -315,6 +315,9 @@ flowchart LR
   svc_cordisInspectStreams["ctx.cordisInspectStreams<br/>Client inspect stream registration"]
   pkg_schedule["schedule"]
   svc_schedule["ctx.schedule<br/>Host scheduled messages"]
+  pkg_thread_messaging["thread-messaging"]
+  svc_threadMessages["ctx.threadMessages<br/>Cross-chat messaging"]
+  pkg_client_ui_thread_messaging["client-ui-thread-messaging"]
   pkg_api_remotes["api-remotes"]
   svc_sessionController["ctx.sessionController<br/>Host Session resolution surface"]
   pkg_experimental_session_auto_resume["experimental-session-auto-resume"]
@@ -519,6 +522,7 @@ flowchart LR
   pkg_system_prompt --> svc_systemPrompt
   pkg_terminal --> svc_terminals
   pkg_terminal_bash --> svc_terminals
+  pkg_thread_messaging --> svc_threadMessages
   pkg_token_meter --> svc_tokenMeter
   pkg_tool_subagent --> svc_subagentModelSelection
   pkg_tools --> svc_tools
@@ -697,6 +701,7 @@ flowchart LR
   svc_terminalController --> pkg_host_apiproxy
   svc_terminals --> pkg_tool_terminal
   svc_textToSpeech --> pkg_experimental_read_aloud
+  svc_threadMessages --> pkg_client_ui_thread_messaging
   svc_tokenMeter --> pkg_compaction_basic
   svc_toolResultPruner --> pkg_compaction_basic
   svc_tools --> pkg_agent_loop
@@ -860,6 +865,7 @@ flowchart LR
 | `ctx.cordisInspect` | `core` | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | - | [`tool-cordis`](../packages/extensions/tool-cordis) | - | 注册 Host inspect 提供方、镜像 Client 提供方 manifest，并通过动态 Cordis 传输路由 Client 查询。 |
 | `ctx.cordisInspectStreams` | `core` | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | - | [`host-apiproxy`](../packages/host/apiproxy) | - | 将协作浏览器连接绑定到已认证用户，并在流关闭时释放该连接的清单。 |
 | `ctx.schedule` | `core` | [`schedule`](../packages/schedule/schedule) | - | - | - | 任务独立于 Session 激活状态存储，并在原 Session 中排队到期消息。 |
+| `ctx.threadMessages` | `core` | [`thread-messaging`](../packages/session/thread-messaging) | - | [`client-ui-thread-messaging`](../packages/client/ui-thread-messaging) | - | 每次发送时都核对两端对话的权限，通过目标收件箱插话或排队发送。 |
 | `ctx.sessionController` | `core` | [`api-remotes`](../packages/api/remotes) | - | [`schedule`](../packages/schedule/schedule) | - | 为其它 Host API 域将 Session 身份解析为其存活 Agent，保留解析方的类型化拒绝码。 |
 | `ctx.sessionAutoResume` | `service` | [`experimental-session-auto-resume`](../packages/experimental/session-auto-resume) | - | - | - | 提供恢复选项。只有本地记录证明首次模型请求前中断且恢复资格未使用时，才可自动续跑。 |
 | `ctx.readAloud` | `core` | [`experimental-read-aloud`](../packages/experimental/read-aloud) | - | - | - | 在操作者授权有效时，逐段提交选定的回复以合成语音。 |

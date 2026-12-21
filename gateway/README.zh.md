@@ -578,6 +578,12 @@ Android 使用已有令牌切换账号时，必须用 `previousRegistrationId` �
 
 ## 项目协作对话
 
+跨对话通信插件使用 `POST /internal/runtime/thread-messages`。浏览器通过签名身份读取和修改[账户权限](deploy/postgres/README.zh.md)。查找和投递需要智能体的 `scopeId`，来源根对话的执行作用域内必须只有一名已验证的执行者。两端都必须是本节点上可写且未关闭的根对话。每次更新只原子修改一项权限。关闭跨项目发送时，个人对话须在同一本地或 SSH 主机上，且同属唯一的工作区，或都未归入工作区且工作目录明确相同。个人目录按所有者和会话 ID 索引工作区归属。跨项目投递要求两端创建者相同。协作者必须位于同一项目中且双方均已开启协作。范围排除其他创建者的私有根对话和 Steward 空间。
+
+查找时只读目录元数据，无需启动 Runtime。查询最多 1,024 个 UTF-16 代码单元，可匹配标题、会话 ID 或目标标识。每次查找从各目标 Runtime 读取一页有上限的目录数据，跨项目查找最多读取一页本机可用的 Runtime 分配记录。结果最多包含 50 个标题及对应的项目名称和目标标识。`truncated` 为真时可缩小查询范围。会话 ID 最多占 256 个 UTF-8 字节。Gateway 只启动选定目标，复核两端权限后，通过 `steer` 或 `queue` 受理去掉首尾空白后最多 8,000 个 UTF-16 代码单元的正文。每次 `delivery` 发起任务或回应上一步。回信交换收发双方，校验原执行人、回执、步骤和正文摘要。相同请求 ID（最多 128 个字符）复用持久化入队标识。成功响应只确认已受理，不返回对话记录。
+
+`wait` 按原任务回执等待，执行权限与投递相同。Gateway 只访问已运行的目标，在申请实例租约前拒绝重复等待和循环等待，并在返回状态前复核权限。连接断开时释放租约并清除等待关系。等待不会传递消息正文、工具输出、审批内容或其他参与人数据。
+
 内部 `stopAll()` 辅助方法保留 systemd 单元。停止本地 Runtime 时，worker 在单个目标失败后继续处理，全部结算后按 worker 顺序报告第一个失败 worker 的首个错误。外部截止时间中断清理时，仍可恢复独立的本地所有者。参见 [worker 失败决定](../.agents/notes/implemented/bug-fix/2026-09-17-stop-all-worker-failures.zh.md)。
 
 账户运行在个人 scope 或一个可访问项目 scope 中。个人 scope 保留每用户运行时及其持久化；每个项目使用一个覆盖项目路径的共享运行时。scope 选择端点先启动并等待目标运行时就绪。仅按所有者选择时，成功后写入 scope Cookie；显式 Runtime 选择保留各标签页自己的 URL，不改写该 Cookie。启动失败保留当前 scope。代理重试响应禁止缓存并声明两秒后重试，HTML 等待页把自动刷新元数据放在文档 head 中。Gateway 为所选运行时签发短期请求 principal，并在每次代理的 HTTP/WebSocket 操作中转发。长时间 HTTP/WebSocket 工作会持有串行 runtime lease；idle 回收会重新检查 lease 准入，若停止操作赢得竞态则使用新 generation 重试，而不会转发过期端口。运行时会在 Host 代码观察请求前验证组织、用户、scope、运行时 id 和 generation。私有运行时凭据与协作端点只允许 loopback 访问。完整决策见[项目协作对话](../.agents/notes/implemented/feature/2026-08-15-project-collaborative-conversations.zh.md)。

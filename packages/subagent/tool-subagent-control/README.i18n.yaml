@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/subagent/tool-subagent-control/README.md
 document:
-  en: f9209768962a57d9df4cd6e09e6812e96b86ea6b
-  zh: d7a81370113420a27ce152364bbba93e27602ee3
+  en: 22a87f119bf7ce8b1049a2c822a83cb983d6271d
+  zh: ec1e723ae8a6ec9f96b9cf25535554024117bacf
 /:
   en: aef64316a93b182f
   zh: 61495d48365178df
 /deepseek-ai-dsh-tool-subagent-control:
-  en: 86cf88d4d06a14b8
-  zh: f3b578ed785d886e
+  en: 77cc9c30ac526dcf
+  zh: 3951a94ad58f7478
 /deepseek-ai-dsh-tool-subagent-control/summary:
   en: a6e5fa63cd0edd7d
   zh: 10ef7689b6ad31c0

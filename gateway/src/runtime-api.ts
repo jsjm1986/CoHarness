@@ -20,6 +20,7 @@ import {
 } from '@deepseek-ai/dsh-session-format/surface'
 import { CollaborationDeniedError } from './collaboration.ts'
 import { runtimeRemoteDesktop } from './runtime-remote-desktop-api.ts'
+import { runtimeThreadMessages, type ThreadMessageServices } from './thread-messages.ts'
 import { RemoteDesktopServiceError, type RemoteDesktopService } from './remote-desktop-service.ts'
 import type { GatewayDesktopBroker } from './remote-desktop-broker.ts'
 import { DesktopCoordinationError, type DesktopCoordinator } from './desktop-coordinator.ts'
@@ -118,6 +119,8 @@ const EVENT_ENVELOPE_KEYS = new Set([
 ])
 
 interface RuntimeApiDependencies {
+  /** Current account settings, conversation directory and local durable prompt admission. */
+  threadMessages?: ThreadMessageServices
   /** Node-owned VNC endpoint and grant state. */
   remoteDesktop?: RemoteDesktopService
   /** Authenticate managed VNC endpoints with the node's private credentials. */
@@ -1025,6 +1028,16 @@ export function createRuntimeApiHandler(
         return current !== null && current.organizationId === subject.organizationId
           && current.target.kind === subject.target.kind && current.target.id === subject.target.id
           && current.target.runtimeId === subject.target.runtimeId && current.generation === subject.generation
+      }
+      if (pathname === '/internal/runtime/thread-messages' && req.method === 'POST') {
+        res.setHeader('cache-control', 'no-store')
+        if (!deps.threadMessages) { send(res, 503, { error: 'thread-messages-unavailable' }); return true }
+        const result = await runtimeThreadMessages(deps.threadMessages, {
+          subject, execution, runtimeCurrent, principals: deps.principals, signal: requestSignal(req, res),
+          principal: req.headers[PRINCIPAL_HEADER] === undefined ? undefined : async () => (await currentAssertion(req, subject, true))!,
+        }, body)
+        send(res, result.status, result.value)
+        return true
       }
       if (pathname.startsWith('/internal/runtime/remote-desktop/') && deps.remoteDesktop !== undefined) {
         const value = await runtimeRemoteDesktop(deps.remoteDesktop, {

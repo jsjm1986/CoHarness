@@ -109,6 +109,7 @@
     { "path": "./packages/client/ui-goal" },
     { "path": "./packages/client/ui-project-activity" },
     { "path": "./packages/client/ui-memory" },
+    { "path": "./packages/client/ui-thread-messaging" },
     { "path": "./packages/client/ui-model-selection" },
     { "path": "./packages/client/ui-agent-preset" },
     { "path": "./packages/client/ui-permission-presets" },

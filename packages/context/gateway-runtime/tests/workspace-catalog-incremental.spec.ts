@@ -58,13 +58,13 @@ it('reads and transmits one announced title while preserving a receiver check fo
   try {
     await f.mount()
     const id = f.rows[1]!.sessionId
-    f.rows[1] = summary(id, 9, '一条新标题')
+    f.rows[1] = { ...summary(id, 9, '一条新标题'), sshTarget: 7 }
     f.ctx.emit('session/event', { id } as never, { type: 'session/title' } as never)
     await f.wait(2)
     expect(f.reader.read.mock.calls.map(([ids]) => ids)).toEqual([undefined, [id]])
     expect(f.list).toHaveBeenCalledOnce()
     expect(f.get).not.toHaveBeenCalled()
-    expect(f.bodies[1]?.conversations).toEqual({ put: [{ sessionId: id, updatedAt: 9, blank: false, title: '一条新标题' }] })
+    expect(f.bodies[1]?.conversations).toEqual({ put: [{ sessionId: id, updatedAt: 9, blank: false, sshTarget: 7, title: '一条新标题' }] })
     f.ctx.emit('workspace/catalog-changed', { kind: 'unchanged' })
     await f.wait(3)
     expect(f.reader.read.mock.calls[2]![0]).toEqual([])

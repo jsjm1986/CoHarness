@@ -45,6 +45,7 @@ import LlmRuntime from '@deepseek-ai/dsh-llm'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import type { SubagentProvider } from '@deepseek-ai/dsh-subagent'
 import { registerListSubagentModels } from '../packages/subagent/tool-subagent/src/list-models.ts'
+import { ThreadWaits } from '../packages/session/thread-messaging/src/wait.ts'
 import * as ToolSubagentControl from '@deepseek-ai/dsh-tool-subagent-control'
 import * as ToolSubagentListAgents from '@deepseek-ai/dsh-tool-subagent-control/list-agents'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
@@ -643,6 +644,18 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'The globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries).',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-thread-messaging',
+    dir: 'thread-messaging',
+    source: 'packages/session/thread-messaging/src/wait.ts',
+    requires: ['ctx.tools', 'ctx.apiProxy', 'send_message in the same preset'],
+    writes: ['tool/call', 'tool/result'],
+    mount(ctx) {
+      new ThreadWaits(ctx, () => { throw new Error('schema only') }, 10000).install(ctx)
+      return Promise.resolve()
+    },
+    note: 'The Web bundle mounts this tool alongside send_message. Only root Agents can wait on their own admitted chat tasks.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-jobs',

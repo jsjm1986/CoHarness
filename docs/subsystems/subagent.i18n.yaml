@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/subagent.md
 document:
-  en: 499a16ed6dba84f9a9545c2a4f1a6d982975d218
-  zh: 1658143440ccc9b3f11381b0d8b34c30df8974e6
+  en: 48eef9093d10889009dbd25d7e4f54648b820535
+  zh: 88491ffea7d418db54c3c11a6ce8289a709451ad
 /subagent:
   en: 2f7537253a02c8af
   zh: 24069c7a0f54132d

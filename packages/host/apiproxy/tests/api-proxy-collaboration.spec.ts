@@ -20,6 +20,7 @@ import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import type { HostFrame, MuxFrame, RpcRequest, RpcResponse } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api/rpc'
 import { authorizeTypertRemote, createApiProxy, invokeTypertRemote } from '../src/api-proxy.ts'
+import { PromptWatches } from '../src/prompt-watches.ts'
 
 // The Host canonicalizes the project root through realpath, so it must exist
 // on every platform; a bare `/tmp` gains a drive letter on Windows and does not.
@@ -1024,6 +1025,29 @@ describe('project collaboration streams', () => {
       expect(claim.mock.calls[1]).toEqual(claim.mock.calls[0])
     } finally {
       cancel.abort()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it.each(['revoked', 'different account'])('withholds task progress when authorization changes during a wait (%s)', async (mode) => {
+    const { authority } = controlledAuthority()
+    const { ctx, api } = await harness(authority)
+    const sessionId = ctx.sessions.create(SessionId('watched-task')).id
+    const requestId = RpcId('thread-message-NEW_TASK-' + 'a'.repeat(64))
+    const watch = { timeoutMs: 1000 }
+    const wait = vi.spyOn(PromptWatches.prototype, 'wait').mockImplementationOnce(async () => {
+      if (mode === 'revoked') authority.authorize = () => Promise.reject(new CollaborationError('forbidden'))
+      else Object.assign(authority.participant, { userId: 8 })
+      return { status: 'approval' as const, cursor: '1-approval' }
+    })
+    try {
+      const { result } = await api.sessions.promptStatus(request({ sessionId, requestId, watch }))
+      expect(wait.mock.calls[0]?.[4]).toBe(7)
+      expect(result).toMatchObject(mode === 'revoked'
+        ? collaborationForbidden('read', sessionId)
+        : { ok: false, error: { code: 'prompt-durability-unavailable' } })
+    } finally {
+      wait.mockRestore()
       await ctx.fiber.dispose()
     }
   })
