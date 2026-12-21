@@ -18,9 +18,10 @@ async function setup() {
   await ctx.plugin(SessionStore)
   const observe = vi.fn<ConstructorParameters<typeof ThreadWaits>[1]>(async () => completed)
   const waits = new ThreadWaits(ctx, observe, 1000)
-  const agents = ['a', 'b', 'c'].map(id => ({
-    session: ctx.sessions.create(SessionId(id)), inbox: { nextStep: [] },
-  } as unknown as Agent))
+  const agents = ['a', 'b', 'c'].map((id) => {
+    const inbox: Pick<Agent['inbox'], 'nextStep'> = { nextStep: [] }
+    return { session: ctx.sessions.create(SessionId(id)), inbox } as Agent
+  })
   const a = agents[0]!, b = agents[1]!, c = agents[2]!
   const abort = new AbortController()
   const exec = (agent: Agent) => ({ agent, signal: abort.signal } as ToolRunContext)

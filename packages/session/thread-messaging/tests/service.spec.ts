@@ -33,7 +33,8 @@ async function setup(mode: 'managed' | 'local' | 'unavailable' = 'local') {
   const archived: string[] = []
   const workspaces: Array<{ id: string; title: string; sessionIds: string[] }> = []
   const list = vi.fn(async () => ({ result: { ok: true, value: { items: rows } } }))
-  const prompt = vi.fn(async (_input: unknown) => ({ result: { ok: true, value: { accepted: true } } }))
+  type Prompt = { payload: { requestId: string; content: { text: string }[] } }
+  const prompt = vi.fn(async (_input: Prompt) => ({ result: { ok: true, value: { accepted: true } } }))
   const principal = { signal: new AbortController().signal }
   const gateway = vi.fn(async (_path: string, _options: GatewayRuntimeRequestInit) => Response.json({ settings: defaults }))
   const scope = { parentSessionId: source, scopeId: 'scope', unverifiedHistory: false }
@@ -89,15 +90,18 @@ describe('local thread delivery', () => {
       row('project', { projectId: 3 }), row('archived'), row('ssh', { sshTarget: 1 }), row('another', { cwd: '/other' }))
     archived.push('archived')
     const { items } = await request(discover)
-    expect(items).toEqual([{ id: expect.any(String) as unknown, title: 'Build', project: '/work' }])
     const target = items![0]!.id
+    expect(target).toBeTypeOf('string')
+    expect(items).toEqual([{ id: target, title: 'Build', project: '/work' }])
     expect(listCandidates).toHaveBeenCalledWith(agent, '', 51, expect.any(AbortSignal))
     for (const query of ['BUILD', target]) expect((await request({ ...discover, query })).items).toEqual(items)
     expect((await request({ ...discover, query: 'missing' })).items).toEqual([])
     for (const requestId of ['first', 'first', 'second']) expect(await request({ ...queued, target, requestId })).toMatchObject({ accepted: true })
-    const payloads = prompt.mock.calls.map(([input]) => (input as { payload: { requestId: string } }).payload)
-    expect(payloads[0]).toMatchObject({ sessionId: destination, durable: true, mode: 'queue', requestId: expect.stringMatching(/^thread-message-/) as unknown,
-      content: [{ type: 'text', text: expect.stringContaining(COLLABORATION_PREFIX) as unknown }, { type: 'text', text: 'Test' }] })
+    const payloads = prompt.mock.calls.map(([input]) => input.payload)
+    expect(payloads[0]!.requestId).toMatch(/^thread-message-/)
+    expect(payloads[0]!.content[0]!.text).toContain(COLLABORATION_PREFIX)
+    expect(payloads[0]).toMatchObject({ sessionId: destination, durable: true, mode: 'queue',
+      content: [{ type: 'text' }, { type: 'text', text: 'Test' }] })
     expect(payloads[0]).toEqual(payloads[1])
     expect(payloads[1]!.requestId).not.toBe(payloads[2]!.requestId)
     prompt.mockResolvedValueOnce({ result: { ok: false, value: { accepted: false } } })
@@ -175,7 +179,7 @@ describe('local thread delivery', () => {
     const signal = new AbortController().signal
     await expect(execute(input, agent, signal)).rejects.toThrow('refused')
     await request(input)
-    const payload = (prompt.mock.lastCall![0] as { payload: { requestId: string; content: { text: string }[] } }).payload
+    const payload = prompt.mock.lastCall![0].payload
     const requestId = payload.requestId.slice('thread-message-NEW_TASK-'.length)
     const { signature } = JSON.parse(payload.content[0]!.text.split('\n')[1]!) as { signature: string }
     const bodyHash = createHash('sha256').update('Test').digest('hex')
@@ -188,9 +192,10 @@ describe('local thread delivery', () => {
     await execute(reply, peer, signal, route)
     await execute(reply, peer, signal, route)
     expect(prompt).toHaveBeenCalledTimes(3)
-    const sent = prompt.mock.calls.map(([item]) => (item as { payload: unknown }).payload)
+    const sent = prompt.mock.calls.map(([item]) => item.payload)
     expect(sent[1]).toEqual(sent[2])
-    expect(sent[1]).toMatchObject({ requestId: expect.stringMatching(/^thread-message-MESSAGE-/u) as unknown, durable: true })
+    expect(sent[1]!.requestId).toMatch(/^thread-message-MESSAGE-/u)
+    expect(sent[1]).toMatchObject({ durable: true })
   })
 
   it('checks workspace identity and the latest saved switches after resolving the directory', async () => {
@@ -282,7 +287,7 @@ describe('live task observations', () => {
     rows.unshift(original)
     await request({ ...queued, target: destination })
     expect(await request(wait)).toEqual({ settings: defaults, progress })
-    const sent = prompt.mock.calls[0]![0] as { payload: { requestId: string } }
+    const sent = prompt.mock.calls[0]![0]
     expect(promptStatus.mock.calls[0]![0]).toMatchObject({
       payload: { sessionId: destination, requestId: sent.payload.requestId, watch: { timeoutMs: 1000 } },
     })

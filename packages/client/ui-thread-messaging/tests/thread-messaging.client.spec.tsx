@@ -23,6 +23,10 @@ const api = () => vi.fn<(input: unknown) => Promise<Result>>()
 const pageSlot = 'settings.section'
 const btn = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
 
+function isMessagingSettings(value: object | undefined): value is MessagingSettingsInjected {
+  return !!value && 'read' in value && typeof value.read === 'function' && 'save' in value && typeof value.save === 'function'
+}
+
 async function boot() {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
@@ -41,8 +45,9 @@ async function boot() {
   const t = locale.bind('threadMessaging')
   function page() {
     const entry = slots.entries(pageSlot)[0]!
-    const create = entry.inject as unknown as () => MessagingSettingsInjected
-    return <MessagingSettings {...{ ...create(), t } as ComponentProps<typeof MessagingSettings>} />
+    const face = entry.inject?.()
+    if (!isMessagingSettings(face)) throw new Error('Missing messaging settings callbacks')
+    return <MessagingSettings {...{ ...face, t } as ComponentProps<typeof MessagingSettings>} />
   }
   return { slots, base, page }
 }

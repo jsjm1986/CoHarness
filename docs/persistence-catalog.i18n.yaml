@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/persistence-catalog.md
 document:
-  en: 5482f14a6bfac5731f6e90d2e4c5a5971c7839bb
-  zh: ab1726e73297b9ee82897c0c222aab1548db4d64
+  en: 189862c0803d0e5c37e3572c8eae58f6c50a94a0
+  zh: b4c102f3c2cb25bef8e0621e15f2bf3fb980733b
 /:
   en: a11f106978c9dce7
   zh: a11f106978c9dce7
@@ -177,8 +177,8 @@ document:
   en: 9edf4ef31e60e880
   zh: 9edf4ef31e60e880
 /session-persistence-event-catalog/events/model/model-selection-log-only:
-  en: d77f6183068ebbcb
-  zh: 53280555cbbe92c0
+  en: 5b36101e9fe3dbfd
+  zh: c07c34b2c1b0030a
 /session-persistence-event-catalog/events/permission:
   en: 19917bc5438e60af
   zh: 19917bc5438e60af
@@ -729,11 +729,11 @@ document:
   en: 2af48f420a6616c2
   zh: 88bf3d2f216ea313
 /session-persistence-event-catalog/resolved-persistence-types/event-agent-inbox-spliced-data-inserted-item-source-variant-15:
-  en: 36d6ea2c56fa96f4
-  zh: b804b34342f3cd92
+  en: f62ef41515da47a1
+  zh: d7bc6f7001b3caf4
 /session-persistence-event-catalog/resolved-persistence-types/event-agent-inbox-spliced-data-inserted-item-source-variant-15-admission:
-  en: a5e61aca38563171
-  zh: 61f8d309a53ccd57
+  en: 90ab1f843809e9b9
+  zh: 56bab554acfcc18a
 /session-persistence-event-catalog/resolved-persistence-types/event-agent-inbox-spliced-data-inserted-item-source-variant-15-documents:
   en: 08de91319e824b02
   zh: 5749661bafe386bc
@@ -753,14 +753,14 @@ document:
   en: 01e6fdf292313f2d
   zh: 1516158856faf260
 /session-persistence-event-catalog/resolved-persistence-types/event-agent-inbox-spliced-data-inserted-item-source-variant-15-participant-scope-variant-0:
-  en: 9859536693d750ee
-  zh: 86d38c283000cab1
+  en: 9b7814b0c88a4ab5
+  zh: 11f7e1b92f0c102d
 /session-persistence-event-catalog/resolved-persistence-types/event-agent-inbox-spliced-data-inserted-item-source-variant-15-participant-scope-variant-0-mode:
   en: 68353f5aca88fcf0
   zh: c5d2c901ed98fce8
 /session-persistence-event-catalog/resolved-persistence-types/event-agent-inbox-spliced-data-inserted-item-source-variant-15-participant-scope-variant-1:
-  en: c6171dad679275e4
-  zh: fa5ee0ebb43ccb59
+  en: 05db40bf2ef54b39
+  zh: f8aecd1bd5cb8aca
 /session-persistence-event-catalog/resolved-persistence-types/event-agent-inbox-spliced-data-inserted-item-source-variant-16:
   en: e5cd5c8ccb08c22e
   zh: 8c32b5493889f839
@@ -2094,11 +2094,11 @@ document:
   en: d39feff017331167
   zh: 778633a96bda7d8c
 /session-persistence-event-catalog/resolved-persistence-types/packages-host-apiproxy-src-api-sessions-ts-authenticatedparticipant:
-  en: 6eb6c48f31a0a549
-  zh: bcdf21c437cc885a
+  en: 797e9a62406deba8
+  zh: acf054650c822566
 /session-persistence-event-catalog/resolved-persistence-types/packages-host-apiproxy-src-api-sessions-ts-modelselection:
-  en: 903e583b9a29302c
-  zh: 36e4d5fa3ea5d0eb
+  en: e0f7beab3a34936a
+  zh: 87b8c9c745a135b0
 /session-persistence-event-catalog/resolved-persistence-types/packages-interaction-commands-src-types-ts-commandsource:
   en: 24200c272cc590a7
   zh: 8f66cf4474df3e8e
