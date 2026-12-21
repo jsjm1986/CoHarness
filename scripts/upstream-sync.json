@@ -360,6 +360,10 @@
     "client/ui-theme": {
       "sovereignty": "adapted"
     },
+    "client/ui-thread-messaging": {
+      "sovereignty": "owned",
+      "note": ".agents/notes/implemented/feature/2026-12-21-thread-messaging.md"
+    },
     "client/ui-tool": {
       "sovereignty": "adapted"
     },
@@ -1073,6 +1077,10 @@
     },
     "session/session-turn-outline": {
       "sovereignty": "adapted"
+    },
+    "session/thread-messaging": {
+      "sovereignty": "owned",
+      "note": ".agents/notes/implemented/feature/2026-12-21-thread-messaging.md"
     },
     "session/tool-working-directory": {
       "sovereignty": "adapted"
