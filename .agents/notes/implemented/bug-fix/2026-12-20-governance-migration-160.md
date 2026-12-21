@@ -11,6 +11,7 @@ Resource admission and dedicated verification machines each shipped to isolated 
 ## Decision
 
 Keep resource admission at 160 and distribute the unchanged verification SQL at 161. Both histories require [explicit maintenance](../../../../gateway/deploy/postgres/README.md). Check the complete prefix, pinned SQL names and digests, source inventory, column types, enabled trigger definitions, routine bodies and settings, index keys and predicates, and writer convergence under lock. Move the verification ledger row with its original timestamp only for the recognized preview. Apply the missing SQL in the same transaction. Match each recovery inventory to the original digest before validating rows.
+A verifier starts disabled until an administrator enables it. The explicit conversion locks the verification table and checks that the flag still has the original non-null Boolean type and constant false default. A drifted default could otherwise grant access at registration. New registrations also write false explicitly.
 
 ## Alternatives considered
 

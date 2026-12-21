@@ -13,6 +13,7 @@ A card-wide preview button overlaps its file actions. A pointer can hit the wron
 The [delivery card](../../../../packages/client/ui-deliverables/src/client/Deliverables.module.css) reserves a separate grid column for actions. The file selector and review actions keep their touch size as the header wraps. Added and deleted line counts use the theme's text colors for success and error.
 
 The [Turn navigator](../../../../packages/client/ui-conversation/src/client/chat/TurnNavigator.tsx) uses the primary pointer to select the same row spacing for rendering, pointer lookup and scrolling the active Turn into view. Each touch button receives taps directly. The rail leaves the width handle clear. The [expanded context](../../../../packages/client/ui-conversation/src/client/chat/ContextInjectionRow.module.css) uses the measured composer overlap to set both its height limit and its bottom scroll margin.
+While a model change is pending, the selected row can remain in the sheet with a zero tab index even though the row is disabled. The dialog recomputes both ends of the keyboard cycle on every Tab press, excluding disabled controls and negative tab indices. This keeps focus inside the sheet during the request as well as after it completes.
 
 ## Alternatives considered
 

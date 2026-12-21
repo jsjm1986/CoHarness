@@ -1261,7 +1261,8 @@ export class Session implements SessionFace {
 
   /** Apply a current generation's authoritative read refusal to all history views, buffered frames and cached tails. */
   private withdrawInaccessibleHistory(error: RpcError): boolean {
-    if (error.code !== 'session-not-found' && error.code !== 'collaboration-forbidden') return false
+    if (error.code !== 'session-not-found' && error.code !== 'collaboration-forbidden'
+      && error.code !== 'subagent-not-found' && error.code !== 'subagent-unauthorized') return false
     this.resetOpenWindow()
     this.liveBuffer = []
     this.subscribedLastSeq = null

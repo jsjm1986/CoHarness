@@ -144,8 +144,28 @@ describe('web e2e: mobile composer model label geometry', () => {
     // settings-like root row and requires one drill-in.
     const modelMenuItem = page.getByRole('menuitem', { name: /模型/ })
     if (await modelMenuItem.count() > 0) await modelMenuItem.click()
-    await page.getByRole('menuitemradio', { name: MODEL_NAME }).click()
     const settings = page.getByRole('dialog', { name: '会话设置' })
+    const model = page.getByRole('menuitemradio', { name: MODEL_NAME })
+    // Keep the model row disabled through a full keyboard cycle, even on a fast Host.
+    const release = Promise.withResolvers<undefined>()
+    await page.route(/\/api\/session\.selectModel(?:\?.*)?$/u, async (route) => {
+      await release.promise
+      await route.continue()
+    }, { times: 1 })
+    try {
+      await model.click()
+      await model.and(page.locator(':disabled')).waitFor({ timeout: 10_000 })
+      const permission = settings.getByRole('tab', { name: '权限' })
+      const close = settings.getByRole('button', { name: '关闭会话设置' })
+      await permission.focus()
+      await page.keyboard.press('Tab')
+      expect(await close.evaluate(element => element === document.activeElement)).toBe(true)
+      await page.keyboard.press('Shift+Tab')
+      expect(await permission.evaluate(element => element === document.activeElement)).toBe(true)
+    } finally {
+      release.resolve(undefined)
+    }
+    await model.and(page.locator('[aria-checked="true"]:enabled')).waitFor({ timeout: 10_000 })
     if (await settings.count() > 0) {
       for (let index = 0; index < 12; index += 1) {
         await page.keyboard.press('Tab')

@@ -31,7 +31,7 @@ kind: "package-reference"
 
 `SlotRegistry.bindStore(handle, sessionId?)` 解析已注册 handle 对应的框架实例。服务消费方与渲染入口共享该实例，并通过已声明的 actions 写入；未注册的 handle 或缺失的 Session 作用域会抛错。
 
-`Session.readCallHistory(callId, signal)` 通过已注册的 Conversation 定义组装独立聊天快照。它使用该 Session 的普通传输或带父地址的子会话传输，不改变可见历史，并随读取者或 Session 生命周期取消。调用者持有读取结果，不另建 Session 或持久缓存。任一历史读取明确返回会话不存在或无协作权限时，运行时清除可见历史和尾页缓存。
+`Session.readCallHistory(callId, signal)` 通过已注册的 Conversation 定义组装独立聊天快照。它使用该 Session 的普通传输或带父地址的子会话传输，详情与可见历史分开，并随读取者或 Session 生命周期取消。调用者持有读取结果，不另建 Session 或持久缓存。当前窗口的任一历史读取返回 `session-not-found`、`collaboration-forbidden`、`subagent-not-found` 或 `subagent-unauthorized` 时，运行时清除可见历史、摘录和尾页缓存。临时错误和旧窗口的迟到响应保留当前对话。
 
 池化浏览器 Session 键编码所属 runtime 与原始 Host ID。列表、作用域 store、Workbench 窗格、保留的 binding、文件观察及已声明的 Remote 事件地址使用该键；runtime 保留原始 wire ID 和持久事件。多个 runtime 共有的裸 ID 会被拒绝，不会任意选择归属。`host.describe.runtimeTarget` 在打开历史前固定引导连接身份。已保留的 generation 不能改标为另一个 runtime。同一页面只在浏览器 Session 键、Runtime 和电脑均相符时才复用被中断的打开草稿。每个新建请求保留独立标识。即使编辑器复用了已保存的草稿，调用方仍能获知本次选择触发的准备操作何时结束。
 

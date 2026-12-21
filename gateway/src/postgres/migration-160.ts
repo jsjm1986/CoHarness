@@ -43,6 +43,14 @@ export async function verify160Objects(client: import('./database.ts').Queryable
     : 'LOCK TABLE harness.verification_hosts, harness.verification_host_grants, harness.ssh_targets, harness.compute_nodes IN SHARE MODE')
   const previous = await client.query<{ path: string }>("SELECT current_setting('search_path') AS path")
   await client.query('SET LOCAL search_path = pg_catalog')
+  if (source === 'verification') {
+    const disabled = await client.query(`SELECT 1 FROM pg_attribute a
+      JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+      WHERE a.attrelid='harness.verification_hosts'::regclass AND a.attname='enabled'
+        AND a.atttypid='boolean'::regtype AND a.attnotnull AND a.attgenerated=''
+        AND pg_get_expr(d.adbin,d.adrelid)='false'`)
+    if (disabled.rowCount !== 1) throw new Error('PostgreSQL schema 160 requires verification_hosts.enabled boolean NOT NULL DEFAULT false')
+  }
   const rows = await client.query<{ definition: string }>(`SELECT pg_get_triggerdef(t.oid) AS definition
     FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
     WHERE c.relnamespace='harness'::regnamespace AND t.tgenabled='O' AND NOT t.tgisinternal`)

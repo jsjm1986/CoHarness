@@ -679,6 +679,13 @@ describe('open', () => {
 
 describe('history access loss', () => {
   const unavailable = { code: 'session-not-found', message: 'gone', details: { sessionId: SID } } as const
+  const child = { parentSessionId: PARENT, childSessionId: SID, mode: 'continuable' } as const
+  const unauthorized = { code: 'subagent-unauthorized', message: 'parent changed', details: { childSessionId: SID } } as const
+  const projections = {
+    asOfSeq: 20,
+    historyContext: { turn: 2, startSeq: 12, prompt: { seq: 13, text: 'request' } },
+    values: { turnBoundary: { turn: 2, startSeq: 12, startedAt: 1, totalMs: 0 } },
+  }
 
   function trackedSession() {
     const api = new FakeApiClient()
@@ -693,11 +700,6 @@ describe('history access loss', () => {
     const index = deferred<Awaited<ReturnType<FakeApiClient['onHistoryIndex']>>>()
     const indexReader = api.onHistoryIndex
     if (read === 'index') api.onHistoryIndex = () => index.promise
-    const projections = {
-      asOfSeq: 20,
-      historyContext: { turn: 2, startSeq: 12, prompt: { seq: 13, text: 'request' } },
-      values: { turnBoundary: { turn: 2, startSeq: 12, startedAt: 1, totalMs: 0 } },
-    }
     api.onHistory = async ({ beforeSeq, detail }) => {
       if (read === 'open' || detail === 'full') return err(unavailable)
       if (beforeSeq !== undefined) return measuredToolPage(17, 800 * 1024)
@@ -730,6 +732,53 @@ describe('history access loss', () => {
     await session.open()
     expect(chatSeqs(session.getSnapshot())).toEqual([0])
     expect(session.getSnapshot()).toMatchObject({ openState: 'open', openError: null })
+  })
+
+  it.each([
+    { code: 'subagent-not-found', message: 'missing child', details: { parentSessionId: PARENT, childSessionId: SID } },
+    unauthorized,
+  ] as const)('withdraws an open child transcript and excerpts after $code', async (failure) => {
+    const { api, session, withdrawn } = trackedSession()
+    session.configureSubagent(child)
+    session.handleRunning(true)
+    api.onSubagentHistory = () => histResponse([ev.assistant(20, 2, 'answer')], true, undefined, projections)
+    await session.open()
+    expect(chatSeqs(session.getSnapshot())).toEqual([20])
+    expect(session.getSnapshot().historyContext).toEqual(projections.historyContext)
+
+    api.onSubagentHistory = async () => err(failure)
+    if (failure.code === 'subagent-not-found') await session.loadOlder()
+    else await expect(session.readCallHistory(ToolCallId('child-call'))).rejects.toThrow(failure.message)
+    expect(api.callsOf('session.history')).toEqual([])
+    expect(withdrawn).toHaveBeenCalledOnce()
+    expect(session.getSnapshot()).toMatchObject({ openState: 'error', openError: failure, hasMore: false })
+    expect(session.getSnapshot().historyContext).toBeUndefined()
+    expect(session.eventSource.getSnapshot().entries).toEqual([])
+    expect(chatSeqs(session.getSnapshot())).toEqual([])
+  })
+
+  it('keeps a child transcript on a transient failure and ignores a denial from an earlier window', async () => {
+    const { api, session, withdrawn } = trackedSession()
+    session.configureSubagent(child)
+    api.onSubagentHistory = () => histResponse([ev.user(5, 'first')], true)
+    session.enterStage()
+    await session.open()
+    api.onSubagentHistory = async () => err({ code: 'internal', message: 'retry later', details: {} })
+    await session.loadOlder()
+    expect(session.getSnapshot()).toMatchObject({ openState: 'open', historyLoadFailed: true })
+    expect(chatSeqs(session.getSnapshot())).toEqual([5])
+
+    const pending = deferred<Awaited<ReturnType<FakeApiClient['onSubagentHistory']>>>()
+    api.onSubagentHistory = () => pending.promise
+    const detail = session.readCallHistory(ToolCallId('earlier'))
+    session.leaveStage()
+    api.onSubagentHistory = () => histResponse([ev.user(6, 'current')])
+    session.enterStage()
+    await session.open()
+    pending.resolve(err(unauthorized))
+    await expect(detail).rejects.toMatchObject({ name: 'AbortError' })
+    expect(chatSeqs(session.getSnapshot())).toEqual([6])
+    expect(withdrawn).not.toHaveBeenCalled()
   })
 
   it('keeps the transcript and cache when only the navigation index is unavailable', async () => {

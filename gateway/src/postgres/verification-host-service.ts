@@ -81,8 +81,8 @@ export class VerificationHosts {
         await lockAdministrator(client, this.context, admin)
         let result
         if (data.action === 'create') {
-          result = await client.query(`INSERT INTO harness.verification_hosts(organization_id,node_id,host,configuration)
-            VALUES($1,$2,$3,$4) RETURNING *`, [organizationId, nodeId, data.host, data.configuration])
+          result = await client.query(`INSERT INTO harness.verification_hosts(organization_id,node_id,host,configuration,enabled)
+            VALUES($1,$2,$3,$4,false) RETURNING *`, [organizationId, nodeId, data.host, data.configuration])
         } else {
           const key = [organizationId, nodeId, data.targetId, data.revision]
           result = data.action === 'remove'

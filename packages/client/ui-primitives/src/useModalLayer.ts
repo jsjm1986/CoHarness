@@ -35,10 +35,11 @@ export function isBehindModal(anchor: HTMLElement | null): boolean {
   return top !== undefined && !top.element.contains(anchor)
 }
 
-const focusable = 'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]'
+const focusable = ':is(button, input, textarea, select, a[href], [tabindex="0"]):not(:disabled)'
 
 /**
  * Isolate background siblings, give the top modal Escape and Tab ownership, and restore previous focus.
+ * Tab and Shift+Tab skip disabled controls and negative tab indices on each keypress.
  * Automatic entry and return focus omit outlines; keyboard traversal retains its indicators.
  * Controls mounted with the dialog use data-modal-autofocus for initial focus;
  * React autoFocus runs before this layer can capture the invoking control.
@@ -87,7 +88,7 @@ export function useModalLayer(dialog: RefObject<HTMLElement | null>, open: boole
       const menu = document.activeElement?.closest('[role="menu"]')
       if (menu != null && !element.contains(menu)) return
       const items = [...element.querySelectorAll<HTMLElement>(focusable)]
-        .filter(item => !item.closest('[inert], [hidden]') && getComputedStyle(item).display !== 'none'
+        .filter(item => item.tabIndex >= 0 && !item.closest('[inert], [hidden]') && getComputedStyle(item).display !== 'none'
           && getComputedStyle(item).visibility !== 'hidden')
       const first = items[0] ?? element
       const last = items.at(-1) ?? element

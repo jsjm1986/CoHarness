@@ -59,7 +59,7 @@ Success, warning, and danger tags use the primary text color over their status t
 
 `pinShortChrome` keeps the header and footer of reading and review dialogs outside the scrollport at visible heights of 180–320px. At lower heights the whole card scrolls.
 
-`useModalLayer` isolates sibling subtrees outside the dialog's ancestor path and shares nested keyboard ownership between `Modal` and `ImageLightbox`. Background controls leave keyboard and assistive-technology navigation; foreground menus keep their own traversal. Closing a lower dialog first preserves isolation and transfers return focus to the surviving original invoker. Forced colors provide visible system-color edges for menus, switches, segmented selection, and editor/Markdown focus; mobile inline editors are at least 44px tall with 16px text.
+`useModalLayer` isolates sibling subtrees outside the dialog's ancestor path and shares nested keyboard ownership between `Modal` and `ImageLightbox`. Background controls leave keyboard and assistive-technology navigation. Foreground menus keep their own traversal. Tab and Shift+Tab skip disabled controls and those with a negative `tabindex`. Closing a lower dialog first preserves isolation and transfers return focus to the surviving original invoker. Forced colors provide visible system-color edges for menus, switches, segmented selection, and editor/Markdown focus; mobile inline editors are at least 44px tall with 16px text.
 
 `RiskConfirmation` uses `Modal.overlayClassName` to place phone confirmations above their owning Session settings sheet and backdrop. Cancelling restores focus to the sheet's invoking option.
 

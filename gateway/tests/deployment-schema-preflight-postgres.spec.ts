@@ -9,6 +9,7 @@ import { expect, it } from 'vitest'
 import { postgresTestDatabaseUrl } from './postgres-test-database.mjs'
 import { createPostgresPool, migrationPlan, runMigrations, verifyReleaseMigrationLedger } from '../src/postgres/database.ts'
 import { resolvePostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
+import { VerificationHosts } from '../src/postgres/verification-host-service.ts'
 import { PostgresDeploymentBackups } from '../src/postgres/deployment-backups.ts'
 import { PostgresMaintenanceService } from '../src/postgres/maintenance-service.ts'
 import { PostgresBackupService, type BackupRecordView } from '../src/postgres/backup-service.ts'
@@ -336,6 +337,18 @@ it.skipIf(databaseUrl === undefined).each(['resource', 'verification'] as const)
       await pool.query("INSERT INTO harness.organizations(slug,display_name) VALUES('other','Other organization')")
       await expect(deploy('apply')).rejects.toMatchObject({ stderr: expect.stringContaining('requires-maintenance') })
       await pool.query("DELETE FROM harness.organizations WHERE slug='other'")
+      if (verification) {
+        const enabled = 'ALTER TABLE harness.verification_hosts ALTER COLUMN enabled '
+        for (const drift of ['SET DEFAULT true', 'DROP DEFAULT', 'DROP NOT NULL']) {
+          await pool.query(enabled + drift)
+          await expect(deploy('apply')).rejects.toMatchObject({
+            stderr: expect.stringContaining('verification_hosts.enabled boolean NOT NULL DEFAULT false'),
+          })
+          expect((await pool.query(ledger)).rows).toEqual(original)
+          expect((await pool.query(dataSql)).rows).toEqual(data)
+          await pool.query(enabled + (drift === 'DROP NOT NULL' ? 'SET NOT NULL' : 'SET DEFAULT false'))
+        }
+      }
       const trigger = verification ? 'verification_hosts' : 'node_resource_requests'
       const name = verification ? 'reserve_verification_machine' : 'mark_resource_uncertain'
       await pool.query('ALTER TABLE harness.' + trigger + ' DISABLE TRIGGER ' + name)
@@ -404,8 +417,25 @@ it.skipIf(databaseUrl === undefined).each(['resource', 'verification'] as const)
       expect(await verifyReleaseMigrationLedger(pool, candidate, true)).toBe(true)
       expect(await runMigrations(pool, candidate)).toEqual({ applied: [], current: files.length })
       expect((await pool.query(ledger)).rows).toEqual(after)
-      if (verification) await expect(pool.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'verifier.test')", [id]))
-        .rejects.toMatchObject({ code: '23505' })
+      if (verification) {
+        await expect(pool.query("INSERT INTO harness.compute_nodes(organization_id,name) VALUES($1,'verifier.test')", [id]))
+          .rejects.toMatchObject({ code: '23505' })
+        const hosts = new VerificationHosts(await resolvePostgresRuntimeContext(pool, slug, 'primary'))
+        const operator = (await pool.query<{ id: string; actor: number; project: number }>(`
+          SELECT u.id,u.public_id::int actor,p.public_id::int project FROM harness.users u
+          JOIN harness.projects p ON p.organization_id=u.organization_id AND p.owner_user_id=u.id
+          WHERE u.organization_id=$1 AND u.username='operator'`, [id])).rows[0]!
+        await pool.query("INSERT INTO harness.memberships(organization_id,user_id,role) VALUES($1,$2,'admin')", [id, operator.id])
+        await pool.query("INSERT INTO harness.password_credentials(user_id,password_hash,must_change_password) VALUES($1,'fixture',false)", [operator.id])
+        await pool.query('ALTER TABLE harness.verification_hosts ALTER COLUMN enabled SET DEFAULT true')
+        const createdHost = await hosts.change(operator.actor, {
+          action: 'create', host: 'new-verifier.test', grants: [{ projectId: operator.project, userId: operator.actor }],
+          configuration: { name: 'New verifier', node: '/bin/node', helper: '/bin/helper', helperHash: 'a'.repeat(64),
+            workspace: '/project', verificationTasks: [{ name: 'unit', argv: ['npm', 'test'] }] },
+        })
+        expect((await pool.query('SELECT enabled FROM harness.verification_hosts WHERE organization_id=$1 AND public_id=$2',
+          [id, createdHost.targetId])).rows).toEqual([{ enabled: false }])
+      }
     } finally {
       try { await pool?.end() } finally {
         try { if (created) await admin.query('DROP DATABASE ' + database + ' WITH (FORCE)') }

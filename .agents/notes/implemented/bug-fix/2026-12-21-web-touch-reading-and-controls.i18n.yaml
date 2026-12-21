@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-21-web-touch-reading-and-controls.md
 document:
-  en: 897b0f5f269fa6adb5574202c73f8796a15ee42a
-  zh: 80aa8332bc285a8b98b8f884c5ebdfd034238dcd
+  en: eda19e79a87a6d1af2dc25ce1f1c75b8cc747edc
+  zh: b326674cf562da0c3a2a4c99bdeb3afbee36acb2
 /agent-note-touch-targets-and-reading-space-in-web-conversations:
   en: 852acb9589a99bb9
   zh: 253923be979e65d2
@@ -12,8 +12,8 @@ document:
   en: de07a78b19f9c4eb
   zh: 4c50849834227aa1
 /agent-note-touch-targets-and-reading-space-in-web-conversations/decision:
-  en: 71cba74734a4dcac
-  zh: 55d2622363f1cf4a
+  en: 769b0c18a8f19544
+  zh: 3bfb11d0e0d0d8a4
 /agent-note-touch-targets-and-reading-space-in-web-conversations/alternatives-considered:
   en: 455cbfb760dfb182
   zh: d996cfed14fa9826

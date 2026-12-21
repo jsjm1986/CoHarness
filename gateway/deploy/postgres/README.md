@@ -53,7 +53,7 @@ Migration [161](migrations/161_verification_hosts.sql) adds a separate inventory
 
 Migration [162](migrations/162_account_coding_view.sql) adds an optional coding view override and an import timestamp to `harness.user_preferences`. The first preference transaction imports a boolean `ui-settings.enabled` from the account’s personal settings file if the account has no explicit choice. Reset restores the default of showing coding views. The timestamp prevents a later read from importing the old choice again.
 
-A database at 161 must have the verification migration and its original checksum. The upgrade rejects a different 161 before changing any rows. After applying 162, use a rollback package that recognizes the complete 162 ledger.
+A database at 161 must have the verification migration and its original checksum. A different 161 leaves the migration ledger and account data unchanged. The deployment CLI can still record the failed attempt. After applying 162, use a rollback package that recognizes the complete 162 ledger.
 
 ## Upgrading from 160
 
@@ -64,7 +64,7 @@ Before activating a release, run `pnpm run pg:deploy status` in the candidate Ga
 | `migration_maintenance=resource` | Preserve 160 and its admission evidence. Install the empty verification tables at 161. |
 | `migration_maintenance=verification` and `migration_relocations=160->161` | Move the matching ledger row to 161 without repeating verification SQL. Retain its timestamp, machines and grants. Apply the missing resource SQL at 160 in the same transaction. |
 
-A mismatch in prior history, SQL identity, table inventory, field types, trigger timing and conditions, routine bodies and settings, or the admission index definition blocks the transition. Inspect the package and the source ledger before retrying. Never edit an applied checksum to bypass the check. Both variants of encrypted governance packages use their own inventory. Reconstruction excludes machine grants and transient evidence. A 159 or 160 package requires a separate compatible backup for rollback.
+A mismatch in prior history, SQL identity, table inventory, field types, trigger timing and conditions, routine bodies and settings, or the admission index definition blocks the transition. The verification variant also requires `verification_hosts.enabled` to be `boolean NOT NULL DEFAULT false`. Existing machines retain their state. Inspect the package and the source ledger before retrying. Never edit an applied checksum to bypass the check. Both variants of encrypted governance packages use their own inventory. Reconstruction excludes machine grants and transient evidence. A 159 or 160 package requires a separate compatible backup for rollback.
 
 ## Import a Gateway SQLite snapshot
 
