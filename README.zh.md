@@ -14,6 +14,10 @@
   <a href="https://jsjm1986.github.io/CoHarness/">官方网站</a> · <a href="gateway/docs/user/README.zh.md">用户使用指南</a> · <a href="gateway/docs/admin/README.zh.md">管理员指南</a> · <a href="SAFETY.zh.md">安全须知</a>
 </p>
 
+<p align="center">
+  <b><a href="https://github.com/jsjm1986/CoHarness/releases?q=desktop&amp;expanded=true">下载应用</a></b> · macOS · Windows · Linux · Android
+</p>
+
 <p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/demo-conversation.zh.gif" alt="真实会话中的 CoHarness 工作台" width="860"></p>
 
 **CoHarness 是一个面向团队共同构建、验证和强化人与 Agent 协作范式的全插件化 Harness。**
@@ -33,7 +37,7 @@ CoHarness 是独立维护的衍生项目，不是把上游版本重新命名后�
 - **在本机试用的个人用户**：直接阅读[以个人用户身份开始](#individual)。
 - **开发者与集成者**：[架构文档](docs/architecture.zh.md)、[仓库目录](#repo-layout)和[开发与验证](#development)。
 
-本页内容：[适合谁](#audience) · [选择运行方式](#deployment-options) · [以个人用户身份开始](#individual) · [以团队方式使用](#team) · [协同哲学](#philosophy) · [当前能力](#capabilities) · [本地运行](#run) · [仓库目录](#repo-layout) · [开发与验证](#development) · [状态与兼容范围](#status) · [参与与支持](#support) · [许可证与归属](#license)
+本页内容：[适合谁](#audience) · [选择运行方式](#deployment-options) · [桌面与移动应用](#apps) · [以个人用户身份开始](#individual) · [以团队方式使用](#team) · [协同哲学](#philosophy) · [当前能力](#capabilities) · [本地运行](#run) · [仓库目录](#repo-layout) · [开发与验证](#development) · [状态与兼容范围](#status) · [参与与支持](#support) · [许可证与归属](#license)
 
 <a id="audience"></a>
 
@@ -57,6 +61,21 @@ CoHarness 是独立维护的衍生项目，不是把上游版本重新命名后�
 | 在移动设备访问托管工作空间 | Web UI 或 Android 壳 | 访问已部署 Gateway 的浏览器或 Capacitor 客户端；推送通知可选。 |
 
 Linux systemd 提供的进程和目录隔离强于 macOS；macOS 启动器适合可信团队开发，或适合由主机权限提供所需保护的部署。在向用户开放服务前，请阅读[安全说明](SAFETY.zh.md)、[Gateway 参考](gateway/README.zh.md)和[部署手册](gateway/deploy/README.zh.md)。
+
+<a id="apps"></a>
+
+## 桌面与移动应用
+
+桌面壳与 Android 壳是部署好的 Gateway 之上的瘦客户端：界面和行为都随服务端发布，因此应用本身很少需要更新。各平台构建产物发布在[应用发布页](https://github.com/jsjm1986/CoHarness/releases?q=desktop&expanded=true)。
+
+| 平台 | 产物 | 安装说明 |
+| --- | --- | --- |
+| macOS | `CoHarness-macOS-arm64.zip` 或 `CoHarness-macOS-x64.zip` | 未签名构建：首次启动右键点击应用选择"打开"，或对解压后的应用执行 `xattr -d com.apple.quarantine`。 |
+| Windows | `CoHarness-Windows-Setup.exe` | 同一个安装包自动选择 x64 或 ARM64；未签名构建需要在 SmartScreen 提示中选择"更多信息"再选"仍要运行"。 |
+| Linux | `CoHarness-Linux-x86_64.AppImage` 或 `CoHarness-Linux-arm64.AppImage` | 赋予文件可执行权限后直接运行，没有安装步骤。 |
+| Android | `CoHarness-Android-debug.apk` | 内部 debug 签名构建；系统提示时允许从浏览器或文件管理器安装。 |
+
+首次启动时，应用会要求输入服务器地址——即组织提供给你的网关域名——验证该地址确实是 CoHarness 网关，然后像浏览器一样加载它。多个组织可以同时保持在线：桌面壳为每台服务器提供独立窗口和隔离的登录状态，Android 壳则把服务器列表放在长按启动图标的入口后面。应用内的"设置 → 通用 → 应用下载"也链向同一个发布页，团队成员可以随时找到当前构建。
 
 <a id="individual"></a>
 
