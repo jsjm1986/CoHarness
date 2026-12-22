@@ -46,7 +46,7 @@ describe('chrome content', () => {
   it('AppDownloadRow links the releases page in a new tab with opener isolation', () => {
     render(<AppDownloadRow {...kit} t={t} />)
     const link = screen.getByRole('link', { name: 'Download' }) as HTMLAnchorElement
-    expect(link.href).toBe('https://github.com/jsjm1986/CoHarness/releases')
+    expect(link.href).toBe('https://github.com/jsjm1986/CoHarness/releases?q=desktop&expanded=true')
     expect(link.target).toBe('_blank')
     expect(link.rel).toContain('noopener')
     expect(link.rel).toContain('noreferrer')
