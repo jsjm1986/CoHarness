@@ -8,7 +8,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const source = join(root, 'src', 'preload', 'shell.ts')
@@ -16,7 +16,7 @@ const outDir = join(root, 'lib', 'preload')
 mkdirSync(outDir, { recursive: true })
 
 // Strip types with the TypeScript compiler API (typescript is a devDependency).
-const ts = await import(join(root, 'node_modules', 'typescript', 'lib', 'typescript.js')).then(m => m.default ?? m)
+const ts = await import(pathToFileURL(join(root, 'node_modules', 'typescript', 'lib', 'typescript.js')).href).then(m => m.default ?? m)
 const input = readFileSync(source, 'utf8')
 const js = ts.transpileModule(input, {
   compilerOptions: {

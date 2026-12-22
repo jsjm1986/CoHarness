@@ -79,6 +79,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
@@ -117,9 +120,52 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  android:
+    name: Build Android APK (debug-signed)
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      # Debug-signed on purpose: the shell is distributed internally and there is
+      # no release keystore yet. Debug builds install and update normally among
+      # themselves; moving to a release keystore later forces one reinstall.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+      # The Android shell is a pnpm workspace member without its own lockfile;
+      # install the workspace closure exactly like the server release does.
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Prepare web assets and sync Capacitor
+        run: |
+          pnpm --dir apps/android-shell run build
+          pnpm --dir apps/android-shell run cap:sync
+      - name: Assemble the debug APK
+        run: cd apps/android-shell/android && ./gradlew assembleDebug --no-daemon
+      - name: Stage the APK with the release artifact name
+        run: |
+          mkdir -p "$RUNNER_TEMP/android-out"
+          cp apps/android-shell/android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/android-out/CoHarness-Android-debug.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-android
+          path: ${{ runner.temp }}/android-out/CoHarness-Android-debug.apk
+          if-no-files-found: error
+          compression-level: 0
+
   draft:
     name: Create release draft from verified artifacts
-    needs: [verify, build]
+    needs: [verify, build, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -153,7 +199,8 @@ jobs:
             printf '| Windows (x64) | CoHarness-Windows-x64-Setup.exe |\n'
             printf '| Windows (ARM64) | CoHarness-Windows-arm64-Setup.exe |\n'
             printf '| Linux (x64) | CoHarness-Linux-x64.AppImage |\n'
-            printf '| Linux (ARM64) | CoHarness-Linux-arm64.AppImage |\n\n'
+            printf '| Linux (ARM64) | CoHarness-Linux-arm64.AppImage |\n'
+            printf '| Android | CoHarness-Android-debug.apk (debug-signed internal build) |\n\n'
             printf 'Unsigned builds: macOS requires right-click -> Open (or `xattr -d com.apple.quarantine` on the extracted app); Windows shows a SmartScreen prompt - choose "More info" -> "Run anyway".\n'
           } > "$notes"
           read_release() {
