@@ -1,8 +1,52 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import { downloadBlob, safeDownloadFilename, triggerBrowserDownload } from '@deepseek-ai/dsh-client-runtime/client'
 import { ImageLightbox } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ImageLightboxLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './MessageImage.module.css'
+
+/** Payload handed to a Save to My Documents handler for one previewed image. */
+export interface ImageSaveTarget {
+  readonly src: string
+  readonly fileName: string
+  readonly mediaType: string
+}
+
+const IMAGE_EXTENSIONS: Record<ImageAttachmentRef['mediaType'], string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+}
+
+/**
+ * Download an image URL locally, fetching bytes first so `blob:` URLs keep
+ * their intended filename and falling back to an anchor click if fetch fails.
+ * @param src - preview or durable image URL.
+ * @param fileName - suggested download filename.
+ */
+export async function downloadImageUrl(src: string, fileName: string): Promise<void> {
+  try {
+    const response = await fetch(src)
+    if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
+    downloadBlob(await response.blob(), fileName)
+  } catch {
+    // Cross-origin image hosts without CORS still allow direct anchor download.
+    triggerBrowserDownload(src, fileName)
+  }
+}
+
+function imageFileMeta(spec: MessageImageSpec): { readonly fileName: string; readonly mediaType: string } {
+  if ('attachment' in spec) {
+    const ext = IMAGE_EXTENSIONS[spec.attachment.mediaType]
+    const raw = spec.attachment.name ?? `image-${String(spec.attachment.attachmentId).slice(0, 16)}`
+    return { fileName: safeDownloadFilename(raw, 'image', ext), mediaType: spec.attachment.mediaType }
+  }
+  return {
+    fileName: safeDownloadFilename(spec.preview.name ?? '', 'image', 'png'),
+    mediaType: 'image/png',
+  }
+}
 
 /** Loads a session-authorized durable image URL and may expose a cached URL synchronously. */
 export type ImageLoader = ((attachment: ImageAttachmentRef) => Promise<string>) & {
@@ -75,13 +119,15 @@ function dimensionsOf(image: MessageImageSpec): { readonly width: number; readon
  * @param props.labels - resolved strings (tooltip, loading, retry, lightbox).
  * @returns the bounded thumbnail button, or the retry control on failure.
  */
-export function MessageImage({ image, attachment: legacyAttachment, load, variant, labels }: {
+export function MessageImage({ image, attachment: legacyAttachment, load, variant, labels, onSaveToDocuments }: {
   image?: MessageImageSpec
   /** Legacy durable prop retained for direct consumers and existing fixtures. */
   attachment?: ImageAttachmentRef
   load: ImageLoader
   variant: 'single' | 'tile'
   labels: MessageImageLabels
+  /** Optional Save to My Documents handler for the opened lightbox preview. */
+  onSaveToDocuments?: ((target: ImageSaveTarget) => void) | undefined
 }) {
   const spec: MessageImageSpec | undefined = image ?? (
     legacyAttachment === undefined ? undefined : { attachment: legacyAttachment }
@@ -117,6 +163,7 @@ export function MessageImage({ image, attachment: legacyAttachment, load, varian
   if (spec === undefined) return null
   const src = preview?.url ?? loaded
   const label = (preview?.name ?? attachment?.name) ?? labels.image
+  const meta = imageFileMeta(spec)
   if (error) return <button type="button" className={css.error} data-variant={variant} onClick={request}>{labels.loadFailed}</button>
   return (
     <>
@@ -133,18 +180,30 @@ export function MessageImage({ image, attachment: legacyAttachment, load, varian
           ? <span className={css.loading}>{labels.loading}</span>
           : <img src={src} alt={label} style={fit === undefined ? undefined : { objectPosition: fit.objectPosition }} />}
       </button>
-      {open && src !== null && <ImageLightbox src={src} alt={label} labels={labels.lightbox} onClose={close} />}
+      {open && src !== null && (
+        <ImageLightbox
+          src={src}
+          alt={label}
+          labels={labels.lightbox}
+          onClose={close}
+          onDownload={() => { void downloadImageUrl(src, meta.fileName) }}
+          onSaveToDocuments={onSaveToDocuments === undefined
+            ? undefined
+            : () => { onSaveToDocuments({ src, fileName: meta.fileName, mediaType: meta.mediaType }) }}
+        />
+      )}
     </>
   )
 }
 
 /** Wrapping image group shared by user and assistant history: a lone image
  * renders large, several render as 64px square tiles (DeepSeek Chat rule). */
-export function ImageGallery({ images, load, align, labels }: {
+export function ImageGallery({ images, load, align, labels, onSaveToDocuments }: {
   images: readonly MessageImageSpec[]
   load: ImageLoader
   align: 'start' | 'end'
   labels: MessageImageLabels
+  onSaveToDocuments?: ((target: ImageSaveTarget) => void) | undefined
 }) {
   if (images.length === 0) return null
   const variant = images.length === 1 ? 'single' : 'tile'
@@ -157,6 +216,7 @@ export function ImageGallery({ images, load, align, labels }: {
           load={load}
           variant={variant}
           labels={labels}
+          onSaveToDocuments={onSaveToDocuments}
         />
       ))}
     </div>

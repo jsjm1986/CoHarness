@@ -1,7 +1,7 @@
 /** Accumulated Workspace Markdown rendered over the existing authorized resource lifetime. */
-import { lazy, Suspense, useMemo } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCheckOutline16, IconCopyOutline16, MarkdownText, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { WorkspaceResourceOpenRequest } from '@deepseek-ai/dsh-client-runtime/client'
@@ -35,13 +35,15 @@ interface MarkdownResult { readonly text: string; readonly version: string }
  * @param props - preview metadata/callbacks, authorized reader, lifecycle, and localized chrome.
  * @returns rendered Markdown, access failures, and change notices inside its resource tab.
  */
-export function WorkspaceMarkdownPreview({ request, read, resource, markdownT, close, labels }: {
+export function WorkspaceMarkdownPreview({ request, read, resource, markdownT, close, onDownload, onSaveToDocuments, labels }: {
   request: WorkspaceResourceOpenRequest
   read: ReadWorkspacePreview
   resource: WorkspacePreviewResource
   markdownT: PropsLocale<'sidebarMarkdown'>['t']
   close: () => void
-  labels: WorkspacePreviewActionLabels & { loading: string; changed: string }
+  onDownload?: (() => Promise<boolean>) | undefined
+  onSaveToDocuments?: (() => void) | undefined
+  labels: WorkspacePreviewActionLabels & { loading: string; changed: string; copyMarkdown?: string; copied?: string }
 }) {
   const input = useMemo(() => resource.metadata.value?.version, [resource.metadata.value?.version])
   const readAll = useMemo(() => async (version: string, signal: AbortSignal): Promise<MarkdownResult> => {
@@ -70,10 +72,26 @@ export function WorkspaceMarkdownPreview({ request, read, resource, markdownT, c
     }, footnotes,
   }), [copyLabel, copiedLabel, footnotes, codeLabel, wrapLabel, unwrapLabel])
   const split = useMemo(() => splitFrontmatter(result?.text ?? ''), [result])
+  const [copied, setCopied] = useState(false)
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => { clearTimeout(copiedTimer.current) }, [])
   const failure = error ?? resource.metadata.error
+  const copyButton = !denied && result !== undefined && labels.copyMarkdown !== undefined ? (
+    <Button size="sm" onClick={() => {
+      void writeClipboard(result.text).then((ok) => {
+        if (!ok) return
+        setCopied(true)
+        clearTimeout(copiedTimer.current)
+        copiedTimer.current = setTimeout(() => { setCopied(false) }, 1800)
+      })
+    }}>
+      {copied ? <IconCheckOutline16 size={14} /> : <IconCopyOutline16 size={14} />}
+      {copied ? (labels.copied ?? labels.copyMarkdown) : labels.copyMarkdown}
+    </Button>
+  ) : undefined
   return <WorkspacePreviewChrome request={request} resource={resource} state={state}
     className={css.filePreview} message={failure?.message} hasContent={result !== undefined}
-    close={close} labels={labels}>
+    close={close} onDownload={onDownload} onSaveToDocuments={onSaveToDocuments} toolbarActions={copyButton} labels={labels}>
     {!denied && result !== undefined && (
       <div className={css.markdownDocument} data-workspace-markdown>
         {split === undefined ? null : <FrontmatterBox source={split.source} />}

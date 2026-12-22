@@ -34,13 +34,15 @@ interface DocumentRead { version: string; bytes: number | undefined }
  * @param props - preview metadata/callbacks, runtime reader, and localized actions.
  * @returns source changes, failures, missing fonts, and the lazy PDF viewer.
  */
-export function WorkspaceDocumentPreview({ request, resource, read, pdfT, officeT, close, labels, view }: {
+export function WorkspaceDocumentPreview({ request, resource, read, pdfT, officeT, close, onDownload, onSaveToDocuments, labels, view }: {
   request: WorkspaceResourceOpenRequest
   resource: WorkspacePreviewResource
   read: ReadWorkspaceDocument
   pdfT: PropsLocale<'sidebarPdf'>['t']
   officeT: PropsLocale<'sidebarOffice'>['t']
   close: () => void
+  onDownload?: (() => Promise<boolean>) | undefined
+  onSaveToDocuments?: (() => void) | undefined
   view: PdfViewState
   labels: WorkspacePreviewActionLabels & { changed: string }
 }) {
@@ -74,7 +76,7 @@ export function WorkspaceDocumentPreview({ request, resource, read, pdfT, office
   const message = failure === undefined ? undefined : describeFailure(failure, officeT)
   return <WorkspacePreviewChrome request={request} resource={resource} state={state}
     className={`${css.filePreview} ${css.filePreviewZoom}`} message={message} hasContent={result !== undefined}
-    close={close} labels={{ ...labels, loading: officeT('loading') }}>
+    close={close} onDownload={onDownload} onSaveToDocuments={onSaveToDocuments} labels={{ ...labels, loading: officeT('loading') }}>
     {!denied && data !== undefined && result !== undefined && (
       <Suspense fallback={<p role="status">{pdfT('loading')}</p>}>
         <PdfBody data={data} signal={lifetime.signal} t={pdfT} view={view}

@@ -2,10 +2,13 @@
 import { useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
-  Button, IconPlusOutline16, IconRefreshOutline16, IconSearchOutline16, Input,
+  Button, IconBrowseOutline16, IconDownloadOutline16, IconPlusOutline16, IconRefreshOutline16,
+  IconSearchOutline16, Input, Menu, type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { SessionListState, WorkspaceListState } from '@deepseek-ai/dsh-client-runtime/client'
+import {
+  downloadTextFile, safeDownloadFilename, type SessionListState, type WorkspaceListState,
+} from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { MemoryAttribution, MemoryEntry, MemoryKind, MemoryRefusalCode, MemoryScope } from '@deepseek-ai/dsh-memory/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -18,8 +21,25 @@ import css from './MemoryTab.module.css'
 
 /** Props the renderer binds for the Memory tab body. */
 export type MemoryTabProps = Pick<PropsRuntime<'sidebar.right.pane.tab'>, 'useSessions' | 'useWorkspaces'>
-  & InjectFace<MemoryInjected>
+  & Omit<InjectFace<MemoryInjected>, 'useCanSaveToDocuments'>
+  & { useCanSaveToDocuments?: <S>(selector: (value: boolean) => S) => S }
   & PropsLocale<'memory'>
+
+/** Format one durable memory entry as a standalone Markdown note. */
+function formatMemoryEntryMarkdown(
+  entry: MemoryEntry,
+  labels: { readonly kind: string; readonly summary: string; readonly updated: string },
+): string {
+  return `# ${String(entry.key)}\n\n- ${labels.kind}: ${entry.kind}\n- ${labels.summary}: ${entry.summary}\n- ${labels.updated}\n\n${entry.content.trimEnd()}\n`
+}
+
+/** Format a list of durable memory entries as one Markdown export. */
+function formatMemoryScopeMarkdown(title: string, entries: readonly MemoryEntry[]): string {
+  const sections = entries.map(entry =>
+    `## ${String(entry.key)}\n\n> ${entry.summary}\n\n${entry.content.trimEnd()}`,
+  )
+  return `# ${title}\n\n${sections.join('\n\n')}\n`
+}
 
 /** Editor session: creating under `scope`, or editing `entry` with its revision fenced. */
 type Editor =
@@ -90,11 +110,16 @@ function timeOf(iso: string): string {
  * @returns the Memory tab body.
  */
 export function MemoryTab(props: MemoryTabProps) {
-  const { t, useMemory, useSessions, useWorkspaces, select, refresh, save, remove, sourceKey, openSource } = props
+  const {
+    t, useMemory, useSessions, useWorkspaces, select, refresh, save, remove, sourceKey, openSource,
+    useCanSaveToDocuments, saveToDocuments,
+  } = props
   const snapshot = useMemory(state => state)
+  const canSaveToDocuments = useCanSaveToDocuments?.(value => value) ?? (saveToDocuments !== undefined)
   const sessions = useSessions(state => state)
   const workspaces = useWorkspaces(state => state)
   const [search, setSearch] = useState('')
+  const [exportOpen, setExportOpen] = useState(false)
   const [expanded, setExpanded] = useState<string | undefined>(undefined)
   const [editor, setEditor] = useState<(Editor & { requestId: number }) | undefined>(undefined)
   const nextEditor = useRef(0)
@@ -248,6 +273,43 @@ export function MemoryTab(props: MemoryTabProps) {
                             {t('entry.openSession')}
                           </button>
                         )}
+                        <button
+                          type="button"
+                          className={css.linkButton}
+                          onClick={() => {
+                            downloadTextFile(
+                              formatMemoryEntryMarkdown(entry, {
+                                kind: t('editor.kind'),
+                                summary: t('editor.summary'),
+                                updated: t('entry.updated', { time: entry.updated.at }),
+                              }),
+                              safeDownloadFilename(key, 'memory', 'md'),
+                              'text/markdown; charset=utf-8',
+                            )
+                          }}
+                        >
+                          {t('entry.download')}
+                        </button>
+                        {canSaveToDocuments && saveToDocuments !== undefined && (
+                          <button
+                            type="button"
+                            className={css.linkButton}
+                            onClick={() => {
+                              saveToDocuments({
+                                kind: 'text',
+                                fileName: safeDownloadFilename(key, 'memory', 'md'),
+                                mediaType: 'text/markdown; charset=utf-8',
+                                text: formatMemoryEntryMarkdown(entry, {
+                                  kind: t('editor.kind'),
+                                  summary: t('editor.summary'),
+                                  updated: t('entry.updated', { time: entry.updated.at }),
+                                }),
+                              })
+                            }}
+                          >
+                            {t('entry.saveToDocuments')}
+                          </button>
+                        )}
                         {view?.writable === true ? (
                           <>
                             <button type="button" className={css.linkButton} disabled={deleting} onClick={() => { openEditor({ mode: 'edit', entry }) }}>
@@ -344,6 +406,46 @@ export function MemoryTab(props: MemoryTabProps) {
           <Button variant="toolbar" aria-label={t('toolbar.refresh')} onClick={() => { refresh() }}>
             <IconRefreshOutline16 />
           </Button>
+          {(snapshot.entries?.length ?? 0) > 0 && view !== undefined && (
+            <Menu
+              open={exportOpen}
+              portal
+              align="end"
+              anchor={(
+                <Button variant="toolbar" aria-label={t('toolbar.export')} onClick={() => { setExportOpen(open => !open) }}>
+                  <IconDownloadOutline16 />
+                </Button>
+              )}
+              items={[
+                { id: 'md', label: t('export.markdown'), icon: <IconDownloadOutline16 size={14} /> },
+                { id: 'json', label: t('export.json'), icon: <IconDownloadOutline16 size={14} /> },
+                ...(canSaveToDocuments && saveToDocuments !== undefined
+                  ? [{ id: 'save', label: t('export.saveToDocuments'), icon: <IconBrowseOutline16 size={14} /> }]
+                  : []),
+              ] satisfies MenuEntry[]}
+              onSelect={(id) => {
+                setExportOpen(false)
+                const entries = snapshot.entries ?? []
+                const label = scopeName(view)
+                if (id === 'json') {
+                  downloadTextFile(
+                    `${JSON.stringify(entries, null, 2)}\n`,
+                    safeDownloadFilename(`memory-${label}`, 'memory', 'json'),
+                    'application/json; charset=utf-8',
+                  )
+                  return
+                }
+                const markdown = formatMemoryScopeMarkdown(label, entries)
+                const fileName = safeDownloadFilename(`memory-${label}`, 'memory', 'md')
+                if (id === 'save') {
+                  saveToDocuments?.({ kind: 'text', fileName, mediaType: 'text/markdown; charset=utf-8', text: markdown })
+                  return
+                }
+                downloadTextFile(markdown, fileName, 'text/markdown; charset=utf-8')
+              }}
+              onClose={() => { setExportOpen(false) }}
+            />
+          )}
           {view?.writable === true ? (
             <Button variant="toolbar" aria-label={t('new.action')} onClick={() => { openEditor({ mode: 'create', scope: view.scope }) }}>
               <IconPlusOutline16 />

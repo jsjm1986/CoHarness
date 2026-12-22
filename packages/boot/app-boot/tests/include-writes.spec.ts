@@ -37,7 +37,8 @@ it('keeps each Include write intact when two instances publish to the same file'
     expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject([{ name: 'second' }])
     release.resolve(undefined)
     await firstDone
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject([{ name: 'first' }])
+    const written = JSON.parse(readFileSync(file, 'utf8')) as { name: string }[]
+    expect(written.map(entry => entry.name).sort()).toEqual(['first', 'second'])
     expect(readdirSync(dir).sort()).toEqual(['cordis.yml', 'shared.json'])
   } finally {
     release.resolve(undefined)

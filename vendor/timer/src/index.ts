@@ -6,7 +6,7 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-type WithDispose<T> = T & { dispose: () => void }
+type Scheduled<F extends (...args: any[]) => any> = ((...args: Parameters<F>) => void) & { dispose: () => void }
 
 /** Disposable timer helpers mixed into Cordis contexts. */
 export class TimerService extends Service {
@@ -53,7 +53,7 @@ export class TimerService extends Service {
     }
   }
 
-  /** Run a callback repeatedly, or yield one tick per queued read in request order. */
+  /** Run a callback repeatedly, or return an async iterator of ticks. */
   interval(callback: () => void, delay: number): () => void
   interval<R = any>(delay: number): AsyncIterableIterator<void, R, void>
   interval(...args: any[]): any {
@@ -66,27 +66,23 @@ export class TimerService extends Service {
       }, 'ctx.interval()')
     } else {
       let done: { kind: 'return'; value: any } | { kind: 'throw'; reason: any } | undefined
-      const pending = new Set<PromiseWithResolvers<IteratorResult<void>>>()
+      const nextTasks: PromiseWithResolvers<IteratorResult<void>>[] = []
       const dispose = this.ctx.effect(() => {
         const timer = setInterval(() => {
-          const task = pending.values().next().value
-          if (task === undefined) return
-          pending.delete(task)
-          task.resolve({ done: false, value: undefined })
+          nextTasks.shift()?.resolve({ done: false, value: undefined })
         }, delay)
         return () => {
           clearInterval(timer)
           if (done) return
           done = { kind: 'throw', reason: new Error('Context has been disposed') }
-          for (const task of pending) task.reject(done.reason)
-          pending.clear()
+          for (const task of nextTasks.splice(0)) task.reject(done.reason)
         }
       }, 'ctx.interval()')
       return {
         next: () => {
           if (!done) {
             const task = Promise.withResolvers<IteratorResult<void>>()
-            pending.add(task)
+            nextTasks.push(task)
             return task.promise
           }
           if (done.kind === 'return') return Promise.resolve({ done: true, value: done.value })
@@ -94,15 +90,13 @@ export class TimerService extends Service {
         },
         return: (value) => {
           if (!done) done = { kind: 'return', value }
-          for (const task of pending) task.resolve({ done: true, value })
-          pending.clear()
+          for (const task of nextTasks.splice(0)) task.resolve({ done: true, value })
           dispose()
           return Promise.resolve({ done: true, value })
         },
         throw: (reason) => {
           if (!done) done = { kind: 'throw', reason }
-          for (const task of pending) task.reject(reason)
-          pending.clear()
+          for (const task of nextTasks.splice(0)) task.reject(reason)
           dispose()
           return Promise.resolve({ done: true, value: undefined })
         },
@@ -114,24 +108,24 @@ export class TimerService extends Service {
   }
 
   private _schedule(label: string, trigger: (args: any[]) => number | NodeJS.Timeout | undefined) {
-    let isDisposed = false
     let timer: number | NodeJS.Timeout | undefined
+    let isDisposed = false
     const dispose = this.ctx.effect(() => () => {
       isDisposed = true
       clearTimeout(timer)
+      timer = undefined
     }, label)
     const wrapper: any = (...args: any[]) => {
       if (isDisposed) return
       clearTimeout(timer)
-      const scheduled = trigger(args)
-      if (scheduled !== undefined) timer = scheduled
+      timer = trigger(args)
     }
     wrapper.dispose = dispose
     return wrapper
   }
 
   /** Return a throttled function whose timer is disposed with the current fiber. */
-  throttle<F extends (...args: any[]) => void>(callback: F, delay: number, noTrailing?: boolean): WithDispose<F> {
+  throttle<F extends (...args: any[]) => any>(callback: F, delay: number, noTrailing?: boolean): Scheduled<F> {
     let lastCall = -Infinity
     const execute = (...args: any[]) => {
       lastCall = Date.now()
@@ -149,8 +143,10 @@ export class TimerService extends Service {
   }
 
   /** Return a debounced function whose timer is disposed with the current fiber. */
-  debounce<F extends (...args: any[]) => void>(callback: F, delay: number): WithDispose<F> {
-    return this._schedule('ctx.debounce()', args => setTimeout(callback, delay, ...args))
+  debounce<F extends (...args: any[]) => any>(callback: F, delay: number): Scheduled<F> {
+    return this._schedule('ctx.debounce()', (args) => {
+      return setTimeout(callback, delay, ...args)
+    })
   }
 }
 

@@ -12,7 +12,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { executionAuthorityOf, sameExecutionAuthority, type ExecutionAuthority, type ExecutionInheritance } from '@deepseek-ai/dsh-execution-authority'
@@ -236,7 +236,7 @@ export function apply(ctx: Context, config: Config): void {
   const warnedService = new WeakSet<object>()
 
   ctx.effect(() => {
-    const releaseIdle = ctx.root.on('runtime/idle-release-check', () => active.size > 0 ? 'busy' : undefined, { global: true })
+    const releaseIdle = ctx[Context.root].on('runtime/idle-release-check', () => active.size > 0 ? 'busy' : undefined, { global: true })
     return async () => {
       try {
         for (const lane of lanes.values()) lane.controller.abort()

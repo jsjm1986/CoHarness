@@ -97,6 +97,8 @@ Session 权限目录要求存在当前所有者。撤下 runtime 时，先移除
 
 `source(request)` 暴露原生 `getSnapshot`/`subscribe` 快照协议，消费方通过渲染器的 `keyedHooks` 机制绑定它，而不直接持有 registry。
 
+浏览器文件传输辅助函数（`downloadWorkspaceFile`、`uploadWorkspaceFile`、`downloadBlob`、`downloadTextFile`、`safeDownloadFilename`）经由目标运行时的认证 API 代理路由流式下载和上传工作区文件，并生成安全的单段下载文件名。可选的 `SaveToDocumentsService`（`ctx.userDocSave`）与 `observeUserDocSave(ctx)` 允许各插件在不硬依赖 `@deepseek-ai/dsh-client-ui-documents` 的前提下提供「保存到我的文档」能力。
+
 <a id="slot-declaration-injection"></a>
 ## Slot 声明注入
 
@@ -250,7 +252,7 @@ Trajectory Definition 组装出一条按时间顺序排列、以用途为判别�
 <a id="session-title-projection"></a>
 ## Session 标题投影
 
-`SessionManager` 独立于列表和 Session 实例到达情况，保留最近一次通过验证的 `session/title` 控制快照。seq 更高的事件会替换旧快照，标题时间戳计入列表新近程度；订阅基线会先丢弃 seq 超过其 `lastSeq` 的任何已保留标题，再接收可选的折叠标题。显式移除 Session 也会清除已保留标题。因此，面向客户端的 `SessionSummary.title` 只包含实际的持久化标题；`displayTitle` 始终存在，并依次回退到 cwd basename 和 Session id。冷态持久化会话会保持该回退值，直到打开或恢复会话，促使主机折叠并投影由日志支撑的标题。`ISession.rename` 用 unary 响应中的 `{title, seq}` 直接结算 `title` 投影格，遵循同一 seq 高者胜规则——列表行和所有 `useProjection('title')` 读者在推送帧到达前即更新；推送帧随后重放同一 seq 时为无操作。完整历史投影快照确认截至该序号缺失的键。同序号或更早的帧及列表局部更新无法恢复这些键。订阅回退到快照之前时，该缺失记录失效。
+`SessionManager` 独立于列表和 Session 实例到达情况，保留最近一次通过验证的 `session/title` 控制快照。seq 更高的事件会替换旧快照，标题时间戳计入列表新近程度；订阅基线会先丢弃 seq 超过其 `lastSeq` 的任何已保留标题，再接收可选的折叠标题。显式移除 Session 也会清除已保留标题。因此，面向客户端的 `SessionSummary.title` 只包含实际的持久化标题；`displayTitle` 始终存在，并依次回退到 cwd basename 和 Session id。冷态持久化会话会保持该回退值，直到打开或恢复会话，促使主机折叠并投影由日志支撑的标题。`ISession.rename` 用 unary 响应中的 `{title, seq}` 直接结算 `title` 投影格，遵循同一 seq 高者胜规则——列表行和所有 `useProjection('title')` 读者在推送帧到达前即更新；推送帧随后重放同一 seq 时为无操作。完整历史投影快照确认截至该序号缺失的键。同序号或更早的帧及列表局部更新无法恢复这些键。订阅回退到快照之前，或宿主插件热更新发出 `host/projections-changed` 帧时，该缺失记录失效，以便新的尾页基线在不重置待处理交互的前提下补充新增键或移除已撤回键。
 
 <a id="model-retry-projection"></a>
 ## 模型重试投影
@@ -264,7 +266,7 @@ reason 为 `max-tokens` 的 `turn/end` 会在该轮位置投影出一个 `turn-m
 
 将 `forkPurpose` 设为 `sidechat` 可请求可选的[侧边对话](../../experimental/client-ui-sidechat/README.zh.md)初始化函数。请求沿用现有运行环境和项目路由。调用方在侧栏打开返回的子会话之前必须确认源会话仍处于选中状态。
 
-`ISessions.fork({sessionId, forkPurpose?, atSeq?, increaseTitle?, onRenameFailure?})` 只在子会话摘要已能在本地寻址后才完成；该摘要携带源会话的谱系和 cwd，且 `blank: false`，由调用方决定是否打开。`increaseTitle: true` 会在 client 端根据源会话的持久化标题重命名子会话：尾部 `(N)` 或 `（N）` 递增并保留括号样式，其余标题追加 ` (1)`；源会话没有持久化标题时跳过改名。改名失败时保留子会话。若传入 `onRenameFailure`，它会收到拟用标题，调用方仍能取得子会话 ID。未传入时 promise 拒绝。这些选项仅在客户端使用。即使响应为 `workspace-attach-failed`，其中仍会标识 Host 已发布的子会话，因此 `SessionManager` 会先将这一部分成功对账，再让 `SessionForkError` 到达调用方，避免重试创建重复的子会话。客户端在后续改名时请求 `preserveForkNumber`，由 Host 为完整编号预留空间。
+`ISessions.fork({sessionId, forkPurpose?, atSeq?, increaseTitle?, onRenameFailure?})` 只在子会话摘要已能在本地寻址后才完成；该摘要携带源会话的谱系、cwd、`visibility`／`projectId` 以及响应自带的列表级 `projections`，且 `blank: false`，由调用方决定是否打开。`increaseTitle: true` 会在 client 端根据源会话的持久化标题重命名子会话：尾部 `(N)` 或 `（N）` 递增并保留括号样式，其余标题追加 ` (1)`；源会话没有持久化标题时跳过改名。改名失败时保留子会话。若传入 `onRenameFailure`，它会收到拟用标题，调用方仍能取得子会话 ID。未传入时 promise 拒绝。这些选项仅在客户端使用。即使响应为 `workspace-attach-failed`，其中仍会标识 Host 已发布的子会话，因此 `SessionManager` 会先将这一部分成功对账，再让 `SessionForkError` 到达调用方，避免重试创建重复的子会话。客户端在后续改名时请求 `preserveForkNumber`，由 Host 为完整编号预留空间。
 
 <a id="session-model-selection"></a>
 ## 会话模型选择

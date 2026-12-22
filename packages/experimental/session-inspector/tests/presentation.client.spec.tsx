@@ -150,4 +150,10 @@ it('switches presentation in one table and follows a linked node through its col
   chat.remove()
   fireEvent.click(ui.getByRole('button', { name: en['picker.pick'] }))
   expect(ui.getByRole('status').textContent).toBe(en['picker.noChat'])
+
+  // Wiring useCanSaveToDocuments + saveToDocuments forwards to InspectorDetails.
+  const saveToDocuments = vi.fn()
+  ui.rerender(<SessionInspectorView {...props} useCanSaveToDocuments={s => s(true)} saveToDocuments={saveToDocuments} />)
+  fireEvent.click(ui.getByRole('button', { name: en['table.saveToDocuments'] }))
+  expect(saveToDocuments).toHaveBeenCalledOnce()
 })

@@ -350,4 +350,46 @@ describe('Memory tab accessible controls', () => {
       expect(document.getElementById(description!)?.textContent).toBe(hint)
     }
   })
+
+  it('downloads and saves single entries and exports the entire scope as Markdown, JSON, or My Documents', () => {
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:memory-export')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const saveToDocuments = vi.fn()
+    mount({
+      useCanSaveToDocuments: <S,>(select: (v: boolean) => S) => select(true),
+      saveToDocuments,
+    })
+
+    // Single entry actions
+    fireEvent.click(screen.getByRole('button', { name: /keyboard-entry/ }))
+    fireEvent.click(screen.getByRole('button', { name: en['entry.download'] }))
+    expect(click).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: en['entry.saveToDocuments'] }))
+    expect(saveToDocuments).toHaveBeenCalledTimes(1)
+    expect(saveToDocuments.mock.calls[0]?.[0]).toMatchObject({
+      kind: 'text',
+      fileName: 'keyboard-entry.md',
+      mediaType: 'text/markdown; charset=utf-8',
+    })
+
+    // Scope export menu: Markdown, JSON, Save to My Documents
+    fireEvent.click(screen.getByRole('button', { name: en['toolbar.export'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: en['export.markdown'] }))
+    expect(click).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByRole('button', { name: en['toolbar.export'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: en['export.json'] }))
+    expect(click).toHaveBeenCalledTimes(3)
+    expect(createObjectURL).toHaveBeenCalledTimes(3)
+
+    fireEvent.click(screen.getByRole('button', { name: en['toolbar.export'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: en['export.saveToDocuments'] }))
+    expect(saveToDocuments).toHaveBeenCalledTimes(2)
+    expect(saveToDocuments.mock.calls[1]?.[0]).toMatchObject({
+      kind: 'text',
+      mediaType: 'text/markdown; charset=utf-8',
+    })
+    vi.restoreAllMocks()
+  })
 })

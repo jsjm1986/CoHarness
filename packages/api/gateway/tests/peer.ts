@@ -1,6 +1,6 @@
 /** Fabricated Peers for Gateway specs: every in-process call names its Peer explicitly. */
 import { randomUUID } from 'node:crypto'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
 import type { PeerId, PeerScope, Principal } from '@deepseek-ai/dsh-typert-protocol'
 
@@ -39,10 +39,10 @@ class SpecPeer implements PeerScope {
  * @returns the tree's shared owner Peer.
  */
 export function ownerPeer(ctx: Context): PeerScope {
-  let peer = owners.get(ctx.root)
+  let peer = owners.get(ctx[Context.root])
   if (peer === undefined) {
-    peer = new SpecPeer(ctx.root, { kind: 'owner' }, 'answer')
-    owners.set(ctx.root, peer)
+    peer = new SpecPeer(ctx[Context.root], { kind: 'owner' }, 'answer')
+    owners.set(ctx[Context.root], peer)
   }
   return peer
 }
@@ -59,5 +59,5 @@ export function peerFor(
   principal: Principal,
   interactions: 'answer' | 'none' = 'answer',
 ): PeerScope {
-  return new SpecPeer(ctx.root, principal, interactions)
+  return new SpecPeer(ctx[Context.root], principal, interactions)
 }

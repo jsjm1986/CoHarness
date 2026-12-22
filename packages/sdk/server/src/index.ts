@@ -9,7 +9,7 @@
  * @module @deepseek-ai/dsh-sdk-jsonrpc-server
  */
 
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { Readable, Writable } from 'node:stream'
 import Schema from '@deepseek-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
@@ -77,7 +77,7 @@ export function apply(ctx: Context, config: JsonRpcConfig): void {
   const resolvedConfig = config as JsonRpcConfig & { maxTokensAsSuccess: boolean; startupWaitMs: number }
   // Protocol shutdown owns the complete runtime process, so it must await the
   // root lifecycle (including persistence) before exiting.
-  const rootFiber = ctx.root.fiber
+  const rootFiber = ctx[Context.root].fiber
   /* v8 ignore next -- production stdio wiring; tests always inject the runtime hooks */
   const input = config.input ?? process.stdin
   /* v8 ignore next -- production stdio wiring; tests always inject the runtime hooks */

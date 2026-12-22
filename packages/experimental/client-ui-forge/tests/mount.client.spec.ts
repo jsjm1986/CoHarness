@@ -426,6 +426,8 @@ describe('mountForgePanel Session list', () => {
     expect(f.stateStreams[0]?.disposed).toHaveBeenCalled()
     expect(f.stateStreams[0]?.signal.aborted).toBe(true)
     await f.dispose()
+    const inert = states.subscribe(() => {})
+    inert()
   })
 })
 

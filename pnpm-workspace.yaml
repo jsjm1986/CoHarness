@@ -112,15 +112,17 @@ minimumReleaseAgeExclude:
   - '@earendil-works/pi-tui@1.9.0'
   - '@earendil-works/pi-schema@1.9.0'
   - '@earendil-works/pi-telemetry@1.9.0'
-  - node-addon-native-custom-loader@0.1.6
-  - node-addon-require-builtin-darwin-arm64@0.1.6
-  - node-addon-require-builtin-darwin-x64@0.1.6
-  - node-addon-require-builtin-linux-arm64-gnu@0.1.6
-  - node-addon-require-builtin-linux-x64-gnu@0.1.6
-  - node-addon-require-builtin-win32-arm64-msvc@0.1.6
-  - node-addon-require-builtin-win32-ia32-msvc@0.1.6
-  - node-addon-require-builtin-win32-x64-msvc@0.1.6
-  - node-addon-require-builtin@0.1.6
+  - node-addon-native-custom-loader@0.1.10
+  - node-addon-require-builtin-darwin-arm64@0.1.10
+  - node-addon-require-builtin-darwin-x64@0.1.10
+  - node-addon-require-builtin-linux-arm64-gnu@0.1.10
+  - node-addon-require-builtin-linux-x64-gnu@0.1.10
+  - node-addon-require-builtin-linux-arm64-musl@0.1.10
+  - node-addon-require-builtin-linux-x64-musl@0.1.10
+  - node-addon-require-builtin-win32-arm64-msvc@0.1.10
+  - node-addon-require-builtin-win32-ia32-msvc@0.1.10
+  - node-addon-require-builtin-win32-x64-msvc@0.1.10
+  - node-addon-require-builtin@0.1.10
   # The active pnpm supply-chain policy blocks this reviewed runtime closure
   # until its release-age window expires unless every exact package is exempt.
   - '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.263'

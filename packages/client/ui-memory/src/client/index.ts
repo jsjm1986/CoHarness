@@ -3,7 +3,8 @@
  * day-grouped timeline, a guide entry opening it, and a `plugins.item`
  * card switching the `memory` settings namespace.
  */
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, FiberState } from '@deepseek-ai/cordis'
+import { observeUserDocSave } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-runtime/client'
@@ -43,6 +44,9 @@ export const inject = [
   'slots', 'locale', 'remote', 'remote.memory', 'connection', 'settingsScope', 'uiWorkspace', 'sessions', 'sidebarRightTabs',
 ]
 
+const UNLOADING = 5 as FiberState.UNLOADING
+const NOOP_DISPOSE = (): void => {}
+
 /**
  * Client plugin body: dictionaries, the `memory` right-Sidebar tab type
  * backed by per-Session Remote sources, and the Plugins-page card bound to
@@ -52,23 +56,30 @@ export const inject = [
 export function apply(ctx: Context): void {
   const t = ctx.locale.bind(namespace)
   ctx.effect(() => ctx.locale.register(namespace, { zh, en }), 'ui-memory: dictionaries')
+  const isLive = (): boolean => ctx.fiber.uid !== null && ctx.fiber.state !== UNLOADING
+  const canSaveToDocuments = observeUserDocSave(ctx)
   const sourceFor = (sessionId: SessionId): MemoryInjected => {
     const runtime = ctx.sessions.runtimeTargetFor?.(sessionId)
     const remote = ctx.remote.$forTarget(runtime)
     const connection = ctx.get('connection') as ConnectionHandle
     const transport = runtime === undefined ? connection : connection.forTarget?.(runtime)
     if (transport === undefined) throw new Error('Memory Runtime connection is unavailable')
-    return createMemorySource({
+    const base = createMemorySource({
       scopes: () => remote.memory.scopes(),
       list: scope => remote.memory.list({ scope }),
       save: request => remote.memory.save(request),
       remove: request => remote.memory.delete(request),
-      subscribeChanged: listener => remote.$on('memory/changed', listener),
-      subscribeReset: listener => transport.state.subscribe(listener),
+      subscribeChanged: listener => isLive() ? remote.$on('memory/changed', listener) : NOOP_DISPOSE,
+      subscribeReset: listener => isLive() ? transport.state.subscribe(listener) : NOOP_DISPOSE,
       sourceKey: id => ctx.sessions.keyFor?.(id, runtime) ?? id,
       openSource: (id) => { ctx.uiWorkspace.openSession(id) },
       sessionDirectory: () => ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd,
     })
+    return {
+      ...base,
+      hooks: { ...base.hooks, canSaveToDocuments },
+      saveToDocuments: (source) => { ctx.get('userDocSave')?.open(source) },
+    }
   }
   const card = new MemoryCardController(ctx.settingsScope.bind({ namespace: MEMORY_NS }))
   ctx.effect(() => () => { card.dispose() }, 'ui-memory: settings card')

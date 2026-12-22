@@ -31,16 +31,21 @@ afterEach(async () => {
 })
 
 describe('native opening deployment policy', () => {
-  it.each(['disabled', 'managed'] as const)('does not execute an opener in a %s deployment', async (policy) => {
+  it.each(['disabled', 'managed', 'execution-authority', 'gateway-runtime'] as const)('does not execute an opener in a %s deployment', async (policy) => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(UserQuestionService)
+    ctx.provide('agents', { list: () => [] } as never)
     if (policy === 'managed') ctx.provide('collaboration', {
       capture: () => ({ participant: { scope: { kind: 'personal' } } }),
     } as never)
+    if (policy === 'execution-authority') ctx.provide('executionAuthorityRequired', true)
+    if (policy === 'gateway-runtime') ctx.provide('gatewayRuntime', { identity: { kind: 'personal', id: 'u1' } } as never)
     const open = vi.fn(async () => {})
-    const api = createApiProxy(ctx, { cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => policy === 'managed', openPath: open })
+    const api = createApiProxy(ctx, { cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => policy !== 'disabled', openPath: open })
     try {
+      const described = await api.host.describe({ rpcId: RpcId('native-policy-describe'), payload: {} })
+      expect(described.result).toMatchObject({ ok: true, value: { canOpenPath: false, fileManager: null } })
       const response = await api.host.openPath({ rpcId: RpcId('native-policy'), payload: { path: documentPath } }, new AbortController().signal)
       expect(response.result.ok).toBe(false)
       expect(open).not.toHaveBeenCalled()

@@ -1501,8 +1501,7 @@
     "de07da784fbcd6aa63ca9178f06d4e4af9884002e44c17fe236ad13fc43c3b5f": 1
   },
   "packages/host/apiproxy/src/api/events.schema.ts": {
-    "ae714b906d347a05165cfb3b87935e1b43b86194e037b023f09de56e2e736e8d": 1,
-    "cc917520cc23ef8f69d1b9528628ddceca16ff6b95b717d5f312ec4b4f9b7da0": 1
+    "ae714b906d347a05165cfb3b87935e1b43b86194e037b023f09de56e2e736e8d": 1
   },
   "packages/host/apiproxy/src/api/jobs.schema.ts": {
     "de07da784fbcd6aa63ca9178f06d4e4af9884002e44c17fe236ad13fc43c3b5f": 1

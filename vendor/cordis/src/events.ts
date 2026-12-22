@@ -1,7 +1,6 @@
-import { defineProperty } from '@deepseek-ai/cosmokit'
-import type { Promisify } from '@deepseek-ai/cosmokit'
+import { defineProperty, type Awaitable, type Promisify } from '@deepseek-ai/cosmokit'
 import { Context } from './context.ts'
-import { Fiber, FiberState } from './fiber.ts'
+import { Fiber, FiberState, resolveConfig } from './fiber.ts'
 import { DisposableList, isObject, symbols } from './utils.ts'
 
 /**
@@ -51,8 +50,12 @@ declare module './context.ts' {
     /** Same as above, with an explicit `this` for listeners (also used for filtering). */
     parallel<K extends keyof Events>(thisArg: NoInfer<ThisType<Events[K]>>, name: K, ...args: Parameters<Events[K]>): Promise<void>
     /**
-     * Run all active listeners synchronously. Throw their synchronous failures together as an
-     * AggregateError after dispatch. Log rejected promises through the listener's logger.
+     * Dispatch an event synchronously, ignoring listener return values.
+     *
+     * Every listener still registered when its turn comes runs even when one
+     * throws; their synchronous errors are thrown together as one
+     * `AggregateError` afterwards, and a rejected promise returned by a
+     * listener is logged through its logger instead.
      *
      * @param name — the event name.
      * @param args — arguments passed to every listener.
@@ -127,7 +130,7 @@ export interface EventOptions {
 export interface Hook extends EventOptions {
   ctx: Context
   callback: (...args: any[]) => any
-  /** Dispatch skips listeners unregistered after the snapshot was taken. */
+  /** Set once the listener is unregistered; an active dispatch snapshot skips it. */
   removed?: boolean
 }
 
@@ -151,8 +154,8 @@ export class EventsService {
         const hooks = this.fiber._hooks['internal/update'] ??= new DisposableList()
         let removed = false
         const unregister = this.fiber.effect(() => {
-          const dispose = hooks.push(function (this: Fiber, config: any, noSave: boolean, next: () => any) {
-            return removed ? next() : listener.call(this, config, noSave, next)
+          const dispose = hooks.push(function (this: Fiber, config: any, next: () => any) {
+            return removed ? next() : listener.call(this, config, next)
           }, options.prepend)
           return () => {
             removed = true
@@ -167,14 +170,19 @@ export class EventsService {
       }
     })
 
-    this.on('internal/update', function (config, noSave, next) {
+    this.on('internal/update', function (config, next) {
       const cbs = [...this._hooks['internal/update'] || []]
       const _next = () => {
         const cb = cbs.shift() ?? next
-        return cb.call(this, config, noSave, _next)
+        return cb.call(this, config, _next)
       }
       return _next()
     }, { global: true, prepend: true })
+
+    this.on('internal/config', (fiber, next) => {
+      const config = next()
+      return fiber.runtime ? resolveConfig(fiber.runtime, config) : config
+    })
   }
 
   private _resolve(type: string, args: any[]) {
@@ -368,7 +376,10 @@ export class EventsService {
    * @returns a disposer removing the listener; `true` if it was still registered.
    */
   once(name: string | symbol, listener: (...args: any) => any, options?: boolean | EventOptions) {
+    let called = false
     const dispose = this.on(name, function (...args: any[]) {
+      if (called) return
+      called = true
       dispose()
       return listener.apply(this, args)
     }, options)
@@ -385,20 +396,34 @@ export class EventsService {
  * diagnostics before public events are delivered.
  */
 export interface Events {
+  [key: symbol]: (...args: any[]) => any
   /** A plugin fiber was created or its uid was cleared on disposal. */
   'internal/plugin'(fiber: Fiber): void
   /** A fiber changed lifecycle state; receives the fiber and its previous state. */
   'internal/status'(fiber: Fiber, oldValue: FiberState): void
+  /** A service binding was refreshed in the matching isolation scope. */
+  'internal/service'(this: Context, name: string, value: any): void
   /**
-   * Resolve raw plugin config after the fiber's injections become active.
-   * @param config - the raw config for this activation.
+   * Apply resolved config; omitting `next()` keeps the current instance.
+   * @param resolvedConfig - the evaluated and validated candidate.
+   * @param next - restarts the fiber and waits for its lifecycle work.
    * @mode waterfall
    */
-  'internal/config'(this: Fiber, config: any, next: () => any): any
-  /** Interception hook for a service binding (no core producer). */
-  'internal/service'(this: Context, name: string, value: any): void
-  /** Waterfall: a fiber config update is being applied; skip `next()` to veto. */
-  'internal/update'(this: Fiber, config: any, noSave: boolean, next: () => void): void
+  'internal/update'(this: Fiber, resolvedConfig: any, next: () => Awaitable<void>): Awaitable<void>
+  /**
+   * Persist original config from a programmatic update, before its lifecycle transition.
+   * @param fiber - the updated fiber.
+   * @param originalConfig - the raw candidate; omitted when update uses noSave.
+   * @mode emit
+   */
+  'internal/commit'(fiber: Fiber, originalConfig: any): void
+  /**
+   * Resolve plugin config after injections are active; candidate resolution does not publish it.
+   * @param fiber - the fiber whose candidate is being resolved.
+   * @param next - obtains the raw candidate from inner listeners.
+   * @mode waterfall
+   */
+  'internal/config'(fiber: Fiber, next: () => any): any
   /** Waterfall: a service is being read through the context proxy. */
   'internal/get'(ctx: Context, name: string, error: Error, next: () => any): any
   /** Waterfall: a service is being written through the context proxy. */

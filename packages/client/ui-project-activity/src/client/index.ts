@@ -57,11 +57,13 @@ export function apply(ctx: Context): void {
     lifetime.abort()
     await Promise.allSettled(pending)
   }, 'ui-project-activity.requests')
+  const sessions = ctx.sessions
+  const projectUiPolicy = ctx.projectUiPolicy
   const targetFor = (sessionId: SessionId | undefined): SessionRuntimeTarget | undefined => {
     const owner = sessionId === undefined ? undefined
-      : ctx.sessions.runtimeIdentityFor?.(sessionId) ?? parseClientSessionKey(sessionId)?.runtime
+      : sessions.runtimeIdentityFor?.(sessionId) ?? parseClientSessionKey(sessionId)?.runtime
     if (owner !== undefined) return owner
-    const policy = ctx.projectUiPolicy.getSnapshot()
+    const policy = projectUiPolicy.getSnapshot()
     return policy.scope === 'project' && policy.projectId !== undefined
       ? { kind: 'project', projectId: policy.projectId } : undefined
   }
@@ -69,7 +71,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     let disposeType: (() => void) | undefined
     const sync = (): void => {
-      const inProject = targetFor(ctx.sessions.list.getSnapshot().current)?.kind === 'project'
+      const inProject = targetFor(sessions.list.getSnapshot().current)?.kind === 'project'
       if (inProject && disposeType === undefined) {
         disposeType = ctx.sidebarRightTabs.register(activityDefinition(t))
       } else if (!inProject && disposeType !== undefined) {
@@ -79,8 +81,8 @@ export function apply(ctx: Context): void {
       }
     }
     sync()
-    const unsubscribePolicy = ctx.projectUiPolicy.subscribe(sync)
-    const unsubscribeSessions = ctx.sessions.list.subscribe(sync)
+    const unsubscribePolicy = projectUiPolicy.subscribe(sync)
+    const unsubscribeSessions = sessions.list.subscribe(sync)
     return () => { unsubscribePolicy(); unsubscribeSessions(); disposeType?.() }
   }, 'ui-project-activity.scope')
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({

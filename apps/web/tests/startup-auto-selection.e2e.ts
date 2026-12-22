@@ -449,11 +449,12 @@ describe('web e2e: startup auto-selection', () => {
             Object.defineProperty(globalThis, '__ModuleLoader__', { configurable: true, writable: true, value: target })
             const create = target.create.bind(target)
             target.create = function (options) {
+              const cordis = options.staticModules['@deepseek-ai/cordis'] as { Context: typeof Context }
               const modules = create(options)
               observation.modules = modules
               const start = modules.entries.start.bind(modules.entries)
               modules.entries.start = (loader, manifest) => {
-                observation.ctx = loader.ctx.root
+                observation.ctx = loader.ctx[cordis.Context.root]
                 return start(loader, manifest)
               }
               return modules

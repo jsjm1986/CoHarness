@@ -8,11 +8,11 @@
     "executable": "deepseek-harness-sdk-runtime-linux-arm64"
   },
   "macos-arm64": {
-    "tag": "macosx_14_0_arm64",
+    "tag": "macosx_15_0_arm64",
     "executable": "deepseek-harness-sdk-runtime-macos-arm64"
   },
   "macos-x64": {
-    "tag": "macosx_14_0_x86_64",
+    "tag": "macosx_15_0_x86_64",
     "executable": "deepseek-harness-sdk-runtime-macos-x64"
   },
   "win-x64": {

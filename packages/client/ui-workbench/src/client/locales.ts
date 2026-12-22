@@ -121,8 +121,16 @@ export const zh = {
   previewLocateOriginal: '在文件管理器中定位原文件',
   previewImage: '图片预览：{name}',
   previewImageFailed: '无法显示这张图片',
+  previewDownload: '下载',
+  previewDownloading: '下载中…',
+  previewDownloadFailed: '下载失败，请重试',
+  previewSaveToDocuments: '保存到我的文档',
+  previewCopyMarkdown: '复制全文',
+  previewCopied: '已复制',
+  previewOpenNewTab: '新标签页打开',
   zoomControls: '缩放控件', zoomMenu: '选择缩放比例', zoomOut: '缩小', zoomIn: '放大', zoomFitWidth: '适应宽度', zoomValue: '{percent}%',
   filesInsert: '插入草稿', filesInsertFailure: '文件或草稿已变更，或当前无法插入。请刷新后重试。',
+  filesDownload: '下载', filesSaveToDocuments: '存文档', filesUpload: '上传文件', filesUploading: '上传中…', filesUploadFailed: '上传失败，请重试',
   files: 'Workspace 文件', filesRoot: 'Workspace 根目录', filesUp: '返回上一级', filesEmpty: '此目录为空', filesDirectory: '目录 ', filesTruncated: '目录内容已按上限截断',
 } as const
 
@@ -244,8 +252,16 @@ export const en = {
   previewLocateOriginal: 'Locate original in file manager',
   previewImage: 'Image preview: {name}',
   previewImageFailed: 'This image could not be displayed.',
+  previewDownload: 'Download',
+  previewDownloading: 'Downloading…',
+  previewDownloadFailed: 'Download failed. Try again.',
+  previewSaveToDocuments: 'Save to My Documents',
+  previewCopyMarkdown: 'Copy Markdown',
+  previewCopied: 'Copied',
+  previewOpenNewTab: 'Open in new tab',
   zoomControls: 'Zoom controls', zoomMenu: 'Choose zoom', zoomOut: 'Zoom out', zoomIn: 'Zoom in', zoomFitWidth: 'Fit width', zoomValue: '{percent}%',
   filesInsert: 'Add to draft', filesInsertFailure: 'Cannot insert this file. Refresh the list and check the draft.',
+  filesDownload: 'Download', filesSaveToDocuments: 'Save to Docs', filesUpload: 'Upload file', filesUploading: 'Uploading…', filesUploadFailed: 'Upload failed. Try again.',
   files: 'Workspace files', filesRoot: 'Workspace root', filesUp: 'Up one level', filesEmpty: 'This directory is empty', filesDirectory: 'Directory ', filesTruncated: 'Directory listing is truncated',
 } as const
 

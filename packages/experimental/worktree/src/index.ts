@@ -278,7 +278,7 @@ export class WorktreeService extends Service {
     const operationSignal = signal === undefined ? this.lifetime.signal : AbortSignal.any([this.lifetime.signal, signal])
     operationSignal.throwIfAborted()
     const cwd = await this.ctx.workingDirectory.ensure(agent, operationSignal)
-    const state = this.ctx.sessionProjections.stateOf(agent.session, 'worktree')
+    const state = this.ctx.get('sessionProjections')?.stateOf(agent.session, 'worktree')
     if (state === undefined) throw new WorktreeError('worktree service disposed', 'WORKTREE_UNAVAILABLE')
     const current = await this.ctx.fs.resolve(cwd, { signal: operationSignal })
     let left: CreatedWorktree | EnteredWorktree | undefined

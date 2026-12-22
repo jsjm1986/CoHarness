@@ -64,12 +64,12 @@ function waterfallRaw(
   args: readonly unknown[],
   next: () => Promise<unknown>,
 ): Promise<unknown> {
-  const waterfall = ctx.waterfall.bind(ctx) as (
+  const invoke: (
     receiver: object,
     name: string,
     ...values: readonly unknown[]
-  ) => Promise<unknown>
-  return waterfall(target, event, ...args, next)
+  ) => Promise<unknown> = ctx.waterfall.bind(ctx)
+  return invoke(target, event, ...args, next)
 }
 
 function invocationOf(value: unknown): TypertRemoteEventInvocation {

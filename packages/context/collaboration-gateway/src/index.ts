@@ -126,6 +126,17 @@ class GatewayAuthority implements CollaborationAuthority {
           mode: claims.scope.mode,
           ...(claims.scope.canManage === true ? { canManage: true } : {}),
         },
+      ...(claims.share === undefined ? {} : {
+        share: {
+          shareId: claims.share.shareId,
+          sessionId: SessionId(claims.share.sessionId),
+          mode: claims.share.mode,
+          expiresAt: claims.share.expiresAt,
+          audience: claims.share.audience,
+          actorDisplayName: claims.share.actorDisplayName,
+          ...(claims.share.actorUserId === undefined ? {} : { actorUserId: claims.share.actorUserId }),
+        },
+      }),
     }
   }
 
@@ -196,7 +207,7 @@ class GatewayAuthority implements CollaborationAuthority {
   ): Promise<ReadonlyMap<SessionIdentity, CollaborationSessionMetadata>> {
     this.assertAuthority()
     if (sessionIds.length === 0) return new Map()
-    if (this.participant.scope.kind === 'personal') {
+    if (this.participant.scope.kind === 'personal' && this.participant.share === undefined) {
       return new Map(sessionIds.map(id => [id, {}] as const))
     }
     // Deduplicate before issuing requests: repeated ids only add authorization
@@ -250,6 +261,9 @@ class GatewayAuthority implements CollaborationAuthority {
     callId?: string,
   ): Promise<boolean> {
     this.assertAuthority()
+    if (this.participant.share !== undefined && this.participant.share.mode !== 'rw') {
+      throw new CollaborationError('forbidden')
+    }
     if (this.participant.scope.kind === 'personal') return true
     const value = record(await this.post('/internal/runtime/collaboration/claim-interaction', {
       sessionId,
@@ -340,6 +354,7 @@ export class GatewayCollaboration extends Collaboration {
   ): Promise<T> {
     this.assertActive()
     const principal = this.ctx.gatewayRuntime.requireCurrent()
+    if (principal.claims.share !== undefined) throw new CollaborationError('forbidden')
     if (principal.claims.scope.kind === 'personal') return operation()
     if (principal.claims.scope.mode !== 'rw') throw new CollaborationError('forbidden')
     return this.creations.run(creation, operation)

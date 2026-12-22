@@ -75,9 +75,9 @@ def test_pep440_version_spells_a_prerelease_the_python_way() -> None:
 
 
 def test_macos_wheel_tag_does_not_claim_unsupported_node_platforms() -> None:
-    assert build_python_release.PLATFORMS["macos-arm64"][0] == "macosx_14_0_arm64"
+    assert build_python_release.PLATFORMS["macos-arm64"][0] == "macosx_15_0_arm64"
     assert build_python_release.PLATFORMS["macos-arm64"][1] == "deepseek-harness-sdk-runtime-macos-arm64"
-    assert build_python_release.PLATFORMS["macos-x64"][0] == "macosx_14_0_x86_64"
+    assert build_python_release.PLATFORMS["macos-x64"][0] == "macosx_15_0_x86_64"
     assert build_python_release.PLATFORMS["macos-x64"][1] == "deepseek-harness-sdk-runtime-macos-x64"
 
 
@@ -91,7 +91,7 @@ def test_windows_wheel_tag_and_payload_are_x64_only() -> None:
 
 def test_platform_manifest_rejects_incomplete_entries(tmp_path: Path) -> None:
     manifest = tmp_path / "platforms.json"
-    manifest.write_text('{"macos-arm64":{"tag":"macosx_14_0_arm64"}}\n')
+    manifest.write_text('{"macos-arm64":{"tag":"macosx_15_0_arm64"}}\n')
 
     with pytest.raises(ValueError, match="tag and executable fields"):
         build_python_release.load_platforms(manifest)
@@ -191,9 +191,9 @@ def test_wheel_gate_blocks_the_size_limit_before_reading_the_archive(tmp_path: P
 
 
 @pytest.mark.parametrize("platform_tag,selected", [
-    ("manylinux_2_28_x86_64", "wasm"), ("macosx_14_0_arm64", "darwin-arm64"),
-    ("macosx_14_0_x86_64", "darwin-x64"), ("win_amd64", "win32-x64"),
-    ("manylinux_2_28_x86_64", "linux-x64"), ("macosx_14_0_arm64", "wasm"),
+    ("manylinux_2_28_x86_64", "wasm"), ("macosx_15_0_arm64", "darwin-arm64"),
+    ("macosx_15_0_x86_64", "darwin-x64"), ("win_amd64", "win32-x64"),
+    ("manylinux_2_28_x86_64", "linux-x64"), ("macosx_15_0_arm64", "wasm"),
 ])
 @pytest.mark.parametrize("invalid", [None, "asset", "missing-engine", "foreign-engine", "helper-mode"])
 def test_office_wheel_requires_only_target_engine(

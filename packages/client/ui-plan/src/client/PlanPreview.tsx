@@ -1,13 +1,29 @@
 /** Read-only Markdown viewer for logged plans and temporary review documents. */
-import { useEffect, useMemo } from 'react'
-import { Button, FileTypeIcon, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Button,
+  FileTypeIcon,
+  IconBrowseOutline16,
+  IconCheckOutline16,
+  IconCopyOutline16,
+  IconDownloadOutline16,
+  MarkdownText,
+  writeClipboard,
+} from '@deepseek-ai/dsh-client-ui-primitives'
+import { downloadTextFile, type ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { PlanRead } from './plan-resource.ts'
 import { isReviewPreviewAddress } from './review-preview.ts'
 import { planFailureLine } from './failure-line.ts'
 import css from './PlanPreview.module.css'
+
+/** Build a safe `.md` filename from a plan heading. */
+export function planMarkdownFileName(title: string): string {
+  const cleaned = title.trim().replaceAll(/[/\\:*?"<>|\u0000-\u001f\u007f]+/gu, '-').replace(/^-+|-+$/gu, '')
+  const base = cleaned || 'plan'
+  return base.toLowerCase().endsWith('.md') ? base : `${base}.md`
+}
 
 /** Plan-read states and the read requester one Sidebar session injects. */
 export interface PlanPreviewInjected {
@@ -21,21 +37,26 @@ export interface PlanPreviewInjected {
    * @returns after the published state stands.
    */
   loadPlan: (address: string) => Promise<void>
+  /** Open the global Save to My Documents dialog for this plan, when `ui-documents` is mounted. */
+  savePlanToDocuments?: (plan: { title: string; markdown: string }) => void
 }
 
 type PlanPreviewProps = PropsRuntime<'sidebar.right.pane.tab'> & InjectFace<PlanPreviewInjected> & PropsLocale<'plan'>
 
 /**
- * Render the submitted plan with its complete Markdown.
+ * Render the submitted plan with its complete Markdown and export toolbar.
  * @param props - Framework-bound tab identity, plan reader, and copy.
  * @returns the plan document or a localized loading/failure state.
  */
-export function PlanPreview({ useTabInfo, usePlanDocument, loadPlan, t }: PlanPreviewProps) {
+export function PlanPreview({ useTabInfo, usePlanDocument, loadPlan, savePlanToDocuments, t }: PlanPreviewProps) {
   const { tab } = useTabInfo()
   const address = tab.navigation.address
   const temporary = isReviewPreviewAddress(address)
   const params = tab.navigation.params
   const read = usePlanDocument(map => (temporary ? undefined : map[address]))
+  const [copied, setCopied] = useState(false)
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => { clearTimeout(copiedTimer.current) }, [])
   useEffect(() => {
     if (!temporary && tab.visible && read === undefined) void loadPlan(address)
   }, [temporary, tab.visible, read, address, loadPlan])
@@ -62,8 +83,35 @@ export function PlanPreview({ useTabInfo, usePlanDocument, loadPlan, t }: PlanPr
           </>}
     </div>
   )
+  const handleCopy = (): void => {
+    void writeClipboard(plan.markdown).then((ok) => {
+      if (!ok) return
+      setCopied(true)
+      clearTimeout(copiedTimer.current)
+      copiedTimer.current = setTimeout(() => { setCopied(false) }, 1800)
+    })
+  }
+  const handleDownload = (): void => {
+    downloadTextFile(plan.markdown, planMarkdownFileName(plan.title), 'text/markdown; charset=utf-8')
+  }
   return (
     <section className={css.preview} data-plan-preview={'callId' in plan ? plan.callId : address} aria-label={plan.title}>
+      <div className={css.toolbar} data-plan-toolbar>
+        <Button type="button" variant="outline" size="sm" onClick={handleCopy}>
+          {copied ? <IconCheckOutline16 size={14} /> : <IconCopyOutline16 size={14} />}
+          {t(copied ? 'preview.copied' : 'preview.copy')}
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={handleDownload}>
+          <IconDownloadOutline16 size={14} />
+          {t('preview.download')}
+        </Button>
+        {savePlanToDocuments !== undefined && (
+          <Button type="button" variant="outline" size="sm" onClick={() => { savePlanToDocuments(plan) }}>
+            <IconBrowseOutline16 size={14} />
+            {t('preview.saveToDocuments')}
+          </Button>
+        )}
+      </div>
       <div className={css.document}><MarkdownText text={plan.markdown} labels={labels} /></div>
     </section>
   )

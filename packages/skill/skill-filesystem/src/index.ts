@@ -13,7 +13,7 @@ import { access, lstat, open, readdir, realpath, stat } from 'node:fs/promises'
 import { constants, unwatchFile, watchFile, type Stats } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { canonicalizeWatchPath, resolveAgentsHome, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import chokidar from 'chokidar'
 import z from '@deepseek-ai/schemastery'
 import type Schema from '@deepseek-ai/schemastery'
@@ -883,7 +883,7 @@ function isProjectSkill(source: SkillSource): boolean {
 }
 
 function requiresProjectFileSystem(ctx: Context): boolean {
-  return ctx.root.get('collaborationRequired') === true
+  return ctx[Context.root].get('collaborationRequired') === true
 }
 
 async function readSkillText(

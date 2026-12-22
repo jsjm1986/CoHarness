@@ -167,7 +167,7 @@ describe('a plugin-declared preset', () => {
     const ctx = await harness()
     const unregister = await ctx.agentPresets.register(DECLARED)
     const key = await ctx.agentPresets.standingKeyFor('declared')
-    const mount = livePresetMounts(ctx.root.fiber).find(mount => mount.key === key)!
+    const mount = livePresetMounts(ctx[Context.root].fiber).find(mount => mount.key === key)!
     const handle = await ctx.agents.create({ sessionId: SessionId('retired-generation-last-agent'),
       setup: async (scope) => { await ctx.agentPresets.mount(scope, 'declared') } })
     await unregister()
@@ -182,7 +182,7 @@ describe('a plugin-declared preset', () => {
     const unregister = await ctx.agentPresets.register(DECLARED)
     const first = await ctx.agentPresets.acquireScope('declared')
     const second = await ctx.agentPresets.acquireScope('declared')
-    const mount = livePresetMounts(ctx.root.fiber).find(mount => mount.key === first.key)!
+    const mount = livePresetMounts(ctx[Context.root].fiber).find(mount => mount.key === first.key)!
     await first.dispose()
     await first.dispose()
     await unregister()
@@ -198,8 +198,8 @@ describe('a plugin-declared preset', () => {
       plugins: [{ id: 'other', name: CONTRIBUTE, config: { tool: 'otherTool' } }] })
     const firstKey = await ctx.agentPresets.standingKeyFor('declared')
     const secondKey = await ctx.agentPresets.standingKeyFor('other')
-    const first = livePresetMounts(ctx.root.fiber).find(mount => mount.key === firstKey)!
-    const second = livePresetMounts(ctx.root.fiber).find(mount => mount.key === secondKey)!
+    const first = livePresetMounts(ctx[Context.root].fiber).find(mount => mount.key === firstKey)!
+    const second = livePresetMounts(ctx[Context.root].fiber).find(mount => mount.key === secondKey)!
     const handle = await ctx.agents.create({ sessionId: SessionId('recomposed-generation-last-agent'),
       setup: async (scope) => { await ctx.agentPresets.mount(scope, 'declared') } })
     await ctx.agentPresets.recompose(handle.agent.ctx, 'declared')
@@ -217,7 +217,7 @@ describe('a plugin-declared preset', () => {
     const ctx = await harness(true)
     const unregister = await ctx.agentPresets.register(DECLARED)
     const key = await ctx.agentPresets.standingKeyFor('declared')
-    const mount = livePresetMounts(ctx.root.fiber).find(mount => mount.key === key)!
+    const mount = livePresetMounts(ctx[Context.root].fiber).find(mount => mount.key === key)!
     const handle = await ctx.agents.create({ sessionId: SessionId('file-declared-switch'),
       setup: async (scope) => { await ctx.agentPresets.mount(scope, initiallyDeclared ? 'declared' : 'minimal') } })
     if (initiallyDeclared) await ctx.agentPresets.recompose(handle.agent.ctx, 'minimal')
@@ -233,7 +233,7 @@ describe('a plugin-declared preset', () => {
     const ctx = await harness()
     const unregister = await ctx.agentPresets.register(DECLARED)
     const key = await ctx.agentPresets.standingKeyFor('declared')
-    const mount = livePresetMounts(ctx.root.fiber).find(mount => mount.key === key)!
+    const mount = livePresetMounts(ctx[Context.root].fiber).find(mount => mount.key === key)!
     const parent = await ctx.agents.create({ sessionId: SessionId('declared-inherited-parent'),
       setup: async (scope) => { await ctx.agentPresets.mount(scope, 'declared') } })
     const child = await ctx.agents.create({ sessionId: SessionId('declared-inherited-child'),
@@ -250,7 +250,7 @@ describe('a plugin-declared preset', () => {
     const ctx = await harness()
     const unregister = await ctx.agentPresets.register(DECLARED)
     const key = await ctx.agentPresets.standingKeyFor('declared')
-    const mount = livePresetMounts(ctx.root.fiber).find(mount => mount.key === key)!
+    const mount = livePresetMounts(ctx[Context.root].fiber).find(mount => mount.key === key)!
     await expect(ctx.agents.create({ sessionId: SessionId('declared-refused-binding'), setup: async (scope) => {
       bindScopeParent(scopeOf(scope)!, {})
       await ctx.agentPresets.mount(scope, 'declared')

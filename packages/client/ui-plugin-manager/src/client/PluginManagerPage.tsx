@@ -11,6 +11,7 @@
 import { localizedValues, TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { downloadTextFile, safeDownloadFilename } from '@deepseek-ai/dsh-client-runtime/client'
 import type { PluginInfo, PluginInstallFailureKind, Registry } from '@deepseek-ai/dsh-api-remotes/client'
 import {
   Button, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14,
@@ -1570,6 +1571,25 @@ function InstallDialog({
             ? (
               <div className={css.detailsBody}>
                 <p className={css.installLocation}>{firstRun === undefined ? t('terminalNoOutput') : t('installLocation', { dir: firstRun.cwd })}</p>
+                {install.runs.length > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<IconDownloadOutline16 size={14} />}
+                    onClick={() => {
+                      const logText = install.runs
+                        .map((run, idx) => `# Run ${String(idx + 1)}: ${run.command}\n# cwd: ${run.cwd}\n# exitCode: ${String(run.exitCode ?? 'running')}\n${run.output}`)
+                        .join('\n\n')
+                      downloadTextFile(
+                        `${logText}\n`,
+                        safeDownloadFilename(`plugin-install-${install.spec || 'log'}`, 'plugin-install', 'log'),
+                        'text/plain; charset=utf-8',
+                      )
+                    }}
+                  >
+                    {t('installLogDownload')}
+                  </Button>
+                )}
                 {install.runs.map((run, index) => {
                   const registry = asked?.registries[index]
                   return (

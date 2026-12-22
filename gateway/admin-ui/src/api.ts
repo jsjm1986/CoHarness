@@ -2054,3 +2054,88 @@ export function listVerificationHosts(signal: AbortSignal): Promise<{ available:
 export function changeVerificationHost(change: HostChange): Promise<HostIdentity> {
   return request('/admin/api/verification-hosts', { method: 'POST', body: JSON.stringify(change) })
 }
+
+/** Organization-wide governance policy for time-bounded external session shares. */
+export interface AdminSessionSharePolicy {
+  enabled: boolean
+  allowGuestLinks: boolean
+  allowPersonalShares: boolean
+  allowRwShares: boolean
+  maxTtlSeconds: number
+  defaultTtlSeconds: number
+  updatedAt?: string
+}
+
+/** Sanitized share record shown in the organization governance console. */
+export interface AdminSessionShareItem {
+  id: string
+  runtimeId: string
+  runtimeKind: 'user' | 'project'
+  nodeId: string
+  nodeName: string
+  projectId?: number
+  projectName?: string
+  sessionId: string
+  sessionTitle?: string
+  sharerUserId: number
+  sharerUsername: string
+  sharerDisplayName: string
+  audience: 'guest' | 'user'
+  targetUserId?: number
+  targetUsername?: string
+  targetDisplayName?: string
+  mode: 'ro' | 'rw'
+  tokenPrefix: string
+  hasPasscode: boolean
+  label?: string
+  expiresAt: string
+  createdAt: string
+  revokedAt?: string
+  revokeReason?: string
+  lastAccessedAt?: string
+  accessCount: number
+  lastAccessorLabel?: string
+  active: boolean
+}
+
+/**
+ * Load organization session-share policy and active/recent grants.
+ * @param includeInactive - include expired and revoked grants when true.
+ * @param signal - optional request cancellation.
+ * @returns policy settings and share list.
+ */
+export function listAdminSessionShares(
+  includeInactive = false,
+  signal?: AbortSignal,
+): Promise<{ policy: AdminSessionSharePolicy; items: AdminSessionShareItem[] }> {
+  const query = includeInactive ? '?includeInactive=1' : ''
+  return request(`/admin/api/session-shares${query}`, {
+    cache: 'no-store',
+    ...(signal === undefined ? {} : { signal }),
+  })
+}
+
+/**
+ * Update organization session-share governance policy.
+ * @param patch - policy fields to persist.
+ * @returns persisted policy.
+ */
+export function updateAdminSessionSharePolicy(
+  patch: Partial<Omit<AdminSessionSharePolicy, 'updatedAt'>>,
+): Promise<{ policy: AdminSessionSharePolicy }> {
+  return request('/admin/api/session-shares/policy', {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  })
+}
+
+/**
+ * Force-revoke an active session share and disconnect any open streams.
+ * @param shareId - target share UUID.
+ * @returns updated share record.
+ */
+export function revokeAdminSessionShare(shareId: string): Promise<{ share: AdminSessionShareItem }> {
+  return request(`/admin/api/session-shares/${encodeURIComponent(shareId)}/revoke`, {
+    method: 'POST',
+  })
+}

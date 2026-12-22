@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   IconCheckOutline16, IconChevronLeftOutline14, IconChevronRightOutline14, IconCloseFill14, IconGlobeOutline14,
-  IconSearchOutline16, IconPlusOutline16, IconSettingsOutline16, IconShieldOutline16, IconUserOutline16,
+  IconSearchOutline16, IconPlusOutline16, IconSettingsOutline16, IconShareOutline16, IconShieldOutline16, IconUserOutline16,
   IconUsersOutline16, IconWarningOutline16, IconFollowsystemOutline16,
   Button, Menu, Modal, SegmentedTabs, Tag, holdInert, useDismissOnOutsidePointer, useMediaQuery, useModalLayer, type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -12,7 +12,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {
   CollaborationSnapshot, CollaborationVisibility, ProjectMembership,
 } from './collaboration-client.ts'
+import type { SessionShareView } from './session-shares-client.ts'
 import type { NS, CollaborationKey } from './locales.ts'
+import { IncomingSharesDialog } from './IncomingSharesDialog.tsx'
 import { PendingInvitationsDialog } from './PendingInvitationsDialog.tsx'
 import { ProjectManagerModal, type ProjectManagerMode } from './ProjectManagerModal.tsx'
 import { ProjectSettingsModal } from './ProjectSettingsModal.tsx'
@@ -75,6 +77,8 @@ export interface ScopeControlInjected {
     targetId: number,
     shared: boolean,
   ) => Promise<{ publicId: number; name: string; shared: boolean }>
+  /** Load active time-bounded conversations shared directly with the signed-in account. */
+  listIncomingShares?: () => Promise<readonly SessionShareView[]>
 }
 
 /** Full sidebar collaboration-control props. */
@@ -121,7 +125,7 @@ function tileGlyph(name: string): string {
 export function ScopeControl({
   wide, useCollaboration, useDeployment, useSessions, switchScope, stageVisibility, refreshDeployment,
   createProject, checkCreatedProject, listComputers, listInvitations, inviteMember, acceptInvitation, listUsers, getInvitationCount,
-  loadProjectConfiguration, setProjectThemePolicy, listProjectSshTargets, shareProjectSshTarget, t,
+  loadProjectConfiguration, setProjectThemePolicy, listProjectSshTargets, shareProjectSshTarget, listIncomingShares, t,
   loadEnvironments, loadProjectNames, openEnvironmentTab, dismissScopeOffer, dismissScopeError, toggleFavorite,
 }: ScopeControlProps) {
   const state = useCollaboration(snapshot => snapshot)
@@ -204,7 +208,19 @@ export function ScopeControl({
   const [managerView, setManagerView] = useState<'received' | 'sent' | 'compose'>('received')
   const [projectSettingsOpen, setProjectSettingsOpen] = useState(false)
   const [pendingOpen, setPendingOpen] = useState(false)
+  const [incomingOpen, setIncomingOpen] = useState(false)
+  const [incomingShares, setIncomingShares] = useState<readonly SessionShareView[]>([])
   const [invitationCount, setInvitationCount] = useState(0)
+  const refreshIncomingShares = (): void => {
+    if (listIncomingShares === undefined) return
+    void listIncomingShares().then((items) => { setIncomingShares(items) }).catch(() => undefined)
+  }
+  useEffect(() => {
+    if (!open || !state.contextVerified || listIncomingShares === undefined) return
+    let active = true
+    void listIncomingShares().then((items) => { if (active) setIncomingShares(items) }).catch(() => undefined)
+    return () => { active = false }
+  }, [open, state.contextVerified, listIncomingShares])
   const [projectQuery, setProjectQuery] = useState('')
   const nameRequest = useRef<AbortController | undefined>(undefined)
   const localNamesRead = useRef<string | undefined>(undefined)
@@ -268,6 +284,7 @@ export function ScopeControl({
   // hides itself from the accessibility tree until they close.
   const childDialogOpen = managerMode !== undefined || (projectSettingsOpen && settingsAvailable)
     || (pendingOpen && listInvitations !== undefined && acceptInvitation !== undefined)
+    || (incomingOpen && listIncomingShares !== undefined)
   const goBack = (): void => {
     if (pageView === 'visibility') {
       setPageNav('pop')
@@ -464,6 +481,18 @@ export function ScopeControl({
         </span>
       ),
       icon: <IconUsersOutline16 size={16} />,
+    })
+  }
+  if (listIncomingShares !== undefined) {
+    footerEntries.push({
+      id: 'shares:incoming',
+      label: (
+        <span className={css.entryLabel}>
+          {t('share.incoming.action')}
+          {incomingShares.length > 0 && <span className={css.badge}>{incomingShares.length}</span>}
+        </span>
+      ),
+      icon: <IconShareOutline16 size={16} />,
     })
   }
   if (loadEnvironments !== undefined) {
@@ -864,6 +893,10 @@ export function ScopeControl({
                     onClick={() => { openManager('all', 'received') }}>
                     <IconUsersOutline16 size={16} /><span><strong>{t('manager.invitationCenter')}</strong><small>{t('scope.inviteCenterHint')}</small></span>{invitationCount > 0 && <span className={css.badge}>{invitationCount}</span>}{pageDisclose}
                   </button>}
+                  {listIncomingShares !== undefined && <button type="button" className={css.managementRow}
+                    onClick={() => { setIncomingOpen(true); refreshIncomingShares() }}>
+                    <IconShareOutline16 size={16} /><span><strong>{t('share.incoming.action')}</strong><small>{t('share.incoming.hint')}</small></span>{incomingShares.length > 0 && <span className={css.badge}>{incomingShares.length}</span>}{pageDisclose}
+                  </button>}
                   {createProject !== undefined && <button type="button" className={css.managementRow} onClick={() => { setManagerMode('create') }}>
                     <IconPlusOutline16 size={16} /><span><strong>{t('manager.createAction')}</strong><small>{t('scope.createOwnerHint')}</small></span>{pageDisclose}
                   </button>}
@@ -921,6 +954,11 @@ export function ScopeControl({
               openManager('current', currentProject?.canManage === true ? 'sent' : 'received')
               return
             }
+            if (id === 'shares:incoming') {
+              setIncomingOpen(true)
+              refreshIncomingShares()
+              return
+            }
             if (id === 'project:settings') {
               setProjectSettingsOpen(true)
               return
@@ -969,6 +1007,16 @@ export function ScopeControl({
           listInvitations={listInvitations}
           acceptInvitation={acceptInvitation}
           onClose={() => { setPendingOpen(false) }}
+        />
+      )}
+      {listIncomingShares !== undefined && (
+        <IncomingSharesDialog
+          open={incomingOpen}
+          items={incomingShares}
+          now={Date.now()}
+          t={t}
+          onRefresh={refreshIncomingShares}
+          onClose={() => { setIncomingOpen(false) }}
         />
       )}
       {projectScope !== undefined && currentProject !== undefined

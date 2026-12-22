@@ -532,6 +532,37 @@ describe('skills over the layered host registry', () => {
     expect(response.result).toMatchObject({ ok: true, value: { skills: [] } })
     expect(seen).toEqual([undefined])
   })
+
+  it('serves skills for an unattached persisted cold session without activating it', async () => {
+    const persistedId = SessionId('persisted-cold-1')
+    const { api, ctx } = await harness(['standard', 'minimal'], {
+      readHeader: vi.fn(async (id: SessionId) => id === persistedId
+        ? { version: 4, id: persistedId, createdAt: 1, cwd: '/workspace/persisted', isSeeded: false, agentPreset: 'minimal' }
+        : undefined),
+      listHeaders: vi.fn(async () => []),
+      inspect: vi.fn(),
+    })
+    const seen: Array<{ cwd: string; scope?: unknown }> = []
+    ctx.provide('skills', {
+      list: (options: { cwd: string; scope?: unknown }) => {
+        seen.push({ cwd: options.cwd, scope: options.scope })
+        return Promise.resolve([{
+          name: 'cold-skill',
+          description: 'available on cold persisted session',
+          invocation: { modelInvocable: true, userInvocable: true },
+        }])
+      },
+    } as never)
+
+    const response = await api.skills.list(request({ sessionId: persistedId }))
+    expect(response.result).toMatchObject({ ok: true, value: { skills: [{ name: 'cold-skill' }] } })
+    expect(seen).toEqual([{ cwd: '/workspace/persisted', scope: standingKeys.get('minimal') }])
+    expect(ctx.sessions.get(persistedId)).toBeUndefined()
+    expect(ctx.agents.get(persistedId)).toBeUndefined()
+
+    const missing = await api.skills.list(request({ sessionId: SessionId('missing-cold') }))
+    expect(missing.result).toMatchObject({ ok: false, error: { code: 'session-not-found' } })
+  })
 })
 
 describe('session.history presenter scope', () => {

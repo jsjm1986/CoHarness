@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createSnapshotStore, defineStore, shallowEqual } from '../src/client/contract/store.ts'
+import { createSnapshotStore, defineStore, notifySubscribers, shallowEqual } from '../src/client/contract/store.ts'
 
 interface State {
   a: { n: number }
@@ -238,5 +238,19 @@ describe('shallowEqual', () => {
     expect(shallowEqual({ x: 1, y: { deep: 1 } }, { x: 1, y: { deep: 1 } })).toBe(false)
     expect(shallowEqual([1, 2], [1, 2])).toBe(true)
     expect(shallowEqual([1, 2], [2, 1])).toBe(false)
+  })
+})
+
+describe('notifySubscribers', () => {
+  it('delivers to a snapshot of listeners and isolates throws', () => {
+    const seen: string[] = []
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const listeners = new Set<(value: string) => void>([
+      () => { throw new Error('boom') },
+      (value) => { seen.push(value) },
+    ])
+    notifySubscribers(listeners, 'store', 'ok')
+    expect(seen).toEqual(['ok'])
+    expect(error).toHaveBeenCalledOnce()
   })
 })

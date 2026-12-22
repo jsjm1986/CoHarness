@@ -24,3 +24,16 @@ export const sessionLogQuerySchema = z
     sessionId: query.sessionId,
     ...(query.includeDescendants === 'true' ? { includeDescendants: true } : {}),
   })) satisfies z.ZodType<Parameters<DownloadsApi['sessionLog']>[0]>
+
+/** workspaceFiles.download query params → authorized attachment download request. */
+export const workspaceFileDownloadQuerySchema = z.object({
+  sessionId: sessionIdSchema,
+  path: z.string().min(1).max(4096),
+})
+
+/** workspaceFiles.upload query params → authorized workspace file upload target. */
+export const workspaceFileUploadQuerySchema = z.object({
+  sessionId: sessionIdSchema,
+  directory: z.string().max(4096).optional().default('.'),
+  name: z.string().min(1).max(255),
+})

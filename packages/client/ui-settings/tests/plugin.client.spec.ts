@@ -38,14 +38,16 @@ describe('settings domain base plugin', () => {
     await vi.waitFor(() => { expect(describeCall).toHaveBeenCalledTimes(1) })
   })
 
-  it('refreshes the mirror on document commits and connection resets, once each', async () => {
+  it('refreshes the mirror on document commits, plugin changes, and connection resets', async () => {
     const { ctx, describeCall, fiber } = bench()
     await fiber.await()
     await vi.waitFor(() => { expect(describeCall).toHaveBeenCalledTimes(1) })
     ctx.remote.$dispatch('settings/document-updated', ['ui-test', 0])
     await vi.waitFor(() => { expect(describeCall).toHaveBeenCalledTimes(2) })
-    ctx.emit('connection/reset')
+    ctx.remote.$dispatch('plugin-manager/changed', [{ reason: 'bundle-selection' }])
     await vi.waitFor(() => { expect(describeCall).toHaveBeenCalledTimes(3) })
+    ctx.emit('connection/reset')
+    await vi.waitFor(() => { expect(describeCall).toHaveBeenCalledTimes(4) })
   })
 
   it('keeps the describe mirror Host-backed on a non-loopback Gateway page', async () => {

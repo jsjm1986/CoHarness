@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/python-sdk.md
 document:
-  en: 1568176f72a8cb0ac9cee2386cc5a470c371b05a
-  zh: 4bfde57d0bc44e4733b44ff5105bd36c3835f33a
+  en: 8836eeedef79354bfc3aee09b678ece50f10571d
+  zh: 8ba0a4245ab7751c9dd776be35a71f4b2d9be961
 /get-started-with-the-python-sdk:
   en: 642df010cef95360
   zh: 32f4a77ecf414d2d
 /get-started-with-the-python-sdk/prerequisites:
-  en: 1aac4a76d7b59528
-  zh: 2286adbc63d2cada
+  en: 5d7dd8dd552c3cdf
+  zh: 199683116494800a
 /get-started-with-the-python-sdk/install-the-sdk:
   en: 93d1ad825e003de6
   zh: 729ec83785f6b2f1

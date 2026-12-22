@@ -55,4 +55,39 @@ describe('compact TrajectoryToolbar', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: zh['toolbar.actualTime'] }))
     expect(callbacks.onActualTimeChange).toHaveBeenCalledWith(true)
   })
+
+  it('triggers Export JSON and Save to My Documents on both desktop and compact mobile toolbars', () => {
+    const onExportJson = vi.fn()
+    const onSaveToDocuments = vi.fn()
+    const base = {
+      actualDuration: false,
+      onActualDurationChange: vi.fn(),
+      actualTime: false,
+      onActualTimeChange: vi.fn(),
+      allTurnsCollapsed: false,
+      onToggleAllTurns: vi.fn(),
+      allAssistantsCollapsed: false,
+      onToggleAllAssistants: vi.fn(),
+      searchQuery: '',
+      onSearchQueryChange: vi.fn(),
+      onExportJson,
+      onSaveToDocuments,
+      t: (key: string) => zh[key as keyof typeof zh] ?? key,
+    }
+
+    const desktop = render(<TrajectoryToolbar {...base} compact={false} />)
+    fireEvent.click(screen.getByRole('button', { name: zh['toolbar.exportJson'] }))
+    fireEvent.click(screen.getByRole('button', { name: zh['toolbar.saveToDocuments'] }))
+    expect(onExportJson).toHaveBeenCalledTimes(1)
+    expect(onSaveToDocuments).toHaveBeenCalledTimes(1)
+    desktop.unmount()
+
+    render(<TrajectoryToolbar {...base} compact />)
+    fireEvent.click(screen.getByRole('button', { name: zh['toolbar.more'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: zh['toolbar.exportJson'] }))
+    expect(onExportJson).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: zh['toolbar.more'] }))
+    fireEvent.click(screen.getByRole('menuitem', { name: zh['toolbar.saveToDocuments'] }))
+    expect(onSaveToDocuments).toHaveBeenCalledTimes(2)
+  })
 })

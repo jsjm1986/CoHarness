@@ -22,7 +22,7 @@ export const NODE_CONFIG_FIELDS = [
   { key: 'HGW_REMOTE_DESKTOP', label: 'VNC 远程桌面', group: 'runtime', kind: 'text', help: '未配置 VNC 的节点可关闭；保留桌面环境提示，不改变 Computer Use 配置或访问权限。应用配置需等待运行任务安全结束。', unit: 'on 或 off', defaultValue: 'on' },
   { key: 'HGW_PERFORMANCE_ENABLED', label: '性能观测', group: 'runtime', kind: 'text', help: '记录固定维度的请求时延和节点资源快照。', unit: 'true 或 false', defaultValue: 'true' },
   { key: 'HGW_PERFORMANCE_EVENT_LOOP_RESOLUTION_MS', label: '事件循环采样间隔', group: 'runtime', kind: 'integer', help: '性能观测的事件循环延迟采样间隔。', unit: '毫秒', defaultValue: '20' },
-  { key: 'HGW_DATABASE_MAX_CONNECTIONS', label: '业务数据库连接上限', group: 'runtime', kind: 'integer', help: '限制业务池的连接数。访问撤销监听和控制池使用单独预算。', unit: '个', defaultValue: '10' },
+  { key: 'HGW_DATABASE_MAX_CONNECTIONS', label: '业务数据库连接上限', group: 'runtime', kind: 'integer', help: '限制业务池的连接数。访问撤销监听和控制池使用单独预算。', unit: '个', defaultValue: '20' },
   { key: 'HGW_DATABASE_MAX_CHECKOUT_QUEUE', label: '业务数据库连接等待上限', group: 'runtime', kind: 'integer', help: '达到业务池的等待上限后拒绝新的连接等待。', unit: '个', defaultValue: '256' },
   { key: 'HGW_DATABASE_CONNECTION_TIMEOUT_MS', label: '数据库连接等待期限', group: 'runtime', kind: 'integer', help: '等待可用连接或建立连接的最大时间。', unit: '毫秒', defaultValue: '5000' },
   { key: 'HGW_RESOURCE_SAMPLE_MS', label: '整机压力采样间隔', group: 'runtime', kind: 'integer', help: '根据 CPU、内存压力及事件循环延迟补充启动额度。', unit: '毫秒', defaultValue: '500' },

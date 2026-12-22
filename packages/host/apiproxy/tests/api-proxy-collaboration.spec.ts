@@ -1555,6 +1555,207 @@ describe('read-write project scope containment', () => {
       workspaceId: inside.id as never,
     })))).toEqual({ workspaceIds: [inside.id] })
   })
+
+  it('announces late-materializing drafts and workspace-attached sessions, and preserves monotonic workspace/archive ordering', async () => {
+    const existingId = SessionId('existing-visible')
+    const draftId = SessionId('pre-opened-draft')
+    const privateDraftId = SessionId('pre-opened-private-draft')
+    const raceDraftId = SessionId('race-disposed-draft')
+    const attachedId = SessionId('workspace-attached-draft')
+    const phantomId = SessionId('not-live-session')
+    const allowed = new Set<SessionId>([existingId, draftId, raceDraftId, attachedId, phantomId])
+    const slowWorkspace = Promise.withResolvers<ReadonlySet<SessionId>>()
+    const deleteRaceWorkspace = Promise.withResolvers<ReadonlySet<SessionId>>()
+    const slowArchived = Promise.withResolvers<ReadonlySet<SessionId>>()
+    const duplicateCheck = Promise.withResolvers<ReadonlySet<SessionId>>()
+    const disposeRaceCheck = Promise.withResolvers<ReadonlySet<SessionId>>()
+    let duplicateCheckStarted = false
+    let disposeRaceStarted = false
+    const authority = controlledAuthority().authority
+    authority.readableSessionIds = (sessionIds) => {
+      if (sessionIds.length === 1 && sessionIds[0] === draftId && !duplicateCheckStarted) {
+        duplicateCheckStarted = true
+        return duplicateCheck.promise
+      }
+      if (sessionIds.length === 1 && sessionIds[0] === raceDraftId && !disposeRaceStarted) {
+        disposeRaceStarted = true
+        return disposeRaceCheck.promise
+      }
+      if (sessionIds.includes(phantomId) && sessionIds.includes(existingId) && sessionIds.length === 2) {
+        return slowWorkspace.promise
+      }
+      if (sessionIds.includes(phantomId) && sessionIds.length === 1) {
+        return deleteRaceWorkspace.promise
+      }
+      if (sessionIds.includes(existingId) && sessionIds.includes(draftId) && sessionIds.length === 2) {
+        return slowArchived.promise
+      }
+      return Promise.resolve(new Set(sessionIds.filter(id => allowed.has(id))))
+    }
+
+    const workspace = {
+      id: 'ws-ordering',
+      path: PROJECT_DIR,
+      title: 'Initial',
+      sessionIds: [existingId],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }
+    const { ctx, api } = await harness(authority, {
+      list: () => [workspace],
+      get: (workspaceId: string) => workspaceId === workspace.id ? workspace : undefined,
+      archivedSessionIds: [],
+      pinnedSessionIds: [],
+      archiveSnapshot: () => ({ revision: 0, archivedSessionIds: [] }),
+    })
+
+    const userMsg = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    const existing = ctx.sessions.create(existingId, { meta: { cwd: PROJECT_DIR } })
+    existing.append('user/message', userMsg('already live'), { surfaceOp: 'append' })
+    const draft = ctx.sessions.create(draftId, { meta: { cwd: PROJECT_DIR, draft: true } })
+    const privateDraft = ctx.sessions.create(privateDraftId, { meta: { cwd: PROJECT_DIR, draft: true } })
+    const raceDraft = ctx.sessions.prepare(raceDraftId, { meta: { cwd: PROJECT_DIR, draft: true } })
+    const detachRaceDraft = ctx.sessions.enter(raceDraft)
+    ctx.sessions.announce(raceDraft)
+    ctx.sessions.create(attachedId, { meta: { cwd: PROJECT_DIR, draft: true } })
+
+    const abort = new AbortController()
+    const frames: HostFrame[] = []
+    const consuming = (async () => {
+      for await (const envelope of api.events.host(request({}), abort.signal)) {
+        frames.push(envelope.payload)
+      }
+    })()
+
+    try {
+      // Wait for host stream initialization to settle via a harmless status ping.
+      ctx.emit('agent/status', { agent: stubAgent(ctx, existing), status: 'running' })
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.type === 'host/session-status' && frame.sessionId === existingId)).toBe(true)
+      })
+
+      // Non-materializing events on a blank draft do not announce it; already-announced sessions ignore materializing events.
+      draft.append('turn/start', { turn: 1 })
+      existing.append('user/message', userMsg('second msg'), { surfaceOp: 'append' })
+
+      // Private draft stays hidden on materialization.
+      privateDraft.append('user/message', userMsg('secret'), { surfaceOp: 'append' })
+
+      // Two rapid materializing events on the same draft coalesce cleanly without double-announcing.
+      draft.append('user/message', userMsg('hello'), { surfaceOp: 'append' })
+      draft.append('user/message', userMsg('follow-up'), { surfaceOp: 'append' })
+
+      // A draft disposed while its materialization check is in flight is skipped cleanly.
+      raceDraft.append('user/message', userMsg('ephemeral'), { surfaceOp: 'append' })
+      await vi.waitFor(() => { expect(duplicateCheckStarted && disposeRaceStarted).toBe(true) })
+      await detachRaceDraft()
+      disposeRaceCheck.resolve(new Set([raceDraftId]))
+      duplicateCheck.resolve(new Set([draftId]))
+
+      await vi.waitFor(() => {
+        expect(frames.filter(frame => frame.type === 'host/session-added' && frame.sessionId === draftId)).toHaveLength(1)
+      })
+      expect(frames.find(frame => frame.type === 'host/session-added' && frame.sessionId === draftId)).toMatchObject({
+        type: 'host/session-added',
+        sessionId: draftId,
+        blank: false,
+      })
+      expect(frames.some(frame => frame.type === 'host/session-added' && frame.sessionId === privateDraftId)).toBe(false)
+      expect(frames.some(frame => frame.type === 'host/session-added' && frame.sessionId === raceDraftId)).toBe(false)
+
+      // Attaching an unannounced live draft (plus a non-live session id) announces host/session-added BEFORE host/workspace-changed.
+      // Emit a slow older workspace update first, then a fast newer update; the slower one must not overwrite the newer one.
+      ctx.emit('domain/changed', {
+        domain: 'workspace',
+        table: 'workspaces',
+        operation: 'put',
+        key: workspace.id,
+        value: { ...workspace, title: 'Stale', sessionIds: [existingId, phantomId] },
+      })
+      ctx.emit('domain/changed', {
+        domain: 'workspace',
+        table: 'workspaces',
+        operation: 'put',
+        key: workspace.id,
+        value: { ...workspace, title: 'Fresh', sessionIds: [existingId, attachedId, phantomId] },
+      })
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.type === 'host/workspace-changed' && frame.workspace.title === 'Fresh')).toBe(true)
+      })
+      const addedIdx = frames.findIndex(frame => frame.type === 'host/session-added' && frame.sessionId === attachedId)
+      const changedIdx = frames.findIndex(frame => frame.type === 'host/workspace-changed' && frame.workspace.title === 'Fresh')
+      expect(addedIdx).toBeGreaterThanOrEqual(0)
+      expect(addedIdx).toBeLessThan(changedIdx)
+      expect(frames.some(frame => frame.type === 'host/session-added' && frame.sessionId === phantomId)).toBe(false)
+
+      // Resolving the slow older update now must be dropped by monotonic ordering.
+      slowWorkspace.resolve(new Set([existingId, phantomId]))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(frames.some(frame => frame.type === 'host/workspace-changed' && frame.workspace.title === 'Stale')).toBe(false)
+
+      // A workspace deleted while an older update is in flight must not be resurrected.
+      ctx.emit('domain/changed', {
+        domain: 'workspace',
+        table: 'workspaces',
+        operation: 'put',
+        key: workspace.id,
+        value: { ...workspace, title: 'BeforeDelete', sessionIds: [phantomId] },
+      })
+      ctx.emit('domain/changed', {
+        domain: 'workspace',
+        table: 'workspaces',
+        operation: 'deleted',
+        key: workspace.id,
+      })
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.type === 'host/workspace-removed' && frame.workspaceId === workspace.id)).toBe(true)
+      })
+      deleteRaceWorkspace.resolve(new Set([phantomId]))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(frames.some(frame => frame.type === 'host/workspace-changed' && frame.workspace.title === 'BeforeDelete')).toBe(false)
+
+      // Out-of-order archive updates keep the latest revision only.
+      ctx.emit('domain/changed', {
+        domain: 'workspace',
+        table: '',
+        operation: 'put',
+        key: '',
+        value: { initialized: true, workspaceIds: [], archivedSessionIds: [existingId, draftId], archiveRevision: 1 },
+      })
+      ctx.emit('domain/changed', {
+        domain: 'workspace',
+        table: '',
+        operation: 'put',
+        key: '',
+        value: { initialized: true, workspaceIds: [], archivedSessionIds: [draftId], archiveRevision: 2 },
+      })
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.type === 'host/archived-sessions-changed' && frame.archiveRevision === 2)).toBe(true)
+      })
+      slowArchived.resolve(new Set([existingId, draftId]))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(frames.some(frame => frame.type === 'host/archived-sessions-changed' && frame.archiveRevision === 1)).toBe(false)
+
+      // Verify a fresh blank draft created after stream open stays eligible for later materialization announcement.
+      const freshDraftId = SessionId('post-open-draft')
+      allowed.add(freshDraftId)
+      const freshDraft = ctx.sessions.create(freshDraftId, { meta: { cwd: PROJECT_DIR, draft: true } })
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.type === 'host/session-added' && frame.sessionId === freshDraftId && frame.blank)).toBe(true)
+      })
+      freshDraft.append('user/message', userMsg('now materialized'), { surfaceOp: 'append' })
+      await vi.waitFor(() => {
+        expect(frames.some(frame => frame.type === 'host/session-added' && frame.sessionId === freshDraftId && !frame.blank)).toBe(true)
+      })
+    } finally {
+      abort.abort()
+      await consuming
+      await ctx.fiber.dispose()
+    }
+  })
 })
 
 describe('read-only project scope', () => {

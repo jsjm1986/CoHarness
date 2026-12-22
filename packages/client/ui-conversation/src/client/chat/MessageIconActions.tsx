@@ -3,7 +3,8 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
-  IconBranchOutline16, IconCheckOutline16, IconCopyOutline16, Tooltip, writeClipboard,
+  IconBranchOutline16, IconBrowseOutline16, IconCheckOutline16, IconCopyOutline16, IconDownloadOutline16,
+  Tooltip, writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
 import { formatLatencySeconds, formatMessageClock, formatRunDuration, formatTokensPerSecond } from './message-chrome.ts'
@@ -25,6 +26,10 @@ export interface MessageIconActionsProps {
   clock: 'start' | 'end'
   /** Fork the session at this message; omission hides the branch action. */
   onBranch?: (() => void) | undefined
+  /** Download the message content as a Markdown file; omission hides the action. */
+  onDownloadMarkdown?: (() => void) | undefined
+  /** Save the message content to My Documents; omission hides the action. */
+  onSaveToDocuments?: (() => void) | undefined
   /** The message is not a completed transcript tail, so branch stays visible but unavailable. */
   branchUnavailable?: boolean | undefined
   /** Parent layout class composed onto the actions row. */
@@ -49,8 +54,8 @@ export interface MessageIconActionsProps {
  * @returns The actions row element.
  */
 export function MessageIconActions({
-  text, time, runMs, ttftMs, tokensPerSecond, clock, onBranch, branchUnavailable = false, className,
-  extraActions, usageAction, t,
+  text, time, runMs, ttftMs, tokensPerSecond, clock, onBranch, onDownloadMarkdown, onSaveToDocuments,
+  branchUnavailable = false, className, extraActions, usageAction, t,
 }: MessageIconActionsProps) {
   const day = useCalendarDay()
   const reasonId = useId()
@@ -120,6 +125,20 @@ export function MessageIconActions({
           {copied ? <IconCheckOutline16 /> : <IconCopyOutline16 />}
         </button>
       </Tooltip>
+      {onDownloadMarkdown !== undefined && (
+        <Tooltip label={t('message.downloadMarkdown')} side="bottom">
+          <button type="button" className={css.action} aria-label={t('message.downloadMarkdown')} onClick={onDownloadMarkdown}>
+            <IconDownloadOutline16 />
+          </button>
+        </Tooltip>
+      )}
+      {onSaveToDocuments !== undefined && (
+        <Tooltip label={t('message.saveToDocuments')} side="bottom">
+          <button type="button" className={css.action} aria-label={t('message.saveToDocuments')} onClick={onSaveToDocuments}>
+            <IconBrowseOutline16 />
+          </button>
+        </Tooltip>
+      )}
       {extraActions}
       {onBranch !== undefined && (
         <Tooltip label={branchUnavailable ? t('message.branchUnavailable') : t('message.branch')} side="bottom">

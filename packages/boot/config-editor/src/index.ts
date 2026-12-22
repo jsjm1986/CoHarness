@@ -3,7 +3,7 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { Context, FiberState, Service, resolveConfig } from '@deepseek-ai/cordis'
+import { Context, FiberState, Service } from '@deepseek-ai/cordis'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import type { Entry, EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-hmr'
@@ -107,7 +107,7 @@ export class ConfigEditor extends Service {
       if (!this.entries().includes(entry) || entry.fiber === undefined) throw new Error('Configuration entry is no longer available')
       const profile = this.ownerContext.profileContext
       const loaded = readConfigLayers(profile)
-      await reconcileProfilePatches(this.ownerContext.root, loaded.patches, 'dsh')
+      await reconcileProfilePatches(this.ownerContext[Context.root], loaded.patches, 'dsh')
       if (!this.entries().includes(entry)) throw new Error('Configuration entry changed during reload')
       const id = entry.options.id
       const source = loaded.source(id, entry.options.name)
@@ -116,8 +116,7 @@ export class ConfigEditor extends Service {
       const next = change(structuredClone((entry.options.config ?? {}) as Record<string, unknown>), base)
       const fiber = entry.fiber
       if (fiber.state !== FiberState.ACTIVE) throw new Error('Configuration plugin is no longer active')
-      const resolved: unknown = fiber.ctx.waterfall(fiber, 'internal/config', next, () => next)
-      resolveConfig(fiber.runtime as NonNullable<typeof fiber.runtime>, resolved)
+      fiber.resolveConfig(next)
       const target = source === 'home' ? this.homePatchPath : this.documentPath
       const path = source === 'home' ? realpathSync(target) : target
       const before = await readPatch(target)
@@ -161,13 +160,13 @@ export class ConfigEditor extends Service {
       }
       await writeFileAtomic(path, text, { mode: 0o600 })
       try {
-        await reconcileProfilePatches(this.ownerContext.root, patches, 'dsh', [id])
+        await reconcileProfilePatches(this.ownerContext[Context.root], patches, 'dsh', [id])
       } catch (error) {
         if (readFileSync(path, 'utf8') !== text) {
           throw new Error('The patch changed after the write was rejected. Reload to apply the current file.', { cause: error })
         }
         await writeFileAtomic(path, before, { mode: 0o600 })
-        await reconcileProfilePatches(this.ownerContext.root, loaded.patches, 'dsh')
+        await reconcileProfilePatches(this.ownerContext[Context.root], loaded.patches, 'dsh')
         throw error
       }
     })

@@ -1,6 +1,6 @@
 /** Provider rows add routes to the adapter row, which serves each route from the declaration placed last. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Context, type Fiber, resolveConfig } from '@deepseek-ai/cordis'
+import { Context, type Fiber } from '@deepseek-ai/cordis'
 import Loader, { Group, type Entry, type EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
@@ -60,7 +60,7 @@ const address = (ctx: Context, provider: string): string | undefined => {
 const gateway = { api: 'openai-completions', baseURL: 'https://acme.test/v1', models: [{ id: 'm' }] }
 
 function validateCandidate(fiber: Fiber, raw: unknown): unknown {
-  return resolveConfig(fiber.runtime!, fiber.ctx.waterfall(fiber, 'internal/config', raw, () => raw))
+  return fiber.resolveConfig(raw)
 }
 
 describe('a provider row', () => {

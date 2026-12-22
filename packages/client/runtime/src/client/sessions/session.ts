@@ -232,10 +232,16 @@ export class Session implements SessionFace {
   private receiptRecoveryPromise: Promise<void> | null = null
   /** Highest sequence requested during a read. Infinity requests a fresh tail without a known watermark. */
   private repairRequestedThrough = -1
+  private static readonly MAX_REPAIR_RETRIES = 5
+  private static readonly REPAIR_RETRY_BASE_MS = 500
+  private static readonly REPAIR_RETRY_MAX_MS = 10_000
+  private repairRetryCount = 0
+  private repairRetryTimer: ReturnType<typeof setTimeout> | null = null
   /** subscribed.lastSeq baseline (gap detection; null when no subscribed frame arrived — degrade to the liveBuffer dedup path). */
   private subscribedLastSeq: number | null = null
   private muxRecovery: { signal: AbortSignal; history: IApiClient['sessions']['history'] } | undefined
   private openedFromPreparedTail = false
+  private projectionRefreshPending = false
   /** Cached watermark awaiting the first authoritative tail read. */
   private unverifiedWarmSeq: number | undefined
   /** Fold joining transient assistant-stream frames to their durable settlement; owns the visible window. */
@@ -961,6 +967,7 @@ export class Session implements SessionFace {
     // that follows it, so ordering is guaranteed).
     if (this.openState === 'cold') return // never opened: no window to rebuild (doOpen flips to 'loading' synchronously, so cold implies no in-flight open)
     if (this.openState === 'open') {
+      this.clearRepairRetry()
       if (this.muxRecovery !== undefined && !this.muxRecovery.signal.aborted && this.subscribedLastSeq !== null) {
         if (this.subscribedLastSeq > (this.windowTailSeq() ?? -1)) await this.repairGap(this.subscribedLastSeq)
         return
@@ -987,6 +994,21 @@ export class Session implements SessionFace {
     this.historyWindowMode = 'tail'
     this.notifier.markDirty()
     await this.open()
+  }
+
+  /**
+   * Refresh projections after the host's registered projection set changes,
+   * without resetting pending interactions or conversation rows.
+   * @returns resolves after the fresh tail baseline lands, or immediately when no open read is active.
+   */
+  refreshProjections(): Promise<void> {
+    this.projections.invalidateBaseline()
+    if (this.openState === 'loading') {
+      this.projectionRefreshPending = true
+      return Promise.resolve()
+    }
+    if (this.openState !== 'open') return Promise.resolve()
+    return this.repairGap()
   }
 
   /** Adopt an authenticated subscription for an already displayed root window.
@@ -1204,6 +1226,7 @@ export class Session implements SessionFace {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.clearRepairRetry()
     this.stagedReceipt?.journal.close()
     this.stagedReceipt = undefined
     this.recovery?.close()
@@ -1250,7 +1273,9 @@ export class Session implements SessionFace {
     this.historyLoadFailed = false
     this.historyContext = undefined
     this.repairPromise = null
+    this.clearRepairRetry()
     this.receiptRecoveryPromise = null
+    this.projectionRefreshPending = false
     this.stitching = false
     this.openPromise = null
     this.openState = 'cold'
@@ -1515,6 +1540,11 @@ export class Session implements SessionFace {
         }
       }
       this.openState = 'open'
+      if (this.projectionRefreshPending) {
+        this.projectionRefreshPending = false
+        this.projections.invalidateBaseline()
+        void this.repairGap()
+      }
       this.prepareEmptyReceipt()
       this.openedFromPreparedTail = prepared !== undefined
       this.scheduleHistoryNavigationRead()
@@ -2223,7 +2253,16 @@ export class Session implements SessionFace {
    * requested during a repair requires another read only if it is still uncovered.
    * Requests without a watermark require a fresh read.
    */
+  private clearRepairRetry(resetCount = true): void {
+    if (this.repairRetryTimer !== null) {
+      clearTimeout(this.repairRetryTimer)
+      this.repairRetryTimer = null
+    }
+    if (resetCount) this.repairRetryCount = 0
+  }
+
   private repairGap(requiredThrough = Number.POSITIVE_INFINITY): Promise<void> {
+    this.clearRepairRetry(false)
     if (this.repairPromise !== null) {
       this.repairRequestedThrough = Math.max(this.repairRequestedThrough, requiredThrough)
       return this.repairPromise
@@ -2236,7 +2275,7 @@ export class Session implements SessionFace {
     return repair
   }
 
-  /** The repair loop body: one tail merge per request, failures logged and the buffer kept for the next repair. */
+  /** The repair loop body: one tail merge per request, with bounded backoff retries if a gap remains uncovered. */
   private async runRepair(generation: number): Promise<void> {
     try {
       do {
@@ -2244,11 +2283,24 @@ export class Session implements SessionFace {
         await this.enqueueHistoryOperation(signal => this.mergeTail(signal), false)
         if (generation !== this.openGeneration) return
       } while (this.repairRequestedThrough > (this.windowTailSeq() ?? -1))
+      this.clearRepairRetry()
       this.recoverSubmissionReceipts()
     } catch (error) {
       // A repair in flight when the scope disposes rejects with the lifetime
       // abort reason — teardown, not a repair failure.
-      if (generation === this.openGeneration) console.error('[web-runtime] gap repair failed:', error)
+      if (generation === this.openGeneration) {
+        console.error('[web-runtime] gap repair failed:', error)
+        const hasGap = this.liveBuffer.length > 0
+          || (this.subscribedLastSeq !== null && this.subscribedLastSeq > (this.windowTailSeq() ?? -1))
+        if (hasGap && this.repairRetryCount < Session.MAX_REPAIR_RETRIES) {
+          this.repairRetryCount += 1
+          const delay = Math.min(Session.REPAIR_RETRY_MAX_MS, Session.REPAIR_RETRY_BASE_MS * 2 ** (this.repairRetryCount - 1))
+          this.repairRetryTimer = setTimeout(() => {
+            this.repairRetryTimer = null
+            void this.repairGap()
+          }, delay)
+        }
+      }
     } finally {
       if (generation === this.openGeneration) {
         this.repairRequestedThrough = -1

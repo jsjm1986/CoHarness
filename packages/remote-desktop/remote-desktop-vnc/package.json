@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-remote-desktop-vnc",
   "description": "VNC/RFB provider for ctx.remoteDesktop — JSONL-backed grant store, enforced resolve → attach → serveStream attachment flow, and an RFB pump that drops input frames on view-only attachments",
-  "version": "0.2.1-rc.1.coharness.1",
+  "version": "0.3.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-23-time-bounded-session-sharing.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-23-time-bounded-session-sharing.md
+document:
+  en: 55e000c0649bdfaddb4f6966dd11789ab9548e17
+  zh: 52498e443fda470708b6c2a79f0064c1c59ad56e
+/agent-note-time-bounded-external-session-sharing:
+  en: 8980e1610672214d
+  zh: e160f116bab1fa90
+/agent-note-time-bounded-external-session-sharing/problem:
+  en: bffa797fbab6b1a4
+  zh: d34a10198551da52
+/agent-note-time-bounded-external-session-sharing/decision:
+  en: 1a0a676417e96634
+  zh: 9f8b01bbebb066ef
+/agent-note-time-bounded-external-session-sharing/alternatives-considered:
+  en: c35a167159bf1d67
+  zh: 3ee85798a8d2db7a
+/agent-note-time-bounded-external-session-sharing/consequences:
+  en: 6761fdb877bfdec5
+  zh: 94dd7bddfbd814a0

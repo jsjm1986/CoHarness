@@ -250,6 +250,13 @@ onChanged(listener: ProjectionChangeListener): () => void
 onEventChanged(listener: ProjectionEventChangeListener): () => void
 
 /**
+ * Subscribe to client-visible projection registration changes (first registration or last withdrawal).
+ * @param listener - invoked with the changed key and registering context after the active wire-visible key set changes.
+ * @returns the exact disposer that unsubscribes.
+ */
+onRegistrationChanged(listener: ProjectionRegistrationChangeListener): () => void
+
+/**
  * Read one unit's current host state without computing unrelated views.
  * The returned value is live; callers must not mutate it.
  * @param session - the session whose state is read.

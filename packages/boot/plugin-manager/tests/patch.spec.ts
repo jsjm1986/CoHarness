@@ -75,7 +75,7 @@ it('updates the last matching named override and leaves mismatched names untouch
     { id: 'tool', name: 'package', config: { value: { __jsExpr: 'process.platform' } }, disabled: false },
     { id: 'tool', name: 'another-package', disabled: true },
   ])
-  expect(applyEntryPatches([{ id: 'tool', name: 'package' }], patches, () => {}))
+  expect(applyEntryPatches([{ id: 'tool', name: 'package' }], patches, () => {}).data)
     .toMatchObject([{ id: 'tool', name: 'package', disabled: false }])
   expect(await writePluginEnabled(file, 'tool', 'package', true)).toBe(false)
   expect(await readFile(file, 'utf8')).toBe(text)
@@ -92,7 +92,7 @@ it('replaces the effective config without merging old fields or changing other p
   expect(text).toContain('# availability')
   const patches = loadOptionalPatches('test', file)
   expect(patches?.at(-1)).toEqual({ id: 'tool', name: 'another-package', config: { untouched: true } })
-  expect(applyEntryPatches([{ id: 'tool', name: 'package', config: { default: true } }], patches, () => {}))
+  expect(applyEntryPatches([{ id: 'tool', name: 'package', config: { default: true } }], patches, () => {}).data)
     .toEqual([{ id: 'tool', name: 'package', config: { current: 'saved' }, disabled: true }])
 })
 
@@ -104,7 +104,7 @@ it('creates and clears a named config override while retaining composition defau
   expect(loadOptionalPatches('test', file)).toEqual([{ id: 'tool', name: 'package', config: { custom: true } }])
   expect(await writePluginConfig(file, 'tool', 'package', null)).toBe(true)
   const text = await readFile(file, 'utf8')
-  expect(applyEntryPatches([{ id: 'tool', name: 'package', config: { default: true } }], loadOptionalPatches('test', file), () => {}))
+  expect(applyEntryPatches([{ id: 'tool', name: 'package', config: { default: true } }], loadOptionalPatches('test', file), () => {}).data)
     .toEqual([{ id: 'tool', name: 'package', config: { default: true } }])
   expect(await writePluginConfig(file, 'tool', 'package', null)).toBe(false)
   expect(await readFile(file, 'utf8')).toBe(text)
@@ -119,7 +119,7 @@ it('clears all applicable overrides instead of restoring an older override after
     { id: 'tool', disabled: true },
     { id: 'tool', name: 'another-package', config: { untouched: true } },
   ])
-  expect(applyEntryPatches([], patches, () => {})).toEqual([
+  expect(applyEntryPatches([], patches, () => {}).data).toEqual([
     { id: 'tool', name: 'package', config: { default: true }, disabled: true },
   ])
   expect(await readFile(file, 'utf8')).toContain('# availability')
@@ -135,7 +135,7 @@ it('leaves a config-free matching row untouched when no override needs clearing'
 it('appends a config override after insertions and mismatched names', async () => {
   const file = await fixture('- insert:\n    - id: tool\n      name: package\n- id: tool\n  name: another-package\n  config:\n    untouched: true\n')
   expect(await writePluginConfig(file, 'tool', 'package', { current: true })).toBe(true)
-  expect(applyEntryPatches([], loadOptionalPatches('test', file), () => {}))
+  expect(applyEntryPatches([], loadOptionalPatches('test', file), () => {}).data)
     .toEqual([{ id: 'tool', name: 'package', config: { current: true } }])
 })
 

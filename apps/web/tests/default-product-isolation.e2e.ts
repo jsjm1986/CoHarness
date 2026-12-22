@@ -1,8 +1,7 @@
 /** Chromium acceptance of the shipped Web profile's actual Client plugin and module registries. */
 
 import { responsiveBrowser } from './responsive-browser.ts'
-import { FiberState } from '@deepseek-ai/cordis'
-import type { Context, Plugin, RegistryService } from '@deepseek-ai/cordis'
+import { FiberState, type Context, type Plugin, type RegistryService } from '@deepseek-ai/cordis'
 import type { ClientModuleLoader, ClientModuleLoaderTarget } from '@deepseek-ai/dsh-client-modules/client'
 
 import { expect, it } from 'vitest'
@@ -66,14 +65,17 @@ it('activates the actual default Client registry without experimental packages',
             Object.defineProperty(globalThis, '__ModuleLoader__', { configurable: true, writable: true, value: target })
             const create = target.create.bind(target)
             target.create = function (options) {
-              const cordis = options.staticModules['@deepseek-ai/cordis'] as { RegistryService: typeof RegistryService }
+              const cordis = options.staticModules['@deepseek-ai/cordis'] as {
+                Context: typeof Context
+                RegistryService: typeof RegistryService
+              }
               const prototype = cordis.RegistryService.prototype
               // eslint-disable-next-line @typescript-eslint/unbound-method -- apply() preserves the runtime registry receiver.
               const plugin = prototype.plugin
               // Capture the first real root and immediately restore the registry method.
               prototype.plugin = function (...args: Parameters<RegistryService['plugin']>) {
                 prototype.plugin = plugin
-                observation.ctx = this.ctx.root
+                observation.ctx = this.ctx[cordis.Context.root]
                 return plugin.apply(this, args)
               }
               const modules = create(options)

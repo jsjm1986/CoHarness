@@ -121,12 +121,19 @@ describe('apply wiring', () => {
     expect(linkOpening()).toBe(false)
     expect(b.slots.entries('conversation.view')).toHaveLength(1)
     const registry = await b.runtime.mount({
+      inject: ['conversationViewport'],
       apply(ctx) { ctx.provide('sidebarRightTabs', sidebarRightTabsFake()) },
     })
     await vi.waitFor(() => { expect(linkOpening()).toBe(true) })
     await registry.dispose()
     expect(linkOpening()).toBe(false)
     expect(b.slots.entries('conversation.view')).toHaveLength(1)
+    // Remount a viewport-dependent provider and dispose the whole runtime to prove teardown does not deadlock.
+    await b.runtime.mount({
+      inject: ['conversationViewport'],
+      apply(ctx) { ctx.provide('sidebarRightTabs', sidebarRightTabsFake()) },
+    })
+    await vi.waitFor(() => { expect(linkOpening()).toBe(true) })
     await b.runtime.dispose()
   })
 

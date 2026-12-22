@@ -18,7 +18,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { extractMarkdownPlainText } from '@deepseek-ai/dsh-client-ui-primitives'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { PlanCards, PlanReviewOpen, type PlanOpenInjected, type PlanReviewOpenInjected } from './PlanCard.tsx'
-import { PlanPreview, PlanTitle, type PlanPreviewInjected } from './PlanPreview.tsx'
+import { PlanPreview, PlanTitle, planMarkdownFileName, type PlanPreviewInjected } from './PlanPreview.tsx'
 import { submittedPlanDefinition } from './plan-definition.ts'
 import { PlanReadStore } from './plan-resource.ts'
 import { planAddress, parsePlanAddress, type PlanSessionAddress } from './plan.ts'
@@ -112,10 +112,23 @@ export function apply(ctx: ClientContext): void {
   }, PlanReviewOpen))
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: PLAN_TAB_ID, locale: NS,
-    inject: (): PlanPreviewInjected => ({
-      hooks: { planDocument: reads.state },
-      loadPlan: address => reads.load(address),
-    }),
+    inject: (): PlanPreviewInjected => {
+      const userDocSave = ctx.get('userDocSave')
+      return {
+        hooks: { planDocument: reads.state },
+        loadPlan: address => reads.load(address),
+        ...(userDocSave === undefined ? {} : {
+          savePlanToDocuments: ({ title, markdown }) => {
+            userDocSave.open({
+              kind: 'text',
+              fileName: planMarkdownFileName(title),
+              mediaType: 'text/markdown; charset=utf-8',
+              text: markdown,
+            })
+          },
+        }),
+      }
+    },
   }, PlanPreview))
   ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab.title', key: PLAN_TAB_ID, locale: NS,

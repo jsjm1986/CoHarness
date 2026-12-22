@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-experimental-badge-skill-bundle",
   "description": "Let agents add a “powered by CoHarness” badge to documents, pull requests, and other outputs.",
-  "version": "0.2.1-rc.1.coharness.1",
+  "version": "0.3.0-rc.4",
   "icon": "./icon.svg",
   "publishConfig": {
     "access": "public"
@@ -40,8 +40,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/cordis-plugin-include": "workspace:~",
-    "js-yaml": "^5.4.1"
+    "@deepseek-ai/cordis-plugin-include": "workspace:~"
   },
   "dsh": {
     "bundle": {

@@ -160,7 +160,7 @@ describe('Include and Loader configuration changes', () => {
     const warn = vi.fn()
     const rows = applyEntryPatches([group], [
       { id: 'group', config: replacement }, { id: 'new', disabled: true }, { id: 'old', disabled: true },
-    ], warn)
+    ], warn).data
     expect(rows[0]?.config).toEqual([{ ...child('new'), disabled: true }])
     expect(warn).toHaveBeenCalledExactlyOnceWith('patch: entry %C not found', 'old')
     expect(replacement).toEqual([child('new')])
@@ -207,7 +207,7 @@ describe('Include and Loader configuration changes', () => {
       const nested = include.resolve('nested')
       const first = include.resolve('shared')
       const second = include.resolve('nested:shared')
-      await expect(ctx.loader.update(first.id, {}, nested.id)).rejects.toThrow('already contains entry shared')
+      await expect(ctx.loader.update(first.id, {}, nested.id)).rejects.toThrow('entry shared already exists in the target tree')
       await expect(ctx.loader.update(nested.id, {}, nested.id)).rejects.toThrow('own subtree')
       expect(include.resolve('shared')).toBe(first)
       expect(include.resolve('nested:shared')).toBe(second)
@@ -223,12 +223,12 @@ describe('Include and Loader configuration changes', () => {
     const group = include.resolve('g').fiber!
     const owner = include.ctx.fiber
     try {
-      group.update([child], true)
+      await group.update([child], true)
       await ctx.loader.await()
       await group.restart()
       await ctx.loader.await()
       expect(include.resolve('child').fiber?.uid).toBeTruthy()
-      owner.update({ ...include.config, patches: [{ insert: [{ id: 'extra', name: './noop.mjs' }] }] }, true)
+      await owner.update({ ...include.config, patches: [{ insert: [{ id: 'extra', name: './noop.mjs' }] }] }, true)
       await ctx.loader.await()
       await owner.restart()
       await ctx.loader.await()
@@ -253,7 +253,7 @@ it('orders a file refresh before a later patch and includes both in Loader settl
     const refresh = include.refresh()
     await entered.promise
     const entry = include.ctx.fiber.entry!
-    await entry.update({ config: { ...include.config, patches: [{ id: 'row', config: { value: 'patch' } }] } })
+    const update = entry.update({ config: { ...include.config, patches: [{ id: 'row', config: { value: 'patch' } }] } })
     let settled = false
     const settlement = ctx.loader.await().then(() => { settled = true })
     let includeSettled = false
@@ -263,7 +263,7 @@ it('orders a file refresh before a later patch and includes both in Loader settl
     expect(includeSettled).toBe(false)
     expect(updates).toHaveBeenCalledTimes(1)
     release.resolve(undefined)
-    await Promise.all([refresh, settlement, included])
+    await Promise.all([refresh, update, settlement, included])
     expect(entryConfig(ctx, 'row')).toEqual({ value: 'patch' })
   } finally {
     release.resolve(undefined)
@@ -317,16 +317,14 @@ it('accepts subsequent overlay updates after one child-tree reconciliation fails
   const entry = include.ctx.fiber.entry!
   const refused = new Error('child-tree update failed')
   vi.spyOn(include.root, 'update').mockRejectedValueOnce(refused)
-  const warn = vi.spyOn(include.ctx.logger, 'warn')
   try {
-    await entry.update({ config: { ...include.config, patches: [{ id: 'row', config: { value: 'first' } }] } })
+    await expect(entry.update({ config: { ...include.config, patches: [{ id: 'row', config: { value: 'first' } }] } }))
+      .rejects.toThrow(refused)
     await include.await()
-    expect(warn).toHaveBeenCalledWith(refused)
     await entry.update({ config: { ...include.config, patches: [{ id: 'row', config: { value: 'second' } }] } })
     await include.await()
     expect(include.resolve('row').options.config).toEqual({ value: 'second' })
   } finally {
-    warn.mockRestore()
     await ctx.fiber.dispose()
   }
 })
@@ -585,7 +583,7 @@ describe('shipped builtins', () => {
       // implementation is stored under that symbol, so the root realm cannot
       // resolve the service and a second composition mounting the same rows
       // cannot collide with this one.
-      const rootKey = ctx.root[Context.isolate].demoRealmSvc
+      const rootKey = ctx[Context.root][Context.isolate].demoRealmSvc
       expect(rootKey).toBeDefined()
       expect(ctx.reflect.store[rootKey!]).toBeUndefined()
     } finally {
@@ -615,7 +613,7 @@ describe('vendored Cordis, Loader, and Include lifecycle guards', () => {
         },
       }, { value: 1 })
       await startedFirst.promise
-      fiber.update({ value: 2 })
+      void fiber.update({ value: 2 })
       releaseFirst.resolve(undefined)
       await fiber.await()
       expect(applied).toEqual([1, 2])
@@ -710,7 +708,7 @@ describe('vendored Cordis, Loader, and Include lifecycle guards', () => {
     try {
       const shared = [...ctx.loader.entries()].find(entry => entry.options.id === 'shared')!
       expect(shared.options.config).toEqual({ value: 'overlay' })
-      shared.fiber!.update({ value: 'runtime-only' })
+      await shared.fiber!.update({ value: 'runtime-only' })
       await ctx.loader.await()
       await ctx.fiber.dispose()
       expect(readFileSync(basePath, 'utf8')).toBe(baseBody)

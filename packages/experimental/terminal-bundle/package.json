@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-experimental-terminal-bundle",
   "description": "Keep shell processes alive across tool calls.",
-  "version": "0.2.1-rc.1.coharness.1",
+  "version": "0.3.0-rc.4",
   "icon": "./icon.svg",
   "publishConfig": {
     "access": "public"
@@ -42,8 +42,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/cordis-plugin-include": "workspace:~",
-    "js-yaml": "^5.4.1"
+    "@deepseek-ai/cordis-plugin-include": "workspace:~"
   },
   "dsh": {
     "bundle": {

@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-experimental-cua-window",
   "description": "Opt-in single-window computer use with application identity checks and private Web preview",
-  "version": "0.2.1-rc.1.coharness.1",
+  "version": "0.3.0-rc.4",
   "publishConfig": {
     "access": "public"
   },

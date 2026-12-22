@@ -7,6 +7,49 @@ const LEAD_SECONDS = 0.03
 const INT16_RANGE = 32_768
 
 /**
+ * Encode concatenated 16-bit little-endian mono PCM chunks as a standalone WAV file.
+ * @param chunks - raw PCM16 chunks in playback order.
+ * @param sampleRate - sample rate in Hz.
+ * @returns complete RIFF/WAVE bytes.
+ */
+export function encodePcm16Wave(chunks: readonly Uint8Array[], sampleRate: number): Uint8Array<ArrayBuffer> {
+  let dataBytes = 0
+  for (const chunk of chunks) dataBytes += chunk.byteLength
+  const bytes = new Uint8Array(44 + dataBytes)
+  const view = new DataView(bytes.buffer)
+  const writeAscii = (offset: number, text: string): void => {
+    for (let index = 0; index < text.length; index++) bytes[offset + index] = text.charCodeAt(index)
+  }
+  writeAscii(0, 'RIFF')
+  view.setUint32(4, 36 + dataBytes, true)
+  writeAscii(8, 'WAVE')
+  writeAscii(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * 2, true)
+  view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true)
+  writeAscii(36, 'data')
+  view.setUint32(40, dataBytes, true)
+  let offset = 44
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
+}
+
+function resumeIfSuspended(context: AudioContext): void {
+  if (context.state === 'suspended' && typeof context.resume === 'function') {
+    void context.resume().catch(() => {
+      // Browser autoplay rejection leaves playback silent until the next user gesture.
+    })
+  }
+}
+
+/**
  * Open one audio output. Chunks play back to back; after a gap in arrival the next chunk starts at once.
  * @param context - audio output; the default opens the device's default output.
  * @returns the player, which closes the context when closed.
@@ -14,8 +57,10 @@ const INT16_RANGE = 32_768
 export function createPcmPlayer(context: AudioContext = new AudioContext()): PcmPlayer {
   const playing = new Set<AudioBufferSourceNode>()
   let end = 0
+  resumeIfSuspended(context)
   return {
     enqueue(pcm, sampleRate) {
+      resumeIfSuspended(context)
       const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength)
       const buffer = context.createBuffer(1, pcm.byteLength >> 1, sampleRate)
       const channel = buffer.getChannelData(0)

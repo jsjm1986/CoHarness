@@ -3,7 +3,7 @@
  * slot without defining a service.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
+import { observeUserDocSave, type SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: the 'conversation.view' SlotMap row (declared by the slot's
@@ -44,6 +44,7 @@ export function apply(ctx: Context): void {
   registerTrajectoryToolDefinition(ctx)
   registerTrajectoryCompactionDefinitions(ctx)
   registerTrajectoryConversationView(ctx)
+  const canSaveToDocuments = observeUserDocSave(ctx)
   ctx.slots.inject('conversation.view', () => ctx.slots.register({
     name: 'conversation.view',
     id: 'trajectory',
@@ -59,7 +60,7 @@ export function apply(ctx: Context): void {
         throw new Error(`ui-trajectory: session "${sessionId}" is unavailable`)
       }
       return {
-        hooks: { duration, wrap },
+        hooks: { duration, wrap, canSaveToDocuments },
         loadOlder: async () => {
           const before = session.getSnapshot().views.get('trajectory')
           await session.loadOlder()
@@ -72,6 +73,7 @@ export function apply(ctx: Context): void {
         setActualDuration: (value) => { duration.set(value) },
         setWrapLines: (value) => { wrap.set(value) },
         ensureHistoryDetail: () => session.ensureHistoryDetail(),
+        saveToDocuments: (source) => { ctx.get('userDocSave')?.open(source) },
       }
     },
   }, TrajectoryView))

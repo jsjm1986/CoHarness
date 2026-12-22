@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh",
   "description": "dsh CLI: profile launch, plugin management, and configuration inspection",
-  "version": "0.2.1-rc.1.coharness.1",
+  "version": "0.3.0-rc.4",
   "publishConfig": {
     "access": "public"
   },
@@ -64,6 +64,7 @@
     "@deepseek-ai/dsh-experimental-session-search": "workspace:*",
     "@deepseek-ai/dsh-experimental-session-titles-bundle": "workspace:*",
     "@deepseek-ai/dsh-experimental-terminal-bundle": "workspace:*",
+    "@deepseek-ai/dsh-experimental-tool-worktree": "workspace:*",
     "@deepseek-ai/dsh-experimental-voice-input-bundle": "workspace:*",
     "@deepseek-ai/dsh-experimental-read-aloud-bundle": "workspace:*",
     "@deepseek-ai/dsh-experimental-timeline": "workspace:*",
@@ -140,7 +141,7 @@
     "@deepseek-ai/schemastery": "workspace:~",
     "commander": "^15.1.0",
     "js-yaml": "^5.4.1",
-    "node-addon-require-builtin": "^0.1.6"
+    "node-addon-require-builtin": "^0.1.10"
   },
   "devDependencies": {
     "@agentclientprotocol/sdk": "1.4.0",

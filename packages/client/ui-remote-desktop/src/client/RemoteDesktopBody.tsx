@@ -3,8 +3,10 @@ import { useEffect, useId, useRef, useState, type ReactNode, type SyntheticEvent
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { DockMode } from '@deepseek-ai/dsh-client-ui-dockkit'
+import { downloadBlob, safeDownloadFilename } from '@deepseek-ai/dsh-client-runtime/client'
 import {
-  Button, IconChevronDownOutline14, IconFullscreenOutline16, IconMinimizeOutline16, Menu, SegmentedControl,
+  Button, IconBrowseOutline16, IconChevronDownOutline14, IconCopyOutline16, IconDownloadOutline16,
+  IconFullscreenOutline16, IconMinimizeOutline16, Menu, SegmentedControl, writeClipboard,
   type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
@@ -15,7 +17,10 @@ import type { RemoteDesktopInjected, RemoteDesktopQuality, RemoteDesktopScreen, 
 import type {} from './locales.ts'
 import css from './RemoteDesktopBody.module.css'
 
-type BodyProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsLocale<'remoteDesktop'> & InjectFace<RemoteDesktopInjected>
+type BodyProps = PropsRuntime<'sidebar.right.pane.tab'>
+  & PropsLocale<'remoteDesktop'>
+  & Omit<InjectFace<RemoteDesktopInjected>, 'useCanSaveToDocuments'>
+  & { useCanSaveToDocuments?: <S>(selector: (value: boolean) => S) => S }
 
 type Phase =
   | { readonly kind: 'loading' }
@@ -45,7 +50,10 @@ function issueOf(error: unknown): string {
  * @param props - sidebar occurrence, injected Remote calls, and localized copy.
  * @returns the status, consent, or screen surface for the tab's target.
  */
-export function RemoteDesktopBody({ status, confirm, attach, openScreen, useTabInfo, t }: BodyProps): ReactNode {
+export function RemoteDesktopBody({
+  status, confirm, attach, openScreen, useTabInfo, useCanSaveToDocuments, saveScreenshotToDocuments, t,
+}: BodyProps): ReactNode {
+  const canSaveToDocuments = useCanSaveToDocuments?.(value => value) ?? (saveScreenshotToDocuments !== undefined)
   const { sidebar, tab } = useTabInfo()
   const params = tab.navigation.params
   const target: RemoteDesktopTargetView | undefined = params !== undefined && 'nodeId' in params
@@ -168,6 +176,8 @@ export function RemoteDesktopBody({ status, confirm, attach, openScreen, useTabI
         openScreen={openScreen} url={phase.attachment.url} spec={phase.attachment.spec}
         t={t} fullscreen={sidebar.fullscreen} onPanelMode={(mode) => { tab.actions.setPanelMode(mode) }}
         onReconnect={() => { setRetry(count => count + 1) }}
+        canSaveToDocuments={canSaveToDocuments}
+        {...(saveScreenshotToDocuments === undefined ? {} : { saveScreenshotToDocuments })}
         picks={picks}
       />
     )
@@ -177,12 +187,15 @@ export function RemoteDesktopBody({ status, confirm, attach, openScreen, useTabI
 /** The live surface: chrome controls plus the RFB canvas. Mounts the screen
  * once per attachment URL, answers the server's credentials challenge inside
  * the tab, and offers disconnect/reconnect around the stream's own lifecycle. */
-function RfbSurface({ openScreen, url, spec, t, fullscreen, onPanelMode, onReconnect, picks }: Pick<RemoteDesktopInjected, 'openScreen'> & Pick<BodyProps, 't'> & {
+function RfbSurface({
+  openScreen, url, spec, t, fullscreen, onPanelMode, onReconnect, canSaveToDocuments, saveScreenshotToDocuments, picks,
+}: Pick<RemoteDesktopInjected, 'openScreen' | 'saveScreenshotToDocuments'> & Pick<BodyProps, 't'> & {
   url: string
   spec: RemoteDesktopAttachment['spec']
   fullscreen: boolean
   onPanelMode: (mode: DockMode) => void
   onReconnect: () => void
+  canSaveToDocuments: boolean
   picks: { current: { zoom: RemoteDesktopZoom; quality: RemoteDesktopQuality } }
 }): ReactNode {
   const container = useRef<HTMLDivElement>(null)
@@ -194,6 +207,12 @@ function RfbSurface({ openScreen, url, spec, t, fullscreen, onPanelMode, onRecon
   const [zoom, setZoom] = useState<RemoteDesktopZoom>(picks.current.zoom)
   const [quality, setQuality] = useState<RemoteDesktopQuality>(picks.current.quality)
   const [qualityOpen, setQualityOpen] = useState(false)
+  const [screenshotOpen, setScreenshotOpen] = useState(false)
+  const [screenshotError, setScreenshotError] = useState<string | null>(null)
+  const [clipboardOpen, setClipboardOpen] = useState(false)
+  const [outboundClipboard, setOutboundClipboard] = useState('')
+  const [remoteClipboard, setRemoteClipboard] = useState('')
+  const [copiedRemote, setCopiedRemote] = useState(false)
   // Refs carry the operator's picks across attachments without restarting the
   // mount effect: a reconnect re-applies them, a live change only re-tunes.
   const zoomId = useId()
@@ -206,6 +225,7 @@ function RfbSurface({ openScreen, url, spec, t, fullscreen, onPanelMode, onRecon
       viewOnly: spec.level === 'view',
       onCredentialsRequired: (types) => { setChallenge(types) },
       onDisconnected: () => { setClosed(true) },
+      onClipboard: (text) => { setRemoteClipboard(text); setCopiedRemote(false) },
     })
     setUsername('')
     setPassword('')
@@ -214,6 +234,42 @@ function RfbSurface({ openScreen, url, spec, t, fullscreen, onPanelMode, onRecon
     next.setQuality(picks.current.quality)
     return () => { screen.current = undefined; next.disconnect() }
   }, [openScreen, url, spec.level])
+  const captureScreenshot = (mode: 'download' | 'save'): void => {
+    setScreenshotOpen(false)
+    setScreenshotError(null)
+    const canvas = container.current?.querySelector('canvas')
+    if (canvas === null || canvas === undefined) {
+      setScreenshotError(t('screenshotFailed'))
+      return
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/gu, '-').slice(0, 19)
+    const fileName = safeDownloadFilename(`remote-desktop-${spec.target.nodeId}-${stamp}`, 'remote-desktop', 'png')
+    canvas.toBlob((blob) => {
+      if (blob === null) {
+        setScreenshotError(t('screenshotFailed'))
+        return
+      }
+      if (mode === 'download') {
+        downloadBlob(blob, fileName)
+        return
+      }
+      void blob.arrayBuffer().then((buffer) => {
+        saveScreenshotToDocuments?.(fileName, new Uint8Array(buffer))
+      })
+    }, 'image/png')
+  }
+  const sendClipboard = (): void => {
+    if (outboundClipboard === '' || spec.level !== 'control') return
+    screen.current?.sendClipboard?.(outboundClipboard)
+  }
+  const copyRemoteClipboard = (): void => {
+    if (remoteClipboard === '') return
+    void writeClipboard(remoteClipboard).then((ok) => { if (ok) setCopiedRemote(true) })
+  }
+  const screenshotItems: readonly MenuEntry[] = [
+    { id: 'download', label: t('screenshotDownload'), icon: <IconDownloadOutline16 size={14} /> },
+    { id: 'save', label: t('screenshotSave'), icon: <IconBrowseOutline16 size={14} /> },
+  ]
   const disconnect = (): void => {
     setChallenge(undefined)
     screen.current?.disconnect()
@@ -279,6 +335,50 @@ function RfbSurface({ openScreen, url, spec, t, fullscreen, onPanelMode, onRecon
         onClose={() => { setQualityOpen(false) }}
       />
       <span className={css.chromeSpacer} />
+      {!closed && (canSaveToDocuments && saveScreenshotToDocuments !== undefined
+        ? (
+          <Menu
+            open={screenshotOpen}
+            portal
+            align="end"
+            anchor={(
+              <Button
+                variant="ghost" size="toolbar"
+                icon={<IconDownloadOutline16 size={14} />}
+                title={t('screenshot')}
+                aria-label={t('screenshot')}
+                onClick={() => { setScreenshotOpen(open => !open) }}
+              >
+                {t('screenshot')}
+              </Button>
+            )}
+            items={screenshotItems}
+            onSelect={(id) => { captureScreenshot(id === 'save' ? 'save' : 'download') }}
+            onClose={() => { setScreenshotOpen(false) }}
+          />
+        )
+        : (
+          <Button
+            variant="ghost" size="toolbar"
+            icon={<IconDownloadOutline16 size={14} />}
+            title={t('screenshotDownload')}
+            aria-label={t('screenshot')}
+            onClick={() => { captureScreenshot('download') }}
+          >
+            {t('screenshot')}
+          </Button>
+        ))}
+      {!closed && (
+        <Button
+          variant="ghost" size="toolbar"
+          icon={<IconCopyOutline16 size={14} />}
+          title={t('clipboard')}
+          aria-expanded={clipboardOpen}
+          onClick={() => { setClipboardOpen(open => !open) }}
+        >
+          {t('clipboard')}
+        </Button>
+      )}
       {spec.level === 'control' && !closed && (
         <Button variant="ghost" size="toolbar" title={t('ctrlAltDelHint')}
           onClick={() => { screen.current?.sendCtrlAltDel() }}>
@@ -294,6 +394,52 @@ function RfbSurface({ openScreen, url, spec, t, fullscreen, onPanelMode, onRecon
       />
       {!closed && <Button variant="outline" size="sm" onClick={disconnect}>{t('disconnect')}</Button>}
     </div>
+    {screenshotError !== null && (
+      <div className={css.inlineNotice} role="alert">{screenshotError}</div>
+    )}
+    {clipboardOpen && !closed && (
+      <div
+        className={css.clipboardPanel}
+        onKeyDown={(event) => { if (event.key === 'Escape') setClipboardOpen(false) }}
+      >
+        {spec.level === 'control' && (
+          <div className={css.clipboardSection}>
+            <textarea
+              className={css.clipboardInput}
+              rows={2}
+              value={outboundClipboard}
+              placeholder={t('clipboardPlaceholder')}
+              aria-label={t('clipboard')}
+              onChange={(event) => { setOutboundClipboard(event.currentTarget.value) }}
+            />
+            <div className={css.clipboardActions}>
+              <Button variant="primary" size="sm" disabled={outboundClipboard === ''} onClick={sendClipboard}>
+                {t('clipboardSend')}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => { setClipboardOpen(false) }}>
+                {t('clipboardClose')}
+              </Button>
+            </div>
+          </div>
+        )}
+        <div className={css.clipboardSection}>
+          <div className={css.clipboardHeader}>
+            <span className={css.clipboardLabel}>{t('clipboardReceived')}</span>
+            <div className={css.clipboardActions}>
+              <Button variant="outline" size="sm" disabled={remoteClipboard === ''} onClick={copyRemoteClipboard}>
+                {copiedRemote ? t('clipboardCopied') : t('clipboardCopy')}
+              </Button>
+              {spec.level !== 'control' && (
+                <Button variant="ghost" size="sm" onClick={() => { setClipboardOpen(false) }}>
+                  {t('clipboardClose')}
+                </Button>
+              )}
+            </div>
+          </div>
+          <pre className={css.clipboardPreview}>{remoteClipboard === '' ? t('clipboardEmpty') : remoteClipboard}</pre>
+        </div>
+      </div>
+    )}
     <div
       ref={container}
       id={`${zoomId}-${zoom}-panel`}

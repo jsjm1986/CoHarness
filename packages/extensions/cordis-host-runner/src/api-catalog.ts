@@ -949,6 +949,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'isTrustedRequest(request: ConnectionIndexRequest): boolean',
+        description: 'Evaluate Connection\'s Host/Origin browser-trust fence for one HTTP or upgrade request without running browser authentication. Plugins serving routes outside `/api` use this check instead of reading private trust configuration.',
+        parameters: [{ name: 'request', description: 'request headers from the incoming HTTP or upgrade request.' }],
+        returns: 'true when the request\'s Host and Origin satisfy the active fence.',
+      },
+      {
         signature: 'requestRejection(request: ConnectionIndexRequest, kind?: \'http\' | \'upgrade\'): ConnectionRequestRejection',
         description: 'Apply Connection\'s Host/Origin fence and browser authentication to one `/api` request. Registered `loopback` subtrees and endpoints keep their machine-caller fence as the complete admission.',
         parameters: [{ name: 'request', description: 'request headers and URL from the HTTP or upgrade request.' }, { name: 'kind', description: 'carrier the request arrived on; defaults to the `Upgrade` header when the calling carrier cannot name itself.' }],
@@ -4041,6 +4047,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'onEventChanged(listener: ProjectionEventChangeListener): () => void',
         description: 'Subscribe to grouped changes after per-key listeners. An atomic append batch produces a single notification at its final sequence number. If a view or per-key listener throws, the group still includes changes recorded so far.',
         parameters: [{ name: 'listener', description: 'receives each nonempty group of first values and later raw view changes in registration order.' }],
+        returns: 'the exact disposer that unsubscribes.',
+      },
+      {
+        signature: 'onRegistrationChanged(listener: ProjectionRegistrationChangeListener): () => void',
+        description: 'Subscribe to client-visible projection registration changes (first registration or last withdrawal).',
+        parameters: [{ name: 'listener', description: 'invoked with the changed key and registering context after the active wire-visible key set changes.' }],
         returns: 'the exact disposer that unsubscribes.',
       },
       {
@@ -8186,7 +8198,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DownloadsApi',
-    declaration: 'export interface DownloadsApi {\n    workspaceMedia?(request: {\n        sessionId: SessionId;\n        path: string;\n        head: boolean;\n        maxBytes: number;\n    }, signal: AbortSignal): Promise<RpcResult<WorkspaceMedia>>;\n    sessionLog(request: {\n        sessionId: SessionId;\n        includeDescendants?: boolean;\n    }, signal: AbortSignal): Promise<Response>;\n}',
+    declaration: 'export interface DownloadsApi {\n    workspaceMedia?(request: {\n        sessionId: SessionId;\n        path: string;\n        head: boolean;\n        maxBytes: number;\n    }, signal: AbortSignal): Promise<RpcResult<WorkspaceMedia>>;\n    workspaceFile?(request: {\n        sessionId: SessionId;\n        path: string;\n        head?: boolean;\n    }, signal: AbortSignal): Promise<Response>;\n    workspaceFileUpload?(request: {\n        sessionId: SessionId;\n        directory: string;\n        name: string;\n        body: ReadableStream<Uint8Array> | null;\n        contentLength?: number;\n    }, signal: AbortSignal): Promise<Response>;\n    sessionLog(request: {\n        sessionId: SessionId;\n        includeDescendants?: boolean;\n    }, signal: AbortSignal): Promise<Response>;\n}',
   },
   {
     name: 'DshEnvironment',
@@ -10067,6 +10079,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProjectionEventChangeListener',
     declaration: 'export type ProjectionEventChangeListener = (session: Session, changes: readonly {\n    readonly key: Extract<keyof SessionProjectionMap, string>;\n    readonly val: unknown;\n}[], seq: SessionSeq) => void;',
+  },
+  {
+    name: 'ProjectionRegistrationChangeListener',
+    declaration: 'export type ProjectionRegistrationChangeListener = (key: Extract<keyof SessionProjectionMap, string>, caller: Context) => void;',
   },
   {
     name: 'ProjectionSnapshot',

@@ -7,7 +7,7 @@
  * @module @deepseek-ai/dsh-web-fetch-http
  */
 
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-web'
 import { HttpFetchProvider } from './provider.ts'
@@ -104,5 +104,5 @@ export function apply(ctx: Context, config: Config): void {
     userAgent: resolved.userAgent,
   }
   ctx.web.registerFetchProvider(new HttpFetchProvider(limits, publicHttpNetwork.resolve,
-    () => ctx.root.get('webFetchTrustedProxyOrigins')))
+    () => ctx[Context.root].get('webFetchTrustedProxyOrigins')))
 }

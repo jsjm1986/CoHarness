@@ -15,6 +15,17 @@ export type CollaborationInteractionKind = 'approval' | 'question'
 /** Visibility of one root conversation inside a project runtime. */
 export type CollaborationVisibility = 'project' | 'private'
 
+/** Single-session time-bounded external share grant attached to one participant. */
+export interface CollaborationShareGrant {
+  readonly shareId: string
+  readonly sessionId: SessionId
+  readonly mode: 'ro' | 'rw'
+  readonly expiresAt: number
+  readonly audience: 'guest' | 'user'
+  readonly actorDisplayName: string
+  readonly actorUserId?: number
+}
+
 /** Authenticated human participant attached to one request. */
 export interface CollaborationParticipant {
   readonly userId: number
@@ -30,6 +41,8 @@ export interface CollaborationParticipant {
       readonly mode: 'ro' | 'rw'
       readonly canManage?: boolean
     }
+  /** Present only for external time-bounded shared-session traffic. */
+  readonly share?: CollaborationShareGrant
 }
 
 /**

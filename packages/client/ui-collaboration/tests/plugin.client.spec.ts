@@ -212,7 +212,7 @@ describe('ui-collaboration apply', () => {
       b.fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }))
       b.ctx.emit('connection/reset')
       expect(b.policy.getSnapshot().accountPermissions).toBe('unknown')
-      await vi.waitFor(() => { expect(b.fetcher).toHaveBeenCalledTimes(2) })
+      await vi.waitFor(() => { expect(b.contextCalls()).toHaveLength(2) })
       expect(b.policy.getSnapshot().accountPermissions).toBe('unknown')
       await b.fiber.dispose()
     } finally { b.restore() }
@@ -372,7 +372,7 @@ describe('ui-collaboration apply', () => {
         () => Promise.resolve(true),
       )).resolves.toBe(true)
       b.ctx.emit('connection/reset')
-      await vi.waitFor(() => { expect(b.fetcher).toHaveBeenCalledTimes(2) })
+      await vi.waitFor(() => { expect(b.contextCalls()).toHaveLength(2) })
       await b.fiber.dispose()
       expect(b.ctx.slots.entries('sidebar.footer.action')).toHaveLength(0)
       expect(b.ctx.slots.entries('shell.mobile.header.context')).toHaveLength(0)

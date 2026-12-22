@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write python/development.md
 document:
-  en: 989ca5df9dc02f011a392bf7db0434ffaddc6cb2
-  zh: e95103352dc315300691d6b0847cce1447ffd530
+  en: 3bb0d70e9d49f22e7decee076bc35e8928cbc55d
+  zh: 1bd72a21999c56490a5788e398fd16c31daecfb0
 /python-contributor-workflows:
   en: e14647f4d39e03f6
   zh: 354bd37e6aea1e86
@@ -18,8 +18,8 @@ document:
   en: 4d30c74632781443
   zh: 13191cb05f99dd31
 /python-contributor-workflows/build-distributions:
-  en: 2276eab390a0550b
-  zh: 3a6785088a3b1d4d
+  en: e59e9e5d0b624dfe
+  zh: 16a00e2d1ce3dc4c
 /python-contributor-workflows/validate-a-release-candidate:
   en: 973fd1985e1b16c8
   zh: 515e368b989d9ff6

@@ -269,7 +269,7 @@ describe('background summaries through a real agent loop', () => {
     const adapter = new Adapter()
     adapter.calls = 0
     const f = await running({ rollupFactors: [2] }, adapter)
-    const { reportsEnabled } = f.plugin.config as PluginConfig
+    const { reportsEnabled } = f.plugin.effectiveConfig as PluginConfig
     await vi.advanceTimersByTimeAsync(60000)
     await f.waitRecords('plugin:timeline/report')
     const saved = f.reports()[0]
@@ -290,7 +290,7 @@ describe('background summaries through a real agent loop', () => {
     const f = await running({}, adapter)
     await vi.advanceTimersByTimeAsync(60000)
     await adapter.checkStarted.promise
-    const { reportsEnabled } = f.plugin.config as PluginConfig
+    const { reportsEnabled } = f.plugin.effectiveConfig as PluginConfig
     updateVolatile(reportsEnabled, Config({ reportsEnabled: false }).reportsEnabled)
     f.plugin.ctx.emit('loader/volatile-update', [['reportsEnabled']])
     await vi.advanceTimersByTimeAsync(120000)
@@ -494,7 +494,7 @@ describe('background summaries through a real agent loop', () => {
     await vi.advanceTimersByTimeAsync(60000)
     await f.waitRecords('plugin:timeline/report')
     expect(f.reports()[0]?.summary.progress).toEqual(['无活动。'])
-    const references = f.plugin.config as PluginConfig
+    const references = f.plugin.effectiveConfig as PluginConfig
     updateVolatile(references.language, Config({ language: 'en' }).language)
     await vi.advanceTimersByTimeAsync(60000)
     await f.waitRecords('plugin:timeline/report', 2)
@@ -726,7 +726,7 @@ describe('background summaries through a real agent loop', () => {
   it('uses the current plugin language for both report levels without changing or forking the working agent', async () => {
     const f = await running({ rollupFactors: [2], levelPrompts: ['', 'Combine the child results.'] })
     const original = structuredClone(f.adapter.main.at(-1)?.messages)
-    const references = f.plugin.config as PluginConfig
+    const references = f.plugin.effectiveConfig as PluginConfig
     updateVolatile(references.language, Config({ language: 'zh-CN' }).language)
     await vi.advanceTimersByTimeAsync(60000)
     await f.waitRecords('plugin:timeline/report')
@@ -776,7 +776,7 @@ describe('background summaries through a real agent loop', () => {
   })
   it('keeps live settings references and applies cadence and prompt changes to subsequent work', async () => {
     const f = await running({ rollupFactors: [2] })
-    const references = f.plugin.config as PluginConfig
+    const references = f.plugin.effectiveConfig as PluginConfig
     const changed = Config({
       intervalMs: 120000,
       rollupFactors: [2],

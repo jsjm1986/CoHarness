@@ -570,13 +570,15 @@ export interface SessionsApi {
    * turn is still open fails with `fork-unavailable` instead of clipping to
    * an earlier turn. The child inherits the source cwd, latest logged model
    * target and `parentSessionId` lineage; the seed prefix carries the source
-   * title. Reading the source uses attached state or persistence inspection
-   * without acquiring an Agent. Workspace attachment follows the source
-   * directly, or the nearest workspace-owning ancestor when the source is a
-   * subagent.
+   * title. When the host mounts `sessionProjections`, the response carries the
+   * child's list-level `projections` block so clients observe child-specific
+   * markers such as `sideConversation` without racing the mux stream. Reading
+   * the source uses attached state or persistence inspection without acquiring
+   * an Agent. Workspace attachment follows the source directly, or the nearest
+   * workspace-owning ancestor when the source is a subagent.
    */
   fork(request: RpcRequest<{ sessionId: SessionId; atSeq?: number; forkPurpose?: 'sidechat' }>):
-  Promise<RpcResponse<{ sessionId: SessionId }>>
+  Promise<RpcResponse<{ sessionId: SessionId; projections?: SessionProjectionsBlock }>>
 
   /**
    * Sends text, temporary image bytes, and document ids to an ordinary session Agent after durable host admission.

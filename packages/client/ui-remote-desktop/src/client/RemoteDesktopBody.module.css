@@ -68,6 +68,76 @@
   flex: 1;
 }
 
+.inlineNotice {
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--dsw-alias-state-error-primary);
+  background: var(--dsw-alias-bg-layer-2);
+  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+}
+
+.clipboardPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dsw-space-2);
+  padding: var(--dsw-space-3);
+  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.clipboardSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dsw-space-2);
+}
+
+.clipboardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dsw-space-2);
+}
+
+.clipboardLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.clipboardInput {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--dsw-space-2);
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-control);
+  background: var(--dsw-alias-bg-inset);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.clipboardActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dsw-space-2);
+}
+
+.clipboardPreview {
+  margin: 0;
+  max-height: 96px;
+  overflow: auto;
+  padding: var(--dsw-space-2);
+  border-radius: var(--dsw-radius-control);
+  background: var(--dsw-alias-bg-inset);
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .badge {
   font-size: 12px;
   line-height: 18px;

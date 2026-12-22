@@ -1,4 +1,5 @@
 import { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH } from './password.ts'
+import type { SessionSharePublicInfo } from './session-shares.ts'
 import type { StewardRescueEntry } from './steward-rescue-url.ts'
 
 /** Enforced on executable application pages that only open as top-level documents. */
@@ -347,4 +348,130 @@ ${item.owner.kind === 'project' ? `<input type="hidden" name="projectId" value="
 <button type="submit">${t('environmentsOpen')}</button></form></div>`).join('')
   return layout(t('environmentsTitle'), `<h1>${t('environmentsHeading')}</h1><p>${t('environmentsBody')}</p>
 ${rescue}${rows || `<p>${t('environmentsEmpty')}</p>`}${page.nextCursor === null ? '' : `<a class="navigation-action" href="/?environments=1&amp;cursor=${encodeURIComponent(page.nextCursor)}">${t('environmentsMore')}</a>`}`, '', language)
+}
+
+function formatShareRemaining(expiresAtIso: string | undefined, language: GatePageLanguage): string {
+  if (expiresAtIso === undefined) return ''
+  const ms = Math.max(0, new Date(expiresAtIso).getTime() - Date.now())
+  const mins = Math.max(1, Math.ceil(ms / 60_000))
+  if (mins < 60) return language === 'en' ? `${String(mins)} min remaining` : `剩余约 ${String(mins)} 分钟`
+  const hours = Math.floor(mins / 60)
+  const remMins = mins % 60
+  if (hours < 24) {
+    return language === 'en'
+      ? `${String(hours)}h ${remMins === 0 ? '' : `${String(remMins)}m `}remaining`
+      : `剩余约 ${String(hours)} 小时${remMins === 0 ? '' : ` ${String(remMins)} 分钟`}`
+  }
+  const days = Math.floor(hours / 24)
+  const remHours = hours % 24
+  return language === 'en'
+    ? `${String(days)}d ${remHours === 0 ? '' : `${String(remHours)}h `}remaining`
+    : `剩余约 ${String(days)} 天${remHours === 0 ? '' : ` ${String(remHours)} 小时`}`
+}
+
+/**
+ * Render the landing and redemption gate for a time-bounded external session share link.
+ * @param info - public share metadata resolved from the token.
+ * @param options - redemption target, optional validation error, display language, and current login username.
+ * @returns escaped HTML gate document with no-store safety.
+ */
+export function shareLandingPage(
+  info: SessionSharePublicInfo,
+  options: {
+    readonly token?: string
+    readonly error?: string
+    readonly language: GatePageLanguage
+    readonly loggedInUsername?: string
+  },
+): string {
+  const { language, error, token, loggedInUsername } = options
+  const en = language === 'en'
+  const title = en ? 'Shared Session - COHARNESS' : '限时会话分享 - COHARNESS'
+  const styles = `${AUTH_STYLES}<style>
+.share-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:0.8125rem;font-weight:500;margin-bottom:14px}
+.share-badge.ro{background:#eef2ff;color:#3730a3}
+.share-badge.rw{background:#fef3c7;color:#92400e}
+.share-meta{background:#f5f5f7;border-radius:8px;padding:12px 14px;margin:14px 0;font-size:0.875rem}
+.share-meta div{margin:4px 0}
+.share-risk{background:#fffbeb;border:1px solid #fcd34d;color:#92400e;border-radius:8px;padding:10px 12px;margin:14px 0;font-size:0.8125rem}
+</style>`
+
+  if (info.status !== 'active') {
+    const heading = info.status === 'revoked'
+      ? (en ? 'Share Revoked' : '该会话分享已被撤销')
+      : info.status === 'expired'
+        ? (en ? 'Share Expired' : '该会话分享已过期')
+        : info.status === 'disabled'
+          ? (en ? 'Session Sharing Disabled' : '外部会话分享已停用')
+          : (en ? 'Share Link Unavailable' : '分享链接无效或已失效')
+    const detail = en
+      ? 'This time-bounded session link can no longer be opened. Ask the sharer to create a new link if needed.'
+      : '此限时会话授权已结束或无效。如需继续访问，请联系分享人重新发起限时分享。'
+    return layout(title, `<div class="card auth-card" style="max-width:420px">
+<div class="brand">${BRAND_LOCK}</div>
+<h1>${escapeHtml(heading)}</h1>
+<p class="muted">${escapeHtml(detail)}</p>
+<p><a class="navigation-action" href="/">${en ? 'Return to COHARNESS' : '返回首页'}</a></p>
+</div>`, styles, language)
+  }
+
+  const isRw = info.mode === 'rw'
+  const modeLabel = isRw
+    ? (en ? 'Interactive Collaboration (Read & Write)' : '对话协作（可发送消息与审批工具）')
+    : (en ? 'Read-Only View' : '只读查看（仅查看与下载产物）')
+  const scopeLabel = info.runtimeKind === 'project'
+    ? (en ? `Project Space · ${info.projectName ?? 'Project'}` : `项目协作空间 · ${info.projectName ?? '项目'}`)
+    : (en ? 'Personal Space' : '个人会话空间')
+  const remaining = formatShareRemaining(info.expiresAt, language)
+  const riskBox = isRw
+    ? `<div class="share-risk">${escapeHtml(en
+      ? 'This link delegates the sharer’s Runtime execution permission strictly within this single conversation until the timer expires or the share is revoked.'
+      : '该链接在有效期内借用分享人的 Runtime 权限，仅限操作当前单一会话；无法访问其他会话、设置或终端，到期或被撤销后将立即断开。')}</div>`
+    : `<div class="share-meta">${escapeHtml(en
+      ? 'Read-only access to this single conversation and its produced artifacts.'
+      : '只读模式：仅可查看当前单一会话记录、实时进展与下载产物，无法发送消息或修改状态。')}</div>`
+
+  const meta = `<div class="share-meta">
+<div><strong>${en ? 'Shared by:' : '分享人：'}</strong> ${escapeHtml(info.sharerDisplayName ?? '')}</div>
+<div><strong>${en ? 'Space:' : '所属空间：'}</strong> ${escapeHtml(scopeLabel)}</div>
+${info.sessionTitle ? `<div><strong>${en ? 'Conversation:' : '会话标题：'}</strong> ${escapeHtml(info.sessionTitle)}</div>` : ''}
+${info.label ? `<div><strong>${en ? 'Note:' : '备注：'}</strong> ${escapeHtml(info.label)}</div>` : ''}
+<div><strong>${en ? 'Authorization window:' : '授权时效：'}</strong> ${escapeHtml(remaining)}</div>
+</div>`
+
+  const actionUrl = token ? `/s/${encodeURIComponent(token)}/redeem` : '#'
+  let actionHtml = ''
+  if (info.audience === 'guest') {
+    actionHtml = `<form method="post" action="${escapeHtml(actionUrl)}">
+<label class="auth-field"><span>${en ? 'Display name (optional)' : '访客昵称（可选）'}</span><input name="guestName" maxlength="64" placeholder="${en ? 'External Guest' : '例如：外部协作者'}"></label>
+${info.hasPasscode ? `<label class="auth-field"><span>${en ? 'Access passcode' : '访问口令'}</span><input name="passcode" type="password" maxlength="128" required></label>` : ''}
+<p><button class="auth-submit" type="submit">${en ? 'Enter Shared Session' : '进入限时共享会话'}</button></p>
+</form>`
+  } else if (loggedInUsername === undefined) {
+    const returnTo = token ? `/s/${encodeURIComponent(token)}` : '/'
+    actionHtml = `<p class="muted">${escapeHtml(en
+      ? `This share is restricted to CoHarness account @${info.targetUsername ?? ''}. Sign in first to continue.`
+      : `此分享仅限指定系统账号 @${info.targetUsername ?? ''} 访问，请先登录后进入。`)}</p>
+<p><a class="navigation-action" href="/login?returnTo=${encodeURIComponent(returnTo)}"><button type="button" class="auth-submit">${en ? 'Sign In to Continue' : '前往登录并进入'}</button></a></p>`
+  } else if (info.targetUsername !== undefined && loggedInUsername !== info.targetUsername) {
+    actionHtml = `<p class="error" role="alert">${escapeHtml(en
+      ? `This share is restricted to @${info.targetUsername}, but you are signed in as @${loggedInUsername}.`
+      : `此分享仅限账号 @${info.targetUsername} 访问，当前已登录账号为 @${loggedInUsername}。`)}</p>
+<p><a class="navigation-action" href="/login?returnTo=${encodeURIComponent(token ? `/s/${encodeURIComponent(token)}` : '/')}">${en ? 'Switch account' : '切换账号登录'}</a></p>`
+  } else {
+    actionHtml = `<form method="post" action="${escapeHtml(actionUrl)}">
+<p class="muted">${escapeHtml(en ? `Signed in as @${loggedInUsername}.` : `当前已登录账号：@${loggedInUsername}`)}</p>
+<p><button class="auth-submit" type="submit">${en ? 'Open Shared Session' : '打开限时共享会话'}</button></p>
+</form>`
+  }
+
+  return layout(title, `<div class="card auth-card" style="max-width:440px">
+<div class="brand">${BRAND_LOCK}</div>
+<span class="share-badge ${isRw ? 'rw' : 'ro'}">${escapeHtml(modeLabel)}</span>
+<h1>${en ? 'Time-Bounded Session Share' : '限时会话分享邀请'}</h1>
+${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ''}
+${meta}
+${riskBox}
+${actionHtml}
+</div>`, styles, language)
 }

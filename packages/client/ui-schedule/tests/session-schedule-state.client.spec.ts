@@ -50,6 +50,7 @@ describe('Session schedule state', () => {
       }),
     }
     const ctx = {
+      fiber: { uid: 1, state: 2 },
       sessions: { runtimeTargetFor: () => undefined },
       get: () => undefined,
       remote: { ...remote, $forTarget: () => remote },
@@ -82,6 +83,12 @@ describe('Session schedule state', () => {
     dispose()
     expect(changedDisposed).toHaveBeenCalledOnce()
     expect(resetDisposed).toHaveBeenCalledOnce()
+
+    ctx.fiber.uid = null as never
+    const inertDispose = entry.hooks.catalog.subscribe(vi.fn())
+    inertDispose()
+    expect(remote.$on).toHaveBeenCalledTimes(1)
+    expect(ctx.on).toHaveBeenCalledTimes(1)
   })
 })
 

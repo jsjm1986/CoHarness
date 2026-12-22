@@ -17,9 +17,9 @@ checker = SimpleNamespace(**runpy.run_path(str(SCRIPT)))
 
 
 @pytest.mark.parametrize("architecture,minimum,error", [
-    ("arm64", "14.0", None),
-    ("arm64", "15.0", "requires macOS 15.0"),
-    ("x86_64", "14.0", "missing arm64"),
+    ("arm64", "15.0", None),
+    ("arm64", "16.0", "requires macOS 16.0"),
+    ("x86_64", "15.0", "missing arm64"),
 ])
 def test_embedded_loader_checks_the_selected_slice(tmp_path, monkeypatch, architecture, minimum, error):
     name = "/snapshot/node/node_modules/node-addon-require-builtin-darwin-arm64/prebuilt/darwin-arm64-napi-v9.node"
@@ -39,10 +39,10 @@ def test_embedded_loader_checks_the_selected_slice(tmp_path, monkeypatch, archit
     monkeypatch.setattr(subprocess, "run", emit_index)
     monkeypatch.setattr(subprocess, "check_output", output)
     if error is None:
-        checker.validate_embedded_targets(tmp_path / "runtime", "macos-arm64", "macosx_14_0_arm64")
+        checker.validate_embedded_targets(tmp_path / "runtime", "macos-arm64", "macosx_15_0_arm64")
     else:
         with pytest.raises(RuntimeError, match=error):
-            checker.validate_embedded_targets(tmp_path / "runtime", "macos-arm64", "macosx_14_0_arm64")
+            checker.validate_embedded_targets(tmp_path / "runtime", "macos-arm64", "macosx_15_0_arm64")
 
 
 def test_otool_parser_uses_the_newest_macho_slice() -> None:
@@ -82,16 +82,16 @@ compatibility version 1.0.0
 
 
 def test_wheel_tag_rejects_a_newer_executable_target() -> None:
-    checker.ensure_compatible(Path("runtime"), (13, 5), "macosx_14_0_arm64")
-    checker.ensure_compatible(Path("runtime-x64"), (10, 7), "macosx_14_0_x86_64")
+    checker.ensure_compatible(Path("runtime"), (15, 0), "macosx_15_0_arm64")
+    checker.ensure_compatible(Path("runtime-x64"), (10, 7), "macosx_15_0_x86_64")
 
-    with pytest.raises(RuntimeError, match="requires macOS 14.1"):
-        checker.ensure_compatible(Path("spawn-helper"), (14, 1), "macosx_14_0_arm64")
+    with pytest.raises(RuntimeError, match="requires macOS 15.1"):
+        checker.ensure_compatible(Path("spawn-helper"), (15, 1), "macosx_15_0_arm64")
 
 
 def test_wheel_tag_accepts_only_supported_macos_architectures() -> None:
-    assert checker.claimed_version("macosx_14_0_arm64") == (14, 0)
-    assert checker.claimed_version("macosx_14_0_x86_64") == (14, 0)
+    assert checker.claimed_version("macosx_15_0_arm64") == (15, 0)
+    assert checker.claimed_version("macosx_15_0_x86_64") == (15, 0)
 
     with pytest.raises(ValueError, match="unsupported macOS wheel platform tag"):
-        checker.claimed_version("macosx_14_0_universal2")
+        checker.claimed_version("macosx_15_0_universal2")

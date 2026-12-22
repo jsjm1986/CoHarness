@@ -243,26 +243,28 @@ describe('managed thread delivery', () => {
     expect(await request({ action: 'settings' })).toEqual({ settings: defaults })
     expect(gateway).toHaveBeenCalledWith('/internal/runtime/thread-messages', expect.objectContaining({ principal, body: '{"action":"settings"}' }))
     expect(capture).not.toHaveBeenCalled()
+    gateway.mockResolvedValueOnce(Response.json({ error: 'thread-message-refused' }, { status: 403 }))
+    await expect(request({ action: 'settings' })).rejects.toThrow('gateway HTTP 403')
     gateway.mockResolvedValueOnce(Response.json({ settings: defaults, items: [] }))
     expect(await run()).toEqual({ settings: defaults, items: [] })
     expect(gateway.mock.lastCall![1].principal).toBe(false)
     expect(gateway.mock.lastCall![1].body).toBe(JSON.stringify({ ...discover, scopeId: 'scope' }))
     scope.unverifiedHistory = true
-    await expect(run()).rejects.toThrow('refused')
+    await expect(run()).rejects.toThrow('execution scope unavailable or unverified')
     scope.unverifiedHistory = false
     scope.parentSessionId = destination
     await expect(run()).rejects.toThrow('refused')
     scope.parentSessionId = source
     const { execute } = await setup('managed')
     await expect(execute(discover, { session: { id: destination } } as Agent, new AbortController().signal)).rejects.toThrow('refused')
-    expect(gateway).toHaveBeenCalledTimes(2)
+    expect(gateway).toHaveBeenCalledTimes(3)
     expect(list).not.toHaveBeenCalled()
   })
 
   it('never reports success for denied, oversized or incomplete delivery replies', async () => {
     const { request, gateway, prompt } = await setup('managed')
     gateway.mockResolvedValueOnce(Response.json({}, { status: 403 }))
-    await expect(request(queued)).rejects.toThrow('refused')
+    await expect(request(queued)).rejects.toThrow('gateway HTTP 403')
     gateway.mockResolvedValueOnce(Response.json({ settings: defaults }))
     await expect(request(queued)).rejects.toThrow()
     gateway.mockResolvedValueOnce(Response.json('x'.repeat(1024 * 1024)))

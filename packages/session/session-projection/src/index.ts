@@ -113,6 +113,17 @@ export type ProjectionEventChangeListener = (
 ) => void
 
 /**
+ * Registration-set change listener invoked when a client-visible projection
+ * enters (`0 -> 1` references) or leaves (`1 -> 0` references) the active set.
+ * @param key - the projection key that entered or left the active set.
+ * @param caller - the Cordis context whose registration or withdrawal caused the transition.
+ */
+export type ProjectionRegistrationChangeListener = (
+  key: Extract<keyof SessionProjectionMap, string>,
+  caller: Context,
+) => void
+
+/**
  * One read cut over every registered client-visible unit. A failed unit
  * retains its accepted prefix at the sequence recorded in its metadata.
  */
@@ -203,6 +214,7 @@ export class SessionProjectionRegistry extends Service {
   private readonly registrations = new Map<string, Registration>()
   private readonly listeners = new Set<ProjectionChangeListener>()
   private readonly eventListeners = new Set<ProjectionEventChangeListener>()
+  private readonly registrationListeners = new Set<ProjectionRegistrationChangeListener>()
   /** Bumps when the set of registered projection keys changes. */
   private registrationRevision = 0
 
@@ -282,13 +294,17 @@ export class SessionProjectionRegistry extends Service {
     if (!Number.isSafeInteger(definition.stateVersion) || definition.stateVersion < 0) {
       throw new Error(`session projection ${JSON.stringify(definition.key)} stateVersion must be a non-negative integer, got ${String(definition.stateVersion)}`)
     }
-    const dispose = this.ctx.effect(function* (this: SessionProjectionRegistry) {
+    const caller = this.ctx
+    const dispose = caller.effect(function* (this: SessionProjectionRegistry) {
       const key = erased.key
-      yield this.states.register(this.ctx, erased)
+      yield this.states.register(caller, erased)
       const existing = this.registrations.get(key)
       if (existing === undefined || existing.refs === 0) {
         this.registrations.set(key, { def: erased, cells: new WeakMap(), refs: 1 })
         this.registrationRevision += 1
+        if (erased.wire !== undefined) {
+          this.notifyRegistrationChanged(key as Extract<keyof SessionProjectionMap, string>, caller)
+        }
       } else {
         existing.refs += 1
       }
@@ -297,7 +313,12 @@ export class SessionProjectionRegistry extends Service {
         /* v8 ignore next -- the disposer runs once per successful registration, so the entry it counted is still here */
         if (live === undefined) return
         live.refs -= 1
-        if (live.refs === 0) this.registrationRevision += 1
+        if (live.refs === 0) {
+          this.registrationRevision += 1
+          if (live.def.wire !== undefined) {
+            this.notifyRegistrationChanged(key as Extract<keyof SessionProjectionMap, string>, caller)
+          }
+        }
       }
     }.bind(this), 'sessionProjections.register()')
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; keep the Cordis disposer so effects can adopt it.
@@ -337,6 +358,26 @@ export class SessionProjectionRegistry extends Service {
     }, 'sessionProjections.onEventChanged()')
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; keep the Cordis disposer so effects can adopt it.
     return dispose
+  }
+
+  /**
+   * Subscribe to client-visible projection registration changes (first registration or last withdrawal).
+   * @param listener - invoked with the changed key and registering context after the active wire-visible key set changes.
+   * @returns the exact disposer that unsubscribes.
+   */
+  onRegistrationChanged(listener: ProjectionRegistrationChangeListener): () => void {
+    const dispose = this.ctx.effect(() => {
+      this.registrationListeners.add(listener)
+      return () => {
+        this.registrationListeners.delete(listener)
+      }
+    }, 'sessionProjections.onRegistrationChanged()')
+    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; keep the Cordis disposer so effects can adopt it.
+    return dispose
+  }
+
+  private notifyRegistrationChanged(key: Extract<keyof SessionProjectionMap, string>, caller: Context): void {
+    for (const listener of this.registrationListeners) listener(key, caller)
   }
 
   /**

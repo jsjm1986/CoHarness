@@ -15,7 +15,7 @@ import { loadWorkbenchCatalog, type WorkbenchCatalog, type WorkbenchConversation
 import type { LegacyWorkbenchRestore, WorkbenchRestoreOptions } from '../layout-restore.ts'
 import { ScopeTile } from './ScopeTile.tsx'
 import css from './Workbench.module.css'
-import { WorkspaceFileBrowser, type InsertWorkspaceFile, type ListWorkspaceDirectory, type OpenWorkspaceResource } from './WorkspaceFileBrowser.tsx'
+import { WorkspaceFileBrowser, type DownloadWorkspaceFile, type InsertWorkspaceFile, type ListWorkspaceDirectory, type OpenWorkspaceResource, type SaveWorkspaceFileToDocuments, type UploadWorkspaceFile } from './WorkspaceFileBrowser.tsx'
 
 /** Initial and user-requested increments of visible chooser rows. */
 const CONVERSATION_PAGE_SIZE = 50
@@ -43,6 +43,9 @@ interface Actions {
   catalogUnavailable?: () => void
   setMode: (mode: ConversationViewportMode) => void
   insertWorkspaceFile?: InsertWorkspaceFile
+  downloadWorkspaceFile?: DownloadWorkspaceFile
+  saveWorkspaceFileToDocuments?: SaveWorkspaceFileToDocuments
+  uploadWorkspaceFile?: UploadWorkspaceFile
   listWorkspaceDirectory?: ListWorkspaceDirectory
   openWorkspaceResource?: OpenWorkspaceResource
   /** Provider availability for the addressed Session's runtime, evaluated at render time. */
@@ -73,7 +76,8 @@ export function WorkbenchToolbar({
   readProjectDisplay, moreComputers, catalogAuthority, catalogUnavailable, setMode, listWorkbenches,
   currentWorkbench, needsCatalogRestore, switchWorkbench, createWorkbench, renameWorkbench,
   duplicateWorkbench, deleteWorkbench,
-  listWorkspaceDirectory, insertWorkspaceFile, openWorkspaceResource, filesAvailable, openFiles, t,
+  listWorkspaceDirectory, insertWorkspaceFile, downloadWorkspaceFile, saveWorkspaceFileToDocuments,
+  uploadWorkspaceFile, openWorkspaceResource, filesAvailable, openFiles, t,
 }: Props) {
   const { pickerOpen, replace, browser, workbenchMenuOpen } = useStore(state => state)
   const sessions = useSessions(s => s)
@@ -236,6 +240,8 @@ export function WorkbenchToolbar({
     close: t('previewClose'), title: t('files'), root: browserScope ?? t('filesRoot'), up: t('filesUp'),
     loading: t('previewLoading'), empty: t('filesEmpty'), directory: t('filesDirectory'),
     insert: t('filesInsert'), insertFailure: t('filesInsertFailure'),
+    download: t('filesDownload'), saveToDocuments: t('filesSaveToDocuments'),
+    upload: t('filesUpload'), uploading: t('filesUploading'), uploadFailed: t('filesUploadFailed'),
     truncated: t('filesTruncated'), error: t('createError'), reload: t('previewReload'),
   }
   const allocatedRuntimes = catalog?.personalRuntimes ?? (catalog?.activeRuntime.kind === 'personal' ? [catalog.activeRuntime] : [{ kind: 'personal' as const }])
@@ -481,6 +487,9 @@ export function WorkbenchToolbar({
           runtimeTarget={browser.runtimeTarget}
           cwd={browser.cwd}
           insert={insertWorkspaceFile}
+          download={downloadWorkspaceFile}
+          saveToDocuments={saveWorkspaceFileToDocuments}
+          upload={uploadWorkspaceFile}
           list={listWorkspaceDirectory}
           open={openWorkspaceResource}
           close={actions.closeBrowser}

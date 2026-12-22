@@ -410,7 +410,7 @@ export class AgentRegistry extends Service {
    * @returns a caller-owned reservation, released after the whole removal operation settles.
    */
   reserveRemoval(ids: readonly SessionId[]): Disposable {
-    this.ctx.root.get('agentShutdownSignal')?.throwIfAborted()
+    this.ctx[Context.root].get('agentShutdownSignal')?.throwIfAborted()
     const selected = new Set(ids)
     for (const id of selected) {
       if (this.removing.has(id) || this.creations.has(id)) throw new Error(`Session "${id}" has a pending lifecycle operation`)

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/runtime/README.md
 document:
-  en: 0931436a2d50df79359d4fbbea84330df8370aec
-  zh: 34b328518b45d93aa2319a555db8a51a12816eae
+  en: f3d9f01cdd7f30bbe6e5cc57126e36d562f7e26a
+  zh: c0bafbd0bf56dcdb702d34c0193d8a0b0693f141
 /:
   en: d263c68503f0be45
   zh: 30efb3c4272dfe51
@@ -21,8 +21,8 @@ document:
   en: b97d5db5069cb63d
   zh: de13327130c7a78d
 /deepseek-ai-dsh-client-runtime/workspace-file-resources:
-  en: f78d3bbd14426c7e
-  zh: ba31a4793db3e114
+  en: 3fd9016c200a634d
+  zh: b0976bb9f4a5591c
 /deepseek-ai-dsh-client-runtime/slot-declaration-injection:
   en: ade934918edeb8b7
   zh: a59eb3485356bc55
@@ -48,14 +48,14 @@ document:
   en: ef8677c504234d1e
   zh: f55f099d83b5f29c
 /deepseek-ai-dsh-client-runtime/session-title-projection:
-  en: d3efc74b37a35074
-  zh: 349709887d23a18c
+  en: 422c2fca0d728e84
+  zh: 84248a7c7b2f90f0
 /deepseek-ai-dsh-client-runtime/model-retry-projection:
   en: e472dc78fced7c60
   zh: d2896b4efcbb0d61
 /deepseek-ai-dsh-client-runtime/session-forking:
-  en: f15b4d6bf66e0c2f
-  zh: 584486843270b278
+  en: 9e08fa869a7d121a
+  zh: 509a24eabc519b44
 /deepseek-ai-dsh-client-runtime/session-model-selection:
   en: 0a6c40b5fd403b6d
   zh: f991b0f557544294

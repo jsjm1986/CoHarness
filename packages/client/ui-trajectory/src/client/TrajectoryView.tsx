@@ -3,9 +3,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ConvViewProps, MessageImageLoader, RenderMessageImages } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { InjectFace, PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
-import type {
-  AssistantBlock, AssistantMessageNode,
-  SnapshotStore,
+import {
+  downloadTextFile,
+  safeDownloadFilename,
+  type AssistantBlock,
+  type AssistantMessageNode,
+  type ObservableSnapshot,
+  type SaveToDocumentsSource,
+  type SnapshotStore,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { TrajectorySnapshot } from './trajectory-contract.ts'
 import {
@@ -70,12 +75,14 @@ export interface TrajectoryViewInjected {
   hooks: {
     duration: SnapshotStore<boolean>
     wrap: SnapshotStore<boolean>
+    canSaveToDocuments?: ObservableSnapshot<boolean>
   }
   loadOlder: () => Promise<boolean>
   loadImage: MessageImageLoader
   setActualDuration: (actualDuration: boolean) => void
   setWrapLines: (wrapLines: boolean) => void
   ensureHistoryDetail: () => Promise<void>
+  saveToDocuments?: (source: SaveToDocumentsSource) => void
 }
 
 interface UsageLike {
@@ -123,12 +130,14 @@ function addUsage(
 }
 
 export function TrajectoryView({
-  useSession, useDuration, useWrap, loadOlder, loadImage, setActualDuration, setWrapLines, ensureHistoryDetail,
-  inspect, onInspectDone, renderSlot, t, compact = false,
+  sessionId, useSession, useDuration, useWrap, useCanSaveToDocuments, loadOlder, loadImage, setActualDuration, setWrapLines,
+  ensureHistoryDetail, saveToDocuments, inspect, onInspectDone, renderSlot, t, compact = false,
 }: ConvViewProps
   & PropsRenderSlots<'conversation.trajectory.images'>
-  & InjectFace<TrajectoryViewInjected>
+  & Omit<InjectFace<TrajectoryViewInjected>, 'useCanSaveToDocuments'>
+  & { useCanSaveToDocuments?: <S>(selector: (value: boolean) => S) => S }
   & PropsLocale<'trajectory'>) {
+  const canSaveToDocuments = useCanSaveToDocuments?.(value => value) ?? (saveToDocuments !== undefined)
   const renderImages = useCallback<RenderMessageImages>(
     owner => renderSlot('conversation.trajectory.images', { ...owner, loadImage }),
     [loadImage, renderSlot],
@@ -434,6 +443,27 @@ export function TrajectoryView({
     return loadOlder()
   }, [loadOlder])
 
+  const serializeTrace = useCallback(() => {
+    const fileName = safeDownloadFilename(`trajectory-${String(sessionId)}`, 'trajectory', 'json')
+    const json = `${JSON.stringify({ sessionId, requests: requestNumbers, turns: timelineTurns }, null, 2)}\n`
+    return { fileName, json }
+  }, [requestNumbers, sessionId, timelineTurns])
+
+  const exportTraceJson = useCallback(() => {
+    const { fileName, json } = serializeTrace()
+    downloadTextFile(json, fileName, 'application/json; charset=utf-8')
+  }, [serializeTrace])
+
+  const saveTraceToDocuments = useCallback(() => {
+    const { fileName, json } = serializeTrace()
+    saveToDocuments?.({
+      kind: 'text',
+      fileName,
+      mediaType: 'application/json; charset=utf-8',
+      text: json,
+    })
+  }, [saveToDocuments, serializeTrace])
+
   return (
     <div className={css.root} data-conversation-composer-overlay="">
       <TrajectoryToolbar
@@ -454,6 +484,10 @@ export function TrajectoryView({
         onToggleAllAssistants={toggleAllAssistants}
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
+        onExportJson={timelineTurns.length > 0 ? exportTraceJson : undefined}
+        onSaveToDocuments={timelineTurns.length > 0 && canSaveToDocuments && saveToDocuments !== undefined
+          ? saveTraceToDocuments
+          : undefined}
         t={t}
       />
       <TrajectoryTimeline

@@ -1,5 +1,6 @@
 import { useCallback } from 'react'
 import type { ReactNode } from 'react'
+import type { SaveToDocumentsSource } from '@deepseek-ai/dsh-client-runtime/client'
 import { Button, IconQuestionOutline14, Tag, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ProgressPrecision } from '../policy.ts'
@@ -44,10 +45,14 @@ export function Details({
   setPriority,
   annotate,
   annotationDraft,
+  canSaveToDocuments,
+  saveToDocuments,
   t,
 }: Omit<TaskDetailsProps, 'target'> & {
   target: DetailTarget
   open: (target: DetailTarget) => void
+  canSaveToDocuments?: boolean | undefined
+  saveToDocuments?: ((source: SaveToDocumentsSource) => void) | undefined
 }): ReactNode {
   const openReport = useCallback((report: IntervalReport['id']) => {
     open({ kind: 'report', report })
@@ -65,6 +70,8 @@ export function Details({
           back={back}
           annotate={annotate}
           annotationDraft={annotationDraft}
+          canSaveToDocuments={canSaveToDocuments}
+          saveToDocuments={saveToDocuments}
         />
       ) : (
         <TaskDetails

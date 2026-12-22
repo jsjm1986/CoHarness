@@ -185,11 +185,9 @@ export default class McpServerManager extends TypertRemoteService {
     }
     const owner = this.ctx.fiber
     const registrations = this.registrations
-    // Local cordis signature: listeners see `(config, next)` with `this` bound
-    // to the fiber being resolved; upstream passes `(fiber, next)`.
-    this.ctx.on('internal/config', function (this: Fiber, _config: unknown, next: () => unknown) {
+    this.ctx.on('internal/config', (fiber, next) => {
       const raw: unknown = next()
-      if (this !== owner) return raw
+      if (fiber !== owner) return raw
       const servers = McpServerManager.Config(raw as ConfigInput).servers.get()
       validateEntries(servers)
       const taken = Object.keys(servers).find(name => registrations.has(name))

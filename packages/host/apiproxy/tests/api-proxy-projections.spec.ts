@@ -23,6 +23,7 @@ import { createAssistantMessage, createSystemMessage, createUserMessage } from '
 import SessionStore, { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { createScope } from '@deepseek-ai/dsh-scope'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import type { MuxFrame, RpcRequest } from '@deepseek-ai/dsh-host-apiproxy/api'
@@ -882,5 +883,58 @@ describe('session/projection push frame', () => {
     seedMessages(session, 2)
     await drained
     expect(frames.some(f => f.type === 'session/projection')).toBe(false)
+  })
+
+  it('coalesces wire-visible projection registration changes into host/projections-changed frames', async () => {
+    const { ctx } = await harness(true)
+    ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [], pinnedSessionIds: [], archiveRevision: 0 } as never)
+    const proxy = api(ctx)
+    const abort = new AbortController()
+    const stream = proxy.events.host({ rpcId: RpcId('t-proj-host'), payload: {} }, abort.signal)[Symbol.asyncIterator]()
+    try {
+      const first = stream.next()
+      // Two synchronous registrations coalesce into one host/projections-changed frame.
+      const disposeA = ctx.sessionProjections.register(lastUserUnit())
+      const disposeB = ctx.sessionProjections.register({
+        key: 'test/second' as never,
+        stateSchema: z.string(),
+        init: () => 'v1',
+        apply: (state: string) => state,
+        wire: { viewSchema: z.string(), view: (state: string) => state },
+        stateVersion: 1,
+      } as never)
+      const firstResult = await first
+      expect(firstResult.done).toBe(false)
+      if (!firstResult.done) expect(firstResult.value.payload).toEqual({ type: 'host/projections-changed' })
+
+      // Releasing a unit also emits host/projections-changed; scoped registrations
+      // (such as transient preset presenter mounts) do not trigger host broadcasts.
+      const scoped = createScope(ctx, {})
+      await scoped.ctx.inject(['sessionProjections'], (inner) => {
+        inner.sessionProjections.register({
+          key: 'test/scoped' as never,
+          stateSchema: z.string(),
+          init: () => 'v1',
+          apply: (state: string) => state,
+          wire: { viewSchema: z.string(), view: (state: string) => state },
+          stateVersion: 1,
+        } as never)
+      })
+      await scoped.dispose()
+      await Promise.resolve()
+
+      const second = stream.next()
+      disposeA()
+      const secondResult = await second
+      expect(secondResult.done).toBe(false)
+      if (!secondResult.done) expect(secondResult.value.payload).toEqual({ type: 'host/projections-changed' })
+      disposeB()
+      abort.abort()
+      await stream.return?.()
+      await Promise.resolve()
+    } finally {
+      abort.abort()
+      await stream.return?.()
+    }
   })
 })

@@ -2391,7 +2391,101 @@ describe('remaining branches', () => {
       // Window unchanged; a later successful repull still lands the buffered frames.
       expect(session.getSnapshot().nodes).toHaveLength(2)
     } finally {
+      session.dispose()
       errorSpy.mockRestore()
+    }
+  })
+
+  it('retries failed gap repair with exponential backoff and stitches buffered messages once history recovers', async () => {
+    vi.useFakeTimers()
+    const { api, session } = makeSession()
+    api.onHistory = () => histResponse(plainTurn(0, 0, 'a', 'b'))
+    await session.open()
+    let attempts = 0
+    api.onHistory = () => {
+      attempts += 1
+      if (attempts <= 2) return Promise.reject(new Error(`transient failure ${String(attempts)}`))
+      return histResponse([...plainTurn(0, 0, 'a', 'b'), ...plainTurn(6, 1, 'recovered', 'reply')])
+    }
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      session.handleMuxEnvelope('r1' as never, { type: 'session/event', sessionId: SID, event: ev.user(12, 'live-after-gap') })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(attempts).toBe(1)
+      // Backoff 1: 500ms
+      await vi.advanceTimersByTimeAsync(499)
+      expect(attempts).toBe(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(attempts).toBe(2)
+      // Backoff 2: 1000ms -> succeeds and stitches buffered live event seq 12
+      await vi.advanceTimersByTimeAsync(999)
+      expect(attempts).toBe(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(attempts).toBe(3)
+      expect(session.getSnapshot().nodes.map(node => node.seq)).toEqual([1, 3, 7, 9, 12])
+    } finally {
+      session.dispose()
+      errorSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('caps gap-repair retries on persistent failure, retries behind-subscribed empty windows, and skips retry when no gap exists', async () => {
+    vi.useFakeTimers()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      // 1. Empty prepared window + subscribedLastSeq ahead -> retries up to MAX_REPAIR_RETRIES (5) then stops.
+      const { api, session } = makeSession()
+      await session.open(await histResponse([]))
+      let attempts = 0
+      api.onHistory = () => {
+        attempts += 1
+        return Promise.reject(new Error('persistent failure'))
+      }
+      session.handleMuxEnvelope('sub' as never, { type: 'session/subscribed', sessionId: SID, lastSeq: 4 })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(attempts).toBe(1)
+      for (const delay of [500, 1000, 2000, 4000, 8000]) {
+        await vi.advanceTimersByTimeAsync(delay)
+      }
+      expect(attempts).toBe(6) // initial + 5 retries
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(attempts).toBe(6)
+      session.dispose()
+
+      // 2. Pending retry timer is cancelled cleanly on dispose without firing after teardown.
+      const { api: api2, session: session2 } = makeSession()
+      api2.onHistory = () => histResponse(plainTurn(0, 0, 'a', 'b'))
+      await session2.open()
+      let attempts2 = 0
+      api2.onHistory = () => {
+        attempts2 += 1
+        return Promise.reject(new Error('fail once'))
+      }
+      session2.handleMuxEnvelope('r1' as never, { type: 'session/event', sessionId: SID, event: ev.user(9, 'buffered') })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(attempts2).toBe(1)
+      session2.dispose()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(attempts2).toBe(1)
+
+      // 3. Failed repair with no uncovered gap (resync on open window without liveBuffer or subscribedLastSeq) does not retry.
+      const { api: api3, session: session3 } = makeSession()
+      api3.onHistory = () => histResponse(plainTurn(0, 0, 'a', 'b'))
+      await session3.open()
+      let attempts3 = 0
+      api3.onHistory = () => {
+        attempts3 += 1
+        return Promise.reject(new Error('resync failed'))
+      }
+      await session3.resync()
+      expect(attempts3).toBe(1)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(attempts3).toBe(1)
+      session3.dispose()
+    } finally {
+      errorSpy.mockRestore()
+      vi.useRealTimers()
     }
   })
 

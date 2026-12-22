@@ -1,7 +1,15 @@
 /** Browser download state shared by the Session Header button and `/export`. */
 
-import { createSnapshotStore, type SessionId, type SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
-import { readApiResponseText, parseClientSessionKey } from '@deepseek-ai/dsh-client-runtime/client'
+import {
+  addressRuntimeUrl,
+  createSnapshotStore,
+  parseClientSessionKey,
+  readApiResponseText,
+  type ClientRuntimeTarget,
+  type SaveToDocumentsSource,
+  type SessionId,
+  type SnapshotStore,
+} from '@deepseek-ai/dsh-client-runtime/client'
 import { SESSION_LOG_EXPORT_ROUTE } from '../routes.ts'
 
 /** Download phases presented by the shared modal. */
@@ -69,12 +77,58 @@ export class SessionLogDownloadController {
    * @param fetcher - HTTP carrier used to read the host-streamed ZIP.
    * @param save - browser save operation.
    * @param privateResourceUrl - account pinning for the native browser download.
+   * @param resolveRuntimeTarget - optional runtime target resolver for multi-computer sessions.
    */
   constructor(
     private readonly fetcher: Fetch = (input, init) => fetch(input, init),
     private readonly save: Save = downloadUrl,
     private readonly privateResourceUrl: (url: string) => string = url => url,
+    private readonly resolveRuntimeTarget?: (sessionId: SessionId) => ClientRuntimeTarget | undefined,
   ) {}
+
+  /**
+   * Build the runtime-addressed, account-pinned export URL and filename for one Session.
+   * @param sessionId - Session whose archive is addressed.
+   * @returns target URL and safe ZIP filename.
+   */
+  exportTarget(sessionId: SessionId): { readonly url: URL; readonly fileName: string } {
+    const url = new URL(SESSION_LOG_EXPORT_ROUTE, hostBase())
+    const address = parseClientSessionKey(sessionId)
+    const original = address?.sessionId ?? sessionId
+    url.searchParams.set('sessionId', original)
+    const runtime = this.resolveRuntimeTarget?.(sessionId) ?? address?.runtime
+    if (runtime !== undefined) addressRuntimeUrl(url, runtime)
+    url.searchParams.set('includeDescendants', 'true')
+    return {
+      url: new URL(this.privateResourceUrl(url.toString())),
+      fileName: sessionLogZipFilename(original),
+    }
+  }
+
+  /**
+   * Preflight a Session ZIP export and hand the verified URL to Save to My Documents.
+   * @param sessionId - root Session whose ZIP should be saved.
+   * @param openSave - dialog opener provided by `userDocSave`.
+   */
+  async saveZipToDocuments(
+    sessionId: SessionId,
+    openSave: (source: SaveToDocumentsSource) => void,
+  ): Promise<void> {
+    if (this.disposed) return
+    const abort = new AbortController()
+    try {
+      const { url, fileName } = this.exportTarget(sessionId)
+      const response = await this.fetcher(url, { method: 'HEAD', signal: abort.signal })
+      if (!response.ok) {
+        const detail = await readApiResponseText(response).catch(() => '')
+        throw new Error(`Export failed: HTTP ${response.status}${detail === '' ? '' : ` ${detail}`}`)
+      }
+      openSave({ kind: 'url', url: url.toString(), fileName, mediaType: 'application/zip' })
+    } catch (error: unknown) {
+      if (abort.signal.aborted) return
+      this.publish(sessionId, { open: true, status: 'error', error: messageOf(error) })
+    }
+  }
 
   /**
    * Download one Session tree; concurrent gestures for the same Session share one operation.
@@ -117,20 +171,13 @@ export class SessionLogDownloadController {
   private async run(sessionId: SessionId, signal: AbortSignal): Promise<void> {
     this.publish(sessionId, { open: true, status: 'downloading', error: null })
     try {
-      const url = new URL(SESSION_LOG_EXPORT_ROUTE, hostBase())
-      const address = parseClientSessionKey(sessionId)
-      const original = address?.sessionId ?? sessionId
-      url.searchParams.set('sessionId', original)
-      if (address !== undefined) url.searchParams.set('dshTarget', address.runtime.kind === 'personal'
-        ? 'personal' : `project:${String(address.runtime.projectId)}`)
-      url.searchParams.set('includeDescendants', 'true')
-      const target = new URL(this.privateResourceUrl(url.toString()))
+      const { url: target, fileName } = this.exportTarget(sessionId)
       const response = await this.fetcher(target, { method: 'HEAD', signal })
       if (!response.ok) {
         const detail = await readApiResponseText(response).catch(() => '')
         throw new Error(`Export failed: HTTP ${response.status}${detail === '' ? '' : ` ${detail}`}`)
       }
-      this.save(target.toString(), sessionLogZipFilename(original))
+      this.save(target.toString(), fileName)
       const open = this.store.getSnapshot().bySession[String(sessionId)]?.open ?? true
       this.publish(sessionId, { open, status: 'success', error: null })
     } catch (error: unknown) {

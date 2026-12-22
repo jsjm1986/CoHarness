@@ -1,6 +1,6 @@
 /** Host Cordis plugin for the cross-realm Inspector Worker and full fetch capture. */
 
-import { symbols, type Context } from '@deepseek-ai/cordis'
+import { symbols, Context } from '@deepseek-ai/cordis'
 import { fileURLToPath } from 'node:url'
 import { connect } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -99,7 +99,7 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
         })
       }
       disposers.push(ctx.on('internal/service', authorityChanged))
-      disposers.push(ctx.effect(() => ctx.root.on('internal/service', authorityChanged),
+      disposers.push(ctx.effect(() => ctx[Context.root].on('internal/service', authorityChanged),
         'experimental-inspector: root execution authority'))
       // Fork seam: exact-path Fetch routes do not exist here; the bootstrap is
       // a buffered GET on the streaming prefix below /api, behind the same
@@ -278,8 +278,8 @@ export async function apply(ctx: Context, config: HostPluginConfig): Promise<voi
 
 /** Host evaluation and shared fetch capture cannot preserve per-request execution restrictions. */
 function managedDebugging(ctx: Context): boolean {
-  return isCollaborationRequired(ctx) || isCollaborationRequired(ctx.root)
-    || ctx.root.get('executionAuthorityRequired') === true || ctx.root.get('executionAuthority') !== undefined
+  return isCollaborationRequired(ctx) || isCollaborationRequired(ctx[Context.root])
+    || ctx[Context.root].get('executionAuthorityRequired') === true || ctx[Context.root].get('executionAuthority') !== undefined
     || ctx.get('executionAuthorityRequired') === true || ctx.get('executionAuthority') !== undefined
 }
 

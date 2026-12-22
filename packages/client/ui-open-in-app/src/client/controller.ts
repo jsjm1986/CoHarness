@@ -74,6 +74,9 @@ export class OpenInAppController {
       if (response.ok) {
         const payload = await response.json() as OpenInAppAppsPayload
         if (Array.isArray(payload.apps)) apps = payload.apps.filter(id => typeof id === 'string')
+      } else if (response.status === 403) {
+        // 403 means the host deployment refuses local desktop launching; hide the button instead of offering retry.
+        apps = []
       }
     } catch {
       // Network and JSON decoding failures leave the catalog available for retry.

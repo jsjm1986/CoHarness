@@ -107,7 +107,7 @@ describe('manager-owned delegated planning', () => {
       expect(nextTurn.contexts.find(context => context.name === 'timeline:state')?.text).toContain(
         secondTree,
       )
-      updateVolatile((f.plugin.config as PluginConfig).allowTodo, Config({ allowTodo: true }).allowTodo)
+      updateVolatile((f.plugin.effectiveConfig as PluginConfig).allowTodo, Config({ allowTodo: true }).allowTodo)
       expect(f.ctx.tools.get('timeline_tasks', worker)).toBeUndefined()
       await f.plugin.dispose()
       // An agent-local restriction must not survive the plugin that owns it.

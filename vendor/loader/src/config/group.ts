@@ -1,14 +1,14 @@
 import { Context, Service } from '@deepseek-ai/cordis'
+import { isNullable } from '@deepseek-ai/cosmokit'
 import { Entry, type EntryOptions } from './entry.ts'
 import { EntryTree } from './tree.ts'
+import { EntryValidationError, formatIssues, formatLocation, relocate, validateOptions, type Issue } from './utils.ts'
 
 /** Runtime owner for a list of child loader entries. */
 export class EntryGroup {
   static readonly key = Symbol.for('cordis.group')
 
   public data: EntryOptions[] = []
-  /** Pending child updates for an entry whose group handles configuration in place. */
-  _updating?: Promise<void>
 
   constructor(public ctx: Context, public tree: EntryTree) {
     const entry = ctx.fiber.entry
@@ -19,7 +19,13 @@ export class EntryGroup {
     return this.ctx
   }
 
+  /**
+   * Create or replace the entry for `options`. Invalid options reject with `EntryValidationError` and dispose any entry already registered under their id.
+   * @returns The full entry id.
+   */
   async create(options: Omit<EntryOptions, 'id'>) {
+    const issues = validateOptions(options, EntryTree.sep)
+    if (issues.length) throw this._reject(options as EntryOptions, issues)
     const id = this.tree.ensureId(options)
     const entry: Entry = this.tree.store[id] ??= new Entry(this.ctx.loader)
     // Entry may be moved from another group,
@@ -30,6 +36,35 @@ export class EntryGroup {
     return entry.id
   }
 
+  /**
+   * Stack frames for an entry of this group, followed by those of the owning entries.
+   * @param id - Tree-local entry id.
+   * @returns Frames that point at the entries' source positions.
+   */
+  getOuterStack(id: string): string[] {
+    const location = this.tree.getLocation(id, [])
+    const frames = location ? [`    at ${id} (${formatLocation(location)})`] : []
+    return [...frames, ...this.ctx.fiber.entry?.getOuterStack() ?? []]
+  }
+
+  private _reject(options: EntryOptions, issues: Issue[]) {
+    const error = new EntryValidationError(issues)
+    const id = options?.id
+    if (isNullable(id)) return error
+    // unregistered first, so the disposal is not taken for a self-dispose
+    const entry = this.tree.store[id]
+    if (entry) {
+      delete this.tree.store[id]
+      entry.fiber?.dispose()
+      this.context.emit('loader/partial-dispose', entry, entry.options, false)
+    }
+    const frames = this.getOuterStack(id)
+    if (!frames.length) return error
+    const locate = (path: PropertyKey[]) => this.tree.getLocation(id, path)
+    relocate(error, formatIssues('invalid entry options', issues, locate), frames)
+    return error
+  }
+
   unlink(options: EntryOptions) {
     const config = this.data
     const index = config.indexOf(options)
@@ -38,8 +73,9 @@ export class EntryGroup {
 
   remove(id: string, isDispose = false) {
     const entry = this.tree.store[id]
-    if (!entry) return
+    if (!entry || entry.parent !== this) return
     entry._initGeneration++
+    // Unregister before disposal so Loader can distinguish removal from self-disposal.
     delete this.tree.store[id]
     this.tree._trackTask(entry.fiber?.dispose() ?? entry.fiber?.inertia ?? entry._initTask)
     if (!isDispose) {
@@ -49,16 +85,18 @@ export class EntryGroup {
   }
 
   async update(config: EntryOptions[]) {
-    const newMap = Object.fromEntries(config.map(options => [options.id ?? Symbol('anonymous'), options]))
+    // non-objects are rejected by `create`
+    const newMap = Object.fromEntries(config.map(options => [options?.id ?? Symbol('anonymous'), options]))
     if (Reflect.ownKeys(newMap).length !== config.length) {
       const seen = new Set<string>()
-      for (const { id } of config) {
+      for (const options of config) {
+        const id = options?.id
         if (id == null) continue
         if (seen.has(id)) throw new Error(`Duplicate child entry id: ${id}`)
         seen.add(id)
       }
     }
-    const oldMap = Object.fromEntries(this.data.map(options => [options.id, options]))
+    const oldMap = Object.fromEntries(this.data.map(options => [options?.id, options]))
     this.data = config
 
     // update inner plugins
@@ -88,15 +126,7 @@ export class Group extends EntryGroup {
 
   constructor(public ctx: Context, public config: EntryOptions[]) {
     super(ctx, ctx.fiber.entry!.parent.tree)
-    ctx.on('internal/update', (config) => {
-      const task = this.update(config).then(() => {
-        if (this._updating === task) ctx.fiber._config = ctx.fiber.config = this.config = config
-      }).finally(() => {
-        if (this._updating === task) this._updating = undefined
-      })
-      this._updating = task
-      this.tree._trackTask(task)
-    })
+    ctx.on('internal/update', config => this.update(config))
   }
 
   async* [Service.init]() {

@@ -52,6 +52,13 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      */
     'settings.section': { kind: 'list'; scope: 'root'; owner: SettingsSectionOwnerProps }
     /**
+     * Optional nav-rail glyph for a `settings.section` entry, matched by the
+     * section's `id`. Absent contribution falls back to the shell's default
+     * nav glyph so built-in sections remain unchanged while external plugins
+     * supply a typed icon without mutating the shell DOM.
+     */
+    'settings.section.icon': { kind: 'list'; scope: 'root'; owner: SettingsSectionIconOwnerProps }
+    /**
      * One page inside the Plugins settings section. The section owner renders
      * localized entry labels as tabs and mounts each contribution inside its
      * corresponding tab panel. Options: `id` (tab key), `order` (tab order),
@@ -110,6 +117,12 @@ export interface SettingsTriggerOwnerProps {
 export interface SettingsHeaderOwnerProps {
   /** Marker field: header owner props are intentionally empty. */
   children?: never
+}
+
+/** Owner share of a settings section nav-rail icon entry. */
+export interface SettingsSectionIconOwnerProps {
+  /** Requested glyph size in pixels. */
+  readonly size?: number
 }
 
 /**

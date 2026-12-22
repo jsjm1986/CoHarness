@@ -32,8 +32,9 @@ Use `dsh-session-projection` when clients need current per-session state—such 
 - `ctx.sessionProjections.register(definition)` registers a unit on the calling fiber. Matching keys share one state version until the last owner withdraws. A conflicting version fails at registration.
 - `ctx.sessionProjections.onChanged(listener)` delivers the first observed value of each client-visible unit, then changes to its raw view reference. Reads never consume pending notifications.
 - `ctx.sessionProjections.onEventChanged(listener)` groups those changes in registration order after per-key listeners. An atomic append batch produces at most one frame at the final sequence number.
+- `ctx.sessionProjections.onRegistrationChanged(listener)` fires with `(key, caller)` when a client-visible unit enters or leaves the active registration set (`0 -> 1` or `1 -> 0` references).
 
-Both change listeners return their Cordis disposers and can be yielded by a composite effect to order their withdrawal after dependent cleanup.
+All three listeners return their Cordis disposers and can be yielded by a composite effect to order their withdrawal after dependent cleanup.
 - `ctx.sessionProjections.revision` — Monotone registration-set revision for read-model caches; it changes when a projection key is added or removed, not for ordinary value updates.
 - `ctx.sessionProjections.stateOf(session, key)` Read one registered unit's current host state without computing unrelated views. The returned value is a live read-only reference; callers must not mutate it.
 - `ctx.sessionProjections.getProjections(subject, keys?)` accepts a Session or a read-only log. `snapshot(session)` reads all registered keys. A failed fold keeps its last accepted value and sequence in `meta[key]`. Only failures on keys in `values` populate `error`. Direct `stateOf` reads rethrow the failure.

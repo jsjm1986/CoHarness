@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import type { SaveToDocumentsSource } from '@deepseek-ai/dsh-client-runtime/client'
 import {
   Button,
+  IconBrowseOutline16,
   IconCheckOutline16,
   IconChevronDownOutline14,
   IconChevronRightOutline14,
@@ -27,7 +29,7 @@ import { statusTones } from './status.ts'
 import { TaskActions } from './TaskActions.tsx'
 import type { PlaybackState } from './TaskActions.tsx'
 import type { TaskRequest } from './actions.ts'
-import { TreeTransfer, exportTree } from './TreeTransfer.tsx'
+import { TreeTransfer, buildTreeCheckpoint, exportTree } from './TreeTransfer.tsx'
 import type { TreeTransferActions } from './TreeTransfer.tsx'
 
 interface TaskTreeProps extends PropsLocale<'timeline'>, TreeTransferActions {
@@ -43,6 +45,8 @@ interface TaskTreeProps extends PropsLocale<'timeline'>, TreeTransferActions {
   requestTask: (request: TaskRequest) => Promise<void>
   playback: PlaybackState
   running: boolean
+  canSaveToDocuments?: boolean | undefined
+  saveToDocuments?: ((source: SaveToDocumentsSource) => void) | undefined
 }
 
 /** Whole minutes in the units of formatDuration; less than one minute reads `<1m`. */
@@ -66,6 +70,8 @@ export function TaskTree({
   running,
   importTree,
   removeTree,
+  canSaveToDocuments = false,
+  saveToDocuments,
   t,
 }: TaskTreeProps): ReactNode {
   const menuButton = useRef<HTMLButtonElement>(null)
@@ -136,6 +142,15 @@ export function TaskTree({
     if (id === 'export') {
       try {
         exportTree(selected, view.annotations, sessionId)
+      } catch (error: unknown) {
+        setMessage(error instanceof Error ? error.message : t('treeTransferFailed'))
+      }
+      return
+    }
+    if (id === 'save-docs') {
+      try {
+        const { fileName, content } = buildTreeCheckpoint(selected, view.annotations, sessionId)
+        saveToDocuments?.({ kind: 'text', fileName, mediaType: 'application/json; charset=utf-8', text: content })
       } catch (error: unknown) {
         setMessage(error instanceof Error ? error.message : t('treeTransferFailed'))
       }
@@ -334,6 +349,13 @@ export function TaskTree({
                       label: t('exportTree'),
                       icon: <IconDownloadOutline16 size={16} />,
                     },
+                    ...(canSaveToDocuments && saveToDocuments !== undefined
+                      ? [{
+                        id: 'save-docs',
+                        label: t('saveTreeToDocuments'),
+                        icon: <IconBrowseOutline16 size={16} />,
+                      }]
+                      : []),
                     {
                       id: 'remove',
                       label: t('deleteTree'),

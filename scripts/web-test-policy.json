@@ -384,6 +384,7 @@
   "client/ui-slots": "all",
   "client/ui-subagent": "subagent",
   "client/ui-theme": "all",
+  "client/ui-thread-messaging": "conversation",
   "client/ui-tool": "conversation",
   "client/ui-trajectory": [
    "conversation",
@@ -427,6 +428,7 @@
   "session/session-stats": "workbench",
   "session/session-title": "workbench",
   "session/session-turn-outline": "workbench",
+  "session/thread-messaging": "conversation",
   "subagent/subagent": "subagent",
   "todo/tool-todo": "conversation",
   "webhook/webhook": "all",

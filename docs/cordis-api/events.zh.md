@@ -28,14 +28,18 @@ parallel<K extends keyof Events>(thisArg: NoInfer<ThisType<Events[K]>>, name: K,
 
 **返回值**：一个 Promise，在所有监听器均已完成后兑现。
 
-[源码](../../vendor/cordis/src/events.ts#L50)
+[源码](../../vendor/cordis/src/events.ts)
 
 ### ctx.emit(name, ...args)
 
 ```ts cordis-catalog
 /**
- * Run all active listeners synchronously. Throw their synchronous failures together as an
- * AggregateError after dispatch. Log rejected promises through the listener's logger.
+ * Dispatch an event synchronously, ignoring listener return values.
+ *
+ * Every listener still registered when its turn comes runs even when one
+ * throws; their synchronous errors are thrown together as one
+ * `AggregateError` afterwards, and a rejected promise returned by a
+ * listener is logged through its logger instead.
  *
  * @param name — the event name.
  * @param args — arguments passed to every listener.
@@ -44,12 +48,14 @@ emit<K extends keyof Events>(name: K, ...args: Parameters<Events[K]>): void
 emit<K extends keyof Events>(thisArg: NoInfer<ThisType<Events[K]>>, name: K, ...args: Parameters<Events[K]>): void
 ```
 
-同步运行仍处于注册状态的监听器。所有监听器执行完后，同步异常合并为一个 `AggregateError` 抛出。监听器返回的 Promise 被拒绝时，由该监听器的日志器记录错误。
+同步分发一个事件，忽略监听器的返回值。
+
+当轮到某个监听器时它仍处于注册状态，即使它抛出，全部此类监听器也都会执行；它们的同步错误会在最后合并为一个 `AggregateError` 抛出，而监听器返回的被拒绝 promise 会记录到该监听器自己的 logger。
 
 - `name`：事件名称。
 - `args`：传递给每个监听器的参数。
 
-[源码](../../vendor/cordis/src/events.ts#L60)
+[源码](../../vendor/cordis/src/events.ts)
 
 ### ctx.serial(name, ...args)
 
@@ -72,7 +78,7 @@ serial<K extends keyof Events>(thisArg: NoInfer<ThisType<Events[K]>>, name: K, .
 
 **返回值**：第一个提前终止值（非 null、非 false 且非 undefined）；如果没有，则不返回此类值。
 
-[源码](../../vendor/cordis/src/events.ts#L70)
+[源码](../../vendor/cordis/src/events.ts)
 
 ### ctx.bail(name, ...args)
 
@@ -95,7 +101,7 @@ bail<K extends keyof Events>(thisArg: NoInfer<ThisType<Events[K]>>, name: K, ...
 
 **返回值**：第一个提前终止值（非 null、非 false 且非 undefined）；如果没有，则不返回此类值。
 
-[源码](../../vendor/cordis/src/events.ts#L80)
+[源码](../../vendor/cordis/src/events.ts)
 
 ### ctx.waterfall(name, ...args)
 
@@ -123,7 +129,7 @@ waterfall<K extends keyof Events>(thisArg: NoInfer<ThisType<Events[K]>>, name: K
 
 **返回值**：最外层监听器的返回值。
 
-[源码](../../vendor/cordis/src/events.ts#L93)
+[源码](../../vendor/cordis/src/events.ts)
 
 ### ctx.on(name, listener, options?)
 
@@ -147,7 +153,7 @@ on<K extends keyof Events>(name: K, listener: Events[K], options?: boolean | Eve
 
 **返回值**：一个用于移除监听器的资源释放函数；如果调用该函数时监听器仍处于注册状态，则返回 `true`。
 
-[源码](../../vendor/cordis/src/events.ts#L104)
+[源码](../../vendor/cordis/src/events.ts)
 
 ### ctx.once(name, listener, options?)
 
@@ -171,7 +177,7 @@ once<K extends keyof Events>(name: K, listener: Events[K], options?: boolean | E
 
 **返回值**：一个用于移除监听器的资源释放函数；如果调用该函数时监听器仍处于注册状态，则返回 `true`。
 
-[源码](../../vendor/cordis/src/events.ts#L113)
+[源码](../../vendor/cordis/src/events.ts)
 
 ## EventOptions
 
@@ -187,7 +193,7 @@ interface EventOptions {
 }
 ```
 
-[源码](../../vendor/cordis/src/events.ts#L119)
+[源码](../../vendor/cordis/src/events.ts)
 
 ## DispatchMode
 
@@ -207,4 +213,4 @@ interface EventOptions {
 type DispatchMode = 'emit' | 'parallel' | 'serial' | 'bail' | 'waterfall'
 ```
 
-[源码](../../vendor/cordis/src/events.ts#L38)
+[源码](../../vendor/cordis/src/events.ts)

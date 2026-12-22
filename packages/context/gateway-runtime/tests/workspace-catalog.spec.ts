@@ -5,7 +5,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { publishWorkspaceCatalog } from '../src/workspace-catalog.ts'
 import type { SessionSummary } from '@deepseek-ai/dsh-host-apiproxy/api'
 
-it('publishes personal roots, including ungrouped histories, without archived rows or log contents', async () => {
+it('publishes personal roots and forked peers, including ungrouped histories, without subagents, archived rows or log contents', async () => {
   const ctx = new Context()
   await ctx.plugin(() => {}).await()
   ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: ['archived'] } as never)
@@ -17,11 +17,14 @@ it('publishes personal roots, including ungrouped histories, without archived ro
   const root = { sessionId: SessionId('ungrouped'), cwd: '/home/me', updatedAt: 1, running: true, blank: false,
     visibleContentSeq: 4, projections: { asOfSeq: 4, values: { title: 'Personal title', sessionListMetadata: { blank: false, visibleContentSeq: 4, lastPromptAt: 1 } } } }
   const read = vi.fn(async () => [root, { ...root, sessionId: SessionId('archived') },
-    { ...root, sessionId: SessionId('child'), parentSessionId: SessionId('ungrouped') }, { ...root, sessionId: SessionId('agent'), origin: 'subagent' }] satisfies SessionSummary[])
+    { ...root, sessionId: SessionId('forked'), parentSessionId: SessionId('ungrouped') },
+    { ...root, sessionId: SessionId('agent'), parentSessionId: SessionId('ungrouped'), origin: 'subagent' }] satisfies SessionSummary[])
   try {
     publishWorkspaceCatalog(ctx, { identity: { generation: 1 }, request }, 1000, read)
-    expect(await published.promise).toEqual({ revision: 1, items: [], conversations: [{ sessionId: 'ungrouped',
-      cwd: '/home/me', updatedAt: 1, blank: false, visibleContentSeq: 4, title: 'Personal title', lastPromptAt: 1 }] })
+    expect(await published.promise).toEqual({ revision: 1, items: [], conversations: [
+      { sessionId: 'ungrouped', cwd: '/home/me', updatedAt: 1, blank: false, visibleContentSeq: 4, title: 'Personal title', lastPromptAt: 1 },
+      { sessionId: 'forked', cwd: '/home/me', updatedAt: 1, blank: false, visibleContentSeq: 4, title: 'Personal title', lastPromptAt: 1 },
+    ] })
     expect(read).toHaveBeenCalledOnce()
   } finally { await ctx.fiber.dispose() }
 })
@@ -161,11 +164,11 @@ it('stops publication at the safe-integer limit without wrapping its ordering', 
   try {
     publishWorkspaceCatalog(ctx, { identity: { generation: 1 }, request }, 1000)
     await vi.waitFor(() => { expect(request).toHaveBeenCalledOnce() })
-    ctx.root.get('gatewayWorkspaceCatalogRevision')!.value = Number.MAX_SAFE_INTEGER
+    ctx[Context.root].get('gatewayWorkspaceCatalogRevision')!.value = Number.MAX_SAFE_INTEGER
     ctx.emit('workspace/catalog-changed')
     await vi.waitFor(() => { expect(error).toHaveBeenCalledWith(expect.any(String), expect.any(RangeError)) })
     expect(request).toHaveBeenCalledOnce()
-    expect(ctx.root.get('gatewayWorkspaceCatalogRevision')!.value).toBe(Number.MAX_SAFE_INTEGER)
+    expect(ctx[Context.root].get('gatewayWorkspaceCatalogRevision')!.value).toBe(Number.MAX_SAFE_INTEGER)
   } finally {
     await ctx.fiber.dispose()
     error.mockRestore()

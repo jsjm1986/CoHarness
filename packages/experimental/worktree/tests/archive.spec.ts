@@ -629,7 +629,7 @@ describe('archive-triggered worktree cleanup', { timeout: 30_000 }, () => {
     expect(await f.ctx.worktrees.cleanupOf(f.session, null)).toBeNull()
     await access(f.worktree.path)
     await f.ctx.workspaceRegistry.unarchiveSession(f.session.id)
-    f.worktrees.update({ retainOnArchive: false })
+    await f.worktrees.update({ retainOnArchive: false })
     await f.worktrees.await()
     await f.ctx.workspaceRegistry.archiveSession(f.session.id)
     expect(await settled(f)).toMatchObject({ status: 'removed' })

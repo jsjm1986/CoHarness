@@ -57,6 +57,8 @@ import { PostgresRuntimeManagement } from './runtime-management.ts'
 import { GatewayRuntimeRouter, LocalRuntimeAdapter } from './runtime-router.ts'
 import type { RuntimeNodeId } from './runtime-catalog.ts'
 import { PostgresCollaborationService } from './postgres/collaboration-service.ts'
+import { PostgresSessionShareService } from './session-shares.ts'
+import { CollaborationReadCache } from './collaboration-read-cache.ts'
 import { PostgresProgressService } from './postgres/progress-service.ts'
 import { PostgresProgressUsage } from './postgres/progress-usage.ts'
 import {
@@ -387,12 +389,14 @@ const localAccessMonitor = scopeAccessMonitor(accessMonitor, context.nodeId as R
 const principalDirectory = new NodePrincipalDirectory(context, cfg.runtimeTokenCacheMs)
 const forwardAuthority = createGatewayForwardAuthority(principalDirectory,
   { audienceNode: context.nodeId as RuntimeNodeId, organization: cfg.organizationSlug }, cfg.principalAssertionTtlMs)
-localAccessMonitor.subscribe(() => {
+localAccessMonitor.subscribe((subject) => {
+  if (subject.documentCatalog === true || subject.shareId !== undefined || subject.sharePolicy === true) return
   instanceRepository.invalidateRuntimeTokenCache()
 })
 // Issuer-key entries are keyed by *foreign* nodes: a revocation on another
 // node emits that node's id, which the scoped monitor would filter out.
-accessMonitor.subscribe(() => {
+accessMonitor.subscribe((subject) => {
+  if (subject.documentCatalog === true || subject.shareId !== undefined || subject.sharePolicy === true) return
   principalDirectory.invalidate()
 })
 const progress = new PostgresProgressService(context, { nodeContent: contentVolume, collaboration, governance, budget: gatewayModelBudget, accessMonitor: localAccessMonitor,
@@ -660,6 +664,7 @@ const deps: GatewayDeps = {
   audit,
   governance,
   collaboration,
+  sessionShares: new PostgresSessionShareService(context),
   projectDecisions: collaboration,
   progress,
   documents: documentCatalog,
@@ -822,7 +827,13 @@ const peerBackups = await createPeerBackupGateway({ context, stateRoot: cfg.stat
     prepareProfile: target => instances.prepareRecoveryProfile(target)}:undefined,
   reservedRoots: [cfg.stateRoot, cfg.usersRoot, cfg.projectsRoot, cfg.userProjectsRoot, cfg.projectRuntimesRoot, cfg.backupDir, ...cfg.projectPathRoots] })
 instances.prepareRecovery = async runtime => await governanceRebuild?.execution.beforeStart(runtime) ?? peerBackups.beforeRuntimeStart(runtime)
+const collaborationReadCache = new CollaborationReadCache()
+const unsubscribeReadCache = localAccessMonitor.subscribe((subject) => {
+  if (subject.shareId !== undefined || subject.sharePolicy === true) return
+  collaborationReadCache.invalidate(subject)
+})
 const invalidateAccess: GatewayAccessInvalidation = (subject) => {
+  if (subject.shareId === undefined && subject.sharePolicy !== true) collaborationReadCache.invalidate(subject)
   proxyHandlers.invalidateAccess(subject)
   nodeServiceProxy.invalidate(subject)
 }
@@ -840,6 +851,7 @@ const server = createGatewayServer(deps, {
       maxResponseBytes: cfg.upstreamResponseLimitBytes, upstreamTimeoutMs: cfg.upstreamTimeoutMs } }),
   ...proxyHandlers,
   invalidateAccess,
+  invalidateCollaborationReadCache: (scope) => { collaborationReadCache.invalidate(scope) },
   runtimeAssets,
   workbenchCatalog: createGatewayWorkbenchCatalogHandler({
     workspaceCatalog,
@@ -945,6 +957,7 @@ const server = createGatewayServer(deps, {
     resourceBudget,
     conversations,
     collaboration,
+    collaborationReadCache,
     archives,
     principals: principalKeys.signer,
     governance,
@@ -1272,7 +1285,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
     () => desktopSweepTask.wait(),
     () => progressSweepTask.wait(),
   ])
-  await settle([() => proxyHandlers.close()])
+  await settle([() => unsubscribeReadCache(), () => proxyHandlers.close()])
   await settle([() => remoteDesktopBroker?.dispose()])
   await settle([() => desktopCredentialFiber?.dispose()])
   await settle([async () => {

@@ -12,10 +12,15 @@ import type { IntervalReport, TimelineView } from '../src/records.ts'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Button: (props: ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props} />,
+  IconBrowseOutline16: () => <span />,
+  IconCheckOutline16: () => <span />,
   IconChevronLeftOutline14: () => <span />,
   IconChevronRightOutline14: () => <span />,
+  IconCopyOutline16: () => <span />,
+  IconDownloadOutline16: () => <span />,
   IconListPenOutline16: () => <span />,
   Tag: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+  writeClipboard: vi.fn(async () => true),
 }))
 afterEach(() => {
   cleanup()

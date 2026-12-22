@@ -13,7 +13,7 @@ export const inject = ['cordisInspect', 'agents', 'llm']
  */
 export function registerSilentClientTransport(ctx) {
   let live = false
-  ctx.root.provide('apiProxy', { hasLiveClient: () => live })
+  ctx[Symbol.for('cordis.root')].provide('apiProxy', { hasLiveClient: () => live })
   return async () => {
     live = true
     assert.equal(ctx.get('apiProxy').hasLiveClient(), true)

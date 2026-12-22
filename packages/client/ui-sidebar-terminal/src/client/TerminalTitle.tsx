@@ -14,9 +14,10 @@ interface TerminalTitleProps extends PropsLocale<'sidebarTerminal'>, Pick<Termin
   view: (key: string) => Pick<TerminalView, 'rename'>
 }
 
-interface TerminalRenameItemProps extends PropsLocale<'sidebarTerminal'>, TerminalRenameInjected {
+interface TerminalRenameItemProps extends PropsLocale<'sidebarTerminal'>, Omit<TerminalRenameInjected, 'hooks'> {
   tab: { id: string; kind: string }
   dismiss: () => void
+  useCanSaveToDocuments?: <S>(selector: (value: boolean) => S) => S
 }
 
 /**
@@ -85,14 +86,43 @@ export function TerminalTitle({ useTabInfo, useTerminal, view, bindRename, t }: 
 }
 
 /**
- * Offer terminal title editing through the shared keyboard and touch tab menu.
- * @param props - target tab, menu dismissal, localized label and mounted-title command.
- * @returns the rename action for terminal tabs only.
+ * Offer terminal title editing and clipboard/scrollback actions through the
+ * shared keyboard and touch tab menu.
+ * @param props - target tab, menu dismissal, localized label and mounted-terminal commands.
+ * @returns the terminal menu items for terminal tabs only.
  */
-export function TerminalRenameItem({ tab, dismiss, renameTitle, t }: TerminalRenameItemProps): ReactNode {
+export function TerminalRenameItem({
+  tab, dismiss, renameTitle, actionsFor, useCanSaveToDocuments, t,
+}: TerminalRenameItemProps): ReactNode {
+  const canSave = useCanSaveToDocuments?.(value => value) ?? false
   if (tab.kind !== 'terminal') return null
-  return <MenuItemButton shortcut={{ keys: ['F2'], aria: 'F2' }} onSelect={() => {
-    dismiss()
-    renameTitle(tab.id)
-  }}>{t('renameAction')}</MenuItemButton>
+  const actions = actionsFor?.(tab.id)
+  return (
+    <>
+      <MenuItemButton shortcut={{ keys: ['F2'], aria: 'F2' }} onSelect={() => {
+        dismiss()
+        renameTitle(tab.id)
+      }}>{t('renameAction')}</MenuItemButton>
+      {actions !== undefined && (
+        <>
+          <MenuItemButton onSelect={() => { dismiss(); void actions.copy() }}>
+            {t('copyOutput')}
+          </MenuItemButton>
+          {actions.writable() && (
+            <MenuItemButton onSelect={() => { dismiss(); void actions.paste() }}>
+              {t('paste')}
+            </MenuItemButton>
+          )}
+          <MenuItemButton onSelect={() => { dismiss(); actions.exportScrollback() }}>
+            {t('exportOutput')}
+          </MenuItemButton>
+          {canSave && actions.saveScrollback !== undefined && (
+            <MenuItemButton onSelect={() => { dismiss(); actions.saveScrollback?.() }}>
+              {t('saveOutput')}
+            </MenuItemButton>
+          )}
+        </>
+      )}
+    </>
+  )
 }

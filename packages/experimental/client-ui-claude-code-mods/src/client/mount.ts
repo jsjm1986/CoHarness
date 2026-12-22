@@ -93,7 +93,7 @@ function registerUi(ctx: Context): void {
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock',
     id: 'claude-code-mods',
-    order: 20,
+    order: 15,
     locale: NS,
     inject: (sessionId): BandInjected => ({
       hooks: { band: watchOf(sessionId).store },

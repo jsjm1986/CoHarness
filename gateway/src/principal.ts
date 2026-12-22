@@ -38,6 +38,24 @@ export type PrincipalScope =
       steward?: boolean
     }
 
+/** Single-session time-bounded external share binding carried inside a signed Runtime principal. */
+export interface GatewayShareGrantClaims {
+  /** Durable share grant UUID for exact revocation and audit correlation. */
+  readonly shareId: string
+  /** Exact root or target Session id authorized by this grant. */
+  readonly sessionId: string
+  /** Effective permission tier; never grants management privileges. */
+  readonly mode: 'ro' | 'rw'
+  /** Hard server-enforced share expiration timestamp in epoch milliseconds. */
+  readonly expiresAt: number
+  /** External access mode: anonymous guest link or designated CoHarness user. */
+  readonly audience: 'guest' | 'user'
+  /** Display name of the external participant for UI attribution and audit. */
+  readonly actorDisplayName: string
+  /** Designated CoHarness account public id when audience === 'user'. */
+  readonly actorUserId?: number
+}
+
 export interface GatewayPrincipalClaims {
   version: 1
   issuer: 'harness-gateway'
@@ -65,6 +83,8 @@ export interface GatewayPrincipalClaims {
   asset?: { method: 'GET' | 'HEAD'; path: string }
   /** Request step for an empty draft in the selected personal Runtime. */
   personalDraft?: 'prepare' | 'admit-input'
+  /** Present only for external time-bounded shared-session traffic; confines authority to one Session. */
+  share?: GatewayShareGrantClaims
 }
 
 /** Immutable runtime session header bound into a delayed-creation authorization. */
@@ -133,6 +153,7 @@ type PrincipalInput = {
     purpose?: GatewayPrincipalPurpose
     asset?: GatewayPrincipalClaims['asset']
     personalDraft?: GatewayPrincipalClaims['personalDraft']
+    share?: GatewayShareGrantClaims
     now?: number
   }
 
@@ -184,7 +205,10 @@ export class GatewayPrincipalSigner {
    */
   issue(input: PrincipalInput, notAfter?: number): string {
     const now = input.now ?? Date.now()
-    const lifetimeMs = notAfter === undefined ? this.ttlMs : Math.min(this.ttlMs, notAfter - now)
+    const ceiling = input.share === undefined
+      ? notAfter
+      : notAfter === undefined ? input.share.expiresAt : Math.min(notAfter, input.share.expiresAt)
+    const lifetimeMs = ceiling === undefined ? this.ttlMs : Math.min(this.ttlMs, ceiling - now)
     if (!Number.isSafeInteger(lifetimeMs) || lifetimeMs <= 0) throw new Error('runtime principal deadline has elapsed')
     return this.signPrincipal({ ...input, now }, lifetimeMs)
   }
@@ -197,7 +221,8 @@ export class GatewayPrincipalSigner {
    */
   issueStream(input: Omit<PrincipalInput, 'purpose'>, notAfter = Number.MAX_SAFE_INTEGER): string {
     const now = input.now ?? Date.now()
-    const lifetimeMs = Math.min(this.ttlMs, 30_000, notAfter - now)
+    const ceiling = input.share === undefined ? notAfter : Math.min(notAfter, input.share.expiresAt)
+    const lifetimeMs = Math.min(this.ttlMs, 30_000, ceiling - now)
     if (!Number.isSafeInteger(lifetimeMs) || lifetimeMs <= 0) throw new Error('stream principal deadline has elapsed')
     return this.signPrincipal({ ...input, now }, lifetimeMs)
   }
@@ -251,7 +276,9 @@ export class GatewayPrincipalSigner {
       ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
       ...(input.asset === undefined ? {} : { asset: input.asset }),
       ...(input.personalDraft === undefined ? {} : { personalDraft: input.personalDraft }),
+      ...(input.share === undefined ? {} : { share: input.share }),
     }
+    if (claims.share !== undefined) principalClaims(claims)
     return signedPayload(claims, this.privateKey)
   }
 
@@ -378,6 +405,21 @@ function principalClaims(value: unknown): GatewayPrincipalClaims {
     || scope.projectName === '' || (scope.mode !== 'ro' && scope.mode !== 'rw')
     || (scope.canManage !== undefined && typeof scope.canManage !== 'boolean'))) {
     throw new Error('invalid principal assertion')
+  }
+  if (claims.share !== undefined) {
+    const share = record(claims.share)
+    if (share === undefined || claims.purpose !== undefined || claims.personalDraft !== undefined
+      || typeof share.shareId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(share.shareId)
+      || typeof share.sessionId !== 'string' || share.sessionId === '' || share.sessionId.length > 512
+      || (share.mode !== 'ro' && share.mode !== 'rw')
+      || typeof share.expiresAt !== 'number' || !Number.isSafeInteger(share.expiresAt) || share.expiresAt < claims.expiresAt
+      || (share.audience !== 'guest' && share.audience !== 'user')
+      || typeof share.actorDisplayName !== 'string' || share.actorDisplayName === '' || share.actorDisplayName.length > 128
+      || (share.audience === 'guest' && share.actorUserId !== undefined)
+      || (share.audience === 'user' && !positiveId(share.actorUserId))
+      || (scope.kind === 'project' && (scope.canManage === true || scope.mode !== share.mode))) {
+      throw new Error('invalid principal share assertion')
+    }
   }
   return value as GatewayPrincipalClaims
 }

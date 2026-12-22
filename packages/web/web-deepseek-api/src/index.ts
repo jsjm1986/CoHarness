@@ -7,7 +7,7 @@
  * service allows the endpoint; every other request uses the configured key.
  * @module @deepseek-ai/dsh-web-deepseek-api
  */
-import type { Context, Volatile } from '@deepseek-ai/cordis'
+import { Context, type Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
@@ -125,7 +125,7 @@ export function apply(ctx: Context, config: Config): void {
     const localKeyOnly = managed && (moved || apiKeyEnv !== configuredRef)
     return {
       ...deepSeekWebAuth(ctx, { apiKey: localKeyOnly ? undefined : config.apiKey.get(), apiKeyEnv, localKeyOnly }),
-      ...managed && moved ? { publicProxyOrigins: ctx.root.get('webFetchTrustedProxyOrigins') ?? [] } : {},
+      ...managed && moved ? { publicProxyOrigins: ctx[Context.root].get('webFetchTrustedProxyOrigins') ?? [] } : {},
       baseURL,
       count: section.count ?? config.count.get(),
       ...(section.sendOriginalQuestion ?? config.sendOriginalQuestion.get()) ? {

@@ -19,6 +19,7 @@ import {
   isSessionSurfaceOp,
 } from '@deepseek-ai/dsh-session-format/surface'
 import { CollaborationDeniedError } from './collaboration.ts'
+import { CollaborationReadCache, type CachedReadableSession } from './collaboration-read-cache.ts'
 import { runtimeRemoteDesktop } from './runtime-remote-desktop-api.ts'
 import { runtimeThreadMessages, type ThreadMessageServices } from './thread-messages.ts'
 import { RemoteDesktopServiceError, type RemoteDesktopService } from './remote-desktop-service.ts'
@@ -157,6 +158,8 @@ interface RuntimeApiDependencies {
     PostgresCollaborationService,
     'access' | 'claimInteraction' | 'projectForUser' | 'readableSessionIds'
   > & Partial<Pick<PostgresCollaborationService, 'forAuthenticatedRuntime' | 'readableSessionMetadata'>>
+  /** Optional revision-fenced read cache shared with visibility and access invalidation hooks. */
+  collaborationReadCache?: CollaborationReadCache
   archives?: Pick<ConversationArchiveService, 'syncRuntimeSnapshot' | 'acknowledgeCommand' | 'hasPendingCommands'>
     & Partial<Pick<import('./node-archive-router.ts').NodeArchiveRouter,'forCredential'>>
   /** Runtime-owned metadata publication; absent in standalone fixtures. */
@@ -567,6 +570,9 @@ export function createRuntimeApiHandler(
   deps: RuntimeApiDependencies,
 ): GatewayRuntimeHandler {
   const execution = deps.executionIdentity ?? new GatewayExecutionIdentity(deps.context.pool, deps.context.nodeId, deps.nodeContent)
+  const readCache = deps.collaborationReadCache ?? new CollaborationReadCache()
+  const liveAccessRevision = (): bigint | undefined =>
+    deps.accessMonitor?.available === true ? deps.accessMonitor.currentRevision?.() : undefined
   const statusWaitMs = (): number => {
     const wait = deps.resourceStatusWaitMs ?? 0
     const deadline = deps.resourceCheckout?.getStore()
@@ -585,9 +591,17 @@ export function createRuntimeApiHandler(
     options: Parameters<typeof assertionFor>[4] = {}): Promise<GatewayPrincipalClaims | undefined> => {
     const claims = assertionFor(req, deps.principals, subject, required, options)
     if (claims === undefined || claims.purpose === 'document-admin' || claims.purpose === 'terminal-admin' || claims.purpose === 'plugin-admin') return claims
-    const current = await deps.context.pool.query(`SELECT 1 FROM harness.users u WHERE u.organization_id=$1 AND u.public_id=$2
-      AND harness.computer_use_allowed(u.organization_id,u.id,$3)`, [subject.organizationId, claims.user.id, deps.context.nodeId])
-    if (current.rowCount !== 1) throw new CollaborationDeniedError('forbidden')
+    const allowed = await readCache.checkComputerUse(
+      liveAccessRevision(),
+      subject.organizationId,
+      claims.user.id,
+      async () => {
+        const current = await deps.context.pool.query(`SELECT 1 FROM harness.users u WHERE u.organization_id=$1 AND u.public_id=$2
+          AND harness.computer_use_allowed(u.organization_id,u.id,$3)`, [subject.organizationId, claims.user.id, deps.context.nodeId])
+        return current.rowCount === 1
+      },
+    )
+    if (!allowed) throw new CollaborationDeniedError('forbidden')
     return claims
   }
 
@@ -1762,6 +1776,7 @@ export function createRuntimeApiHandler(
           events,
           materialization,
         )
+        if (materialization !== undefined) readCache.invalidate({ runtimeId: sessionScope(subject).runtimeId })
         notifyCommitted(subject, payload.sessionId, events, result)
         send(res, 200, { result })
         return true
@@ -1980,6 +1995,7 @@ export function createRuntimeApiHandler(
           throw new CollaborationDeniedError('forbidden')
         }
         await repository.removeTree(subject.organizationId, sessionId)
+        readCache.invalidate({ runtimeId: sessionScope(subject).runtimeId })
         send(res, 200, { removed: true })
         return true
       }
@@ -2022,25 +2038,45 @@ export function createRuntimeApiHandler(
           && (typeof creationAuthorization !== 'string' || creationAuthorization === '')) {
           throw new Error('invalid authorization request')
         }
+        const share = claims.share
+        if (share !== undefined) {
+          if (payload.action === 'manage') throw new CollaborationDeniedError('forbidden')
+          if (share.mode === 'ro' && payload.action !== 'read') throw new CollaborationDeniedError('forbidden')
+        }
         if (subject.target.kind === 'user') {
           const value = await storedHeader(payload.sessionId, subject, requestSignal(req, res))
           if (value === undefined) throw new CollaborationDeniedError('conversation-not-found')
+          const rootSessionId = value.rootSessionId ?? value.id
+          if (share !== undefined && value.id !== share.sessionId && rootSessionId !== share.sessionId) {
+            throw new CollaborationDeniedError('forbidden')
+          }
           send(res, 200, {
             access: {
               sessionId: value.id,
-              rootSessionId: value.rootSessionId ?? value.id,
-              mode: 'rw',
+              rootSessionId,
+              mode: share === undefined ? 'rw' : share.mode,
               canRead: true,
-              canWrite: true,
-              canManage: true,
+              canWrite: share === undefined || share.mode === 'rw',
+              canManage: share === undefined,
             },
           })
           return true
         }
         try {
-          send(res, 200, { access: await collaboration(subject).access(claims.user.id, sessionScope(subject).runtimeId, payload.sessionId, payload.action) })
+          const access = await collaboration(subject).access(claims.user.id, sessionScope(subject).runtimeId, payload.sessionId, payload.action)
+          if (share !== undefined && access.sessionId !== share.sessionId && access.rootSessionId !== share.sessionId) {
+            throw new CollaborationDeniedError('forbidden')
+          }
+          send(res, 200, {
+            access: share === undefined ? access : {
+              ...access,
+              mode: share.mode,
+              canWrite: share.mode === 'rw' && access.canWrite,
+              canManage: false,
+            },
+          })
         } catch (error: unknown) {
-          if (!(error instanceof CollaborationDeniedError && error.code === 'conversation-not-found')
+          if (share !== undefined || !(error instanceof CollaborationDeniedError && error.code === 'conversation-not-found')
             || creationAuthorization === undefined) throw error
           send(res, 200, {
             access: await creationAccess(
@@ -2062,6 +2098,13 @@ export function createRuntimeApiHandler(
           || (payload.kind !== 'approval' && payload.kind !== 'question')
           || typeof payload.interactionId !== 'string' || payload.interactionId === '') {
           throw new Error('invalid interaction claim')
+        }
+        if (claims.share !== undefined) {
+          if (claims.share.mode !== 'rw') throw new CollaborationDeniedError('forbidden')
+          const access = await collaboration(subject).access(claims.user.id, sessionScope(subject).runtimeId, payload.sessionId, 'approve')
+          if (access.sessionId !== claims.share.sessionId && access.rootSessionId !== claims.share.sessionId) {
+            throw new CollaborationDeniedError('forbidden')
+          }
         }
         send(res, 200, {
           claimed: await collaboration(subject).claimInteraction(
@@ -2094,10 +2137,44 @@ export function createRuntimeApiHandler(
       if (pathname === '/internal/runtime/collaboration/readable' && req.method === 'POST') {
         const claims = (await currentAssertion(req, subject, true))!
         const payload = record(JSON.parse(body))
-        if (subject.target.kind !== 'project' || !Array.isArray(payload?.sessionIds)
+        const share = claims.share
+        if ((subject.target.kind !== 'project' && share === undefined) || !Array.isArray(payload?.sessionIds)
           || payload.sessionIds.length > MAX_READABLE_SESSION_IDS
           || !payload.sessionIds.every(id => typeof id === 'string' && id !== '' && id.length <= 512)) {
           throw new Error('invalid readable session request')
+        }
+        if (share !== undefined) {
+          // Single-session share containment: only the shared root Session and its subagent descendants are readable.
+          const signal = requestSignal(req, res)
+          const allowedIds: string[] = []
+          const metadata: Record<string, { visibility: 'project' | 'private'; projectId: number }> = {}
+          for (const candidate of payload.sessionIds) {
+            if (subject.target.kind === 'user') {
+              if (candidate === share.sessionId) {
+                allowedIds.push(candidate)
+                continue
+              }
+              const header = await storedHeader(candidate, subject, signal)
+              if (header !== undefined && (header.id === share.sessionId || header.rootSessionId === share.sessionId)) {
+                allowedIds.push(candidate)
+              }
+              continue
+            }
+            try {
+              const access = await collaboration(subject).access(claims.user.id, sessionScope(subject).runtimeId, candidate, 'read')
+              if (access.sessionId === share.sessionId || access.rootSessionId === share.sessionId) {
+                allowedIds.push(candidate)
+                metadata[candidate] = { visibility: access.visibility, projectId: access.projectId }
+              }
+            } catch (error: unknown) {
+              if (!(error instanceof CollaborationDeniedError)) throw error
+            }
+          }
+          send(res, 200, {
+            sessionIds: allowedIds,
+            ...(Object.keys(metadata).length === 0 ? {} : { metadata }),
+          })
+          return true
         }
         const requested = new Set(payload.sessionIds)
         const authorizations = payload.creationAuthorizations === undefined
@@ -2117,15 +2194,35 @@ export function createRuntimeApiHandler(
         const readable = new Set<string>()
         const metadata = new Map<string, { visibility: 'project' | 'private'; projectId: number }>()
         const collab = collaboration(subject)
-        for (let offset = 0; offset < payload.sessionIds.length; offset += READABLE_SESSION_BATCH_SIZE) {
-          const batch = payload.sessionIds.slice(offset, offset + READABLE_SESSION_BATCH_SIZE)
-          if (collab.readableSessionMetadata !== undefined) {
-            for (const row of await collab.readableSessionMetadata(claims.user.id, sessionScope(subject).runtimeId, subject.target.id, batch)) {
-              readable.add(row.sessionId)
-              metadata.set(row.sessionId, { visibility: row.visibility, projectId: row.projectId })
-            }
-          } else {
-            for (const id of await collab.readableSessionIds(claims.user.id, sessionScope(subject).runtimeId, subject.target.id, batch)) {
+        const runtimeId = sessionScope(subject).runtimeId
+        const readMetadata = collab.readableSessionMetadata
+        if (readMetadata !== undefined) {
+          // Bypass the cache while creation authorizations are in flight so an
+          // unmaterialized Session never stores a transient negative entry.
+          const revision = authorizations.length === 0 ? liveAccessRevision() : undefined
+          const cached = await readCache.resolveReadableSessions(
+            revision,
+            { organizationId: subject.organizationId, runtimeId, projectId: subject.target.id, userId: claims.user.id },
+            payload.sessionIds,
+            async (uncachedIds) => {
+              const loaded = new Map<string, CachedReadableSession>()
+              for (let offset = 0; offset < uncachedIds.length; offset += READABLE_SESSION_BATCH_SIZE) {
+                const batch = uncachedIds.slice(offset, offset + READABLE_SESSION_BATCH_SIZE)
+                for (const row of await readMetadata.call(collab, claims.user.id, runtimeId, subject.target.id, batch)) {
+                  loaded.set(row.sessionId, { visibility: row.visibility, projectId: row.projectId })
+                }
+              }
+              return loaded
+            },
+          )
+          for (const [sessionId, entry] of cached) {
+            readable.add(sessionId)
+            metadata.set(sessionId, { visibility: entry.visibility, projectId: entry.projectId })
+          }
+        } else {
+          for (let offset = 0; offset < payload.sessionIds.length; offset += READABLE_SESSION_BATCH_SIZE) {
+            const batch = payload.sessionIds.slice(offset, offset + READABLE_SESSION_BATCH_SIZE)
+            for (const id of await collab.readableSessionIds(claims.user.id, runtimeId, subject.target.id, batch)) {
               readable.add(id)
             }
           }

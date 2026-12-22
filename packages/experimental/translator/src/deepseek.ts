@@ -146,8 +146,8 @@ function nativeOwner(ctx: Context, provider: PaidTranslationProvider): NativeOwn
   if (entry?.fiber?.state !== FiberState.ACTIVE) return undefined
   const settings = ctx.get('settings')?.get(directory.settingsNs)
   return provider === 'deepseek-account'
-    ? { llm, fiber: entry.fiber.ctx.fiber, settings, provider, config: entry.fiber.config as AccountNativeConfig }
-    : { llm, fiber: entry.fiber.ctx.fiber, settings, provider, config: entry.fiber.config as OfficialNativeConfig }
+    ? { llm, fiber: entry.fiber.ctx.fiber, settings, provider, config: entry.fiber.effectiveConfig as AccountNativeConfig }
+    : { llm, fiber: entry.fiber.ctx.fiber, settings, provider, config: entry.fiber.effectiveConfig as OfficialNativeConfig }
 }
 
 function unchanged(ctx: Context, provider: PaidTranslationProvider, previous: EligibleOwner): NativeOwner | undefined {
@@ -246,7 +246,7 @@ export async function translateWithDeepSeek(ctx: Context, spec: PaidTranslationS
       assertCurrent()
     }
     unwatch = ctx.on('internal/status', (fiber) => {
-      if (fiber === owner.fiber && fiber.state !== FiberState.ACTIVE) {
+      if (fiber === owner.fiber.ctx.fiber && fiber.state !== FiberState.ACTIVE) {
         execution.abort(new TranslationError('TRANSLATION_UNAVAILABLE', 'Native Flash translation provider was withdrawn'))
       }
     }, { global: true })

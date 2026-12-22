@@ -1,7 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
+import type { ObservableSnapshot, SaveToDocumentsSource } from '@deepseek-ai/dsh-client-runtime/client'
 import type { PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SettingsScopeSnapshot as ConfigFormSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
 import type { Config } from '../config.ts'
@@ -26,16 +26,20 @@ export interface PanelInjected extends TreeTransferActions {
     locale: ObservableSnapshot<{ active: string }>
     settings: ObservableSnapshot<ConfigFormSnapshot<Config>>
     selection: ObservableSnapshot<SessionId | null>
+    canSaveToDocuments?: ObservableSnapshot<boolean>
   }
   requestTask: (request: TaskRequest) => Promise<void>
   setPriority: (request: PriorityRequest) => Promise<void>
   annotate: (request: AnnotationRequest) => Promise<{ notified: boolean }>
   consumeSelection: () => void
+  saveToDocuments?: (source: SaveToDocumentsSource) => void
 }
 type PanelProps = PropsRuntime<'sidebar.right.pane.tab'> &
   PropsLocale<'timeline'> &
   PropsStore<ReturnType<typeof createViewStore>> &
-  InjectFace<PanelInjected>
+  Omit<InjectFace<PanelInjected>, 'useCanSaveToDocuments'> & {
+    useCanSaveToDocuments?: <S>(selector: (value: boolean) => S) => S
+  }
 
 /** Read the shared committed view; this panel owns only viewing choices. */
 export function Panel({
@@ -54,9 +58,12 @@ export function Panel({
   useTabInfo,
   useSelection,
   consumeSelection,
+  useCanSaveToDocuments,
+  saveToDocuments,
   importTree,
   removeTree,
 }: PanelProps): ReactNode {
+  const canSaveToDocuments = useCanSaveToDocuments?.(value => value) ?? (saveToDocuments !== undefined)
   const id = useId()
   const locale = useLocale(value => value.active)
   const container = useRef<HTMLDivElement>(null)
@@ -67,6 +74,7 @@ export function Panel({
   const now = useClock(value => value)
   const playback = { annotations: view?.annotations ?? [], trees: view?.trees ?? [], now }
   const running = useSession(value => value.running)
+  const openState = useSession(value => value.openState)
   const selection = useSelection(value => (value === sessionId ? value : null))
   useLayoutEffect(() => {
     if (selection === null) return
@@ -191,7 +199,7 @@ export function Panel({
         ))}
       </div>
       {view === undefined && (
-        <p role="status">{t('loading')}</p>
+        <p role="status">{openState === 'open' ? t('unavailable') : t('loading')}</p>
       )}
       {view !== undefined && (
         <div role="tabpanel" id={`${id}-content`} aria-labelledby={`${id}-${state.tab}`} tabIndex={0}>
@@ -211,6 +219,8 @@ export function Panel({
                 draft: state.drafts[draftKey] ?? emptyDraft,
                 update: (patch) => { actions.draft(draftKey, patch) },
               }}
+              canSaveToDocuments={canSaveToDocuments}
+              saveToDocuments={saveToDocuments}
               t={t}
             />
           )}
@@ -230,6 +240,8 @@ export function Panel({
               running={running}
               importTree={importTree}
               removeTree={removeTreeAndForget}
+              canSaveToDocuments={canSaveToDocuments}
+              saveToDocuments={saveToDocuments}
               t={t}
             />
           )}

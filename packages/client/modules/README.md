@@ -39,7 +39,9 @@ A browser plugin package declares `dsh.client` in its `package.json` with `platf
 
 ### What the browser loads
 
-Application combo scripts carry each plugin's `client.js` entry and register its factory once. The factory runs at first import. A source `import()` split by tsdown compiles to `require.async("./client.<name>.js")` and requests its versioned sibling script when that expression runs. Rows that share a combo URL share one in-flight script task. HMR switches a changed row to its revisioned one-resource combo URL. `<id>/client` and the bare id resolve to the same exports.
+Application combo scripts carry each plugin's `client.js` entry and register its factory once. The factory runs at first import. A source `import()` split by tsdown compiles to `require.async("./client.<name>.js", { deps })`, prefetching hinted sibling chunks in parallel and waiting for each chunk's declared `deps` before materialization. Rows that share a combo URL share one in-flight script task. HMR switches a changed row to its revisioned one-resource combo URL. `<id>/client` and the bare id resolve to the same exports, including platform seed modules.
+
+The `/plugins/<package>/assets/<path>` route and `fetchBundle()` stream images and fonts published by an active client package through its `"./assets/*": "./lib/assets/*"` export, with immutable cache headers, `ETag`/`If-None-Match` 304 responses, `x-content-type-options: nosniff`, and `content-security-policy: script-src 'none'` on SVG responses. Bundles resolve asset references synchronously through `require.asset` and stylesheet `context.asset`, delegating to `ClientModuleCreateOptions.resolveAsset` when supplied.
 
 The `applicationBatchGroups` config gives selected required application packages separate startup responses. Ungrouped required entries share a response sequence. Active members retain their graph order within each group, and each sequence splits at the 3 KiB URL limit. Bootstrap packages, empty groups, malformed package names and repeated membership fail configuration validation. Separate responses preserve shared batch revisions across profiles. The [Inspector bundle](../../experimental/inspector-profile/README.md) declares a group. [The startup transport decision](../../../.agents/notes/implemented/architecture/2026-10-26-client-startup-transport-groups.md) describes cache ownership.
 
@@ -55,7 +57,7 @@ Every graph carries the Host release identity as `release`: this package's `vers
 
 ### Sharing modules
 
-The shell seeds a frozen module table (`PLATFORM_MODULES`: React, Cordis, and static UI libraries); every dynamic bundle resolves its externals against exactly that baseline. `dsh.client.external` adds only exact non-baseline requests, each answered by the dynamic package row it names or an exact static-table key. Type-only imports are erased and create no request. Composition rejects malformed requests, missing suppliers, self-requests, and synchronous request cycles.
+The shell seeds a frozen module table (`PLATFORM_MODULES`: React, Cordis, and static UI libraries); every dynamic bundle resolves its externals against exactly that baseline. An `immediately: true` entry registration may also declare `provides` to supply additional module ids in the browser module table without adding separate boot rows. `dsh.client.external` adds only exact non-baseline requests, each answered by the dynamic package row it names, a `provides` entry, or an exact static-table key. Type-only imports are erased and create no request. Composition rejects malformed requests, missing suppliers, self-requests, and synchronous request cycles.
 
 ### Build requirements
 

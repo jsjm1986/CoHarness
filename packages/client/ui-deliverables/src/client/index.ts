@@ -4,7 +4,7 @@ import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ChatFileMentions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { resolveWorkspacePath, workspacePathForResource } from '@deepseek-ai/dsh-client-runtime/client'
+import { downloadWorkspaceFile, resolveWorkspacePath, workspacePathForResource } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 // Type-only: the ctx.settingsScope Context merge (the developerTools member
 // supplies the changed-files gate). Cross-plugin collaboration goes through
@@ -66,6 +66,7 @@ export function apply(ctx: ClientContext): void {
         const transport = transportFor(sessionId)
         return {
           isLoopback: transport === connection && transport.isLoopback,
+          openWorkspaceFiles: () => { ctx.sidebarRight.openTabIn(sessionId, 'files') },
           hooks: { hostDescription: transport.hostDescription, showCodeDiff: ctx.settingsScope.developerTools.enabled },
         }
       },
@@ -150,10 +151,32 @@ export function apply(ctx: ClientContext): void {
       summaries.reset(); diffs.reset(); opener.resetHost()
     }
   })
+  const relativeWorkspacePath = (sessionId: SessionId, path: string): string => {
+    const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
+    return workspacePathForResource(cwd, path)
+  }
+  const downloadForSession = (sessionId: SessionId) => (path: string): void => {
+    const target = ctx.sessions.runtimeTargetFor?.(sessionId)
+    void downloadWorkspaceFile(connection, sessionId, relativeWorkspacePath(sessionId, path), target === undefined ? undefined : { target })
+  }
+  const saveForSession = (sessionId: SessionId): ((path: string) => void) | undefined => {
+    const userDocSave = ctx.get('userDocSave')
+    if (userDocSave === undefined) return undefined
+    return (path: string) => {
+      const target = ctx.sessions.runtimeTargetFor?.(sessionId)
+      userDocSave.open({
+        kind: 'workspace-file',
+        sessionId,
+        path: relativeWorkspacePath(sessionId, path),
+        ...(target === undefined ? {} : { runtimeTarget: target }),
+      })
+    }
+  }
   ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
     name: 'conversation.chat.turnTail', id: '@deepseek-ai/dsh-client-ui-deliverables', locale: NS,
     inject: (sessionId): DeliverablesInjected => {
       const { summaries, diffs, opener } = forSession(sessionId)
+      const savePresentedToDocuments = saveForSession(sessionId)
       return {
         hooks: {
           presentedOpen: opener.state, presentedHost: opener.host, presentedApps: opener.apps,
@@ -170,6 +193,8 @@ export function apply(ctx: ClientContext): void {
           if (coordinates.sessionId !== sessionId) throw new Error('Review navigation belongs to another Session')
           ctx.sidebarRight.openSessionResource(sessionId, changesReviewAddress(coordinates), { params: { index } })
         },
+        downloadPresented: downloadForSession(sessionId),
+        ...(savePresentedToDocuments === undefined ? {} : { savePresentedToDocuments }),
       }
     },
   }, DeliverablesTail))
@@ -184,6 +209,7 @@ export function apply(ctx: ClientContext): void {
     name: 'sidebar.right.pane.tab', key: CHANGES_REVIEW_ID, locale: NS, store: createReviewStore(),
     inject: (sessionId): ReviewInjected => {
       const { summaries, diffs, opener } = forSession(sessionId)
+      const saveChangedToDocuments = saveForSession(sessionId)
       return {
         hooks: {
           changesSummary: summaries.state, changesDiff: diffs.state,
@@ -194,6 +220,8 @@ export function apply(ctx: ClientContext): void {
         reloadPresentedHost: () => opener.loadHost(),
         loadPresentedApps: (key, path) => { opener.loadApplications(key, path) },
         openChanged: (id, seq, index, action, path, application) => opener.openChanged(id, seq, index, action, path, application),
+        downloadChanged: downloadForSession(sessionId),
+        ...(saveChangedToDocuments === undefined ? {} : { saveChangedToDocuments }),
       }
     },
   }, ReviewTab))

@@ -109,7 +109,7 @@ it('cancels unpublished creation while the Host is pending and releases standing
     f.release.resolve(undefined)
     await f.ctx.loader.await()
     await f.ctx.fiber.dispose()
-    expect(livePresetMounts(f.ctx.root.fiber)).toEqual([])
+    expect(livePresetMounts(f.ctx[Context.root].fiber)).toEqual([])
   } finally { f.release.resolve(undefined); await result }
 })
 
@@ -130,7 +130,7 @@ it('rejects creation when only the preset registry unloads while its Host depend
     expect(settled.error).toBeInstanceOf(PresetMountError)
     expect(f.ctx.agents.list()).toEqual([])
     expect(f.ctx.sessions.list()).toEqual([])
-    expect(livePresetMounts(f.ctx.root.fiber)).toEqual([])
+    expect(livePresetMounts(f.ctx[Context.root].fiber)).toEqual([])
   } finally { f.release.resolve(undefined); await result }
 })
 
@@ -147,6 +147,6 @@ it.each(['missing', 'failed'] as const)('rejects a genuinely %s Host dependency 
     expect((settled.error as Error).message).toContain('cold-tool (./tool.js): waiting for coldPresetHost')
     expect(f.ctx.agents.list()).toEqual([])
     expect(f.ctx.sessions.list()).toEqual([])
-    expect(livePresetMounts(f.ctx.root.fiber)).toEqual([])
+    expect(livePresetMounts(f.ctx[Context.root].fiber)).toEqual([])
   } finally { f.release.resolve(undefined); await result }
 })

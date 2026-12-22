@@ -31,6 +31,7 @@ import {
   scheduleModelGovernanceRefresh,
 } from './apply-model-governance.ts'
 import type { UserRow } from './auth.ts'
+import { SessionShareError } from './session-shares.ts'
 import { CollaborationDeniedError } from './collaboration.ts'
 import { ORGANIZATION_PROVIDER_PATTERN } from './model-governance.ts'
 import { ModelDiscoveryTimeout, withModelDiscoveryRequest } from './model-discovery-request.ts'
@@ -801,6 +802,7 @@ async function dispatch(
     const lifetime = new AbortController()
     const close = () => { if (!res.writableFinished) lifetime.abort() }
     const unsubscribe = deps.accessMonitor?.subscribe(async subject => {
+      if (subject.documentCatalog === true || subject.shareId !== undefined || subject.sharePolicy === true) return
       if (subject.projectId !== undefined || subject.userId !== undefined && subject.userId !== admin.id) return
       try {
         const current = await deps.users.getById(admin.id)
@@ -2236,6 +2238,83 @@ async function dispatch(
       return true
     }
     return false
+  }
+
+  if (pathname === '/admin/api/session-shares') {
+    if (method !== 'GET') return false
+    if (deps.sessionShares === undefined) { await reply.error(503, 'session-shares-unavailable'); return true }
+    const q = new URL(req.url ?? '/', 'http://x').searchParams
+    const includeInactive = q.get('includeInactive') === '1' || q.get('includeInactive') === 'true'
+    const rawLimit = q.get('limit')
+    const limit = rawLimit === null || rawLimit === '' ? undefined : Number(rawLimit)
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)) {
+      await reply.error(400, 'invalid limit')
+      return true
+    }
+    const [policy, shares] = await Promise.all([
+      deps.sessionShares.getPolicy(),
+      deps.sessionShares.listForAdmin({ includeInactive, ...(limit === undefined ? {} : { limit }) }),
+    ])
+    await reply.json(200, { policy, shares })
+    return true
+  }
+
+  if (pathname === '/admin/api/session-shares/policy') {
+    if (method !== 'PUT') return false
+    if (deps.sessionShares === undefined) { await reply.error(503, 'session-shares-unavailable'); return true }
+    const input = parseObject(body)
+    const patch: import('./session-shares.ts').SessionSharePolicyPatch = {}
+    const boolField = (key: string): boolean | undefined => {
+      if (!Object.hasOwn(input, key) || input[key] === undefined) return undefined
+      if (typeof input[key] !== 'boolean') throw new GatewayInputError(`invalid ${key}`)
+      return input[key]
+    }
+    const intField = (key: string): number | undefined => {
+      if (!Object.hasOwn(input, key) || input[key] === undefined) return undefined
+      if (typeof input[key] !== 'number' || !Number.isSafeInteger(input[key])) throw new GatewayInputError(`invalid ${key}`)
+      return input[key]
+    }
+    const enabled = boolField('enabled')
+    const allowGuestLinks = boolField('allowGuestLinks')
+    const allowPersonalShares = boolField('allowPersonalShares')
+    const allowRwShares = boolField('allowRwShares')
+    const maxTtlSeconds = intField('maxTtlSeconds')
+    const defaultTtlSeconds = intField('defaultTtlSeconds')
+    try {
+      const policy = await deps.sessionShares.updatePolicy(admin.id, {
+        ...patch,
+        ...(enabled === undefined ? {} : { enabled }),
+        ...(allowGuestLinks === undefined ? {} : { allowGuestLinks }),
+        ...(allowPersonalShares === undefined ? {} : { allowPersonalShares }),
+        ...(allowRwShares === undefined ? {} : { allowRwShares }),
+        ...(maxTtlSeconds === undefined ? {} : { maxTtlSeconds }),
+        ...(defaultTtlSeconds === undefined ? {} : { defaultTtlSeconds }),
+      })
+      invalidateAccess?.({ sharePolicy: true })
+      await write('admin.session_shares.policy', { policy })
+      await reply.json(200, { policy })
+      return true
+    } catch (error) {
+      if (error instanceof SessionShareError) { await reply.error(error.status, error.message, error.code); return true }
+      throw error
+    }
+  }
+
+  const shareRevokeMatch = /^\/admin\/api\/session-shares\/([^/]+)\/revoke$/u.exec(pathname)
+  if (shareRevokeMatch !== null) {
+    if (method !== 'POST') return false
+    if (deps.sessionShares === undefined) { await reply.error(503, 'session-shares-unavailable'); return true }
+    const shareId = decodeURIComponent(shareRevokeMatch[1] ?? '')
+    try {
+      const share = await deps.sessionShares.revokeShare(admin, shareId, 'admin')
+      invalidateAccess?.({ shareId: share.id })
+      await write('admin.session_shares.revoke', { shareId: share.id, sessionId: share.sessionId, sharerUserId: share.sharerUserId })
+      await reply.json(200, { share })
+      return true
+    } catch (error) {
+      if (error instanceof SessionShareError) { await reply.error(error.status, error.message, error.code); return true }
+      throw error
+    }
   }
 
   if (pathname === '/admin/api/audit') {

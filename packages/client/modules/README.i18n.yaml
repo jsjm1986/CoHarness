@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/modules/README.md
 document:
-  en: fd39829920be7a2b5c99445f5ea18f5997d481fc
-  zh: df8cf17621090c688b676065052f4ea3ca9aa569
+  en: 796543494476b240927d7b76e17ef4b0d123da24
+  zh: 240493df650579e4aa280f76d33805a8a87a4a34
 /:
   en: 97d39db1617684ea
   zh: de11ba354583a044
@@ -24,8 +24,8 @@ document:
   en: d4a7f865f4593724
   zh: 4313eb8fe9cd5c98
 /deepseek-ai-dsh-client-modules/use-this-package/what-the-browser-loads:
-  en: 641c74fdf8d319ac
-  zh: b55a9b3d4d6aca72
+  en: a2a637c7661eb6b7
+  zh: d4284b8b419c0720
 /deepseek-ai-dsh-client-modules/use-this-package/live-plugin-composition:
   en: 45f006cc0ab76c46
   zh: e0dd97354be8ca30
@@ -33,8 +33,8 @@ document:
   en: f6dd70362766d914
   zh: a81713d6f087065a
 /deepseek-ai-dsh-client-modules/use-this-package/sharing-modules:
-  en: 0aaf0693db8bb203
-  zh: 9f4738cdc6b55c26
+  en: bf6c944c0b4ac145
+  zh: dc00b327e5ee992d
 /deepseek-ai-dsh-client-modules/use-this-package/build-requirements:
   en: c12785c6c80f8bba
   zh: 5ef721868e6f72a4

@@ -4,19 +4,16 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { createRequire } from 'node:module'
 
 const repository = fileURLToPath(new URL('../../../', import.meta.url))
 const artifact = resolve(process.argv[2] ?? repository)
 const moduleAt = (root, relative) => import(pathToFileURL(join(root, relative)).href)
-const [{ Context }, { default: Loader }, { default: Include, applyEntryPatches, entryListSchema }, { loadConfig }, { policyPatchText }] =
+const [{ Context }, { default: Loader }, { default: Include, applyEntryPatches, parseEntryYaml, stringifyEntryYaml }, { loadConfig }, { policyPatchText }] =
   await Promise.all([
     moduleAt(repository, 'vendor/cordis/lib/index.js'), moduleAt(repository, 'vendor/loader/lib/index.js'),
     moduleAt(repository, 'vendor/include/lib/index.js'), moduleAt(artifact, 'gateway/lib/config.js'),
     moduleAt(artifact, 'gateway/lib/launch-stamp.js'),
   ])
-const requireInclude = createRequire(join(repository, 'vendor/include/package.json'))
-const yaml = requireInclude('js-yaml')
 const modules = new Map(await Promise.all([
   ['@deepseek-ai/dsh-typert-registry', repository, 'packages/typert/registry/lib/index.js'],
   ['@deepseek-ai/dsh-remote-desktop-vnc', artifact, 'packages/remote-desktop/remote-desktop-vnc/lib/index.js'],
@@ -25,8 +22,8 @@ const modules = new Map(await Promise.all([
   ['@deepseek-ai/dsh-gateway-execution/desktop-availability', repository, 'packages/context/gateway-execution/lib/desktop-availability.js'],
 ].map(async ([name, root, file]) => [name, await moduleAt(root, file)])))
 const desktopIds = new Set(['remote-desktop-vnc', 'remote-desktop-stream', 'remote-desktop-controller'])
-const webPatch = yaml.load(await readFile(join(repository, 'packages/bundle/web-app/cordis.patch.yml'), 'utf8'), { schema: entryListSchema })
-const webEntries = applyEntryPatches([], webPatch, () => {}).filter(entry => desktopIds.has(entry.id))
+const webPatch = parseEntryYaml(await readFile(join(repository, 'packages/bundle/web-app/cordis.patch.yml'), 'utf8'))
+const webEntries = applyEntryPatches([], webPatch, () => {}).data.filter(entry => desktopIds.has(entry.id))
 assert.equal(webEntries.length, 3)
 const root = await mkdtemp(join(tmpdir(), 'hgw-desktop-profile-'))
 const transcript = []
@@ -37,12 +34,12 @@ try {
     const cfg = loadConfig({ HGW_STATE_ROOT: directory, HGW_DSH_REPO_ROOT: repository, HGW_GUARD_PATCH: 'off', HGW_REMOTE_DESKTOP: mode === 'off' ? 'off' : 'on' })
     const policy = policyPatchText(cfg, { kind: 'user', admin: false, steward: false })
     if (mode === 'off') assert.ok(!policy.includes(cfg.remoteDesktopDir))
-    const patches = yaml.load(policy, { schema: entryListSchema }).filter(patch => desktopIds.has(patch.id))
-    const entries = applyEntryPatches(webEntries, patches, message => { throw new Error(message) })
+    const patches = parseEntryYaml(policy).filter(patch => desktopIds.has(patch.id))
+    const entries = applyEntryPatches(webEntries, patches, message => { throw new Error(message) }).data
     entries.push({ id: 'typert', name: '@deepseek-ai/dsh-typert-registry' },
       { id: 'desktop-availability', name: '@deepseek-ai/dsh-gateway-execution/desktop-availability' })
     const profile = join(directory, 'cordis.yml')
-    await writeFile(profile, yaml.dump(entries))
+    await writeFile(profile, stringifyEntryYaml(entries))
     if (mode === 'on') {
       await mkdir(cfg.remoteDesktopDir)
       await writeFile(join(cfg.remoteDesktopDir, 'endpoints.json'), JSON.stringify({ endpoints: [{ nodeId: 'external', host: '127.0.0.1', port: 5900 }] }))

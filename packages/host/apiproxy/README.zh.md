@@ -33,6 +33,8 @@ Host 的受管 HTTP 媒体读取沿用相同的会话和目录检查，并在返
 
 `workspaceFiles.renderOffice` 复用文件域的授权、相对路径及版本检查。内容权限探测在查询转换缓存前执行；队列准入后进行有界字节窗口读取，返回前再次核验源文件和权限。结果包含 PDF、缺失字体及转换代次，不暴露 Host 路径或引擎诊断。转换限制由 [Office 提供方](../../document/office-kit/README.zh.md)负责。
 
+`GET`/`HEAD /api/workspaceFiles.download` 与 `POST /api/workspaceFiles.upload` 通过相同的 Session 授权、规范路径包含、符号链接与 `workspace-files/authorize` 校验以流式传输工作区相对文件，不在 RPC JSON 中完整缓冲载荷。`HEAD` 在浏览器开始下载前核验权限与元数据，`POST` 要求 Session 写权限并拒绝目录穿越或符号链接逃逸。`nativeOpen` 拒绝非受信任远程请求，且 `host.describe.canOpenPath` 在非回环请求下返回 `false`。
+
 现有 Host 流以 `host/workspace-file-changed` 交付已授权的 Agent 观察，不执行 OS 文件监视。该文件 API 不传输 provider 路径或 `FsTargetKey`。`ApiTransportError.status` 保留 HTTP 401/403/429/503 状态，与 RPC 文件错误分开，且不读取错误响应正文。 Fetch 客户端请求取消被拒绝的响应，但不等待取消确认；HTTP 和流开启回调的失败仍是主要错误，传输所有者继续负责关闭连接。
 
 恢复的历史在 Session 摘要和历史页中携带 `executionRestriction: 'recovery-read-only'`，物理历史传输编码也保留该字段。读取不会挂载历史记录的 Preset。针对保留身份的创建、发送和分叉请求返回相同的类型化拒绝；客户端保留目标与草稿，并提供新建对话入口。现有账号和 Session 权限继续生效。
@@ -128,7 +130,7 @@ Mux 与 Host stream 仅合并尚未完成的授权请求。每批发布都会复
 
 已挂接的会话仍在运行时，如果对话尾页截断了最近两轮，响应可携带 `projections.historyContext`。本轮提问可携带长度受限的 `rpcId`，用于匹配本地回显。Host 在获准读取的事件快照中按序号最多查找三条消息。每条预览包含事件序号和最多 240 个 Unicode 码点的纯文本。注入的输入、推理块、工具调用和中断的回答不进入预览。列表、实时投影帧和更早的页面不携带预览。Fetch 客户端通过 `responseBytes` 提供解码后的响应正文字节数，供本地分页使用。Fetch 在预览消失的分界点两侧计算完整响应大小。如果文本本身已超出剩余预算，可跳过对该条被舍弃记录的编码。
 
-`session.history` 的尾页（不带 `beforeSeq`）可携带 `projections` 块，记录 `ctx.sessionProjections`（`@deepseek-ai/dsh-session-projection`）中各个客户端可见单元的水位线快照。`asOfSeq` 是这些值共同反映到的最后一个事件 seq（空日志为 `-1`）。网关订阅注册表的变更流，发送包含 `{sessionId, key, value, seq}` 的 `session/projection` mux 帧。每个单元在注册表中校验自己的视图，客户端保留 seq 最大的值。同一 Session 的多个 `contextBreakdown` 值在 mux 队列中等待时，只发送最新的待发送值，并按它原本的发布位置与持久化事件一起按序发送。更早的历史页省略该块，两个投影入口均需挂载注册表。网关的 `sessionListMetadata` 单元为 `session.list` 记录非空内容和最新真人 prompt 的时间。注册表和 attachments 服务同时挂载时，网关的 `imageLimits` 单元通过基线公开 prompt 准入限制，供客户端在提交前显示并执行这些限制。
+`session.history` 的尾页（不带 `beforeSeq`）可携带 `projections` 块，记录 `ctx.sessionProjections`（`@deepseek-ai/dsh-session-projection`）中各个客户端可见单元的水位线快照。`asOfSeq` 是这些值共同反映到的最后一个事件 seq（空日志为 `-1`）。网关订阅注册表的变更流，发送包含 `{sessionId, key, value, seq}` 的 `session/projection` mux 帧，并将客户端可见单元的注册集变化合并为 host 流上的 `host/projections-changed` 帧，使客户端在热启停插件后刷新投影基线。每个单元在注册表中校验自己的视图，客户端保留 seq 最大的值。同一 Session 的多个 `contextBreakdown` 值在 mux 队列中等待时，只发送最新的待发送值，并按它原本的发布位置与持久化事件一起按序发送。更早的历史页省略该块，两个投影入口均需挂载注册表。网关的 `sessionListMetadata` 单元为 `session.list` 记录非空内容和最新真人 prompt 的时间。注册表和 attachments 服务同时挂载时，网关的 `imageLimits` 单元通过基线公开 prompt 准入限制，供客户端在提交前显示并执行这些限制。
 
 批量追加在最后一个事件序号发布投影变化。直接调用和远程响应都只包含完整视图。已停止的单元、宿主错误和逐键进度元数据均不进入协议。派生会在发布子会话前核对所选前缀中已存储的部分。
 
@@ -136,7 +138,7 @@ Mux 与 Host stream 仅合并尚未完成的授权请求。每批发布都会复
 
 会话标题与其他所有领域一样搭乘这对通用投影机制——历史尾页的 `projections` 块外加 `title` 键下的 `session/projection` 帧。标题不会加入 `session.list`；冷会话在其中仍只有元数据，直到打开或恢复操作附加其日志。`session.rename` 接受用户显式标题（冷会话先恢复），委托给 `ctx.sessionTitle.rename`——被接受的 `session/title` 事件将标题钉住、不再被自动生成覆盖——并返回规范化后的标题及其事件 seq，让 client 在推送帧到达前就结算自己的 `title` 投影格；规范化后为空的标题返回 `title-invalid`。`session.rename` 的可选标记 `preserveForkNumber` 为自动生成的分支编号预留空间。编号本身超限时返回 `title-invalid`。重命名会等待会话的写入检查点。检查点失败时，内存保留已接受的标题，调用方会收到保存未确认的提示。
 
-`session.fork` 将可选事件锚点映射到该锚点处或其后的首个 `turn/end`，使消息操作可包含该消息所在的完整轮次。锚点省略或超过末尾时，选择最后一个已完成轮次；若锚点已在日志中，而其所在轮次仍开放，则返回 `fork-unavailable`，不会向较早位置裁剪。发布后的子会话会先继承源会话的种子历史、cwd、日志中最新的 `ModelSelection` 及谱系，再加入源 Workspace。如果附加到 Workspace 失败，`workspace-attach-failed` 会携带已发布的子会话 id，供客户端对账。[SessionStore fork 决策](../../../.agents/notes/implemented/feature/2026-06-30-session-store-fork-api.zh.md)记录了为何锚点要映射到该 `turn/end`。
+`session.fork` 将可选事件锚点映射到该锚点处或其后的首个 `turn/end`，使消息操作可包含该消息所在的完整轮次。锚点省略或超过末尾时，选择最后一个已完成轮次；若锚点已在日志中，而其所在轮次仍开放，则返回 `fork-unavailable`，不会向较早位置裁剪。发布后的子会话会先继承源会话的种子历史、cwd、日志中最新的 `ModelSelection` 及谱系，再加入源 Workspace。在协作授权下，Host 会在返回前刷盘子会话持久化以保证随后的读取可见已持久化行，并在挂载 `ctx.sessionProjections` 时随响应携带子会话的列表级 `projections` 块，使客户端无需竞态等待 mux 帧即可识别 `sideConversation` 等子会话投影。如果附加到 Workspace 失败，`workspace-attach-failed` 会携带已发布的子会话 id，供客户端对账。[SessionStore fork 决策](../../../.agents/notes/implemented/feature/2026-06-30-session-store-fork-api.zh.md)记录了为何锚点要映射到该 `turn/end`。
 
 Host 用 `promptReceiptLookupTimeoutMs`（默认 30,000 毫秒）限制 `session.promptStatus` 对归档回执的扫描时间。存储未在该时限内返回时，响应为 `prompt-durability-unavailable`。只有扫描到归档输入历史末尾时才返回 `unknown`。
 

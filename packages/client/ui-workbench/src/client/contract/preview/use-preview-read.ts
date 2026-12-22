@@ -29,6 +29,10 @@ export interface WorkspacePreviewActionLabels {
   reloadFailed: string
   requestFailed: string
   requestFailedRetained: string
+  download?: string
+  downloading?: string
+  downloadFailed?: string
+  saveToDocuments?: string
 }
 
 /** The read state and commands a preview derives from the shared lifecycle. */

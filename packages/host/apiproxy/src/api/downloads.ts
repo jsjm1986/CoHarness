@@ -15,6 +15,14 @@ export interface WorkspaceMedia {
   readonly bytes?: Uint8Array
 }
 
+/** Metadata returned after uploading one file into a Session workspace. */
+export interface WorkspaceFileUploadResult {
+  readonly path: string
+  readonly name: string
+  readonly bytes: number
+  readonly version: string
+}
+
 /** Host-only download surfaces (no wire envelope; absent from IApiClient). */
 export interface DownloadsApi {
   /**
@@ -27,6 +35,32 @@ export interface DownloadsApi {
     request: { sessionId: SessionId; path: string; head: boolean; maxBytes: number },
     signal: AbortSignal,
   ): Promise<RpcResult<WorkspaceMedia>>
+  /**
+   * Stream one regular Workspace file as an attachment response.
+   * @param request - the Session, Workspace-relative path, and whether this is a HEAD preflight.
+   * @param signal - cancellation for authorization and chunked reads.
+   * @returns the attachment response or an HTTP status refusal.
+   */
+  workspaceFile?(
+    request: { sessionId: SessionId; path: string; head?: boolean },
+    signal: AbortSignal,
+  ): Promise<Response>
+  /**
+   * Store one uploaded file inside an authorized Session workspace directory.
+   * @param request - target Session, Workspace-relative directory, requested filename, and raw body stream.
+   * @param signal - cancellation for authorization, body intake, and atomic write.
+   * @returns 201 JSON metadata ({@link WorkspaceFileUploadResult}) or an HTTP status refusal.
+   */
+  workspaceFileUpload?(
+    request: {
+      sessionId: SessionId
+      directory: string
+      name: string
+      body: ReadableStream<Uint8Array> | null
+      contentLength?: number
+    },
+    signal: AbortSignal,
+  ): Promise<Response>
   /**
    * Stream one session-log ZIP — the root artifact verbatim plus each subagent
    * descendant's — as an attachment response. The carrier's GET route answers

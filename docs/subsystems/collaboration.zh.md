@@ -411,6 +411,16 @@ Host `ctx.connection` shape consumed by transport-independent adapters.
 
 ```ts cordis-catalog
 /**
+ * Evaluate Connection's Host/Origin browser-trust fence for one HTTP or
+ * upgrade request without running browser authentication. Plugins serving
+ * routes outside `/api` use this check instead of reading private trust
+ * configuration.
+ * @param request - request headers from the incoming HTTP or upgrade request.
+ * @returns true when the request's Host and Origin satisfy the active fence.
+ */
+isTrustedRequest(request: ConnectionIndexRequest): boolean
+
+/**
  * Apply Connection's Host/Origin fence and browser authentication to one
  * `/api` request. Registered `loopback` subtrees and endpoints keep their
  * machine-caller fence as the complete admission.

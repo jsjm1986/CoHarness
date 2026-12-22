@@ -1,5 +1,5 @@
 /** Application-owned launch identity survives replacement of the transport implementation. */
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { KeyObject } from 'node:crypto'
 import type { GatewayRuntimeCredential } from './index.ts'
 
@@ -22,7 +22,7 @@ interface LaunchAuthorityContext extends Context {
  * @returns the same application-owned authority across provider and module replacement.
  */
 export function launchAuthorityOf(ctx: Context, read: () => LaunchAuthority): LaunchAuthority {
-  const root = ctx.root as LaunchAuthorityContext
+  const root = ctx[Context.root] as LaunchAuthorityContext
   const existing = root[LAUNCH_AUTHORITY]
   if (existing !== undefined) return existing
   const authority = read()

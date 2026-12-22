@@ -751,6 +751,8 @@ printf '%s\n' "$*" > "$CAPTURE"
     'gateway/deploy/postgres/migrations/161_verification_hosts.sql',
     'gateway/deploy/postgres/migrations/162_account_coding_view.sql',
     'gateway/deploy/postgres/migrations/163_account_thread_messages.sql',
+    'gateway/deploy/postgres/migrations/164_document_catalog_invalidation_scope.sql',
+    'gateway/deploy/postgres/migrations/165_session_shares.sql',
     'gateway/lib/thread-messages.js',
     'gateway/deploy/node-content/migrations/019_project_decisions.sql',
     'gateway/deploy/node-content/migrations/020_retryable_project_decisions.sql',

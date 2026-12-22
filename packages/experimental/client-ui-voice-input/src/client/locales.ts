@@ -119,6 +119,7 @@ export const zh = {
   readinessFailed: '读取语音服务状态失败：{message}',
   failed: '语音识别失败：{message}',
   unavailable: '当前浏览器不支持录音，请使用支持麦克风的浏览器。',
+  insecureContext: '远程网页访问需要 HTTPS 安全连接才能使用麦克风，请通过 HTTPS 访问或联系管理员配置证书。',
   permission: '麦克风权限未开启，请在浏览器和系统设置中允许访问。',
   tooLarge: '录音超过服务限制，请缩短录音后重试。',
 } as const
@@ -242,6 +243,7 @@ export const en: Record<VoiceKey, string> = {
   readinessFailed: 'Could not read speech service status: {message}',
   failed: 'Speech recognition failed: {message}',
   unavailable: 'This browser cannot record audio. Use a browser with microphone support.',
+  insecureContext: 'Microphone access over a remote Web connection requires HTTPS. Open this site over HTTPS or ask an administrator to enable TLS.',
   permission: 'Microphone access is disabled. Allow it in your browser and system settings.',
   tooLarge: 'The recording exceeds the service limit. Try a shorter recording.',
 }

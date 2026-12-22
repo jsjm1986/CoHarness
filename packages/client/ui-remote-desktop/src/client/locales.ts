@@ -31,6 +31,11 @@ export const zh = {
   connectTitle: '连接远程桌面', connectDescription: '选择一个已授权的目标',
   targetsLoading: '正在读取已授权的目标…', targetsEmpty: '暂无可用目标，请联系管理员开通。',
   targetsFailed: '无法读取授权目标，请稍后重试。', recording: '录制',
+  screenshot: '截屏', screenshotDownload: '下载截屏 (.png)', screenshotSave: '保存截屏到我的文档',
+  screenshotFailed: '未能获取桌面画面，请稍后重试',
+  clipboard: '剪贴板', clipboardPlaceholder: '输入要发送到远程桌面的文本…', clipboardSend: '发送到远端',
+  clipboardReceived: '远端剪贴板', clipboardEmpty: '尚未收到远端剪贴板内容',
+  clipboardCopy: '复制', clipboardCopied: '已复制', clipboardClose: '关闭剪贴板',
 } satisfies Record<string, string>
 
 /** English remote-desktop copy. */
@@ -57,4 +62,9 @@ export const en = {
   connectTitle: 'Connect to a remote desktop', connectDescription: 'Pick an authorized target',
   targetsLoading: 'Reading your authorized targets…', targetsEmpty: 'No targets available; ask an administrator.',
   targetsFailed: 'Could not read your authorized targets; retry later.', recording: 'Recording',
+  screenshot: 'Screenshot', screenshotDownload: 'Download screenshot (.png)', screenshotSave: 'Save screenshot to My Documents',
+  screenshotFailed: 'Could not capture the desktop frame; try again',
+  clipboard: 'Clipboard', clipboardPlaceholder: 'Enter text to send to the remote desktop…', clipboardSend: 'Send to remote',
+  clipboardReceived: 'Remote clipboard', clipboardEmpty: 'No remote clipboard text received yet',
+  clipboardCopy: 'Copy', clipboardCopied: 'Copied', clipboardClose: 'Close clipboard',
 } satisfies Record<keyof typeof zh, string>

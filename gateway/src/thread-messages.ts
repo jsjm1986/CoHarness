@@ -87,7 +87,7 @@ interface Credentials {
 }
 
 class Refused extends Error {
-  constructor(readonly status: Status) { super('thread-message-refused') }
+  constructor(readonly status: Status, readonly reason = 'refused') { super('thread-message-refused') }
 }
 
 function addressId(runtimeId: RuntimeId, source: string): string {
@@ -150,15 +150,20 @@ function optedIn(settings?: ThreadMessageSettings): boolean {
 async function writable(deps: ThreadMessageServices, owner: Owner, id: string, shared: boolean): Promise<boolean> {
   const { scope, environment: { id: runtimeId }, user } = owner
   if (scope.kind === 'personal') {
-    if (!await deps.workspace.writablePersonalSession(user.id, runtimeId, id, true)) throw new Refused(404)
+    if (!await deps.workspace.writablePersonalSession(user.id, runtimeId, id, true)) throw new Refused(404, 'personal-session-not-indexed')
     return true
   }
   const [open, access] = await Promise.all([deps.workspace.openProjectSession(runtimeId, id),
     deps.collaboration.access(user.id, runtimeId, id, 'write')])
-  if (!open || access.rootSessionId !== id || access.projectId !== scope.projectId) throw new Refused(404)
-  if (!access.canWrite) throw new Refused(403)
+  const isSubagent = access.isSubagent ?? (access.rootSessionId !== id)
+  if (!open || isSubagent || access.projectId !== scope.projectId) {
+    throw new Refused(404, isSubagent ? 'subagent-session' : 'project-session-unavailable')
+  }
+  if (!access.canWrite) throw new Refused(403, 'project-write-forbidden')
   if (access.creatorUserId === user.id) return true
-  if (!shared || access.visibility !== 'project' || !optedIn(await preferences(deps, access.creatorUserId))) throw new Refused(403)
+  if (!shared || access.visibility !== 'project' || !optedIn(await preferences(deps, access.creatorUserId))) {
+    throw new Refused(403, 'collaborator-not-opted-in')
+  }
   return false
 }
 
@@ -171,8 +176,8 @@ async function profile(deps: ThreadMessageServices, creds: Credentials, input: R
 async function sourceOf(deps: ThreadMessageServices, creds: Credentials, input: Extract<Request, { source: string }>,
   { user, settings }: Pick<Source, 'user' | 'settings'>): Promise<Source> {
   const { target } = creds.subject
-  if (!target.runtimeId) throw new Refused(403)
-  if (!settings.enabled) throw new Refused(403)
+  if (!target.runtimeId) throw new Refused(403, 'missing-runtime-id')
+  if (!settings.enabled) throw new Refused(403, 'thread-messaging-disabled')
   const owner = await resolveOwner(deps, user, target.runtimeId)
   if (owner.scope.kind === 'personal' ? target.kind !== 'user' || target.id !== user.id
     : target.kind !== 'project' || target.id !== owner.scope.projectId) throw new Refused(403)
@@ -241,12 +246,12 @@ async function list(deps: ThreadMessageServices, source: Source, input: Extract<
 
 async function destination(deps: ThreadMessageServices, source: Source, sourceId: string, target: Address): Promise<Owner> {
   const same = target.runtimeId === source.owner.environment.id
-  if (!same && !(source.own && source.settings.crossProject)) throw new Refused(403)
+  if (!same && !(source.own && source.settings.crossProject)) throw new Refused(403, 'cross-project-disabled')
   const owner = same ? source.owner : await resolveOwner(deps, source.user, target.runtimeId)
   await writable(deps, owner, target.sessionId, same && source.settings.collaborators)
   if (owner.scope.kind === 'personal' && !source.settings.crossProject) {
     const peers = await deps.workspace.personalThreadPeers(source.user.id, target.runtimeId, sourceId, [target.sessionId])
-    if (!peers.has(target.sessionId)) throw new Refused(403)
+    if (!peers.has(target.sessionId)) throw new Refused(403, 'peer-workspace-mismatch')
   }
   return owner
 }
@@ -393,6 +398,15 @@ export async function runtimeThreadMessages(deps: ThreadMessageServices, creds: 
     const status = error instanceof Refused || error instanceof ExecutionIdentityError ? error.status
       : error instanceof CollaborationDeniedError ? (error.code === 'conversation-not-found' ? 404 : 403)
       : error instanceof RuntimeCatalogError && error.status !== 413 ? error.status : 503
+    const reason = error instanceof Refused ? error.reason
+      : error instanceof ExecutionIdentityError ? 'execution-identity-error'
+      : error instanceof CollaborationDeniedError ? error.code
+      : error instanceof RuntimeCatalogError ? error.code : 'internal-error'
+    console.warn('[gateway] thread-messages refused:', {
+      status,
+      reason,
+      ...(creds.subject.target.runtimeId === undefined ? {} : { runtimeId: creds.subject.target.runtimeId }),
+    })
     return { status, value: { error: 'thread-message-refused' } }
   }
 }

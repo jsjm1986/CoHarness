@@ -4,9 +4,10 @@ import { z } from 'zod'
 import type { ProjectNameKeyring } from './project-name-keyring.ts'
 import { RESOURCE_160, VERIFICATION_160 } from './postgres/migration-160.ts'
 
-export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 163
+export const GOVERNANCE_REBUILD_SCHEMA_VERSION = 164
 const CODING_VIEW_162_CHECKSUM = '4cc363f4e77fc5d846ffdbc8fa98e20f6090455f1064a26208d8aeadeccd2891'
 const THREAD_MESSAGES_163_CHECKSUM = 'ee0deebabf155d9ac7c6ae5d7b63376b30c597244729e0d7b022de6e1b20c50b'
+const DOCUMENT_CATALOG_INVALIDATION_164_CHECKSUM = '61672f32d0da12e0ddbb1fc5dc0652518d4417ff925003677f215edfc4e7cbc9'
 const dispositions = {safe:'restore-safe',reset:'reset-and-review',node:'node-owned',ephemeral:'ephemeral'} as const
 export type GovernanceColumnDisposition = typeof dispositions[keyof typeof dispositions]
 export interface GovernanceRebuildColumn {name:string;disposition:GovernanceColumnDisposition}
@@ -293,7 +294,8 @@ export function governanceRebuildInventory(version:number,checksum?:string){
     :version===160&&(checksum===undefined||checksum===RESOURCE_160.checksum)?resource160Inventory
     :version===161&&(checksum===undefined||checksum===VERIFICATION_160.checksum)?schema161Inventory
     :version===162&&(checksum===undefined||checksum===CODING_VIEW_162_CHECKSUM)?schema162Inventory
-    :version===163&&(checksum===undefined||checksum===THREAD_MESSAGES_163_CHECKSUM)?currentInventory:undefined
+    :version===163&&(checksum===undefined||checksum===THREAD_MESSAGES_163_CHECKSUM)?currentInventory
+    :version===164&&(checksum===undefined||checksum===DOCUMENT_CATALOG_INVALIDATION_164_CHECKSUM)?currentInventory:undefined
 }
 /** Stable per-column decisions also accompany the encrypted package for administrator review. */
 export const governanceRebuildDispositions = currentInventory.dispositions

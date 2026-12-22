@@ -634,3 +634,43 @@ it('shares release compression across concurrent waiters after one disconnects',
     compress.mockRestore()
   }
 })
+
+it('preserves security headers on cached remote package SVG assets', async () => {
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>')
+  const assetPath = '/plugins/@deepseek-ai/dsh-client-ui-plugin-manager/assets/badge-skill-preview-012345abcdef.svg'
+  const f = await fixture({ remote: true })
+  f.forward.mockImplementation(async (_req, res, _actor, _placement, _generation, delivery) => {
+    const headers = {
+      'content-type': 'image/svg+xml',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "script-src 'none'",
+      etag: '"badge-skill-preview-012345abcdef.svg"',
+      'cache-control': 'private, no-store',
+    }
+    res.writeHead(200, headers)
+    res.end(svg)
+    delivery?.capture?.onComplete({
+      status: 200,
+      contentType: headers['content-type'],
+      freshUntil: Date.now() + 60_000,
+      etag: headers.etag,
+      contentSecurityPolicy: headers['content-security-policy'],
+      xContentTypeOptions: headers['x-content-type-options'],
+      body: svg,
+    })
+    return true
+  })
+  const url = `${f.origin}${assetPath}?dshRuntime=${f.admission.placement.environment.id}`
+  const first = await fetch(url, { headers: f.headers })
+  expect(first.status).toBe(200)
+  expect(await first.text()).toBe(svg.toString('utf8'))
+  expect(first.headers.get('content-security-policy')).toBe("script-src 'none'")
+  expect(first.headers.get('x-content-type-options')).toBe('nosniff')
+
+  const cached = await fetch(url, { headers: f.headers })
+  expect(cached.status).toBe(200)
+  expect(await cached.text()).toBe(svg.toString('utf8'))
+  expect(cached.headers.get('content-security-policy')).toBe("script-src 'none'")
+  expect(cached.headers.get('x-content-type-options')).toBe('nosniff')
+  expect(f.forward).toHaveBeenCalledOnce()
+})

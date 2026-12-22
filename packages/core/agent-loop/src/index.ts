@@ -554,9 +554,9 @@ export class AgentLoop extends Service {
       yield unregisterTurnBoundary
       const unregisterInbox = ctx.sessionProjections.register(inboxProjectionDefinition)
       yield unregisterInbox
-      const releaseRuntimeIdle = ctx.root.on('runtime/idle-release-check', () =>
+      const releaseRuntimeIdle = ctx[Context.root].on('runtime/idle-release-check', () =>
         ownership.hasPendingStartup() || [...idleChecks.values()].some(check => check()) ? 'busy' : undefined, { global: true })
-      const releaseAgentIdle = ctx.root.on('agent/idle-release-check', ({ agent }) =>
+      const releaseAgentIdle = ctx[Context.root].on('agent/idle-release-check', ({ agent }) =>
         idleChecks.get(agent)?.() === true ? 'busy' : undefined, { global: true })
       // Cordis skips later disposers after a rejection; finally still releases projections.
       yield () => ownership.dispose().finally(() => {

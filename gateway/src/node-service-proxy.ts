@@ -43,10 +43,19 @@ export interface NodeServiceProxyDirectory {
     nodeId: RuntimeNodeId; target: 'personal' }): Promise<PersonalReadAdmission | null>
 }
 
-interface Target { nodeId: RuntimeNodeId; runtimeId?: RuntimeId; projectId?: number; resetCookie?: string;
+interface Target { nodeId: RuntimeNodeId; runtimeId?: RuntimeId; projectId?: number; shareId?: string; resetCookie?: string;
   /** Authorized environment and verified scope target, when resolution already ran. */
   environment?: RuntimeCatalogEntry; resolvedTarget?: 'personal' | `project:${number}` }
-interface Active extends Target { userId: number; abort(): void }
+interface Active extends Target { userId: number; documentContent?: boolean; abort(): void }
+
+/** Identify forwarded document byte-transfer paths cancelled on catalog state or ownership changes. */
+function isForwardedDocumentContentPath(pathname: string): boolean {
+  return pathname === '/api/documents/content'
+    || pathname === '/api/documents/scope/content'
+    || pathname === '/api/documents/uploads'
+    || pathname.startsWith('/api/documents/uploads/')
+    || pathname.startsWith('/api/documents/transfer/')
+}
 
 /** A submitted request has no response headers; its remote mutation may already have completed. */
 export class NodeServiceResponseUnknownError extends NodeServiceError {
@@ -157,6 +166,8 @@ export interface RemoteAssetCapture {
     readonly freshUntil: number
     readonly etag?: string
     readonly contentEncoding?: string
+    readonly contentSecurityPolicy?: string
+    readonly xContentTypeOptions?: string
     readonly body: Buffer
   }): void
 }
@@ -216,10 +227,19 @@ export class GatewayNodeServiceProxy {
   invalidate(subject: AccessInvalidationSubject): void {
     // Idle node transports carry no user or project credentials; only node- or
     // organization-scoped invalidations need to drain unused byte connections.
-    if (subject.userId === undefined && subject.projectId === undefined) {
+    if (subject.userId === undefined && subject.projectId === undefined && subject.shareId === undefined && subject.sharePolicy !== true) {
       void this.httpPool.closeIdle(subject.nodeId, true)
     }
     for (const operation of this.active) {
+      if (subject.shareId !== undefined) {
+        if (operation.shareId === subject.shareId) operation.abort()
+        continue
+      }
+      if (subject.sharePolicy === true) {
+        if (operation.shareId !== undefined) operation.abort()
+        continue
+      }
+      if (subject.documentCatalog === true && operation.documentContent !== true) continue
       if (subject.nodeId !== undefined && subject.nodeId !== operation.nodeId) continue
       if (subject.userId !== undefined && subject.userId !== operation.userId) continue
       if (subject.projectId !== undefined && subject.projectId !== operation.projectId) continue
@@ -237,7 +257,7 @@ export class GatewayNodeServiceProxy {
     const runtime = url.searchParams.get('dshRuntime'), node = url.searchParams.get('dshNode')
     // Account-wide requests can reach the entry Gateway before a Runtime is selected.
     if (url.pathname === '/account/api/performance/browser'
-      || /^\/account\/api\/(?:users|preferences|push-devices(?:\/[^/]+)?|workbench\/catalog|invitations(?:\/[^/]+\/accept|\/count)?)$/u.test(url.pathname)
+      || /^\/account\/api\/(?:users|preferences|push-devices(?:\/[^/]+)?|workbench\/catalog|invitations(?:\/[^/]+\/accept|\/count)?|session-shares\/incoming|session-shares\/[^/]+\/revoke)$/u.test(url.pathname)
       || url.pathname === '/account/api/projects' && method === 'GET') return null
     const nodeMetadata = method === 'GET' && (url.pathname === '/account/api/project-metadata' || url.pathname === '/account/api/node-document-overview')
     if ((url.pathname.startsWith('/api/documents') || url.pathname === '/account/api/projects' && method === 'POST' || nodeMetadata) && runtime === null) {
@@ -395,6 +415,51 @@ export class GatewayNodeServiceProxy {
     return this.track(this.forwardSelectedHttp(req, res, { nodeId }, 0))
   }
 
+  /**
+   * Forward one authenticated external shared-session HTTP request to its owning computer.
+   * The owning node independently re-verifies the share grant, cookie, policy, and sharer authority.
+   * @param req - browser HTTP request carrying share cookie or login session.
+   * @param res - browser response.
+   * @param input - verified target node, share grant id, and sharer ownership for revocation scoping.
+   * @returns false when local, or true after forwarding settles.
+   */
+  shareHttp(
+    req: IncomingMessage,
+    res: ServerResponse,
+    input: { nodeId: RuntimeNodeId; runtimeId: RuntimeId; shareId: string; sharerUserId: number; projectId?: number },
+  ): Promise<boolean> {
+    if (input.nodeId === this.directory.localNodeId) return Promise.resolve(false)
+    return this.track(this.forwardSelectedHttp(req, res, {
+      nodeId: input.nodeId,
+      runtimeId: input.runtimeId,
+      shareId: input.shareId,
+      ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+    }, input.sharerUserId))
+  }
+
+  /**
+   * Forward one authenticated external shared-session WebSocket upgrade to its owning computer.
+   * @param req - browser upgrade request carrying share cookie or login session.
+   * @param socket - browser transport.
+   * @param head - upgrade prefix bytes.
+   * @param input - verified target node, share grant id, and sharer ownership for revocation scoping.
+   * @returns false when local, or true after the remote tunnel closes.
+   */
+  shareUpgrade(
+    req: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    input: { nodeId: RuntimeNodeId; runtimeId: RuntimeId; shareId: string; sharerUserId: number; projectId?: number },
+  ): Promise<boolean> {
+    if (input.nodeId === this.directory.localNodeId) return Promise.resolve(false)
+    return this.track(this.forwardSelectedUpgrade(req, socket, head, {
+      nodeId: input.nodeId,
+      runtimeId: input.runtimeId,
+      shareId: input.shareId,
+      ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+    }, input.sharerUserId))
+  }
+
   private async forwardHttp(req: IncomingMessage, res: ServerResponse, actor: UserRow, parsed?: { body: string; runtimeId: RuntimeId },
     onLocal?: (placement: RuntimePlacement) => void): Promise<boolean> {
     const url = new URL(req.url ?? '/', 'http://gateway')
@@ -419,7 +484,13 @@ export class GatewayNodeServiceProxy {
     const owner = new AbortController()
     const signal = AbortSignal.any([owner.signal, this.lifetime.signal])
     const abort = () => { if (!res.writableFinished) owner.abort() }
-    const active: Active = { ...target, userId: typeof actor === 'number' ? actor : actor.id, abort: () => { owner.abort() } }
+    const pathname = new URL(req.url ?? '/', 'http://gateway').pathname
+    const active: Active = {
+      ...target,
+      userId: typeof actor === 'number' ? actor : actor.id,
+      documentContent: isForwardedDocumentContentPath(pathname),
+      abort: () => { owner.abort() },
+    }
     this.active.add(active)
     req.once('aborted', abort); res.once('close', abort)
     if (req.aborted || res.destroyed || res.writableEnded) owner.abort()
@@ -557,12 +628,18 @@ export class GatewayNodeServiceProxy {
           const etag = typeof rawHeaders.etag === 'string' ? rawHeaders.etag : undefined
           const contentEncoding = typeof rawHeaders['content-encoding'] === 'string'
             ? rawHeaders['content-encoding'].trim().toLowerCase() : undefined
+          const contentSecurityPolicy = typeof rawHeaders['content-security-policy'] === 'string'
+            ? rawHeaders['content-security-policy'] : undefined
+          const xContentTypeOptions = typeof rawHeaders['x-content-type-options'] === 'string'
+            ? rawHeaders['x-content-type-options'] : undefined
           capture!.onComplete({
             status,
             contentType,
             freshUntil,
             ...(etag === undefined ? {} : { etag }),
             ...(contentEncoding === undefined ? {} : { contentEncoding }),
+            ...(contentSecurityPolicy === undefined ? {} : { contentSecurityPolicy }),
+            ...(xContentTypeOptions === undefined ? {} : { xContentTypeOptions }),
             body: Buffer.concat(capturedChunks, capturedBytes),
           })
         }
@@ -734,11 +811,15 @@ export class GatewayNodeServiceProxy {
   private async forwardUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, actor: UserRow): Promise<boolean> {
     const target = await this.target(actor, new URL(req.url ?? '/', 'http://gateway'), req.headers.cookie, req.method)
     if (target === null) return false
+    return this.forwardSelectedUpgrade(req, socket, head, target, actor)
+  }
+
+  private async forwardSelectedUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, target: Target, actor: UserRow | number): Promise<boolean> {
     await this.directory.assertNode?.(target.nodeId)
     this.metrics.upgradeTotal += 1
     const owner = new AbortController(), abort = () => { owner.abort() }
     const signal = AbortSignal.any([owner.signal, this.lifetime.signal])
-    const active: Active = { ...target, userId: actor.id, abort }
+    const active: Active = { ...target, userId: typeof actor === 'number' ? actor : actor.id, abort }
     this.active.add(active); socket.once('close', abort)
     if (socket.destroyed) owner.abort()
     let dispose = () => {}
@@ -748,7 +829,7 @@ export class GatewayNodeServiceProxy {
       dispose = lease.destroy
       lease.upgrade()
       signal.throwIfAborted()
-      const assertion = this.forwardIssuer === undefined ? undefined : await this.forwardIssuer(target, actor, forwardRequestOf(req))
+      const assertion = typeof actor === 'number' || this.forwardIssuer === undefined ? undefined : await this.forwardIssuer(target, actor, forwardRequestOf(req))
       signal.throwIfAborted()
       const outgoing = this.outgoing(req, target, lease.agent, true, undefined, assertion)
       dispose = () => { outgoing.destroy(); lease.destroy() }

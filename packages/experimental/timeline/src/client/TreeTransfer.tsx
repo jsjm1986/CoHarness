@@ -16,14 +16,25 @@ export interface TreeTransferActions {
   removeTree: (tree: Tree['id']) => Promise<Extract<UserEditResult, { action: 'remove' }>>
 }
 
+/** Build the serialized checkpoint payload and filename for a task tree. */
+export function buildTreeCheckpoint(
+  tree: Tree,
+  annotations: TimelineView['annotations'],
+  sessionId: string,
+): { readonly fileName: string; readonly content: string } {
+  const content = Checkpoint.fromTree(tree, annotations, Date.now(), sessionId, process.env.DSH_CLIENT_VERSION).toString()
+  const fileName = `${tree.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').slice(0, 80)}.timeline.json`
+  return { fileName, content }
+}
+
 /** Download the acknowledged plan; no model request or host filesystem write is needed. */
 export function exportTree(tree: Tree, annotations: TimelineView['annotations'], sessionId: string): void {
-  const text = Checkpoint.fromTree(tree, annotations, Date.now(), sessionId, process.env.DSH_CLIENT_VERSION).toString()
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+  const { fileName, content } = buildTreeCheckpoint(tree, annotations, sessionId)
+  const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }))
   try {
     const anchor = document.createElement('a')
     anchor.href = url
-    anchor.download = `${tree.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').slice(0, 80)}.timeline.json`
+    anchor.download = fileName
     anchor.click()
   } finally {
     URL.revokeObjectURL(url)

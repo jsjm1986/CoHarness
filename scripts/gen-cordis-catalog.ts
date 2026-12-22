@@ -199,6 +199,7 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   gatewayLaunchPreload: 'optional one-shot launcher handoff documented in packages/context/gateway-runtime/README.md',
   switchWebRuntime: 'document-owned browser navigation callback documented in packages/client/web/README.md',
   recoveryPolicy: 'not a service: optional immutable recovery permission installed before plugin composition — packages/boot/app-boot/README.md owns the boot contract',
+  dshPath: 'not a service: boot-provided root accessor function (typeof dshPath | undefined) for Loader !!js config expressions — packages/boot/app-boot/README.md owns the boot contract',
   invocation: 'not a service: per-call accessor (RemoteInvocation | undefined) the Gateway derives for each Remote call — packages/api/gateway/README.md owns the contract',
   fileUpload: 'client-side browser upload service — packages/client/file-upload/README.md owns the API',
   deepseekAccount: 'optional DeepSeek account lane, unprovided in this distribution — packages/web/web-deepseek-api/README.md owns the optional seam',
@@ -258,6 +259,7 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   sshAuthorization: 'interface-typed optional managed-deployment service (SshAuthorization) — packages/ssh/ssh/README.md owns the API',
   pluginNavigation: 'client-face Plugins-page navigation service — packages/client/ui-plugin-manager/README.md owns the API',
   remoteDesktops: 'client-face remote-desktop accessor (ClientRemoteDesktops) — packages/api/remote-desktop-controller/README.md owns the API',
+  userDocSave: 'client-face Save to My Documents service — packages/client/ui-documents/README.md owns the API',
 }
 
 /**
@@ -1002,6 +1004,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   SessionProjectionStateMap: 'session-projection.md',
   SessionProjectionMap: 'session-projection.md',
   ProjectionChangeListener: 'session-projection.md',
+  ProjectionRegistrationChangeListener: 'session-projection.md',
   ProjectionSnapshot: 'session-projection.md',
   ProjectionCheckpoint: 'session-projection.md',
   DirectoryPickerCapability: 'workspace.md',

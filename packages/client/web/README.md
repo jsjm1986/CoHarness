@@ -15,7 +15,7 @@ The boot page uses plain DOM and local CSS, so client-bundle and plugin-activati
 
 `PLATFORM_MODULES` (src/platform.ts) is the single source of truth for shell-seeded shared modules. Together with `PRELOADED_CLIENT_EXTERNALS`, it defines the implicit external baseline for every dynamic bundle; `dsh.client.external` adds only exact non-baseline requests.
 
-The optional override parameter `seams` forwards the module system's `loadBundle` transport override (`BootSeams`) for environments where external `<script>` execution cannot reach the page context; ordinary browser callers omit it.
+The optional override parameter `seams` forwards the module system's `loadBundle` and `resolveAsset` transport overrides (`BootSeams`) for environments where external `<script>` execution or document-relative asset requests cannot reach the page context; pre-injected `globalThis.__DSH_TRANSPORT__` hooks serve as defaults ahead of ordinary browser requests, while explicit `seams` win.
 
 Sampled browser timings are reported to a Gateway endpoint relative to the document base, so both deferred requests and fallback requests follow the deployment's URL prefix. Resource entries count only when a readable `responseStatus` verifies a 2xx response; entries without one cannot be distinguished from aborted or failed requests and are excluded. Each batch holds up to 64 samples and starts a one-minute delivery window with its first sample. Full batches use a low-priority keepalive request and free space for subsequent samples. If deferred requests are unavailable, a keepalive request also sends partial batches when the window ends or the document is hidden or disposed.
 

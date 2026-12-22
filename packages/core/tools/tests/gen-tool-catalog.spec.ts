@@ -41,7 +41,7 @@ describe('gen-tool-catalog collectToolCatalog', () => {
       'str_replace_editor', 'subagent', 'subagent_oar', 'team_task_create',
       'team_task_get', 'team_task_list', 'team_task_update', 'terminal_close', 'terminal_list',
       'terminal_open', 'terminal_read', 'terminal_send', 'terminal_signal', 'todo_write',
-      'update_goal', 'userdoc_list', 'userdoc_read', 'verify_on_host', 'web_fetch', 'web_search', 'workflow',
+      'update_goal', 'userdoc_list', 'userdoc_read', 'verify_on_host', 'wait_threads', 'web_fetch', 'web_search', 'workflow',
       'working_directory', 'write',
     ])
     // Every tool carries a JSON-Schema `parameters` object (what the model sees).

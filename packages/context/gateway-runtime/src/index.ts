@@ -75,6 +75,17 @@ export type GatewayPrincipalScope =
   | { kind: 'personal' }
   | { kind: 'project'; projectId: number; projectName: string; mode: 'ro' | 'rw'; canManage?: boolean }
 
+/** Single-session time-bounded external share claims attached to one Gateway principal. */
+export interface GatewayShareGrantClaims {
+  readonly shareId: string
+  readonly sessionId: string
+  readonly mode: 'ro' | 'rw'
+  readonly expiresAt: number
+  readonly audience: 'guest' | 'user'
+  readonly actorDisplayName: string
+  readonly actorUserId?: number
+}
+
 /** Validated Gateway assertion claims available for one request. */
 export interface GatewayPrincipalClaims {
   version: 1
@@ -98,6 +109,8 @@ export interface GatewayPrincipalClaims {
   asset?: { method: 'GET' | 'HEAD'; path: string }
   /** Request step for an empty draft in the selected personal Runtime. */
   personalDraft?: 'prepare' | 'admit-input'
+  /** Single-session containment grant for time-bounded external sharing. */
+  share?: GatewayShareGrantClaims
 }
 
 /** Private launch credential delivered through an inherited FD or systemd credential file. */
@@ -415,7 +428,23 @@ export function parseGatewayRuntimeCredential(value: unknown): GatewayRuntimeCre
 const ASSET_PACKAGE = '(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*'
 const ASSET_COMBO_ENTRY = new RegExp(`^${ASSET_PACKAGE}/client\\.js(\\.map)?$`, 'u')
 const ASSET_CHUNK = new RegExp(`^/plugins/${ASSET_PACKAGE}/client\\.[A-Za-z0-9][A-Za-z0-9._-]*\\.js(?:\\.map)?$`, 'u')
+const ASSET_PLUGIN_FILE = new RegExp(`^/plugins/${ASSET_PACKAGE}/assets/(.+)$`, 'u')
+const ASSET_PLUGIN_FILENAME = /^.+-[a-f0-9]{12}\.(?:svg|png|webp|jpe?g|woff2?|ttf|otf)$/iu
 const ASSET_REVISION = /^[a-f0-9]{12}(?:[a-f0-9]{52})?$/u
+
+function isImmutablePluginAssetPath(pathname: string): boolean {
+  const assetPath = ASSET_PLUGIN_FILE.exec(pathname)?.[1]
+  if (assetPath === undefined) return false
+  let last = ''
+  for (const segment of assetPath.split('/')) {
+    if (segment === '') return false
+    let decoded: string
+    try { decoded = decodeURIComponent(segment) } catch { return false }
+    if (decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\')) return false
+    last = decoded
+  }
+  return ASSET_PLUGIN_FILENAME.test(last)
+}
 
 /** Validate the resource protocol at the Runtime process, independently of the Gateway parser. */
 function immutableAssetRequest(method: string, path: string): boolean {
@@ -423,7 +452,8 @@ function immutableAssetRequest(method: string, path: string): boolean {
   const question = path.indexOf('?')
   const pathname = question < 0 ? path : path.slice(0, question)
   const query = question < 0 ? '' : path.slice(question + 1)
-  if (/^\/assets\/(?:(?:langs|fonts)\/)?[^/?%\\]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9.]+$/u.test(pathname)) return query === ''
+  if (/^\/assets\/(?:(?:langs|fonts)\/)?[^/?%\\]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9.]+$/u.test(pathname)
+    || isImmutablePluginAssetPath(pathname)) return query === ''
   if (pathname === '/plugins/combo.js') {
     const match = /^\?([^&]+)&rev=([^&]+)$/u.exec(query)
     const list = match?.[1], revision = match?.[2]
@@ -470,6 +500,21 @@ function principalClaims(value: unknown): GatewayPrincipalClaims {
     || !nonEmptyString(scope.projectName) || (scope.mode !== 'ro' && scope.mode !== 'rw')
     || (scope.canManage !== undefined && typeof scope.canManage !== 'boolean'))) {
     throw new Error('invalid Gateway principal assertion')
+  }
+  if (claims.share !== undefined) {
+    const share = record(claims.share)
+    if (claims.purpose !== undefined || claims.personalDraft !== undefined
+      || share === undefined
+      || !nonEmptyString(share.shareId) || !nonEmptyString(share.sessionId)
+      || (share.mode !== 'ro' && share.mode !== 'rw')
+      || (share.audience !== 'guest' && share.audience !== 'user')
+      || !nonEmptyString(share.actorDisplayName)
+      || typeof share.expiresAt !== 'number' || !Number.isSafeInteger(share.expiresAt)
+      || share.expiresAt <= claims.issuedAt || claims.expiresAt > share.expiresAt
+      || (share.actorUserId !== undefined && !positiveInteger(share.actorUserId))
+      || (scope.kind === 'project' && (scope.canManage === true || scope.mode !== share.mode))) {
+      throw new Error('invalid Gateway share assertion')
+    }
   }
   return value as GatewayPrincipalClaims
 }
@@ -679,7 +724,7 @@ export class GatewayRuntime extends Service {
     this.credentialReadStartUptimeMs = round(process.uptime() * 1000)
     const credentialReadStarted = performance.now()
     const authority = launchAuthorityOf(ctx, () => {
-      const preloaded = ctx.root.get('gatewayLaunchPreload')?.takeCredential()
+      const preloaded = ctx[Context.root].get('gatewayLaunchPreload')?.takeCredential()
       const credential = preloaded !== undefined ? parseGatewayRuntimeCredentialText(preloaded) : readGatewayRuntimeCredential()
       return { credential, publicKey: createPublicKey(credential.principalPublicKey) }
     })
@@ -731,25 +776,25 @@ export class GatewayRuntime extends Service {
         publishWorkspaceCatalog(scope, this, config.workspaceCatalogTimeoutMs ?? 30_000)
       })
     }
-    if (ctx.root.get('modelAccessRequired') !== true) {
-      ctx.root.effect(() => ctx.root.provide('modelAccessRequired', true),
+    if (ctx[Context.root].get('modelAccessRequired') !== true) {
+      ctx[Context.root].effect(() => ctx[Context.root].provide('modelAccessRequired', true),
         'gateway-runtime: managed model authorization')
     }
-    if (ctx.root.get('resourceBudgetRequired') !== true) {
-      ctx.root.effect(() => ctx.root.provide('resourceBudgetRequired', true),
+    if (ctx[Context.root].get('resourceBudgetRequired') !== true) {
+      ctx[Context.root].effect(() => ctx[Context.root].provide('resourceBudgetRequired', true),
         'gateway-runtime: managed resource admission')
     }
-    if (ctx.root.get('executionAuthorityRequired') !== true) {
-      ctx.root.effect(() => ctx.root.provide('executionAuthorityRequired', true),
+    if (ctx[Context.root].get('executionAuthorityRequired') !== true) {
+      ctx[Context.root].effect(() => ctx[Context.root].provide('executionAuthorityRequired', true),
         'gateway-runtime: managed application identity')
     }
-    if (this.identity.kind === 'project' && ctx.root.get('collaborationRequired') !== true) {
-      ctx.root.effect(() => ctx.root.provide('collaborationRequired', true),
+    if (this.identity.kind === 'project' && ctx[Context.root].get('collaborationRequired') !== true) {
+      ctx[Context.root].effect(() => ctx[Context.root].provide('collaborationRequired', true),
         'gateway-runtime: shared project authorization policy')
     }
-    if (this.identity.kind === 'project' && ctx.root.get('webFetchTrustedProxyOrigins') === undefined) {
+    if (this.identity.kind === 'project' && ctx[Context.root].get('webFetchTrustedProxyOrigins') === undefined) {
       const approved = Object.freeze([...(this.credential.trustedWebProxyOrigins ?? [])])
-      ctx.root.effect(() => ctx.root.provide('webFetchTrustedProxyOrigins', approved),
+      ctx[Context.root].effect(() => ctx[Context.root].provide('webFetchTrustedProxyOrigins', approved),
         'gateway-runtime: project Web proxy policy')
     }
     ctx.on('agent/background', (_payload, next) => this.requests.exit(next), { prepend: true })
@@ -965,7 +1010,7 @@ export class GatewayRuntime extends Service {
     try {
       const round = (ms: number): number => Math.round(Math.max(0, ms) * 100) / 100
       const uptimeMs = process.uptime() * 1000
-      const marks = this.ctx.root.get('runtimeStartupMarks')
+      const marks = this.ctx[Context.root].get('runtimeStartupMarks')
       if (marks !== undefined && marks.bootSettledMs === undefined && this.ctx.fiber.state === FiberState.ACTIVE) {
         const onSettled = (): void => {
           if (marks.notifySettled === onSettled) delete marks.notifySettled
@@ -1024,7 +1069,7 @@ export class GatewayRuntime extends Service {
   }
 
   private canReleaseRuntime(): boolean {
-    if (this.ctx.root.fiber.state !== FiberState.ACTIVE || this.ctx.fiber.state !== FiberState.ACTIVE) return false
+    if (this.ctx[Context.root].fiber.state !== FiberState.ACTIVE || this.ctx.fiber.state !== FiberState.ACTIVE) return false
     const agents = this.ctx.get('agents')
     const loader = this.ctx.get('loader')
     if (agents === undefined || loader === undefined) return false

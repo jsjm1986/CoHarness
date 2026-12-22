@@ -8,8 +8,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import * as yaml from 'js-yaml'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
@@ -41,7 +40,7 @@ describe('experimental session-titles bundle', () => {
   })
 
   it('disables the shipped session-title-llm row and inserts its replacement', () => {
-    const parsed = yaml.load(readFileSync(resolve(root, './cordis.patch.yml'), 'utf8'), { schema: entryListSchema })
+    const parsed = parseEntryYaml(readFileSync(resolve(root, './cordis.patch.yml'), 'utf8'))
     expect(parsed).toEqual([
       { id: 'session-title-llm', disabled: true },
       { insert: [

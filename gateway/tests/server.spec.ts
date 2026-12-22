@@ -2529,6 +2529,39 @@ it('checks the explicit project before returning or modifying a conversation wit
   expect(setVisibility).toHaveBeenCalledOnce()
 })
 
+it('invalidates only the collaboration read cache when widening visibility to project, and revokes live access when narrowing to private', async () => {
+  const invalidateAccess = vi.fn()
+  const invalidateCollaborationReadCache = vi.fn()
+  const { deps, base } = await setup({}, { invalidateAccess, invalidateCollaborationReadCache }, undefined, conversationEnvironment)
+  const setVisibility = vi.fn()
+  deps.collaboration = {
+    projectsForUser: () => [],
+    projectForUser: () => ({ projectId: 7, name: 'Shared', path: deps.cfg.projectsRoot, mode: 'rw', administrator: true, canManage: true, uiThemePolicy: 'follow-user' as const }),
+    access: () => ({
+      sessionId: 'conv-vis', rootSessionId: 'conv-vis', projectId: 7, visibility: 'private', creatorUserId: 1,
+      mode: 'rw', canRead: true, canWrite: true, canManage: true,
+    }),
+    listConversations: () => [],
+    readableSessionIds: () => [],
+    setVisibility,
+    claimInteraction: () => false,
+    listActivity: async () => ({ items: [] }),
+  }
+  const cookie = await login(base, 'root-admin', 'pw-12345678')
+  const headers = { cookie, origin: base, 'content-type': 'application/json' }
+  const url = `${base}/account/api/conversations/conv-vis?dshRuntime=${conversationEnvironment.id}&projectId=7`
+
+  expect((await fetch(url, { method: 'PATCH', headers, body: '{"visibility":"project"}' })).status).toBe(204)
+  expect(invalidateCollaborationReadCache).toHaveBeenCalledTimes(1)
+  expect(invalidateCollaborationReadCache).toHaveBeenLastCalledWith({ projectId: 7 })
+  expect(invalidateAccess).not.toHaveBeenCalled()
+
+  expect((await fetch(url, { method: 'PATCH', headers, body: '{"visibility":"private"}' })).status).toBe(204)
+  expect(invalidateCollaborationReadCache).toHaveBeenCalledTimes(2)
+  expect(invalidateAccess).toHaveBeenCalledTimes(1)
+  expect(invalidateAccess).toHaveBeenLastCalledWith({ projectId: 7 })
+})
+
 it('refuses implicit or ambiguous versioned conversation targets before consulting the computer forwarder', async () => {
   const { deps, base } = await setup()
   const cookie = await login(base, 'root-admin', 'pw-12345678')

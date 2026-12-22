@@ -36,6 +36,11 @@ declare module '@deepseek-ai/cordis' {
     /** Cross-plugin navigation to the Plugins panel. */
     pluginNavigation: {
       /**
+       * Open the Plugins panel on the installed plugins list without changing
+       * the current Session.
+       */
+      openList(): void
+      /**
        * Open the Plugins panel without changing the current Session. An
        * absent bundle displays the list after loading.
        * @param packageName - npm package name of the bundle whose details open.
@@ -145,6 +150,11 @@ export function apply(ctx: ClientContext): void {
       if (ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID) instance.actions.setView({ kind: 'list' })
     })
     const disposeNavigation = ctx.reflect.provide('pluginNavigation', {
+      openList: () => {
+        ctx.layout.selectPanel(PANEL_ID)
+        instance.actions.setTab('installed')
+        instance.actions.setView({ kind: 'list' })
+      },
       openItem: (itemId: string) => {
         ctx.layout.selectPanel(PANEL_ID)
         instance.actions.setTab('installed')

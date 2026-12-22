@@ -1293,7 +1293,7 @@
       "sovereignty": "tracked"
     },
     "util/home-paths": {
-      "sovereignty": "tracked"
+      "sovereignty": "adapted"
     },
     "util/http-proxy": {
       "sovereignty": "adapted"

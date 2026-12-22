@@ -25,7 +25,7 @@ import { AccountPreferencesMirror } from './account-scope.ts'
 
 export type {
   SettingsGeneralItemOwnerProps, SettingsHeaderOwnerProps, SettingsOnboardingOwnerProps,
-  SettingsPluginsTabOwnerProps, SettingsSectionOwnerProps, SettingsTriggerOwnerProps,
+  SettingsPluginsTabOwnerProps, SettingsSectionIconOwnerProps, SettingsSectionOwnerProps, SettingsTriggerOwnerProps,
 } from './contract/slots.ts'
 export type { SettingsScopeController, SettingsScopeBinder, SettingsMutationScope } from './settings-scope.ts'
 export type { DeveloperToolsPreference } from './developer-tools.ts'
@@ -67,8 +67,12 @@ export function apply(ctx: ClientContext): void {
   const mirror = new SettingsDescribeMirror(connection.api, rescueModels ? 'memory' : 'host', firstSubscription?.promise)
   const accountMirror = new AccountPreferencesMirror(connection.accountPreferences)
   ctx.effect(() => {
+    const remote = (ctx.get('remote') as ClientContext['remote']).$forTarget()
     const disposers = [
-      (ctx.get('remote') as ClientContext['remote']).$forTarget().$on('settings/document-updated', () => { void mirror.load() }),
+      remote.$on('settings/document-updated', () => { void mirror.load() }),
+      remote.$on('plugin-manager/changed', () => {
+        if (mirror.getSnapshot().status === 'ready') void mirror.load()
+      }),
       ctx.on('connection/reset', () => {
         firstSubscription?.resolve(true)
         void mirror.load()

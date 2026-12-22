@@ -50,7 +50,7 @@ For a person-facing result:
 A gateway-managed Runtime can be idle-released. If the external surface must keep answering until manually stopped, veto idle release while the plugin is mounted:
 
 ```js
-const release = ctx.root.on('runtime/idle-release-check', () => 'busy', { global: true })
+const release = ctx[Symbol.for('cordis.root')].on('runtime/idle-release-check', () => 'busy', { global: true })
 ctx.effect(() => () => { release() })
 ```
 

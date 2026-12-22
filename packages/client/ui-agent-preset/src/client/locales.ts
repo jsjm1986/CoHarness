@@ -18,7 +18,7 @@ export type AgentPresetSettingsKey =
   | 'inUse' | 'noDescription' | 'builtInGroup' | 'customGroup'
   | 'brokenBadge' | 'brokenNoCopy'
   | 'brokenYaml' | 'brokenMissing' | 'brokenUnreadable'
-  | 'composition' | 'cancel' | 'close' | 'retry'
+  | 'composition' | 'copyYaml' | 'copiedYaml' | 'downloadYaml' | 'saveToDocuments' | 'cancel' | 'close' | 'retry'
   | 'copyTitle' | 'copyIntro' | 'create' | 'creating' | 'creatorDraft'
   | 'createPlugin' | 'createPluginDescription' | 'createPluginChecking' | 'createPluginUnavailable' | 'createPluginMissing'
   | 'openLocation' | 'showLocation' | 'revealedPathLabel'
@@ -84,6 +84,10 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   brokenNoCopy: 'A preset that failed to load cannot be duplicated',
   copyOf: 'Copied from',
   composition: 'Composition (agent.cordis.yml)',
+  copyYaml: 'Copy YAML',
+  copiedYaml: 'Copied',
+  downloadYaml: 'Download .yml',
+  saveToDocuments: 'Save to My Documents',
   cancel: 'Cancel',
   close: 'Close',
   retry: 'Retry',
@@ -174,6 +178,10 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   brokenNoCopy: '预设加载失败，不能复制',
   copyOf: '复制自',
   composition: '组装（agent.cordis.yml）',
+  copyYaml: '复制 YAML',
+  copiedYaml: '已复制',
+  downloadYaml: '下载 .yml',
+  saveToDocuments: '保存到我的文档',
   cancel: '取消',
   close: '关闭',
   retry: '重试',

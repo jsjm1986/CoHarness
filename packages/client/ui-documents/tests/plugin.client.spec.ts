@@ -19,7 +19,7 @@ describe('ui-documents apply', () => {
     onTestFinished(async () => { await ctx.fiber.dispose() })
     const firstEditableComposer = createSnapshotStore(false)
     await ctx.plugin(SlotRegistry).await()
-    ctx.provide('locale', { register: vi.fn(() => () => {}) })
+    ctx.provide('locale', { register: vi.fn(() => () => {}), bind: () => (key: string) => key })
     const attachDocument = vi.fn(() => true)
     ctx.provide('sessions', {
       list: { getSnapshot: () => ({ current: 'session-1' }), subscribe: () => () => {} },
@@ -48,6 +48,7 @@ describe('ui-documents apply', () => {
     expect(overlays).toHaveLength(1)
     expect(overlays[0]?.component).toBe(DocumentsOverlay)
     expect(overlays[0]?.options).toMatchObject({ id: 'documents.picker' })
+    expect(ctx.get('userDocSave')).toBeDefined()
     const ref = {
       docId: 'folder/report.pdf', path: '/documents/folder/report.pdf', name: 'report.pdf',
       bytes: 10, mediaType: 'application/pdf', modifiedAt: 1,
@@ -58,6 +59,7 @@ describe('ui-documents apply', () => {
     expect(injected.attachDocument?.(ref, 'session-2' as SessionId)).toBe(true)
     expect(attachDocument).toHaveBeenLastCalledWith('session-2', ref)
     await fiber.dispose()
+    expect(ctx.get('userDocSave')).toBeUndefined()
     expect(ctx.slots.entries('sidebar.footer.action')).toHaveLength(0)
     expect(ctx.slots.entries('shell.overlay')).toHaveLength(0)
   })

@@ -78,7 +78,7 @@ export function apply(ctx: ClientContext): void {
   // The action follows the shared describe mirror, whose owning plugin
   // already refreshes it on document commits and reconnects.
   const documentController = connection.isLoopback
-    ? new SettingsDocumentStore(connection.api, ctx.settingsScope.describe())
+    ? new SettingsDocumentStore(connection.api, ctx.settingsScope.describe(), connection.hostDescription)
     : undefined
   const documentInjected = documentController === undefined
     ? undefined
@@ -93,6 +93,7 @@ export function apply(ctx: ClientContext): void {
   // ledger version moves). Labels may be locale-following thunks, so the cache
   // key includes the locale revision and subscribers ride both sources.
   let rowsVersion = -1
+  let rowsIconVersion = -1
   let rowsRevision = -1
   let rows: readonly SettingsSectionRow[] = []
   let onboardingVersion = -1
@@ -104,26 +105,37 @@ export function apply(ctx: ClientContext): void {
       sections: {
         getSnapshot: () => {
           const version = ctx.slots.getVersion('settings.section')
+          const iconVersion = ctx.slots.getVersion('settings.section.icon')
           const revision = ctx.locale.getSnapshot().revision
-          if (version !== rowsVersion || revision !== rowsRevision) {
+          if (version !== rowsVersion || iconVersion !== rowsIconVersion || revision !== rowsRevision) {
             rowsVersion = version
+            rowsIconVersion = iconVersion
             rowsRevision = revision
+            const iconIds = new Set(
+              ctx.slots.entries('settings.section.icon').map(e => e.options.id).filter((id): id is string => id !== undefined),
+            )
             rows = ctx.slots.entries('settings.section')
-              .map(e => ({
+              .map((e) => {
                 /* v8 ignore next -- list-slot registration requires id (SlotCore rejects an entry without one) */
-                id: e.options.id ?? '',
-                order: e.options.order ?? 0,
-                label: resolveSlotLabel(e.options.label) ?? '',
-              }))
+                const id = e.options.id ?? ''
+                return {
+                  id,
+                  order: e.options.order ?? 0,
+                  label: resolveSlotLabel(e.options.label) ?? '',
+                  ...iconIds.has(id) ? { hasIcon: true } : {},
+                }
+              })
               .sort((a, b) => a.order - b.order)
           }
           return rows
         },
         subscribe: (listener) => {
           const offLedger = ctx.slots.subscribe('settings.section', listener)
+          const offIcons = ctx.slots.subscribe('settings.section.icon', listener)
           const offLocale = ctx.locale.subscribe(listener)
           return () => {
             offLedger()
+            offIcons()
             offLocale()
           }
         },
@@ -179,6 +191,7 @@ export function apply(ctx: ClientContext): void {
         'settings.action': { kind: 'list', scope: 'root' },
         'settings.close': { kind: 'single', scope: 'root' },
         'settings.section': { kind: 'list', scope: 'root' },
+        'settings.section.icon': { kind: 'list', scope: 'root' },
         'settings.onboarding': { kind: 'list', scope: 'root' },
       },
       inject: shellInjected,
@@ -222,6 +235,12 @@ export function apply(ctx: ClientContext): void {
     label: () => t('general.nav'),
     locale: NS,
     children: { 'settings.general.item': { kind: 'list', scope: 'root' } },
+    inject: () => ({
+      exportSettingsJson: () => {
+        const view = ctx.settingsScope.describe().getSnapshot().view
+        return view === undefined ? undefined : `${JSON.stringify(view, null, 2)}\n`
+      },
+    }),
   }, GeneralSection))
   // The page's module system applies no plugin update from another Host release; this dialog offers the reload.
   const releasePromptInjected = (): HostReleasePromptInjected => ({

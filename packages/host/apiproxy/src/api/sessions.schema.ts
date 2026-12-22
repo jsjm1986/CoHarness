@@ -198,10 +198,11 @@ export const sessionForkRequestSchema = z.object({
   atSeq: z.number().int().nonnegative().optional(),
 }) satisfies z.ZodType<Wire<RequestPayload<'session.fork'>>>
 
-/** session.fork response value (the child session id). */
-export const sessionForkValueSchema = z.object({
+/** session.fork response value (the child session id and optional list-level projections). */
+export const sessionForkValueSchema: z.ZodType<Wire<ResponseValue<'session.fork'>>> = z.object({
   sessionId: sessionIdSchema,
-}) satisfies z.ZodType<Wire<ResponseValue<'session.fork'>>>
+  projections: z.lazy(() => sessionProjectionsBlockSchema).optional(),
+})
 
 /** Inclusive seq range of omitted historical chunk runs. */
 export const historyOmittedSpanSchema = z.object({

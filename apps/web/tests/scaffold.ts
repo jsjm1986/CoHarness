@@ -33,8 +33,7 @@ import type { Page } from 'playwright'
 import { expect } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { entryListSchema, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
-import * as yaml from 'js-yaml'
+import { stringifyEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { scrubModelRequestBulk, stabilizeFixtureMessageIds } from '@deepseek-ai/dsh-session-snapshot'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import { assertSessionFixtureVersion, parseSessionFixtureName, parseSnapshotManifest, redactSessionSnapshotIds, sessionFixtureFiles, sessionFixtureName } from '@deepseek-ai/dsh-session-snapshot'
@@ -671,7 +670,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
       version: '1.0.0',
       dsh: { bundle: { patch: 'cordis.patch.yml' } },
     }))
-    await writeFile(join(fixtureDir, 'cordis.patch.yml'), yaml.dump(formDefaults, { schema: entryListSchema }))
+    await writeFile(join(fixtureDir, 'cordis.patch.yml'), stringifyEntryYaml(formDefaults))
     bundles.push(SCAFFOLD_DEFAULTS_BUNDLE)
     dependencies[SCAFFOLD_DEFAULTS_BUNDLE] = `file:${fixtureDir}`
     initProfile(profileDir, bundles)
@@ -1044,9 +1043,18 @@ export async function seedSession(
     : normalized.split(scaffold.workspaceCwd).join(cwd)
   const events = parseSessionLog(realized)
   if (events.length === 0) throw new Error('seed fixture has no events')
-  const last = events[events.length - 1]!
   // An open final turn would be mutated by resume's crash repair on first
-  // open; a committed seed must be a closed recording.
+  // open; a committed seed must be a closed recording (allowing trailing
+  // teardown job/settled records emitted after turn/end during shutdown).
+  let closingIndex = events.length - 1
+  while (
+    closingIndex > 0
+    && String(events[closingIndex]!.type) === 'job/settled'
+    && (events[closingIndex]!.data as { cause?: unknown } | undefined)?.cause === 'teardown'
+  ) {
+    closingIndex--
+  }
+  const last = events[closingIndex]!
   if (last.type !== 'turn/end') throw new Error(`seed fixture must end in turn/end, got ${last.type}`)
   const meta: SessionHeader = {
     version: SESSION_FORMAT_VERSION,

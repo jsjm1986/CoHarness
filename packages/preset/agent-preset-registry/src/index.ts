@@ -24,8 +24,7 @@
 import { stat } from 'node:fs/promises'
 import { Context } from '@deepseek-ai/cordis'
 import { evaluate } from '@deepseek-ai/cordis-plugin-loader'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
-import { dump } from 'js-yaml'
+import { stringifyEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import z from '@deepseek-ai/schemastery'
 import { bindScopeParent, createScope, scopeOf, scopeParentOf, type Scope, type ScopeKey, type ScopeParentBinding } from '@deepseek-ai/dsh-scope'
 // Type-only: resolves the `agent/created` lifecycle event this service watches.
@@ -329,7 +328,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
       // failed evaluation remains conditional rather than becoming enabled.
       return evaluate(this.selfCtx.loader.ctx, expression)
     }
-    const rootFiber = this.ctx.root.fiber
+    const rootFiber = this.ctx[Context.root].fiber
     const result: AgentPresetComposition[] = []
     for (const preset of await this.list()) {
       const identity = {
@@ -796,7 +795,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
     const preset = await this.resolve(id)
     const record = this.declarations.get(preset.id)
     if (record !== undefined) {
-      return dump({ plugins: record.config.plugins }, { schema: entryListSchema })
+      return stringifyEntryYaml({ plugins: record.config.plugins })
     }
     return await readComposition(preset as FileAgentPreset)
   }
@@ -893,7 +892,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
       const mount = standingMountFor(ctx)
       return mount === undefined ? [] : [await report(mount)]
     }
-    const mounts = livePresetMounts(this.ctx.root.fiber).filter(mount => mount.tree !== undefined)
+    const mounts = livePresetMounts(this.ctx[Context.root].fiber).filter(mount => mount.tree !== undefined)
     return await Promise.all(mounts.map(report))
   }
 

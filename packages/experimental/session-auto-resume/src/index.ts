@@ -14,7 +14,7 @@
  * @module @deepseek-ai/dsh-experimental-session-auto-resume
  */
 
-import { Service, type Context } from '@deepseek-ai/cordis'
+import { Service, Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -127,9 +127,9 @@ export default class SessionAutoResume extends TypertRemoteService {
 
   private privateHost(): boolean {
     const { ctx } = this
-    return !this.managed && !isCollaborationRequired(ctx) && !isCollaborationRequired(ctx.root)
+    return !this.managed && !isCollaborationRequired(ctx) && !isCollaborationRequired(ctx[Context.root])
       && ctx.get('executionAuthority') === undefined && ctx.get('executionAuthorityRequired') !== true
-      && ctx.root.get('executionAuthority') === undefined && ctx.root.get('executionAuthorityRequired') !== true
+      && ctx[Context.root].get('executionAuthority') === undefined && ctx[Context.root].get('executionAuthorityRequired') !== true
   }
 
   private readyInput(session: Session): string | undefined {
@@ -163,7 +163,7 @@ export default class SessionAutoResume extends TypertRemoteService {
         || service === 'collaboration' || service === 'collaborationRequired') checkOwnership()
     }
     ctx.on('internal/service', authorityChanged)
-    ctx.effect(() => ctx.root.on('internal/service', authorityChanged), 'session-auto-resume: root ownership')
+    ctx.effect(() => ctx[Context.root].on('internal/service', authorityChanged), 'session-auto-resume: root ownership')
     ctx.on('session/event', (session, event) => { if (this.privateHost()) this.observe(session, event) })
     ctx.on('agent/request', ({ agent }, next) => {
       this.beforeRequest.delete(agent.session)

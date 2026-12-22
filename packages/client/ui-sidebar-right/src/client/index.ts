@@ -210,9 +210,11 @@ export function apply(ctx: ClientContext): void {
           for (const dispose of releases.splice(0)) dispose()
         }
         adoptions.set(sessionId, release)
+        const sessions = ctx.sessions
+        const projectUiPolicy = ctx.projectUiPolicy
         const storageKey = (): string | undefined => sessionPersistenceKey(
-          ctx.sessions, sessionId, connection.hostDescription.getSnapshot()?.executionAuthorityRequired,
-          ctx.projectUiPolicy.getSnapshot().verifiedAccountId,
+          sessions, sessionId, connection.hostDescription.getSnapshot()?.executionAuthorityRequired,
+          projectUiPolicy.getSnapshot().verifiedAccountId,
         )
         let key = storageKey()
         let restoring = false
@@ -252,7 +254,7 @@ export function apply(ctx: ClientContext): void {
           restore()
         }
         releases.push(
-          ctx.projectUiPolicy.subscribe(reconcile), connection.hostDescription.subscribe(reconcile), ctx.sessions.list.subscribe(reconcile),
+          projectUiPolicy.subscribe(reconcile), connection.hostDescription.subscribe(reconcile), sessions.list.subscribe(reconcile),
         )
         return { ...instance, clearPersisted() {
           if (adoptions.get(sessionId) !== release) return

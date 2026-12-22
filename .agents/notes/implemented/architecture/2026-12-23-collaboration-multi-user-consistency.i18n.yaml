@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-23-collaboration-multi-user-consistency.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-23-collaboration-multi-user-consistency.md
+document:
+  en: cfc2c520af29f07ce6f522d397c69a3179cb6a4c
+  zh: b5e31bd0160345bc6c1f0df454d7025f04f17afc
+/agent-note-collaboration-space-multi-user-event-consistency-and-gateway-read-scaling:
+  en: db3ab9d62fa9fc94
+  zh: eb408ae3299e31ba
+/agent-note-collaboration-space-multi-user-event-consistency-and-gateway-read-scaling/problem:
+  en: 5aafa6cfec4811d2
+  zh: 6e92204527cd6169
+/agent-note-collaboration-space-multi-user-event-consistency-and-gateway-read-scaling/decision:
+  en: 29de29d63ed9e583
+  zh: ac0a4e3997265d83
+/agent-note-collaboration-space-multi-user-event-consistency-and-gateway-read-scaling/alternatives-considered:
+  en: b63bf62f830fcd36
+  zh: 80cf885cd754f5e4
+/agent-note-collaboration-space-multi-user-event-consistency-and-gateway-read-scaling/consequences:
+  en: a799d2e077cfc807
+  zh: dfd718e563296fc6

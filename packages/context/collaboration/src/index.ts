@@ -85,6 +85,11 @@ export class CollaborationError extends Error {
 export function collaborationCapabilities(
   participant: CollaborationParticipant,
 ): CollaborationCapabilities {
+  if (participant.share !== undefined) {
+    return participant.share.mode === 'rw'
+      ? { actions: ['read', 'write', 'approve'] }
+      : { actions: ['read'] }
+  }
   const scope = participant.scope
   if (scope.kind === 'personal') return { actions: ['read', 'write', 'approve', 'manage'] }
   if (scope.mode === 'ro') return { actions: ['read'] }
@@ -100,8 +105,8 @@ declare module '@deepseek-ai/cordis' {
 /** Project collaboration Service Definition consumed by host APIs and persistence providers. */
 export abstract class Collaboration extends Service {
   constructor(ctx: Context) {
-    if (ctx.root.get('collaborationRequired') !== true) {
-      ctx.root.effect(() => ctx.root.provide('collaborationRequired', true),
+    if (ctx[Context.root].get('collaborationRequired') !== true) {
+      ctx[Context.root].effect(() => ctx[Context.root].provide('collaborationRequired', true),
         'collaboration: application authorization policy')
     }
     super(ctx, 'collaboration')

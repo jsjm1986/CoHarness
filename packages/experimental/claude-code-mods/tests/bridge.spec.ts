@@ -1019,6 +1019,7 @@ describe('loading diagnostics and configuration', () => {
     )
     expect(h.ctx.claudeCodeMods.mods.map(mod => mod.name)).toEqual(['quiet-mod', 'unserved-mod'])
     await dispose()
+    await dispose()
     expect(h.ctx.claudeCodeMods.mods.map(mod => mod.name)).toEqual(['quiet-mod'])
 
     const fresh = (): Context => {

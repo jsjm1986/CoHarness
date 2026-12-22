@@ -55,7 +55,12 @@ it('forgets unretained grants and never treats an old grant as a new one', async
   expect(replacement.signal.aborted).toBe(false)
 })
 
-it.each([undefined, { claims: { purpose: 'archive-read', expiresAt: Date.now() + 60_000 } }, { claims: { expiresAt: 0 } }])('refuses missing, restricted or expired interactive users (%j)', async (principal) => {
+it.each([
+  undefined,
+  { claims: { purpose: 'archive-read', expiresAt: Date.now() + 60_000 } },
+  { claims: { share: { shareId: 's1', sessionId: 'session-a', mode: 'rw', expiresAt: Date.now() + 60_000, audience: 'guest', actorDisplayName: 'Guest' }, expiresAt: Date.now() + 60_000 } },
+  { claims: { expiresAt: 0 } },
+])('refuses missing, restricted, shared or expired interactive users (%j)', async (principal) => {
   const f = fixture(); f.principal(principal as GatewayRequestPrincipal | undefined)
   await expect(f.policy.authorize(session, f.signal)).rejects.toMatchObject({ code: 'terminal/forbidden' })
   expect(f.request).not.toHaveBeenCalled()

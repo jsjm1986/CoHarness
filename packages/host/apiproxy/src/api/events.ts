@@ -238,6 +238,12 @@ export type HostFrame =
   | { type: 'host/pinned-sessions-changed'; pinnedSessionIds: SessionId[] }
   | { type: 'host/workspace-file-changed'; sessionId: SessionId; path: string; present: boolean; version?: string }
   /**
+   * The set of client-visible session projection units registered on this host
+   * changed (for example after a live plugin enable or disable). Clients
+   * invalidate cached projection baselines and re-read open session tails.
+   */
+  | { type: 'host/projections-changed' }
+  /**
    * One allowlisted host cordis event forwarded verbatim. The allowlist is
    * owned by `@deepseek-ai/dsh-api-remotes` (`API_REMOTE_FORWARDED_EVENTS`),
    * which is also the only control point over what a consumer can receive.

@@ -36,6 +36,13 @@ export const zh = {
   'error.outsideWorkspace': '这个目录在工作区之外，侧栏不会读取它。',
   'error.notDirectory': '这不是一个目录。',
   'error.unavailable': '读取失败：{message}',
+  'action.download': '下载',
+  'action.saveToDocuments': '保存到我的文档',
+  'action.copyPath': '复制相对路径',
+  'action.more': '{name} 的更多操作',
+  'upload.label': '上传文件到工作区',
+  'upload.uploading': '正在上传…',
+  'upload.failed': '上传失败：{message}',
 } satisfies Record<string, string>
 
 /** Files dictionary key union. */
@@ -59,4 +66,11 @@ export const en = {
   'error.outsideWorkspace': 'That directory is outside the workspace, so the sidebar will not read it.',
   'error.notDirectory': 'That is not a directory.',
   'error.unavailable': 'Read failed: {message}',
+  'action.download': 'Download',
+  'action.saveToDocuments': 'Save to My Documents',
+  'action.copyPath': 'Copy relative path',
+  'action.more': 'More actions for {name}',
+  'upload.label': 'Upload file to workspace',
+  'upload.uploading': 'Uploading…',
+  'upload.failed': 'Upload failed: {message}',
 } satisfies Record<SidebarFilesKey, string>

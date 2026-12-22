@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
+import { createSnapshotStore, observeUserDocSave } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -230,6 +230,7 @@ export function apply(ctx: Context): void {
       stopProjection?.()
     }
   }, 'timeline: first task tree')
+  const canSaveToDocuments = observeUserDocSave(ctx)
   ctx.slots.inject('sidebar.right.pane.tab', () =>
     ctx.slots.register(
       {
@@ -238,7 +239,7 @@ export function apply(ctx: Context): void {
         locale: 'timeline',
         store: viewStore,
         inject: (sessionId): PanelInjected => ({
-          hooks: { clock, settings, selection, locale: ctx.locale },
+          hooks: { clock, settings, selection, locale: ctx.locale, canSaveToDocuments },
           consumeSelection: () => {
             if (selection.getSnapshot() === sessionId) selection.set(null)
           },
@@ -247,6 +248,7 @@ export function apply(ctx: Context): void {
           annotate: request => requests.annotate(sessionId, request),
           importTree: request => requests.importTree(sessionId, request),
           removeTree: tree => requests.removeTree(sessionId, tree),
+          saveToDocuments: (source) => { ctx.get('userDocSave')?.open(source) },
         }),
       },
       Panel,
@@ -257,7 +259,7 @@ export function apply(ctx: Context): void {
       {
         name: 'conversation.input.dock',
         id: 'timeline',
-        order: 20,
+        order: 5,
         locale: 'timeline',
         store: viewStore,
         inject: (sessionId): TaskDockInjected => ({

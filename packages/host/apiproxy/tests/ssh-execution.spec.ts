@@ -134,7 +134,7 @@ describe('ensureSshRealm', () => {
     ])
     const { ctx, scopeCtx } = await realmHost(grants)
     const { hooks, presets } = roster()
-    const before = ctx.root[Context.isolate]['fs']
+    const before = ctx[Context.root][Context.isolate]['fs']
 
     ensureSshRealm(presets as never, 'ssh-target/7/u9', 7)
     await hooks.get('ssh-target/7/u9')!(scopeCtx)
@@ -143,7 +143,7 @@ describe('ensureSshRealm', () => {
       expect(scopeCtx[Context.isolate][name]).not.toBe(before)
     }
     // The host realm's labels are untouched.
-    expect(ctx.root[Context.isolate]['fs']).toBe(before)
+    expect(ctx[Context.root][Context.isolate]['fs']).toBe(before)
   })
 
   it('fails closed when the runtime provides no sshAuthorization', async () => {

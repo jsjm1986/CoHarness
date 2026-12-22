@@ -1,6 +1,6 @@
 /** Shared preview actions retain document geometry during stream recovery and HTTP request failure. */
-import { useId, type ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useId, useState, type ReactNode } from 'react'
+import { Button, IconBrowseOutline16, IconDownloadOutline16 } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './Workbench.module.css'
 import type { WorkspacePreviewActionLabels } from '../contract/preview/use-preview-read.ts'
 
@@ -9,9 +9,13 @@ import type { WorkspacePreviewActionLabels } from '../contract/preview/use-previ
  * @param props - authorized preview actions, effective failure, loaded-content state, and localized labels.
  * @returns actions and the complete accessible failure, compact beside retained content for connection failures.
  */
-export function WorkspacePreviewActions({ close, reload, disabled, denied, hasContent, failure, message, labels, children }: {
+export function WorkspacePreviewActions({
+  close, reload, onDownload, onSaveToDocuments, disabled, denied, hasContent, failure, message, labels, children,
+}: {
   close: () => void
   reload: () => Promise<void>
+  onDownload?: (() => Promise<boolean>) | undefined
+  onSaveToDocuments?: (() => void) | undefined
   disabled: boolean
   denied: boolean
   hasContent: boolean
@@ -21,12 +25,25 @@ export function WorkspacePreviewActions({ close, reload, disabled, denied, hasCo
   children?: ReactNode
 }): ReactNode {
   const alertId = useId()
+  const [downloading, setDownloading] = useState(false)
+  const [downloadFailed, setDownloadFailed] = useState(false)
   const reconnecting = hasContent && !denied && failure?.code === 'connection-unavailable'
   const requestFailed = failure?.code === 'request-unavailable'
   const compactFailure = hasContent && !denied && (reconnecting || requestFailed)
   const report = reconnecting ? labels.reconnectingNotice
     : requestFailed ? (hasContent && !denied ? labels.requestFailedRetained : labels.requestFailed)
       : message
+  const runDownload = (download: () => Promise<boolean>): void => {
+    setDownloading(true)
+    setDownloadFailed(false)
+    void download().then((ok) => {
+      setDownloadFailed(!ok)
+    }, () => {
+      setDownloadFailed(true)
+    }).finally(() => {
+      setDownloading(false)
+    })
+  }
   return <>
     <div className={css.filePreviewActions}>
       <Button size="sm" onClick={close}>{labels.close}</Button>
@@ -41,8 +58,21 @@ export function WorkspacePreviewActions({ close, reload, disabled, denied, hasCo
           <span>{reconnecting ? labels.reconnecting : requestFailed ? labels.reloadFailed : labels.reload}</span>
         </span>
       </Button>
+      {onDownload !== undefined && labels.download !== undefined && (
+        <Button size="sm" disabled={denied || downloading} data-workspace-preview-download onClick={() => { runDownload(onDownload) }}>
+          <IconDownloadOutline16 size={14} />
+          {downloading ? (labels.downloading ?? labels.download) : labels.download}
+        </Button>
+      )}
+      {onSaveToDocuments !== undefined && labels.saveToDocuments !== undefined && (
+        <Button size="sm" disabled={denied} data-workspace-preview-save onClick={onSaveToDocuments}>
+          <IconBrowseOutline16 size={14} />
+          {labels.saveToDocuments}
+        </Button>
+      )}
       {children}
     </div>
+    {downloadFailed && labels.downloadFailed !== undefined && <p role="alert">{labels.downloadFailed}</p>}
     {report !== undefined && <p id={alertId} role="alert" className={compactFailure ? css.srOnly : undefined}>{report}</p>}
   </>
 }

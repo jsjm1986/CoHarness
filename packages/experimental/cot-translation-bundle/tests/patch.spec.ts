@@ -8,8 +8,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import * as yaml from 'js-yaml'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
@@ -47,7 +46,7 @@ describe('experimental cot-translation bundle', () => {
   })
 
   it('inserts the Translator service and the client UI with anonymous defaults', () => {
-    const parsed = yaml.load(readFileSync(resolve(root, './cordis.patch.yml'), 'utf8'), { schema: entryListSchema })
+    const parsed = parseEntryYaml(readFileSync(resolve(root, './cordis.patch.yml'), 'utf8'))
     expect(parsed).toEqual([
       { insert: [
         { id: 'translator', name: '@deepseek-ai/dsh-experimental-translator' },

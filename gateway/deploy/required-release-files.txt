@@ -183,6 +183,8 @@ gateway/deploy/postgres/migrations/160_resource_diagnostics.sql
 gateway/deploy/postgres/migrations/161_verification_hosts.sql
 gateway/deploy/postgres/migrations/162_account_coding_view.sql
 gateway/deploy/postgres/migrations/163_account_thread_messages.sql
+gateway/deploy/postgres/migrations/164_document_catalog_invalidation_scope.sql
+gateway/deploy/postgres/migrations/165_session_shares.sql
 gateway/deploy/windows/node-agent-task.ps1
 gateway/lib/access-invalidation.js
 gateway/lib/coharness-release.js

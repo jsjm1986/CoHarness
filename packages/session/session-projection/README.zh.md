@@ -32,8 +32,9 @@ kind: "package-reference"
 - `ctx.sessionProjections.register(definition)` 在调用方 fiber 上注册单元。同名键共享一个状态版本，直至最后一位注册者退出。版本冲突时注册失败。
 - `ctx.sessionProjections.onChanged(listener)` 首先发送每个客户端可见单元的首次观测值，此后在原始视图引用发生变化时发送。提前读取不会消耗待发布的通知。
 - `ctx.sessionProjections.onEventChanged(listener)` 在逐键监听器之后按注册顺序汇总变化。一次原子批量追加至多在最后一个序号发布一帧。
+- `ctx.sessionProjections.onRegistrationChanged(listener)` 在客户端可见单元进入或退出活动注册集（引用计数 `0 -> 1` 或 `1 -> 0`）时以 `(key, caller)` 触发。
 
-两种监听器都返回自己的 Cordis disposer，组合 effect 可用 `yield` 确保依赖方清理结束后再撤回监听器。
+这三种监听器都返回自己的 Cordis disposer，组合 effect 可用 `yield` 确保依赖方清理结束后再撤回监听器。
 - `ctx.sessionProjections.revision`：供读模型缓存使用的单调注册集版本；仅在投影 key 添加或移除时变化，普通值更新不会改变它。
 - `ctx.sessionProjections.stateOf(session, key)` 读取一个已注册单元的当前 host 状态，不计算无关 view。返回值是活的只读引用；调用方不得修改。
 - `ctx.sessionProjections.getProjections(subject, keys?)` 接受会话或只读日志。`snapshot(session)` 读取所有已注册的键。折叠失败会保留最后一次成功的值，`meta[key]` 记录对应序号。只有 `values` 中的键失败才会设置 `error`。通过 `stateOf` 直接读取时会重新抛出该错误。

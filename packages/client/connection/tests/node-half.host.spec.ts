@@ -1155,3 +1155,16 @@ it('keeps the admitted interaction mode bound until ingress unregisters', async 
     expect(routes).toHaveLength(0)
   } finally { await ctx.fiber.dispose() }
 })
+
+it('exposes isTrustedRequest using the configured Host/Origin fence without authentication', async () => {
+  const { connection, dispose } = await mounted({ trustedHosts: ['harness.example.com'] }, undefined, '192.168.1.25')
+  try {
+    expect(connection.isTrustedRequest({ headers: { host: '127.0.0.1:3080' } })).toBe(true)
+    expect(connection.isTrustedRequest({ headers: { host: 'harness.example.com', origin: 'https://harness.example.com' } })).toBe(true)
+    expect(connection.isTrustedRequest({ headers: { host: '192.168.1.25:3080' } })).toBe(true)
+    expect(connection.isTrustedRequest({ headers: { host: 'evil.example.com' } })).toBe(false)
+    expect(connection.isTrustedRequest({ headers: { host: '127.0.0.1:3080', 'sec-fetch-site': 'cross-site' } })).toBe(false)
+  } finally {
+    await dispose()
+  }
+})

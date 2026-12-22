@@ -25,7 +25,9 @@ import type { RuntimeCredentialSubject } from './runtime-api.ts'
 import type { PrincipalScope } from './principal.ts'
 import { forwardRequestMatches, type GatewayForwardClaims, type GatewayForwardSessionCandidate } from './forwarded-principal.ts'
 import { PushRegistrationError, type GatewayPushService, type PushProvider } from './push-notifications.ts'
-import { gateCopy, gateLanguage, loginPage, passwordPage, environmentsPage, handoffAccountChangedPage, waitingPage, runtimeStartFailurePage, TOP_LEVEL_FRAME_POLICY, type RuntimeStartFailureReason, type RuntimeStartRetry } from './html.ts'
+import { gateCopy, gateLanguage, loginPage, passwordPage, environmentsPage, handoffAccountChangedPage, waitingPage, runtimeStartFailurePage, shareLandingPage, TOP_LEVEL_FRAME_POLICY, type RuntimeStartFailureReason, type RuntimeStartRetry } from './html.ts'
+import { isShareAllowedRuntimeRequest } from './proxy.ts'
+import { SHARE_COOKIE, SessionShareError, type AuthenticatedShareSession, type SessionShareAudience, type SessionShareMode } from './session-shares.ts'
 import { RuntimeStartObservations } from './runtime-start-observation.ts'
 import { NodeServiceResponseUnknownError } from './node-service-proxy.ts'
 import { browserReturnPath } from './browser-return.ts'
@@ -169,7 +171,7 @@ export interface GatewayDeps {
     authorize(token: string, input: unknown): Promise<import('./node-access.ts').NodeServiceIdentityLease>
   }
   /** Authenticated forwarding to another computer's existing Gateway, when explicitly enabled. */
-  nodeServiceProxy?: Pick<import('./node-service-proxy.ts').GatewayNodeServiceProxy, 'http' | 'upgrade'> & Partial<Pick<import('./node-service-proxy.ts').GatewayNodeServiceProxy, 'webhook' | 'closeIdle' | 'diagnostics'>>
+  nodeServiceProxy?: Pick<import('./node-service-proxy.ts').GatewayNodeServiceProxy, 'http' | 'upgrade'> & Partial<Pick<import('./node-service-proxy.ts').GatewayNodeServiceProxy, 'webhook' | 'shareHttp' | 'shareUpgrade' | 'closeIdle' | 'diagnostics'>>
   /** Shared process diagnostics; its supplying owner disposes it after all observed listeners close. */
   performance?: GatewayPerformanceObserver
   /** Administrator-only reads from this computer's durable resource coordinator. */
@@ -198,6 +200,8 @@ export interface GatewayDeps {
   documents?: GatewayDocumentCatalogService
   /** Optional organization-wide archived conversation index and lifecycle service. */
   archives?: ConversationArchiveService
+  /** Optional time-bounded external session sharing service; absent in standalone fixtures. */
+  sessionShares?: import('./session-shares.ts').SessionShareService
   /** Optional persistent device registry and multi-provider push delivery service. */
   push?: GatewayPushService
   /** Optional interactive-desktop coordinator; absent where desktop driving is disabled. */
@@ -333,6 +337,74 @@ export function sessionCookie(token: string, cfg: GatewayConfig, clear = false):
 export function scopeCookie(scope: 'personal' | `project:${number}`, cfg: GatewayConfig): string {
   return `${SCOPE_COOKIE}=${scope}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.ceil(cfg.sessionAbsoluteTtlMs / 1000)}`
     + (cfg.secureCookies ? '; Secure' : '')
+}
+
+/**
+ * Format the HttpOnly guest share session cookie capped at the share's expiry.
+ * @param token - issued guest share session token, or empty when clearing.
+ * @param cfg - gateway cookie security policy.
+ * @param expiresAtMs - Unix epoch milliseconds when the share expires.
+ * @param clear - true clears the cookie immediately.
+ * @returns the Set-Cookie header value for `dsh_share_session`.
+ */
+export function shareCookie(token: string, cfg: GatewayConfig, expiresAtMs = 0, clear = false): string {
+  const maxAge = clear ? 0 : Math.max(1, Math.ceil((expiresAtMs - Date.now()) / 1000))
+  return `${SHARE_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`
+    + (cfg.secureCookies ? '; Secure' : '')
+}
+
+function shareTargetOf(authenticated: AuthenticatedShareSession): 'personal' | `project:${number}` {
+  return authenticated.scope.kind === 'project' ? `project:${authenticated.scope.projectId}` : 'personal'
+}
+
+function shareSelectorsMatch(params: URLSearchParams, authenticated: AuthenticatedShareSession): boolean {
+  const runtimes = params.getAll('dshRuntime')
+  if (runtimes.length > 1 || (runtimes.length === 1 && runtimes[0] !== authenticated.runtimeId)) return false
+  const nodes = params.getAll('dshNode')
+  if (nodes.length > 1 || (nodes.length === 1 && nodes[0] !== authenticated.nodeId)) return false
+  const targets = params.getAll('dshTarget')
+  const expectedTarget = shareTargetOf(authenticated)
+  if (targets.length > 1 || (targets.length === 1 && targets[0] !== expectedTarget)) return false
+  return true
+}
+
+function shareRequestContext(
+  authenticated: AuthenticatedShareSession,
+  credential: { readonly guestCookie?: string; readonly loginToken?: string },
+): GatewayRequestContext {
+  const runtime: RuntimeSubject = authenticated.runtime.kind === 'project'
+    ? {
+      kind: 'project',
+      id: authenticated.runtime.id,
+      name: authenticated.runtime.name ?? `project-${String(authenticated.runtime.id)}`,
+      path: authenticated.runtime.path ?? '',
+      runtimeId: authenticated.runtimeId,
+      steward: false,
+    }
+    : {
+      ...authenticated.sharer,
+      runtimeId: authenticated.runtimeId,
+    }
+  return {
+    user: authenticated.sharer,
+    scope: authenticated.scope,
+    runtime,
+    environment: {
+      id: authenticated.runtimeId,
+      nodeId: authenticated.nodeId,
+      nodeName: authenticated.nodeName,
+    },
+    share: {
+      shareId: authenticated.shareId,
+      sessionId: authenticated.sessionId,
+      mode: authenticated.mode,
+      expiresAt: authenticated.expiresAt,
+      audience: authenticated.audience,
+      actorDisplayName: authenticated.actorDisplayName,
+      ...(authenticated.actorUserId === undefined ? {} : { actorUserId: authenticated.actorUserId }),
+    },
+    shareCredential: credential,
+  }
 }
 
 function wantsHtml(req: IncomingMessage): boolean {
@@ -725,6 +797,10 @@ export interface GatewayRequestContext {
   environment?: { id: import('./runtime-catalog.ts').RuntimeId; nodeId: import('./runtime-catalog.ts').RuntimeNodeId; nodeName?: string }
   /** Verified organization access revision already synchronized by the forwarding primary. */
   forwardedAccessRevision?: bigint
+  /** Present only for external time-bounded shared-session traffic; strictly confines authority to one Session. */
+  share?: import('./principal.ts').GatewayShareGrantClaims
+  /** Original share authentication token retained for per-request and WebSocket lease revalidation. */
+  shareCredential?: { readonly guestCookie?: string; readonly loginToken?: string }
 }
 
 export type ProxyHandler = (req: IncomingMessage, res: ServerResponse, context: GatewayRequestContext) => Promise<void>
@@ -864,6 +940,8 @@ export interface GatewayHandlers {
 
   /** Stops affected HTTP responses and WebSockets; new requests authorize normally. */
   invalidateAccess?: GatewayAccessInvalidation
+  /** Clears cached collaboration readability entries without dropping live sockets. */
+  invalidateCollaborationReadCache?: (scope?: { projectId?: number; userId?: number }) => void
   proxy?: ProxyHandler
   /** False leaves the body untouched for ordinary Runtime selection and preparation. */
   readySession?: ReadySessionHandler
@@ -1152,6 +1230,9 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
           send(res,error.status,JSON.stringify({error:error.code}), 'application/json')
         } else if (error instanceof ProjectDecisionError || error instanceof NodeContentUnavailable) {
           send(res, error.status, JSON.stringify({ error: error.code }), 'application/json')
+        } else if (error instanceof SessionShareError) {
+          res.setHeader('cache-control', 'no-store')
+          send(res, error.status, JSON.stringify({ error: error.code, message: error.message }), 'application/json')
         } else if (error instanceof CollaborationDeniedError) {
           send(res, error.code === 'conversation-not-found' ? 404 : 403,
             JSON.stringify({ error: error.code }), 'application/json')
@@ -1169,7 +1250,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         }
       }
       if (!(error instanceof AccessNodeDrainingError) && !(error instanceof BodyTooLargeError) && !(error instanceof RuntimeCapacityError) && !(error instanceof RuntimeCatalogError) && !(error instanceof NodeAccessError)
-        && !(error instanceof NodeServiceError) && !(error instanceof NodeChannelError) && !(error instanceof ComputerAccessError) && !(error instanceof DeploymentTopologyError) && !(error instanceof WebhookEndpointError) && !(error instanceof ProjectDecisionError) && !(error instanceof ResourceCheckoutTimeout) && !(error instanceof PostgresCheckoutQueueFullError)) console.error('[gateway] request failed:', error)
+        && !(error instanceof NodeServiceError) && !(error instanceof NodeChannelError) && !(error instanceof ComputerAccessError) && !(error instanceof DeploymentTopologyError) && !(error instanceof WebhookEndpointError) && !(error instanceof ProjectDecisionError) && !(error instanceof SessionShareError) && !(error instanceof ResourceCheckoutTimeout) && !(error instanceof PostgresCheckoutQueueFullError)) console.error('[gateway] request failed:', error)
     }).finally(() => { writerReleases.get(res)?.(); writerReleases.delete(res) })
   })
   if (cfg.nodeService.preparedReadDelegation === true) server.on('connection', (socket) => {
@@ -1568,6 +1649,302 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       }
     }
 
+    const authenticateShareRequest = async (
+      shareId: string,
+      touchAccess = false,
+    ): Promise<{ authenticated: AuthenticatedShareSession; credential: { guestCookie?: string; loginToken?: string } } | null> => {
+      if (deps.sessionShares === undefined) return null
+      const cookies = parseCookies(req.headers.cookie)
+      const guestCookie = cookies.get(SHARE_COOKIE)
+      const loginToken = cookies.get(SESSION_COOKIE)
+      let loggedInUser: UserRow | undefined
+      if (loginToken !== undefined) {
+        const validated = await timeOperation('authorize', async () => auth.validate(loginToken))
+        if (validated !== null && !validated.mustChangePassword) loggedInUser = validated
+      }
+      const authenticated = await deps.sessionShares.authenticateShare({
+        shareId,
+        ...(guestCookie === undefined ? {} : { guestCookie }),
+        ...(loggedInUser === undefined ? {} : { loggedInUser }),
+        ...(touchAccess ? { touchAccess: true } : {}),
+      })
+      if (authenticated === null) return null
+      return {
+        authenticated,
+        credential: {
+          ...(guestCookie === undefined ? {} : { guestCookie }),
+          ...(loginToken === undefined ? {} : { loginToken }),
+        },
+      }
+    }
+
+    const shareLandingRoute = /^\/s\/([^/]+)(\/redeem)?$/u.exec(pathname)
+    if (shareLandingRoute !== null) {
+      res.setHeader('cache-control', 'no-store')
+      const language = gateLanguage(req.headers.cookie)
+      if (deps.sessionShares === undefined) {
+        send(res, 503, wantsHtml(req) ? shareLandingPage({ status: 'disabled' }, { language }) : '{"error":"session-shares-unavailable"}',
+          wantsHtml(req) ? 'text/html; charset=utf-8' : 'application/json')
+        return
+      }
+      let rawToken: string
+      try {
+        rawToken = decodeURIComponent(shareLandingRoute[1] ?? '')
+      } catch {
+        send(res, 404, wantsHtml(req) ? shareLandingPage({ status: 'not-found' }, { language }) : '{"error":"share-not-found"}',
+          wantsHtml(req) ? 'text/html; charset=utf-8' : 'application/json')
+        return
+      }
+      const isRedeem = shareLandingRoute[2] === '/redeem'
+      const loggedIn = await currentUser(req)
+      const activeUser = loggedIn !== null && !loggedIn.user.mustChangePassword ? loggedIn.user : undefined
+      if (!isRedeem) {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.setHeader('allow', 'GET, HEAD')
+          send(res, 405, '{"error":"method-not-allowed"}', 'application/json')
+          return
+        }
+        const info = await deps.sessionShares.inspectToken(rawToken)
+        const status = info.status === 'active' ? 200 : info.status === 'not-found' ? 404 : 410
+        send(res, status, shareLandingPage(info, {
+          token: rawToken,
+          language,
+          ...(activeUser === undefined ? {} : { loggedInUsername: activeUser.username }),
+        }))
+        return
+      }
+      if (req.method !== 'POST') {
+        res.setHeader('allow', 'POST')
+        send(res, 405, '{"error":"method-not-allowed"}', 'application/json')
+        return
+      }
+      if (!await writesOpen(req, res, pathname)) return
+      const info = await deps.sessionShares.inspectToken(rawToken)
+      if (info.status !== 'active') {
+        const status = info.status === 'not-found' ? 404 : 410
+        if (wantsHtml(req)) {
+          send(res, status, shareLandingPage(info, { token: rawToken, language }))
+        } else {
+          send(res, status, JSON.stringify({ error: `share-${info.status}` }), 'application/json')
+        }
+        return
+      }
+      const rawBody = await readBody(req, 16_384)
+      const contentType = (req.headers['content-type'] ?? '').toLowerCase()
+      let passcode: string | undefined
+      let guestName: string | undefined
+      if (contentType.includes('application/json')) {
+        const parsed = jsonObject(rawBody)
+        passcode = typeof parsed?.passcode === 'string' ? parsed.passcode : undefined
+        guestName = typeof parsed?.guestName === 'string' ? parsed.guestName : undefined
+      } else {
+        const form = new URLSearchParams(rawBody)
+        passcode = form.get('passcode') ?? undefined
+        guestName = form.get('guestName') ?? undefined
+      }
+      if (info.audience === 'guest') {
+        try {
+          const redeemed = await deps.sessionShares.redeemGuest(rawToken, {
+            ...(passcode === undefined ? {} : { passcode }),
+            ...(guestName === undefined ? {} : { guestName }),
+            ip: clientIp(req),
+            ...(typeof req.headers['user-agent'] === 'string' ? { userAgent: req.headers['user-agent'] } : {}),
+          })
+          await audit.write({
+            action: 'session-share.redeem.guest',
+            ip: clientIp(req),
+            detail: JSON.stringify({ shareId: redeemed.shareId }),
+          })
+          redirect(res, redeemed.destinationPath, [shareCookie(redeemed.cookieToken, cfg, redeemed.expiresAt)])
+        } catch (error) {
+          if (error instanceof SessionShareError && wantsHtml(req)) {
+            send(res, error.status, shareLandingPage(info, {
+              token: rawToken,
+              language,
+              error: error.message,
+            }))
+            return
+          }
+          throw error
+        }
+        return
+      }
+      if (activeUser === undefined) {
+        const returnTo = `/s/${encodeURIComponent(rawToken)}`
+        if (wantsHtml(req)) {
+          redirect(res, `/login?returnTo=${encodeURIComponent(returnTo)}`)
+        } else {
+          send(res, 401, '{"error":"unauthorized"}', 'application/json')
+        }
+        return
+      }
+      try {
+        const redeemed = await deps.sessionShares.redeemNamedUser(rawToken, activeUser)
+        await audit.write({
+          userId: activeUser.id,
+          action: 'session-share.redeem.user',
+          ip: clientIp(req),
+          detail: JSON.stringify({ shareId: redeemed.shareId }),
+        })
+        redirect(res, redeemed.destinationPath)
+      } catch (error) {
+        if (error instanceof SessionShareError && wantsHtml(req)) {
+          send(res, error.status, shareLandingPage(info, {
+            token: rawToken,
+            language,
+            loggedInUsername: activeUser.username,
+            error: error.message,
+          }))
+          return
+        }
+        throw error
+      }
+      return
+    }
+
+    if (pathname === '/share/api/leave') {
+      res.setHeader('cache-control', 'no-store')
+      if (req.method !== 'POST') {
+        res.setHeader('allow', 'POST')
+        send(res, 405, '{"error":"method-not-allowed"}', 'application/json')
+        return
+      }
+      req.resume()
+      const guestCookie = parseCookies(req.headers.cookie).get(SHARE_COOKIE)
+      if (guestCookie !== undefined && deps.sessionShares !== undefined) {
+        await deps.sessionShares.revokeGuestCookie(guestCookie)
+      }
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        'cache-control': 'no-store',
+        'set-cookie': shareCookie('', cfg, 0, true),
+      })
+      res.end('{"ok":true}')
+      return
+    }
+
+    if (pathname === '/share/api/context') {
+      res.setHeader('cache-control', 'no-store')
+      if (req.method !== 'GET') {
+        res.setHeader('allow', 'GET')
+        send(res, 405, '{"error":"method-not-allowed"}', 'application/json')
+        return
+      }
+      const shareIds = requestUrl.searchParams.getAll('dshShare')
+      const shareId = shareIds.length === 1 ? shareIds[0] : undefined
+      if (shareId === undefined || !nodeUuidSchema.safeParse(shareId).success) {
+        send(res, 400, '{"error":"invalid-share-id"}', 'application/json')
+        return
+      }
+      if (deps.sessionShares === undefined) {
+        send(res, 503, '{"error":"session-shares-unavailable"}', 'application/json')
+        return
+      }
+      const admitted = await authenticateShareRequest(shareId)
+      if (admitted === null || !shareSelectorsMatch(requestUrl.searchParams, admitted.authenticated)) {
+        send(res, 403, '{"error":"share-expired"}', 'application/json')
+        return
+      }
+      const { authenticated } = admitted
+      res.setHeader('x-dsh-principal-id', String(authenticated.sharer.id))
+      await sendCompressed(req, res, 200, JSON.stringify({
+        share: {
+          shareId: authenticated.shareId,
+          sessionId: authenticated.sessionId,
+          ...(authenticated.sessionTitle === undefined ? {} : { sessionTitle: authenticated.sessionTitle }),
+          ...(authenticated.label === undefined ? {} : { label: authenticated.label }),
+          mode: authenticated.mode,
+          audience: authenticated.audience,
+          expiresAt: new Date(authenticated.expiresAt).toISOString(),
+          sharerDisplayName: authenticated.sharer.displayName,
+          actorDisplayName: authenticated.actorDisplayName,
+          ...(authenticated.actorUserId === undefined ? {} : { actorUserId: authenticated.actorUserId }),
+          runtimeId: authenticated.runtimeId,
+          nodeId: authenticated.nodeId,
+          nodeName: authenticated.nodeName,
+          runtimeKind: authenticated.runtimeKind,
+          ...(authenticated.scope.kind === 'project'
+            ? { projectId: authenticated.scope.projectId, projectName: authenticated.scope.projectName }
+            : {}),
+        },
+        scope: authenticated.scope,
+        environment: {
+          id: authenticated.runtimeId,
+          nodeId: authenticated.nodeId,
+          nodeName: authenticated.nodeName,
+        },
+      }), 'application/json')
+      return
+    }
+
+    if (requestUrl.searchParams.has('dshShare')) {
+      const shareIds = requestUrl.searchParams.getAll('dshShare')
+      const shareId = shareIds.length === 1 ? shareIds[0] : undefined
+      if (shareId === undefined || !nodeUuidSchema.safeParse(shareId).success) {
+        req.resume()
+        send(res, 400, '{"error":"invalid-share-id"}', 'application/json')
+        return
+      }
+      if (deps.sessionShares === undefined) {
+        req.resume()
+        send(res, 503, '{"error":"session-shares-unavailable"}', 'application/json')
+        return
+      }
+      const touchAccess = pathname === '/' || pathname === '/api/session.history'
+      const admitted = await authenticateShareRequest(shareId, touchAccess)
+      if (admitted === null) {
+        req.resume()
+        if (pathname === '/' && wantsHtml(req)) {
+          const cookies = parseCookies(req.headers.cookie)
+          if (cookies.has(SHARE_COOKIE)) res.setHeader('set-cookie', shareCookie('', cfg, 0, true))
+          res.setHeader('cache-control', 'no-store')
+          send(res, 410, shareLandingPage({ status: 'expired' }, { language: gateLanguage(req.headers.cookie) }))
+          return
+        }
+        send(res, 403, '{"error":"share-expired"}', 'application/json')
+        return
+      }
+      const { authenticated, credential } = admitted
+      if (!shareSelectorsMatch(requestUrl.searchParams, authenticated)) {
+        req.resume()
+        send(res, 403, '{"error":"share-scope-mismatch"}', 'application/json')
+        return
+      }
+      if (!isShareAllowedRuntimeRequest(req.method, pathname, authenticated.mode)) {
+        req.resume()
+        send(res, 403, '{"error":"share-forbidden"}', 'application/json')
+        return
+      }
+      if (deps.releaseAssets !== undefined
+        && (pathname.startsWith('/assets/') || pathname === '/favicon.svg' || pathname === '/manifest.webmanifest')
+        && await deps.releaseAssets.serve(req, res, pathname)) return
+      await deps.topology?.assertNode(authenticated.nodeId)
+      if (deps.nodeServiceProxy?.shareHttp !== undefined
+        && authenticated.nodeId !== deps.nodeServiceIdentity?.nodeId) {
+        if (await deps.nodeServiceProxy.shareHttp(req, res, {
+          nodeId: authenticated.nodeId,
+          runtimeId: authenticated.runtimeId,
+          shareId: authenticated.shareId,
+          sharerUserId: authenticated.sharer.id,
+          ...(authenticated.scope.kind === 'project' ? { projectId: authenticated.scope.projectId } : {}),
+        })) return
+      }
+      if (deps.nodeServiceIdentity !== undefined && authenticated.nodeId !== deps.nodeServiceIdentity.nodeId) {
+        req.resume()
+        throw new RuntimeCatalogError(503, 'runtime-catalog/remote-unavailable')
+      }
+      if (!await writesOpen(req, res, pathname)) { req.resume(); return }
+      if (pathname === '/' || pathname === '/api' || pathname.startsWith('/api/')) {
+        res.setHeader('x-dsh-principal-id', String(authenticated.sharer.id))
+      }
+      if (handlers.proxy !== undefined) {
+        await handlers.proxy(req, res, shareRequestContext(authenticated, credential))
+        return
+      }
+      send(res, 503, '{"error":"proxy-not-configured"}', 'application/json')
+      return
+    }
+
     const explicitSession = isExplicitSessionRequest(req.method, pathname)
     const expectedPrincipal = req.headers['x-dsh-expected-principal-id']
     const runtimeRead = typeof expectedPrincipal === 'string' && isReadyRuntimeRead(req.method, requestUrl)
@@ -1604,6 +1981,35 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
 
     const session = await currentUser(req)
     if (session === null) {
+      const guestStaticAsset = (req.method === 'GET' || req.method === 'HEAD')
+        && (pathname.startsWith('/assets/') || pathname.startsWith('/plugins/') || pathname === '/combo' || pathname.startsWith('/combo/') || pathname === '/favicon.svg' || pathname === '/manifest.webmanifest')
+      const guestCookie = guestStaticAsset ? parseCookies(req.headers.cookie).get(SHARE_COOKIE) : undefined
+      if (guestCookie !== undefined && deps.sessionShares !== undefined) {
+        const guestShare = await deps.sessionShares.authenticateGuestCookie(guestCookie)
+        if (guestShare !== null) {
+          if (deps.releaseAssets !== undefined
+            && (pathname.startsWith('/assets/') || pathname === '/favicon.svg' || pathname === '/manifest.webmanifest')
+            && await deps.releaseAssets.serve(req, res, pathname)) return
+          await deps.topology?.assertNode(guestShare.nodeId)
+          if (deps.nodeServiceProxy?.shareHttp !== undefined
+            && guestShare.nodeId !== deps.nodeServiceIdentity?.nodeId) {
+            if (await deps.nodeServiceProxy.shareHttp(req, res, {
+              nodeId: guestShare.nodeId,
+              runtimeId: guestShare.runtimeId,
+              shareId: guestShare.shareId,
+              sharerUserId: guestShare.sharer.id,
+              ...(guestShare.scope.kind === 'project' ? { projectId: guestShare.scope.projectId } : {}),
+            })) return
+          }
+          if (deps.nodeServiceIdentity !== undefined && guestShare.nodeId !== deps.nodeServiceIdentity.nodeId) {
+            throw new RuntimeCatalogError(503, 'runtime-catalog/remote-unavailable')
+          }
+          if (handlers.proxy !== undefined) {
+            await handlers.proxy(req, res, shareRequestContext(guestShare, { guestCookie }))
+            return
+          }
+        }
+      }
       if (wantsHtml(req)) { const returnTo = browserReturnPath(req.url); redirect(res, returnTo === '/' ? '/login' : `/login?returnTo=${encodeURIComponent(returnTo)}`); return }
       send(res, 401, '{"error":"unauthorized"}', 'application/json')
       return
@@ -3431,6 +3837,186 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       return
     }
 
+    if (pathname === '/account/api/session-shares/incoming') {
+      res.setHeader('cache-control', 'no-store')
+      if (req.method !== 'GET') {
+        res.setHeader('allow', 'GET')
+        send(res, 405, '{"error":"method-not-allowed"}', 'application/json')
+        return
+      }
+      if (deps.sessionShares === undefined) {
+        send(res, 200, '{"items":[]}', 'application/json')
+        return
+      }
+      const items = await deps.sessionShares.listIncomingForUser(user)
+      await sendCompressed(req, res, 200, JSON.stringify({ items }), 'application/json')
+      return
+    }
+
+    const shareRevokeRoute = /^\/account\/api\/session-shares\/([^/]+)\/revoke$/u.exec(pathname)
+    if (shareRevokeRoute !== null) {
+      res.setHeader('cache-control', 'no-store')
+      if (req.method !== 'POST') {
+        res.setHeader('allow', 'POST')
+        send(res, 405, '{"error":"method-not-allowed"}', 'application/json')
+        return
+      }
+      if (deps.sessionShares === undefined) {
+        send(res, 503, '{"error":"session-shares-unavailable"}', 'application/json')
+        return
+      }
+      let shareId: string
+      try {
+        shareId = decodeURIComponent(shareRevokeRoute[1] ?? '')
+      } catch {
+        send(res, 400, '{"error":"invalid-share-id"}', 'application/json')
+        return
+      }
+      const revoked = await deps.sessionShares.revokeShare(user, shareId, 'sharer')
+      handlers.invalidateAccess?.({ shareId: revoked.id })
+      await audit.write({
+        userId: user.id,
+        action: 'session-share.revoked',
+        ip: clientIp(req),
+        detail: JSON.stringify({ shareId: revoked.id, runtimeId: revoked.runtimeId, sessionId: revoked.sessionId }),
+      })
+      send(res, 200, JSON.stringify({ share: revoked }), 'application/json')
+      return
+    }
+
+    if (pathname === '/account/api/session-shares/summary') {
+      res.setHeader('cache-control', 'no-store')
+      if (req.method !== 'GET') {
+        res.setHeader('allow', 'GET')
+        send(res, 405, '{"error":"method-not-allowed"}', 'application/json')
+        return
+      }
+      if (deps.sessionShares === undefined) {
+        send(res, 200, JSON.stringify({
+          policy: {
+            enabled: false,
+            allowGuestLinks: false,
+            allowPersonalShares: false,
+            allowRwShares: false,
+            maxTtlSeconds: 86_400,
+            defaultTtlSeconds: 3_600,
+          },
+          sessions: {},
+        }), 'application/json')
+        return
+      }
+      const resolved = await selectedContext()
+      const runtimeId = conversationRuntime(resolved.context)
+      const summary = await deps.sessionShares.listActiveSessionSummary(user, runtimeId)
+      await sendCompressed(req, res, 200, JSON.stringify(summary), 'application/json')
+      return
+    }
+
+    if (pathname === '/account/api/session-shares') {
+      res.setHeader('cache-control', 'no-store')
+      if (deps.sessionShares === undefined) {
+        send(res, 503, '{"error":"session-shares-unavailable"}', 'application/json')
+        return
+      }
+      const resolved = await selectedContext()
+      const runtimeId = conversationRuntime(resolved.context)
+      if (req.method === 'GET') {
+        const sessionId = stringField(selection.get('sessionId'))
+        if (sessionId === undefined || sessionId.length > 512) {
+          send(res, 400, '{"error":"invalid-session-id"}', 'application/json')
+          return
+        }
+        if (resolved.context.scope.kind === 'project') {
+          if (deps.collaboration === undefined) {
+            send(res, 503, '{"error":"collaboration-unavailable"}', 'application/json')
+            return
+          }
+          const access = await deps.collaboration.access(user.id, runtimeId, sessionId, 'read')
+          if (access.projectId !== resolved.context.scope.projectId) {
+            send(res, 404, '{"error":"conversation-not-found"}', 'application/json')
+            return
+          }
+        }
+        const [policy, items] = await Promise.all([
+          deps.sessionShares.getPolicy(),
+          deps.sessionShares.listForSession(user, runtimeId, sessionId),
+        ])
+        await sendCompressed(req, res, 200, JSON.stringify({ policy, items }), 'application/json')
+        return
+      }
+      if (req.method === 'POST') {
+        const input = jsonObject(await readBody(req, 32_768))
+        const sessionId = stringField(input?.sessionId)
+        const audience = input?.audience === 'guest' || input?.audience === 'user' ? input.audience as SessionShareAudience : undefined
+        const mode = input?.mode === 'ro' || input?.mode === 'rw' ? input.mode as SessionShareMode : undefined
+        const ttlSeconds = typeof input?.ttlSeconds === 'number' && Number.isSafeInteger(input.ttlSeconds) ? input.ttlSeconds : undefined
+        const targetUserId = input?.targetUserId === undefined ? undefined
+          : typeof input.targetUserId === 'number' && Number.isSafeInteger(input.targetUserId) ? input.targetUserId : -1
+        const passcode = input?.passcode === undefined ? undefined : typeof input.passcode === 'string' ? input.passcode : null
+        const label = input?.label === undefined ? undefined : typeof input.label === 'string' ? input.label : null
+        const sessionTitle = input?.sessionTitle === undefined ? undefined : typeof input.sessionTitle === 'string' ? input.sessionTitle : null
+        if (sessionId === undefined || sessionId.length > 512 || audience === undefined || mode === undefined
+          || ttlSeconds === undefined || targetUserId === -1 || passcode === null || label === null || sessionTitle === null) {
+          send(res, 400, '{"error":"invalid-share-request"}', 'application/json')
+          return
+        }
+        if (resolved.context.scope.kind === 'project') {
+          if (resolved.context.scope.steward === true) {
+            send(res, 403, '{"error":"share-steward-forbidden"}', 'application/json')
+            return
+          }
+          if (deps.collaboration === undefined) {
+            send(res, 503, '{"error":"collaboration-unavailable"}', 'application/json')
+            return
+          }
+          const access = await deps.collaboration.access(user.id, runtimeId, sessionId, 'manage')
+          if (access.projectId !== resolved.context.scope.projectId) {
+            send(res, 404, '{"error":"conversation-not-found"}', 'application/json')
+            return
+          }
+          if (access.rootSessionId !== sessionId) {
+            send(res, 400, '{"error":"cannot-share-subagent"}', 'application/json')
+            return
+          }
+        }
+        const created = await deps.sessionShares.createShare(user, {
+          runtimeId,
+          runtimeKind: resolved.context.scope.kind === 'project' ? 'project' : 'user',
+          ...(resolved.context.scope.kind === 'project' ? { projectId: resolved.context.scope.projectId } : {}),
+          sessionId,
+          ...(sessionTitle === undefined ? {} : { sessionTitle }),
+          audience,
+          ...(targetUserId === undefined ? {} : { targetUserId }),
+          mode,
+          ttlSeconds,
+          ...(passcode === undefined ? {} : { passcode }),
+          ...(label === undefined ? {} : { label }),
+        })
+        await audit.write({
+          userId: user.id,
+          action: 'session-share.created',
+          ip: clientIp(req),
+          detail: JSON.stringify({
+            shareId: created.share.id,
+            runtimeId,
+            runtimeKind: created.share.runtimeKind,
+            ...(created.share.projectId === undefined ? {} : { projectId: created.share.projectId }),
+            sessionId,
+            audience,
+            ...(targetUserId === undefined ? {} : { targetUserId }),
+            mode,
+            ttlSeconds,
+            expiresAt: created.share.expiresAt,
+          }),
+        })
+        send(res, 201, JSON.stringify(created), 'application/json')
+        return
+      }
+      res.setHeader('allow', 'GET, POST')
+      send(res, 405, '{"error":"method-not-allowed"}', 'application/json')
+      return
+    }
+
     if (pathname === '/account/api/conversations' && req.method === 'GET') {
       const resolved = await selectedContext()
       if (resolved.context.scope.kind !== 'project' || deps.collaboration === undefined) {
@@ -3546,7 +4132,8 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
             send(res, 404, '{"error":"conversation-not-found"}', 'application/json'); return
           }
           await deps.collaboration.setVisibility(user.id, runtimeId, sessionId, body.visibility)
-          handlers.invalidateAccess?.({ projectId: access.projectId })
+          handlers.invalidateCollaborationReadCache?.({ projectId: access.projectId })
+          if (body.visibility === 'private') handlers.invalidateAccess?.({ projectId: access.projectId })
           await audit.write({ userId: user.id, action: 'conversation.visibility',
             detail: JSON.stringify({ sessionId, visibility: body.visibility, projectId: access.projectId }),
             ip: clientIp(req) })
@@ -3651,6 +4238,56 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       const origin = req.headers.origin
       if (origin !== undefined && !cfg.publicOrigins.includes(origin)) { upgradeStatus = 403; socket.destroy(); return }
       if (handlers.upgrade === undefined || !pathname.startsWith('/api')) { socket.destroy(); return }
+      if (requestUrl.searchParams.has('dshShare')) {
+        const shareIds = requestUrl.searchParams.getAll('dshShare')
+        const shareId = shareIds.length === 1 ? shareIds[0] : undefined
+        const eventPath = pathname === '/api/events.mux' || pathname === '/api/events.host'
+        if (!eventPath || shareId === undefined || !nodeUuidSchema.safeParse(shareId).success || deps.sessionShares === undefined) {
+          upgradeStatus = 403
+          const body = '{"error":"share-forbidden"}'
+          socket.end(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
+          return
+        }
+        const cookies = parseCookies(req.headers.cookie)
+        const guestCookie = cookies.get(SHARE_COOKIE)
+        const loginToken = cookies.get(SESSION_COOKIE)
+        let loggedInUser: UserRow | undefined
+        if (loginToken !== undefined) {
+          const validated = await auth.validate(loginToken)
+          if (validated !== null && !validated.mustChangePassword) loggedInUser = validated
+        }
+        const authenticated = await deps.sessionShares.authenticateShare({
+          shareId,
+          ...(guestCookie === undefined ? {} : { guestCookie }),
+          ...(loggedInUser === undefined ? {} : { loggedInUser }),
+        })
+        if (authenticated === null || !shareSelectorsMatch(requestUrl.searchParams, authenticated)) {
+          upgradeStatus = 403
+          const body = '{"error":"share-expired"}'
+          socket.end(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
+          return
+        }
+        await deps.topology?.assertNode(authenticated.nodeId)
+        upgradeStatus = 101
+        if (deps.nodeServiceProxy?.shareUpgrade !== undefined
+          && authenticated.nodeId !== deps.nodeServiceIdentity?.nodeId) {
+          if (await deps.nodeServiceProxy.shareUpgrade(req, socket, head, {
+            nodeId: authenticated.nodeId,
+            runtimeId: authenticated.runtimeId,
+            shareId: authenticated.shareId,
+            sharerUserId: authenticated.sharer.id,
+            ...(authenticated.scope.kind === 'project' ? { projectId: authenticated.scope.projectId } : {}),
+          })) return
+        }
+        if (deps.nodeServiceIdentity !== undefined && authenticated.nodeId !== deps.nodeServiceIdentity.nodeId) {
+          throw new RuntimeCatalogError(503, 'runtime-catalog/remote-unavailable')
+        }
+        await handlers.upgrade(req, socket, head, shareRequestContext(authenticated, {
+          ...(guestCookie === undefined ? {} : { guestCookie }),
+          ...(loginToken === undefined ? {} : { loginToken }),
+        }))
+        return
+      }
       const nodeId = deps.nodeServiceIdentity?.nodeId
       const event = pathname === '/api/events.mux' || pathname === '/api/events.host'
       const selection = event ? exactSessionSelectors(requestUrl.searchParams) : undefined
@@ -3689,6 +4326,10 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         const body = '{"error":"peer-backup/governance-admission-unavailable"}'
         if (!socket.destroyed) socket.end(`HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
         console.error('[gateway] governance recovery admission failed:', error)
+      } else if (error instanceof SessionShareError) {
+        const body = JSON.stringify({ error: error.code })
+        upgradeStatus = error.status
+        if (!socket.destroyed) socket.end(`HTTP/1.1 ${error.status} ${STATUS_CODES[error.status]}\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
       } else if (error instanceof RuntimeCatalogError || error instanceof InvalidRuntimeTargetError || error instanceof CollaborationDeniedError
         || error instanceof NodeChannelError || error instanceof NodeAccessError || error instanceof NodeServiceError || error instanceof ComputerAccessError || error instanceof DeploymentTopologyError) {
         const status = error instanceof RuntimeCatalogError || error instanceof NodeChannelError || error instanceof NodeAccessError || error instanceof NodeServiceError || error instanceof ComputerAccessError || error instanceof DeploymentTopologyError

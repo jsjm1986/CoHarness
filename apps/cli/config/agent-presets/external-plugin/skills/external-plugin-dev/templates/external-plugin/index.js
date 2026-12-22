@@ -266,6 +266,6 @@ export async function apply(ctx, config = {}) {
   publishStatus()
 
   // Always-on entries may veto gateway idle release with
-  // ctx.root.on('runtime/idle-release-check', () => 'busy', { global: true });
+  // ctx[Symbol.for('cordis.root')].on('runtime/idle-release-check', () => 'busy', { global: true });
   // it is a harmless no-op without such a controller. See references/async-jobs.md.
 }

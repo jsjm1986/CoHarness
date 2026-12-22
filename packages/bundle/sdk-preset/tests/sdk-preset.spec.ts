@@ -1,7 +1,6 @@
 /** The preset overlay shares the Web registry and leaves host-owned services available to every agent. */
 import { readFileSync } from 'node:fs'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
-import { load } from 'js-yaml'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import { expect, it } from 'vitest'
 
 interface Patch {
@@ -13,7 +12,7 @@ interface Patch {
 }
 
 function readPatch(profile: string): Patch[] {
-  return load(readFileSync(new URL(`../../${profile}/cordis.patch.yml`, import.meta.url), 'utf8'), { schema: entryListSchema }) as Patch[]
+  return parseEntryYaml(readFileSync(new URL(`../../${profile}/cordis.patch.yml`, import.meta.url), 'utf8')) as Patch[]
 }
 
 it('declares precisely the packages inserted through the YAML overlay', () => {

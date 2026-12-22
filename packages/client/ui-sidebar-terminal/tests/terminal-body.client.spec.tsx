@@ -38,7 +38,27 @@ class FakeTerminal {
   readonly dispose = vi.fn()
   readonly write = vi.fn((_data: string, callback: () => void) => { callback() })
   readonly loadAddon = vi.fn()
-  constructor(options: object) { this.options = options; fake.terminals.push(this) }
+  selectionText = ''
+  getSelection: (() => string) | undefined = () => this.selectionText
+  bufferLines: string[] = []
+  readonly buffer = {
+    active: {
+      get length() { return 0 },
+      getLine: (_i: number) => undefined as { translateToString: (trim?: boolean) => string } | undefined,
+    },
+  }
+  constructor(options: object) {
+    this.options = options
+    this.buffer = {
+      active: {
+        get length() { return self.bufferLines.length },
+        getLine: (index: number) => index < self.bufferLines.length ? { translateToString: () => self.bufferLines[index]! } : undefined,
+      },
+    }
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const self = this
+    fake.terminals.push(this)
+  }
   open(node: HTMLElement) {
     node.appendChild(this.textarea!)
     // xterm registers this listener when it opens, before the component wires its own.
@@ -95,7 +115,12 @@ const titleSurfaces = [
     wrap: (title: ReactNode) => <header data-dockkit-float-grip="pane"><div data-dockkit-float-title><span>{title}</span></div></header>,
   },
 ]
-function mount(initial: TerminalViewState | undefined = idle, dictionary = en, active = true) {
+function mount(
+  initial: TerminalViewState | undefined = idle,
+  dictionary = en,
+  active = true,
+  extra: Pick<TerminalBodyProps, 'bindActions' | 'saveToDocuments'> = {},
+) {
   let state: TerminalViewState | undefined = initial
   let visible = true
   let theme: ThemeSnapshot = {
@@ -121,6 +146,7 @@ function mount(initial: TerminalViewState | undefined = idle, dictionary = en, a
     useTerminal,
     useTheme: (select: (value: ThemeSnapshot) => ThemeSnapshot) => select(theme),
     useTabInfo: tab, bindRename, t: makeTranslate(dictionary),
+    ...extra,
   } satisfies TerminalBodyProps & Parameters<typeof TerminalTitle>[0]
   const view = render(<TerminalBody {...props} />)
   return {
@@ -747,4 +773,61 @@ it('drops a pending IME commit when the screen unmounts first', async () => {
   h.view.unmount()
   await flushTimers()
   expect(h.model.write).not.toHaveBeenCalled()
+})
+
+it('binds copy, paste, exportScrollback, saveScrollback, and writable actions for the tab menu', async () => {
+  const saveToDocuments = vi.fn()
+  const unbind = vi.fn()
+  let bound: Parameters<NonNullable<TerminalBodyProps['bindActions']>>[1] | undefined
+  const bindActions = vi.fn<NonNullable<TerminalBodyProps['bindActions']>>((_id, actions) => {
+    bound = actions
+    return unbind
+  })
+  const h = mount({ ...idle, info, phase: 'connected', writable: true }, en, true, { bindActions, saveToDocuments })
+  const terminal = fake.terminals[0]!
+  expect(bound?.writable()).toBe(true)
+
+  const writeText = vi.fn(async () => {})
+  const readText = vi.fn(async () => 'pasted-cmd\n')
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText, readText } })
+
+  // Copy empty scrollback returns false
+  expect(await bound?.copy()).toBe(false)
+  // Copy prefers non-empty selection
+  terminal.selectionText = 'selected-text'
+  expect(await bound?.copy()).toBe(true)
+  expect(writeText).toHaveBeenCalledWith('selected-text')
+  // Copy falls back to scrollback when selection is empty or getSelection is unavailable
+  terminal.selectionText = ''
+  terminal.bufferLines = ['line-1', 'line-2']
+  expect(await bound?.copy()).toBe(true)
+  expect(writeText).toHaveBeenLastCalledWith('line-1\nline-2')
+  terminal.getSelection = undefined
+  expect(await bound?.copy()).toBe(true)
+
+  // Paste writes to model when writable; ignores empty/rejected clipboard and read-only mode
+  expect(await bound?.paste()).toBe(true)
+  expect(h.model.write).toHaveBeenCalledWith('pasted-cmd\n')
+  readText.mockRejectedValueOnce(new Error('denied'))
+  expect(await bound?.paste()).toBe(false)
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+  expect(await bound?.paste()).toBe(false)
+  h.update({ ...idle, info: { ...info, title: '' }, phase: 'connected', writable: false })
+  expect(bound?.writable()).toBe(false)
+  expect(await bound?.paste()).toBe(false)
+
+  // Export and save scrollback with fallback filename when title is blank
+  const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:term-log')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  expect(bound).toBeDefined()
+  bound?.exportScrollback()
+  expect(createUrl).toHaveBeenCalledOnce()
+  expect(click).toHaveBeenCalledOnce()
+  bound?.saveScrollback?.()
+  expect(saveToDocuments).toHaveBeenCalledWith('terminal.txt', 'line-1\nline-2')
+
+  h.view.unmount()
+  expect(unbind).toHaveBeenCalledOnce()
+  vi.restoreAllMocks()
 })

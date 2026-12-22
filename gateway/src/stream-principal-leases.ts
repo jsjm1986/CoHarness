@@ -2,7 +2,7 @@
 import type { StreamSessionQualification } from './auth.ts'
 import type { RuntimeTarget } from './instances.ts'
 import type { GatewayRequestContext } from './server.ts'
-import type { GatewayPrincipalClaims, GatewayPrincipalSigner, PrincipalScope } from './principal.ts'
+import type { GatewayPrincipalClaims, GatewayPrincipalSigner, GatewayShareGrantClaims, PrincipalScope } from './principal.ts'
 
 /** Runtime identity verified by the existing private bearer-token admission. */
 export interface StreamLeaseRuntime {
@@ -33,9 +33,12 @@ export class StreamPrincipalRequestError extends Error {
   readonly code = 'invalid-stream-principal-request'
 }
 
+/** Maximum concurrent user qualification checks during one renewal batch. */
+const MAX_RENEW_QUALIFY_CONCURRENCY = 8
+
 /** Compare every signed identity and scope fact while excluding freshness fields. */
-function identity(claims: Pick<GatewayPrincipalClaims, 'organization' | 'user' | 'scope' | 'runtime' | 'purpose'>): string {
-  return JSON.stringify([claims.organization, claims.user, claims.scope, claims.runtime, claims.purpose ?? null])
+function identity(claims: Pick<GatewayPrincipalClaims, 'organization' | 'user' | 'scope' | 'runtime' | 'purpose' | 'share'>): string {
+  return JSON.stringify([claims.organization, claims.user, claims.scope, claims.runtime, claims.purpose ?? null, claims.share ?? null])
 }
 
 /** Socket-owned registry; private renewal cannot manufacture a new browser connection. */
@@ -50,7 +53,7 @@ export class StreamPrincipalLeases {
     signer: GatewayPrincipalSigner
     maxBatchSize: number
     synchronize: () => Promise<void>
-    qualify: (token: string, context: GatewayRequestContext) => Promise<(StreamSessionQualification & { scope: PrincipalScope }) | null>
+    qualify: (token: string, context: GatewayRequestContext) => Promise<(StreamSessionQualification & { scope: PrincipalScope; share?: GatewayShareGrantClaims }) | null>
   }) {}
 
   /**
@@ -99,12 +102,25 @@ export class StreamPrincipalLeases {
     const ids = request.leaseIds as string[]
     const captured = ids.map(id => this.entries.get(id))
     await this.options.synchronize()
-    const qualified = new Map<string, (StreamSessionQualification & { scope: PrincipalScope }) | null>()
+    const qualified = new Map<string, (StreamSessionQualification & { scope: PrincipalScope; share?: GatewayShareGrantClaims }) | null>()
+    const uniqueQualifications: Array<{ key: string; entry: Entry }> = []
+    const seenKeys = new Set<string>()
     for (const entry of captured) {
       if (!this.live(entry, runtime)) continue
       const key = JSON.stringify([entry.token, identity(entry.claims)])
-      if (!qualified.has(key)) qualified.set(key, await this.options.qualify(entry.token, entry.context))
+      if (seenKeys.has(key)) continue
+      seenKeys.add(key)
+      uniqueQualifications.push({ key, entry })
     }
+    let nextIndex = 0
+    const workerCount = Math.min(MAX_RENEW_QUALIFY_CONCURRENCY, uniqueQualifications.length)
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (nextIndex < uniqueQualifications.length) {
+        const current = uniqueQualifications[nextIndex++]
+        if (current === undefined) break
+        qualified.set(current.key, await this.options.qualify(current.entry.token, current.entry.context))
+      }
+    }))
     const currentRuntime = await runtimeCurrent()
     await this.options.synchronize()
     const leases: StreamPrincipalRenewals['leases'] = []
@@ -120,14 +136,17 @@ export class StreamPrincipalLeases {
       if (current === undefined || current === null || current.expiresAt <= Date.now()
         || identity({ ...entry.claims, user: {
           id: current.user.id, username: current.user.username, displayName: current.user.displayName, role: current.user.role,
-        }, scope: current.scope }) !== identity(entry.claims)) {
+        }, scope: current.scope, ...(current.share === undefined ? { share: undefined } : { share: current.share }) }) !== identity(entry.claims)) {
         entry.release()
         entry.cancel()
         leases.push({ leaseId, status: 'denied' })
         continue
       }
       const assertion = this.options.signer.issueStream({
-        user: current.user, scope: current.scope, runtime: entry.claims.runtime,
+        user: current.user,
+        scope: current.scope,
+        runtime: entry.claims.runtime,
+        ...(current.share === undefined ? {} : { share: current.share }),
       }, current.expiresAt)
       const replacement = this.options.signer.verify(assertion)
       entry.expiresAt = replacement.expiresAt

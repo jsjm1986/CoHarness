@@ -2,9 +2,8 @@
 import { readFileSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import { createLaunchEnvironmentSnapshot, type LaunchEnvironmentLayerInput } from '@deepseek-ai/dsh-launch-environment'
-import * as yaml from 'js-yaml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const contexts: Context[] = []
@@ -14,7 +13,7 @@ afterEach(async () => {
 })
 
 async function compose(layers: readonly LaunchEnvironmentLayerInput[] | undefined) {
-  const parsed: unknown = yaml.load(readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8'), { schema: entryListSchema })
+  const parsed: unknown = parseEntryYaml(readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8'))
   if (!Array.isArray(parsed)) throw new Error('Web bundle patches must be a list.')
   const rows = parsed.flatMap((patch: { insert?: { id?: string; disabled?: boolean }[] }) => patch.insert ?? [])
   const ctx = new Context()
@@ -87,7 +86,7 @@ describe('Web document provider selection', () => {
   })
 
   it('pins standalone userdoc-local storage under dshHomePath("documents")', () => {
-    const parsed: unknown = yaml.load(readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8'), { schema: entryListSchema })
+    const parsed: unknown = parseEntryYaml(readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8'))
     if (!Array.isArray(parsed)) throw new Error('Web bundle patches must be a list.')
     const rows = parsed.flatMap((patch: { insert?: { id?: string; config?: { uploadRoot?: unknown } }[] }) => patch.insert ?? [])
     const localRow = rows.find(candidate => candidate.id === 'userdoc-local')

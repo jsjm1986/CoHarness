@@ -282,7 +282,7 @@ describe('agent tools in the production loop', () => {
         undefined,
       )
       const changed = Config({ taskPrompt: 'Explain limits and decided next steps.' })
-      updateVolatile((f.plugin.config as PluginConfig).taskPrompt, changed.taskPrompt)
+      updateVolatile((f.plugin.effectiveConfig as PluginConfig).taskPrompt, changed.taskPrompt)
       f.plugin.ctx.emit('loader/volatile-update', [['taskPrompt']])
       expect((await f.ctx.systemPrompt.assemble({ scope: f.agent })).sections).toEqual(system)
       expect(writing()?.description).toContain('Explain limits and decided next steps.')
@@ -292,7 +292,7 @@ describe('agent tools in the production loop', () => {
       )
       expect(guidanceOf(await call('timeline_read', {}))).toBeUndefined()
       expect(guidanceOf(await call('timeline_read', { status: 'unfinished' }))).toBeUndefined()
-      updateVolatile((f.plugin.config as PluginConfig).taskPrompt, Config({ taskPrompt: '' }).taskPrompt)
+      updateVolatile((f.plugin.effectiveConfig as PluginConfig).taskPrompt, Config({ taskPrompt: '' }).taskPrompt)
       expect(writing()?.description).not.toContain('Task writing guidance:')
       expect(guidanceOf(await call('timeline_read', {}))).toBeUndefined()
     } finally {
@@ -434,7 +434,7 @@ describe('agent tools in the production loop', () => {
         )
       })
       const set = (allowTodo: boolean) => {
-        updateVolatile((f.plugin.config as PluginConfig).allowTodo, Config({ allowTodo }).allowTodo)
+        updateVolatile((f.plugin.effectiveConfig as PluginConfig).allowTodo, Config({ allowTodo }).allowTodo)
         f.plugin.ctx.emit('loader/volatile-update', [['allowTodo']])
       }
       expect(f.ctx.tools.get('todo_write', f.agent)).toBeUndefined()
@@ -512,7 +512,7 @@ describe('agent tools in the production loop', () => {
       ).toContain(
         "discussion replies in English. Follow the user's language instructions for all other work and conversation.",
       )
-      updateVolatile((f.plugin.config as PluginConfig).language, Config({ language: 'zh-CN' }).language)
+      updateVolatile((f.plugin.effectiveConfig as PluginConfig).language, Config({ language: 'zh-CN' }).language)
       const text = (await prompt()).sections.find(section => section.name === 'timeline:planning')?.text
       expect(text).toContain('For Timeline task-tree content only')
       expect(text).toContain('discussion replies in 简体中文.')

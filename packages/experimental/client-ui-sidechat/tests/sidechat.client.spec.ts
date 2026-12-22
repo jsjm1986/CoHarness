@@ -153,3 +153,22 @@ it('leaves the second parent’s pending action alone when an earlier fork fails
   expect(open).not.toHaveBeenCalled()
   expect(control.hooks.feedback.getSnapshot()).toEqual({ source: other, notice: 'openFailed' })
 })
+
+it('distinguishes fork-unavailable from generic redacted failures', async () => {
+  const { sessions, control, main } = await setup()
+  const unavailable = Object.assign(new Error('fork unavailable'), {
+    name: 'SessionForkError',
+    rpcError: { code: 'fork-unavailable', message: 'This fork mode is unavailable.', details: { sessionId: main } },
+  })
+  vi.spyOn(sessions, 'fork').mockRejectedValueOnce(unavailable)
+  await control.fork(main)
+  expect(control.hooks.feedback.getSnapshot()).toEqual({ source: main, notice: 'unavailable' })
+
+  const denied = Object.assign(new Error('forbidden'), {
+    name: 'SessionForkError',
+    rpcError: { code: 'collaboration-forbidden', message: 'private', details: { sessionId: main } },
+  })
+  vi.spyOn(sessions, 'fork').mockRejectedValueOnce(denied)
+  await control.fork(main)
+  expect(control.hooks.feedback.getSnapshot()).toEqual({ source: main, notice: 'failed' })
+})

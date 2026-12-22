@@ -320,8 +320,9 @@ const root = {
   inject() { return { dispose() {} }; },
   provide(name, value) { this[name] = value; return () => { delete this[name]; }; },
 };
-root.root = root;
-const cordis = { Context: { is(value) { return value?.__inspectorContext === true; } } };
+const rootSymbol = Symbol.for('cordis.root');
+root[rootSymbol] = root;
+const cordis = { Context: { root: rootSymbol, is(value) { return value?.__inspectorContext === true; } } };
 const plugin = registration.factory(specifier => {
   if (specifier === '@deepseek-ai/cordis') return cordis;
   throw new Error('Unexpected Client bundle dependency ' + specifier);

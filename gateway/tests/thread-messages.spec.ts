@@ -207,6 +207,23 @@ describe('thread message access and prompt admission', () => {
     expect(f.messages).toHaveLength(1)
   })
 
+  it('allows forked project peer sessions while still refusing subagent children', async () => {
+    const f = await setup()
+    f.data.push(f.row('forked'))
+    const baseAccess = f.access.getMockImplementation()!
+    f.access.mockImplementation(async (uid, runtime, id) => {
+      const resolved = await baseAccess(uid, runtime, id)
+      if (id === 'forked') return { ...resolved, rootSessionId: 'source', isSubagent: false }
+      if (id === 'subagent-child') return { ...resolved, rootSessionId: 'source', isSubagent: true }
+      return resolved
+    })
+    expect((await f.post({ ...list, source: 'forked' })).status).toBe(200)
+    expect((await f.post({ ...send, source: 'forked', target: targetId('mine') })).status).toBe(200)
+    expect((await f.post({ ...send, source: 'mine', target: targetId('forked') })).status).toBe(200)
+    expect((await f.post({ ...list, source: 'subagent-child' })).status).toBe(404)
+    expect((await f.post({ ...send, target: targetId('subagent-child') })).status).toBe(404)
+  })
+
   it('limits personal discovery and dispatch to writable roots in the selected workspace', async () => {
     const f = await setup(true)
     f.data.push(f.row('outside'))

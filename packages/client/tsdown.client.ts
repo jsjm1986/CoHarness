@@ -20,7 +20,8 @@ import { basename, dirname, extname, isAbsolute, relative, resolve as resolvePat
 import { fileURLToPath } from 'node:url'
 import { Rolldown, type TsdownPlugin, type UserConfig } from 'tsdown'
 import { transform } from 'lightningcss'
-import { optionalStringArray } from './modules/src/client/manifest.ts'
+import { CLIENT_CHUNK_FILE } from './modules/src/chunks.ts'
+import { optionalStringArray, stripClientSuffix } from './modules/src/client/manifest.ts'
 import { stampClientArtifact } from './modules/src/artifact-revision.ts'
 import { PLATFORM_MODULES, PRELOADED_CLIENT_EXTERNALS } from './web/src/platform.ts'
 import { clientBuildEnvironmentDefines } from '../../scripts/client-build-environment.ts'
@@ -236,6 +237,11 @@ interface ClientBundleOptions {
   readonly preserveEntrySignatures?: 'allow-extension'
   /** Optional legal or attribution text selected by emitted client filename. */
   readonly clientBanner?: (fileName: string) => string | undefined
+  /**
+   * Module ids an `immediately` package provides from its entry registration.
+   * Each value is `'.'` to expose the package entry's own exports under that id.
+   */
+  readonly provides?: Readonly<Record<string, '.'>>
 }
 
 type BuildFace = 'host' | 'client' | undefined
@@ -454,6 +460,17 @@ export function requestedExternals(
 }
 
 /**
+ * Whether module-table requests cover one import specifier: the specifier itself is requested, or it ends in
+ * `/client` and the specifier without that suffix is requested.
+ * @param requested - the baseline plus the package's explicit requests.
+ * @param specifier - import specifier as the bundled code writes it.
+ * @returns true when the specifier stays a module-table `require`.
+ */
+export function coversRequest(requested: ReadonlySet<string>, specifier: string): boolean {
+  return requested.has(specifier) || requested.has(stripClientSuffix(specifier))
+}
+
+/**
  * Module-table specifiers one package requests. The shell baseline is implicit
  * for every dynamic bundle; `dsh.client.external` only adds package-specific
  * dynamic rows or subpaths.
@@ -479,23 +496,48 @@ function matchesSpecifier(patterns: readonly RegExp[], specifier: string): boole
   return patterns.some(pattern => pattern.test(specifier))
 }
 
-/** Render package-local dynamic imports through the Client module loader's asynchronous operation. */
+/** Static imports of a rendered or emitted chunk, by emitted filename. */
+interface ChunkImports {
+  readonly imports: readonly string[]
+}
+
+/** Package-local chunks one chunk requires synchronously. */
+function localImports(chunk: ChunkImports): string[] {
+  return (chunk.imports ?? [])
+    .map(file => file.replace(/^\.\//u, ''))
+    .filter(file => CLIENT_CHUNK_FILE.test(file))
+}
+
+/** Package-local chunks reachable through synchronous requires, dependencies before dependents. */
+function localClosure(chunks: Readonly<Record<string, ChunkImports>>, start: string): string[] {
+  const order: string[] = []
+  const seen = new Set([start])
+  const visit = (file: string): void => {
+    for (const dependency of localImports(chunks[file] ?? { imports: [] })) {
+      if (seen.has(dependency)) continue
+      seen.add(dependency)
+      visit(dependency)
+      order.push(dependency)
+    }
+  }
+  visit(start)
+  return order
+}
+
+/** Trailing source-map reference of one emitted chunk, removed when the chunk moves into `client.js`. */
+const CHUNK_SOURCEMAP_COMMENT = /\n\/\/# sourceMappingURL=\S+\s*$/u
+
+/** Render package-local dynamic imports through `require.async` (with `deps` hints) and colocate entry-required chunks. */
 function asyncChunkRequirePlugin(): TsdownPlugin {
   return {
     name: 'dsh-client-async-chunk-require',
-    renderChunk(code, chunk, outputOptions) {
+    renderChunk(code, chunk, outputOptions, meta) {
       if (outputOptions.format !== 'cjs') return null
-      for (const imported of chunk.imports) {
-        const fileName = imported.replace(/^\.\//u, '')
-        if (/^client(?:\.[A-Za-z0-9][A-Za-z0-9._-]*)?\.js$/u.test(fileName)
-          && (chunk.isEntry || fileName !== 'client.js')) {
-          throw new Error(`client bundle compiler: ${chunk.fileName} synchronously imports ${imported}`)
-        }
-      }
+      const colocated = new Set(localClosure(meta.chunks, 'client.js'))
       const transformed = new Rolldown.RolldownMagicString(code)
       for (const dynamicImport of chunk.dynamicImports) {
         const fileName = dynamicImport.startsWith('./') ? dynamicImport.slice(2) : dynamicImport
-        if (!/^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/.test(fileName)) continue
+        if (!CLIENT_CHUNK_FILE.test(fileName) || colocated.has(fileName)) continue
         const specifier = `./${fileName}`
         const call = new RegExp(
           `Promise\\.resolve\\(\\)\\.then\\(\\(\\)\\s*=>\\s*require\\((['"])${escapeSpecifier(specifier)}\\1\\)\\)`,
@@ -505,11 +547,42 @@ function asyncChunkRequirePlugin(): TsdownPlugin {
         if (matches.length === 0) {
           throw new Error(`client bundle compiler: dynamic chunk ${JSON.stringify(specifier)} has no generated import expression`)
         }
+        const preload = localClosure(meta.chunks, fileName)
+          .filter(file => !colocated.has(file))
+          .map(file => `./${file}`)
+        const replacement = preload.length === 0
+          ? `require.async(${JSON.stringify(specifier)})`
+          : `require.async(${JSON.stringify(specifier)}, { deps: ${JSON.stringify(preload)} })`
         for (const match of matches) {
-          transformed.overwrite(match.index, match.index + match[0].length, `require.async(${JSON.stringify(specifier)})`)
+          transformed.overwrite(match.index, match.index + match[0].length, replacement)
         }
       }
       return transformed.hasChanged() ? transformed : null
+    },
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const entry = bundle['client.js']
+        if (entry?.type !== 'chunk') return
+        const chunks: Record<string, Rolldown.OutputChunk> = {}
+        for (const output of Object.values(bundle)) if (output.type === 'chunk') chunks[output.fileName] = output
+        const colocated = localClosure(chunks, 'client.js')
+        if (colocated.length === 0) return
+        const prefix = colocated.map(file => `${chunks[file]!.code.replace(CHUNK_SOURCEMAP_COMMENT, '')}\n`).join('')
+        entry.code = prefix + entry.code
+        const shift = ';'.repeat(prefix.split('\n').length - 1)
+        if (entry.map !== null) entry.map.mappings = shift + entry.map.mappings
+        const mapAsset = bundle['client.js.map']
+        if (mapAsset?.type === 'asset' && typeof mapAsset.source === 'string') {
+          const map = JSON.parse(mapAsset.source) as { mappings: string }
+          map.mappings = shift + map.mappings
+          mapAsset.source = JSON.stringify(map)
+        }
+        for (const file of colocated) {
+          delete bundle[file]
+          delete bundle[`${file}.map`]
+        }
+      },
     },
     async writeBundle(outputOptions, bundle) {
       const entry = Object.values(bundle).find(output => output.type === 'chunk' && output.isEntry)
@@ -530,10 +603,20 @@ function asyncChunkRequirePlugin(): TsdownPlugin {
 }
 
 function clientConfig(packageRef: string, id: string, entry: string, {
-  clientBanner, codeSplitting, preserveEntrySignatures,
+  clientBanner, codeSplitting, preserveEntrySignatures, provides,
 }: ClientBundleOptions): UserConfig {
   const rules = externalRules(packageRef, id, manifest => clientExternals(id, manifest))
-  const isRequested = (specifier: string): boolean => rules.current().has(specifier)
+  const isRequested = (specifier: string): boolean => coversRequest(rules.current(), specifier)
+  const providedIds = Object.keys(provides ?? {})
+  for (const providedId of providedIds) {
+    if (stripClientSuffix(providedId) === id) {
+      throw new Error(`tsdown: ${id}: provides lists the package itself (${JSON.stringify(providedId)}), which its entry already answers`)
+    }
+  }
+  const providesField = providedIds.length === 0
+    ? ''
+    : `, provides: {${providedIds.map(providedId =>
+      `${JSON.stringify(providedId)}: (require) => require(${JSON.stringify(id)})`).join(',')}}`
   const isolation = clientInputIsolation(id)
   const styles = new Map<string, { path: string; css: string }>()
   return {
@@ -711,13 +794,15 @@ function clientConfig(packageRef: string, id: string, entry: string, {
           const sheet = styles.get(module)
           return sheet === undefined ? [] : [`${JSON.stringify(sheet.path)}: { text: () => ${JSON.stringify(sheet.css)} }`]
         })
+        const deps = localImports(chunk).map(file => `./${file}`)
+        const depsField = deps.length === 0 ? '' : `deps: ${JSON.stringify(deps)}, `
         const resources = sheets.length === 0 ? '' : `const __dshStyles = {${sheets.join(',')}}; `
         const metadata = sheets.length === 0 ? '' : 'meta: () => ({ stylesheets: __dshStyles }), '
-        const registration = `;(() => { ${resources}window.__ModuleLoader__.load({ ${metadata}id: ${JSON.stringify(id)}, ${chunk.isEntry ? '' : `chunk: ${JSON.stringify(chunk.fileName)}, `}factory: (require) => {`
+        const registration = `;(() => { ${resources}window.__ModuleLoader__.load({ ${metadata}id: ${JSON.stringify(id)}, ${chunk.isEntry ? '' : `chunk: ${JSON.stringify(chunk.fileName)}, `}${depsField}factory: (require) => {`
         const prefix = clientBanner?.(chunk.fileName)
         return prefix === undefined ? registration : `${prefix}\n${registration}`
       },
-      footer: 'return module.exports; } }); })();',
+      footer: (chunk) => `return module.exports; }${chunk.isEntry ? providesField : ''} }); })();`,
       intro: 'var module = { exports: {} }; var exports = module.exports; var __dshLegacyCss = typeof require?.asset !== "function";',
     },
   }

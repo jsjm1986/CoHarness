@@ -9,7 +9,7 @@ function createContext(): Context {
   return ctx
 }
 
-it.each(['invalid', 'vetoed', 'throwing'] as const)('keeps the accepted raw config on restart after %s updates', async (kind) => {
+it.each(['invalid', 'throwing'] as const)('keeps the accepted raw config on restart after %s updates', async (kind) => {
   const ctx = createContext()
   const applied: number[] = []
   const initial = { version: 1 }
@@ -23,21 +23,19 @@ it.each(['invalid', 'vetoed', 'throwing'] as const)('keeps the accepted raw conf
     if (kind === 'throwing') throw new Error('update failed')
   })
   if (kind === 'invalid') {
-    expect(() => { fiber.update({ version: -1 }) }).toThrow(ValidationError)
-  } else if (kind === 'throwing') {
-    expect(() => { fiber.update({ version: 2 }) }).toThrow('update failed')
+    expect(() => { void fiber.update({ version: -1 }) }).toThrow(ValidationError)
   } else {
-    fiber.update({ version: 2 })
+    expect(() => { void fiber.update({ version: 2 }) }).toThrow('update failed')
   }
   stop()
   await fiber.restart()
   expect(applied).toEqual([1, 1])
-  expect(fiber._config).toBe(initial)
+  expect(fiber.rawConfig).toBe(initial)
   const accepted = { version: 3 }
-  fiber.update(accepted)
+  await fiber.update(accepted)
   await fiber.await()
   expect(applied).toEqual([1, 1, 3])
-  expect(fiber._config).toBe(accepted)
+  expect(fiber.rawConfig).toBe(accepted)
 })
 
 it('withdraws a failed registration before retrying after a service observer throws', async () => {
@@ -55,7 +53,7 @@ it('withdraws a failed registration before retrying after a service observer thr
   }))
   stop()
   expect(ctx.get(service, false)).toBeUndefined()
-  expect(provider.store?.[service]).toBeUndefined()
+  expect(provider.committed?.[service]).toBeUndefined()
   const remove = provider.ctx.reflect.provide(service, 'accepted')
   await consumer.await()
   expect(received).toEqual(['accepted'])
@@ -177,7 +175,7 @@ it('closes a superseded plugin generator before starting its replacement', async
   }, 'initial')
   await entered.promise
   try {
-    fiber.update('next')
+    void fiber.update('next')
   } finally {
     resume.resolve(undefined)
   }

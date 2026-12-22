@@ -20,6 +20,8 @@ export interface SettingsSectionRow {
   id: string
   order: number
   label: string
+  /** True when a `settings.section.icon` entry with the same id is registered. */
+  hasIcon?: boolean
 }
 
 /** One ordered onboarding step projected from a slot registration. */
@@ -61,6 +63,7 @@ export type SettingsRootComponentProps =
     | 'settings.action'
     | 'settings.close'
     | 'settings.section'
+    | 'settings.section.icon'
     | 'settings.onboarding'
   >
   & PropsStore<ReturnType<typeof createSettingsShellStore>>

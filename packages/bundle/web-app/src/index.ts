@@ -16,7 +16,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { addAbortListener } from 'node:events'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { auditStartupEntries } from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -234,10 +234,10 @@ export function apply(ctx: Context, config: Config): void {
       // route owner are still mounting. Await Loader settlement first; a
       // hand-built tree without a Loader is already the complete tree.
       const announceReady = (): void => {
-        if (lifetime.signal.aborted || ANNOUNCED_ROOTS.has(connectionCtx.root)) return
+        if (lifetime.signal.aborted || ANNOUNCED_ROOTS.has(connectionCtx[Context.root])) return
         const webUrl = appRootUrl()
         const authenticatedUrl = connectionCtx.connection.authenticatedUrl(webUrl)
-        ANNOUNCED_ROOTS.add(connectionCtx.root)
+        ANNOUNCED_ROOTS.add(connectionCtx[Context.root])
         if (config.printUrl) {
           console.log(`dsh web: ${authenticatedUrl}`)
         }
@@ -259,7 +259,7 @@ export function apply(ctx: Context, config: Config): void {
       else {
         void settled.then(async () => {
           if (lifetime.signal.aborted) return
-          await auditStartupEntries(connectionCtx.root, 'dsh web', () => {})
+          await auditStartupEntries(connectionCtx[Context.root], 'dsh web', () => {})
           if (connectionCtx.get('webServer') !== undefined && connectionCtx.get('connection') !== undefined) announceReady()
         }).catch(() => {
           // Boot owns the failure diagnostic; readiness remains unpublished.

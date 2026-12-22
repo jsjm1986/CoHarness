@@ -321,15 +321,15 @@ export class PostgresPluginState {
    */
   async list(): Promise<PluginStateOverviewRow[]> {
     const result = await this.context.pool.query<{
-      user_public: number | null; project_public: number | null; runtime_id: RuntimeId
+      user_public: string | null; project_public: string | null; runtime_id: RuntimeId
       username: string | null; project_name: string | null
       entries: unknown; bundles: unknown; revision: string; updated_at: string
-      desired_state: string | null; observed_state: string | null; generation: number | null
+      desired_state: string | null; observed_state: string | null; generation: string | null
     }>(
-      `SELECT s.runtime_id,u.public_id AS user_public, p.public_id AS project_public,
+      `SELECT s.runtime_id,u.public_id::text AS user_public, p.public_id::text AS project_public,
         u.username, p.name AS project_name,
         s.entries, s.bundles, s.revision::text, s.updated_at::text,
-        i.desired_state, i.observed_state, i.generation
+        i.desired_state, i.observed_state, i.generation::text AS generation
        FROM harness.plugin_states s
        LEFT JOIN harness.users u ON u.id=s.user_id AND u.deleted_at IS NULL
        LEFT JOIN harness.projects p ON p.id=s.project_id
@@ -341,14 +341,14 @@ export class PostgresPluginState {
     for (const row of result.rows) {
       const state = parseState(row)
       const target = row.user_public !== null
-        ? { kind: 'user' as const, id: row.user_public, runtimeId: row.runtime_id, label: row.username ?? `user ${row.user_public}` }
+        ? { kind: 'user' as const, id: Number(row.user_public), runtimeId: row.runtime_id, label: row.username ?? `user ${row.user_public}` }
         : row.project_public !== null
-          ? { kind: 'project' as const, id: row.project_public, runtimeId: row.runtime_id, label: row.project_name ?? `project ${row.project_public}` }
+          ? { kind: 'project' as const, id: Number(row.project_public), runtimeId: row.runtime_id, label: row.project_name ?? `project ${row.project_public}` }
           : undefined
       if (target === undefined) continue
       rows.push({ target, entries: state.entries.length, disabled: state.entries.filter(entry => entry.disabled).length,
         bundles: state.bundles.length, revision: row.revision, updatedAt: row.updated_at,
-        live: row.observed_state === 'ready', generation: row.generation })
+        live: row.observed_state === 'ready', generation: row.generation === null ? null : Number(row.generation) })
     }
     const placed=await this.context.pool.query<{binding:NodeContentBinding & {nameVersion:string};pid:string;desired_state:string;observed_state:string;generation:string}>(`SELECT
       harness.project_content_key(p.organization_id,p.id) binding,p.public_id::text pid,i.desired_state,i.observed_state,i.generation::text

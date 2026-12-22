@@ -1,6 +1,6 @@
 /** Gapless scheduling of PCM chunks on a Web Audio clock. */
 import { afterEach, expect, it, vi } from 'vitest'
-import { createPcmPlayer } from '../src/client/player.ts'
+import { createPcmPlayer, encodePcm16Wave } from '../src/client/player.ts'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
@@ -83,4 +83,27 @@ it('opens the default output when none is given', () => {
   vi.stubGlobal('AudioContext', function AudioContext() { return context })
   createPcmPlayer().close()
   expect(context.closed).toBe(true)
+})
+
+it('resumes a suspended AudioContext on creation and enqueue, swallowing autoplay rejection', async () => {
+  const { context } = fakeContext()
+  const resume = vi.fn().mockRejectedValueOnce(new Error('autoplay blocked')).mockResolvedValue(undefined)
+  const suspended = Object.assign(context, { state: 'suspended', resume })
+  const player = createPcmPlayer(suspended as never)
+  player.enqueue(pcm(1, 2), 16_000)
+  await Promise.resolve()
+  expect(resume).toHaveBeenCalledTimes(2)
+})
+
+it('encodes PCM16 mono chunks into a standard RIFF/WAVE header and payload', () => {
+  const first = pcm(0, 16_384)
+  const second = pcm(-32_768, 32_767)
+  const wav = encodePcm16Wave([first, second], 24_000)
+  const view = new DataView(wav.buffer)
+  expect(new TextDecoder().decode(wav.subarray(0, 4))).toBe('RIFF')
+  expect(view.getUint32(4, true)).toBe(36 + 8)
+  expect(new TextDecoder().decode(wav.subarray(8, 12))).toBe('WAVE')
+  expect(view.getUint32(24, true)).toBe(24_000)
+  expect(view.getUint32(40, true)).toBe(8)
+  expect([0, 1, 2, 3].map(i => view.getInt16(44 + i * 2, true))).toEqual([0, 16_384, -32_768, 32_767])
 })

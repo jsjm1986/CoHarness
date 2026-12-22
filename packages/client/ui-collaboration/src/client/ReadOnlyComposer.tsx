@@ -4,28 +4,29 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { NS } from './locales.ts'
 import css from './ReadOnlyComposer.module.css'
 
-/** Match token returned by the project read-only composer selector. */
-export type ProjectReadOnlyMatch = 'project-read-only'
+/** Match token returned by the read-only composer selector. */
+export type ProjectReadOnlyMatch = 'project-read-only' | 'share-read-only'
 
-/** Full project read-only composer props. */
+/** Full read-only composer props. */
 export type ReadOnlyComposerProps =
   PropsRuntime<'conversation.composer'>
   & { matched: ProjectReadOnlyMatch }
   & PropsLocale<typeof NS>
 
 /**
- * Render the composer replacement for read-only project members.
+ * Render the composer replacement for read-only project members or read-only external shares.
  * @param props - composed chain props and collaboration locale.
- * @returns non-interactive read-only project status.
+ * @returns non-interactive read-only status panel.
  */
-export function ReadOnlyComposer({ t }: ReadOnlyComposerProps) {
+export function ReadOnlyComposer({ matched, t }: ReadOnlyComposerProps) {
+  const isShare = matched === 'share-read-only'
   return (
     <div className={css.root} role="status">
       <div className={css.panel}>
         <span className={css.icon} aria-hidden><IconWarningOutline16 size={16} /></span>
         <span className={css.copy}>
-          <strong>{t('readonly.title')}</strong>
-          <span>{t('readonly.body')}</span>
+          <strong>{t(isShare ? 'share.readonly.title' : 'readonly.title')}</strong>
+          <span>{t(isShare ? 'share.readonly.body' : 'readonly.body')}</span>
         </span>
       </div>
     </div>

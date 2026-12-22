@@ -4,8 +4,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { isCollaborationRequired } from '@deepseek-ai/dsh-collaboration'
 import { executionAuthorityOf } from '@deepseek-ai/dsh-execution-authority'
-import { readGatewayResponseJson } from '@deepseek-ai/dsh-gateway-runtime'
-import type {} from '@deepseek-ai/dsh-host-apiproxy'
+import type {} from '@deepseek-ai/dsh-gateway-runtime'
+import { readApiResponseJson } from '@deepseek-ai/dsh-host-apiproxy'
 import { RpcId, type SessionSummary } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-session-persistence'
@@ -69,8 +69,8 @@ const resultSchemas = {
 
 type LocalRow = Pick<SessionSummary, 'sessionId' | 'cwd' | 'origin' | 'sshTarget' | 'blank' | 'executionRestriction' | 'projectId'>
 
-function refusal(): never {
-  throw new Error('Thread messaging is unavailable or access was refused.')
+function refusal(reason: string): never {
+  throw new Error(`Thread messaging is unavailable or access was refused (${reason}).`)
 }
 
 /** Limits automatic exchanges between two root Agents for one task. */
@@ -132,24 +132,39 @@ export default class ThreadMessaging extends TypertRemoteService {
       const active = principal && principal.signal ? AbortSignal.any([signal, principal.signal]) : signal
       const execution = agent === undefined ? undefined : executionAuthorityOf(ctx)?.capture(agent)
       if ('source' in request && (execution?.scopeId === undefined || execution.parentSessionId !== request.source
-        || execution.unverifiedHistory || request.source !== agent?.session.id)) refusal()
+        || execution.unverifiedHistory || request.source !== agent?.session.id)) {
+        ctx.logger.warn('thread-messages refused before gateway dispatch: %o', {
+          action: request.action,
+          source: request.source,
+          hasScope: execution?.scopeId !== undefined,
+          unverifiedHistory: Boolean(execution?.unverifiedHistory),
+        })
+        refusal('execution scope unavailable or unverified')
+      }
       const response = await gateway.request('/internal/runtime/thread-messages', {
         method: 'POST', principal, signal: active, headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ ...request, scopeId: execution?.scopeId, delivery }),
       })
-      const data = await readGatewayResponseJson(response, 1024 * 1024, active)
-      if (!response.ok) refusal()
+      const data = await readApiResponseJson(response, 1024 * 1024, active)
+      if (!response.ok) {
+        ctx.logger.warn('thread-messages refused by gateway: %o', {
+          action: request.action,
+          status: response.status,
+          ...('source' in request ? { source: request.source } : {}),
+        })
+        refusal(`gateway HTTP ${String(response.status)}`)
+      }
       return resultSchemas[request.action].parse(data)
     }
 
     const preferences = this.preferences
-    if (preferences === undefined || isCollaborationRequired(ctx)) refusal()
+    if (preferences === undefined || isCollaborationRequired(ctx)) refusal('local policy unavailable')
     if (request.action === 'configure') await preferences.update({ [request.field]: request.value })
     const current = preferences.get()
     if (request.action === 'settings' || request.action === 'configure') return { settings: current }
-    if (!agent || agent.session.id !== request.source) refusal()
+    if (!agent || agent.session.id !== request.source) refusal('calling agent mismatch')
     if (!current.enabled && request.action === 'list') return { settings: current, items: [] }
-    if (!current.enabled) refusal()
+    if (!current.enabled) refusal('thread messaging disabled')
     if (request.action === 'wait' && !ctx.get('sessions')?.get(SessionId(request.target))) return { settings: current }
     const directory = request.action === 'list'
       ? await ctx.sessionReferenceResolver.listCandidates(agent, request.query, 51, signal) : []
@@ -160,12 +175,12 @@ export default class ThreadMessaging extends TypertRemoteService {
     const ids = new Set([request.source, ...targets.keys()])
     const rows = await this.localRows(ids, signal, request.action === 'wait')
     signal.throwIfAborted()
-    if (isCollaborationRequired(ctx) || ctx.get('gatewayRuntime') !== undefined) refusal()
+    if (isCollaborationRequired(ctx) || ctx.get('gatewayRuntime') !== undefined) refusal('authority changed')
     const policy = preferences.get()
     const writable = (row: LocalRow) => row.origin !== 'subagent' && row.executionRestriction === undefined
       && row.projectId === undefined && !ctx.workspaceRegistry.isArchived(row.sessionId)
     const origin = rows.find(row => row.sessionId === request.source)
-    if (!policy.enabled || origin === undefined || !writable(origin)) refusal()
+    if (!policy.enabled || origin === undefined || !writable(origin)) refusal('source session ineligible')
     const projects = this.placements(ids)
     const project = projects.get(request.source)
     const items: NonNullable<AgentResult['items']> = []
@@ -208,7 +223,7 @@ export default class ThreadMessaging extends TypertRemoteService {
             active.throwIfAborted()
             if (!result.ok || isCollaborationRequired(ctx) || ctx.get('gatewayRuntime') !== undefined
               || ctx.workspaceRegistry.isArchived(row.sessionId)
-              || ctx.workspaceRegistry.isArchived(request.source)) refusal()
+              || ctx.workspaceRegistry.isArchived(request.source)) refusal('wait status unavailable')
             return { settings: policy, ...result.value.progress ? { progress: result.value.progress } : {} }
           } finally {
             placement()
@@ -216,12 +231,12 @@ export default class ThreadMessaging extends TypertRemoteService {
             stop()
           }
         }
-        if (!delivery) refusal()
+        if (!delivery) refusal('missing delivery route')
         const sign = (from: string, to: string, id: string, step: number, hash: string) =>
           createHmac('sha256', this.replyKey).update(JSON.stringify([from, to, id, step, hash])).digest('base64url')
         if (delivery.kind === 'reply' && delivery.signature !== sign(
           request.target, request.source, request.requestId, delivery.step, delivery.bodyHash,
-        )) refusal()
+        )) refusal('invalid reply signature')
         const step = delivery.kind === 'task' ? 1 : delivery.step + 1
         const type = step % 2 === 1 ? 'NEW_TASK' : 'MESSAGE'
         // The inbox compares content separately. A second answer cannot fork the exchange by changing its text.
@@ -234,13 +249,13 @@ export default class ThreadMessaging extends TypertRemoteService {
           payload: { sessionId: row.sessionId, mode: request.mode, durable: true, requestId,
             content: [{ type: 'text', text }, { type: 'text', text: request.message }] },
         })
-        if (!receipt.result.ok) refusal()
+        if (!receipt.result.ok) refusal('target prompt refused')
         return { settings: policy, accepted: true }
       }
       items.push({ id: row.sessionId, title, project: destination?.title || row.cwd || 'Local' })
       if (items.length === 50) break
     }
-    if (request.action !== 'list') refusal()
+    if (request.action !== 'list') refusal('target session ineligible')
     return { settings: policy, items, truncated: directory.length > 50 }
   }
 
@@ -266,7 +281,7 @@ export default class ThreadMessaging extends TypertRemoteService {
       const session = sessions?.get(id)
       let header = session?.header
       let metadata = session && ctx.sessionProjections.stateOf(session, 'sessionListMetadata')
-      if (liveOnly && (!header || !metadata)) refusal()
+      if (liveOnly && (!header || !metadata)) refusal('target session not live')
       if (!session && ids.size === 2) {
         // A nonblank checkpoint is monotonic. A blank prefix cannot exclude later materialization.
         header = await ctx.get('sessionPersistence')?.readHeader(id, signal)
@@ -279,7 +294,7 @@ export default class ThreadMessaging extends TypertRemoteService {
       }
       if (!header || !metadata) {
         const { result } = await ctx.apiProxy.sessions.list({ rpcId: RpcId(randomUUID()), payload: {} })
-        if (!result.ok) refusal()
+        if (!result.ok) refusal('session list unavailable')
         return result.value.items
       }
       const restriction = admission?.restriction(id)

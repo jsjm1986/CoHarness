@@ -35,6 +35,8 @@ Use this package when the Web bundle should let users export a session log. It r
 
 Browser ZIP export requires a persistence provider that exposes per-session raw artifacts (`supportsRawArtifacts`). The JSONL provider supports this read. The SQLite provider does not, so the download route returns HTTP 501 with that backend.
 
+The Session header menu also provides client-side Markdown transcript export and Save to My Documents (alongside ZIP download and ZIP Save to My Documents), and registers a `sidebar.workspaces.session.menu.item` shortcut on each workspace session row. Multi-computer requests address the target runtime via `addressRuntimeUrl`, and the error dialog offers one-click Markdown export or Save to My Documents when the backend refuses raw ZIP export.
+
 ### Composition
 
 ```yaml

@@ -448,12 +448,18 @@ export function readRelease(wire: unknown): WebBootRelease | undefined {
   return decodeRelease((wire as Record<string, unknown>).release) ?? undefined
 }
 
+/** Options accepted by {@link ClientBundleRequire.async}. */
+export interface ClientAsyncRequireOptions {
+  /** Package-local chunk file names the requested chunk requires synchronously, downloaded in parallel as a prefetch hint. */
+  readonly deps?: readonly string[]
+}
+
 /** Module resolver passed into a registered Client bundle factory. */
 export interface ClientBundleRequire {
   /** Resolve a module-table dependency synchronously. */
   (specifier: string): unknown
-  /** Load and resolve a package-local dynamic chunk asynchronously. */
-  async(specifier: string): Promise<unknown>
+  /** Load and resolve a package-local dynamic chunk or graph module asynchronously. */
+  async(specifier: string, options?: ClientAsyncRequireOptions): Promise<unknown>
   /** Resolve a package asset through the same carrier as stylesheet descriptors. */
   asset(reference: string): string
 }
@@ -470,12 +476,19 @@ export interface ClientBundleRegistration {
   id: string
   /** Package-local chunk filename; absent for the package's `client.js` entry. */
   chunk?: string
+  /** Package-local chunk filenames this registration requires synchronously; arrived before materialization. */
+  deps?: readonly string[]
   /**
    * Closure factory holding the whole bundle body: receives the module-table
    * require whose `async` operation loads generated chunks, and returns the
    * bundle's exports. The factory runs once, at materialization.
    */
   factory: (require: ClientBundleRequire) => Record<string, unknown>
+  /**
+   * Additional module ids supplied by an `immediately` package's entry registration; each is materialized on first
+   * require with this package as its owner.
+   */
+  provides?: Readonly<Record<string, (require: ClientBundleRequire) => Record<string, unknown>>>
 }
 
 /** Inputs passed by the web entry when it creates the client module system. */

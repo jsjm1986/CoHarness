@@ -119,7 +119,7 @@ export type {
 } from './settings.ts'
 export type { CredentialsApi, CredentialView } from './credentials.ts'
 export type { ConfigurableProviderView, DiscoveredModelView, LlmApi } from './llm.ts'
-export type { DownloadsApi } from './downloads.ts'
+export type { DownloadsApi, WorkspaceFileUploadResult } from './downloads.ts'
 export type { ApprovalResponsePayload } from './approvals.ts'
 
 export type { QuestionResponsePayload } from './questions.ts'

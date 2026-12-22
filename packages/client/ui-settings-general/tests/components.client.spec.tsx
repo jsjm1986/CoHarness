@@ -77,6 +77,28 @@ describe('GeneralSection', () => {
     expect(renderSlot).toHaveBeenCalledWith('settings.general.item', {})
     expect(screen.getByTestId('slot-settings.general.item')).toBeTruthy()
   })
+
+  it('downloads settings JSON when exportSettingsJson returns content', () => {
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:settings-json')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const renderSlot = vi.fn(
+      ((key: string) => <div data-testid={`slot-${key}`} />) as GeneralSectionComponentProps['renderSlot'],
+    )
+    render(
+      <GeneralSection
+        {...kit}
+        renderSlot={renderSlot}
+        close={vi.fn()}
+        exportSettingsJson={() => '{"general":true}\n'}
+        t={t}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: en.exportSettings }))
+    expect(createObjectURL).toHaveBeenCalledOnce()
+    expect(click).toHaveBeenCalledOnce()
+    vi.restoreAllMocks()
+  })
 })
 
 describe('DeveloperToolsRow', () => {

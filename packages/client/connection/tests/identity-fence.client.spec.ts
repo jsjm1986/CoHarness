@@ -589,3 +589,55 @@ it.each([false, true])('reports a terminal IndexedDB failure and releases the wi
     vi.unstubAllGlobals()
   }
 })
+
+it('propagates dshShare on /api, /share/api, sockets, and private URLs without reloading on 401 or fencing /account/api', async () => {
+  const SHARE_ID = '33333333-3333-4333-8333-333333333333'
+  const reload = vi.fn()
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+    const url = requestedUrl(input)
+    if (url.pathname === '/api/host.describe') {
+      return new Response('{}', { headers: { 'x-dsh-principal-id': '42' } })
+    }
+    if (url.pathname === '/share/api/context') {
+      return new Response(null, { status: 401 })
+    }
+    return new Response('{}', { headers: { 'x-dsh-principal-id': '99' } })
+  })
+  const fence = createBrowserIdentityFence(
+    fetcher,
+    ORIGIN,
+    reload,
+    `?dshShare=${SHARE_ID}&dshRuntime=${ADVISORY_RUNTIME}&dshTarget=personal`,
+  )
+  try {
+    // privateUrl works in share mode even before principal is confirmed
+    const earlyDownload = new URL(fence.privateUrl('/api/workspaceFiles.download?sessionId=s1&path=a.txt'), ORIGIN)
+    expect(earlyDownload.searchParams.get('dshShare')).toBe(SHARE_ID)
+    expect(earlyDownload.searchParams.get('dshRuntime')).toBe(ADVISORY_RUNTIME)
+    expect(earlyDownload.searchParams.get('dshPrincipal')).toBeNull()
+
+    await fence.fetch(`${ORIGIN}/api/host.describe`, { method: 'POST' })
+    fence.setRuntimeTarget({ kind: 'personal', runtimeId: ADVISORY_RUNTIME })
+    const pinnedDownload = new URL(fence.privateUrl('/api/workspaceFiles.download?sessionId=s1&path=a.txt'), ORIGIN)
+    expect(pinnedDownload.searchParams.get('dshShare')).toBe(SHARE_ID)
+    expect(pinnedDownload.searchParams.get('dshPrincipal')).toBe('42')
+
+    const socket = await fence.socketUrl(new URL('wss://gateway.example/api/events.mux'), new AbortController().signal)
+    expect(socket.searchParams.get('dshShare')).toBe(SHARE_ID)
+    expect(socket.searchParams.get('dshRuntime')).toBe(ADVISORY_RUNTIME)
+    expect(socket.searchParams.get('dshPrincipal')).toBe('42')
+
+    // 401 on /share/api/context in share mode does NOT trigger reload loop
+    const expiredRes = await fence.fetch(`${ORIGIN}/share/api/context`)
+    expect(expiredRes.status).toBe(401)
+    expect(requestedUrl(fetcher.mock.calls.at(-1)![0]).searchParams.get('dshShare')).toBe(SHARE_ID)
+    expect(reload).not.toHaveBeenCalled()
+
+    // /account/api/* passes through untouched in share mode (no principal mismatch with named user #99)
+    const prefsRes = await fence.fetch(`${ORIGIN}/account/api/preferences`)
+    expect(prefsRes.status).toBe(200)
+    expect(reload).not.toHaveBeenCalled()
+  } finally {
+    fence.dispose()
+  }
+})

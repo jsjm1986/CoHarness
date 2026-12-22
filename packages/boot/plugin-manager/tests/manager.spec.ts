@@ -1682,6 +1682,53 @@ it('refuses a bundle that replaces a protected entry or overrides its owner', as
   }
 })
 
+it('permits only shipped bundles to configure applicationBatchGroups on client-modules', async () => {
+  const { manager, dir, bundle, profile } = await fixture('live', false, undefined, {}, undefined, (profileDir) => {
+    const fakeModulesDir = join(profileDir, 'node_modules', '@deepseek-ai', 'dsh-client-modules')
+    mkdirSync(fakeModulesDir, { recursive: true })
+    writeFileSync(join(fakeModulesDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-client-modules', version: '1.0.0', type: 'module', main: './index.mjs' }))
+    writeFileSync(join(fakeModulesDir, 'index.mjs'), 'export function apply() {}\n')
+    const corePatchPath = join(profileDir, 'node_modules', 'core', 'cordis.patch.yml')
+    const corePatch = JSON.parse(readFileSync(corePatchPath, 'utf8')) as Array<{ insert: unknown[] }>
+    corePatch[0]!.insert.push({ id: 'modules', name: '@deepseek-ai/dsh-client-modules' })
+    writeFileSync(corePatchPath, JSON.stringify(corePatch))
+  })
+  // Untrusted (non-shipped) bundle targeting modules is still refused.
+  bundle('third-party-batch', [])
+  writeFileSync(
+    join(dir, 'node_modules', 'third-party-batch', 'cordis.patch.yml'),
+    JSON.stringify([{ id: 'modules', config: { applicationBatchGroups: [['@acme/pkg']] } }]),
+  )
+  expect(await manager.setBundleEnabled('third-party-batch', true)).toMatchObject({
+    changed: false, application: 'failed', error: { code: 'management-required' },
+  })
+
+  // Shipped bundle adding applicationBatchGroups on modules is allowed.
+  const anchorPath = profile.installAnchor
+  const anchor = JSON.parse(readFileSync(anchorPath, 'utf8')) as { dependencies?: Record<string, string> }
+  anchor.dependencies = { ...anchor.dependencies, 'shipped-inspector': '1.0.0', 'shipped-bad': '1.0.0' }
+  writeFileSync(anchorPath, JSON.stringify(anchor))
+  const homeNodeModules = join(profile.home, 'node_modules')
+  for (const [name, patch] of [
+    ['shipped-inspector', [{ id: 'modules', config: { applicationBatchGroups: [['@deepseek-ai/dsh-experimental-inspector']] } }]],
+    ['shipped-bad', [{ id: 'modules', disabled: true, config: { applicationBatchGroups: [['@deepseek-ai/dsh-experimental-inspector']] } }]],
+  ] as const) {
+    const pkgDir = join(homeNodeModules, name)
+    mkdirSync(pkgDir, { recursive: true })
+    writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name, version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+    writeFileSync(join(pkgDir, 'cordis.patch.yml'), JSON.stringify(patch))
+  }
+  expect(await manager.setBundleEnabled('shipped-inspector', true)).toMatchObject({
+    changed: true, application: 'applied',
+  })
+  expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toContain('shipped-inspector')
+
+  // Shipped bundle trying to disable modules is still refused.
+  expect(await manager.setBundleEnabled('shipped-bad', true)).toMatchObject({
+    changed: false, application: 'failed', error: { code: 'management-required' },
+  })
+})
+
 it('protects deployment policy modules from profile toggles and bundle removal', async () => {
   const modules = new Set<string>()
   const { manager, dir } = await fixture('live', false, (ctx) => {

@@ -29,7 +29,7 @@ const historicalDigests = new Map<number | 'verification-160', string>([
   [162, '79f5455523d38760044318af6068fface364fd2e45eb2f65f688d266a545a68c'],
 ])
 
-it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159,160,'verification-160',161,162,163] as const)('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async historyId=>{
+it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147,148,149,150,152,153,155,156,157,158,159,160,'verification-160',161,162,163,164] as const)('rebuilds schema-%s evidence into a current empty database with closed node/runtime admission',async historyId=>{
   const verification=historyId==='verification-160'
   const sourceVersion=verification?160:historyId
   const checksum=verification?VERIFICATION_160.checksum:undefined
@@ -89,6 +89,7 @@ it.skipIf(databaseUrl===undefined).each([135,136,137,138,142,143,144,145,146,147
     if(sourceVersion>=160){
       const wrong=sourceVersion===161?'4cc363f4e77fc5d846ffdbc8fa98e20f6090455f1064a26208d8aeadeccd2891'
         :sourceVersion===162?'ee0deebabf155d9ac7c6ae5d7b63376b30c597244729e0d7b022de6e1b20c50b'
+        :sourceVersion===163?'61672f32d0da12e0ddbb1fc5dc0652518d4417ff925003677f215edfc4e7cbc9'
         :verification?RESOURCE_160.checksum:VERIFICATION_160.checksum
       const swapped=history.map(row=>row.version===sourceVersion?{...row,checksum:wrong}:row)
       const mismatch={...data.manifest,schemaMigrations:swapped}

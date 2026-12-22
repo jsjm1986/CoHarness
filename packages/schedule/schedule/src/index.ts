@@ -147,7 +147,7 @@ export class ScheduleService extends TypertRemoteService {
       return domain
     })
     this.initialized = ctx.effect(async () => {
-      const releaseIdle = ctx.root.on('runtime/idle-release-check', () =>
+      const releaseIdle = ctx[Context.root].on('runtime/idle-release-check', () =>
         this.stopping || this.pendingOperations > 0 || hasActiveTasks === undefined || hasActiveTasks()
           ? 'busy' : undefined, { global: true })
       let domain: Domain<typeof scheduleDomain>

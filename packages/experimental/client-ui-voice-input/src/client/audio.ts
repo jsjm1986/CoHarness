@@ -2,7 +2,7 @@
 
 /** Capture failure whose message is localized by the caller. */
 export class RecordingError extends Error {
-  constructor(readonly kind: 'unavailable' | 'permission' | 'empty' | 'cancelled' | 'interrupted' | 'deviceMissing') { super(kind); this.name = 'RecordingError' }
+  constructor(readonly kind: 'unavailable' | 'insecureContext' | 'permission' | 'empty' | 'cancelled' | 'interrupted' | 'deviceMissing') { super(kind); this.name = 'RecordingError' }
 }
 
 /**
@@ -50,6 +50,12 @@ export class Recording {
 
   constructor(private readonly onDispose: () => void, private readonly deviceId = '') {}
 
+  private unavailableKind(): 'insecureContext' | 'unavailable' {
+    return (globalThis as { readonly isSecureContext?: boolean }).isSecureContext === false
+      ? 'insecureContext'
+      : 'unavailable'
+  }
+
   /**
    * Acquire the selected microphone without recording or playing audio.
    * @param onError - receives device interruptions before resource release completes.
@@ -57,7 +63,7 @@ export class Recording {
    */
   async preview(onError?: (error: RecordingError) => void): Promise<void> {
     const devices = (navigator as Partial<Navigator>).mediaDevices
-    if (!devices) throw new RecordingError('unavailable')
+    if (!devices) throw new RecordingError(this.unavailableKind())
     let stream: MediaStream
     try {
       stream = await devices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true,
@@ -88,7 +94,9 @@ export class Recording {
    * @returns after capture starts; a cancelled permission grant immediately releases its tracks.
    */
   async start(onError?: (error: RecordingError) => void): Promise<void> {
-    if (typeof MediaRecorder === 'undefined') throw new RecordingError('unavailable')
+    if (typeof MediaRecorder === 'undefined') {
+      throw new RecordingError(this.unavailableKind())
+    }
     await this.preview(onError)
     if (this.lifetime.signal.aborted) throw new RecordingError('cancelled')
     try {

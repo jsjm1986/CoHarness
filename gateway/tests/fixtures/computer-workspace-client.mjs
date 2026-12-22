@@ -5,6 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { AbstractApiClient } from '../../../packages/host/apiproxy/lib/types/fetch/client.js'
 import { SessionRuntime } from '../../../packages/client/runtime/lib/types/client/sessions/service.js'
 import { SessionRuntimePool } from '../../../packages/client/runtime/lib/types/client/sessions/pool.js'
+import { WorkspaceManager } from '../../../packages/client/runtime/lib/types/client/workspaces/manager.js'
 import { WorkspaceRuntime } from '../../../packages/client/runtime/lib/types/client/workspaces/service.js'
 import { createSnapshotStore } from '../../../packages/client/runtime/lib/types/client/contract/store.js'
 import { clientSessionKey, parseClientSessionKey } from '../../../packages/host/apiproxy/lib/types/api/client-session.js'
@@ -107,7 +108,7 @@ export async function computerWorkspaceClient(base, cookie, primary, secondary) 
     list: async () => ({ ok: true, value: { entries: [], parentAvailable: false } }),
   } }
   const local = new SessionRuntime(ctx, a, remote, undefined, { provideService: false, persistSelection: false })
-  const sessions = new SessionRuntimePool(ctx, local, connection, remote)
+  const sessions = new SessionRuntimePool(ctx, local, connection, remote, api => new WorkspaceManager(api))
   sessions.setBaseRuntimeTarget(primary)
   sessions.installPersonalDirectory([], true)
   const workspaces = new WorkspaceRuntime(ctx, a, sessions)

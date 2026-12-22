@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { WebTerminalId } from '@deepseek-ai/dsh-api-terminal-controller/types'
 import type { SidebarRightTabParamsMap, TabId } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { sessionPersistenceKey } from '@deepseek-ai/dsh-client-runtime/client'
+import { observeUserDocSave, sessionPersistenceKey } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-api-remotes/client'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-api-terminal-controller/client'
@@ -18,7 +18,9 @@ import { LazyTerminalBody } from './LazyTerminalBody.tsx'
 import { TerminalTitle, TerminalRenameItem } from './TerminalTitle.tsx'
 import { TerminalRecovery, type TerminalRecoveryInjected } from './TerminalRecovery.tsx'
 import { TerminalCleanup, type TerminalCleanupInjected } from './TerminalCleanup.tsx'
-import type { TerminalInjected, TerminalRenameInjected, TerminalTitleInjected } from './face.ts'
+import type {
+  TerminalInjected, TerminalRenameInjected, TerminalScreenActions, TerminalTitleInjected,
+} from './face.ts'
 import { en, zh } from './locales.ts'
 
 /** Services needed by the terminal's two sidebar seats. */
@@ -32,8 +34,10 @@ export function apply(ctx: Context): void {
   let disposed = false
   const recovered = new Map<SessionId, { owner: string; consumers: Set<AbortSignal>; promise: Promise<void> }>()
   const renameTitles = new Map<SessionId, Map<string, () => void>>()
+  const screenActions = new Map<SessionId, Map<string, TerminalScreenActions>>()
   const connection = ctx.get('connection') as ConnectionHandle
-  ctx.effect(() => () => { disposed = true; recovered.clear(); renameTitles.clear() }, 'ui-sidebar-terminal.lifetime')
+  const canSaveToDocuments = observeUserDocSave(ctx)
+  ctx.effect(() => () => { disposed = true; recovered.clear(); renameTitles.clear(); screenActions.clear() }, 'ui-sidebar-terminal.lifetime')
   ctx.effect(() => {
     const sync = (): void => { ctx.webTerminals.retainTabs(ctx.sidebarRight.openTabs.getSnapshot().filter(tab => tab.kind === 'terminal')) }
     const unsubscribe = ctx.sidebarRight.openTabs.subscribe(sync)
@@ -66,6 +70,20 @@ export function apply(ctx: Context): void {
   const inject = (sessionId: SessionId): TerminalInjected => ({
     view: key => view(sessionId, key),
     keyedHooks: { terminal: key => view(sessionId, key).state },
+    bindActions: (key, actions) => {
+      let entries = screenActions.get(sessionId)
+      if (entries === undefined) { entries = new Map(); screenActions.set(sessionId, entries) }
+      const current = entries
+      current.set(key, actions)
+      return () => {
+        if (current.get(key) !== actions) return
+        current.delete(key)
+        if (current.size === 0) screenActions.delete(sessionId)
+      }
+    },
+    saveToDocuments: (fileName, text) => {
+      ctx.get('userDocSave')?.open({ kind: 'text', fileName, mediaType: 'text/plain; charset=utf-8', text })
+    },
   })
   ctx.effect(() => ctx.slots.inject('sidebar.right.tab.guide.entry', () => ctx.slots.register({
     name: 'sidebar.right.tab.guide.entry', key: id, locale: namespace,
@@ -99,17 +117,19 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
     name: 'conversation.input.left', id, locale: namespace,
     inject: (sessionId): TerminalRecoveryInjected => {
+      const sessions = ctx.sessions
+      const projectUiPolicy = ctx.projectUiPolicy
       const ownership: HostObservable<string | undefined> = {
-        getSnapshot: () => disposed ? undefined : sessionPersistenceKey(ctx.sessions, sessionId,
-          connection.hostDescription.getSnapshot()?.executionAuthorityRequired, ctx.projectUiPolicy.getSnapshot().verifiedAccountId),
+        getSnapshot: () => disposed ? undefined : sessionPersistenceKey(sessions, sessionId,
+          connection.hostDescription.getSnapshot()?.executionAuthorityRequired, projectUiPolicy.getSnapshot().verifiedAccountId),
         subscribe: (listener) => {
           const changed = (): void => {
             const pending = recovered.get(sessionId)
             if (pending !== undefined && pending.owner !== ownership.getSnapshot()) recovered.delete(sessionId)
             listener()
           }
-          const releases = [ctx.sessions.list.subscribe(changed), connection.hostDescription.subscribe(changed),
-            ctx.projectUiPolicy.subscribe(changed)]
+          const releases = [sessions.list.subscribe(changed), connection.hostDescription.subscribe(changed),
+            projectUiPolicy.subscribe(changed)]
           return () => { for (const release of releases) release() }
         },
       }
@@ -154,6 +174,8 @@ export function apply(ctx: Context): void {
     name: 'sidebar.right.tab.menu.item', id, locale: namespace,
     inject: (sessionId): TerminalRenameInjected => ({
       renameTitle: (key) => { renameTitles.get(sessionId)?.get(key)?.() },
+      actionsFor: key => screenActions.get(sessionId)?.get(key),
+      hooks: { canSaveToDocuments },
     }),
   }, TerminalRenameItem)), 'ui-sidebar-terminal.rename-menu')
 }

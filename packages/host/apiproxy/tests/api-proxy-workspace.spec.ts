@@ -624,6 +624,29 @@ describe('Host Workspace increments', () => {
     expect(expectOk(await api.sessions.list(request({}))).items).toContainEqual(
       expect.objectContaining({ sessionId: childId, origin: 'subagent' }),
     )
+    const legacyDelegatedId = SessionId('session-delegated-child')
+    ctx.sessions.create(legacyDelegatedId, {
+      meta: {
+        cwd: '/tmp',
+        parentSession: SessionId('session-parent'),
+        delegationDepth: 1,
+      },
+    })
+    const forkedId = SessionId('session-forked-child')
+    ctx.sessions.create(forkedId, {
+      meta: {
+        cwd: '/tmp',
+        parentSession: SessionId('session-parent'),
+        delegationDepth: 0,
+      },
+    })
+    const listed = expectOk(await api.sessions.list(request({}))).items
+    expect(listed).toContainEqual(
+      expect.objectContaining({ sessionId: legacyDelegatedId, origin: 'subagent' }),
+    )
+    const forkedItem = listed.find(item => item.sessionId === forkedId)
+    expect(forkedItem).toMatchObject({ sessionId: forkedId, parentSessionId: 'session-parent' })
+    expect(forkedItem?.origin).toBeUndefined()
     abort.abort()
   })
 

@@ -16,6 +16,7 @@ import type { Context, Events, Fiber } from '@deepseek-ai/cordis'
 import type { ConnectionHandle, ConnectionRuntimeTarget, SessionId } from '@deepseek-ai/dsh-client-connection/client'
 import type {
   InvocationDescriptor,
+  TypertClientEventListener,
   TypertClientRemote,
   RemoteFailure,
   RemoteResult,
@@ -158,7 +159,7 @@ class ClientRemoteService extends Service implements TypertClientRemote {
   private readonly boundTargets = new Map<Fiber, BoundRemoteOwner>()
   private readonly namespaces = new Map<string, RemoteNamespaceHandle>()
   private readonly subscriptions: RemoteEventSubscription[] = []
-  private mutations = Promise.resolve()
+  private readonly mutations = new Map<string, Promise<void>>()
 
   constructor(ctx: Context) {
     super(ctx, 'remote')
@@ -189,7 +190,7 @@ class ClientRemoteService extends Service implements TypertClientRemote {
     Object.assign(facade, {
       $forTarget: (next?: ConnectionRuntimeTarget) => ctx.remote.$forTarget(next),
       $mount: (contribution: TypertRemoteContribution) => ctx.remote.$mount(contribution),
-      $on: <Event extends TypertRemoteEvent>(event: Event, listener: Events[Event]) => ctx.remote.$on(event, listener),
+      $on: <Event extends TypertRemoteEvent>(event: Event, listener: TypertClientEventListener<Event>) => ctx.remote.$on(event, listener),
       $dispatch: (event: string, args: readonly unknown[]) => { ctx.remote.$dispatch(event, args) },
       $stream: <Item>(options: RemoteStreamOptions<Item>) => ctx.remote.$stream(options),
     })
@@ -232,11 +233,12 @@ class ClientRemoteService extends Service implements TypertClientRemote {
 
   async $mount(contribution: TypertRemoteContribution): ReturnType<TypertClientRemote['$mount']> {
     const callerCtx = this.ctx
-    return await this.enqueue(async () => {
+    const namespaces = contribution.descriptors.map(descriptor => descriptor.namespace)
+    return await this.enqueue(namespaces, async () => {
       this.validateContribution(contribution)
       const ready = Promise.withResolvers<TypertDisposer>()
       const install = () => this.installContribution(contribution)
-      const release = (dispose: TypertDisposer) => this.enqueue(dispose)
+      const release = (dispose: TypertDisposer) => this.enqueue(namespaces, dispose)
       const owned = callerCtx.effect(function* () {
         yield callerCtx.typert.remotes.register(contribution)
         ready.resolve(install())
@@ -318,10 +320,20 @@ class ClientRemoteService extends Service implements TypertClientRemote {
     }
   }
 
-  private enqueue<T>(operation: () => T | Promise<T>): Promise<T> {
-    const result = this.mutations.then(operation, operation)
-    this.mutations = result.then(() => undefined, () => undefined)
-    return result
+  private enqueue<T>(namespaces: readonly string[], operation: () => T | Promise<T>): Promise<T> {
+    const keys = [...new Set(namespaces)].sort()
+    const previous = keys.map(key => this.mutations.get(key) ?? Promise.resolve())
+    const gate = Promise.withResolvers<void>()
+    for (const key of keys) this.mutations.set(key, gate.promise)
+    const run = Promise.all(previous).then(operation)
+    const finish = (): void => {
+      for (const key of keys) {
+        if (this.mutations.get(key) === gate.promise) this.mutations.delete(key)
+      }
+      gate.resolve()
+    }
+    void run.then(finish, finish)
+    return run
   }
 
   private async installContribution(contribution: TypertRemoteContribution): Promise<TypertDisposer> {

@@ -29,12 +29,15 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
   Tag: ({ children, tone }: { children: ReactNode; tone: string }) => (
     <span data-tone={tone}>{children}</span>
   ),
+  IconBrowseOutline16: () => <span />,
   IconCheckOutline16: () => <span />,
+  IconCopyOutline16: () => <span />,
   IconChevronDownOutline14: () => <span />,
   IconChevronRightOutline14: () => <span />,
   IconChevronLeftOutline14: () => <span />,
   IconEllipsisOutline16: () => <span />,
   IconDownloadOutline16: () => <span />,
+  writeClipboard: vi.fn(async () => true),
   IconPlusOutline16: () => <span />,
   IconTrashOutline16: () => <span />,
   IconPauseOutline16: () => <span data-icon="pause" />,
@@ -161,6 +164,7 @@ function Fixture({
   initial = {},
   time = now,
   running = false,
+  openState,
   loading = false,
   configured = true,
   reportsEnabled = true,
@@ -173,6 +177,7 @@ function Fixture({
   initial?: Partial<ViewState>
   time?: number
   running?: boolean
+  openState?: 'cold' | 'loading' | 'open' | 'error'
   loading?: boolean
   configured?: boolean
   reportsEnabled?: boolean
@@ -204,7 +209,7 @@ function Fixture({
           reportsEnabled,
         })) : undefined,
       }),
-    useSession: (selector: (value: unknown) => unknown) => selector({ running }),
+    useSession: (selector: (value: unknown) => unknown) => selector({ running, openState }),
     t: (key: TimelineKey, values?: Record<string, string | number>) =>
       en[key].replace(/\{(\w+)\}/gu, (token, field: string) => String(values?.[field] ?? token)),
     requestTask,
@@ -212,6 +217,7 @@ function Fixture({
     annotate,
     importTree,
     removeTree,
+    ...(selected ? { useCanSaveToDocuments: (selector: (value: boolean) => unknown) => selector(false) } : {}),
     actions: store.actions,
   } as ComponentProps<typeof Panel>
   return <Panel {...props} />
@@ -343,6 +349,8 @@ describe('the Task Tree and Timeline tabs', () => {
   it('resets to the task tree on command selection and keeps report notices visible', () => {
     const shown = render(<Fixture loading initial={{ tab: 'timeline' }} />)
     expect(screen.getByRole('status').textContent).toBe(en.loading)
+    shown.rerender(<Fixture loading openState="open" initial={{ tab: 'timeline' }} />)
+    expect(screen.getByRole('status').textContent).toBe(en.unavailable)
     shown.rerender(<Fixture configured={false} value={{ ...view, error: 'Report timed out.' }} />)
     expect(screen.getByRole('alert').textContent).toContain('Report timed out.')
     shown.rerender(<Fixture reportsEnabled={false} selected />)

@@ -2573,4 +2573,24 @@ describe('on-demand Official bundles', () => {
     expect(within(detail).queryByRole('button', { name: en.uninstallLabel.replace('{name}', title) })).toBeNull()
     expect(detail.querySelector('[data-plugin-rows]')).toBeNull()
   })
+
+  it('downloads the install log from expanded install details', () => {
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:install-log')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    renderTab({
+      install: {
+        ...IDLE_INSTALL,
+        open: true,
+        spec: '@acme/plugin',
+        phase: 'failed',
+        detailsOpen: true,
+        runs: [{ jobId: 'job-1', command: 'pnpm add @acme/plugin', cwd: '/tmp/plugins', output: 'ERR_PNPM', exitCode: 1 }],
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: en.installLogDownload }))
+    expect(createObjectURL).toHaveBeenCalledOnce()
+    expect(click).toHaveBeenCalledOnce()
+    vi.restoreAllMocks()
+  })
 })

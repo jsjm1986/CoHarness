@@ -69,9 +69,12 @@ export function createSidechat(ctx: ClientContext): SidechatControls {
     let result: Omit<Feedback, 'source'> | undefined
     try {
       result = await action()
-    } catch {
-      // Transport failures and permission revocations share one local, redacted notice.
-      result = { notice: 'failed' }
+    } catch (error) {
+      // Transport failures and permission revocations share one local, redacted notice;
+      // fork-unavailable identifies a runtime without sidechat or an incomplete first turn.
+      const unavailable = error instanceof Error && error.name === 'SessionForkError'
+        && 'rpcError' in error && (error.rpcError as { code?: unknown } | undefined)?.code === 'fork-unavailable'
+      result = { notice: unavailable ? 'unavailable' : 'failed' }
     } finally {
       busy.delete(source)
       if (feedback.getSnapshot()?.source === source) {

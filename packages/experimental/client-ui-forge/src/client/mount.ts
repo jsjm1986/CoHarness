@@ -1,11 +1,11 @@
 /** Remote contribution and slot registrations of the forge panel. */
 
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, FiberState } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type { ConnectionHandle, HostDescription } from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import type { SessionBinding } from '@deepseek-ai/dsh-client-runtime/client'
+import { observeUserDocSave, type SessionBinding } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import { IconBranchOutline16, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -87,12 +87,19 @@ interface SessionStores {
 }
 
 function registerUi(ctx: Context): void {
+  const UNLOADING = 5 as FiberState.UNLOADING
+  const NOOP_DISPOSE = (): void => {}
+  const isLive = (): boolean => ctx.fiber.uid !== null && ctx.fiber.state !== UNLOADING
+  const emptyStream = async function* (): AsyncIterable<never> {}
+  const openStream = <T>(open: () => AsyncIterable<T>): AsyncIterable<T> => isLive() ? open() : emptyStream()
+  const subscribeReset = (listener: () => void): (() => void) =>
+    isLive() ? ctx.on('connection/reset', listener) : NOOP_DISPOSE
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'forge-panel: dictionaries')
   const t = ctx.locale.bind(NS)
   const prompts = createStreamSource<ForgeWriteFrame, ForgeWriteFrame | null>({
     connectionLocal: true,
-    open: signal => ctx.remote.forgePanel.writeConfirmations(signal),
-    subscribeReset: listener => ctx.on('connection/reset', listener),
+    open: signal => openStream(() => ctx.remote.forgePanel.writeConfirmations(signal)),
+    subscribeReset,
   }, null, (_, frame) => frame)
   ctx.effect(() => () => { prompts.close() }, 'forge-panel: write confirmations')
   const target = (url: string): ForgeWriteTarget => {
@@ -116,8 +123,8 @@ function registerUi(ctx: Context): void {
       const binding = ctx.sessions.binding(sessionId)
       if (binding === undefined) throw new Error(`forge-panel: Session ${sessionId} is not retained`)
       const panel = createPanelSource({
-        open: signal => ctx.remote.forgePanel.follow(sessionId, signal),
-        subscribeReset: listener => ctx.on('connection/reset', listener),
+        open: signal => openStream(() => ctx.remote.forgePanel.follow(sessionId, signal)),
+        subscribeReset,
       })
       // Cleanup rides the Session's scope: it runs when its last retainer
       // releases, or early through the entry's own release.
@@ -289,9 +296,12 @@ function registerUi(ctx: Context): void {
       createChangeRequest: () => { createChangeRequest(sessionId) },
     }
   }
+  const canSaveToDocuments = observeUserDocSave(ctx)
   const changesFace = (sessionId: SessionId): ChangesTabInjected => {
     const store = storesOf(sessionId)
     return {
+      hooks: { canSaveToDocuments },
+      saveToDocuments: (source) => { ctx.get('userDocSave')?.open(source) },
       keyedHooks: { panel: visibility => visibility === 'visible' ? store.panel.hooks.panel : undefined },
       reconnect: store.panel.reconnect,
       localWrite: async (write, path, refresh) => {
@@ -449,8 +459,8 @@ function registerUi(ctx: Context): void {
   }, WriteConfirmation))
   // One stream of change request states serves every Session row while any row reads it.
   const states = createStreamSource<ForgeChangeRequestStatesFrame, ReadonlyMap<string, ForgeChangeRequestListState>>({
-    open: signal => ctx.remote.forgePanel.changeRequestStates(signal),
-    subscribeReset: listener => ctx.on('connection/reset', listener),
+    open: signal => openStream(() => ctx.remote.forgePanel.changeRequestStates(signal)),
+    subscribeReset,
   }, new Map(), foldStates)
   ctx.effect(() => () => { states.close() }, 'forge-panel: change request states')
   const listFace = (): SessionListInjected => ({ hooks: { states: states.observable } })

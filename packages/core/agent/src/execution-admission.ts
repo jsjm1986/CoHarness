@@ -1,5 +1,5 @@
 /** Process-owned execution restrictions leave durable Session history readable. */
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 
 /** A restored Session requires a fresh conversation before execution can continue. */
@@ -43,7 +43,7 @@ export class AgentExecutionRestrictedError extends Error {
  * @param ids - Session and parent identities touched by the operation.
  */
 export function assertAgentExecutionAllowed(ctx: Context, ids: readonly (SessionId | undefined)[]): void {
-  ctx.root.get('agentShutdownSignal')?.throwIfAborted()
+  ctx[Context.root].get('agentShutdownSignal')?.throwIfAborted()
   const admission = ctx.get('agentExecutionAdmission')
   if (admission === undefined) return
   for (const id of ids) {

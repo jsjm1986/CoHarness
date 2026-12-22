@@ -8,7 +8,7 @@
 
 - Python 3.10 或更高版本
 - Git
-- Linux x64、Linux arm64、macOS 14 或更高版本的 arm64，或 Windows x64
+- Linux x64、Linux arm64、macOS 15 或更高版本的 arm64，或 Windows x64
 - DeepSeek 兼容的 API 端点与凭据
 - agent 可以修改的隔离 workspace
 

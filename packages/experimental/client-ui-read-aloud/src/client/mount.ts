@@ -1,5 +1,6 @@
 /** Source-safe lifecycle for the optional read-aloud Remote and browser UI. */
 import type { Context } from '@deepseek-ai/cordis'
+import { downloadBlob, observeUserDocSave, safeDownloadFilename } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -11,7 +12,7 @@ import { ReadAloudAction, type ReadAloudActionInjected } from './ReadAloudAction
 import { ReadAloudNotice, type ReadAloudNoticeInjected } from './ReadAloudNotice.tsx'
 import { ReadAloudSettings, type ReadAloudSettingsInjected } from './ReadAloudSettings.tsx'
 import { en, NS, zh } from './locales.ts'
-import { createPcmPlayer } from './player.ts'
+import { createPcmPlayer, encodePcm16Wave } from './player.ts'
 import { Reader } from './reader.ts'
 import { observeStatus } from './status.ts'
 
@@ -34,11 +35,29 @@ function registerUi(ctx: Context): void {
     createPlayer: () => createPcmPlayer(),
   })
   ctx.effect(() => () => { reader.dispose() })
+  const canSaveToDocuments = observeUserDocSave(ctx)
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
     name: 'conversation.chat.assistant-actions', id: 'read-aloud', order: 20, locale: NS,
     inject: (sessionId): ReadAloudActionInjected => ({
-      hooks: { reader: reader.state, readAloudStatus: status.state },
+      hooks: { reader: reader.state, readAloudStatus: status.state, audioReady: reader.audioReady, canSaveToDocuments },
       toggle: (messageId, cloud) => { reader.toggle({ sessionId, messageId }, cloud) },
+      downloadAudio: (messageId) => {
+        const recorded = reader.audioOf({ sessionId, messageId })
+        if (recorded === undefined) return
+        const wav = encodePcm16Wave(recorded.chunks, recorded.sampleRate)
+        downloadBlob(new Blob([wav], { type: 'audio/wav' }), safeDownloadFilename(`read-aloud-${String(messageId)}`, 'read-aloud', 'wav'))
+      },
+      saveAudioToDocuments: (messageId) => {
+        const recorded = reader.audioOf({ sessionId, messageId })
+        if (recorded === undefined) return
+        const wav = encodePcm16Wave(recorded.chunks, recorded.sampleRate)
+        ctx.get('userDocSave')?.open({
+          kind: 'blob',
+          fileName: safeDownloadFilename(`read-aloud-${String(messageId)}`, 'read-aloud', 'wav'),
+          mediaType: 'audio/wav',
+          loadBytes: () => Promise.resolve(wav),
+        })
+      },
     }),
   }, ReadAloudAction))
   ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({

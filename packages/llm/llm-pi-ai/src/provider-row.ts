@@ -25,7 +25,7 @@
  *
  * @module @deepseek-ai/dsh-llm-pi-ai/provider
  */
-import type { Context, Fiber } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
 
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { ProviderConfig, resolveProfiles, rowProfile } from './config.ts'
@@ -38,13 +38,12 @@ export const Config = ProviderConfig
 
 /** Register this row's provider route and keep it current with the row's config. */
 export function apply(ctx: Context, config: ProviderRowConfig): void {
-  ctx.on('internal/config', function (this: Fiber, _config: unknown, next: () => unknown) {
-    const raw = next()
-    if (this === ctx.fiber) {
-      const candidate = ProviderConfig(raw as Parameters<typeof ProviderConfig>[0]) as ProviderRowConfig
+  ctx.on('internal/config', (fiber, next) => {
+    const candidate = next() as ProviderRowConfig
+    if (fiber === ctx.fiber) {
       resolveProfiles({ [candidate.provider]: structuredClone(rowProfile(candidate)) })
     }
-    return raw
+    return candidate
   }, { prepend: true })
   const registration = ctx.piAiProviders.register(config.provider, rowProfile(config))
   ctx.on('loader/volatile-update', () => { registration.replace(rowProfile(config)) })

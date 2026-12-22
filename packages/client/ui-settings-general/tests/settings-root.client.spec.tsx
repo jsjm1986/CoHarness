@@ -9,7 +9,7 @@ import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 
 afterEach(cleanup)
 
-type Row = { id: string; order: number; label: string }
+type Row = { id: string; order: number; label: string; hasIcon?: boolean }
 type Step = { id: string; order: number }
 
 /** Slot-content stand-ins: the shell renders whatever the seats contribute. */
@@ -50,6 +50,7 @@ function mount({
   const renderSlot = vi.fn(
     ((key: string, _owner: unknown, opts?: { only?: string }) => {
       if (key === 'settings.section') return <div data-testid={`section-${opts?.only ?? 'all'}`} />
+      if (key === 'settings.section.icon') return <svg data-testid={`section-icon-${opts?.only ?? 'all'}`} />
       return SEAT_CONTENT[key]
     }) as SettingsRootComponentProps['renderSlot'],
   )
@@ -335,6 +336,18 @@ describe('SettingsPanel navigation', () => {
     expect(screen.getByRole('dialog')).toBeTruthy()
     const sectionCalls = renderSlot.mock.calls.filter(c => c[0] === 'settings.section')
     expect(sectionCalls).toHaveLength(0)
+  })
+
+  it('renders custom settings.section.icon entries when a row advertises one', () => {
+    const { renderSlot } = mount({
+      rows: [
+        { id: 'general', order: 0, label: 'General' },
+        { id: 'market', order: 40, label: 'Market', hasIcon: true },
+      ],
+    })
+    openPanel()
+    expect(screen.getByTestId('section-icon-market')).toBeTruthy()
+    expect(renderSlot).toHaveBeenCalledWith('settings.section.icon', { size: 16 }, { only: 'market' })
   })
 
   it('drops the ledger subscription on unmount', () => {

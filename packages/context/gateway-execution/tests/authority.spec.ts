@@ -1504,11 +1504,11 @@ describe('immutable current execution', () => {
     })
     const round = createUserMessage({ content: [{ type: 'text', text: 'continue' }],
       source: { kind: 'goal', goalId: goal.id, revision: 1, round: 1 } })
-    const prepared = await f.ctx.waterfall('agent/pre-step', { agent: f.agent, messages: [round] } as never,
+    const prepared: unknown = await f.ctx.waterfall('agent/pre-step', { agent: f.agent, messages: [round] } as never,
       async () => ({ kind: 'enter' as const, messages: [round] }))
     expect(prepared).toMatchObject({ kind: 'enter', messages: [{ source: { gatewayExecutionScope: { scopeId: secondId } } }] })
     const stale = createUserMessage({ content: round.content, source: { kind: 'goal', goalId: goal.id, revision: 2, round: 1 } })
-    const unknown = await f.ctx.waterfall('agent/pre-step', { agent: f.agent, messages: [stale] } as never,
+    const unknown: unknown = await f.ctx.waterfall('agent/pre-step', { agent: f.agent, messages: [stale] } as never,
       async () => ({ kind: 'enter' as const, messages: [stale] }))
     expect(unknown).toMatchObject({ messages: [{ source: { gatewayExecutionScope: { inputs: [], unverifiedHistory: true } } }] })
     f.ctx.emit('goal/changed', { agent: f.agent, change: { operation: 'resume', ref: { id: goal.id, revision: 2 },

@@ -3,6 +3,7 @@ import type { RemoteDesktopAttachment } from '@deepseek-ai/dsh-api-remote-deskto
 import type {
   RemoteDesktopGrantView, RemoteDesktopLevelView, RemoteDesktopSpecView, RemoteDesktopStatusView, RemoteDesktopTargetView,
 } from '@deepseek-ai/dsh-api-remote-desktop-controller/types'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 
 /** Framebuffer-to-viewport fit: `fit` scales to the container, `actual` shows native pixels clipped to the viewport. */
 export type RemoteDesktopZoom = 'fit' | 'actual'
@@ -31,6 +32,8 @@ export interface RemoteDesktopScreen {
   readonly setQuality: (quality: RemoteDesktopQuality) => void
   /** Send the Ctrl+Alt+Delete chord; the server drops it under a view-only level. */
   readonly sendCtrlAltDel: () => void
+  /** Push clipboard text to the remote desktop server when control access is active. */
+  readonly sendClipboard?: (text: string) => void
 }
 
 /** The remote-desktop sidebar seat's Remote calls, bound to the owning Session. */
@@ -75,8 +78,13 @@ export interface RemoteDesktopInjected {
       readonly viewOnly: boolean
       readonly onCredentialsRequired?: (types: readonly string[]) => void
       readonly onDisconnected?: () => void
+      readonly onClipboard?: (text: string) => void
     },
   ) => RemoteDesktopScreen
+  /** Optional reactive flag indicating whether Save to My Documents is mounted. */
+  readonly hooks?: { readonly canSaveToDocuments?: HostObservable<boolean> }
+  /** Optional Save to My Documents opener for captured PNG screenshots. */
+  readonly saveScreenshotToDocuments?: (fileName: string, bytes: Uint8Array) => void
 }
 
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {

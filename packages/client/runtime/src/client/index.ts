@@ -35,12 +35,29 @@ import {
   writeLocalShellSnapshot, type LocalHydrationScope,
 } from './local-hydration.ts'
 import { MAX_WARM_TAIL_ENTRIES } from './sessions/warm-tail.ts'
+import type { UserDocSaveService } from './userdoc-save.ts'
 
 export { isAppendSurfaceEvent, isReplacementSurfaceEvent } from '@deepseek-ai/dsh-session/surface'
 
 export { canShareSession } from './sessions/transfer.ts'
 export { threadMessageKind, clientSessionKey, parseClientSessionKey, runtimeTargetKey, addressRuntimeUrl, supportsDesktopDocument } from '@deepseek-ai/dsh-host-apiproxy/api'
-export type { ClientSessionAddress, ClientSessionKey } from '@deepseek-ai/dsh-host-apiproxy/api'
+export type { ClientSessionAddress, ClientSessionKey, WorkspaceFileUploadResult } from '@deepseek-ai/dsh-host-apiproxy/api'
+export {
+  canOpenNativeWorkspacePath,
+  downloadBlob,
+  downloadTextFile,
+  downloadWorkspaceFile,
+  safeDownloadFilename,
+  triggerBrowserDownload,
+  uploadWorkspaceFile,
+  workspaceFileDownloadUrl,
+  workspaceFileUploadUrl,
+  type NativeOpenHostDescription,
+  type WorkspaceFileDownloadOutcome,
+  type WorkspaceTransferConnection,
+  type WorkspaceTransferTarget,
+} from './workspace-file-transfer.ts'
+export { observeUserDocSave, type SaveToDocumentsSource, type UserDocSaveService } from './userdoc-save.ts'
 export type { ClientRuntimeTarget } from '@deepseek-ai/dsh-host-apiproxy/api'
 export type { RuntimeEnvironment,RuntimeEnvironments } from './runtime-environments.ts'
 
@@ -142,7 +159,7 @@ export type {
   DirectoryEntry, DirectoryListing, WorkspaceId, WorkspaceView,
 } from '@deepseek-ai/dsh-client-connection/client'
 // Runtime owns the snapshot store; ui-renderer only binds it to React.
-export { createSnapshotStore, defineStore, shallowEqual } from './contract/store.ts'
+export { createSnapshotStore, defineStore, notifySubscribers, shallowEqual } from './contract/store.ts'
 export type {
   EngineStoreHandle, EngineStoreInstance, ObservableSnapshot, SnapshotStore,
 } from './contract/store.ts'
@@ -388,6 +405,8 @@ declare module '@deepseek-ai/cordis' {
     runtimeEnvironments: import('@deepseek-ai/dsh-client-ui-slots').HostObservable<import('./runtime-environments.ts').RuntimeEnvironments>
     /** Metadata-only Workspace resource registry; providers bind one runtime target. */
     workspaceResources: WorkspaceResourceRegistry
+    /** Optional global "Save to My Documents" dialog service provided by `ui-documents`. */
+    userDocSave: UserDocSaveService
     /** Optional provider for the multi-session conversation viewport. */
     conversationViewport?: import('./contract/conversation-viewport.ts').ConversationViewport
   }

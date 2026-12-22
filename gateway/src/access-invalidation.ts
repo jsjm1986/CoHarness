@@ -13,6 +13,12 @@ export interface AccessInvalidationSubject {
   projectId?: number
   /** Directory projections or runtime ownership changed and require a fresh process. */
   restartRuntime?: boolean
+  /** Document catalog metadata changed; cancel active document transfers without disrupting unrelated sessions or the mutating request. */
+  documentCatalog?: boolean
+  /** One exact time-bounded session share grant was revoked or narrowed; cancel only connections bound to that share. */
+  shareId?: string
+  /** Organization session-sharing policy tightened; cancel active shared-session connections so policy is re-evaluated immediately. */
+  sharePolicy?: boolean
 }
 
 /** A running standard project's durable decision ledger, at its exact allocation. */
@@ -140,11 +146,17 @@ function subjects(value: unknown): AccessInvalidationSubject[] {
     for (const [key, entry] of Object.entries(row)) {
       if (key === 'nodeId' && typeof entry === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(entry)) continue
       if (key === 'restartRuntime' && typeof entry === 'boolean') continue
+      if (key === 'documentCatalog' && typeof entry === 'boolean') continue
+      if (key === 'shareId' && typeof entry === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(entry)) continue
+      if (key === 'sharePolicy' && typeof entry === 'boolean') continue
       if ((key === 'userId' || key === 'projectId') && typeof entry === 'number' && Number.isSafeInteger(entry) && entry > 0) continue
       throw new Error('invalid access invalidation subject field')
     }
     if (row.restartRuntime === true && row.userId === undefined && row.projectId === undefined) {
       throw new Error('runtime invalidation requires an owner')
+    }
+    if (row.documentCatalog === true && row.userId === undefined && row.projectId === undefined) {
+      throw new Error('document catalog invalidation requires an owner')
     }
     return row as AccessInvalidationSubject
   })
@@ -512,7 +524,7 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
         const next = BigInt(row.revision)
         if (next !== cursor + 1n) throw new Error('access invalidation revision is not contiguous')
         for (const subject of subjects(row.subjects)) {
-          const key = `${subject.nodeId ?? '*'}:${subject.userId ?? '*'}:${subject.projectId ?? '*'}`
+          const key = `${subject.nodeId ?? '*'}:${subject.userId ?? '*'}:${subject.projectId ?? '*'}:${subject.shareId ?? '*'}:${subject.sharePolicy === true ? '1' : '0'}`
           const prior = changes.get(key)
           changes.set(key, { ...subject, ...(prior?.restartRuntime === true ? { restartRuntime: true } : {}) })
         }

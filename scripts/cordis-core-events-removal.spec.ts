@@ -85,22 +85,22 @@ describe('Cordis listener removal during dispatch', () => {
     const child = ctx.plugin((fiberCtx: Context, config: { n: number }) => {
       loaded.push(config.n)
       const holder: { dispose?: () => boolean } = {}
-      fiberCtx.on('internal/update', (_config, _noSave, next) => {
+      fiberCtx.on('internal/update', (_config, next) => {
         holder.dispose?.()
-        next()
+        return next()
       })
-      holder.dispose = fiberCtx.on('internal/update', (_config, _noSave, next) => {
+      holder.dispose = fiberCtx.on('internal/update', (_config, next) => {
         removed()
-        next()
+        return next()
       })
-      fiberCtx.on('internal/update', (_config, _noSave, next) => {
+      fiberCtx.on('internal/update', (_config, next) => {
         remaining()
-        next()
+        return next()
       })
     }, { n: 0 })
     await child
 
-    child.update({ n: 1 })
+    await child.update({ n: 1 })
     await child.await()
     expect(removed).not.toHaveBeenCalled()
     expect(remaining).toHaveBeenCalledOnce()

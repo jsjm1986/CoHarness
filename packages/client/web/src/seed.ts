@@ -12,6 +12,7 @@ import * as ReactDom from 'react-dom'
 import * as ReactDomClient from 'react-dom/client'
 import * as Cordis from '@deepseek-ai/cordis'
 import * as Zod from 'zod'
+import * as TanstackReactVirtual from '@tanstack/react-virtual'
 import * as UiSlots from '@deepseek-ai/dsh-client-ui-slots'
 import * as UiDockkit from '@deepseek-ai/dsh-client-ui-dockkit'
 import * as UiPrimitives from '@deepseek-ai/dsh-client-ui-primitives'
@@ -41,6 +42,7 @@ export function getStaticModules(runtime?: ReactRuntime): Record<string, unknown
     'react-dom/client': runtime === undefined ? ReactDomClient : runtime['react-dom/client'],
     '@deepseek-ai/cordis': Cordis,
     'zod': Zod,
+    '@tanstack/react-virtual': TanstackReactVirtual,
     '@deepseek-ai/dsh-client-ui-slots': UiSlots,
     '@deepseek-ai/dsh-client-ui-primitives': UiPrimitives,
     '@deepseek-ai/dsh-client-ui-dockkit': UiDockkit,

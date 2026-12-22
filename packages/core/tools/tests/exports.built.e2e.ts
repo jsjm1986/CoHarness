@@ -22,13 +22,22 @@ assert.equal(Object.hasOwn(tools, 'executeModelToolFixture'), false)
 await assert.rejects(import('@deepseek-ai/dsh-tools/testing'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
 const ctx = new Context()
 try {
-  const cause = new Error('registry lookup failed')
-  const pipeline = new ToolExecutionPipeline(ctx, { get() { throw cause } })
-  assert.equal(typeof pipeline.prepare, 'function')
+  ctx.provide('tools', {})
+  const lookupError = new Error('registry lookup failed')
+  const refusing = new ToolExecutionPipeline(ctx, { get() { throw lookupError } })
+  assert.equal(typeof refusing.prepare, 'function')
+  const refused = await executeToolBatch({
+    calls: [{ type: 'tool-call', id: 'probe', name: 'probe', arguments: '{}' }],
+    signal: new AbortController().signal,
+  }, refusing, () => 1)
+  assert.equal(refused.results[0]?.result.error?.message, 'registry lookup failed')
+  const cause = new Error('scheduler stage failed')
+  const failing = new ToolExecutionPipeline(ctx)
+  failing.prepare = async () => { throw cause }
   await assert.rejects(executeToolBatch({
     calls: [{ type: 'tool-call', id: 'probe', name: 'probe', arguments: '{}' }],
     signal: new AbortController().signal,
-  }, pipeline, () => 1), error => error instanceof tools.ToolBatchExecutionError && error.cause === cause)
+  }, failing, () => 1), error => error instanceof tools.ToolBatchExecutionError && error.cause === cause)
   const definition = defineContentToolFixture({
     name: 'probe', description: 'probe', parameters: {},
     async execute() { return [{ type: 'text', text: 'ok' }] },

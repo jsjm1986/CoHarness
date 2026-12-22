@@ -625,7 +625,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-client-modules`
 
 - `inject`: `loader`
-- `source`: [`packages/client/modules/src/index.ts:54`](../packages/client/modules/src/index.ts)
+- `source`: [`packages/client/modules/src/index.ts:57`](../packages/client/modules/src/index.ts)
 
 ```ts config-catalog
 /** Startup transport grouping; module application keeps the declared graph order. */
@@ -2079,7 +2079,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gateway-runtime`
 
 - `inject`: `connection`
-- `source`: [`packages/context/gateway-runtime/src/index.ts:597`](../packages/context/gateway-runtime/src/index.ts)
+- `source`: [`packages/context/gateway-runtime/src/index.ts:614`](../packages/context/gateway-runtime/src/index.ts)
 
 ```ts config-catalog
 /** Managed readiness and Workspace metadata publication settings. */
@@ -2305,6 +2305,8 @@ export interface Config {
   workspaceFileStatConcurrency?: number
   /** Maximum Client metadata records retained for this runtime. */
   workspaceFileMaxResources?: number
+  /** Maximum bytes accepted by one Workspace file upload. */
+  workspaceFileUploadMaxBytes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-host-apiproxy -->
@@ -4108,7 +4110,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-session-query-sqlite`
 
 - `refs`: [`SessionQueryConfig`](../packages/session-query/session-query/src/index.ts)
-- `source`: [`packages/session-query/session-query-sqlite/src/index.ts:96`](../packages/session-query/session-query-sqlite/src/index.ts)
+- `source`: [`packages/session-query/session-query-sqlite/src/index.ts:107`](../packages/session-query/session-query-sqlite/src/index.ts)
 
 ```ts config-catalog
 /** Combined session-query configuration backed by SQLite full-text search. */

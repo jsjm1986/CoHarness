@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-thread-messaging",
   "description": "Authorize agent collaboration between independent conversations through their durable inboxes",
-  "version": "0.2.1-rc.1.coharness.1",
+  "version": "0.3.0-rc.4",
   "publishConfig": {
     "access": "public"
   },
@@ -87,6 +87,9 @@
     "@deepseek-ai/dsh-workspace": "workspace:*"
   },
   "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-gateway-runtime": {
+      "optional": true
+    },
     "@deepseek-ai/dsh-session-persistence": {
       "optional": true
     },

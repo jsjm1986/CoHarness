@@ -227,7 +227,7 @@ export class PostgresWorkspaceCatalog {
         AND u.status='active' AND u.deleted_at IS NULL AND harness.computer_use_allowed(a.organization_id,u.id,a.node_id)
         AND ($6::uuid IS NULL OR harness.entry_node_visible(a.organization_id,$6,a.node_id))
         AND (r.id IS NULL OR r.creator_user_id=u.id AND r.project_id IS NULL AND r.status='active' AND r.closed_at IS NULL)
-        AND (NOT $7::boolean OR r.id IS NULL OR r.id=r.root_session_id)
+        AND (NOT $7::boolean OR r.id IS NULL OR r.id=r.root_session_id OR (r.seed_length IS NOT NULL AND r.origin IS DISTINCT FROM 'subagent' AND COALESCE(r.delegation_depth,0)=0))
         AND NOT EXISTS(SELECT FROM harness.conversation_archive_records d WHERE d.organization_id=a.organization_id AND d.runtime_id=a.id
           AND d.root_session_id=coalesce(r.root_session_id,$5) AND (d.state IN ('trash','purged') OR d.restored_at IS NULL))`,
     [this.context.organizationId,this.context.nodeId,runtimeId,userId,sessionId,this.entryNodeId ?? null,rootOnly])).rows[0]
@@ -257,7 +257,7 @@ export class PostgresWorkspaceCatalog {
         ), roots AS (
           SELECT * FROM published UNION ALL
           SELECT r.id,r.cwd,r.ssh_target_id FROM harness.conversation_sessions r WHERE r.organization_id=a.organization_id AND r.runtime_id=a.id
-            AND r.creator_user_id=u.id AND r.id=r.root_session_id AND r.id=ANY($5::text[])
+            AND r.creator_user_id=u.id AND (r.id=r.root_session_id OR (r.seed_length IS NOT NULL AND r.origin IS DISTINCT FROM 'subagent' AND COALESCE(r.delegation_depth,0)=0)) AND r.id=ANY($5::text[])
             AND NOT EXISTS(SELECT FROM published WHERE session=r.id)
         ), assignments AS (
           SELECT v.session,w->>'workspaceId' workspace FROM jsonb_array_elements(c.items) w

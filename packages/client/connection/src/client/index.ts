@@ -125,6 +125,8 @@ export interface ClientTransportHooks {
   createProjectModelSettingsTransport?(): ProjectModelSettingsTransport
   /** Bundle transport for hosts whose carrier owns plugin bundle bytes. */
   loadBundle?(url: string, signal?: AbortSignal): Promise<void>
+  /** Package-asset URL resolver for embedded carriers that hold package asset bytes. */
+  resolveAsset?(reference: string): string
 }
 
 interface ClientTransportGlobal {

@@ -1201,7 +1201,7 @@ describe('boot', () => {
     writeFileSync(join(dir, 'exiting.mjs'), [
       'export const name = "exiting"',
       'export function apply(ctx) {',
-      '  void ctx.root.fiber.dispose()',
+      '  void ctx[Symbol.for("cordis.root")].fiber.dispose()',
       '}',
       '',
     ].join('\n'))
@@ -1295,7 +1295,7 @@ describe('boot', () => {
 
   it.each([
     ['missing', undefined, 'config file not found'],
-    ['malformed', 'invalid: [unclosed\n', 'deficient indentation'],
+    ['malformed', 'invalid: [unclosed\n', 'must be sufficiently indented and end with a ] (at '],
     ['non-array', 'entries: []\n', 'top-level array'],
   ])('rejects a %s root configuration', async (_kind, content, message) => {
     const dir = tmp()

@@ -1,0 +1,145 @@
+/* Sharer-side in-conversation warning dock strip above the composer */
+.sharerDock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dsw-space-2);
+  padding: 6px var(--dsw-space-3);
+  margin: 0 auto var(--dsw-space-2);
+  max-width: min(760px, 100%);
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 42%, transparent);
+  border-radius: var(--dsw-radius-md);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-state-warn-label);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.sharerSummary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dsw-space-2);
+  min-width: 0;
+  font-weight: 500;
+}
+
+.sharerIcon {
+  flex: none;
+}
+
+.sharerActions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dsw-space-2);
+  flex: none;
+}
+
+.dangerButton {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-danger-primary) 45%, transparent);
+  color: var(--dsw-alias-state-danger-label, var(--dsw-alias-state-danger-primary));
+}
+
+@media (hover: hover) {
+  .dangerButton:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--dsw-alias-state-danger-primary) 10%, transparent);
+  }
+}
+
+/* External recipient persistent top strip */
+.externalBar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dsw-space-2);
+  min-height: 40px;
+  padding: 6px var(--dsw-space-4);
+  box-sizing: border-box;
+  border-bottom: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, var(--dsw-alias-border-l2));
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, var(--dsw-alias-bg-raised));
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+:global([data-platform='darwin']) .externalBar {
+  top: var(--dsh-frame-top-clearance, 0px);
+}
+
+.externalBarRo {
+  border-bottom-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 36%, var(--dsw-alias-border-l2));
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, var(--dsw-alias-bg-raised));
+}
+
+.externalInfo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dsw-space-2);
+  min-width: 0;
+}
+
+.externalBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 22%, transparent);
+  color: var(--dsw-alias-state-warn-label);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.externalBadgeRo {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent);
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.externalMeta {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.externalCountdown {
+  color: var(--dsw-alias-state-warn-label);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.externalActions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dsw-space-2);
+  flex: none;
+}
+
+/* Scope shell isolation strictly while viewing an external share link */
+:global(html[data-dsh-share-view='true']) :global([data-sidebar-collapsed]) {
+  padding-top: 40px;
+  box-sizing: border-box;
+}
+
+:global(html[data-dsh-share-view='true']) :global([role='navigation']),
+:global(html[data-dsh-share-view='true']) :global([data-row-key^='workspace:']) {
+  display: none;
+}
+
+.expiredBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dsw-space-3);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.expiredBody p {
+  margin: 0;
+}

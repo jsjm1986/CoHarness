@@ -80,8 +80,8 @@ export function loadNodeServiceConfig(env: NodeJS.ProcessEnv): NodeServiceConfig
   if (prepared !== 'on' && prepared !== 'off') throw new Error('HGW_NODE_SERVICE_PREPARED_READ_DELEGATION must be on or off')
   const http2Trunk = env.HGW_NODE_SERVICE_HTTP2_TRUNK ?? 'on'
   if (http2Trunk !== 'on' && http2Trunk !== 'off') throw new Error('HGW_NODE_SERVICE_HTTP2_TRUNK must be on or off')
-  const maxConnections = setting(env, 'HGW_NODE_SERVICE_MAX_CONNECTIONS', 64)
-  const maxPerNode = setting(env, 'HGW_NODE_SERVICE_MAX_PER_NODE', 16)
+  const maxConnections = setting(env, 'HGW_NODE_SERVICE_MAX_CONNECTIONS', 512)
+  const maxPerNode = setting(env, 'HGW_NODE_SERVICE_MAX_PER_NODE', 128)
   if (maxPerNode > maxConnections) throw new Error('HGW_NODE_SERVICE_MAX_PER_NODE must not exceed HGW_NODE_SERVICE_MAX_CONNECTIONS')
   const httpMaxIdleConnections = setting(env, 'HGW_NODE_SERVICE_HTTP_MAX_IDLE_CONNECTIONS', Math.min(32, maxConnections))
   const httpMaxIdlePerNode = setting(env, 'HGW_NODE_SERVICE_HTTP_MAX_IDLE_PER_NODE', Math.min(12, maxPerNode, httpMaxIdleConnections))

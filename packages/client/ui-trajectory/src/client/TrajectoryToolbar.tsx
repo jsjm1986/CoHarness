@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import {
+  IconBrowseOutline16,
   IconClockOutline16,
+  IconDownloadOutline16,
   IconEllipsisOutline16,
   IconSearchOutline16,
   Menu,
@@ -35,6 +37,10 @@ export interface TrajectoryToolbarProps {
   searchQuery: string
   /** Update the live ledger search query. */
   onSearchQueryChange: (query: string) => void
+  /** Optional handler downloading the loaded trajectory trace as JSON. */
+  onExportJson?: (() => void) | undefined
+  /** Optional handler saving the loaded trajectory trace to My Documents. */
+  onSaveToDocuments?: (() => void) | undefined
   /** Translate a toolbar dictionary key. */
   t: TranslateNS<typeof NS>
 }
@@ -56,6 +62,8 @@ export function TrajectoryToolbar({
   onToggleAllAssistants,
   searchQuery,
   onSearchQueryChange,
+  onExportJson,
+  onSaveToDocuments,
   t,
 }: TrajectoryToolbarProps) {
   const [searchOpen, setSearchOpen] = useState(searchQuery !== '')
@@ -78,6 +86,8 @@ export function TrajectoryToolbar({
       id: 'actual-time',
       label: t('toolbar.actualTime'),
     },
+    ...(onExportJson === undefined ? [] : [{ id: 'export-json', label: t('toolbar.exportJson') }]),
+    ...(onSaveToDocuments === undefined ? [] : [{ id: 'save-docs', label: t('toolbar.saveToDocuments') }]),
   ]
 
   return (
@@ -134,6 +144,30 @@ export function TrajectoryToolbar({
             </span>
             {t('toolbar.calls')}
           </button>
+          {onExportJson !== undefined && (
+            <button
+              type="button"
+              className={css.action}
+              aria-label={t('toolbar.exportJson')}
+              title={t('toolbar.exportJson')}
+              onClick={onExportJson}
+            >
+              <IconDownloadOutline16 size={12} aria-hidden="true" />
+              {t('toolbar.exportJson')}
+            </button>
+          )}
+          {onSaveToDocuments !== undefined && (
+            <button
+              type="button"
+              className={css.action}
+              aria-label={t('toolbar.saveToDocuments')}
+              title={t('toolbar.saveToDocuments')}
+              onClick={onSaveToDocuments}
+            >
+              <IconBrowseOutline16 size={12} aria-hidden="true" />
+              {t('toolbar.saveToDocuments')}
+            </button>
+          )}
         </div>}
         {!compact && <div className={css.search}>
           <IconSearchOutline16 size={11} className={css.searchIcon} />
@@ -211,6 +245,8 @@ export function TrajectoryToolbar({
                   if (id === 'turns') onToggleAllTurns()
                   else if (id === 'calls') onToggleAllAssistants()
                   else if (id === 'actual-time') onActualTimeChange(!actualTime)
+                  else if (id === 'export-json') onExportJson?.()
+                  else if (id === 'save-docs') onSaveToDocuments?.()
                   setMenuOpen(false)
                 }}
                 className={css.mobileMenu}

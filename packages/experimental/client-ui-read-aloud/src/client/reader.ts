@@ -110,16 +110,32 @@ function samples(base64: string): Uint8Array {
   return bytes
 }
 
+/** Maximum number of recently synthesized messages retained in memory for WAV export. */
+const MAX_RECORDED_MESSAGES = 8
+
+function audioKey(target: ReadingTarget): string {
+  return `${String(target.sessionId)}\u0000${String(target.messageId)}`
+}
+
+/** Synthesized PCM audio cached in memory for one message. */
+export interface RecordedMessageAudio {
+  readonly chunks: readonly Uint8Array[]
+  readonly sampleRate: number
+}
+
 /** Reading state and its pacing loop, shared by every action row and the voice preference of one Client plugin. */
 export class Reader {
   /** Observable state; every change is published as one new snapshot. */
   readonly state: SnapshotStore<ReaderState> = createSnapshotStore<ReaderState>({
     reading: null, notice: null, sample: null, sampleNotice: null,
   })
+  /** Keys of messages with locally cached synthesized PCM available for WAV download/save. */
+  readonly audioReady: SnapshotStore<Readonly<Record<string, true>>> = createSnapshotStore<Readonly<Record<string, true>>>({})
 
   private current: Run | undefined
   private kept: Kept | undefined
   private notices = 0
+  private readonly recorded = new Map<string, { readonly chunks: Uint8Array[]; sampleRate: number }>()
 
   /** @param ports - Host calls and audio output. */
   constructor(private readonly ports: ReaderPorts) {}
@@ -160,6 +176,16 @@ export class Reader {
   }
 
   /**
+   * Look up synthesized PCM audio captured during playback for one message.
+   * @param target - Session and message identity.
+   * @returns captured PCM chunks and sample rate, or undefined if not cached.
+   */
+  audioOf(target: ReadingTarget): RecordedMessageAudio | undefined {
+    const entry = this.recorded.get(audioKey(target))
+    return entry === undefined || entry.chunks.length === 0 ? undefined : entry
+  }
+
+  /**
    * Drop everything that belongs to a Session the user left: its reading, its interrupted reading, and its notice.
    * @param sessionId - Session no longer on screen.
    */
@@ -169,6 +195,12 @@ export class Reader {
     if (this.kept?.target.sessionId === sessionId) this.kept = undefined
     const state = this.state.getSnapshot()
     if (state.notice?.sessionId === sessionId) this.state.set({ ...state, notice: null })
+    const prefix = `${String(sessionId)}\u0000`
+    let removed = false
+    for (const key of [...this.recorded.keys()]) {
+      if (key.startsWith(prefix)) { this.recorded.delete(key); removed = true }
+    }
+    if (removed) this.publishAudioReady()
   }
 
   /**
@@ -193,6 +225,34 @@ export class Reader {
   dispose(): void {
     this.stop()
     this.kept = undefined
+    this.recorded.clear()
+    this.audioReady.set({})
+  }
+
+  private publishAudioReady(): void {
+    const next: Record<string, true> = {}
+    for (const key of this.recorded.keys()) next[key] = true
+    this.audioReady.set(next)
+  }
+
+  private recordAudio(target: ReadingTarget, chunk: Uint8Array, sampleRate: number): void {
+    const key = audioKey(target)
+    let entry = this.recorded.get(key)
+    if (entry === undefined) {
+      while (this.recorded.size >= MAX_RECORDED_MESSAGES) {
+        for (const oldest of this.recorded.keys()) {
+          this.recorded.delete(oldest)
+          break
+        }
+      }
+      entry = { chunks: [], sampleRate }
+      this.recorded.set(key, entry)
+    } else if (entry.sampleRate !== sampleRate) {
+      entry.chunks.length = 0
+      entry.sampleRate = sampleRate
+    }
+    entry.chunks.push(chunk)
+    if (entry.chunks.length === 1) this.publishAudioReady()
   }
 
   private begin(subject: Subject): Run {
@@ -286,7 +346,9 @@ export class Reader {
   private async receive(run: Run, frames: AsyncIterable<AudioFrame>, sampleRate: number): Promise<boolean> {
     for await (const frame of frames) {
       if (run !== this.current) return false
-      run.player.enqueue(samples(frame.pcm), sampleRate)
+      const pcm = samples(frame.pcm)
+      if (run.subject.kind === 'message') this.recordAudio(run.subject.target, pcm, sampleRate)
+      run.player.enqueue(pcm, sampleRate)
       this.audible(run)
     }
     return true

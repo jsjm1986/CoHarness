@@ -208,7 +208,7 @@ describe('stale task-tree reminders', () => {
     const f = await setup({ intervalMs: 86400000, reminderIterations: 7 }, adapter)
     adapter.mainActions[0] = () => {
       updateVolatile(
-        (f.plugin.config as PluginConfig).reminderIterations,
+        (f.plugin.effectiveConfig as PluginConfig).reminderIterations,
         Config({ reminderIterations: 3 }).reminderIterations,
       )
       f.plugin.ctx.emit('loader/volatile-update', [['reminderIterations']])

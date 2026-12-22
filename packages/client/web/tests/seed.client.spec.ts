@@ -21,4 +21,5 @@ it('uses all four shell React modules together and leaves subsequent Web boots u
     expect(defaults[id]).not.toBe(value)
   }
   expect(supplied['@deepseek-ai/cordis']).toBe(defaults['@deepseek-ai/cordis'])
+  expect(supplied['@tanstack/react-virtual']).toBe(defaults['@tanstack/react-virtual'])
 })

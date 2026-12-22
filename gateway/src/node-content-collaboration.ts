@@ -17,7 +17,15 @@ export type CollaborationContentStore = Pick<NodeContentStore,'read'|'write'> & 
 type LocalRead = <T>(work:(tx:PoolClient)=>Promise<T>)=>Promise<T>
 type Visibility = 'private' | 'project'
 interface Actor { id: string; administrator: boolean; mode: 'rw' | 'ro'; project: number; nodeName: string; nameVersion:string; authority:string }
-interface Root { session_id: string; root_session_id: string; creator_user_id: string; visibility: Visibility }
+interface Root {
+  session_id: string
+  root_session_id: string
+  origin: string | null
+  delegation_depth: number | null
+  seed_length: string | null
+  creator_user_id: string
+  visibility: Visibility
+}
 interface Person { id: string; public_id: string; display_name: string }
 
 const visible = "(r.visibility='project' OR r.creator_user_id=$3 OR $4::boolean)"
@@ -107,7 +115,8 @@ export class NodeContentCollaboration {
 
   private async root(tx: PoolClient, session: string): Promise<Root> {
     const b = this.binding
-    const result = await tx.query<Root>(`SELECT c.id session_id,r.id root_session_id,r.creator_user_id,r.visibility
+    const result = await tx.query<Root>(`SELECT c.id session_id,r.id root_session_id,
+      c.origin,c.delegation_depth,c.seed_length::text,r.creator_user_id,r.visibility
       FROM node_content.conversation_sessions c JOIN node_content.conversation_sessions r
         ON r.organization_id=c.organization_id AND r.runtime_id=c.runtime_id AND r.id=c.root_session_id
       WHERE c.organization_id=$1 AND c.runtime_id=$2 AND c.id=$3 AND c.project_id=$4 AND c.status<>'deleted' AND r.status<>'deleted'`,
@@ -141,7 +150,10 @@ export class NodeContentCollaboration {
     this.admit(actor,root,action)
     const creator = (await this.people([root.creator_user_id])).get(root.creator_user_id)
     if (creator === undefined) throw new NodeContentUnavailable('Session creator identity is unavailable.')
-    return { sessionId,rootSessionId: root.root_session_id,projectId: actor.project,visibility: root.visibility,
+    return { sessionId,rootSessionId: root.root_session_id,
+      isSubagent: root.origin === 'subagent' || (root.delegation_depth ?? 0) > 0
+        || (root.session_id !== root.root_session_id && root.seed_length === null),
+      projectId: actor.project,visibility: root.visibility,
       creatorUserId: publicNumber(creator.public_id,'user'), mode: actor.mode,canRead: true,canWrite: actor.mode==='rw',
       canManage: actor.mode === 'rw' && (actor.administrator || actor.id === root.creator_user_id) }
     })
@@ -337,18 +349,22 @@ export class NodeContentCollaboration {
     const rows=await read(async tx=>(await tx.query<{
       id:string; title:string|null; cwd:string|null; creator_user_id:string; visibility:Visibility; name:string
       ms:string; blank:boolean; visible_content_seq:string|null; prompt_ms:string|null
-    }>(`SELECT r.id,r.title,r.cwd,r.creator_user_id,r.visibility,node_content.project_name_at(s.organization_id,s.project_id,s.runtime_id,$10) name,floor(extract(epoch FROM r.updated_at)*1000)::bigint::text ms,
-      NOT r.has_visible_content blank,r.visible_content_seq::text,(extract(epoch FROM r.last_prompt_at)*1000)::bigint::text prompt_ms
-      FROM node_content.conversation_sessions r JOIN node_content.spaces s ON s.runtime_id=r.runtime_id AND s.organization_id=r.organization_id
-      WHERE r.organization_id=$1 AND r.runtime_id=$2 AND r.parent_session_id IS NULL AND ${visible} AND ${liveRoot}
-        AND ($5='' OR r.title ILIKE $6 OR r.cwd ILIKE $6 OR r.id ILIKE $6)
+    }>(`SELECT c.id,c.title,c.cwd,r.creator_user_id,r.visibility,node_content.project_name_at(s.organization_id,s.project_id,s.runtime_id,$10) name,floor(extract(epoch FROM c.updated_at)*1000)::bigint::text ms,
+      NOT c.has_visible_content blank,c.visible_content_seq::text,(extract(epoch FROM c.last_prompt_at)*1000)::bigint::text prompt_ms
+      FROM node_content.conversation_sessions c
+      JOIN node_content.conversation_sessions r ON r.organization_id=c.organization_id AND r.runtime_id=c.runtime_id AND r.id=c.root_session_id
+      JOIN node_content.spaces s ON s.runtime_id=r.runtime_id AND s.organization_id=r.organization_id
+      WHERE c.organization_id=$1 AND c.runtime_id=$2 AND c.status<>'deleted'
+        AND (c.parent_session_id IS NULL OR (c.seed_length IS NOT NULL AND c.origin IS DISTINCT FROM 'subagent' AND COALESCE(c.delegation_depth,0)=0))
+        AND ${visible} AND ${liveRoot}
+        AND ($5='' OR c.title ILIKE $6 OR c.cwd ILIKE $6 OR c.id ILIKE $6)
         ${query.workspaceId===undefined?'':`AND EXISTS(SELECT FROM node_content.workspace_catalog w
           CROSS JOIN LATERAL jsonb_array_elements(w.items) item
-          WHERE w.organization_id=r.organization_id AND w.project_id=r.project_id AND w.runtime_id=r.runtime_id
-            AND item->>'workspaceId'=$11 AND item->'sessionIds' ? r.id)`}
-        AND ($7::bigint IS NULL OR floor(extract(epoch FROM r.updated_at)*1000)::bigint<$7
-          OR (floor(extract(epoch FROM r.updated_at)*1000)::bigint=$7 AND r.id COLLATE "C">$8))
-      ORDER BY floor(extract(epoch FROM r.updated_at)*1000)::bigint DESC,r.id COLLATE "C" ASC LIMIT $9`, [b.organizationId,b.runtimeId,actor.id,actor.administrator,q,literalLikePattern(q),query.afterTime??null,query.afterId??null,query.limit,actor.nameVersion,...query.workspaceId===undefined?[]:[query.workspaceId]])).rows)
+          WHERE w.organization_id=c.organization_id AND w.project_id=c.project_id AND w.runtime_id=c.runtime_id
+            AND item->>'workspaceId'=$11 AND item->'sessionIds' ? c.id)`}
+        AND ($7::bigint IS NULL OR floor(extract(epoch FROM c.updated_at)*1000)::bigint<$7
+          OR (floor(extract(epoch FROM c.updated_at)*1000)::bigint=$7 AND c.id COLLATE "C">$8))
+      ORDER BY floor(extract(epoch FROM c.updated_at)*1000)::bigint DESC,c.id COLLATE "C" ASC LIMIT $9`, [b.organizationId,b.runtimeId,actor.id,actor.administrator,q,literalLikePattern(q),query.afterTime??null,query.afterId??null,query.limit,actor.nameVersion,...query.workspaceId===undefined?[]:[query.workspaceId]])).rows)
     const people=await this.people(rows.map(row=>row.creator_user_id))
     return rows.map((row):AccountConversationView=>{
       const person=people.get(row.creator_user_id)

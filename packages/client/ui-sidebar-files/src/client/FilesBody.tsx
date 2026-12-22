@@ -8,15 +8,30 @@
  * anything else is shown but refuses to open. The header uses the shared
  * PathLabel for the root, followed by reload and workspace directory actions.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { RpcError } from '@deepseek-ai/dsh-client-connection/client'
 import type {
   PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore, TranslateNS,
 } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  FileTypeIcon, IconFolderClose16, IconFolderOpen16, IconRefreshOutline16, Tooltip, classifyFileType,
-  IconPauseOutline16, IconPlayOutline16, PathLabel,
+  FileTypeIcon,
+  IconBrowseOutline16,
+  IconCopyOutline16,
+  IconDownloadOutline16,
+  IconEllipsisOutline16,
+  IconFolderClose16,
+  IconFolderOpen16,
+  IconPlusOutline16,
+  IconRefreshOutline16,
+  Menu,
+  Tooltip,
+  classifyFileType,
+  writeClipboard,
+  IconPauseOutline16,
+  IconPlayOutline16,
+  PathLabel,
+  type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { workspaceEntryPath, workspaceResourceAddress } from '@deepseek-ai/dsh-client-runtime/client'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
@@ -69,12 +84,56 @@ export function failureLine(t: TranslateNS<'sidebarFiles'>, failure: RpcError): 
   }
 }
 
-/** What every level shares: the tab's tree and the two gestures. */
+/** What every level shares: the tab's tree and the gestures. */
 interface TreeContext {
   readonly state: FilesTabState
   readonly onToggle: (parent: string, path: string) => void
   readonly onOpen: (path: string) => void
+  readonly onDownload?: ((path: string) => void) | undefined
+  readonly onSaveToDocuments?: ((path: string) => void) | undefined
+  readonly onCopyPath: (path: string) => void
   readonly t: TranslateNS<'sidebarFiles'>
+}
+
+function FileRowMenu({ name, path, tree }: { name: string; path: string; tree: TreeContext }): ReactNode {
+  const [open, setOpen] = useState(false)
+  const items: MenuEntry[] = [
+    ...(tree.onDownload === undefined ? [] : [{ id: 'download', label: tree.t('action.download'), icon: <IconDownloadOutline16 size={15} /> }]),
+    ...(tree.onSaveToDocuments === undefined ? [] : [{ id: 'save', label: tree.t('action.saveToDocuments'), icon: <IconBrowseOutline16 size={15} /> }]),
+    { id: 'copy', label: tree.t('action.copyPath'), icon: <IconCopyOutline16 size={15} /> },
+  ]
+  return (
+    <Menu
+      open={open}
+      onClose={() => { setOpen(false) }}
+      align="end"
+      portal
+      dense
+      items={items}
+      onSelect={(id) => {
+        setOpen(false)
+        if (id === 'download') tree.onDownload?.(path)
+        else if (id === 'save') tree.onSaveToDocuments?.(path)
+        else tree.onCopyPath(path)
+      }}
+      anchor={(
+        <button
+          type="button"
+          className={css.rowMore}
+          aria-label={tree.t('action.more', { name })}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          data-files-row-more
+          onClick={(event) => {
+            event.stopPropagation()
+            setOpen(value => !value)
+          }}
+        >
+          <IconEllipsisOutline16 size={14} />
+        </button>
+      )}
+    />
+  )
 }
 
 /** One entry's row, and its children when it is an expanded directory. */
@@ -93,11 +152,12 @@ function Entry({ parent, entry, tree }: { parent: string; entry: WorkspaceFileEn
     )
   }
   return (
-    <li className={css.item} data-files-entry="file" data-files-path={path}>
+    <li className={`${css.item} ${css.fileItem}`} data-files-entry="file" data-files-path={path}>
       <button type="button" className={css.row} onClick={() => { tree.onOpen(path) }}>
         <FileTypeIcon kind={classifyFileType(entry.name)} size={16} className={css.fileIcon} />
         <span className={css.name}>{entry.name}</span>
       </button>
+      <FileRowMenu name={entry.name} path={path} tree={tree} />
     </li>
   )
 }
@@ -131,7 +191,7 @@ function Level({ path, tree }: { path: string; tree: TreeContext }): ReactNode {
 /** The file tree's body: the workspace root and whatever the reader has opened under it. */
 export function FilesBody({
   useTabInfo, sessionId, useSessions, useStore, actions,
-  start, refresh, setAutoRefresh, toggle, t, renderSlot,
+  start, refresh, setAutoRefresh, toggle, downloadFile, saveFileToDocuments, uploadFiles, t, renderSlot,
 }: FilesBodyProps): ReactNode {
   const { tab } = useTabInfo()
   useEffect(() => tab.actions.bindCommands({ refresh: () => { refresh(tab.id) } }), [tab.actions, tab.id, refresh])
@@ -139,7 +199,11 @@ export function FilesBody({
   const cwd = useSessions(sessions => sessions.byId[sessionId]?.cwd)
   const state = useStore(store => store.byTab[tab.id])
   const bodyRef = useRef<HTMLDivElement>(null)
+  const uploadInputRef = useRef<HTMLInputElement>(null)
   const scrollTopRef = useRef(0)
+  const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [activeDirectory, setActiveDirectory] = useState<string | undefined>()
   // Come back where the reader was: loaded levels outlive the body in the
   // store, so a remounted tree lays out at its full height before this runs
   // and the stored offset re-lands exactly. A fresh tree stores 0.
@@ -174,7 +238,10 @@ export function FilesBody({
   if (state === undefined) return null
   const tree: TreeContext = {
     state,
-    onToggle: (parent, path) => { toggle(tab.id, parent, path, state.expanded, signal) },
+    onToggle: (parent, path) => {
+      setActiveDirectory(state.expanded.includes(path) ? parent : path)
+      toggle(tab.id, parent, path, state.expanded, signal)
+    },
     onOpen: (path) => {
       const relative = directoryRelative(path, state.root)
       if (relative === undefined) return
@@ -183,10 +250,36 @@ export function FilesBody({
         ? fileAddressFor(sessionId, state.root, path)
         : workspaceResourceAddress(sessionId, entry))
     },
+    onDownload: downloadFile === undefined ? undefined : (path) => {
+      setUploadError(null)
+      void downloadFile(path).catch((cause: unknown) => {
+        setUploadError(cause instanceof Error ? cause.message : String(cause))
+      })
+    },
+    onSaveToDocuments: saveFileToDocuments,
+    onCopyPath: (path) => {
+      const relative = directoryRelative(path, state.root) ?? path
+      void writeClipboard(relative)
+    },
     t,
   }
   const reload = (): void => {
     refresh(tab.id)
+  }
+  const handleUploadSelection = (files: FileList | null): void => {
+    if (uploadFiles === undefined || files === null || files.length === 0 || uploading) return
+    const targetDir = activeDirectory !== undefined && state.expanded.includes(activeDirectory)
+      ? activeDirectory
+      : state.root
+    setUploading(true)
+    setUploadError(null)
+    void uploadFiles(targetDir, Array.from(files), signal).then(() => {
+      if (!signal.aborted) refresh(tab.id)
+    }, (cause: unknown) => {
+      if (!signal.aborted) setUploadError(cause instanceof Error ? cause.message : String(cause))
+    }).finally(() => {
+      if (!signal.aborted) setUploading(false)
+    })
   }
   return (
     <div className={css.root} data-files-state="tree" data-files-root={state.root}>
@@ -200,6 +293,34 @@ export function FilesBody({
             {state.autoRefresh ? <IconPauseOutline16 /> : <IconPlayOutline16 />}
           </button>
         </span>
+        {uploadFiles !== undefined && (
+          <>
+            <input
+              ref={uploadInputRef}
+              type="file"
+              multiple
+              hidden
+              data-files-upload-input
+              onChange={(event) => {
+                const selected = event.currentTarget.files
+                handleUploadSelection(selected)
+                event.currentTarget.value = ''
+              }}
+            />
+            <Tooltip label={t(uploading ? 'upload.uploading' : 'upload.label')} side="bottom" delayMs={500}>
+              <button
+                type="button"
+                className={css.tool}
+                aria-label={t('upload.label')}
+                disabled={uploading}
+                data-files-upload
+                onClick={() => { uploadInputRef.current?.click() }}
+              >
+                <IconPlusOutline16 />
+              </button>
+            </Tooltip>
+          </>
+        )}
         <Tooltip label={t('reload')} shortcutKeys={tab.refreshShortcut?.keys} side="bottom" delayMs={500}>
           <button
             type="button"
@@ -216,6 +337,11 @@ export function FilesBody({
           absolutePath: state.root,
         })}
       </div>
+      {uploadError !== null && (
+        <div className={css.uploadNotice} role="alert">
+          <span>{t('upload.failed', { message: uploadError })}</span>
+        </div>
+      )}
       <div
         ref={bodyRef}
         className={css.body}

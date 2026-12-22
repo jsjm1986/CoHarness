@@ -15,7 +15,7 @@ import { verifyDesktopPath } from './desktop-file.ts'
 import { DEFAULT_DESKTOP_COPY_MAX_BYTES, DEFAULT_DESKTOP_COPY_MAX_FILES, DesktopCopyRefreshError, DesktopDocumentCopies, DesktopDocumentRefusal, sameDesktopDocument } from './desktop-document-copies.ts'
 import { computerUseUnavailableReason } from '@deepseek-ai/dsh-computer-use'
 import { createWorkspaceChangesApi } from './workspace-changes.ts'
-import { createWorkspaceFilesApi, subscribeWorkspaceFileChanges, DEFAULT_WORKSPACE_FILE_MAX_BYTES, DEFAULT_WORKSPACE_FILE_MAX_LINES, DEFAULT_WORKSPACE_FILE_MAX_ENTRIES, DEFAULT_WORKSPACE_FILE_MAX_RESOURCES } from './workspace-files.ts'
+import { createWorkspaceFilesApi, subscribeWorkspaceFileChanges, DEFAULT_WORKSPACE_FILE_MAX_BYTES, DEFAULT_WORKSPACE_FILE_MAX_LINES, DEFAULT_WORKSPACE_FILE_MAX_ENTRIES, DEFAULT_WORKSPACE_FILE_MAX_RESOURCES, DEFAULT_WORKSPACE_FILE_UPLOAD_MAX_BYTES } from './workspace-files.ts'
 import { mkdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
@@ -56,6 +56,7 @@ import {
   DEFAULT_SESSION_PAGE_MAX_GROUPS,
   DEFAULT_SESSION_HISTORY_INDEX_MAX_ITEMS,
   default as SessionPersistenceDefinition,
+  SessionPersistenceNotFoundError,
   SessionPersistenceRevision,
   SessionPersistenceReadError,
 } from '@deepseek-ai/dsh-session-persistence'
@@ -140,6 +141,7 @@ import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import type {} from '@deepseek-ai/dsh-commands'
 import {
   CollaborationError,
+  collaborationCapabilities,
   collaborationOf,
   collaborationRefusal,
   isCollaborationRequired,
@@ -147,6 +149,7 @@ import {
   type CollaborationAction,
   type CollaborationAuthority,
   type CollaborationParticipant,
+  type CollaborationShareGrant,
   type CollaborationVisibility,
 } from '@deepseek-ai/dsh-collaboration'
 import {
@@ -168,7 +171,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 // Value edge: the rename impl narrows the title service's validation failure; the import also resolves `ctx.get('sessionTitle')`.
 import { SessionTitleInvalidError } from '@deepseek-ai/dsh-session-title'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
-import type { ScopeKey } from '@deepseek-ai/dsh-scope'
+import { scopeOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
 import type { ApprovalRequestEvent } from '@deepseek-ai/dsh-user-approval/types'
 import type { ApprovalOutcome, ApprovalRequestId } from '@deepseek-ai/dsh-user-approval'
 // Side-effect type import: resolves the `approval/request` waterfall and
@@ -408,10 +411,166 @@ function rejectTypertCollaboration(error: unknown, action: CollaborationAction, 
   throw new TypertLookupFailure<RpcError>(collaborationRefusal(error, action, sessionId))
 }
 
+/** Explicit Typert Remote read endpoints allowed under a time-bounded single-session share. */
+const SHARE_TYPERT_READ_ENDPOINTS: ReadonlySet<string> = new Set([
+  'subagents/list',
+  'subagents/listChildren',
+  'subagents/history',
+  'commands/list',
+  'permissionPresets/catalog',
+  'plan/get',
+  'plan/read',
+  'deliverables/list',
+  'deliverables/read',
+  'deliverables/diff',
+  'todo/list',
+  'todo/get',
+])
+
+/** Explicit Typert Remote write endpoints allowed under a `rw` time-bounded single-session share. */
+const SHARE_TYPERT_WRITE_ENDPOINTS: ReadonlySet<string> = new Set([
+  'commands/execute',
+  'subagents/promptByParent',
+  'subagents/interruptByParent',
+])
+
 /** Gateway request metadata needed by the proxy, independent of its HTTP transport implementation. */
+interface GatewayRequestPrincipalView {
+  readonly claims: {
+    readonly purpose?: string
+    readonly user?: {
+      readonly id: number
+      readonly username: string
+      readonly displayName: string
+      readonly role: 'admin' | 'user'
+    }
+    readonly scope?:
+      | { readonly kind: 'personal' }
+      | { readonly kind: 'project'; readonly projectId: number; readonly projectName: string; readonly mode: 'ro' | 'rw'; readonly canManage?: boolean }
+    readonly expiresAt?: number
+    readonly share?: {
+      readonly shareId: string
+      readonly sessionId: string
+      readonly mode: 'ro' | 'rw'
+      readonly expiresAt: number
+      readonly audience: 'guest' | 'user'
+      readonly actorDisplayName: string
+      readonly actorUserId?: number
+    }
+  }
+  readonly signal?: AbortSignal
+}
+
 interface GatewayRequestReader {
-  /** @returns the verified request purpose, or undefined outside an authenticated operation. */
-  current(): { claims: { purpose?: string } } | undefined
+  /** @returns the verified request principal, or undefined outside an authenticated operation. */
+  current(): GatewayRequestPrincipalView | undefined
+}
+
+const SHARE_LINEAGE_MAX_DEPTH = 16
+
+/**
+ * Synthesize a single-session authority from the verified Gateway share assertion
+ * when a personal Runtime does not mount `@deepseek-ai/dsh-collaboration-gateway`.
+ */
+function createPersonalShareAuthority(ctx: Context, principal: GatewayRequestPrincipalView): CollaborationAuthority | undefined {
+  const rawShare = principal.claims.share
+  const user = principal.claims.user
+  const scope = principal.claims.scope
+  if (rawShare === undefined || user === undefined || scope === undefined) return undefined
+  const share: CollaborationShareGrant = {
+    shareId: rawShare.shareId,
+    sessionId: brandSessionId(rawShare.sessionId),
+    mode: rawShare.mode,
+    expiresAt: rawShare.expiresAt,
+    audience: rawShare.audience,
+    actorDisplayName: rawShare.actorDisplayName,
+    ...(rawShare.actorUserId === undefined ? {} : { actorUserId: rawShare.actorUserId }),
+  }
+  const participant: CollaborationParticipant = {
+    userId: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    role: user.role,
+    scope: scope.kind === 'personal'
+      ? { kind: 'personal' }
+      : {
+        kind: 'project',
+        projectId: scope.projectId,
+        projectName: scope.projectName,
+        mode: share.mode,
+      },
+    share,
+  }
+  const signal = principal.signal ?? new AbortController().signal
+  const isAllowedSession = async (sessionId: SessionId): Promise<boolean> => {
+    if (sessionId === share.sessionId) return true
+    let current: SessionId | undefined = sessionId
+    const visited = new Set<string>()
+    for (let depth = 0; depth < SHARE_LINEAGE_MAX_DEPTH && current !== undefined; depth += 1) {
+      if (visited.has(current)) return false
+      visited.add(current)
+      let parent: SessionId | undefined = ctx.sessions.get(current)?.header.parentSession
+      if (parent === undefined) {
+        const persistence = ctx.get('sessionPersistence')
+        const header: SessionHeader | undefined = await persistence?.readHeader(current)
+        parent = header?.parentSession
+      }
+      if (parent === share.sessionId) return true
+      current = parent
+    }
+    return false
+  }
+  return {
+    participant,
+    get expiresAt() {
+      const claimExpiry = principal.claims.expiresAt ?? share.expiresAt
+      return Math.min(claimExpiry, share.expiresAt)
+    },
+    signal,
+    capabilities: () => collaborationCapabilities(participant),
+    async authorize(sessionId, action) {
+      if (signal.aborted || Date.now() >= share.expiresAt) throw new CollaborationError('forbidden')
+      if (action === 'manage') throw new CollaborationError('forbidden')
+      if (share.mode === 'ro' && action !== 'read') throw new CollaborationError('forbidden')
+      if (!await isAllowedSession(sessionId)) throw new CollaborationError('forbidden')
+      return {
+        sessionId,
+        rootSessionId: share.sessionId,
+        mode: share.mode,
+        canRead: true,
+        canWrite: share.mode === 'rw',
+        canManage: false,
+      }
+    },
+    async readableSessionIds(sessionIds) {
+      if (signal.aborted || Date.now() >= share.expiresAt) return new Set()
+      const allowed = new Set<SessionId>()
+      for (const id of sessionIds) {
+        if (await isAllowedSession(id)) allowed.add(id)
+      }
+      return allowed
+    },
+    async readableSessions(sessionIds) {
+      const allowed = await this.readableSessionIds(sessionIds)
+      return new Map([...allowed].map(id => [id, {}] as const))
+    },
+    async claimInteraction(sessionId) {
+      if (signal.aborted || Date.now() >= share.expiresAt || share.mode !== 'rw') {
+        throw new CollaborationError('forbidden')
+      }
+      if (!await isAllowedSession(sessionId)) throw new CollaborationError('forbidden')
+      return true
+    },
+  }
+}
+
+/** Capture collaboration authority, falling back to verified personal share claims when mounted without collaboration-gateway. */
+function captureRuntimeAuthority(ctx: Context): CollaborationAuthority | undefined {
+  const collaboration = collaborationOf(ctx)
+  if (collaboration !== undefined) return collaboration.capture()
+  const runtime = ctx.get('gatewayRuntime') as GatewayRequestReader | undefined
+  const current = runtime?.current()
+  return current?.claims.share === undefined ? undefined : createPersonalShareAuthority(ctx, current)
 }
 
 /** The runtime-identity slice of the managed `gatewayRuntime` service. */
@@ -490,6 +649,10 @@ export async function authorizeTypertRemote(
   if (USER_TERMINAL_ENDPOINTS.has(payload.endpoint)) {
     // Retained output uses the controller's revocable creator grant, not an expired browser assertion.
     if (payload.phase === 'stream-item') return
+    const runtime = ctx.get('gatewayRuntime') as GatewayRequestReader | undefined
+    if (runtime?.current()?.claims.share !== undefined) {
+      rejectTypertCollaboration(new CollaborationError('forbidden'), 'write')
+    }
     const sessionId = typertSessionId(payload.args.agentId ?? payload.args.sessionId)
     const controller = ctx.get('terminalController')
     if (sessionId === undefined || controller === undefined) throw new Error('Terminal Session authorization is unavailable')
@@ -503,11 +666,33 @@ export async function authorizeTypertRemote(
   const action = policy?.action ?? 'manage'
   let authority: CollaborationAuthority | undefined
   try {
-    authority = collaborationOf(ctx)?.capture()
+    authority = captureRuntimeAuthority(ctx)
   } catch (error: unknown) {
     rejectTypertCollaboration(error, action)
   }
   if (authority === undefined) return
+  if (authority.participant.share !== undefined) {
+    const share = authority.participant.share
+    const isWrite = SHARE_TYPERT_WRITE_ENDPOINTS.has(payload.endpoint)
+    const allowed = SHARE_TYPERT_READ_ENDPOINTS.has(payload.endpoint) || (share.mode === 'rw' && isWrite)
+    if (!allowed) rejectTypertCollaboration(new CollaborationError('forbidden'), action)
+    if (payload.endpoint === 'permissionPresets/catalog') return
+    const reqArgs = typeof payload.args.request === 'object' && payload.args.request !== null && !Array.isArray(payload.args.request)
+      ? payload.args.request as Record<string, unknown>
+      : undefined
+    const sessionId = remoteSessionId(payload.endpoint, payload.args, ctx)
+      ?? typertSessionId(payload.args.sessionId ?? payload.args.agentId ?? payload.args.parentSessionId)
+      ?? typertSessionId(reqArgs?.sessionId ?? reqArgs?.parentSessionId)
+    if (sessionId === undefined) {
+      rejectTypertCollaboration(new CollaborationError('forbidden'), isWrite ? 'write' : 'read')
+    }
+    try {
+      await authority.authorize(sessionId, isWrite ? 'write' : 'read')
+    } catch (error: unknown) {
+      rejectTypertCollaboration(error, isWrite ? 'write' : 'read', sessionId)
+    }
+    return
+  }
   if (authority.participant.scope.kind === 'personal') return
   if (PROJECT_TYPERT_PROCESS_WIDE_READS.has(payload.endpoint)) return
   if (PROJECT_TYPERT_PROCESS_WIDE_OPERATIONS.has(payload.endpoint)) return
@@ -1307,9 +1492,10 @@ function sessionListFields(header: SessionHeader, events: readonly SessionEvent[
   // while blank ran its turns under the newer composition, and a picker
   // showing the creation-time value would contradict what the model saw.
   const agentPreset = resolveSessionPreset({ header, events })
+  const origin = header.origin === 'subagent' || (header.delegationDepth ?? 0) > 0 ? 'subagent' : undefined
   return {
     ...header.parentSession === undefined ? {} : { parentSessionId: header.parentSession },
-    ...header.origin === undefined ? {} : { origin: header.origin },
+    ...origin === undefined ? {} : { origin },
     ...header.cwd === undefined ? {} : { cwd: header.cwd },
     ...agentPreset === undefined ? {} : { agentPreset },
     ...header.sshTarget === undefined ? {} : { sshTarget: header.sshTarget },
@@ -1494,6 +1680,8 @@ export interface ApiProxyDefaults {
   workspaceFileStatConcurrency?: number
   /** Maximum Client metadata records retained per runtime. */
   workspaceFileMaxResources?: number
+  /** Maximum bytes accepted by one Workspace file upload. */
+  workspaceFileUploadMaxBytes?: number
 }
 
 /** The tool/call payload fields the presenter path reads. */
@@ -2365,15 +2553,25 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     return requestInteractions(ctx)
   }
 
-  /** Capture the request principal when collaboration is composed. */
+  /** Capture the request principal when collaboration or a time-bounded share is active. */
   function captureCollaboration(
     action: CollaborationAction,
   ): { authority: CollaborationAuthority | undefined } | { error: RpcError } {
     try {
-      return { authority: collaborationOf(ctx)?.capture() }
+      return { authority: captureRuntimeAuthority(ctx) }
     } catch (error: unknown) {
       return { error: collaborationRefusal(error, action) }
     }
+  }
+
+  /** Reject host-wide or session-lifecycle mutations for single-session external shares. */
+  function rejectShared(
+    authority: CollaborationAuthority | undefined,
+    action: CollaborationAction = 'write',
+    sessionId?: SessionId,
+  ): RpcError | undefined {
+    if (authority?.participant.share === undefined) return undefined
+    return collaborationRefusal(new CollaborationError('forbidden'), action, sessionId)
   }
 
   /** Capture and apply the optional collaboration authority for one session operation. */
@@ -2383,7 +2581,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     captured?: CollaborationAuthority,
   ): Promise<AuthorizedSession | { error: RpcError }> {
     try {
-      const authority = captured ?? collaborationOf(ctx)?.capture()
+      const authority = captured ?? captureRuntimeAuthority(ctx)
       if (authority === undefined) return { authority: undefined, access: undefined }
       return { authority, access: await authority.authorize(sessionId, action) }
     } catch (error: unknown) {
@@ -2395,12 +2593,15 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     return error.code === 'collaboration-forbidden' && error.details.reason === 'conversation-not-found'
   }
 
-  /** Capture project membership and reject writes from a read-only project scope. */
+  /** Capture project membership and reject writes from a read-only project scope or external share. */
   function authorizeScopeWrite():
   { authority: CollaborationAuthority | undefined } | { error: RpcError } {
     const captured = captureCollaboration('write')
     if ('error' in captured) return captured
     const { authority } = captured
+    if (authority?.participant.share !== undefined) {
+      return { error: collaborationRefusal(new CollaborationError('forbidden'), 'write') }
+    }
     if (authority?.participant.scope.kind === 'project' && authority.participant.scope.mode !== 'rw') {
       return { error: collaborationRefusal(new CollaborationError('forbidden'), 'write') }
     }
@@ -2411,6 +2612,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   function authorizePersonalConfiguration(allowProjectManager = false): { error?: RpcError } {
     const captured = captureCollaboration('write')
     if ('error' in captured) return captured
+    if (captured.authority?.participant.share !== undefined) {
+      return { error: collaborationRefusal(new CollaborationError('forbidden'), 'write') }
+    }
     if (captured.authority?.participant.scope.kind === 'project'
       && (!allowProjectManager || captured.authority.participant.scope.canManage !== true)) {
       return { error: collaborationRefusal(new CollaborationError('forbidden'), 'write') }
@@ -2537,9 +2741,14 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       if (error instanceof CollaborationError && error.code === 'forbidden') return undefined
       throw error
     }
-    if (authority === undefined || workspace.sessionIds.length === 0) return workspace
+    if (authority === undefined) return workspace
+    if (workspace.sessionIds.length === 0) {
+      return authority.participant.share === undefined ? workspace : undefined
+    }
     const readable = await authority.readableSessionIds(workspace.sessionIds)
-    return { ...workspace, sessionIds: workspace.sessionIds.filter(sessionId => readable.has(sessionId)) }
+    const sessionIds = workspace.sessionIds.filter(sessionId => readable.has(sessionId))
+    if (authority.participant.share !== undefined && sessionIds.length === 0) return undefined
+    return { ...workspace, sessionIds }
   }
 
   /** Filter an arbitrary session-id list through one captured principal. */
@@ -2581,11 +2790,20 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     }
   }
 
-  /** Filter a workspace order to paths owned by the captured project runtime. */
+  /** Filter a workspace order to paths owned by the captured project runtime or active share. */
   async function readableWorkspaceOrder(
     workspaceIds: readonly WorkspaceId[],
     authority: CollaborationAuthority | undefined,
   ): Promise<WorkspaceId[]> {
+    if (authority?.participant.share !== undefined) {
+      const items = await Promise.all(workspaceIds.map(async (workspaceId): Promise<WorkspaceId | undefined> => {
+        const workspace = ctx.workspaceRegistry.get(workspaceId)
+        if (workspace === undefined) return undefined
+        const visible = await readableWorkspaceView(workspaceView(workspace), authority)
+        return visible === undefined ? undefined : workspaceId
+      }))
+      return items.filter((workspaceId): workspaceId is WorkspaceId => workspaceId !== undefined)
+    }
     if (authority?.participant.scope.kind !== 'project') return [...workspaceIds]
     const items = await Promise.all(workspaceIds.map(async (workspaceId): Promise<WorkspaceId | undefined> => {
       const workspace = ctx.workspaceRegistry.get(workspaceId)
@@ -3024,6 +3242,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   // child activates only when a projection registry is composed, and the
   // subscription unwinds with this gateway's fiber.
   const publishedInboxes = new WeakMap<Session, { seq: number; items: QueuedInboxItem[] }>()
+  const projectionRegistrationListeners = new Set<() => void>()
   ctx.inject(['sessionProjections'], (projectionCtx) => {
     projectionCtx.sessionProjections.onChanged((session, key, value, seq) => {
       if (muxQueues.size === 0) return
@@ -3032,6 +3251,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         publishedInboxes.set(session, { seq, items: value as QueuedInboxItem[] })
       }
       broadcast({ type: 'session/projection', sessionId: session.id, key, value, seq })
+    })
+    projectionCtx.sessionProjections.onRegistrationChanged((_key, caller) => {
+      // Transient preset scopes (e.g. cold-session presenter reads) mount and
+      // release per-preset units without changing the Host-plane capability set.
+      if (scopeOf(caller) !== undefined) return
+      for (const listener of projectionRegistrationListeners) listener()
     })
   })
 
@@ -3815,20 +4040,46 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   > {
     const authorized = await authorizeSession(sessionId, 'read')
     if ('error' in authorized) return authorized
-    const session = ctx.sessions.get(sessionId)
-    if (session === undefined) {
-      return { error: {
-        code: 'session-not-found',
-        message: `session "${sessionId}" not found (not attached)`,
-        details: { sessionId },
-      } }
+    const attached = ctx.sessions.get(sessionId)
+    let cwd: string | undefined
+    let presetSession: PresetBearingSession
+    if (attached !== undefined) {
+      const workingDirectory = ctx.get('workingDirectory')
+      cwd = workingDirectory === undefined ? attached.header.cwd : workingDirectory.get(attached)
+      presetSession = attached
+    } else {
+      const persistence = ctx.get('sessionPersistence')
+      let storedHeader: SessionHeader | undefined
+      if (persistence !== undefined) {
+        try {
+          storedHeader = typeof persistence.readHeader === 'function'
+            ? await persistence.readHeader(sessionId, signal)
+            : (await persistence.listHeaders(signal)).find(header => header.id === sessionId)
+        } catch (error: unknown) {
+          if (signal?.aborted === true) {
+            return { error: { code: 'cancelled', message: 'Skill listing was cancelled.', details: {} } }
+          }
+          if (error instanceof SessionPersistenceNotFoundError) {
+            storedHeader = undefined
+          } else {
+            throw error
+          }
+        }
+      }
+      if (storedHeader === undefined) {
+        return { error: {
+          code: 'session-not-found',
+          message: `session "${sessionId}" not found (not attached)`,
+          details: { sessionId },
+        } }
+      }
+      cwd = storedHeader.cwd
+      presetSession = { header: storedHeader, events: [] }
     }
-    const workingDirectory = ctx.get('workingDirectory')
-    const cwd = workingDirectory === undefined ? session.header.cwd : workingDirectory.get(session)
     if (cwd === undefined) {
       return { error: { code: 'internal', message: `session "${sessionId}" has no project cwd`, details: {} } }
     }
-    const live = ctx.agents.get(sessionId)
+    const live = attached === undefined ? undefined : ctx.agents.get(sessionId)
     const scoped = live === undefined ? undefined : ctx.get('agentPresets')?.serviceFor(live, 'skills')
     const registry = scoped ?? ctx.get('skills')
     if (registry === undefined) {
@@ -3838,7 +4089,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         details: {},
       } }
     }
-    const lease = await presenterScopeFor(sessionId, session)
+    const lease = await presenterScopeFor(sessionId, presetSession, { lookupLiveAgent: attached !== undefined })
     return { registry, lease, options: {
       cwd,
       scope: lease?.key,
@@ -4379,6 +4630,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   /** Whether this deployment can hand a path to a native opener at all. */
   function canOpenPaths(): boolean {
     if (isCollaborationRequired(ctx)) return false
+    if (ctx.get('executionAuthorityRequired') === true) return false
+    if (ctx.get('gatewayRuntime', false) !== undefined) return false
     if (defaults.canOpenPath !== undefined) return defaults.canOpenPath()
     // An injected opener is by definition usable; otherwise ask the platform.
     return defaults.openPath !== undefined || defaults.openTextFile !== undefined || canOpenNativePath()
@@ -4680,12 +4933,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     })
   }
 
-  const { readMedia, ...workspaceFiles } = createWorkspaceFilesApi(ctx, {
+  const { readMedia, downloadFile, uploadFile, ...workspaceFiles } = createWorkspaceFilesApi(ctx, {
     maxBytes: defaults.workspaceFileMaxBytes,
     maxLines: defaults.workspaceFileMaxLines,
     maxEntries: defaults.workspaceFileMaxEntries,
     statConcurrency: defaults.workspaceFileStatConcurrency,
-    authorize: sessionId => authorizeSession(sessionId, 'read'),
+    maxUploadBytes: defaults.workspaceFileUploadMaxBytes ?? DEFAULT_WORKSPACE_FILE_UPLOAD_MAX_BYTES,
+    authorize: (sessionId, mode = 'read') => authorizeSession(sessionId, mode),
     validateRoot: resolveProjectPath,
     principalSignal,
     agent: sessionId => agentFor(sessionId),
@@ -4700,7 +4954,16 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
   return {
     openPersonalSessionCatalog: () => openPersonalSessionCatalog(ctx, catalogLifetime.signal, listReadableSessionSummaries),
-    desktop: createDesktopApi(ctx, { authorize: (id, authority) => authorizeSession(id, 'write', authority), agent: agentFor, signal: principalSignal }),
+    desktop: createDesktopApi(ctx, {
+      authorize: async (id, authority) => {
+        const authorized = await authorizeSession(id, 'write', authority)
+        if ('error' in authorized) return authorized
+        const sharedRefusal = rejectShared(authorized.authority, 'write', id)
+        return sharedRefusal === undefined ? authorized : { error: sharedRefusal }
+      },
+      agent: agentFor,
+      signal: principalSignal,
+    }),
     workspaceChanges,
     workspaceFiles,
     sessions: {
@@ -4732,6 +4995,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         if (isAborted(signal)) return cancelled()
         const captured = captureCollaboration('read')
         if ('error' in captured) return err(request, captured.error)
+        const sharedRefusal = rejectShared(captured.authority, 'read')
+        if (sharedRefusal !== undefined) return err(request, sharedRefusal)
         const sessionQuery = ctx.get('sessionQuery')
         if (sessionQuery === undefined) {
           return err(request, {
@@ -5421,6 +5686,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           }
         }
         if ('error' in authorized) return err(request, authorized.error)
+        const sharedModelRefusal = rejectShared(authorized.authority, 'write', sessionId)
+        if (sharedModelRefusal !== undefined) return err(request, sharedModelRefusal)
         const found = await agentFor(sessionId)
         if ('error' in found) return err(request, found.error)
         const forbidden = modelRefusal(provider, model)
@@ -5480,6 +5747,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const { sessionId, title } = request.payload
         const authorized = await authorizeSession(sessionId, 'write')
         if ('error' in authorized) return err(request, authorized.error)
+        const sharedRenameRefusal = rejectShared(authorized.authority, 'write', sessionId)
+        if (sharedRenameRefusal !== undefined) return err(request, sharedRenameRefusal)
         const found = await agentFor(sessionId)
         if ('error' in found) return err(request, found.error)
         const titles = ctx.get('sessionTitle')
@@ -5526,6 +5795,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const { sessionId, atSeq } = request.payload
         const authorized = await authorizeSession(sessionId, 'write')
         if ('error' in authorized) return err(request, authorized.error)
+        const sharedForkRefusal = rejectShared(authorized.authority, 'write', sessionId)
+        if (sharedForkRefusal !== undefined) return err(request, sharedForkRefusal)
         const { forkPurpose } = request.payload
         const initialize = forkPurpose === undefined ? undefined : ctx.bail('session/fork-setup', forkPurpose)
         if (forkPurpose !== undefined && (!initialize || ctx.get('workspaceRegistry')?.archivedSessionIds.includes(sessionId))) {
@@ -5650,6 +5921,17 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             details: {},
           })
         }
+        const childSession = ctx.sessions.get(childId)
+        if (authorized.authority !== undefined && childSession !== undefined) {
+          // Under collaboration authority, follow-up reads such as opening a
+          // side conversation check persisted conversation rows immediately;
+          // flush the child header/seed before returning its identity.
+          try {
+            await ctx.sessions.flush(childSession)
+          } catch (error: unknown) {
+            ctx.logger.warn('Could not confirm forked Session persistence.', error)
+          }
+        }
         // An ordinary source keeps its direct Workspace. A subagent source is
         // not listed there, so its ordinary fork joins the nearest owning
         // ancestor instead. The child is already published if attach fails.
@@ -5664,7 +5946,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             })
           }
         }
-        return ok(request, { sessionId: childId })
+        const projections = childSession === undefined
+          ? undefined
+          : listProjectionsFor(ctx, childSession.header, childSession, false)
+        return ok(request, { sessionId: childId, ...(projections === undefined ? {} : { projections }) })
       },
 
       async prompt(request, observe) {
@@ -5691,6 +5976,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           }
         }
         if ('error' in authorized) return err(request, authorized.error)
+        if (authorized.authority?.participant.share !== undefined && content.some(part => part.type === 'document')) {
+          return err(request, collaborationRefusal(new CollaborationError('forbidden'), 'write', sessionId))
+        }
         // An archived session admits no input; clients may hold a stale
         // mounted view until the archive baseline lands.
         const archived = archivedInputError(sessionId)
@@ -6243,11 +6531,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           const readable = candidateIds.size === 0
             ? new Set<SessionId>()
             : await captured.authority.readableSessionIds([...candidateIds])
+          const isShared = captured.authority.participant.share !== undefined
           return ok(request, {
             items: allowedWorkspaces.map(workspace => ({
               ...workspace,
               sessionIds: workspace.sessionIds.filter(sessionId => readable.has(sessionId)),
-            })),
+            })).filter(workspace => !isShared || workspace.sessionIds.length > 0),
             archivedSessionIds: archiveSnapshot.archivedSessionIds.filter(sessionId => readable.has(sessionId)),
             pinnedSessionIds: pinnedIds.filter(sessionId => readable.has(sessionId)),
             archiveRevision: archiveSnapshot.revision,
@@ -6385,6 +6674,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const { payload } = request
         const authorized = await authorizeSession(payload.sessionId, 'write')
         if ('error' in authorized) return err(request, authorized.error)
+        const sharedMoveRefusal = rejectShared(authorized.authority, 'write', payload.sessionId)
+        if (sharedMoveRefusal !== undefined) return err(request, sharedMoveRefusal)
         if (payload.beforeSessionId !== undefined) {
           const before = await authorizeSession(payload.beforeSessionId, 'read', authorized.authority)
           if ('error' in before) return err(request, before.error)
@@ -6425,6 +6716,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const { sessionId, stopActivity } = request.payload
         const authorized = await authorizeSession(sessionId, 'write')
         if ('error' in authorized) return err(request, authorized.error)
+        const sharedArchiveRefusal = rejectShared(authorized.authority, 'write', sessionId)
+        if (sharedArchiveRefusal !== undefined) return err(request, sharedArchiveRefusal)
         try {
           await ctx.workspaceRegistry.archiveSession(
             sessionId,
@@ -6462,6 +6755,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const { sessionId } = request.payload
         const authorized = await authorizeSession(sessionId, 'write')
         if ('error' in authorized) return err(request, authorized.error)
+        const sharedUnarchiveRefusal = rejectShared(authorized.authority, 'write', sessionId)
+        if (sharedUnarchiveRefusal !== undefined) return err(request, sharedUnarchiveRefusal)
         // Idempotent like the registry operation: an id that is not archived
         // (a lost race with another surface) resolves as a no-op returning the
         // current set, not as an error.
@@ -6481,6 +6776,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const { sessionId } = request.payload
         const authorized = await authorizeSession(sessionId, 'write')
         if ('error' in authorized) return err(request, authorized.error)
+        const sharedPinRefusal = rejectShared(authorized.authority, 'write', sessionId)
+        if (sharedPinRefusal !== undefined) return err(request, sharedPinRefusal)
         try {
           await ctx.workspaceRegistry.pinSession(sessionId)
         } catch (error: unknown) {
@@ -6512,6 +6809,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const { sessionId } = request.payload
         const authorized = await authorizeSession(sessionId, 'write')
         if ('error' in authorized) return err(request, authorized.error)
+        const sharedUnpinRefusal = rejectShared(authorized.authority, 'write', sessionId)
+        if (sharedUnpinRefusal !== undefined) return err(request, sharedUnpinRefusal)
         await ctx.workspaceRegistry.unpinSession(sessionId)
         try {
           return ok(request, {
@@ -6530,9 +6829,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       async output(request) {
         const { sessionId, jobId, from } = request.payload
         if (sessionId === undefined) {
-          // An unowned job is observable by any authenticated principal.
+          // An unowned job is observable by any authenticated principal except single-session shares.
           const captured = captureCollaboration('read')
           if ('error' in captured) return err(request, captured.error)
+          const sharedJobRefusal = rejectShared(captured.authority, 'read')
+          if (sharedJobRefusal !== undefined) return err(request, sharedJobRefusal)
         } else {
           const authorized = await authorizeSession(sessionId, 'read')
           if ('error' in authorized) return err(request, authorized.error)
@@ -6599,6 +6900,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const captured = captureCollaboration('read')
         if ('error' in captured) return err(request, captured.error)
         const projectScope = captured.authority?.participant.scope.kind === 'project'
+        const restrictedOpen = projectScope || captured.authority?.participant.share !== undefined
         const attached = ctx.agents.list().map(agent => agent.id)
         let attachedSessions: number
         try {
@@ -6621,8 +6923,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           model: selection.model,
           attachedSessions,
           home: homedir(),
-          canOpenPath: !projectScope && canOpenPaths(),
-          fileManager: !projectScope && canOpenPaths() ? nativeFileManager() : null,
+          canOpenPath: !restrictedOpen && canOpenPaths(),
+          fileManager: !restrictedOpen && canOpenPaths() ? nativeFileManager() : null,
           executionAuthorityRequired: ctx.get('executionAuthorityRequired') === true,
           ...(desktopUnavailable === undefined ? {} : { computerUseUnavailableReason: desktopUnavailable }),
           runtimeTarget: {
@@ -6643,7 +6945,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       async pickDirectory(request, signal) {
         const captured = captureCollaboration('read')
         if ('error' in captured) return err(request, captured.error)
-        if (captured.authority?.participant.scope.kind === 'project') {
+        if (captured.authority?.participant.scope.kind === 'project' || captured.authority?.participant.share !== undefined) {
           return err(request, collaborationRefusal(new CollaborationError('forbidden'), 'read'))
         }
         const capability = ctx.directoryPicker.capability()
@@ -6677,6 +6979,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       async listDirectory(request, signal) {
         const captured = captureCollaboration('read')
         if ('error' in captured) return err(request, captured.error)
+        const sharedDirRefusal = rejectShared(captured.authority, 'read')
+        if (sharedDirRefusal !== undefined) return err(request, sharedDirRefusal)
         const capability = ctx.directoryPicker.capability()
         if (capability.kind !== 'browse') {
           return err(request, {
@@ -6855,6 +7159,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         if (management.error !== undefined) return err(request, management.error)
         const captured = management.administrator ? { authority: undefined } : captureCollaboration('read')
         if ('error' in captured) return Promise.resolve(err(request, captured.error))
+        const sharedSettingsRefusal = rejectShared(captured.authority, 'read')
+        if (sharedSettingsRefusal !== undefined) return Promise.resolve(err(request, sharedSettingsRefusal))
         const projectScope = captured.authority?.participant.scope.kind === 'project'
         const projectManager = captured.authority?.participant.scope.kind === 'project'
           && captured.authority.participant.scope.canManage === true
@@ -6936,6 +7242,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       async describe(request) {
         const captured = captureCollaboration('read')
         if ('error' in captured) return err(request, captured.error)
+        const sharedCredsRefusal = rejectShared(captured.authority, 'read')
+        if (sharedCredsRefusal !== undefined) return err(request, sharedCredsRefusal)
         const projectScope = captured.authority?.participant.scope.kind === 'project'
         const credentials = ctx.get('credentials')
         if (credentials === undefined) return err(request, credentialsAbsent())
@@ -7393,14 +7701,27 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             type: 'stream/error',
             error: { code: 'internal', message: 'event stream queue limit exceeded', details: {} },
           }))
-          const inspectUser = interactions !== 'none' && authority?.participant.scope.kind === 'project'
+          const inspectUser = interactions !== 'none'
+            && authority?.participant.scope.kind === 'project'
+            && authority.participant.share === undefined
             ? authority.participant.userId : undefined
-          const initialSessionIds = ctx.sessions.list().map(session => session.id)
+          const initialSessions = ctx.sessions.list()
+          const initialSessionIds = initialSessions.map(session => session.id)
+          const initialAnnounced = new Set(
+            initialSessions
+              .filter(session => session.header.draft !== true || !sessionBlank(session))
+              .map(session => session.id),
+          )
+          const announcedSessionIds = new Set<SessionId>()
           const committedWorkspaces = ctx.workspaceRegistry.list()
           const committedWorkspaceIds = new Set<string>()
+          const appliedWorkspace = new Map<string, number>()
+          let workspaceSequence = 0
           let committedWorkspaceOrder: WorkspaceId[] = []
           let requestedOrder = 0
           let appliedOrder = 0
+          let requestedArchived = 0
+          let appliedArchived = 0
           let archivedSessionIds = ctx.workspaceRegistry.archivedSessionIds
           let archiveRevision = ctx.workspaceRegistry.archiveRevision
           let pinnedSessionIds = ctx.workspaceRegistry.pinnedSessionIds
@@ -7429,21 +7750,32 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           }
 
           const pushSessionAdded = (session: Session): void => {
+            const blank = sessionBlank(session)
+            if (session.header.draft !== true || !blank) announcedSessionIds.add(session.id)
             queue.push(frame({
               type: 'host/session-added',
               sessionId: session.id,
-              blank: sessionBlank(session),
+              blank,
               // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
               ...sessionListFields(session.header, session.snapshotEvents()),
             }))
           }
 
           const pushWorkspace = async (workspace: WorkspaceView): Promise<void> => {
+            const key = String(workspace.workspaceId)
+            const sequence = ++workspaceSequence
             try {
               const visible = await readableWorkspaceView(workspace, authority)
-              if (visible === undefined) return
-              committedWorkspaceIds.add(String(visible.workspaceId))
-              for (const sessionId of visible.sessionIds) readable.add(sessionId)
+              if (visible === undefined || sequence < (appliedWorkspace.get(key) ?? 0)) return
+              appliedWorkspace.set(key, sequence)
+              committedWorkspaceIds.add(key)
+              for (const sessionId of visible.sessionIds) {
+                readable.add(sessionId)
+                if (!announcedSessionIds.has(sessionId)) {
+                  const live = ctx.sessions.get(sessionId)
+                  if (live !== undefined) pushSessionAdded(live)
+                }
+              }
               queue.push(frame({ type: 'host/workspace-changed', workspace: visible }))
             } catch (error: unknown) {
               fail(error)
@@ -7451,10 +7783,14 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           }
 
           const pushArchived = async (sessionIds: readonly SessionId[], revision: number): Promise<void> => {
+            const sequence = ++requestedArchived
             try {
+              const visible = await readableSessionList(sessionIds, authority)
+              if (sequence < appliedArchived) return
+              appliedArchived = sequence
               queue.push(frame({
                 type: 'host/archived-sessions-changed',
-                archivedSessionIds: await readableSessionList(sessionIds, authority),
+                archivedSessionIds: visible,
                 archiveRevision: revision,
               }))
             } catch (error: unknown) {
@@ -7472,6 +7808,20 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             }
           }
 
+          let hostClosed = false
+          let projectionChangeQueued = false
+          const onProjectionRegistrationChanged = (): void => {
+            if (projectionChangeQueued) return
+            projectionChangeQueued = true
+            queueMicrotask(() => {
+              projectionChangeQueued = false
+              if (hostClosed || streamSignal.aborted) return
+              publish('host/projections-changed', () => {
+                queue.push(frame({ type: 'host/projections-changed' }))
+              })
+            })
+          }
+          projectionRegistrationListeners.add(onProjectionRegistrationChanged)
           const stopWorkspaceFiles = subscribeWorkspaceFileChanges(ctx, {
             authority, signal: streamSignal,
             publish: (change) => { queue.push(frame(change)) },
@@ -7479,6 +7829,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             validateRoot: resolveProjectPath,
           })
           const disposers = [
+            () => { projectionRegistrationListeners.delete(onProjectionRegistrationChanged) },
             ctx.on('session/created', ({ id }: Session) => {
               publish(id, () => {
                 void ensureReadable(id).then((allowed) => {
@@ -7487,8 +7838,18 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                 })
               })
             }),
+            ctx.on('session/event', (session: Session, event: SessionEvent) => {
+              if (!materializesSession(event) || announcedSessionIds.has(session.id)) return
+              publish(session.id, () => {
+                void ensureReadable(session.id).then((allowed) => {
+                  const live = ctx.sessions.get(session.id)
+                  if (allowed && live !== undefined && !announcedSessionIds.has(session.id)) pushSessionAdded(live)
+                })
+              })
+            }),
             ctx.on('session/disposed', ({ id }: Session) => {
               publish(id, () => {
+                announcedSessionIds.delete(id)
                 if (!readable.delete(id)) return
                 queue.push(frame({ type: 'host/session-removed', sessionId: id }))
               })
@@ -7556,6 +7917,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                 }
                 if (change.table !== 'workspaces') return
                 if (change.operation === 'deleted') {
+                  appliedWorkspace.set(change.key, ++workspaceSequence)
                   if (!committedWorkspaceIds.delete(change.key)) return
                   queue.push(frame({
                     type: 'host/workspace-removed',
@@ -7585,6 +7947,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
                     const sessionId = remoteNotificationSession(name, jsonArgs)
                     if (sessionId === 'invalid') return
                     if (sessionId === undefined) {
+                      if (authority?.participant.share !== undefined) return
                       queue.push(frame({ type: 'host/remote-event', event: name, args: jsonArgs }))
                       return
                     }
@@ -7598,6 +7961,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           ]
           let closeInspectStream: (() => Promise<void>) | undefined
           const cleanup = async (): Promise<void> => {
+            hostClosed = true
             for (const dispose of disposers) dispose()
             await Promise.all([
               stopWorkspaceFiles(),
@@ -7605,10 +7969,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             ])
           }
           try {
-            if (authority === undefined) {
-              for (const sessionId of initialSessionIds) readable.add(sessionId)
-            } else {
-              for (const sessionId of await readableSessionList(initialSessionIds, authority)) readable.add(sessionId)
+            const initialVisible = authority === undefined
+              ? initialSessionIds
+              : await readableSessionList(initialSessionIds, authority)
+            for (const sessionId of initialVisible) {
+              readable.add(sessionId)
+              if (initialAnnounced.has(sessionId)) announcedSessionIds.add(sessionId)
             }
             committedWorkspaceOrder = await readableWorkspaceOrder(
               committedWorkspaces.map(workspace => workspace.id),
@@ -7655,6 +8021,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
     downloads: {
       workspaceMedia: readMedia,
+      workspaceFile: downloadFile,
+      workspaceFileUpload: uploadFile,
       async sessionLog(request, signal) {
         const captured = captureCollaboration('read')
         if ('error' in captured) return new Response(captured.error.message, { status: 403 })

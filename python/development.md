@@ -88,10 +88,10 @@ python scripts/build-python-release.py --package sdk --output-dir dist-python
 python scripts/build-python-release.py --package runtime --platform macos-arm64 --runtime-exe dist-exe/deepseek-harness-sdk-runtime-macos-arm64 --output-dir dist-python
 pip install \
   "dist-python/deepseek_harness_sdk-$version-py3-none-any.whl" \
-  dist-python/deepseek_harness_runtime_*-"$version"-py3-none-macosx_14_0_arm64.whl
+  dist-python/deepseek_harness_runtime_*-"$version"-py3-none-macosx_15_0_arm64.whl
 ```
 
-The Runtime distributions publish wheels only. The public release carries the SDK wheel and four wheels per native target across five targets: Linux x64, Linux arm64, macOS 14 or newer on arm64 and x64, and Windows x64 (`win_amd64`). A `python-v<repository-version>` tag is accepted only when it matches the repository version; prerelease repository versions such as `0.0.1-rc.1` use their normalized PEP 440 spelling, such as `0.0.1rc1`, inside wheel filenames and metadata. The CoHarness version `0.1.2-alpha.3.coharness.1` uses the public spelling `0.1.2a3.post1` in Python wheel filenames and metadata, because a PEP 440 local version is not suitable for a public index.
+The Runtime distributions publish wheels only. The public release carries the SDK wheel and four wheels per native target across five targets: Linux x64, Linux arm64, macOS 15 or newer on arm64 and x64, and Windows x64 (`win_amd64`). A `python-v<repository-version>` tag is accepted only when it matches the repository version; prerelease repository versions such as `0.0.1-rc.1` use their normalized PEP 440 spelling, such as `0.0.1rc1`, inside wheel filenames and metadata. The CoHarness version `0.1.2-alpha.3.coharness.1` uses the public spelling `0.1.2a3.post1` in Python wheel filenames and metadata, because a PEP 440 local version is not suitable for a public index.
 
 ## Validate a release candidate
 

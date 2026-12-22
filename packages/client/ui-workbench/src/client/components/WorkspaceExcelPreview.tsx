@@ -22,13 +22,15 @@ export function isWorkspaceSpreadsheet(path: string): boolean { return /\.(?:xls
  * @param props - preview metadata/callbacks, authorized complete-file reader, parser limits, and localized actions.
  * @returns source changes, failures, and the lazy spreadsheet workbook.
  */
-export function WorkspaceExcelPreview({ request, resource, read, excelT, limits, close, labels }: {
+export function WorkspaceExcelPreview({ request, resource, read, excelT, limits, close, onDownload, onSaveToDocuments, labels }: {
   request: WorkspaceResourceOpenRequest
   resource: WorkspacePreviewResource
   read: ReadWorkspaceFileData
   excelT: PropsLocale<'sidebarExcel'>['t']
   limits: ExcelLimits
   close: () => void
+  onDownload?: (() => Promise<boolean>) | undefined
+  onSaveToDocuments?: (() => void) | undefined
   labels: WorkspacePreviewActionLabels & { changed: string }
 }) {
   const input = useMemo(() => {
@@ -52,7 +54,7 @@ export function WorkspaceExcelPreview({ request, resource, read, excelT, limits,
   const parsing = <p className={excelLoadingCss.loading} role="status">{excelT('loading')}</p>
   return <WorkspacePreviewChrome request={request} resource={resource} state={state}
     className={css.filePreview} message={message} hasContent={data !== undefined}
-    close={close} labels={{ ...labels, loading: excelT('loading') }}>
+    close={close} onDownload={onDownload} onSaveToDocuments={onSaveToDocuments} labels={{ ...labels, loading: excelT('loading') }}>
     {!denied && data !== undefined && (
       <Suspense fallback={loading}>
         <ExcelBody data={data} path={request.path} limits={limits} t={excelT} format={excelFormat(request.path)} loading={parsing} />

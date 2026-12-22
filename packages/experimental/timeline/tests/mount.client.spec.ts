@@ -127,6 +127,8 @@ it('mounts and disposes the Timeline surfaces with session-owned actions and set
     for (const edit of edits) await expect(edit).rejects.toThrow('Open session for an edit')
     expect(using.mock.calls.every(call => call[0] === id)).toBe(true)
 
+    const dockEntry = ctx.slots.entries('conversation.input.dock')[0]
+    expect(dockEntry?.options).toMatchObject({ id: 'timeline', order: 5 })
     const dock = entry('conversation.input.dock')(id as never) as Record<string, unknown> & TaskDockInjected
     sidebar.openTabIn.mockClear()
     mounted.set(undefined)
@@ -207,6 +209,12 @@ it('mounts and disposes the Timeline surfaces with session-owned actions and set
     const draft = createSettingsStore().create()
     draft.actions.update({ draft: value, revision: 7 })
     expect(draft.getSnapshot()).toMatchObject({ draft: value, revision: 7 })
+
+    const savedDocs: unknown[] = []
+    ctx.provide('userDocSave', { open: (source: unknown) => { savedDocs.push(source) } } as never)
+    const panelEntry = entry('sidebar.right.pane.tab')(id as never) as Record<string, unknown> & PanelInjected
+    panelEntry.saveToDocuments?.({ kind: 'text', fileName: 'r.md', mediaType: 'text/markdown; charset=utf-8', text: '# R\n' })
+    expect(savedDocs).toHaveLength(1)
 
     initial.set({ trees: [] })
     sidebar.openTabIn.mockClear()

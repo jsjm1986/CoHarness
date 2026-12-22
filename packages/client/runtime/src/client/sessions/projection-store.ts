@@ -238,6 +238,15 @@ export class ProjectionValueStore {
   }
 
   /**
+   * Drop the complete-cut absence fence after the host's registered projection
+   * set changes, while retaining current values to avoid flicker until a fresh
+   * baseline lands at the same or newer sequence.
+   */
+  invalidateBaseline(): void {
+    this.baselineSeq = -Infinity
+  }
+
+  /**
    * Drop rows past a mux-generation baseline (`session/subscribed.lastSeq`):
    * a row claiming knowledge beyond the host's own durable baseline rode
    * state a restart lost — under last-wins it would wrongly outrank the

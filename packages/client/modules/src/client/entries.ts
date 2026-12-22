@@ -101,7 +101,7 @@ export class ClientEntries {
     }, 'client-modules: entry reconciliation')
     loader.ctx.on('internal/status', (fiber) => {
       const entry = fiber.entry
-      if (this.stopped || fiber.state !== ACTIVE || entry?.fiber !== fiber) return
+      if (this.stopped || fiber.state !== ACTIVE || entry?.fiber?.ctx.fiber !== fiber) return
       const id = entry.options.name
       if (this.managed.get(id) === entry && this.snapshot.failures.some(failure => failure.id === id)) {
         this.publish(this.snapshot)
@@ -275,7 +275,7 @@ export class ClientEntries {
       else await this.replace(entry, id, rev, generation)
     } else if (entry.fiber.state === FAILED) {
       // A retry with unchanged config is not a configuration change to persist.
-      entry.fiber.update(entry.options.config, true)
+      await entry.fiber.update(entry.options.config, true)
     }
   }
 

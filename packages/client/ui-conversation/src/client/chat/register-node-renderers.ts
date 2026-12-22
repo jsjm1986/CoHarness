@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
+import { observeUserDocSave, type ObservableSnapshot } from '@deepseek-ai/dsh-client-runtime/client'
 import type { PerformanceUsageMode } from '../../submission-settings.ts'
 import type { TurnTailPerformanceInjected } from './TurnTailNodeView.tsx'
 import { NS } from '../locales.ts'
@@ -71,11 +71,15 @@ export function registerChatNodeRenderers(
     { name: 'conversation.chat.node', key: 'turn-error', locale: NS }, TurnErrorNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
     { name: 'conversation.chat.node', key: 'turn-max-tokens', locale: NS }, TurnMaxTokensNodeView))
+  const canSaveToDocuments = observeUserDocSave(ctx)
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
     name: 'conversation.chat.node',
     key: 'turn-tail',
     locale: NS,
-    inject: (): TurnTailPerformanceInjected => ({ hooks: { performanceUsage } }),
+    inject: (): TurnTailPerformanceInjected => ({
+      hooks: { performanceUsage, canSaveToDocuments },
+      saveToDocuments: (source) => { ctx.get('userDocSave')?.open(source) },
+    }),
     children: {
       'conversation.chat.turnTail': { kind: 'list', scope: 'session' },
       'conversation.chat.assistant-actions': { kind: 'list', scope: 'session' },

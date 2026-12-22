@@ -13,7 +13,7 @@
  * @module @deepseek-ai/dsh-mcp-client
  */
 
-import type { Context, Fiber } from '@deepseek-ai/cordis'
+import { Context, type Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { scopeOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
@@ -237,7 +237,7 @@ export function mountMcpClient(ctx: Context, config: Config): McpClientHandle {
   // The status cell belongs to the actual Fiber and survives its reloads.
   let status!: ReturnType<typeof registerStatusCell>
   const releaseNamespace = ctx.effect(() => {
-    const root: McpRootContext = ctx.root
+    const root: McpRootContext = ctx[Context.root]
     let scopes = root[serverNamesByScope]
     if (scopes === undefined) {
       scopes = new Map()

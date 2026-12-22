@@ -1132,8 +1132,14 @@ export class PluginManager extends TypertRemoteService {
   private assertBundlePreservesManagement(name: string): void {
     const info = bundleManifest(name, this.profile.dir, this.profile.installAnchor)
     if (info?.dsh?.bundle === undefined) return
+    const installation = JSON.parse(readFileSync(this.profile.installAnchor, 'utf8')) as InstallationManifest
+    const shipped = Object.hasOwn(installation.dependencies ?? {}, name)
     const protectedIds = new Set<string>()
+    const clientModulesIds = new Set<string>()
     for (const entry of this.ctx.loader.entries()) {
+      if (entry.options.name === '@deepseek-ai/dsh-client-modules') {
+        clientModulesIds.add(entry.options.id)
+      }
       if (!this.protectedModule(entry.options.name) && entry.id !== this.ownerEntryId) continue
       let ancestor: Entry | undefined = entry
       while (ancestor !== undefined) {
@@ -1141,10 +1147,20 @@ export class PluginManager extends TypertRemoteService {
         ancestor = ancestor.parent.ctx.fiber.entry
       }
     }
+    const isAllowedBatchGroupPatch = (patch: Record<string, unknown>): boolean => {
+      if (!shipped || typeof patch.id !== 'string' || !clientModulesIds.has(patch.id)) return false
+      const keys = Object.keys(patch)
+      if (!keys.every(key => key === 'id' || key === 'config')) return false
+      const config = patch.config
+      if (typeof config !== 'object' || config === null || Array.isArray(config)) return false
+      const configKeys = Object.keys(config)
+      return configKeys.length === 1 && configKeys[0] === 'applicationBatchGroups'
+    }
     const dir = resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir)
     const patches = bundlePatchPaths(dir, info.dsh.bundle).flatMap(file => loadOverlayPatches('dsh', file))
     const inserted = flatten(composeEntries([patches.filter(patch => patch.insert !== undefined)]))
-    if (patches.some(patch => patch.insert === undefined && typeof patch.id === 'string' && protectedIds.has(patch.id))
+    if (patches.some(patch => patch.insert === undefined && typeof patch.id === 'string' && protectedIds.has(patch.id)
+        && !isAllowedBatchGroupPatch(patch))
       || inserted.some(row => typeof row.id === 'string' && protectedIds.has(row.id))) {
       throw new ManagementFailure('management-required')
     }
@@ -1212,7 +1228,7 @@ export class PluginManager extends TypertRemoteService {
 
   /** Whether the transitioning fiber runs a loader entry the reported inventory describes. */
   private isLoaderFiber(fiber: Fiber): boolean {
-    for (const entry of this.ctx.loader.entries()) if (entry.fiber === fiber) return true
+    for (const entry of this.ctx.loader.entries()) if (entry.fiber?.ctx.fiber === fiber) return true
     return false
   }
 

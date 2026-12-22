@@ -16,7 +16,11 @@ import {
 } from 'react'
 import clsx from 'clsx'
 import {
-  Button, IconBranchOutline16, IconChevronDownOutline14, IconChevronsUpDownOutline16, IconSplitPanesOutline16,
+  downloadTextFile, safeDownloadFilename, type ObservableSnapshot, type SaveToDocumentsSource,
+} from '@deepseek-ai/dsh-client-runtime/client'
+import {
+  Button, IconBranchOutline16, IconBrowseOutline16, IconChevronDownOutline14, IconChevronsUpDownOutline16,
+  IconDownloadOutline16, IconSplitPanesOutline16,
   IconInfoOutline16, IconListPenOutline16, IconNowrapFill16, IconRightUpOutline16, IconWorkspaceTreeOutline16,
   IconWrapFill16,
   Menu, Modal, StateDot, Tooltip, useMediaQuery,
@@ -65,6 +69,7 @@ import { usePlacedThreads, useThreadRead, type PlacedThread } from './thread-sta
 import { ThreadList } from './ThreadList.tsx'
 import type { PanelSnapshot } from './source.ts'
 import { numberOf, openChangeRequestOf, TONE_LABEL, toneOf } from './status.ts'
+import { formatForgeDiffPatch } from './patch-export.ts'
 import css from './ChangesTab.module.css'
 
 type Translate = PropsLocale<typeof NS>['t']
@@ -133,13 +138,18 @@ export interface ChangesTabInjected {
   readonly createChangeRequest: () => void
   /** Show a failure notice. */
   readonly report: (key: ForgePanelKey, params?: Readonly<Record<string, string>>) => void
+  /** Optional reactive availability of Save to My Documents. */
+  readonly hooks?: { readonly canSaveToDocuments?: ObservableSnapshot<boolean> }
+  /** Optional Save to My Documents dialog opener. */
+  readonly saveToDocuments?: (source: SaveToDocumentsSource) => void
 }
 
 /** Full props of the changes tab body. */
 export type ChangesTabProps =
   Pick<PropsRuntime<'sidebar.right.pane.tab'>, 'useTabInfo' | 'sessionId'>
   & PropsStore<ReturnType<typeof createChangesStore>>
-  & InjectFace<ChangesTabInjected>
+  & Omit<InjectFace<ChangesTabInjected>, 'useCanSaveToDocuments'>
+  & { useCanSaveToDocuments?: <S>(selector: (value: boolean) => S) => S }
   & PropsLocale<typeof NS>
 
 /** Changes of either source as the view draws them. */
@@ -489,8 +499,11 @@ export function ChangesTab({
   useTabInfo, sessionId, useStore, actions, usePanel, reconnect, localWrite, localDiff, diffBases, localText, localCommits,
   changeRequestDiff,
   changeRequestText, changeRequestCommits, changeRequestReview, changeRequestReviewWrite, viewedFiles, changeRequestViewed, setFileViewed,
-  openLink, copyPath, createChangeRequest, addReviewToInput, addThreadToInput, reviewQueue, submitReview, report, t: translate,
+  openLink, copyPath, createChangeRequest, addReviewToInput, addThreadToInput, reviewQueue, submitReview, report,
+  useCanSaveToDocuments, saveToDocuments, t: translate,
 }: ChangesTabProps): ReactNode {
+  const canSaveToDocuments = (useCanSaveToDocuments?.(value => value) ?? (saveToDocuments !== undefined))
+    && saveToDocuments !== undefined
   const { tab } = useTabInfo()
   const { navigation, signal } = tab
   const target = useMemo(() => parseChangesAddress(tab.contentId), [tab.contentId])
@@ -1273,6 +1286,47 @@ export function ChangesTab({
             <span className={clsx(css.totals, css.foldViews)}><Counts file={{ additions, deletions, binary: false }} t={t} /></span>
           )}
           <span className={css.tools}>
+            {(() => {
+              const patch = formatForgeDiffPatch(files)
+              const fileName = safeDownloadFilename(
+                source.kind === 'local' ? `changes-${scope}` : 'change-request',
+                'changes',
+                'patch',
+              )
+              return patch === '' ? null : (
+                <>
+                  <Tooltip label={t('diff.exportPatch')} side="bottom">
+                    <button
+                      type="button"
+                      className={css.tool}
+                      aria-label={t('diff.exportPatch')}
+                      onClick={() => { downloadTextFile(patch, fileName, 'text/x-diff; charset=utf-8') }}
+                    >
+                      <IconDownloadOutline16 size={16} />
+                    </button>
+                  </Tooltip>
+                  {canSaveToDocuments && (
+                    <Tooltip label={t('diff.savePatch')} side="bottom">
+                      <button
+                        type="button"
+                        className={css.tool}
+                        aria-label={t('diff.savePatch')}
+                        onClick={() => {
+                          saveToDocuments({
+                            kind: 'text',
+                            fileName,
+                            mediaType: 'text/x-diff; charset=utf-8',
+                            text: patch,
+                          })
+                        }}
+                      >
+                        <IconBrowseOutline16 size={16} />
+                      </button>
+                    </Tooltip>
+                  )}
+                </>
+              )
+            })()}
             <Tooltip label={t('diff.refresh')} side="bottom">
               <button type="button" className={clsx(css.tool, css.foldRefresh)} aria-label={t('diff.refresh')} onClick={refresh}>
                 <RefreshGlyph busy={rereading} size={16} />

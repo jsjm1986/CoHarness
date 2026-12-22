@@ -42,13 +42,15 @@ export function apply(ctx: Context): void {
   const namespace = 'sidebarBrowser'
   const t = ctx.locale.bind(namespace)
   const connection = ctx.get('connection') as ConnectionHandle
+  const sessions = ctx.sessions
+  const projectUiPolicy = ctx.projectUiPolicy
   const store = createScopedBrowserStore({
-    key: sessionId => sessionPersistenceKey(ctx.sessions, sessionId as SessionId,
+    key: sessionId => sessionPersistenceKey(sessions, sessionId as SessionId,
       connection.hostDescription.getSnapshot()?.executionAuthorityRequired,
-      ctx.projectUiPolicy.getSnapshot().verifiedAccountId),
+      projectUiPolicy.getSnapshot().verifiedAccountId),
     subscribe(listener) {
       const stop = [
-        ctx.sessions.list.subscribe(listener), ctx.projectUiPolicy.subscribe(listener), connection.hostDescription.subscribe(listener),
+        sessions.list.subscribe(listener), projectUiPolicy.subscribe(listener), connection.hostDescription.subscribe(listener),
       ]
       return () => { for (const dispose of stop) dispose() }
     },

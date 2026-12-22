@@ -329,7 +329,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
     const assertPolicy = (): void => {
       const current = ctx.get('typertHostRequestPolicy')
       if (policy === undefined
-        ? current !== undefined || ctx.root.get('executionAuthorityRequired') === true || ctx.root.get('collaborationRequired') === true
+        ? current !== undefined || ctx[Context.root].get('executionAuthorityRequired') === true || ctx[Context.root].get('collaborationRequired') === true
         : current === undefined || originalOf(current) !== originalOf(policy)) {
         throw new TypertGatewayError('gateway/invocation-unavailable', endpoint, 'Host request authorization is unavailable')
       }

@@ -144,13 +144,17 @@ it('honors a full authority refresh, snapshots after a refused head, and recheck
     f.ctx.emit('session/event', { id: cold } as never, { type: 'session/title' } as never)
     await f.wait(3)
     const afterAuthority = f.bodies[2]!
-    if (afterAuthority.kind === undefined) expect(afterAuthority.conversations).toEqual([{ sessionId: cold, updatedAt: 9, blank: false, title: 'Persisted title' }])
-    else expect(afterAuthority.conversations).toEqual({ drop: [first, f.rows[2].sessionId] })
+    const kept = [
+      { sessionId: first, updatedAt: 10, blank: false, title: 'first' },
+      { sessionId: cold, updatedAt: 9, blank: false, title: 'Persisted title' },
+    ]
+    if (afterAuthority.kind === undefined) expect(afterAuthority.conversations).toEqual(kept)
+    else expect(afterAuthority.conversations).toEqual({ drop: [f.rows[2].sessionId] })
     f.refuse()
     f.ctx.emit('workspace/catalog-changed', { kind: 'unchanged' })
     await f.wait(5)
     expect(f.bodies[4]).not.toHaveProperty('kind')
-    expect(f.bodies[4]!.conversations).toEqual([{ sessionId: cold, updatedAt: 9, blank: false, title: 'Persisted title' }])
+    expect(f.bodies[4]!.conversations).toEqual(kept)
     expect(f.reader.read.mock.calls.at(-1)![0]).toBeUndefined()
   } finally { await f.ctx.fiber.dispose() }
 })
@@ -397,7 +401,7 @@ it('reconciles an unscoped registry reorder and ignores changes to excluded desc
   const f = fixture(), other = { ...work, id: WorkspaceId('second-workspace') }
   try {
     const child = f.rows[2]!.sessionId
-    f.rows[2] = { ...f.rows[2]!, parentSessionId: f.rows[0]!.sessionId }
+    f.rows[2] = { ...f.rows[2]!, parentSessionId: f.rows[0]!.sessionId, origin: 'subagent' }
     f.setWork([work, other])
     await f.mount()
     f.setWork([{ ...other, title: 'Updated order' }, work])

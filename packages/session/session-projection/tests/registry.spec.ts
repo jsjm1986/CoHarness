@@ -852,4 +852,64 @@ describe('SessionProjectionRegistry drive', () => {
     })
     expect(() => ctx.sessionProjections.snapshot(session)).toThrow()
   })
+
+  it('notifies registration listeners only when wire-visible keys enter or leave the registry', async () => {
+    const { ctx } = await harness()
+    const observed: Array<{ key: string; caller: Context }> = []
+    const stop = ctx.sessionProjections.onRegistrationChanged((key, caller) => {
+      observed.push({ key, caller })
+    })
+
+    // Host-only units do not notify client-facing registration listeners.
+    const disposePrivate = ctx.sessionProjections.register({
+      key: 'test/count',
+      stateSchema: z.number(),
+      init: () => 0,
+      apply: state => state,
+      stateVersion: 1,
+    })
+    expect(observed).toHaveLength(0)
+    disposePrivate()
+    expect(observed).toHaveLength(0)
+
+    // Wire-visible units fire on 0 -> 1 and 1 -> 0, not on shared 1 -> 2 / 2 -> 1 refs.
+    const unit = {
+      key: 'test/marks' as const,
+      stateSchema: z.object({ marks: z.array(z.string()) }).nullable(),
+      init: () => null as MarksState,
+      apply: (state: MarksState) => state,
+      wire: {
+        viewSchema: z.object({ marks: z.array(z.string()) }),
+        view: (state: MarksState) => state ?? { marks: [] },
+      },
+      stateVersion: 1,
+    }
+    let childUid = -1
+    let disposeFirst!: () => void
+    const childFiber = ctx.plugin({
+      inject: ['sessionProjections'],
+      apply(childCtx) {
+        childUid = childCtx.fiber.uid!
+        disposeFirst = childCtx.sessionProjections.register(unit)
+      },
+    })
+    await childFiber.await()
+    expect(observed).toHaveLength(1)
+    expect(observed[0]!.key).toBe('test/marks')
+    expect(observed[0]!.caller.fiber.uid).toBe(childUid)
+    expect(observed[0]!.caller.fiber.uid).not.toBe(ctx.fiber.uid)
+    const disposeSecond = ctx.sessionProjections.register(unit)
+    expect(observed).toHaveLength(1)
+    disposeFirst()
+    expect(observed).toHaveLength(1)
+    disposeSecond()
+    expect(observed).toHaveLength(2)
+    expect(observed[1]!.key).toBe('test/marks')
+    expect(observed[1]!.caller.fiber.uid).toBe(ctx.fiber.uid)
+
+    stop()
+    const disposeThird = ctx.sessionProjections.register(unit)
+    disposeThird()
+    expect(observed).toHaveLength(2)
+  })
 })

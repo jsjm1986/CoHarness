@@ -1,3 +1,11 @@
+.exportActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dsw-space-2);
+  margin: 0 0 var(--dsw-space-2);
+}
+
 .description {
   margin: 0 0 6px;
   color: var(--dsw-alias-label-secondary);

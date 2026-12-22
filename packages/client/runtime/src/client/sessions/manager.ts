@@ -129,7 +129,7 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 type SessionListMutation =
-  | { kind: 'upsert'; presetSelected?: true; summary: Omit<ClientSessionSummary, 'visibility' | 'projectId'> }
+  | { kind: 'upsert'; presetSelected?: true; summary: ClientSessionSummary }
   | { kind: 'remove'; sessionId: SessionId }
   | { kind: 'status'; sessionId: SessionId; running: boolean }
   | { kind: 'activity'; sessionId: SessionId; updatedAt: number }
@@ -185,6 +185,8 @@ export class SessionManager {
   private readonly projectionStores = new Map<SessionId, ProjectionValueStore>()
   /** Session ids with durable evidence of non-empty conversation content. */
   private readonly engagedSessions = new Set<SessionId>()
+  /** Missing session ids observed on live frames that have already triggered one reconciling list pull. */
+  private readonly reconciledMissingIds = new Set<SessionId>()
   /** Retain local blank Sessions until their first visible message. Null retains a published, ungrouped draft. */
   private readonly draftWorkspaceIds = new Map<SessionId, WorkspaceId | null>()
   private summaries: ClientSessionSummary[] = []
@@ -1030,14 +1032,15 @@ export class SessionManager {
    * Contract session.fork; on success merge the child into summaries
    * immediately (same synchronous-addressability guarantee as create). The
    * child carries the source's history, so it is never blank; lineage rides
-   * parentSessionId so the list nests it under its source. A child published
-   * before Workspace attachment fails is also reconciled into the list.
+   * parentSessionId so the list nests it under its source, and any returned
+   * list-level projections land synchronously ahead of mux delivery. A child
+   * published before Workspace attachment fails is also reconciled into the list.
    * @param opts - source session and the optional seq anchoring the cut.
-   * @returns the fork result (the child session id).
+   * @returns the fork result (the child session id and optional projections).
    */
   async fork(
     opts: { sessionId: SessionId; atSeq?: number; forkPurpose?: 'sidechat' },
-  ): Promise<RpcResult<{ sessionId: SessionId }>> {
+  ): Promise<RpcResult<{ sessionId: SessionId; projections?: WireSessionSummary['projections'] }>> {
     try {
       const source = this.summaries.find(s => s.sessionId === opts.sessionId)
       const { result } = await this.api.sessions.fork({
@@ -1049,10 +1052,18 @@ export class SessionManager {
         ? result.value.sessionId
         : workspaceAttachSessionId(result.error)
       if (childId !== undefined) {
+        const block = result.ok ? result.value.projections : undefined
+        if (block !== undefined) {
+          const store = this.projectionStore(childId)
+          const values = block.values as Record<string, unknown>
+          for (const key of Object.keys(values)) store.apply(key, values[key], block.asOfSeq)
+        }
         this.recordMutation({ kind: 'upsert', summary: {
           sessionId: childId, updatedAt: Date.now(), running: false, blank: false,
           parentSessionId: opts.sessionId,
           ...(source?.cwd !== undefined ? { cwd: source.cwd } : {}),
+          ...(source?.visibility !== undefined ? { visibility: source.visibility } : {}),
+          ...(source?.projectId !== undefined ? { projectId: source.projectId } : {}),
         } })
       }
       return result
@@ -1117,6 +1128,14 @@ export class SessionManager {
     this.recordMutation({ kind: 'upsert', presetSelected: true, summary: {
       sessionId, updatedAt: Date.now(), running: false, blank: true, agentPreset,
     } })
+  }
+
+  /** Schedule one single-flight list pull when live traffic references a Session absent from the list baseline. */
+  private reconcileMissingSummary(sessionId: SessionId): void {
+    if (this.listPhase !== 'ready' || this.disconnected || this.addresses.has(sessionId)) return
+    if (this.reconciledMissingIds.has(sessionId) || this.summaries.some(summary => summary.sessionId === sessionId)) return
+    this.reconciledMissingIds.add(sessionId)
+    void this.refreshList()
   }
 
   /** Apply immediately and retain for replay when a list response is in flight. */
@@ -1221,6 +1240,7 @@ export class SessionManager {
       // visible content. It also advances recency for human-authored prompts;
       // max keeps replayed or repaired older events from moving the row back.
       this.recordMutation({ kind: 'engaged', sessionId: frame.sessionId, seq: frame.event.seq })
+      this.reconcileMissingSummary(frame.sessionId)
       if (frame.event.type === 'user/message' && frame.event.data.source.kind === 'user') {
         this.recordMutation({ kind: 'activity', sessionId: frame.sessionId, updatedAt: frame.event.time })
       }
@@ -1377,6 +1397,7 @@ export class SessionManager {
     const frame = envelope.payload
     switch (frame.type) {
       case 'host/session-added': {
+        this.reconciledMissingIds.delete(frame.sessionId)
         this.mergeSummary({
           sessionId: frame.sessionId, updatedAt: Date.now(), running: false, blank: frame.blank,
           ...(frame.parentSessionId !== undefined ? { parentSessionId: frame.parentSessionId } : {}),
@@ -1399,6 +1420,7 @@ export class SessionManager {
         return
       }
       case 'host/session-removed': {
+        this.reconciledMissingIds.delete(frame.sessionId)
         const summary = this.summaries.find(candidate => candidate.sessionId === frame.sessionId)
         const durableSubagent = summary?.origin === 'subagent' || this.addresses.has(frame.sessionId)
         this.recordMutation(durableSubagent
@@ -1459,6 +1481,18 @@ export class SessionManager {
         this.sessions.get(frame.sessionId)?.handleAgentError(frame.message)
         return // not reflected in the list
       }
+      case 'host/workspace-changed': {
+        for (const sessionId of frame.workspace.sessionIds) this.reconcileMissingSummary(sessionId)
+        return
+      }
+      case 'host/projections-changed': {
+        this.cancelAllPrefetches()
+        this.warmTailCache.clear()
+        for (const store of this.projectionStores.values()) store.invalidateBaseline()
+        void this.refreshList()
+        this.scheduleProjectionRefresh()
+        return
+      }
       default:
         return // stream/error ignored; unknown frames ignored (documented default)
     }
@@ -1477,6 +1511,7 @@ export class SessionManager {
     // settle against the transport's disconnect; a later connected generation
     // waits for that promise before retrying the same session.
     this.disconnected = true
+    this.reconciledMissingIds.clear()
     this.resyncGeneration++
     this.resyncQueue = []
     this.cancelAllPrefetches()
@@ -1507,6 +1542,25 @@ export class SessionManager {
     // through explicit activation, so a session restored cold stays cold.
     if (this.selected !== undefined && this.activated.has(this.selected)) this.activate(this.selected)
     this.scheduleResync()
+  }
+
+  /** Refresh projections for resident sessions after a host registration change, prioritizing the selected session. */
+  private scheduleProjectionRefresh(): void {
+    const ordered: Session[] = []
+    const active = this.selected === undefined ? undefined : this.sessions.get(this.selected)
+    if (active !== undefined) ordered.push(active)
+    for (const session of this.sessions.values()) {
+      if (session !== active) ordered.push(session)
+    }
+    const run = async (): Promise<void> => {
+      for (;;) {
+        const session = ordered.shift()
+        if (session === undefined) return
+        await session.refreshProjections()
+      }
+    }
+    const workers = Math.min(MAX_RESYNC_CONCURRENCY, ordered.length)
+    for (let index = 0; index < workers; index++) void run()
   }
 
   /** Start at most four resident history rebuilds, prioritizing the visible session. */
@@ -1869,6 +1923,10 @@ function applyMutation(summaries: readonly ClientSessionSummary[], mutation: Ses
           ? { origin: mutation.summary.origin } : {}),
         ...(existing.sshTarget === undefined && mutation.summary.sshTarget !== undefined
           ? { sshTarget: mutation.summary.sshTarget } : {}),
+        ...(existing.visibility === undefined && mutation.summary.visibility !== undefined
+          ? { visibility: mutation.summary.visibility } : {}),
+        ...(existing.projectId === undefined && mutation.summary.projectId !== undefined
+          ? { projectId: mutation.summary.projectId } : {}),
         // Creation receipts can arrive after a confirmed selection, including during list replay.
         ...(mutation.summary.agentPreset !== undefined && (existing.agentPreset === undefined || mutation.presetSelected)
           ? { agentPreset: mutation.summary.agentPreset } : {}),
@@ -1884,7 +1942,9 @@ function applyMutation(summaries: readonly ClientSessionSummary[], mutation: Ses
         && filled.visibleContentSeq === existing.visibleContentSeq
         && filled.agentPreset === existing.agentPreset
         && filled.executionRestriction === existing.executionRestriction
-        && filled.sshTarget === existing.sshTarget) return [...summaries]
+        && filled.sshTarget === existing.sshTarget
+        && filled.visibility === existing.visibility
+        && filled.projectId === existing.projectId) return [...summaries]
       return summaries.map(summary => summary.sessionId === mutation.summary.sessionId ? filled : summary)
     }
     case 'remove':

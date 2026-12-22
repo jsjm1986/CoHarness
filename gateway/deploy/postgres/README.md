@@ -55,6 +55,10 @@ Migration [162](migrations/162_account_coding_view.sql) adds an optional coding 
 
 Migration [163](migrations/163_account_thread_messages.sql) stores thread messaging permissions in `harness.user_preferences`. Accounts can message their own conversations in one project or personal Workspace by default. Cross-project delivery and messaging between collaborators each require a separate opt-in.
 
+Migration [164](migrations/164_document_catalog_invalidation_scope.sql) tags `document_catalog` access invalidations with `documentCatalog: true` so active document transfers still cancel immediately while unrelated sessions, event streams, and the mutating trash/restore/move response remain intact.
+
+Migration [165](migrations/165_session_shares.sql) adds organization share policies (`harness.session_share_policies`), time-bounded session share grants (`harness.session_shares`), and guest cookie sessions (`harness.session_share_guests`), with access invalidation triggers tagged by `shareId` or `sharePolicy: true` for immediate revocation without disrupting unrelated streams.
+
 Applied migrations must match the release filenames and checksums. Version 161 identifies verification hosts and 162 identifies coding views. If the ledger records coding views at 161 or thread messages at 162, the upgrade stops without changing the ledger or account data. The deployment CLI can still record the failed attempt. After applying 163, use a rollback package that recognizes the complete 163 ledger.
 
 When rebuilding into 163 from an encrypted governance package at 159, either supported 160, 161 or 162, the Gateway reads the source version’s preference columns and uses the default thread messaging permissions. Packages from 162 onward preserve the coding view choice and import timestamp. Packages at 163 also preserve all three messaging switches.

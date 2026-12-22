@@ -15,7 +15,7 @@ it('reviews the latest bundled PostgreSQL migration before exporting a recovery 
   const files = await readdir(new URL('../deploy/postgres/migrations/', import.meta.url))
   const latest = files.filter(name => /^\d{3}_[a-z0-9_-]+\.sql$/u.test(name)).sort().at(-1)
   expect(GOVERNANCE_REBUILD_SCHEMA_VERSION).toBe(Number(latest?.slice(0, 3)))
-  for (const name of files.filter(name => /^16[0-3]_.+\.sql$/u.test(name))) {
+  for (const name of files.filter(name => /^16[0-4]_.+\.sql$/u.test(name))) {
     const version = Number(name.slice(0, 3))
     const sql = await readFile(new URL('../deploy/postgres/migrations/' + name, import.meta.url))
     const checksum = createHash('sha256').update(sql).digest('hex')

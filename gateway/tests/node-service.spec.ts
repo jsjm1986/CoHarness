@@ -604,6 +604,10 @@ it('validates fixed local origins and service capacity before network acquisitio
   }
   for (const value of ['0', '-1', '1.5', '2147483648']) expect(() => loadNodeServiceConfig({ HGW_NODE_SERVICE_MAX_CONNECTIONS: value })).toThrow()
   expect(() => loadNodeServiceConfig({ HGW_NODE_SERVICE_MAX_CONNECTIONS: '1', HGW_NODE_SERVICE_MAX_PER_NODE: '2' })).toThrow()
+  expect(loadNodeServiceConfig({}).maxConnections).toBe(512)
+  expect(loadNodeServiceConfig({}).maxPerNode).toBe(128)
+  expect(loadNodeServiceConfig({}).httpMaxIdleConnections).toBe(32)
+  expect(loadNodeServiceConfig({}).httpMaxIdlePerNode).toBe(12)
   expect(loadNodeServiceConfig({}).httpMaxPendingPerNode).toBe(32)
   expect(loadNodeServiceConfig({ HGW_NODE_SERVICE_HTTP_MAX_PENDING_REQUESTS: '2' }).httpMaxPendingPerNode).toBe(2)
   expect(() => loadNodeServiceConfig({ HGW_NODE_SERVICE_HTTP_MAX_PENDING_REQUESTS: '2',

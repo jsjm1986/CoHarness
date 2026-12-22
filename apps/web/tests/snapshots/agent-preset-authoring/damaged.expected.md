@@ -13,6 +13,9 @@
     - button "Agent 预设":
       - img
       - text: Agent 预设
+    - button "跨对话通信":
+      - img
+      - text: 跨对话通信
     - button "已归档会话":
       - img
       - text: 已归档会话
@@ -92,7 +95,7 @@
     - listitem:
       - 'button "加载失败: broken-yaml" [disabled]':
         - text: broken-yaml 加载失败 自定义 暂无描述。
-        - alert: 预设文件的 YAML 格式有误。 deficient indentation (3:1)
+        - alert: "预设文件的 YAML 格式有误。 Flow sequence in block collection must be sufficiently indented and end with a ] at line 3, column 1:"
         - code: broken-yaml
       - 'button "查看路径: broken-yaml"':
         - img

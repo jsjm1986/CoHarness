@@ -330,25 +330,45 @@ export function apply(ctx: Context): void {
 
   // The destination choice only exists once ui-sidebar-right provides its
   // tab-type registry; assemblies without one keep the external default and no
-  // row. The registry type stays structural: ui-sidebar-right's own project
-  // reference points back here, so a typed Context merge would close a cycle.
-  ctx.inject(['sidebarRightTabs'], (scope) => {
-    const tabs = scope.reflect.get('sidebarRightTabs') as BrowserTabsRegistry
-    const browserAvailable: ObservableSnapshot<boolean> = {
-      getSnapshot: () => tabs.get('browser') !== undefined,
-      subscribe: listener => tabs.subscribe(listener),
+  // row. Observe `internal/service` instead of `ctx.inject(['sidebarRightTabs'])`
+  // because ui-sidebar-right injects `conversationViewport` from this fiber:
+  // a child inject here would create a mutual teardown cycle.
+  ctx.effect(() => {
+    let activeTabs: BrowserTabsRegistry | undefined
+    let disposeRow: (() => void) | undefined
+    const syncLinkOpening = (): void => {
+      const tabs = ctx.reflect.get('sidebarRightTabs') as BrowserTabsRegistry | undefined
+      if (tabs === activeTabs) return
+      disposeRow?.()
+      disposeRow = undefined
+      activeTabs = tabs
+      if (tabs === undefined) return
+      const browserAvailable: ObservableSnapshot<boolean> = {
+        getSnapshot: () => tabs.get('browser') !== undefined,
+        subscribe: listener => tabs.subscribe(listener),
+      }
+      disposeRow = ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+        name: 'settings.general.item',
+        id: 'link-opening',
+        order: 17,
+        locale: NS,
+        inject: (): LinkOpeningRowInjected => ({
+          hooks: { linkOpening: linkOpening.destination, browserAvailable, settings: linkOpening.settings },
+          setLinkOpening: (destination) => { linkOpening.setDestination(destination) },
+        }),
+      }, LinkOpeningRow))
     }
-    scope.slots.inject('settings.general.item', () => scope.slots.register({
-      name: 'settings.general.item',
-      id: 'link-opening',
-      order: 17,
-      locale: NS,
-      inject: (): LinkOpeningRowInjected => ({
-        hooks: { linkOpening: linkOpening.destination, browserAvailable, settings: linkOpening.settings },
-        setLinkOpening: (destination) => { linkOpening.setDestination(destination) },
-      }),
-    }, LinkOpeningRow))
-  })
+    syncLinkOpening()
+    const stopService = ctx.on('internal/service', (name) => {
+      if (name === 'sidebarRightTabs') syncLinkOpening()
+    })
+    return () => {
+      stopService()
+      disposeRow?.()
+      disposeRow = undefined
+      activeTabs = undefined
+    }
+  }, 'ui-conversation: link-opening settings row')
 
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',

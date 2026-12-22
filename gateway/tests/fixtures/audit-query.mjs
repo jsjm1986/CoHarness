@@ -12,10 +12,10 @@ assert.ok(mode === 'src' || mode === 'lib'); assert.ok(backend === 'sqlite' || b
 assert.ok(artifactRoot === undefined || mode === 'lib')
 const base = artifactRoot === undefined ? new URL(`../../${mode}/`, import.meta.url) : pathToFileURL(`${resolve(artifactRoot)}/`)
 const [{ openDb }, { UserService }, { ProjectService }, { AuthService }, { AuditService }, { InstanceManager },
-  { loadConfig }, { createGatewayServer }, { createAdminApiHandler }, { createPostgresPool, runMigrations },
+  { loadConfig }, { createGatewayServer }, { createAdminApiHandler }, { PostgresDeploymentTopology }, { createPostgresPool, runMigrations },
   { resolvePostgresRuntimeContext }, { PostgresUserService }, { PostgresProjectService }, { PostgresAuthService },
   { PostgresAuditService }, { PostgresInstanceRepository }] = await Promise.all([
-  'db', 'users', 'projects', 'auth', 'audit', 'instances', 'config', 'server', 'admin-api', 'postgres/database',
+  'db', 'users', 'projects', 'auth', 'audit', 'instances', 'config', 'server', 'admin-api', 'deployment-topology', 'postgres/database',
   'postgres/runtime-context', 'postgres/user-service', 'postgres/project-service', 'postgres/auth-service',
   'postgres/audit-service', 'postgres/instance-repository',
 ].map(name => import(new URL(`${name}.${mode === 'src' ? 'ts' : 'js'}`, base))))
@@ -43,7 +43,19 @@ try {
   const users = context === undefined ? new UserService(db, cfg) : new PostgresUserService(context, cfg)
   const audit = context === undefined ? new AuditService(db) : new PostgresAuditService(context)
   manager = new InstanceManager(context === undefined ? db : new PostgresInstanceRepository(context, cfg.instancePortBase), cfg)
-  const deps = { cfg, users, audit, instances: manager,
+  const localNodeId = context?.nodeId ?? randomUUID()
+  const topology = context === undefined ? {
+    read: async () => ({
+      mode: 'single', revision: '0',
+      entry: { nodeId: localNodeId, name: 'local' },
+      primary: null, scope: 'local', role: 'standalone',
+      refreshAfterMs: 30_000, legacyMigrationRequired: false,
+    }),
+    assertNode: async () => {},
+  } : new PostgresDeploymentTopology(context, {
+    legacyForwarding: false, refreshAfterMs: 30_000, pageSize: 50, maxBytes: 1_048_576, allowedOrigins: cfg.publicOrigins,
+  })
+  const deps = { cfg, topology, users, audit, instances: manager,
     projects: context === undefined ? new ProjectService(db, cfg) : new PostgresProjectService(context, cfg),
     auth: context === undefined ? new AuthService(db, cfg) : new PostgresAuthService(context, cfg) }
   const admin = await users.create({ username: 'audit-admin', password: 'pw-12345678', role: 'admin' })
