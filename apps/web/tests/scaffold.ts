@@ -1049,7 +1049,7 @@ export async function seedSession(
   let closingIndex = events.length - 1
   while (
     closingIndex > 0
-    && String(events[closingIndex]!.type) === 'job/settled'
+    && events[closingIndex]!.type === 'job/settled'
     && (events[closingIndex]!.data as { cause?: unknown } | undefined)?.cause === 'teardown'
   ) {
     closingIndex--
