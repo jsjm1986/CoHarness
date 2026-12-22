@@ -196,6 +196,8 @@ export interface DesktopCoordinatorConfig {
   queueTtlMs: number
   /** Max live queue entries per resource. */
   queueCapacity: number
+  /** Time without a desktop operation before a grant is released and its application expires. */
+  idleTtlMs: number
 }
 
 export const DEFAULT_DESKTOP_COORDINATOR_CONFIG: DesktopCoordinatorConfig = {
@@ -203,6 +205,7 @@ export const DEFAULT_DESKTOP_COORDINATOR_CONFIG: DesktopCoordinatorConfig = {
   stoppingTtlMs: 60_000,
   queueTtlMs: 10 * 60 * 1000,
   queueCapacity: 32,
+  idleTtlMs: 30 * 60 * 1000,
 }
 
 export interface DesktopGenerationSource {
@@ -284,7 +287,7 @@ export class DesktopCoordinator {
       }
       const existingQueue = await tx.queueEntryByRequest(resourceKey, holderKey, input.requestId)
       if (existingQueue !== undefined && existingQueue.state === 'queued') {
-        return { status: 'queued', queueId: existingQueue.queueId, position: existingQueue.position } satisfies DesktopAcquireResult
+        return { status: 'queued', queueId: existingQueue.queueId, position: await this.rank(tx, existingQueue) } satisfies DesktopAcquireResult
       }
       if (resource.state === 'unavailable') {
         throw new DesktopCoordinationError('unavailable', `desktop ${resourceKey} is unavailable${resource.stateNote === null ? '' : `: ${resource.stateNote}`}`)
@@ -331,7 +334,7 @@ export class DesktopCoordinator {
         grantId: null,
       }
       await tx.insertQueueEntry(entry)
-      return { status: 'queued', queueId: entry.queueId, position } satisfies DesktopAcquireResult
+      return { status: 'queued', queueId: entry.queueId, position: await this.rank(tx, entry) } satisfies DesktopAcquireResult
     })
     if (result.status === 'granted') {
       await this.audit?.write({ userId: claims.user.id, action: 'desktop.grant', detail: JSON.stringify({ resourceKey, grantId: result.grantId, fencing: result.fencing }) })
@@ -351,7 +354,7 @@ export class DesktopCoordinator {
       }
       const entry = await tx.queueEntryByRequest(resourceKey, holderKey, input.requestId)
       if (entry === undefined) return { status: 'unknown' }
-      if (entry.state === 'queued') return { status: 'queued', queueId: entry.queueId, position: entry.position }
+      if (entry.state === 'queued') return { status: 'queued', queueId: entry.queueId, position: await this.rank(tx, entry) }
       if (entry.state === 'promoted' && entry.grantId !== null) {
         const grant = await tx.grantById(entry.grantId)
         if (grant?.state === 'held') return { status: 'granted', grantId: grant.grantId, fencing: grant.fencing, grantTtlMs: this.config.grantTtlMs }
@@ -415,11 +418,22 @@ export class DesktopCoordinator {
     })
   }
 
+  /**
+   * Withdraw a queued request. It may have been promoted since its last poll; the caller never
+   * received that grant and ran no driver under it, so the grant is released directly.
+   */
   async cancel(claims: DesktopIdentity, input: DesktopResourceRef & { requestId: string; runId?: string }): Promise<boolean> {
     const holderKey = desktopHolderKey(desktopHolderOf(claims, input.runId))
     const resourceKey = desktopResourceKey(input)
     return this.repository.transact(resourceKey, async (tx) => {
       const entry = await tx.queueEntryByRequest(resourceKey, holderKey, input.requestId)
+      if (entry?.state === 'promoted' && entry.grantId !== null) {
+        const grant = await tx.grantById(entry.grantId)
+        if (grant?.state !== 'held') return false
+        await this.settleGrant(tx, grant, 'released', 'cancelled-before-use')
+        await this.promoteNext(tx, resourceKey)
+        return true
+      }
       if (entry === undefined || entry.state !== 'queued') return false
       await tx.updateQueueEntry(entry.queueId, { state: 'cancelled', settledAt: this.now() })
       return true
@@ -446,6 +460,29 @@ export class DesktopCoordinator {
       await this.settleGrant(tx, current, 'released', null)
       await this.promoteNext(tx, grant.resourceKey)
     })
+  }
+
+  /**
+   * Record who watched a holder's window frames; frame content never reaches this service.
+   * @param claims - workflow that owns the grant.
+   * @param grantId - grant during which frames were delivered.
+   * @param view - viewing account and either its start or its delivered-frame summary.
+   * @param runId - exact root workflow.
+   */
+  async recordView(claims: DesktopIdentity, grantId: string,
+    view: { userId: number; phase: 'start' } | { userId: number; phase: 'end'; frames: number }, runId?: string): Promise<void> {
+    const holderKey = desktopHolderKey(desktopHolderOf(claims, runId))
+    const grant = await this.grantForCaller(grantId, holderKey)
+    if (grant === undefined || grant.holderKey !== holderKey || (view.phase === 'start' && grant.state !== 'held')) {
+      throw new DesktopCoordinationError('forbidden', `grant ${grantId} is not held by this runtime`)
+    }
+    await this.audit?.write({ userId: view.userId, action: `desktop.view.${view.phase}`, detail: JSON.stringify({
+      resourceKey: grant.resourceKey, grantId, ...(view.phase === 'end' ? { frames: view.frames } : {}) }) })
+  }
+
+  /** Current place in line, starting at 1; stored positions only define FIFO order. */
+  private async rank(tx: DesktopCoordinatorTx, entry: DesktopQueueRow): Promise<number> {
+    return (await tx.liveQueue(entry.resourceKey)).filter(other => other.position <= entry.position).length
   }
 
   /** Admin revocation: a held grant moves to stopping; the driver learns via heartbeat. */

@@ -233,6 +233,61 @@ describe('managed execution identity', () => {
     await f.ctx.serial('agent/disposed', { agent: child } as never)
   })
 
+  it('waits for a participant to apply, announces the root and records its viewer', async () => {
+    const f = await fixture({ config: { desktop: 'display-0', desktopPollMs: 60_000 } })
+    const announced: SessionId[] = [], policy = f.ctx.computerUseAuthorization
+    f.ctx.on('computer-use/activity', (id) => { announced.push(id) })
+    const status = { rootSessionId: f.agent.id, nodeId: 'node', desktop: 'display-0', userId: 1, eligible: true, confirmed: true,
+      occupancy: { available: true, inUse: false, heldByThisSession: false, queued: 0 }, idleTtlMs: 1_800_000 }
+    let applied = false
+    f.responses.set('/desktop-authorize', async () => applied ? Response.json(state())
+      : Response.json({ error: 'desktop-application-required', message: 'apply first' }, { status: 403 }))
+    f.responses.set('/desktop-confirmation', async () => Response.json(status))
+    f.responses.set('/desktop-confirm', async () => { applied = true; return Response.json({ saved: true }) })
+    f.responses.set('/acquire', async () => Response.json({ status: 'granted', grantId: 'grant', fencing: 1, grantTtlMs: 300_000 }))
+    f.responses.set('/heartbeat', async () => Response.json({ status: 'held' }))
+    f.responses.set('/view-start', async () => Response.json({ recorded: true }))
+    const run = policy.run({ agent: f.agent, signal: new AbortController().signal } as ToolExecution, async () => 'result')
+    await vi.waitFor(() => { expect(policy.activity?.(f.agent, 1)).toEqual({ phase: 'applying' }) })
+    expect(policy.activity?.(f.agent, 2)).toBeUndefined()
+    f.setPrincipal(principal())
+    await policy.confirmation?.set(f.agent, status, true, new AbortController().signal)
+    await expect(run).resolves.toBe('result')
+    expect(policy.activity?.(f.agent, 2)).toEqual({ phase: 'held' })
+    expect(announced).toEqual([f.agent.id, f.agent.id])
+    expect(await policy.preview?.(f.agent, 1, new AbortController().signal, async () => 'frame')).toBe('frame')
+    const started = f.request.mock.calls.find(([path]) => path.endsWith('/view-start'))?.[1]?.principal
+    expect(typeof started === 'object' ? started.assertion : undefined).toBe('verified-interactive')
+  })
+
+  it.each(['held', 'released'] as const)('applies a withdrawn application to a running turn only while the desktop is %s', async (phase) => {
+    const f = await fixture({ config: { desktop: 'display-0', desktopPollMs: 60_000, ...(phase === 'released' ? { desktopIdleMs: 1 } : {}) } })
+    const witness = await revocationWitness(f)
+    let refused = false
+    f.responses.set('/desktop-authorize', async () => refused ? Response.json({ error: 'desktop-application-required' }, { status: 403 }) : Response.json(state()))
+    f.responses.set('/acquire', async () => Response.json({ status: 'granted', grantId: 'grant', fencing: 1, grantTtlMs: 300_000 }))
+    f.responses.set('/heartbeat', async () => Response.json({ status: 'held' }))
+    f.responses.set('/release', async () => Response.json({ released: true }))
+    await f.ctx.computerUseAuthorization.run({ agent: f.agent, signal: new AbortController().signal } as ToolExecution, async () => 'result')
+    if (phase === 'released') await vi.waitFor(() => { expect(f.ctx.computerUseAuthorization.activity?.(f.agent, 1)).toBeUndefined() })
+    refused = true
+    f.setAuthorize(async () => { throw new Error('witness revoked') })
+    f.responses.set('/authorize', async body => body.capability === 'memory' ? new Response(null, { status: 403 }) : Response.json(state()))
+    f.stream.enqueue(new TextEncoder().encode('{"type":"invalidate","userId":1}\n'))
+    await vi.waitFor(() => { expect(witness.cancel).toHaveBeenCalled() })
+    if (phase === 'held') await vi.waitFor(() => { expect(f.cancel).toHaveBeenCalledOnce() })
+    else expect(f.cancel).not.toHaveBeenCalled()
+  })
+
+  it.each([['not json', 403], ['{"error":"execution-forbidden"}', 403], ['{"error":"desktop-application-required"}', 500]] as const)(
+    'keeps the ordinary refusal for %s with status %s', async (body, status) => {
+      const f = await fixture({ config: { desktop: 'display-0' } }), effect = vi.fn()
+      f.responses.set('/desktop-authorize', async () => new Response(body, { status }))
+      await expect(f.ctx.computerUseAuthorization.run({ agent: f.agent, signal: new AbortController().signal } as ToolExecution, effect))
+        .rejects.toThrow('refused execution authorization')
+      expect(effect).not.toHaveBeenCalled()
+    })
+
   it.each([null, 'denied'])('refuses a rejected desktop coordinator response and cancels its admission (%s)', async (body) => {
     const f = await fixture({ config: { desktop: 'display-0' } })
     f.responses.set('/acquire', async () => new Response(body, { status: 403 }))

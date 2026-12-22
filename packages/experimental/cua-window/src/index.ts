@@ -1,4 +1,5 @@
 /** Administrator-gated pilot. Loading the package alone does not grant desktop access. */
+import { randomUUID } from 'node:crypto'
 import { platform } from 'node:os'
 import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -55,7 +56,8 @@ class Preview implements WindowPreview {
     if (this.targets.get(agent)?.scope.primaryActorUserId === userId) this.forget(agent)
   }
 
-  async read(agent: Agent, user: DesktopConfirmation, capture: boolean, signal: AbortSignal): Promise<DesktopPreview | undefined> {
+  async read(agent: Agent, user: DesktopConfirmation, request: { after?: string } | undefined,
+    signal: AbortSignal): Promise<DesktopPreview | undefined> {
     const target = this.targets.get(agent)
     const policies = this.ctx.get('computerUseAuthorization')
     const capturePreview = policies?.preview?.bind(policies)
@@ -73,16 +75,16 @@ class Preview implements WindowPreview {
     }
     if (!await current()) { this.forget(agent); return }
     const intervalMs = this.config.frameIntervalMs
-    if (!capture || target.busy || Date.now() < target.next) return { intervalMs }
+    if (request === undefined || target.busy || Date.now() < target.next) return { intervalMs }
     target.busy = true
     target.next = Date.now() + intervalMs
     try {
-      const result = await execution.runCaptured(agent, target.scope, () => capturePreview(agent, active, async (lease) => {
+      const png = await execution.runCaptured(agent, target.scope, () => capturePreview(agent, user.userId, active, async (lease) => {
         if (!await current()) throw new Error('Window preview expired.')
-        return this.driver.run(target.application, { method: 'frame', windowId: target.windowId }, AbortSignal.any([lease, active]))
+        return (await this.driver.run(target.application, { method: 'frame', windowId: target.windowId }, AbortSignal.any([lease, active]))).png
       }))
-      if (!await current() || !result.png) return
-      return { intervalMs, png: result.png }
+      if (!await current() || !png) return
+      return { intervalMs, frame: { id: randomUUID(), mediaType: 'image/png', data: png, capturedAt: Date.now(), app: target.application.alias } }
     } finally {
       target.busy = false
     }

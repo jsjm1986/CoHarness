@@ -9,11 +9,12 @@ export type { DesktopConfirmation, DesktopStatus } from '@deepseek-ai/dsh-comput
 export interface DesktopApi {
   /**
    * Read the current user's desktop qualification and consent.
-   * @param request - exact pane Session and optional request for one private frame.
+   * @param request - exact pane Session and optional request for one private frame other than `afterFrame`.
    * @param signal - request lifetime.
    * @returns an explicit provider limitation, the live root target, or null when no managed desktop policy is configured.
    */
-  status(request: RpcRequest<{ sessionId: SessionId; capturePreview?: true }>, signal?: AbortSignal): Promise<RpcResponse<DesktopStatus>>
+  status(request: RpcRequest<{ sessionId: SessionId; capturePreview?: true; afterFrame?: string }>,
+    signal?: AbortSignal): Promise<RpcResponse<DesktopStatus>>
   /**
    * Save an explicit user gesture for the exact target that the page displayed.
    * @param request - pane, expected root/node/desktop and confirm-or-withdraw choice.

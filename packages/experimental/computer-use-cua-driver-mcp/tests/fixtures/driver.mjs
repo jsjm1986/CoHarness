@@ -1,5 +1,5 @@
 /** External stdio fixture; it never reads or controls the host desktop. */
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -31,6 +31,8 @@ lines.on('line', (line) => {
     case 'tools/list':
       result = { tools: [
         { name: 'screenshot', description: 'Capture the selected display.', inputSchema: { type: 'object', properties: { display: { type: 'integer', minimum: 0 } }, required: ['display'], additionalProperties: false } },
+        { name: 'get_window_state', description: 'Capture one window.', inputSchema: { type: 'object', properties: { window_id: { type: 'integer' } } } },
+        { name: 'get_desktop_state', description: 'Capture the full display.', inputSchema: { type: 'object', properties: {} } },
         { name: 'disconnect', description: 'Disconnect the fixture.', inputSchema: { type: 'object', properties: {} } },
       ] }
       break
@@ -39,7 +41,22 @@ lines.on('line', (line) => {
       if (mode === 'pending') return
       result = request.params.name === 'screenshot'
         ? { content: [{ type: 'text', text: `Display ${request.params.arguments.display}` }, { type: 'image', mimeType: 'image/png', data: png }], structuredContent: { display: request.params.arguments.display } }
-        : { content: [{ type: 'text', text: 'Disconnected.' }] }
+        : request.params.name === 'get_window_state'
+          ? request.params.arguments.window_id === 4
+            ? { content: [{ type: 'text', text: 'Window tree' }] }
+            : request.params.arguments.screenshot_out_file !== undefined
+              ? (() => {
+                // Match the installed driver: a file capture suppresses the inline image and
+                // reports the canonical written path in structuredContent instead.
+                writeFileSync(request.params.arguments.screenshot_out_file, Buffer.from(png, 'base64'))
+                return { content: [{ type: 'text', text: 'Window tree' }],
+                  structuredContent: { app_name: 'Viewer', window_title: 'Report', screenshot_file_path: realpathSync(request.params.arguments.screenshot_out_file), screenshot_frame_valid: true } }
+              })()
+              : { content: [{ type: 'text', text: 'Window tree' }, { type: 'image', mimeType: 'image/png', data: request.params.arguments.window_id === 2 ? 'AAAA' : png }],
+                ...request.params.arguments.window_id === 3 ? {} : { structuredContent: { app_name: 'Viewer', window_title: 'Report' } } }
+          : request.params.name === 'get_desktop_state'
+            ? { content: [{ type: 'image', mimeType: 'image/png', data: png }] }
+            : { content: [{ type: 'text', text: 'Disconnected.' }] }
       break
     default:
       throw new Error(`Unexpected fixture method ${request.method}`)

@@ -250,10 +250,10 @@ Wrap the actual MCP transport call with server-specific deployment policy. Liste
  * Listeners for other servers delegate without changing the execution.
  * @mode waterfall
  * @param serverName - configured MCP server identity.
- * @param invocation - immutable caller and invocation-owned transport cancellation.
+ * @param invocation - server tool name, immutable caller and invocation-owned transport cancellation.
  * @param next - dispatch the request once policy admits it.
  */
-'mcp/tool-call'( serverName: string, invocation: { readonly execution: ToolExecution; signal: AbortSignal }, next: () => Promise<unknown>, ): Promise<unknown>
+'mcp/tool-call'( serverName: string, invocation: { readonly tool: string; readonly execution: ToolExecution; signal: AbortSignal }, next: () => Promise<unknown>, ): Promise<unknown>
 ```
 
 Types: [ToolExecution](tools.md)

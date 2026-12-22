@@ -51,11 +51,11 @@ const PROJECT_RUNTIME_PATCH = `- id: session-persistence-jsonl
  * the managed desktop authorization policy for that identifier.
  */
 function managedDesktopPatch(cfg: GatewayConfig, desktop: string, verification: boolean): string {
-  const verify = verification ? '\n    verificationHosts: true' : ''
+  const settings = `${verification ? '\n    verificationHosts: true' : ''}\n    desktopIdleMs: ${String(cfg.desktop.idleTtlMs)}`
   if (cfg.windowDriver) {
     return `- id: gateway-execution
   config:
-    desktop: ${JSON.stringify(desktop)}${verify}
+    desktop: ${JSON.stringify(desktop)}${settings}
 - insert:
     - id: computer-use
       name: '@deepseek-ai/dsh-computer-use'
@@ -68,10 +68,11 @@ function managedDesktopPatch(cfg: GatewayConfig, desktop: string, verification: 
   const driverConfig: string[] = []
   if (cfg.desktopDriverCommand !== undefined) driverConfig.push(`        command: ${JSON.stringify(cfg.desktopDriverCommand)}`)
   if (cfg.desktopDriverArgs !== undefined) driverConfig.push(`        args: ${JSON.stringify(cfg.desktopDriverArgs)}`)
+  if (cfg.desktopPreview) driverConfig.push('        preview: true')
   const config = driverConfig.length === 0 ? '' : `\n      config:\n${driverConfig.join('\n')}`
   return `- id: gateway-execution
   config:
-    desktop: ${JSON.stringify(desktop)}${verify}
+    desktop: ${JSON.stringify(desktop)}${settings}
 - insert:
     - id: computer-use
       name: '@deepseek-ai/dsh-computer-use'

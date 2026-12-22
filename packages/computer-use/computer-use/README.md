@@ -45,7 +45,7 @@ A deployment can publish `computerUseEnvironment` without registering a driver. 
 
 -----
 
-The optional `preview` controller exposes a selected window under a fresh desktop lease. The caller must provide the current operator’s confirmation. Provider disposal removes the controller.
+The optional `preview` controller serves window pictures to the current operator without touching the desktop: providers publish frames they already observed, and the deployment policy admits one viewing operation at a time through its `preview` method while the conversation holds the desktop. The caller must provide the current operator’s confirmation; frames never enter Session history or storage, and only the account that started the task receives them. The policy’s optional `root` resolver keys shared state to the live root conversation, and its optional `activity` read reports the conversation’s application, queue position or hold without contacting the coordinator; phase changes travel as `computer-use/activity` events. Provider disposal removes the controller.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation

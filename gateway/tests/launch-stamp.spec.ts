@@ -263,6 +263,20 @@ describe('policyPatchText', () => {
     expect(patch).toContain('"preview":false')
   })
 
+  it('passes the idle release and an explicitly enabled preview to the MCP desktop driver', () => {
+    const { root } = fixture()
+    const variant = { kind: 'project' as const, admin: false, steward: false }
+    const env = { HGW_DSH_REPO_ROOT: root, HGW_DESKTOP_ID: 'display' }
+    const patch = policyPatchText(testConfig(root, env), variant)
+    expect(patch).toContain('    desktop: "display"\n    desktopIdleMs: 1800000')
+    expect(patch).not.toContain('preview:')
+    const enabled = policyPatchText(testConfig(root, { ...env, HGW_DESKTOP_PREVIEW: 'on', HGW_DESKTOP_IDLE_TTL_MS: '60000' }), variant)
+    expect(enabled).toContain('desktopIdleMs: 60000')
+    expect(enabled).toContain('      config:\n        preview: true')
+    expect(() => testConfig(root, { ...env, HGW_DESKTOP_PREVIEW: 'yes' })).toThrow(/HGW_DESKTOP_PREVIEW/)
+    expect(() => testConfig(root, { ...env, HGW_DESKTOP_IDLE_TTL_MS: '0' })).toThrow(/HGW_DESKTOP_IDLE_TTL_MS/)
+  })
+
   it('projects the first-page limit through the managed Connection plugin', () => {
     const { cfg } = fixture()
     const variant = { admin: false, kind: 'user', steward: false } as const

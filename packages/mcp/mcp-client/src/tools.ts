@@ -35,12 +35,12 @@ declare module '@deepseek-ai/cordis' {
      * Listeners for other servers delegate without changing the execution.
      * @mode waterfall
      * @param serverName - configured MCP server identity.
-     * @param invocation - immutable caller and invocation-owned transport cancellation.
+     * @param invocation - server tool name, immutable caller and invocation-owned transport cancellation.
      * @param next - dispatch the request once policy admits it.
      */
     'mcp/tool-call'(
       serverName: string,
-      invocation: { readonly execution: ToolExecution; signal: AbortSignal },
+      invocation: { readonly tool: string; readonly execution: ToolExecution; signal: AbortSignal },
       next: () => Promise<unknown>,
     ): Promise<unknown>
   }
@@ -185,7 +185,7 @@ export async function syncTools(
       )
     }
     const send: ToolAttempt['send'] = async (args, execution) => {
-      const invocation = { execution, signal: AbortSignal.any([execution.signal, opts.signal]) }
+      const invocation = { tool: tool.name, execution, signal: AbortSignal.any([execution.signal, opts.signal]) }
       invocation.signal.throwIfAborted()
       const result = await ctx.waterfall('mcp/tool-call', opts.serverName, invocation, () => client.callTool(
         { name: tool.name, arguments: args },

@@ -41,7 +41,7 @@ The existing Host stream carries `host/workspace-file-changed` for authorized Ag
 
 `workspaceChanges.summary` and `workspaceChanges.diff` serve recorded turn comparisons through the same Session and directory authorization. They recheck permissions after reads and resolve immutable artifacts through live or persisted Session announcements. Missing artifacts return null; storage corruption remains an error. Deleted files remain reviewable; current contents, private storage paths, and Git object identifiers are not substituted for historical evidence.
 
-Only the current operator can request a private window frame with `capturePreview`. A normal status request returns availability without capturing a frame. Account-bound interactive approval prompts are filtered on live delivery and reconnect. Responses require the same authenticated project account.
+Only the account that started the current task receives private window frames: `capturePreview` requests one and `afterFrame` omits an unchanged frame. A normal status request returns availability without one. Account-bound interactive approval prompts are filtered on live delivery and reconnect. Responses require the same authenticated project account.
 
 `desktop.status` and `desktop.confirm` use Session write authorization and the deployment's interactive confirmation controller. They never start a model turn. An unconfigured controller without a known provider or environment limitation returns null status and refuses writes; confirmation binds the displayed root, node and desktop. The Host rechecks access after awaiting the operation, and cancellation or disposal prevents a late successful response.
 
@@ -61,7 +61,7 @@ The Host retains its create, resume and fork handles for `hostSessionLifecycle`.
 
 Use `dsh-host-apiproxy` as the shared API gateway: a zero-dependency TypeScript API contract importable from the browser, a fetch carrier pair, and the host-side `ApiProxyService` (`ctx.apiProxy`) that every HTTP carrier wraps. Its `workspaceFiles.*` methods serve session-relative file reads under authorization, containment, and version guards with advertised bounds.
 
-Desktop status returns the Session-authorized `DesktopStatus`: a full confirmation, `{ unavailableReason: 'headless' | 'disabled' }`, or `null` when no limitation or policy is configured. A known provider or environment limitation rejects confirmation with `desktop-unavailable` before the deployment policy or driver runs. Session authorization precedes availability reads.
+Desktop status returns the Session-authorized `DesktopStatus`: a full confirmation annotated with live occupancy, the conversation's application or queue phase, and the idle expiry, `{ unavailableReason: 'headless' | 'disabled' }`, or `null` when no limitation or policy is configured. A known provider or environment limitation rejects confirmation with `desktop-unavailable` before the deployment policy or driver runs. Session authorization precedes availability reads.
 
 ## Table of Contents
 

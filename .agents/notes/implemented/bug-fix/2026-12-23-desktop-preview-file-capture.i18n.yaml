@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-23-desktop-preview-file-capture.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-desktop-preview-file-capture.md
+document:
+  en: 311fbf8ce010cc6c0c2ea5a1c7aa52081bf9b73a
+  zh: 73e27934321ae02f98ab4d882286874ac6e7c7f2
+/agent-note-operator-preview-follows-screenshots-the-driver-writes-to-files:
+  en: 76ec4253c8c7e454
+  zh: b43fa1ee107160f2
+/agent-note-operator-preview-follows-screenshots-the-driver-writes-to-files/problem:
+  en: 5bd98e0d3310abe4
+  zh: 57c946d6688c351c
+/agent-note-operator-preview-follows-screenshots-the-driver-writes-to-files/decision:
+  en: d6c82c6577c7400e
+  zh: 9b4513ee5916c0df
+/agent-note-operator-preview-follows-screenshots-the-driver-writes-to-files/alternatives-considered:
+  en: 2ec2e14fb286c521
+  zh: 0dbfb88d8a331fce
+/agent-note-operator-preview-follows-screenshots-the-driver-writes-to-files/consequences:
+  en: 5027f96707beeec3
+  zh: 9c03ec4224850ba1
+/agent-note-operator-preview-follows-screenshots-the-driver-writes-to-files/related-decisions:
+  en: 1e2bb3318df71b39
+  zh: f6217424902471f1

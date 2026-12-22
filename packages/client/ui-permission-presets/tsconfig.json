@@ -40,6 +40,9 @@
     },
     {
       "path": "../ui-conversation"
+    },
+    {
+      "path": "../ui-renderer"
     }
   ]
 }

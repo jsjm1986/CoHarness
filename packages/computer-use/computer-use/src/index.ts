@@ -5,8 +5,10 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ComputerUseUnavailableReason, DesktopConfirmation, DesktopPreview } from './types.ts'
-export type { ComputerUseUnavailableReason, DesktopStatus, DesktopConfirmation, DesktopOccupancy, DesktopPreview } from './types.ts'
+import type { ComputerUseUnavailableReason, DesktopActivity, DesktopConfirmation, DesktopPreview } from './types.ts'
+export type {
+  ComputerUseUnavailableReason, DesktopActivity, DesktopConfirmation, DesktopFrame, DesktopOccupancy, DesktopPreview, DesktopStatus,
+} from './types.ts'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-execution-authority'
 import type { ComputerUseProviderName } from './brand.ts'
@@ -41,13 +43,29 @@ export function computerUseUnavailableReason(ctx: Context): ComputerUseUnavailab
 /** The desktop policy owns authorization and the lease for the complete driver call. */
 export interface ComputerUseAuthorization {
   /**
-   * Hold the same desktop lease during an interactive preview frame.
-   * @param agent - live session that selected the window.
+   * Deliver one frame while the conversation already holds the desktop. Viewing neither
+   * requests nor extends the lease, and a failed or abandoned view leaves the workflow running.
+   * @param agent - live member of the conversation being watched.
+   * @param viewer - account whose viewing is recorded.
    * @param signal - lifetime of the authorized request.
-   * @param operation - read one window under policy cancellation.
-   * @returns the frame only while the lease remains valid.
+   * @param operation - read one window; its signal also carries lease loss.
+   * @returns the frame, or undefined when there is none or the conversation no longer holds the desktop.
    */
-  preview?<T>(agent: Agent, signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T>): Promise<T>
+  preview?<T>(agent: Agent, viewer: number, signal: AbortSignal,
+    operation: (signal: AbortSignal) => Promise<T | undefined>): Promise<T | undefined>
+  /**
+   * Resolve the conversation whose application and lease cover an Agent.
+   * @param agent - live root or descendant.
+   * @returns the root that owns desktop state.
+   */
+  root?(agent: Agent): Agent
+  /**
+   * Read the conversation's desktop phase without contacting the coordinator.
+   * @param agent - live root or descendant.
+   * @param userId - reading account; a request for an application is shown only to its participants.
+   * @returns the phase, or undefined while the desktop is neither requested nor held.
+   */
+  activity?(agent: Agent, userId: number): DesktopActivity | undefined
   /** Optional interactive confirmation owner; tools cannot impersonate its user. */
   readonly confirmation?: DesktopConfirmationController | undefined
   /**
@@ -94,14 +112,15 @@ export class ComputerUseUnavailableError extends Error {
 /** Private Web preview belonging to an explicitly installed provider. */
 export interface WindowPreview {
   /**
-   * Read capabilities or capture one frame under the operator's current authority.
+   * Read capabilities or one frame under the operator's current authority.
    * @param agent - exact live pane owner.
    * @param user - current interactive confirmation from the deployment.
-   * @param capture - whether the user has requested a frame.
+   * @param request - frame request with the frame the browser already shows; undefined checks availability only.
    * @param signal - principal and request lifetime.
    * @returns preview data for this operator only.
    */
-  read(agent: Agent, user: DesktopConfirmation, capture: boolean, signal: AbortSignal): Promise<DesktopPreview | undefined>
+  read(agent: Agent, user: DesktopConfirmation, request: { after?: string } | undefined,
+    signal: AbortSignal): Promise<DesktopPreview | undefined>
   /**
    * Forget the user's last selected window and cancel any pending capture.
    * @param agent - exact live pane owner.

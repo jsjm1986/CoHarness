@@ -20,10 +20,10 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { executionInputOf, executionScope, executionState, hasUnverifiedExecutionInput, inputDigest } from './input.ts'
 import { EXECUTION_PROJECTION, type ExecutionProjectionState } from './projection.ts'
-import { discardGatewayRead } from './response.ts'
+import { desktopApplicationRequired, discardGatewayRead } from './response.ts'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { desktopConfirmationController } from './desktop-confirmation.ts'
-import { GatewayDesktopPolicy } from './desktop.ts'
+import { DesktopApplicationRequiredError, GatewayDesktopPolicy } from './desktop.ts'
 import { GatewaySshAuthorization } from './ssh.ts'
 import { GatewayUserTerminalAuthorization } from './user-terminal.ts'
 import { registerWebhookDispatch } from './webhook.ts'
@@ -46,6 +46,10 @@ export interface Config {
   desktopPollMs?: number
   /** Maximum wait for desktop lease cleanup, in milliseconds. */
   desktopCleanupMs?: number
+  /** Time without a desktop operation before the lease is released, in milliseconds. */
+  desktopIdleMs?: number
+  /** Maximum time a desktop operation waits for a participant to apply, in milliseconds. */
+  desktopApplicationWaitMs?: number
 }
 
 const MAX_UPDATE_CHARS = 8192
@@ -113,6 +117,8 @@ export class GatewayExecution extends ExecutionAuthority {
     desktop: Schema.string().min(1).max(256),
     desktopPollMs: Schema.natural().min(1).max(2_147_483_647).default(1000),
     desktopCleanupMs: Schema.natural().min(1).max(2_147_483_647).default(30_000),
+    desktopIdleMs: Schema.natural().min(1).max(2_147_483_647).default(1_800_000),
+    desktopApplicationWaitMs: Schema.natural().min(1).max(2_147_483_647).default(300_000),
   })
 
   private readonly lifetime = new AbortController()
@@ -229,6 +235,11 @@ export class GatewayExecution extends ExecutionAuthority {
         const id = this.desktopOwners(agent).at(-1)
         return id === undefined ? agent : ctx.agents.get(id) ?? agent
       }
+      const track = (task: Promise<unknown>) => {
+        this.checks.add(task)
+        void task.catch((error: unknown) => { ctx.logger.error('Desktop cleanup failed: %s', String(error)) })
+          .finally(() => { this.checks.delete(task) })
+      }
       const policy = new GatewayDesktopPolicy({
         root: rootOf,
         bind: (agent, source) => {
@@ -238,10 +249,12 @@ export class GatewayExecution extends ExecutionAuthority {
         authorize: async (agent, signal) => { await this.authorizeDesktop(agent, desktop, signal) },
         request: async (agent, action, body, signal) => {
           // Cleanup retains a root even after removal from the live registry.
-          const cleanup = action === 'cancel' || action === 'stop' || action === 'release'
+          const cleanup = action === 'cancel' || action === 'stop' || action === 'release' || action === 'view-end'
+          const principal = action === 'view-start' ? ctx.gatewayRuntime.interactive() : undefined
           const owners = cleanup ? [] : this.desktopOwners(agent)
           const response = await ctx.gatewayRuntime.request(`/internal/runtime/desktop/${action}`, {
             method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: agent.id, desktop, ownerSessionIds: owners, ...(cleanup ? {} : { scopeId: this.currentScope(agent).scopeId }), ...body }), signal,
+            ...(principal === undefined ? {} : { principal }),
           })
           if (!response.ok) {
             discardGatewayRead(response.body)
@@ -251,15 +264,16 @@ export class GatewayExecution extends ExecutionAuthority {
         },
         idle: root => ctx.agents.list().every(agent => rootOf(agent) !== root
           || (agent.status === 'idle' && this.activeJobs(agent).length === 0)),
-      }, config.desktopPollMs ?? 1000, config.desktopCleanupMs ?? 30_000,
-      desktopConfirmationController(ctx.gatewayRuntime, rootOf, desktop))
+        participates: (agent, userId) => this.mirror(agent.session).state.actors.some(actor => actor.userId === userId),
+        changed: (root) => { ctx.emit('computer-use/activity', root.id) },
+        released: (root) => { this.releaseDesktop(root) },
+        background: track,
+      }, {
+        pollMs: config.desktopPollMs ?? 1000, cleanupMs: config.desktopCleanupMs ?? 30_000,
+        idleMs: config.desktopIdleMs ?? 1_800_000, applicationWaitMs: config.desktopApplicationWaitMs ?? 300_000,
+      }, desktopConfirmationController(ctx.gatewayRuntime, rootOf, desktop))
       ctx.provide('computerUseAuthorization', policy)
       const settle = () => Promise.all(ctx.agents.roots().map(root => policy.settled(root)))
-      const track = (task: Promise<unknown>) => {
-        this.checks.add(task)
-        void task.catch((error: unknown) => { ctx.logger.error('Desktop cleanup failed: %s', String(error)) })
-          .finally(() => { this.checks.delete(task) })
-      }
       ctx.on('agent/status', () => { track(settle()) })
       ctx.on('agent/disposed', ({ agent }) => { track(policy.settled(agent).then(settle)) })
       ctx.inject(['jobs'], (jobCtx) => { jobCtx.jobs.events.subscribe({ owners: 'all' }, (event) => {
@@ -565,6 +579,7 @@ export class GatewayExecution extends ExecutionAuthority {
       signal: operationSignal,
     })
     if (!response.ok) {
+      if (path === '/desktop-authorize' && await desktopApplicationRequired(response, operationSignal)) throw new DesktopApplicationRequiredError()
       discardGatewayRead(response.body)
       throw this.denied('execute', 'The Gateway refused execution authorization. Use a verified account and an ordinary permission mode.')
     }
@@ -1071,6 +1086,15 @@ export class GatewayExecution extends ExecutionAuthority {
     // Legacy unverified history must reach /authorize to persist the restriction before refusal.
     if (this.available(agent) && this.currentScope(agent).unverifiedHistory) await this.authorize('desktop', agent, signal)
     return this.authorizeOperation('desktop', agent, signal, { desktop })
+  }
+
+  /** Later revocation stops a turn only while it requests or holds the desktop; each new operation is authorized again. */
+  private releaseDesktop(root: Agent): void {
+    for (const agent of new Set([root, ...this.dependencies.ctx.agents.list()])) {
+      if (agent !== root && this.desktopOwners(agent).at(-1) !== root.id) continue
+      this.desktops.delete(agent)
+      for (const entry of this.scopeRequirements.get(agent)?.values() ?? []) entry.capabilities.delete('desktop')
+    }
   }
 
   /**

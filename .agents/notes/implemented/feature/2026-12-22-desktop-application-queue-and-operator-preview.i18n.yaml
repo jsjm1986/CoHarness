@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-22-desktop-application-queue-and-operator-preview.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-22-desktop-application-queue-and-operator-preview.md
+document:
+  en: 930737ddd3886b214b1e9a51e19bbb94a0e891e4
+  zh: da5efc3541a01006451642c06041c6845e6fe9c7
+/agent-note-desktop-applications-queue-automatically-and-the-operator-watches-observed-window-frames:
+  en: cccf9ac11a49b3cd
+  zh: 27c610c5b463b019
+/agent-note-desktop-applications-queue-automatically-and-the-operator-watches-observed-window-frames/problem:
+  en: c5aaaa13fe049901
+  zh: d8326786ece33bc6
+/agent-note-desktop-applications-queue-automatically-and-the-operator-watches-observed-window-frames/decision:
+  en: c419e7b9d024cb8c
+  zh: 62202ed99fe8d8d5
+/agent-note-desktop-applications-queue-automatically-and-the-operator-watches-observed-window-frames/alternatives-considered:
+  en: 717f6e062a10b96c
+  zh: e0f13af7eeeaf2dc
+/agent-note-desktop-applications-queue-automatically-and-the-operator-watches-observed-window-frames/consequences:
+  en: dfb8648923f6c8f8
+  zh: 1a4a033d1c387007
+/agent-note-desktop-applications-queue-automatically-and-the-operator-watches-observed-window-frames/testing:
+  en: cd9b54546ceded4f
+  zh: 6e5b9ae09d31b586

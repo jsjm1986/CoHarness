@@ -2263,19 +2263,24 @@ export function createRuntimeApiHandler(
         const payload = record(JSON.parse(body))
         const action = pathname.slice('/internal/runtime/desktop/'.length)
         const queued = action === 'acquire' || action === 'status' || action === 'cancel'
-        const granted = action === 'heartbeat' || action === 'release' || action === 'confirm-stopped' || action === 'stop'
+        const viewed = action === 'view-start' || action === 'view-end'
+        const granted = action === 'heartbeat' || action === 'release' || action === 'confirm-stopped' || action === 'stop' || viewed
         if (!queued && !granted) return false
         const address = queued ? 'requestId' : 'grantId'
-        const allowed = ['sessionId', 'desktop', 'ownerSessionIds', 'scopeId', address]
+        const allowed = ['sessionId', 'desktop', 'ownerSessionIds', 'scopeId', address,
+          ...action === 'heartbeat' ? ['active'] : [], ...action === 'view-end' ? ['userId', 'frames'] : []]
         if (payload === undefined || Object.keys(payload).some(key => !allowed.includes(key))
-          || typeof payload[address] !== 'string' || payload[address].length === 0 || payload[address].length > 256) {
+          || typeof payload[address] !== 'string' || payload[address].length === 0 || payload[address].length > 256
+          || (payload.active !== undefined && typeof payload.active !== 'boolean')
+          || (action === 'view-end' && [payload.userId, payload.frames].some(value => !Number.isSafeInteger(value) || (value as number) < 1))) {
           throw new ExecutionIdentityError(400, 'invalid desktop coordination request')
         }
         const identity = { sessionId: payload.sessionId, desktop: payload.desktop, ownerSessionIds: payload.ownerSessionIds, ...(payload.scopeId === undefined ? {} : { scopeId: payload.scopeId }) }
         const holder = await execution.desktopHolder(subject, identity)
         const resource = { node: deps.context.nodeId, desktop: payload.desktop as string }
         const needsAccess = action === 'acquire' || action === 'status' || action === 'heartbeat'
-        if (needsAccess) await execution.authorizeDesktop(subject, deps.context.nodeId, identity)
+        // Requesting or waiting for the desktop counts as use; holding it without an operation does not.
+        if (needsAccess) await execution.authorizeDesktop(subject, deps.context.nodeId, identity, queued || payload.active === true)
         res.setHeader('cache-control', 'no-store')
         if (queued) {
           const input = { ...resource, requestId: payload.requestId as string, runId: holder.runId }
@@ -2285,6 +2290,17 @@ export function createRuntimeApiHandler(
         } else {
           const grantId = payload.grantId as string
           if (action === 'heartbeat') send(res, 200, { status: await deps.desktops.heartbeat(holder, grantId, holder.runId, resource) })
+          else if (action === 'view-start') {
+            const viewer = (await currentAssertion(req, subject, true))!
+            const access = await execution.desktopConfirmation(subject, viewer, deps.context.nodeId, { sessionId: holder.runId, desktop: payload.desktop })
+            if (!access.eligible || !access.confirmed) throw new ExecutionIdentityError(403, 'desktop frames require a current application')
+            await deps.desktops.recordView(holder, grantId, { userId: viewer.user.id, phase: 'start' }, holder.runId)
+            send(res, 200, { recorded: true })
+          } else if (action === 'view-end') {
+            await deps.desktops.recordView(holder, grantId,
+              { userId: payload.userId as number, phase: 'end', frames: payload.frames as number }, holder.runId)
+            send(res, 200, { recorded: true })
+          }
           else if (action === 'stop') {
             await deps.desktops.stop(holder, grantId, holder.runId, resource)
             send(res, 200, { stopping: true })
@@ -2320,7 +2336,7 @@ export function createRuntimeApiHandler(
       if (error instanceof ExecutionIdentityError) {
         const code = error.status === 403 ? 'execution-forbidden' : error.status === 404 ? 'execution-not-found'
           : error.status === 409 ? 'execution-conflict' : error.status === 503 ? 'execution-writes-unavailable' : 'invalid-execution-request'
-        send(res, error.status, { error: code, message: error.message })
+        send(res, error.status, { error: error.reason ?? code, message: error.message })
         return true
       }
       if (error instanceof NodeResourceBudgetError) {

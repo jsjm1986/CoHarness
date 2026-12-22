@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * ui-permission browser half on a real cordis Context with fake command/
  * sessions faces: the plugin hangs the /permission popup decoration on the
@@ -24,6 +25,8 @@ import {
 import { apply, inject } from '../src/client/index.ts'
 import { accessEn } from '../src/client/locales.ts'
 import { DesktopConfirmationAction, type DesktopConfirmationInjected } from '../src/client/DesktopConfirmationAction.tsx'
+import { DesktopWindow, type DesktopWindowInjected } from '../src/client/DesktopWindow.tsx'
+import { clientSessionKey } from '@deepseek-ai/dsh-client-runtime/client'
 
 const sid = (k: string): SessionId => k as SessionId
 
@@ -91,6 +94,7 @@ async function bench() {
     children: {
       'settings.general.item': { kind: 'list', scope: 'root' },
       'conversation.session.header.utilities': { kind: 'list', scope: 'session' },
+      'conversation.input.dock': { kind: 'list', scope: 'session' },
     },
   } as never, () => null)
   const settingsNamespaces: SettingsNamespaceView[] = []
@@ -135,6 +139,7 @@ async function bench() {
   const commands: string[] = []
   let commandResult: { ok: boolean; matched?: boolean } = { ok: true, matched: true }
   const session = (id: SessionId) => ({
+    getSnapshot: () => ({ running: false }), subscribe: () => () => {},
     projections: {
       faceOf: (key: string) => ({
         getSnapshot: () => (key === 'permissions' ? values.get(id) : undefined),
@@ -156,7 +161,7 @@ async function bench() {
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
   return {
-    ctx, fiber, values, commands, managed, localHost, managedHost,
+    ctx, fiber, remote, values, commands, managed, localHost, managedHost,
     settingsNamespaces, settingsMutate,
     dropCatalog: () => { releaseCatalog() },
     qualify: (value: AccountPermissionAvailability) => { policy.setAccountPermissions(value) },
@@ -192,8 +197,49 @@ describe('ui-permission browser plugin', () => {
     Object.assign(connection, { forSession })
     expect(inject(sid('managed')).connection).toBe(scoped)
     expect(forSession).toHaveBeenCalledWith(sid('managed'))
+    const changed = vi.fn(), stop = inject(sid('managed')).subscribeActivity(changed)
+    b.remote.$dispatch('computer-use/activity', ['managed'])
+    expect(changed).toHaveBeenCalledExactlyOnceWith('managed')
+    stop()
     await b.fiber.dispose()
     expect(b.ctx.slots.entries('conversation.session.header.utilities')).toHaveLength(0)
+  })
+
+  it('connects each pane’s desktop window to its Runtime events, reads and decisions', async () => {
+    const b = await bench()
+    const id = clientSessionKey({ kind: 'project', projectId: 3 } as never, sid('root'))
+    const value = { rootSessionId: 'root', nodeId: 'node', desktop: 'display', userId: 7, eligible: true, confirmed: false, idleTtlMs: 1_800_000,
+      occupancy: { available: true, inUse: false, heldByThisSession: false, queued: 0 }, activity: { phase: 'applying' as const } }
+    b.values.set(sid('local'), SELECT)
+    const local = b.ctx.slots.entries('conversation.input.dock')[0]?.inject as unknown as (sessionId: SessionId) => DesktopWindowInjected
+    expect(local(sid('local')).hooks.desktopWindow.getSnapshot().status).toBeUndefined()
+    const status = vi.fn(async () => ({ result: { ok: true, value } })), confirm = vi.fn(async () => ({ result: { ok: true, value: { ...value, confirmed: true, activity: { phase: 'held' as const }, preview: {} } } }))
+    const state = createSnapshotStore<'connected' | 'reconnecting'>('connected')
+    Object.assign(b.ctx.get('connection') as object, { forSession: () => ({ api: { desktop: { status, confirm } }, state, hostDescription: b.managedHost }) })
+    const entry = b.ctx.slots.entries('conversation.input.dock').find(item => item.options.id === 'desktop-window')
+    expect(entry?.component).toBe(DesktopWindow)
+    const inject = entry?.inject as unknown as (sessionId: SessionId) => DesktopWindowInjected
+    expect(() => inject(id)).toThrow('is unavailable')
+    b.values.set(id, SELECT)
+    const { hooks: { desktopWindow }, decide, collapse } = inject(id)
+    const stop = desktopWindow.subscribe(() => {})
+    b.remote.$dispatch('computer-use/activity', ['root'])
+    await vi.waitFor(() => { expect(desktopWindow.getSnapshot().status?.confirmed).toBe(false) })
+    await decide(true)
+    expect(confirm).toHaveBeenCalledWith({ sessionId: id, rootSessionId: id, nodeId: 'node', desktop: 'display', confirmed: true }, expect.any(AbortSignal))
+    collapse(true)
+    expect(desktopWindow.getSnapshot()).toMatchObject({ collapsed: true, status: { confirmed: true } })
+    collapse(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(status).toHaveBeenLastCalledWith({ sessionId: id, capturePreview: true }, expect.any(AbortSignal), 'low')
+    state.set('reconnecting')
+    expect(desktopWindow.getSnapshot().status).toBeUndefined()
+    const count = status.mock.calls.length
+    stop()
+    b.remote.$dispatch('computer-use/activity', ['root'])
+    expect(status).toHaveBeenCalledTimes(count)
+    await b.fiber.dispose()
+    expect(b.ctx.slots.entries('conversation.input.dock')).toHaveLength(0)
   })
 
   it('keeps the Host catalog intact and refuses unavailable account selections', async () => {

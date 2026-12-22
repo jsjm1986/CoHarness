@@ -868,10 +868,22 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The desktop policy owns authorization and the lease for the complete driver call.',
     methods: [
       {
-        signature: 'preview?<T>(agent: Agent, signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T>): Promise<T>',
-        description: 'Hold the same desktop lease during an interactive preview frame.',
-        parameters: [{ name: 'agent', description: 'live session that selected the window.' }, { name: 'signal', description: 'lifetime of the authorized request.' }, { name: 'operation', description: 'read one window under policy cancellation.' }],
-        returns: 'the frame only while the lease remains valid.',
+        signature: 'preview?<T>(agent: Agent, viewer: number, signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T | undefined>): Promise<T | undefined>',
+        description: 'Deliver one frame while the conversation already holds the desktop. Viewing neither requests nor extends the lease, and a failed or abandoned view leaves the workflow running.',
+        parameters: [{ name: 'agent', description: 'live member of the conversation being watched.' }, { name: 'viewer', description: 'account whose viewing is recorded.' }, { name: 'signal', description: 'lifetime of the authorized request.' }, { name: 'operation', description: 'read one window; its signal also carries lease loss.' }],
+        returns: 'the frame, or undefined when there is none or the conversation no longer holds the desktop.',
+      },
+      {
+        signature: 'root?(agent: Agent): Agent',
+        description: 'Resolve the conversation whose application and lease cover an Agent.',
+        parameters: [{ name: 'agent', description: 'live root or descendant.' }],
+        returns: 'the root that owns desktop state.',
+      },
+      {
+        signature: 'activity?(agent: Agent, userId: number): DesktopActivity | undefined',
+        description: 'Read the conversation\'s desktop phase without contacting the coordinator.',
+        parameters: [{ name: 'agent', description: 'live root or descendant.' }, { name: 'userId', description: 'reading account; a request for an application is shown only to its participants.' }],
+        returns: 'the phase, or undefined while the desktop is neither requested nor held.',
       },
       {
         signature: 'readonly confirmation?: DesktopConfirmationController | undefined',
@@ -6477,6 +6489,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.signal - optional compaction cancellation signal.' }, { name: 'next', description: 'delegate to the next recovery listener.' }],
   },
   {
+    name: 'computer-use/activity',
+    mode: 'emit',
+    signature: '\'computer-use/activity\'(sessionId: SessionId): void',
+    summary: 'A conversation\'s desktop phase or window picture changed.',
+    description: 'A conversation\'s desktop phase or window picture changed. Readers fetch the current state under their own authority; the event carries no desktop data.',
+    parameters: [{ name: 'sessionId', description: 'root Session that owns the desktop workflow.' }],
+  },
+  {
     name: 'connection/authenticate',
     mode: 'bail',
     signature: '\'connection/authenticate\'( request: ConnectionAuthenticationRequest, ): \'allow\' | \'deny\' | undefined',
@@ -6735,10 +6755,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'mcp/tool-call',
     mode: 'waterfall',
-    signature: '\'mcp/tool-call\'( serverName: string, invocation: { readonly execution: ToolExecution; signal: AbortSignal }, next: () => Promise<unknown>, ): Promise<unknown>',
+    signature: '\'mcp/tool-call\'( serverName: string, invocation: { readonly tool: string; readonly execution: ToolExecution; signal: AbortSignal }, next: () => Promise<unknown>, ): Promise<unknown>',
     summary: 'Wrap the actual MCP transport call with server-specific deployment policy.',
     description: 'Wrap the actual MCP transport call with server-specific deployment policy. Listeners for other servers delegate without changing the execution.',
-    parameters: [{ name: 'serverName', description: 'configured MCP server identity.' }, { name: 'invocation', description: 'immutable caller and invocation-owned transport cancellation.' }, { name: 'next', description: 'dispatch the request once policy admits it.' }],
+    parameters: [{ name: 'serverName', description: 'configured MCP server identity.' }, { name: 'invocation', description: 'server tool name, immutable caller and invocation-owned transport cancellation.' }, { name: 'next', description: 'dispatch the request once policy admits it.' }],
   },
   {
     name: 'memory/changed',
@@ -8101,12 +8121,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DeliveryRetentionBounds {\n    readonly days: number;\n    readonly records: number;\n}',
   },
   {
+    name: 'DesktopActivity',
+    declaration: 'export type DesktopActivity = {\n    phase: \'applying\';\n} | {\n    phase: \'waiting\';\n    position: number;\n} | {\n    phase: \'held\';\n};',
+  },
+  {
     name: 'DesktopConfirmation',
-    declaration: 'export interface DesktopConfirmation {\n    rootSessionId: SessionId;\n    nodeId: string;\n    desktop: string;\n    userId: number;\n    eligible: boolean;\n    confirmed: boolean;\n    occupancy: DesktopOccupancy;\n    preview?: DesktopPreview;\n}',
+    declaration: 'export interface DesktopConfirmation {\n    rootSessionId: SessionId;\n    nodeId: string;\n    desktop: string;\n    userId: number;\n    eligible: boolean;\n    confirmed: boolean;\n    occupancy: DesktopOccupancy;\n    idleTtlMs: number;\n    activity?: DesktopActivity;\n    preview?: DesktopPreview;\n}',
   },
   {
     name: 'DesktopConfirmationController',
     declaration: 'export interface DesktopConfirmationController {\n    read(agent: Agent, signal: AbortSignal): Promise<DesktopConfirmation>;\n    set(agent: Agent, expected: Pick<DesktopConfirmation, \'rootSessionId\' | \'nodeId\' | \'desktop\'>, confirmed: boolean, signal: AbortSignal): Promise<DesktopConfirmation>;\n}',
+  },
+  {
+    name: 'DesktopFrame',
+    declaration: 'export interface DesktopFrame {\n    id: string;\n    mediaType: \'image/png\' | \'image/webp\';\n    data: string;\n    capturedAt: number;\n    app?: string;\n    title?: string;\n}',
   },
   {
     name: 'DesktopOccupancy',
@@ -8114,7 +8142,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DesktopPreview',
-    declaration: 'export interface DesktopPreview {\n    intervalMs: number;\n    png?: string;\n}',
+    declaration: 'export interface DesktopPreview {\n    intervalMs?: number;\n    frame?: DesktopFrame;\n}',
   },
   {
     name: 'DeveloperMessage',
@@ -12558,7 +12586,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WindowPreview',
-    declaration: 'export interface WindowPreview {\n    read(agent: Agent, user: DesktopConfirmation, capture: boolean, signal: AbortSignal): Promise<DesktopPreview | undefined>;\n    clear(agent: Agent, userId: number): void;\n}',
+    declaration: 'export interface WindowPreview {\n    read(agent: Agent, user: DesktopConfirmation, request: {\n        after?: string;\n    } | undefined, signal: AbortSignal): Promise<DesktopPreview | undefined>;\n    clear(agent: Agent, userId: number): void;\n}',
   },
   {
     name: 'WorkflowAgentEndInfo',

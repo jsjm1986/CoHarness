@@ -46,6 +46,8 @@ Add these rows to a composition that already provides tools and system-prompt se
 | `args` | `[mcp]` | Arguments passed directly without a shell |
 | `toolCallTimeoutMs` | MCP client default | Per-call timeout override in milliseconds |
 | `reconnect` | MCP client policy | Optional reconnection overrides |
+| `preview` | `false` | Offer the operator the window screenshots that the Agent observes; requires a managed desktop policy |
+| `previewMaxEdgePx` | `1280` | Maximum width and height of a preview picture in pixels |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-experimental-computer-use-cua-driver-mcp) lists accepted fields. The [MCP client](../../mcp/mcp-client/README.md) owns timeout and reconnection defaults.
 
@@ -58,6 +60,8 @@ The provider registers as `cua-driver-mcp` before connecting. A second computer-
 The model sees tools under the fixed `mcp__cua-driver-mcp__` namespace. Tool names, descriptions, input schemas, canonical results, and image admission follow the existing [MCP bridge](../../mcp/mcp-client/README.md). There is no additional DSH action catalog or provider-selection tool.
 
 The fixed desktop namespace passes through the [computer-use execution policy](../../computer-use/computer-use/README.md) before MCP transport dispatch. Denied calls never reach the child; policy cancellation cancels an admitted request. Other MCP server namespaces retain their own policies.
+
+With `preview` enabled and a managed desktop policy present, the provider validates the window observations that `get_window_state` results already carry and republishes the latest frame of each root conversation through the preview controller. When the Agent writes a capture to a file through `screenshot_out_file` the driver returns no inline image, so the frame is read back within `previewMaxFileBytes` from the driver-reported path of that same snapshot; no new capture ever takes place. A capture file changed or removed after the driver returned it degrades to no frame instead of republishing a picture the Agent never saw. Serving a frame never captures the screen again, never enters the desktop queue, and stops when the conversation releases the desktop. Frames are re-encoded to WebP within `previewMaxEdgePx` before crossing to the browser. Results from full-display captures and unverified operators are not republished; a window without reported names simply carries no application metadata.
 
 -----
 

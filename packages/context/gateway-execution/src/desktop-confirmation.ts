@@ -11,7 +11,7 @@ const occupancy = z.object({ available: z.boolean(), inUse: z.boolean(),
 
 const status = z.object({ rootSessionId: z.string().min(1).transform(SessionId), nodeId: z.string().min(1),
   desktop: z.string().min(1), userId: z.number().int().positive(), eligible: z.boolean(), confirmed: z.boolean(),
-  occupancy }).strict()
+  occupancy, idleTtlMs: z.number().int().positive() }).strict()
 
 /**
  * Bind explicit human gestures to the live root and configured desktop.

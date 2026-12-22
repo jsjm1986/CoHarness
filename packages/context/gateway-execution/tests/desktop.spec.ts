@@ -3,7 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import { GatewayDesktopPolicy, type DesktopExecutionHost } from '../src/desktop.ts'
+import type { DesktopActivity, DesktopConfirmation, DesktopConfirmationController } from '@deepseek-ai/dsh-computer-use'
+import { DesktopApplicationRequiredError, GatewayDesktopPolicy, type DesktopExecutionHost, type DesktopTiming } from '../src/desktop.ts'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -11,7 +12,7 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-function fixture(pollMs = 60_000, bind?: DesktopExecutionHost['bind']) {
+function fixture(pollMs = 60_000, bind?: DesktopExecutionHost['bind'], timing: Partial<DesktopTiming> = {}) {
   const root = {} as Agent, child = {} as Agent
   let idle = false
   const calls: Array<{ agent: Agent; action: string; body: object }> = []
@@ -24,25 +25,240 @@ function fixture(pollMs = 60_000, bind?: DesktopExecutionHost['bind']) {
     return {}
   })
   const rootOf = vi.fn<DesktopExecutionHost['root']>(() => root)
-  const policy = new GatewayDesktopPolicy({ root: rootOf, authorize, request, idle: () => idle,
-    ...(bind === undefined ? {} : { bind }) }, pollMs, 1000)
+  const phases: Array<DesktopActivity | undefined> = [], released = vi.fn(), background: Promise<unknown>[] = []
+  const participates = vi.fn<DesktopExecutionHost['participates']>(() => true)
+  const user = { userId: 7 } as DesktopConfirmation
+  const confirmation = { read: vi.fn(async () => user), set: vi.fn(async () => user) } satisfies DesktopConfirmationController
+  const policy = new GatewayDesktopPolicy({ root: rootOf, authorize, request, idle: () => idle, participates, released,
+    changed: () => { phases.push(policy.activity(root, 7)) },
+    background: (task) => { background.push(task.catch((error: unknown) => error)) },
+    ...(bind === undefined ? {} : { bind }) }, { pollMs, cleanupMs: 1000, idleMs: 60_000, applicationWaitMs: 60_000, ...timing },
+  confirmation)
   onTestFinished(async () => { await policy.dispose() })
   const execution = (agent = child, signal = new AbortController().signal) => ({ agent, signal }) as ToolExecution
-  return { policy, root, child, calls, request, authorize, granted, rootOf, execution, setIdle: () => { idle = true } }
+  const signal = new AbortController().signal
+  const save = (confirmed: boolean) => policy.confirmation!.set(child, user, confirmed, signal)
+  return { policy, root, child, calls, request, authorize, granted, rootOf, execution, phases, released, background, participates,
+    confirmation, user, signal, save, actions: () => calls.map(call => call.action).filter(action => action !== 'heartbeat'), setIdle: () => { idle = true } }
 }
 
 describe('Gateway desktop workflow', () => {
-  it('checks preview access against the caller and withholds a frame if the request closes during capture', async () => {
+  it('shows frames only while the conversation holds the desktop, without requesting or extending its lease', async () => {
+    const f = fixture(), frame = vi.fn(async () => 'frame')
+    expect(await f.policy.preview(f.child, 7, f.signal, frame)).toBeUndefined()
+    expect(frame).not.toHaveBeenCalled()
+    await f.policy.run(f.execution(), async () => 1)
+    f.calls.length = 0
+    expect(await f.policy.preview(f.child, 7, f.signal, async (): Promise<string | undefined> => undefined)).toBeUndefined()
+    expect(f.calls).toEqual([])
+    expect(await Promise.all([f.policy.preview(f.child, 7, f.signal, frame), f.policy.preview(f.root, 7, f.signal, frame)])).toEqual(['frame', 'frame'])
+    expect(f.calls).toEqual([{ agent: f.root, action: 'view-start', body: { grantId: 'grant-1' } }])
+    f.setIdle()
+    await f.policy.settled(f.root)
+    expect(f.calls.slice(1)).toEqual([
+      { agent: f.root, action: 'view-end', body: { grantId: 'grant-1', userId: 7, frames: 2 } },
+      { agent: f.root, action: 'release', body: { grantId: 'grant-1' } },
+    ])
+    expect(await f.policy.preview(f.child, 7, f.signal, frame)).toBeUndefined()
+  })
+
+  it('keeps the conversation running when a viewer leaves during capture', async () => {
+    const f = fixture(), viewer = new AbortController(), capturing = deferred<undefined>(), finish = deferred<undefined>()
+    await f.policy.run(f.execution(), async () => 1)
+    const view = f.policy.preview(f.child, 7, viewer.signal, async () => { capturing.resolve(undefined); await finish.promise; return 'late' })
+    const refused = expect(view).rejects.toThrow('viewer closed')
+    await capturing.promise
+    const next = f.policy.run(f.execution(), async () => 'next operation')
+    viewer.abort(new Error('viewer closed'))
+    finish.resolve(undefined)
+    await refused
+    await expect(next).resolves.toBe('next operation')
+    expect(f.actions()).toEqual(['acquire'])
+  })
+
+  it('withholds frames after a refused viewing record or a lost lease', async () => {
+    const f = fixture(), entered = deferred<undefined>(), finish = deferred<undefined>()
+    await f.policy.run(f.execution(), async () => 1)
+    f.request.mockRejectedValueOnce(new Error('application withdrawn'))
+    await expect(f.policy.preview(f.child, 7, f.signal, async () => 'frame')).rejects.toThrow('application withdrawn')
+    expect(await f.policy.preview(f.child, 7, f.signal, async () => 'frame')).toBe('frame')
+    const view = f.policy.preview(f.child, 7, f.signal, async () => { entered.resolve(undefined); await finish.promise; return 'late' })
+    await entered.promise
+    const closing = f.policy.dispose()
+    finish.resolve(undefined)
+    expect(await view).toBeUndefined()
+    await closing
+  })
+
+  it('announces an unchanged queue position once and each advancement', async () => {
+    const f = fixture(5), effect = vi.fn(async () => 'effect')
+    f.request.mockImplementationOnce(async () => ({ status: 'queued', queueId: 'q', position: 2 }))
+      .mockImplementationOnce(async () => ({ status: 'queued', queueId: 'q', position: 2 }))
+      .mockImplementationOnce(async () => ({ status: 'queued', queueId: 'q', position: 1 }))
+    await expect(f.policy.run(f.execution(), effect)).resolves.toBe('effect')
+    expect(f.phases).toEqual([{ phase: 'waiting', position: 2 }, { phase: 'waiting', position: 1 }, { phase: 'held' }])
+  })
+
+  it('cleans up only once when concurrent viewings are refused', async () => {
     const f = fixture()
-    const request = new AbortController()
-    const capture = f.policy.preview(f.child, request.signal, async (signal) => {
-      expect(f.authorize).toHaveBeenCalledWith(f.child, signal)
-      expect(f.calls.map(call => call.action)).toEqual(['acquire', 'heartbeat'])
-      request.abort(new Error('viewer closed'))
-      expect(signal.aborted).toBe(true)
-      return 'late frame'
+    await f.policy.run(f.execution(), async () => 1)
+    f.request.mockRejectedValueOnce(new Error('application withdrawn'))
+    const first = f.policy.preview(f.child, 7, f.signal, async () => 'frame')
+    const second = f.policy.preview(f.child, 7, f.signal, async () => 'frame')
+    await expect(first).rejects.toThrow('application withdrawn')
+    await expect(second).rejects.toThrow('application withdrawn')
+    expect(await f.policy.preview(f.child, 7, f.signal, async () => 'frame')).toBe('frame')
+  })
+
+  it('skips the viewing record of a viewer whose capture never completed', async () => {
+    const f = fixture(), admitted = deferred<undefined>()
+    await f.policy.run(f.execution(), async () => 1)
+    f.request.mockImplementationOnce(async () => { await admitted.promise; return {} })
+    const viewer = new AbortController()
+    const view = f.policy.preview(f.child, 7, viewer.signal, async () => 'frame')
+    await vi.waitFor(() => { expect(f.request.mock.calls.some(([, action]) => action === 'view-start')).toBe(true) })
+    viewer.abort(new Error('viewer closed'))
+    admitted.resolve(undefined)
+    await expect(view).rejects.toThrow('viewer closed')
+    f.calls.length = 0
+    f.setIdle()
+    await f.policy.settled(f.root)
+    expect(f.calls.some(call => call.action === 'view-end')).toBe(false)
+    expect(f.calls.some(call => call.action === 'release')).toBe(true)
+  })
+
+  it('keeps the lease when it was granted while the withdrawal was being read', async () => {
+    const f = fixture(), acquireReply = deferred<typeof f.granted>()
+    f.request.mockImplementationOnce(async () => acquireReply.promise)
+    const run = f.policy.run(f.execution(), vi.fn(async () => 'effect'))
+    await vi.waitFor(() => { expect(f.request.mock.calls.some(([, action]) => action === 'acquire')).toBe(true) })
+    f.confirmation.read.mockImplementationOnce(async () => {
+      acquireReply.resolve(f.granted)
+      await new Promise(resolve => setTimeout(resolve, 0))
+      return f.user
     })
-    await expect(capture).rejects.toThrow('viewer closed')
+    await f.save(false)
+    await expect(run).resolves.toBe('effect')
+    expect(f.actions()).not.toContain('cancel')
+  })
+
+  it('holds the first operation until a participant applies and reports each phase', async () => {
+    const f = fixture(5), effect = vi.fn(async () => 'effect')
+    f.authorize.mockRejectedValueOnce(new DesktopApplicationRequiredError())
+    f.request.mockImplementationOnce(async () => ({ status: 'queued', queueId: 'q', position: 2 }))
+    const run = f.policy.run(f.execution(), effect)
+    await vi.waitFor(() => { expect(f.policy.activity(f.child, 7)).toEqual({ phase: 'applying' }) })
+    f.participates.mockReturnValue(false)
+    expect(f.policy.activity(f.child, 8)).toBeUndefined()
+    f.participates.mockReturnValue(true)
+    expect(effect).not.toHaveBeenCalled()
+    expect(f.request).not.toHaveBeenCalled()
+    await f.save(true)
+    await expect(run).resolves.toBe('effect')
+    f.setIdle()
+    await f.policy.settled(f.root)
+    expect(f.phases).toEqual([{ phase: 'applying' }, { phase: 'waiting', position: 2 }, { phase: 'held' }, undefined])
+    expect(f.released).toHaveBeenCalledExactlyOnceWith(f.root)
+  })
+
+  it('refuses an operation whose application never arrives without contacting the coordinator', async () => {
+    const f = fixture(5, undefined, { applicationWaitMs: 10 }), effect = vi.fn()
+    f.authorize.mockRejectedValue(new DesktopApplicationRequiredError())
+    await expect(f.policy.run(f.execution(), effect)).rejects.toThrow('has not applied')
+    expect(effect).not.toHaveBeenCalled()
+    expect(f.request).not.toHaveBeenCalled()
+    expect(f.policy.activity(f.child, 7)).toBeUndefined()
+  })
+
+  it('reports caller cancellation instead of a missing application', async () => {
+    const f = fixture(), abort = new AbortController()
+    f.authorize.mockRejectedValue(new DesktopApplicationRequiredError())
+    const run = f.policy.run(f.execution(f.child, abort.signal), vi.fn())
+    const refused = expect(run).rejects.toThrow('stopped by user')
+    await vi.waitFor(() => { expect(f.policy.activity(f.child, 7)).toEqual({ phase: 'applying' }) })
+    abort.abort(new Error('stopped by user'))
+    await refused
+  })
+
+  it.each(['applying', 'waiting'] as const)('lets a participant decline while %s, before the application is withdrawn', async (phase) => {
+    const f = fixture()
+    if (phase === 'applying') f.authorize.mockRejectedValue(new DesktopApplicationRequiredError())
+    else f.request.mockImplementationOnce(async () => ({ status: 'queued', queueId: 'q', position: 1 }))
+    f.confirmation.set.mockImplementation(async () => { expect(f.released).toHaveBeenCalledOnce(); return f.user })
+    const run = f.policy.run(f.execution(), vi.fn())
+    const refused = expect(run).rejects.toThrow('declined this desktop request')
+    await vi.waitFor(() => { expect(f.policy.activity(f.child, 7)?.phase).toBe(phase) })
+    await f.save(false)
+    await refused
+    expect(f.actions()).toEqual(phase === 'waiting' ? ['cancel'] : [])
+  })
+
+  it('keeps another participant’s request when an unrelated account withdraws', async () => {
+    const f = fixture(5), effect = vi.fn(async () => 1)
+    f.authorize.mockRejectedValueOnce(new DesktopApplicationRequiredError())
+    const run = f.policy.run(f.execution(), effect)
+    await vi.waitFor(() => { expect(f.policy.activity(f.child, 7)).toEqual({ phase: 'applying' }) })
+    f.participates.mockReturnValue(false)
+    await f.save(false)
+    expect(f.confirmation.set).toHaveBeenCalledOnce()
+    await f.save(true)
+    await expect(run).resolves.toBe(1)
+  })
+
+  it('releases an unused lease while the conversation is still running and measures disuse from the last operation', async () => {
+    const f = fixture(60_000, undefined, { idleMs: 40 })
+    await f.policy.run(f.execution(), async () => 1)
+    await new Promise((resolve) => { setTimeout(resolve, 25) })
+    await f.policy.run(f.execution(), async () => 2)
+    await new Promise((resolve) => { setTimeout(resolve, 25) })
+    expect(f.actions()).toEqual(['acquire'])
+    await vi.waitFor(() => { expect(f.actions()).toEqual(['acquire', 'release']) })
+    await expect(f.policy.run(f.execution(), async () => 3)).resolves.toBe(3)
+    expect(f.actions()).toEqual(['acquire', 'release', 'acquire'])
+  })
+
+  it('marks only driver activity as use when it renews the lease', async () => {
+    const f = fixture(5), entered = deferred<undefined>(), finish = deferred<undefined>()
+    const flags = () => f.calls.filter(call => call.action === 'heartbeat').map(call => (call.body as { active: boolean }).active)
+    const run = f.policy.run(f.execution(), async () => { entered.resolve(undefined); await finish.promise })
+    await entered.promise
+    await vi.waitFor(() => { expect(flags().length).toBeGreaterThan(2) })
+    expect(new Set(flags())).toEqual(new Set([true]))
+    finish.resolve(undefined)
+    await run
+    f.calls.length = 0
+    await vi.waitFor(() => { expect(flags()).toContain(false) })
+    expect(flags()).not.toContain(true)
+  })
+
+  it('releases at once when an application expires between operations and asks again on the next one', async () => {
+    const f = fixture(5)
+    await f.policy.run(f.execution(), async () => 1)
+    f.authorize.mockRejectedValueOnce(new DesktopApplicationRequiredError())
+    await vi.waitFor(() => { expect(f.actions()).toEqual(['acquire', 'release']) })
+    await expect(f.policy.run(f.execution(), async () => 2)).resolves.toBe(2)
+  })
+
+  it('exposes the root and reads an application through the deployment controller', async () => {
+    const f = fixture()
+    expect(f.policy.root(f.child)).toBe(f.root)
+    expect(await f.policy.confirmation!.read(f.child, f.signal)).toEqual({ userId: 7 })
+    const bare = new GatewayDesktopPolicy({ root: agent => agent, authorize: f.authorize, request: f.request, idle: () => true,
+      participates: () => true, changed: () => {}, released: () => {}, background: () => {} },
+    { pollMs: 1, cleanupMs: 1, idleMs: 1, applicationWaitMs: 1 })
+    expect(bare.confirmation).toBeUndefined()
+  })
+
+  it.each(['cancelled', 'unknown'] as const)('explains a request that the coordinator no longer knows (%s)', async (status) => {
+    const f = fixture()
+    f.request.mockImplementationOnce(async () => ({ status }))
+    await expect(f.policy.run(f.execution(), vi.fn())).rejects.toThrow('ended before it was granted')
+  })
+
+  it('explains a request that expired in the queue', async () => {
+    const f = fixture(5)
+    f.request.mockImplementationOnce(async () => ({ status: 'queued', queueId: 'q', position: 1 })).mockImplementationOnce(async () => ({ status: 'expired' }))
+    await expect(f.policy.run(f.execution(), vi.fn())).rejects.toThrow('stayed in use by another conversation')
   })
 
   it.each(['allow', 'refuse'] as const)('renews with the active caller scope after a superseded actor response (%s)', async (response) => {
@@ -161,8 +377,10 @@ describe('Gateway desktop workflow', () => {
     f.request.mockImplementationOnce(async () => { lost.resolve(undefined); return { status: 'lost' } })
     await lost.promise
     const effect = vi.fn()
+    await vi.waitFor(() => { expect(f.actions()).toEqual(['acquire', 'release']) })
     await expect(f.policy.run(f.execution(), effect)).rejects.toThrow('stopping or lost')
     expect(effect).not.toHaveBeenCalled()
+    await expect(f.policy.run(f.execution(), async () => 'recovered')).resolves.toBe('recovered')
   })
 
   it('waits for queue admission and rechecks authority before the effect', async () => {

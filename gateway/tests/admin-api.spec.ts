@@ -88,7 +88,7 @@ async function setup(
     ? new DesktopCoordinator(
         new SqliteDesktopCoordinatorRepository(db),
         instances,
-        { grantTtlMs: 1_000, stoppingTtlMs: 1_000, queueTtlMs: 5_000, queueCapacity: 8 },
+        { grantTtlMs: 1_000, stoppingTtlMs: 1_000, queueTtlMs: 5_000, queueCapacity: 8, idleTtlMs: 1_800_000 },
         undefined,
         () => now,
       )

@@ -43,7 +43,7 @@ Host 的受管 HTTP 媒体读取沿用相同的会话和目录检查，并在返
 
 `workspaceChanges.summary` 与 `workspaceChanges.diff` 通过相同的 Session 和目录授权读取已记录的轮次差异。读取完成后重新核验权限，通过已加载或持久 Session 的通知定位不可变记录。内容缺失时返回 null；存储损坏仍作为错误返回。已删除的文件仍可审阅，不用当前内容替代历史证据，也不公开私有存储路径或 Git 对象标识。
 
-只有当前操作者能通过 `capturePreview` 请求窗口预览帧。常规状态查询仅返回可用性。绑定账号的人工审批提示在实时分发和重连时均按操作者过滤，应答时再核验同一项目账号。
+只有发起当前任务的账号能收到窗口预览帧：`capturePreview` 请求一帧，`afterFrame` 省略未变化的帧。常规状态查询仅返回可用性。绑定账号的人工审批提示在实时分发和重连时均按操作者过滤，应答时再核验同一项目账号。
 
 `desktop.status` 和 `desktop.confirm` 使用会话写入授权及部署的交互确认控制器，不启动模型回合。未配置控制器且没有已知的提供方或环境限制时，状态返回 null，写入被拒绝；确认绑定页面显示的根会话、节点和桌面。Host 在异步操作完成后复核访问权限，取消或卸载后不能返回迟到的成功响应。
 
@@ -63,7 +63,7 @@ Host 为 `hostSessionLifecycle` 保存创建、恢复与 fork 句柄。永久清
 
 使用 `dsh-host-apiproxy` 作为共享 API 网关：零依赖、浏览器可导入的 TypeScript API 契约、一对 fetch 载体，以及每个 HTTP 载体包装的宿主侧 `ApiProxyService`（`ctx.apiProxy`）。其 `workspaceFiles.*` 方法在授权、包含性与版本防护下按公开界限提供会话相对文件读取。
 
-桌面状态返回经 Session 授权的 `DesktopStatus`：完整确认、`{ unavailableReason: 'headless' | 'disabled' }`，或表示没有环境限制且未配置政策的 `null`。提供方或环境元数据报告限制时，确认操作在进入部署政策或驱动前以 `desktop-unavailable` 拒绝。读取可用性之前仍先检查 Session 权限。
+桌面状态返回经 Session 授权的 `DesktopStatus`：标注实时占用情况、对话的申请或排队阶段以及空闲过期时间的完整确认、`{ unavailableReason: 'headless' | 'disabled' }`，或表示没有环境限制且未配置政策的 `null`。提供方或环境元数据报告限制时，确认操作在进入部署政策或驱动前以 `desktop-unavailable` 拒绝。读取可用性之前仍先检查 Session 权限。
 
 ## 目录
 
