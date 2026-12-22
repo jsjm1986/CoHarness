@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="manage_servers"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_manage_servers"
+        android:shortcutLongLabel="@string/shortcut_manage_servers">
+        <intent
+            android:action="com.coharness.action.MANAGE_SERVERS"
+            android:targetPackage="com.coharness"
+            android:targetClass="com.coharness.ServerConfigActivity" />
+    </shortcut>
+</shortcuts>

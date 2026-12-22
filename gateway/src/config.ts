@@ -52,6 +52,8 @@ export interface GatewayConfig {
   port: number
   /** PostgreSQL organization selected by this Gateway process. */
   organizationSlug: string
+  /** Operator-assigned deployment label published by the unauthenticated instance endpoint (HGW_INSTANCE_NAME). */
+  instanceName?: string
   /** PostgreSQL compute node whose mounts, ports, and instances this process owns. */
   computeNodeName: string
   /** Private loopback port accepting authenticated usage outbox records. */
@@ -1089,6 +1091,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     ...(projectNameKeyFile === undefined ? {} : { projectNameKeyFile }),
     ...(nodeContent === undefined ? {} : { nodeContent }),
     organizationSlug: env.HGW_ORGANIZATION_SLUG ?? 'default',
+    ...(env.HGW_INSTANCE_NAME?.trim() ? { instanceName: env.HGW_INSTANCE_NAME.trim() } : {}),
     computeNodeName: env.HGW_COMPUTE_NODE_NAME ?? 'local',
     intakePort,
     usageTimeZone: env.HGW_USAGE_TIME_ZONE ?? 'Asia/Shanghai',

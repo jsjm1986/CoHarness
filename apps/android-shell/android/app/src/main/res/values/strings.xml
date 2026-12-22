@@ -4,4 +4,5 @@
     <string name="title_activity_main">CoHarness</string>
     <string name="package_name">com.coharness</string>
     <string name="custom_url_scheme">com.coharness</string>
+    <string name="shortcut_manage_servers">服务器管理</string>
 </resources>

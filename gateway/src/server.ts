@@ -1380,6 +1380,24 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       return
     }
 
+    // Unauthenticated instance identity for desktop and Android shells probing
+    // a user-entered server address; keep this response free of sensitive data.
+    if (pathname === '/.well-known/coharness') {
+      res.setHeader('cache-control', 'no-store')
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.setHeader('allow', 'GET, HEAD')
+        send(res, 405, '{"error":"method-not-allowed"}', 'application/json')
+        return
+      }
+      send(res, 200, JSON.stringify({
+        product: 'coharness',
+        version: deps.activeRelease?.build?.version ?? null,
+        release: cfg.releaseId ?? null,
+        instanceName: cfg.instanceName ?? null,
+      }), 'application/json')
+      return
+    }
+
     if (pathname === '/healthz' || pathname === '/healthz/ready') {
       try {
         await checkReadiness()

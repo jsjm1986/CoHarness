@@ -7,6 +7,12 @@ packages:
   - native/system/packages/*
   # Product assemblies over the package tier; apps/cli owns the `dsh` bin.
   - apps/*
+  # The desktop shell is a self-contained Electron product with its own npm
+  # lockfile: it shares no code with the workspace, and absorbing the
+  # electron/electron-builder closure (install scripts, release-age review,
+  # pinned transitive toolchain) into the monorepo graph would tax every
+  # install. See apps/desktop-shell/README.md.
+  - '!apps/desktop-shell'
   # Private package owning repository-level benchmark dependencies.
   - benchmarks
   - website

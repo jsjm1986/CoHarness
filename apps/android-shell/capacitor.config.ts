@@ -1,17 +1,14 @@
 import type { CapacitorConfig } from '@capacitor/cli'
 
-const webUrl = process.env.DSH_ANDROID_WEB_URL?.trim() || 'https://harness.maycran.com/'
-const parsed = new URL(webUrl)
+// No server.url here on purpose: the deployment origin is chosen at runtime
+// through the server-configuration activity and injected into the Capacitor
+// bridge by MainActivity. Keeping a build-time URL would silently reintroduce
+// a hardcoded deployment for anyone who forgets the environment variable.
 
 const config: CapacitorConfig = {
   appId: 'com.coharness',
   appName: 'CoHarness',
   webDir: 'dist',
-  server: {
-    url: webUrl,
-    cleartext: parsed.protocol === 'http:',
-    allowNavigation: [parsed.host],
-  },
   plugins: {
     PushNotifications: {
       presentationOptions: ['badge', 'sound', 'alert'],
