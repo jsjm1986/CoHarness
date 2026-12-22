@@ -31,10 +31,10 @@ This package is deliberately **outside the pnpm workspace** (`!apps/desktop-shel
 in `pnpm-workspace.yaml`): it shares no code with the monorepo, and absorbing
 the electron/electron-builder closure — install scripts, release-age review,
 its pinned transitive toolchain — into the workspace lockfile would tax every
-install. Use plain npm here.
+install. Use plain npm here. One sharp edge: the root package.json `workspaces` globs cover `apps/*`, so running npm *inside* the directory makes npm walk up and adopt the monorepo as its project root. Always invoke npm with `--prefix apps/desktop-shell` from the repository root instead.
 
 ```sh
-npm install
+npm ci --prefix apps/desktop-shell
 npm run dev
 npm test
 npm run dist:mac

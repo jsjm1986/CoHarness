@@ -26,9 +26,10 @@ shell 能力，因此恶意或被入侵的部署也无法超出浏览器标签�
 `!apps/desktop-shell`）：它与 monorepo 不共享任何代码，把
 electron/electron-builder 闭包——install 脚本、发布年龄审查、其钉死的
 传递工具链——并入 workspace 锁文件会拖累每一次安装。此处使用普通 npm。
+一个锐利边角：根 package.json 的 `workspaces` glob 覆盖 `apps/*`，在该目录内直接运行 npm 会向上游走并把 monorepo 当作项目根。请始终在仓库根目录用 `--prefix apps/desktop-shell` 形式调用 npm。
 
 ```sh
-npm install
+npm ci --prefix apps/desktop-shell
 npm run dev
 npm test
 npm run dist:mac
