@@ -4,6 +4,8 @@
  * the coordinates that the Agent read from its own screenshot.
  */
 import { randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { open } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { DesktopConfirmation, DesktopFrame, DesktopPreview, WindowPreview } from '@deepseek-ai/dsh-computer-use'
@@ -19,14 +21,47 @@ const WINDOW_TOOL = 'get_window_state'
 const observation = z.object({
   isError: z.literal(false).optional(),
   content: z.array(z.object({ type: z.string(), data: z.string().min(1).optional() })),
-  structuredContent: z.object({ app_name: z.string().optional(), window_title: z.string().optional() }).optional(),
+  structuredContent: z.object({
+    app_name: z.string().optional(),
+    window_title: z.string().optional(),
+    // A screenshot_out_file capture writes the same window snapshot to disk instead of
+    // returning it inline; the driver reports the canonical path it actually wrote.
+    screenshot_file_path: z.string().min(1).optional(),
+    screenshot_frame_valid: z.boolean().optional(),
+  }).optional(),
 })
+
+/**
+ * Read one driver-reported capture file within the byte budget. The path crosses a wire
+ * boundary, so the descriptor rejects symbolic links and non-regular files before reading.
+ * @param path - canonical capture path reported by the driver.
+ * @param maxBytes - inclusive byte cap on the capture file.
+ * @param observedAt - high-resolution host time at which the driver result arrived; the driver
+ * finished the write before responding, so a later modification time means the file no longer
+ * holds the snapshot the Agent grounded its coordinates on.
+ * @param signal - operator request and lease lifetime.
+ * @returns the file content.
+ */
+async function readCapture(path: string, maxBytes: number, observedAt: number,
+  signal: AbortSignal): Promise<Buffer> {
+  signal.throwIfAborted()
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) throw new Error('capture path is not a regular file')
+    if (info.size > maxBytes) throw new Error(`capture file of ${info.size} bytes exceeds the ${maxBytes}-byte limit`)
+    if (info.mtimeMs > observedAt) throw new Error('capture file changed after the driver returned it')
+    return await handle.readFile()
+  } finally {
+    await handle.close()
+  }
+}
 
 interface Observed {
   readonly id: string
   readonly userId: number
-  /** Encodes on the first read; undefined when the picture cannot be decoded. */
-  readonly picture: () => Promise<DesktopFrame | undefined>
+  /** Reads and encodes on the first read; undefined when the picture cannot be read or decoded. */
+  readonly picture: (signal: AbortSignal) => Promise<DesktopFrame | undefined>
 }
 
 /** Keeps the latest observed window of each conversation in memory while that conversation holds the desktop. */
@@ -36,8 +71,9 @@ export class ObservedWindows implements WindowPreview {
   /**
    * @param ctx - deployment policy and execution identity.
    * @param maxEdgePx - maximum width and height sent to the browser.
+   * @param maxFileBytes - inclusive byte cap on a driver-reported capture file.
    */
-  constructor(private readonly ctx: Context, private readonly maxEdgePx: number) {
+  constructor(private readonly ctx: Context, private readonly maxEdgePx: number, private readonly maxFileBytes: number) {
     ctx.on('computer-use/activity', (sessionId) => {
       const agent = this.ctx.get('agents')?.get(sessionId), { userId } = this.windows.get(sessionId) ?? {}
       if (userId === undefined) return
@@ -61,16 +97,35 @@ export class ObservedWindows implements WindowPreview {
     if (scope?.primaryActorUserId === undefined || scope.unverifiedHistory) return
     const { data: observed } = observation.safeParse(result)
     const data = observed?.content.find(part => part.type === 'image')?.data
-    if (data === undefined) return
+    const file = observed?.structuredContent?.screenshot_frame_valid === true
+      ? observed.structuredContent.screenshot_file_path
+      : undefined
+    // Millisecond fractions matter: a file written in the same integer millisecond as this
+    // observation is still the driver's own snapshot, and only a strictly later modification rewrites it.
+    const observedAt = performance.timeOrigin + performance.now()
+    const source: ((signal: AbortSignal) => Promise<Buffer>) | undefined = data !== undefined
+      ? () => Promise.resolve(Buffer.from(data, 'base64'))
+      // The file holds the same snapshot the Agent grounded its coordinates on; reading it
+      // captures nothing new. A file changed or removed after this observation degrades to no
+      // frame rather than republishing a picture the Agent never saw.
+      : file !== undefined ? signal => readCapture(file, this.maxFileBytes, observedAt, signal) : undefined
+    if (source === undefined) return
     const { app_name: app, window_title: title } = observed?.structuredContent ?? {}
-    const id = randomUUID(), facts = { id, capturedAt: Date.now(), ...(app ? { app } : {}), ...(title ? { title } : {}) }
+    const id = randomUUID(), facts = { id, capturedAt: observedAt, ...(app ? { app } : {}), ...(title ? { title } : {}) }
     let encoded: Promise<DesktopFrame | undefined> | undefined
     const root = this.rootOf(agent)
-    this.windows.set(root.id, { id, userId: scope.primaryActorUserId,
-      picture: () => encoded ??= encodeDesktopFrame(Buffer.from(data, 'base64'), this.maxEdgePx).then(picture => ({ ...facts, ...picture }), (error: unknown) => {
-        this.ctx.logger.warn('Desktop preview could not encode a driver screenshot: %s', String(error))
+    // The first read pins the promise, so every later poll shares one read; its signal is the
+    // first poll's, and an aborted first read degrades this observation instead of retrying.
+    const encode = async (signal: AbortSignal): Promise<DesktopFrame | undefined> => {
+      try {
+        const picture = await encodeDesktopFrame(await source(signal), this.maxEdgePx)
+        return { ...facts, ...picture }
+      } catch (error) {
+        this.ctx.logger.warn('Desktop preview could not use a driver screenshot: %s', String(error))
         return undefined
-      }) })
+      }
+    }
+    this.windows.set(root.id, { id, userId: scope.primaryActorUserId, picture: signal => encoded ??= encode(signal) })
     this.ctx.emit('computer-use/activity', root.id)
   }
 

@@ -582,7 +582,13 @@ describePg('Gateway execution identities', () => {
     expect((await lease('view-start', { grantId })).status).toBe(403)
     expect((await lease('view-start', { grantId }, f.member)).status).toBe(403)
     expect(await lease('view-start', { grantId }, f.admin)).toMatchObject({ status: 200, body: { recorded: true } })
-    await f.call('desktop-confirm', { ...address, confirmed: false }, f.admin)
+    const revision = async () => (await pool.query<{ access_revision: string }>(
+      'SELECT access_revision::text FROM harness.organizations WHERE id=$1', [f.organizationId])).rows[0]!.access_revision
+    const before = await revision()
+    expect((await f.call('desktop-confirm', { ...address, confirmed: false }, f.admin)).status).toBe(200)
+    // Withdrawal is a single-feature gesture enforced by fresh confirmation reads; it must not
+    // invalidate access, since invalidation aborts every in-flight operation of the account.
+    expect(await revision()).toBe(before)
     expect((await lease('view-start', { grantId }, f.admin)).status).toBe(403)
     expect((await lease('view-end', { grantId, userId: f.admin.id, frames: 0 })).status).toBe(400)
     expect(await lease('view-end', { grantId, userId: f.admin.id, frames: 2 })).toMatchObject({ status: 200, body: { recorded: true } })
@@ -687,11 +693,10 @@ describePg('Gateway execution identities', () => {
     await policies.set(project, false, '1'); await policies.set(project, true, '2')
     expect((await authorize()).status).toBe(403)
     expect((await confirm()).status).toBe(200)
-    await f.accessMonitor.synchronize()
-    const invalidated = vi.fn(); cleanup.push(f.accessMonitor.subscribe(invalidated))
     expect((await f.call('desktop-confirm', { ...request, confirmed: false }, f.admin)).status).toBe(200)
-    await f.accessMonitor.synchronize()
-    expect(invalidated).toHaveBeenCalledWith({ userId: f.admin.id })
+    // Withdrawal is immediate because every authorization re-reads the confirmation rows, not
+    // because access invalidation propagates: invalidation aborts the account's in-flight
+    // operations, including the response to the withdrawal request itself.
     expect((await authorize()).status).toBe(403)
     await policies.set(user, false, '3')
     expect((await confirm()).status).toBe(403)

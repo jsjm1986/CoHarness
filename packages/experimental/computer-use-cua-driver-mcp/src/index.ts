@@ -35,6 +35,8 @@ export interface Config {
   preview: boolean
   /** Maximum width and height of a preview picture in pixels. */
   previewMaxEdgePx: number
+  /** Inclusive byte cap on a driver-reported capture file read back for a preview. */
+  previewMaxFileBytes: number
 }
 
 /** Validate executable options; the MCP client resolves connection defaults. */
@@ -52,6 +54,7 @@ export const Config: z<Partial<Config>, Config> = z.object({
   }),
   preview: z.boolean().default(false),
   previewMaxEdgePx: z.number().min(64).max(4096).step(1).default(1280),
+  previewMaxFileBytes: z.number().min(1).step(1).default(64 * 1024 * 1024),
 })
 
 /**
@@ -82,7 +85,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     })
     return
   }
-  const observed = config.preview ? new ObservedWindows(ctx, config.previewMaxEdgePx) : undefined
+  const observed = config.preview ? new ObservedWindows(ctx, config.previewMaxEdgePx, config.previewMaxFileBytes) : undefined
   ctx.on('mcp/tool-call', async (serverName, invocation, next) => {
     if (serverName !== 'cua-driver-mcp') return next()
     const result = await ctx.computerUse.run({ ...invocation.execution, signal: invocation.signal }, async (signal) => {

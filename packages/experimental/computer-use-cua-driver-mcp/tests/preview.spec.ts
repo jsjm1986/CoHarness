@@ -1,5 +1,5 @@
 /** Operator preview over a real stdio driver; the fixture never captures the host desktop. */
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, unlink, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,7 +18,7 @@ import * as Provider from '../src/index.ts'
 
 const driver = fileURLToPath(new URL('./fixtures/driver.mjs', import.meta.url))
 
-async function fixture(preview = true, rooted = true) {
+async function fixture(preview = true, rooted = true, overrides: Record<string, unknown> = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-cua-preview-'))
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose(); await rm(directory, { recursive: true, force: true }) })
@@ -39,12 +39,12 @@ async function fixture(preview = true, rooted = true) {
   } satisfies ComputerUseAuthorization)
   const announced: string[] = []
   ctx.on('computer-use/activity', (id) => { announced.push(id) })
-  await ctx.plugin(Provider, { desktopMode: 'enabled', command: process.execPath, args: [driver, directory], preview })
+  await ctx.plugin(Provider, { desktopMode: 'enabled', command: process.execPath, args: [driver, directory], preview, ...overrides })
   const call = (name: string, args: Record<string, unknown> = {}) => executeToolFixture(ctx,
     { name: 'mcp__cua-driver-mcp__' + name, callId: ToolCallId('call'), arguments: args, signal, agent: child })
   const user = { userId: 7, eligible: true, confirmed: true } as DesktopConfirmation
   const captures = async () => (await readFile(join(directory, 'driver.ndjson'), 'utf8')).split('\n').filter(line => line.includes('"event":"call"')).length
-  return { ctx, root, child, signal, scope, view, announced, call, user, captures,
+  return { ctx, root, child, signal, scope, view, announced, call, user, captures, directory,
     setActivity: (next: DesktopActivity | undefined) => { activity = next } }
 }
 
@@ -71,6 +71,17 @@ it('shows a picture without window names when the driver reports none', async ()
   const f = await fixture(), preview = f.ctx.computerUse.preview!
   await f.call('get_window_state', { window_id: 3 })
   expect(Object.keys((await preview.read(f.root, f.user, {}, f.signal))!.frame!).sort()).toEqual(['capturedAt', 'data', 'id', 'mediaType'])
+})
+
+it('shows the operator a screenshot the driver wrote to a file instead of returning inline', async () => {
+  const f = await fixture(), preview = f.ctx.computerUse.preview!
+  const file = join(f.directory, 'shot.png')
+  expect((await f.call('get_window_state', { window_id: 1, screenshot_out_file: file })).isError).toBe(false)
+  expect(f.announced).toEqual(['root'])
+  const frame = (await preview.read(f.root, f.user, {}, f.signal))?.frame
+  expect(frame).toMatchObject({ mediaType: 'image/webp', app: 'Viewer', title: 'Report' })
+  expect(Buffer.from(frame!.data, 'base64').subarray(8, 12).toString()).toBe('WEBP')
+  expect(await f.captures()).toBe(1)
 })
 
 it('ignores a driver result without a picture', async () => {
@@ -107,6 +118,51 @@ it('forgets the picture when the conversation releases the desktop', async () =>
   f.setActivity({ phase: 'held' })
   expect(await preview.read(f.root, f.user, {}, f.signal)).toEqual({})
   f.ctx.emit('computer-use/activity', SessionId('unrelated'))
+})
+
+it('degrades a capture file removed after the driver returned it', async () => {
+  const f = await fixture(), preview = f.ctx.computerUse.preview!
+  const file = join(f.directory, 'shot.png')
+  await f.call('get_window_state', { window_id: 1, screenshot_out_file: file })
+  expect(f.announced).toEqual(['root'])
+  await unlink(file)
+  expect(await preview.read(f.root, f.user, {}, f.signal)).toEqual({})
+})
+
+it('degrades a capture path replaced by a directory after the driver returned it', async () => {
+  const f = await fixture(), preview = f.ctx.computerUse.preview!
+  const file = join(f.directory, 'shot.png')
+  await f.call('get_window_state', { window_id: 1, screenshot_out_file: file })
+  await unlink(file)
+  await mkdir(file)
+  expect(await preview.read(f.root, f.user, {}, f.signal)).toEqual({})
+})
+
+it('degrades a capture file beyond the byte budget', async () => {
+  const f = await fixture(true, true, { previewMaxFileBytes: 8 }), preview = f.ctx.computerUse.preview!
+  const file = join(f.directory, 'shot.png')
+  await f.call('get_window_state', { window_id: 1, screenshot_out_file: file })
+  expect(f.announced).toEqual(['root'])
+  expect(await preview.read(f.root, f.user, {}, f.signal)).toEqual({})
+})
+
+it('degrades a capture file rewritten after the driver returned it', async () => {
+  const f = await fixture(), preview = f.ctx.computerUse.preview!
+  const file = join(f.directory, 'shot.png')
+  await f.call('get_window_state', { window_id: 1, screenshot_out_file: file })
+  expect(f.announced).toEqual(['root'])
+  const later = new Date(Date.now() + 60_000)
+  await utimes(file, later, later)
+  expect(await preview.read(f.root, f.user, {}, f.signal)).toEqual({})
+})
+
+it('degrades the file read when the operator request is already aborted', async () => {
+  const f = await fixture(), preview = f.ctx.computerUse.preview!
+  const file = join(f.directory, 'shot.png')
+  await f.call('get_window_state', { window_id: 1, screenshot_out_file: file })
+  const controller = new AbortController()
+  controller.abort()
+  expect(await preview.read(f.root, f.user, {}, controller.signal)).toEqual({})
 })
 
 it('ignores full-display captures, unverified operators and undecodable pictures', async () => {

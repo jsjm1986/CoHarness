@@ -940,9 +940,12 @@ export class GatewayExecutionIdentity {
       const actor = await this.principalActor(client, subject, sessionId, principal)
       const coordinates = [...scope(subject, sessionId), nodeId, subject.generation, desktop, actor]
       if (!request.confirmed) {
+        // Withdrawal is enforced by the fresh confirmation reads in authorizeDesktop and every
+        // lease heartbeat, so it must not invalidate the user's access: access invalidation
+        // aborts every in-flight operation of the account, including the response to this very
+        // request and unrelated event streams that still reflect a fully authorized user.
         await subject.storage.db.query(`DELETE FROM ${subject.storage.schema}.desktop_session_confirmations WHERE ${SESSION_SCOPE}
           AND node_id=$6 AND generation=$7 AND desktop=$8 AND user_id=$9`, coordinates)
-        await client.query('SELECT harness.invalidate_access($1,$2::jsonb)', [subject.organizationId, JSON.stringify({ userId: principal.user.id })])
         return
       }
       await eligibleActors(this.nodeId, client, subject, sessionId, [actor], 'desktop')
