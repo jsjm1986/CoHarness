@@ -2,8 +2,13 @@
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import css from './AppDownloadRow.module.css'
 
-/** Release page hosting the signed desktop and mobile builds for every deployment. */
-const RELEASES_URL = 'https://github.com/jsjm1986/CoHarness/releases'
+/**
+ * Release page hosting the signed desktop and mobile builds for every deployment.
+ * The query filter keeps server releases out of the list: the repository publishes
+ * both coharness-v* server bundles and desktop-v* application builds, and the
+ * desktop titles and tags are the ones containing the word desktop.
+ */
+const RELEASES_URL = 'https://github.com/jsjm1986/CoHarness/releases?q=desktop&expanded=true'
 
 /**
  * Render the application-download row: desktop shells for macOS, Windows, and Linux,
