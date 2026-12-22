@@ -165,6 +165,7 @@ describe('Remote event Host source', () => {
     const stream = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
     const cases: readonly (readonly [string, readonly unknown[], string])[] = [
       ['agent-preset/selected', ['s-selected', 'preset-1'], 's-selected'],
+      ['computer-use/activity', ['s-desktop'], 's-desktop'],
       ['goal/activation-changed', [{ sessionId: 's-goal', goal: {} }], 's-goal'],
       ['cordis/request-run', [{ agentId: 's-run' }], 's-run'],
       ['cordis/inspect-query', [{ agentId: 's-query' }], 's-query'],

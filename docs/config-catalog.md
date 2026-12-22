@@ -1112,7 +1112,7 @@ export interface Config {
 
 - `inject`: `computerUse` · `tools`
 - `refs`: [`McpClient`](../packages/mcp/mcp-client/src/index.ts)
-- `source`: [`packages/experimental/computer-use-cua-driver-mcp/src/index.ts:22`](../packages/experimental/computer-use-cua-driver-mcp/src/index.ts)
+- `source`: [`packages/experimental/computer-use-cua-driver-mcp/src/index.ts:23`](../packages/experimental/computer-use-cua-driver-mcp/src/index.ts)
 
 ```ts config-catalog
 /** Installed executable and MCP connection overrides. */
@@ -1127,6 +1127,10 @@ export interface Config {
   toolCallTimeoutMs?: number
   /** Reconnection overrides; defaults to the MCP client's policy. */
   reconnect: McpClient.ReconnectConfig
+  /** Offer the operator the window screenshots that the Agent observes; requires a managed desktop policy. */
+  preview: boolean
+  /** Maximum width and height of a preview picture in pixels. */
+  previewMaxEdgePx: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp -->
@@ -2069,6 +2073,10 @@ export interface Config {
   desktopPollMs?: number
   /** Maximum wait for desktop lease cleanup, in milliseconds. */
   desktopCleanupMs?: number
+  /** Time without a desktop operation before the lease is released, in milliseconds. */
+  desktopIdleMs?: number
+  /** Maximum time a desktop operation waits for a participant to apply, in milliseconds. */
+  desktopApplicationWaitMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gateway-execution -->

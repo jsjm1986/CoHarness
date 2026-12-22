@@ -52,6 +52,9 @@
       "path": "../../interaction/commands"
     },
     {
+      "path": "../../computer-use/computer-use"
+    },
+    {
       "path": "../../interaction/permission-presets"
     },
     {

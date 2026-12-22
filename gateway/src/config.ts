@@ -320,6 +320,8 @@ export interface GatewayConfig {
   desktopDriverCommand?: string
   /** Driver argv replacing the default `mcp` arguments (HGW_DESKTOP_DRIVER_ARGS, JSON string array). */
   desktopDriverArgs?: string[]
+  /** Show the operator the window screenshots their Agent observes through the MCP driver (HGW_DESKTOP_PREVIEW). */
+  desktopPreview: boolean
   /** Resident steward space provisioning and launch identity (HGW_STEWARD_*). */
   steward: StewardSpaceConfig
   /** Human-facing project progress digest gates and model-call bounds (HGW_PROGRESS_*). */
@@ -950,6 +952,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
       env.HGW_DESKTOP_QUEUE_TTL_MS, DEFAULT_DESKTOP_COORDINATOR_CONFIG.queueTtlMs, 'HGW_DESKTOP_QUEUE_TTL_MS'),
     queueCapacity: positiveSafeInteger(
       env.HGW_DESKTOP_QUEUE_CAPACITY, DEFAULT_DESKTOP_COORDINATOR_CONFIG.queueCapacity, 'HGW_DESKTOP_QUEUE_CAPACITY'),
+    idleTtlMs: timerDelay(env.HGW_DESKTOP_IDLE_TTL_MS, DEFAULT_DESKTOP_COORDINATOR_CONFIG.idleTtlMs, 'HGW_DESKTOP_IDLE_TTL_MS'),
   }
   const desktopId = env.HGW_DESKTOP_ID?.trim()
   if (desktopId !== undefined && (desktopId === '' || desktopId.length > 256 || /[\u0000-\u001f\u007f]/u.test(desktopId))) {
@@ -986,6 +989,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     throw new Error('HGW_DESKTOP_DRIVER_COMMAND must be a non-empty executable name or path without control characters')
   }
   const desktopDriverArgs = env.HGW_DESKTOP_DRIVER_ARGS === undefined ? undefined : parseDesktopDriverArgs(env.HGW_DESKTOP_DRIVER_ARGS)
+  if (env.HGW_DESKTOP_PREVIEW !== undefined && !['on', 'off'].includes(env.HGW_DESKTOP_PREVIEW)) {
+    throw new Error('HGW_DESKTOP_PREVIEW must be on or off')
+  }
   const stewardEnabled = env.HGW_STEWARD === 'on'
   const stewardRoot = normalizedAbsolutePath(env.HGW_STEWARD_ROOT ?? join(homedir(), 'harness-steward'))
   const stewardWorkspacePath = normalizedAbsolutePath(env.HGW_STEWARD_WORKSPACE ?? join(stewardRoot, 'workspace'))
@@ -1243,6 +1249,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     desktopDriverPackage,
     desktopDriverCommand,
     desktopDriverArgs,
+    desktopPreview: env.HGW_DESKTOP_PREVIEW === 'on',
     steward: {
       enabled: stewardEnabled,
       ...(env.HGW_STEWARD_RESCUE_URLS === undefined && env.HGW_STEWARD_RESCUE_CONSOLE_URL === undefined

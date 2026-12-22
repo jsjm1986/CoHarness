@@ -55,6 +55,7 @@
       "@deepseek-ai/dsh-experimental-browser-use-stagehand-native": ["./packages/experimental/browser-use-stagehand-native/src/index.ts"],
       "@deepseek-ai/dsh-experimental-browser-use-runtime/mcp": ["./packages/experimental/browser-use-runtime/src/mcp.ts"],
       "@deepseek-ai/dsh-computer-use": ["./packages/computer-use/computer-use/src/index.ts"],
+      "@deepseek-ai/dsh-computer-use/frame": ["./packages/computer-use/computer-use/src/frame.ts"],
       "@deepseek-ai/dsh-computer-use/types": ["./packages/computer-use/computer-use/src/types.ts"],
       "@deepseek-ai/dsh-computer-use/brand": ["./packages/computer-use/computer-use/src/brand.ts"],
       "@deepseek-ai/dsh-experimental-client-ui-claude-code-mods": ["./packages/experimental/client-ui-claude-code-mods/src/index.ts"],

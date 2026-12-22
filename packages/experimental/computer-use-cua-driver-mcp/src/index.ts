@@ -10,6 +10,7 @@ import { ComputerUseProviderName } from '@deepseek-ai/dsh-computer-use/brand'
 import * as McpClient from '@deepseek-ai/dsh-mcp-client'
 import { inspectDesktopEnvironment } from '@deepseek-ai/dsh-native-command'
 import type {} from '@deepseek-ai/dsh-computer-use'
+import { ObservedWindows } from './preview.ts'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 
 /** Cordis plugin identity for the installed Cua Driver provider. */
@@ -30,6 +31,10 @@ export interface Config {
   toolCallTimeoutMs?: number
   /** Reconnection overrides; defaults to the MCP client's policy. */
   reconnect: McpClient.ReconnectConfig
+  /** Offer the operator the window screenshots that the Agent observes; requires a managed desktop policy. */
+  preview: boolean
+  /** Maximum width and height of a preview picture in pixels. */
+  previewMaxEdgePx: number
 }
 
 /** Validate executable options; the MCP client resolves connection defaults. */
@@ -45,6 +50,8 @@ export const Config: z<Partial<Config>, Config> = z.object({
     maxDelayMs: z.number().min(1),
     maxAttempts: z.number().min(1).step(1),
   }),
+  preview: z.boolean().default(false),
+  previewMaxEdgePx: z.number().min(64).max(4096).step(1).default(1280),
 })
 
 /**
@@ -75,13 +82,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     })
     return
   }
+  const observed = config.preview ? new ObservedWindows(ctx, config.previewMaxEdgePx) : undefined
   ctx.on('mcp/tool-call', async (serverName, invocation, next) => {
     if (serverName !== 'cua-driver-mcp') return next()
-    return ctx.computerUse.run({ ...invocation.execution, signal: invocation.signal }, async (signal) => {
+    const result = await ctx.computerUse.run({ ...invocation.execution, signal: invocation.signal }, async (signal) => {
       const previous = invocation.signal
       invocation.signal = signal
       try { return await next() } finally { invocation.signal = previous }
     })
+    observed?.observe(invocation.execution.agent, invocation.tool, result)
+    return result
   })
   const connection = McpClient.Config({
     command: config.command,
@@ -94,7 +104,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   })
   let child!: Fiber
   ctx.effect(function* () {
-    yield ctx.computerUse.register(ComputerUseProviderName('cua-driver-mcp'))
+    yield ctx.computerUse.register(ComputerUseProviderName('cua-driver-mcp'), observed === undefined ? {} : { preview: observed })
     child = ctx.plugin(McpClient, connection)
     yield () => {
       // Cordis disposal settles even when the MCP client retains a process range.

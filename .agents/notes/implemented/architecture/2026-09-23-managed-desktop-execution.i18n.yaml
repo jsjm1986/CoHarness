@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-23-managed-desktop-execution.md
 document:
-  en: 5d2cfc539bf6337570db2c247c456ebff25934c7
-  zh: ea72d4cb2ef355e134ddf6988dc74a09031a23be
+  en: 600ea0562bb1e6449e02ce7eb9be679a71262c4b
+  zh: a94d866b4c79da436f3e71d5b76ef33e80ce5e9b
 /agent-note-enforce-deployment-authority-before-desktop-driver-calls:
   en: a770c851388c3b39
   zh: e6729c81215614ca
@@ -18,8 +18,8 @@ document:
   en: addc6f66bf215900
   zh: ba9a3807fee87da5
 /agent-note-enforce-deployment-authority-before-desktop-driver-calls/related-decisions:
-  en: a54675a0efbc325e
-  zh: d47a6ad7b4954b32
+  en: 5e03ab6ea897358f
+  zh: 4171fe7a8108425e
 /agent-note-enforce-deployment-authority-before-desktop-driver-calls/consequences:
-  en: 22f9190f65ce728d
-  zh: 78cffd61e28d0c8c
+  en: 7339503e1582baa0
+  zh: b128492bd427fb0a

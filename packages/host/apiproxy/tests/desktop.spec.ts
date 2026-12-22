@@ -15,7 +15,7 @@ async function fixture() {
   const ctx = new Context(), id = SessionId('pane'), agent = { id } as Agent
   const value = {
     rootSessionId: SessionId('root'), nodeId: 'node', desktop: 'screen', userId: 3, eligible: true, confirmed: false,
-    occupancy: { available: true, inUse: false, heldByThisSession: false, queued: 0 },
+    occupancy: { available: true, inUse: false, heldByThisSession: false, queued: 0 }, idleTtlMs: 1_800_000,
   }
   const read = vi.fn(async () => value), set = vi.fn(async () => ({ ...value, confirmed: true }))
   const forbidden: RpcError = { code: 'collaboration-forbidden', message: 'denied', details: { action: 'write', reason: 'forbidden', sessionId: id } }
@@ -175,7 +175,7 @@ it('omits unavailable previews and clears the withdrawing operator’s selection
   f.read.mockResolvedValue(user)
   expect((await f.client.desktop.status({ sessionId: f.id, capturePreview: true })).result)
     .toEqual({ ok: true, value: user })
-  expect(read).toHaveBeenCalledExactlyOnceWith(f.agent, user, true, expect.any(AbortSignal))
+  expect(read).toHaveBeenCalledExactlyOnceWith(f.agent, user, {}, expect.any(AbortSignal))
   expect(clear).not.toHaveBeenCalled()
   f.set.mockResolvedValue(f.value)
   const target = { sessionId: f.id, rootSessionId: user.rootSessionId, nodeId: user.nodeId, desktop: user.desktop, confirmed: false }
@@ -186,17 +186,21 @@ it('omits unavailable previews and clears the withdrawing operator’s selection
 it('strips frames on reads and rechecks the interactive operator after authorized capture', async () => {
   const f = await fixture()
   await f.ctx.plugin(ComputerUseRegistry)
-  const read = vi.fn(async () => ({ intervalMs: 500, png: 'YWJj' })), clear = vi.fn()
+  const frame = { id: 'frame-2', mediaType: 'image/webp' as const, data: 'YWJj', capturedAt: 1, app: 'Viewer' }
+  const read = vi.fn(async () => ({ intervalMs: 500, frame })), clear = vi.fn()
   f.ctx.computerUse.register(ComputerUseProviderName('preview'), { preview: { read, clear } })
-  const payload = { sessionId: f.id, capturePreview: true as const }
+  const payload = { sessionId: f.id, capturePreview: true as const, afterFrame: 'frame-1' }
   expect((await f.client.desktop.status(payload)).result).toEqual({ ok: true, value: f.value })
   expect(read).not.toHaveBeenCalled()
   const user = { ...f.value, confirmed: true }
   f.read.mockResolvedValue(user)
   expect((await f.client.desktop.status({ sessionId: f.id })).result)
     .toEqual({ ok: true, value: { ...user, preview: { intervalMs: 500 } } })
+  read.mockResolvedValueOnce({ frame } as never)
+  expect((await f.client.desktop.status({ sessionId: f.id })).result).toEqual({ ok: true, value: { ...user, preview: {} } })
   expect((await f.client.desktop.status(payload)).result)
-    .toEqual({ ok: true, value: { ...user, preview: { intervalMs: 500, png: 'YWJj' } } })
+    .toEqual({ ok: true, value: { ...user, preview: { intervalMs: 500, frame } } })
+  expect(read).toHaveBeenLastCalledWith(f.agent, user, { after: 'frame-1' }, expect.any(AbortSignal))
   f.read.mockResolvedValueOnce(user).mockResolvedValueOnce({ ...user, confirmed: false })
   expect((await f.client.desktop.status(payload)).result.ok).toBe(false)
   expect(clear).toHaveBeenLastCalledWith(f.agent, user.userId)
@@ -204,4 +208,16 @@ it('strips frames on reads and rechecks the interactive operator after authorize
   expect((await f.client.desktop.status(payload)).result.ok).toBe(false)
   f.authorize.mockResolvedValueOnce({ error: f.forbidden })
   expect((await f.client.desktop.status(payload)).result).toEqual({ ok: false, error: f.forbidden })
+})
+
+it('reports the live phase to the reading account and omits it outside a desktop workflow', async () => {
+  const f = await fixture()
+  const activity = vi.fn<NonNullable<ComputerUseAuthorization['activity']>>(() => ({ phase: 'waiting', position: 2 }))
+  f.ctx.set('computerUseAuthorization', { run: async (_execution, operation) => operation(new AbortController().signal),
+    confirmation: { read: f.read, set: f.set }, activity } satisfies ComputerUseAuthorization)
+  expect((await f.client.desktop.status({ sessionId: f.id })).result)
+    .toEqual({ ok: true, value: { ...f.value, activity: { phase: 'waiting', position: 2 } } })
+  expect(activity).toHaveBeenCalledWith(f.agent, 3)
+  activity.mockReturnValue(undefined)
+  expect((await f.client.desktop.status({ sessionId: f.id })).result).toEqual({ ok: true, value: f.value })
 })

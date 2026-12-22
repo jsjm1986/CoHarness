@@ -9,7 +9,7 @@ import { transaction, type Queryable } from './postgres/database.ts'
 import type { ConversationHeader } from './postgres/conversation-repository.ts'
 import { publicNumber } from './postgres/runtime-context.ts'
 import type { GatewayPrincipalClaims } from './principal.ts'
-import type { DesktopHolder } from './desktop-coordinator.ts'
+import { DEFAULT_DESKTOP_COORDINATOR_CONFIG, type DesktopHolder } from './desktop-coordinator.ts'
 import type { RuntimeCredentialSubject } from './runtime-api.ts'
 import type { RuntimeId } from './runtime-catalog.ts'
 import { getProjectContentBinding, NodeContentUnavailable, type NodeContentStore } from './node-content-store.ts'
@@ -17,7 +17,9 @@ import { recordExecutionInputServerTime } from './operation-timing.ts'
 
 /** A refused execution identity request, without database or credential details. */
 export class ExecutionIdentityError extends Error {
-  constructor(readonly status: 400 | 403 | 404 | 409 | 503, message: string) {
+  constructor(readonly status: 400 | 403 | 404 | 409 | 503, message: string,
+    /** Refusal the caller can resolve with a specific human action. */
+    readonly reason?: 'desktop-application-required') {
     super(message)
     this.name = 'ExecutionIdentityError'
   }
@@ -523,9 +525,12 @@ export class GatewayExecutionIdentity {
   /**
    * @param pool - organization records and execution ownership.
    * @param nodeId - server-owned computer for use permission and capability qualification.
+   * @param nodeContent - node-local Session records, where installed.
+   * @param desktopIdleMs - time without a desktop operation before an application expires.
    */
   constructor(private readonly pool: Pool, private readonly nodeId: string,
-    private readonly nodeContent?: Pick<NodeContentStore, 'read' | 'write'>) {}
+    private readonly nodeContent?: Pick<NodeContentStore, 'read' | 'write'>,
+    private readonly desktopIdleMs = DEFAULT_DESKTOP_COORDINATOR_CONFIG.idleTtlMs) {}
 
   /** Check local immutable execution and authorization receipts for the Runtime handler's installed content store. */
   async verifyNodeContent(input:NodeContentCheckInput):Promise<void>{
@@ -969,7 +974,7 @@ export class GatewayExecutionIdentity {
       await this.session(client, subject, sessionId)
       const actor = await this.principalActor(client, subject, sessionId, principal)
       const occupancy = await this.desktopOccupancy(client, subject, nodeId, desktop, sessionId)
-      const base = { rootSessionId: sessionId, nodeId, desktop, userId: principal.user.id, occupancy }
+      const base = { rootSessionId: sessionId, nodeId, desktop, userId: principal.user.id, occupancy, idleTtlMs: this.desktopIdleMs }
       try {
         await eligibleActors(this.nodeId, client, subject, sessionId, [actor], 'desktop')
       } catch (error) {
@@ -1010,9 +1015,10 @@ export class GatewayExecutionIdentity {
    * @param subject - authenticated runtime, including its current generation.
    * @param nodeId - current Gateway node; caller-supplied node identities are not accepted.
    * @param value - Session and desktop selected by the actual driver.
+   * @param active - whether a driver operation is running or requested; only activity postpones expiry.
    * @returns canonical participants only when every confirmation remains current.
    */
-  async authorizeDesktop(subject: RuntimeCredentialSubject, nodeId: string, value: unknown): Promise<ExecutionIdentityState> {
+  async authorizeDesktop(subject: RuntimeCredentialSubject, nodeId: string, value: unknown, active = false): Promise<ExecutionIdentityState> {
     const { sessionId, desktop, owners, scopeId } = desktopRequest(value)
     return this.inRuntime(subject, async (client, subject) => {
       const state = await this.session(client, subject, sessionId)
@@ -1024,10 +1030,25 @@ export class GatewayExecutionIdentity {
       }
       await eligibleActors(this.nodeId, client, subject, sessionId, actors, 'desktop')
       const { rootSessionId: confirmationSessionId } = await this.desktopRoot(client, subject, sessionId, state, owners)
+      if (active) await this.renewDesktopApplications(subject, confirmationSessionId, nodeId, desktop, actors)
       const confirmed = await this.confirmedDesktopActors(client, subject, confirmationSessionId, nodeId, desktop, actors)
-      if (confirmed !== actors.length) throw new ExecutionIdentityError(403, 'each execution actor must confirm this Session and desktop again')
+      if (confirmed !== actors.length) {
+        throw new ExecutionIdentityError(403, 'each execution actor must confirm this Session and desktop again', 'desktop-application-required')
+      }
       return execution === undefined ? this.state(client, subject, state) : this.scopeState(client, subject, execution)
     })
+  }
+
+  /**
+   * Postpone expiry of applications that are still current. The update precedes the
+   * shared locks taken by the confirmation read, so concurrent checks cannot deadlock.
+   */
+  private async renewDesktopApplications(subject: ExecutionRuntimeSubject, sessionId: string, nodeId: string,
+    desktop: string, actors: string[]): Promise<void> {
+    await subject.storage.db.query(`UPDATE ${subject.storage.schema}.desktop_session_confirmations SET confirmed_at=now()
+      WHERE ${SESSION_SCOPE} AND node_id=$6 AND generation=$7 AND desktop=$8 AND user_id=ANY($9::uuid[])
+        AND confirmed_at>now()-$10*interval '1 millisecond' AND confirmed_at<now()-interval '10 seconds'`,
+    [...scope(subject, sessionId), nodeId, subject.generation, desktop, actors, this.desktopIdleMs])
   }
 
   private async confirmedDesktopActors(client: PoolClient, subject: ExecutionRuntimeSubject, sessionId: string,
@@ -1035,8 +1056,9 @@ export class GatewayExecutionIdentity {
     if (subject.storage.schema === 'node_content') {
       const local = await subject.storage.db.query<{ user_id: string; user_revision: string; project_revision: string }>(`SELECT user_id,
         user_policy_revision::text user_revision,project_policy_revision::text project_revision FROM node_content.desktop_session_confirmations
-        WHERE ${SESSION_SCOPE} AND node_id=$6 AND generation=$7 AND desktop=$8 AND user_id=ANY($9::uuid[]) FOR SHARE`,
-      [...scope(subject, sessionId), nodeId, subject.generation, desktop, actors])
+        WHERE ${SESSION_SCOPE} AND node_id=$6 AND generation=$7 AND desktop=$8 AND user_id=ANY($9::uuid[])
+          AND confirmed_at>now()-$10*interval '1 millisecond' FOR SHARE`,
+      [...scope(subject, sessionId), nodeId, subject.generation, desktop, actors, this.desktopIdleMs])
       if (local.rows.length === 0) return 0
       const valid = await client.query(`SELECT u.user_id FROM jsonb_to_recordset($4::jsonb) r(user_id uuid,user_revision bigint,project_revision bigint)
         JOIN harness.desktop_access_policies u ON u.organization_id=$1 AND u.node_id=$2 AND u.user_id=r.user_id
@@ -1052,8 +1074,9 @@ export class GatewayExecutionIdentity {
         LEFT JOIN harness.desktop_access_policies p ON p.organization_id=c.organization_id AND p.project_id=$10 AND p.node_id=c.node_id
         WHERE c.organization_id=$1 AND c.runtime_kind=$2 AND c.runtime_public_id=$3 AND c.session_id=$4
           AND c.runtime_id=$5 AND c.node_id=$6 AND c.generation=$7 AND c.desktop=$8 AND c.user_id=ANY($9::uuid[])
+          AND c.confirmed_at>now()-$11*interval '1 millisecond'
           AND (CASE WHEN c.runtime_kind='project' THEN p.enabled AND p.revision=c.project_policy_revision ELSE c.project_policy_revision=0 END)
-        FOR SHARE OF c`, [...scope(subject, sessionId), nodeId, subject.generation, desktop, actors, subject.projectInternalId ?? null])
+        FOR SHARE OF c`, [...scope(subject, sessionId), nodeId, subject.generation, desktop, actors, subject.projectInternalId ?? null, this.desktopIdleMs])
     return confirmations.rows.length
   }
 

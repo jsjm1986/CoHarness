@@ -318,7 +318,7 @@ const userPreferences = new PostgresAccountPreferencesService(context, cfg)
 const contentVolume = new NodeContentConnection(cfg, context)
 const nodeProjects = new NodeProjectMetadata(context, contentVolume)
 const nodeFiles = new NodeProjectFiles(cfg,context,contentVolume,createNodePluginProofs(effectiveEnvironment.HGW_NODE_PLUGIN_PROOFS_FILE,cfg.runtimeRequestTimeoutMs))
-const executionIdentity = new GatewayExecutionIdentity(context.pool,context.nodeId,contentVolume)
+const executionIdentity = new GatewayExecutionIdentity(context.pool,context.nodeId,contentVolume,cfg.desktop.idleTtlMs)
 const projects = new PostgresProjectService(context, cfg, context.nodeId, {metadata:nodeProjects,
   ...(cfg.nodeContent ? {requirePhysical:true,publication:()=>publication,ready:()=>contentVolume.ready()} : {})})
 const audit = new PostgresAuditService(context)

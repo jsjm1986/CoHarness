@@ -117,29 +117,32 @@ async function previewFixture() {
   ctx.provide('executionAuthority', authority as ExecutionAuthority)
   ctx.provide('computerUseAuthorization', {
     run: (call, operation) => operation(call.signal),
-    preview: (_agent, lease, operation) => operation(lease),
+    preview: (_agent, _viewer, lease, operation) => operation(lease),
   })
   await ctx.plugin(provider, { ...options, preview: true })
   const user = { confirmed: true, eligible: true, userId: 7, nodeId: 'n', desktop: 'd', rootSessionId: agent.id,
-    occupancy: { available: true, inUse: false, heldByThisSession: false, queued: 0 } }
+    occupancy: { available: true, inUse: false, heldByThisSession: false, queued: 0 }, idleTtlMs: 1_800_000 }
   const preview = ctx.computerUse.preview
   if (!preview) throw new Error('Missing window preview')
   return { agent, signal, requests, execute, scope, user, preview, data, captureSession }
 }
 
-it('gives only the confirmed operator a transient frame under a fresh lease and drops the selection on scope changes', async () => {
+it('gives only the confirmed operator a transient frame and drops the selection on scope changes', async () => {
   const { agent, signal, requests, execute, scope, user, preview } = await previewFixture()
   const result = await execute({ ...target, method: 'getState' })
   expect(result.isError).toBe(false)
   expect(JSON.stringify(result)).not.toContain(png)
-  expect(await preview.read(agent, { ...user, userId: 8 }, true, signal)).toBeUndefined()
-  expect(await preview.read(agent, { ...user, confirmed: false }, true, signal)).toBeUndefined()
-  expect(await preview.read(agent, user, false, signal)).toEqual({ intervalMs: 750 })
+  expect(await preview.read(agent, { ...user, userId: 8 }, {}, signal)).toBeUndefined()
+  expect(await preview.read(agent, { ...user, confirmed: false }, {}, signal)).toBeUndefined()
+  expect(await preview.read(agent, user, undefined, signal)).toEqual({ intervalMs: 750 })
   expect(requests.some(row => row.method === 'screenshot')).toBe(false)
-  expect(await preview.read(agent, user, true, signal)).toEqual({ intervalMs: 750, png })
-  expect(await preview.read(agent, user, true, signal)).toEqual({ intervalMs: 750 })
+  const shown = (await preview.read(agent, user, {}, signal))?.frame
+  expect(shown).toMatchObject({ mediaType: 'image/png', data: png, app: target.application })
+  expect(shown?.id).toEqual(expect.any(String))
+  expect(shown?.capturedAt).toEqual(expect.any(Number))
+  expect(await preview.read(agent, user, {}, signal)).toEqual({ intervalMs: 750 })
   scope.scopeId = 'next' as ExecutionScopeId
-  expect(await preview.read(agent, user, true, signal)).toBeUndefined()
+  expect(await preview.read(agent, user, {}, signal)).toBeUndefined()
   expect(requests.filter(row => row.method === 'screenshot')).toHaveLength(1)
 })
 
@@ -218,11 +221,11 @@ it('only clears the selected operator and refuses a frame for another window', a
   const { agent, signal, execute, user, preview, data } = await previewFixture()
   await execute({ ...target, method: 'getState' })
   preview.clear(agent, 8)
-  expect(await preview.read(agent, user, false, signal)).toEqual({ intervalMs: 750 })
+  expect(await preview.read(agent, user, undefined, signal)).toEqual({ intervalMs: 750 })
   data.screenshot = { windowId: '5', mimeType: 'image/png', data: png }
-  await expect(preview.read(agent, user, true, signal)).rejects.toThrow('Invalid window preview')
+  await expect(preview.read(agent, user, {}, signal)).rejects.toThrow('Invalid window preview')
   preview.clear(agent, user.userId)
-  expect(await preview.read(agent, user, false, signal)).toBeUndefined()
+  expect(await preview.read(agent, user, undefined, signal)).toBeUndefined()
 })
 
 it('rechecks authority at lease admission and again before returning the frame', async () => {
@@ -230,10 +233,10 @@ it('rechecks authority at lease admission and again before returning the frame',
   const revoked = { ...scope, primaryActorUserId: 8 }
   await execute({ ...target, method: 'getState' })
   captureSession.mockResolvedValueOnce(scope).mockResolvedValueOnce(revoked)
-  await expect(preview.read(agent, user, true, signal)).rejects.toThrow('Window preview expired')
+  await expect(preview.read(agent, user, {}, signal)).rejects.toThrow('Window preview expired')
   expect(requests.some(row => row.method === 'screenshot')).toBe(false)
   await execute({ ...target, method: 'getState' })
   captureSession.mockResolvedValueOnce(scope).mockResolvedValueOnce(scope).mockResolvedValueOnce(revoked)
-  expect(await preview.read(agent, user, true, signal)).toBeUndefined()
+  expect(await preview.read(agent, user, {}, signal)).toBeUndefined()
   expect(requests.filter(row => row.method === 'screenshot')).toHaveLength(1)
 })

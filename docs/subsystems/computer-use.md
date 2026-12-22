@@ -23,7 +23,9 @@ A provider retains its registration while it shuts down its tools and owned reso
 
 One registered provider does not reserve a desktop for a Session. Callers coordinate complete observe, act, and verify workflows across Sessions and separate DSH processes. A cancelled call cannot undo input that the desktop already received. Gateway runtimes mount a provider only when the node declares an interactive desktop ([managed desktop](../../gateway/deploy/README.md)); managed operations then require an active desktop policy and a live Agent, missing policy fails closed, while independent local compositions retain operator authority. The policy cancellation reaches the driver and prevents late results from being published.
 
-The optional confirmation controller on `computerUseAuthorization` handles current-user reads and explicit gestures through the [Session API](../../packages/host/apiproxy/README.md). The [Gateway execution provider](../../packages/context/gateway-execution/README.md) owns live-root inheritance, qualification checks and root workflow leases. Browser consumers import the confirmation value from `dsh-computer-use/types` without Host service declarations.
+The optional confirmation controller on `computerUseAuthorization` handles current-user reads and explicit gestures through the [Session API](../../packages/host/apiproxy/README.md). The gesture records an application rather than reserving the desktop: the first driver operation acquires the lease, competing conversations queue in arrival order, and an unused application expires after the deployment's idle TTL. The [Gateway execution provider](../../packages/context/gateway-execution/README.md) owns live-root inheritance, qualification checks and root workflow leases, and announces each root's application, queue position or hold through `computer-use/activity`. Browser consumers import the confirmation value from `dsh-computer-use/types` without Host service declarations.
+
+When a deployment enables preview, the account that started the task watches the window frames the Agent already observed, in a floating window that follows the conversation's desktop activity: it offers the application while the Agent waits for one, shows the queue position while waiting, and shows the picture while held. Frames never enter Session history or storage, viewing is audited once per workflow per viewer, and other participants see the occupancy without a picture.
 
 Deployments can publish a separate `computerUseEnvironment` limitation without reserving a provider. A configured provider owns its actual availability; the environment fallback is informational. The [computer-use package](../../packages/computer-use/computer-use/README.md) defines the shared lookup used by driver execution and Host metadata.
 
@@ -80,13 +82,30 @@ The desktop policy owns authorization and the lease for the complete driver call
 
 ```ts cordis-catalog
 /**
- * Hold the same desktop lease during an interactive preview frame.
- * @param agent - live session that selected the window.
+ * Deliver one frame while the conversation already holds the desktop. Viewing neither
+ * requests nor extends the lease, and a failed or abandoned view leaves the workflow running.
+ * @param agent - live member of the conversation being watched.
+ * @param viewer - account whose viewing is recorded.
  * @param signal - lifetime of the authorized request.
- * @param operation - read one window under policy cancellation.
- * @returns the frame only while the lease remains valid.
+ * @param operation - read one window; its signal also carries lease loss.
+ * @returns the frame, or undefined when there is none or the conversation no longer holds the desktop.
  */
-preview?<T>(agent: Agent, signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T>): Promise<T>
+preview?<T>(agent: Agent, viewer: number, signal: AbortSignal, operation: (signal: AbortSignal) => Promise<T | undefined>): Promise<T | undefined>
+
+/**
+ * Resolve the conversation whose application and lease cover an Agent.
+ * @param agent - live root or descendant.
+ * @returns the root that owns desktop state.
+ */
+root?(agent: Agent): Agent
+
+/**
+ * Read the conversation's desktop phase without contacting the coordinator.
+ * @param agent - live root or descendant.
+ * @param userId - reading account; a request for an application is shown only to its participants.
+ * @returns the phase, or undefined while the desktop is neither requested nor held.
+ */
+activity?(agent: Agent, userId: number): DesktopActivity | undefined
 
 /**
  * Verify the actual actor, then hold desktop authority until the call settles.
@@ -108,4 +127,28 @@ Source: [`packages/computer-use/computer-use/src/index.ts`](../../packages/compu
 A known limitation used only while no desktop provider is registered.
 
 Source: [`packages/computer-use/computer-use/src/index.ts`](../../packages/computer-use/computer-use/src/index.ts)
+
+<a id="computer-use-events"></a>
+
+### `computer-use/*` events
+
+<a id="computer-useactivity--emit"></a>
+
+#### `computer-use/activity` — emit
+
+A conversation's desktop phase or window picture changed. Readers fetch the current state under their own authority; the event carries no desktop data.
+
+```ts cordis-catalog
+/**
+ * A conversation's desktop phase or window picture changed. Readers fetch the
+ * current state under their own authority; the event carries no desktop data.
+ * @mode emit
+ * @param sessionId - root Session that owns the desktop workflow.
+ */
+'computer-use/activity'(sessionId: SessionId): void
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/computer-use/computer-use/src/types.ts`](../../packages/computer-use/computer-use/src/types.ts)
 <!-- END GENERATED cordis-surface -->
