@@ -3,23 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write README.md
 document:
-  en: fd5cb9c3433af5577e5131a8d4df5ece16c583f7
-  zh: 160d94e5f9f1560b29c71d1dbe3da2eb46049c29
+  en: 9344f38a1186c327debb32bb144387b7b1a0a7d3
+  zh: 587c39c2e7ac2cb629a9f32c32eef4bb4bee9ec1
 /:
   en: 634fb8e1b79aea56
   zh: 634fb8e1b79aea56
 /coharness:
-  en: b343f9d167e0e646
-  zh: 7a9211cf50182d9e
+  en: 5753383becee4ac8
+  zh: 010aa102c1522b92
 /coharness/contents:
-  en: 4aa4fa9e9fe3c34b
-  zh: 551b46511fdcd9dd
+  en: 145bca15c42fd695
+  zh: fbce628f955fa4ea
 /coharness/who-it-is-for:
   en: 8e3d000d780efe78
   zh: 0f8fb1cc21e9126a
 /coharness/choose-a-setup:
-  en: 50ed1734c17ef687
-  zh: 862148e600e59f02
+  en: 33e6cde2338e60be
+  zh: d115454586c16acb
+/coharness/desktop-and-mobile-apps:
+  en: 6cf79f08ed4857e1
+  zh: ccf63dcb71ffcff4
 /coharness/start-as-a-personal-user:
   en: 7b93fd4302d07916
   zh: e8bc9d5eb5e6c698
