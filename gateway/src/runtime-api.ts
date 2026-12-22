@@ -2292,6 +2292,7 @@ export function createRuntimeApiHandler(
           if (action === 'heartbeat') send(res, 200, { status: await deps.desktops.heartbeat(holder, grantId, holder.runId, resource) })
           else if (action === 'view-start') {
             const viewer = (await currentAssertion(req, subject, true))!
+            if (viewer.share !== undefined) throw new ExecutionIdentityError(403, 'shared sessions cannot view desktop frames')
             const access = await execution.desktopConfirmation(subject, viewer, deps.context.nodeId, { sessionId: holder.runId, desktop: payload.desktop })
             if (!access.eligible || !access.confirmed) throw new ExecutionIdentityError(403, 'desktop frames require a current application')
             await deps.desktops.recordView(holder, grantId, { userId: viewer.user.id, phase: 'start' }, holder.runId)
