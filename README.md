@@ -14,6 +14,10 @@ English | [中文](README.zh.md)
   <a href="https://jsjm1986.github.io/CoHarness/">Official site</a> · <a href="gateway/docs/user/README.md">User guide</a> · <a href="gateway/docs/admin/README.md">Admin guide</a> · <a href="SAFETY.md">Safety notice</a>
 </p>
 
+<p align="center">
+  <b><a href="https://github.com/jsjm1986/CoHarness/releases?q=desktop&amp;expanded=true">Download the app</a></b> · macOS · Windows · Linux · Android
+</p>
+
 <p align="center"><img src="https://jsjm1986.github.io/CoHarness/assets/demo-conversation.gif" alt="The CoHarness workbench in a live session" width="860"></p>
 
 **CoHarness is a fully pluginized harness for teams to build, validate, and strengthen their own patterns for people-and-agent work.**
@@ -33,7 +37,7 @@ Choose your entry point by role:
 - **Personal users trying it on one machine**: jump to [Start as a personal user](#individual).
 - **Developers and integrators**: the [architecture document](docs/architecture.md), the [repository map](#repo-layout), and [development and verification](#development).
 
-On this page: [Who it is for](#audience) · [Choose a setup](#deployment-options) · [Start as a personal user](#individual) · [Use it as a team](#team) · [Collaboration philosophy](#philosophy) · [What it provides](#capabilities) · [Run locally](#run) · [Repository map](#repo-layout) · [Development and verification](#development) · [Status and compatibility](#status) · [Contributing and support](#support) · [License and attribution](#license)
+On this page: [Who it is for](#audience) · [Choose a setup](#deployment-options) · [Desktop and mobile apps](#apps) · [Start as a personal user](#individual) · [Use it as a team](#team) · [Collaboration philosophy](#philosophy) · [What it provides](#capabilities) · [Run locally](#run) · [Repository map](#repo-layout) · [Development and verification](#development) · [Status and compatibility](#status) · [Contributing and support](#support) · [License and attribution](#license)
 
 <a id="audience"></a>
 
@@ -57,6 +61,21 @@ On this page: [Who it is for](#audience) · [Choose a setup](#deployment-options
 | Access a hosted workspace on mobile | Web UI or the Android shell | Browser or Capacitor access to an already deployed Gateway; push notifications are optional. |
 
 Linux systemd provides stronger process and directory confinement than macOS; the macOS launcher is intended for trusted-team development or deployments whose host permissions provide the required protection. Read the [safety notice](SAFETY.md), [Gateway reference](gateway/README.md), and [deployment runbook](gateway/deploy/README.md) before exposing a service to users.
+
+<a id="apps"></a>
+
+## Desktop and mobile apps
+
+The desktop shell and the Android shell are thin clients over a deployed Gateway: the interface and its behavior ship with the server, so the applications themselves rarely need updating. Builds for every platform are published on the [application releases page](https://github.com/jsjm1986/CoHarness/releases?q=desktop&expanded=true).
+
+| Platform | Artifact | Install notes |
+| --- | --- | --- |
+| macOS | `CoHarness-macOS-arm64.zip` or `CoHarness-macOS-x64.zip` | Unsigned build: right-click the app and choose Open on first launch, or run `xattr -d com.apple.quarantine` on the extracted app. |
+| Windows | `CoHarness-Windows-Setup.exe` | One installer selects x64 or ARM64 automatically; for unsigned builds SmartScreen requires "More info" then "Run anyway". |
+| Linux | `CoHarness-Linux-x86_64.AppImage` or `CoHarness-Linux-arm64.AppImage` | Mark the file executable and run it directly; there is no installation step. |
+| Android | `CoHarness-Android-debug.apk` | Internal debug-signed build; allow installation from the browser or file manager when the system prompts. |
+
+On first launch the application asks for a server address — the gateway domain your organization gives you — verifies that the address is really a CoHarness gateway, and then loads it exactly like a browser would. Several organizations can stay open side by side: the desktop shell gives every server its own windows and isolated sign-in state, and the Android shell keeps a server list one long-press on the launcher icon away. The same releases page is linked inside the application under Settings → General → Application download, so teammates can always find the current builds.
 
 <a id="individual"></a>
 
