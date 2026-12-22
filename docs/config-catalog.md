@@ -1131,6 +1131,8 @@ export interface Config {
   preview: boolean
   /** Maximum width and height of a preview picture in pixels. */
   previewMaxEdgePx: number
+  /** Inclusive byte cap on a driver-reported capture file read back for a preview. */
+  previewMaxFileBytes: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp -->
@@ -2087,7 +2089,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-gateway-runtime`
 
 - `inject`: `connection`
-- `source`: [`packages/context/gateway-runtime/src/index.ts:614`](../packages/context/gateway-runtime/src/index.ts)
+- `source`: [`packages/context/gateway-runtime/src/index.ts:642`](../packages/context/gateway-runtime/src/index.ts)
 
 ```ts config-catalog
 /** Managed readiness and Workspace metadata publication settings. */

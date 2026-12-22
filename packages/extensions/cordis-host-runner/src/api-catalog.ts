@@ -7738,7 +7738,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CollaborationParticipant',
-    declaration: 'export interface CollaborationParticipant {\n    readonly userId: number;\n    readonly username: string;\n    readonly displayName: string;\n    readonly role: \'admin\' | \'user\';\n    readonly scope: {\n        readonly kind: \'personal\';\n    } | {\n        readonly kind: \'project\';\n        readonly projectId: number;\n        readonly projectName: string;\n        readonly mode: \'ro\' | \'rw\';\n        readonly canManage?: boolean;\n    };\n}',
+    declaration: 'export interface CollaborationParticipant {\n    readonly userId: number;\n    readonly username: string;\n    readonly displayName: string;\n    readonly role: \'admin\' | \'user\';\n    readonly scope: {\n        readonly kind: \'personal\';\n    } | {\n        readonly kind: \'project\';\n        readonly projectId: number;\n        readonly projectName: string;\n        readonly mode: \'ro\' | \'rw\';\n        readonly canManage?: boolean;\n    };\n    readonly share?: CollaborationShareGrant;\n}',
   },
   {
     name: 'CollaborationSessionCreation',
@@ -7747,6 +7747,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CollaborationSessionMetadata',
     declaration: 'export interface CollaborationSessionMetadata {\n    readonly visibility?: CollaborationVisibility;\n    readonly projectId?: number;\n}',
+  },
+  {
+    name: 'CollaborationShareGrant',
+    declaration: 'export interface CollaborationShareGrant {\n    readonly shareId: string;\n    readonly sessionId: SessionId;\n    readonly mode: \'ro\' | \'rw\';\n    readonly expiresAt: number;\n    readonly audience: \'guest\' | \'user\';\n    readonly actorDisplayName: string;\n    readonly actorUserId?: number;\n}',
   },
   {
     name: 'CollectedOutput',
@@ -8850,7 +8854,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GatewayPrincipalClaims',
-    declaration: 'export interface GatewayPrincipalClaims {\n    version: 1;\n    issuer: \'harness-gateway\';\n    audience: \'dsh-runtime\';\n    organization: string;\n    user: {\n        id: number;\n        username: string;\n        displayName: string;\n        role: \'admin\' | \'user\';\n    };\n    scope: GatewayPrincipalScope;\n    runtime: GatewayRuntimeIdentity;\n    issuedAt: number;\n    expiresAt: number;\n    nonce: string;\n    purpose?: \'archive-read\' | \'document-admin\' | \'terminal-admin\' | \'plugin-admin\' | \'webhook-dispatch\' | \'runtime-asset\';\n    asset?: {\n        method: \'GET\' | \'HEAD\';\n        path: string;\n    };\n    personalDraft?: \'prepare\' | \'admit-input\';\n}',
+    declaration: 'export interface GatewayPrincipalClaims {\n    version: 1;\n    issuer: \'harness-gateway\';\n    audience: \'dsh-runtime\';\n    organization: string;\n    user: {\n        id: number;\n        username: string;\n        displayName: string;\n        role: \'admin\' | \'user\';\n    };\n    scope: GatewayPrincipalScope;\n    runtime: GatewayRuntimeIdentity;\n    issuedAt: number;\n    expiresAt: number;\n    nonce: string;\n    purpose?: \'archive-read\' | \'document-admin\' | \'terminal-admin\' | \'plugin-admin\' | \'webhook-dispatch\' | \'runtime-asset\';\n    asset?: {\n        method: \'GET\' | \'HEAD\';\n        path: string;\n    };\n    personalDraft?: \'prepare\' | \'admit-input\';\n    share?: GatewayShareGrantClaims;\n}',
   },
   {
     name: 'GatewayPrincipalScope',
@@ -8875,6 +8879,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GatewaySessionCreationAuthorization',
     declaration: 'export type GatewaySessionCreationAuthorization = Branded<\'GatewaySessionCreationAuthorization\'>;',
+  },
+  {
+    name: 'GatewayShareGrantClaims',
+    declaration: 'export interface GatewayShareGrantClaims {\n    readonly shareId: string;\n    readonly sessionId: string;\n    readonly mode: \'ro\' | \'rw\';\n    readonly expiresAt: number;\n    readonly audience: \'guest\' | \'user\';\n    readonly actorDisplayName: string;\n    readonly actorUserId?: number;\n}',
   },
   {
     name: 'GenerateOptions',
