@@ -51,3 +51,11 @@ linux:
         - x64
         - arm64
 npmRebuild: false
+
+# AppImage/NSIS targets always emit latest-*.yml update metadata, which
+# requires a resolvable publish target even when --publish never blocks the
+# upload. This is also the feed electron-updater will read later.
+publish:
+  provider: github
+  owner: jsjm1986
+  repo: CoHarness
