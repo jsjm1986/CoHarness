@@ -10,8 +10,11 @@ without a client release — the same model as `apps/android-shell`.
 
 Nothing is hardcoded to one deployment. On first launch the shell asks for a
 server address, normalizes it, and probes `/.well-known/coharness` before
-accepting it; an address that does not answer a CoHarness identity document is
-rejected in place. Each server lives in its own `persist:` partition keyed by
+accepting it. A failed probe does not hard-reject the address — every gateway
+deployed before the identity endpoint fails it — so the launcher shows the probe
+outcome as a warning and adds the server only after explicit confirmation. The
+window-open and navigation guards are the actual security boundary and apply
+regardless of the probe outcome. Each server lives in its own `persist:` partition keyed by
 origin hash, so cookies and storage never cross deployments, and several
 servers — plus several windows per server — stay open side by side in one
 process. Window titles carry the instance name (`[instance] document`) so

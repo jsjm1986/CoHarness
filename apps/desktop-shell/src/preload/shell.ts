@@ -10,7 +10,7 @@ const invoke = (channel: string, ...args: unknown[]): Promise<unknown> => ipcRen
 
 contextBridge.exposeInMainWorld('coharnessShell', {
   getState: () => invoke('shell:get-state'),
-  addServer: (input: string) => invoke('shell:add-server', input),
+  addServer: (input: string, allowUnverified?: boolean) => invoke('shell:add-server', input, allowUnverified),
   openServer: (id: string) => invoke('shell:open-server', id),
   removeServer: (id: string) => invoke('shell:remove-server', id),
   onFocusAddForm: (listener: () => void) => {
