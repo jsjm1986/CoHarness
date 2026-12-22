@@ -32,7 +32,7 @@ function show(state: Partial<DesktopWindowState> & { activity?: DesktopConfirmat
     useDocumentViewport: () => ({ width: 1200, height: 800 }),
     t: (key: keyof typeof desktopEn, params: Record<string, unknown> = {}) =>
       desktopEn[key].replace(/\{(\w+)\}/gu, (_match, name: string) => String(params[name])),
-  }) as unknown as DesktopWindowProps
+  }) as DesktopWindowProps
   const Host = ({ current }: { current: DesktopWindowState }) => <DesktopWindow {...props(current)} />
   const view = render(<Host current={snapshot} />)
   return { decide, collapse, view,
@@ -117,7 +117,7 @@ it('docks where the page offers no portal or media queries', () => {
   render(<DesktopWindow {...{
     useDesktopWindow: (select: (state: DesktopWindowState) => unknown) => select({ collapsed: false, busy: false, failed: false,
       status: { ...value, activity: { phase: 'held' } } }), t: (key: keyof typeof desktopEn) => desktopEn[key],
-  } as unknown as DesktopWindowProps} />)
+  } as DesktopWindowProps} />)
   expect(screen.getByRole('status').textContent).toBe(desktopEn.windowHeld)
 })
 

@@ -211,14 +211,14 @@ describe('ui-permission browser plugin', () => {
     const value = { rootSessionId: 'root', nodeId: 'node', desktop: 'display', userId: 7, eligible: true, confirmed: false, idleTtlMs: 1_800_000,
       occupancy: { available: true, inUse: false, heldByThisSession: false, queued: 0 }, activity: { phase: 'applying' as const } }
     b.values.set(sid('local'), SELECT)
-    const local = b.ctx.slots.entries('conversation.input.dock')[0]?.inject as unknown as (sessionId: SessionId) => DesktopWindowInjected
+    const local = b.ctx.slots.entries('conversation.input.dock')[0]?.inject as never as (sessionId: SessionId) => DesktopWindowInjected
     expect(local(sid('local')).hooks.desktopWindow.getSnapshot().status).toBeUndefined()
     const status = vi.fn(async () => ({ result: { ok: true, value } })), confirm = vi.fn(async () => ({ result: { ok: true, value: { ...value, confirmed: true, activity: { phase: 'held' as const }, preview: {} } } }))
     const state = createSnapshotStore<'connected' | 'reconnecting'>('connected')
     Object.assign(b.ctx.get('connection') as object, { forSession: () => ({ api: { desktop: { status, confirm } }, state, hostDescription: b.managedHost }) })
     const entry = b.ctx.slots.entries('conversation.input.dock').find(item => item.options.id === 'desktop-window')
     expect(entry?.component).toBe(DesktopWindow)
-    const inject = entry?.inject as unknown as (sessionId: SessionId) => DesktopWindowInjected
+    const inject = entry?.inject as never as (sessionId: SessionId) => DesktopWindowInjected
     expect(() => inject(id)).toThrow('is unavailable')
     b.values.set(id, SELECT)
     const { hooks: { desktopWindow }, decide, collapse } = inject(id)

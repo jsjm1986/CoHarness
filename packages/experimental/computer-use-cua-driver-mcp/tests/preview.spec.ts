@@ -7,7 +7,6 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import ComputerUse, { type ComputerUseAuthorization, type DesktopActivity, type DesktopConfirmation } from '@deepseek-ai/dsh-computer-use'
-import type { ExecutionAuthority } from '@deepseek-ai/dsh-execution-authority'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -32,7 +31,7 @@ async function fixture(preview = true, rooted = true, overrides: Record<string, 
   await ctx.plugin(NativeToolExecutor)
   await ctx.plugin(ComputerUse)
   ctx.provide('agents', { list: () => [root], get: (id: SessionId) => id === root.id ? root : id === child.id ? child : undefined } as never)
-  ctx.provide('executionAuthority', { capture: () => ({ ...scope }) } as unknown as ExecutionAuthority)
+  ctx.provide('executionAuthority', { capture: () => ({ ...scope }) })
   ctx.provide('computerUseAuthorization', {
     run: (call, operation) => operation(call.signal), ...(rooted ? { root: () => root } : {}), activity: () => activity,
     preview: async (agent, viewer, lease, operation) => { view(agent, viewer); return activity?.phase === 'held' ? operation(lease) : undefined },

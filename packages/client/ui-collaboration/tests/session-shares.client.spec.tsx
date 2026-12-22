@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionId, SessionRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { CollaborationSnapshot } from '../src/client/collaboration-client.ts'
 import {
   activeShareSummaryFor,
@@ -36,7 +37,7 @@ afterEach(() => {
   delete document.documentElement.dataset.dshShareView
 })
 
-const t = (key: CollaborationKey, params?: Record<string, string | number>): string => {
+const t = ((key: CollaborationKey, params?: Record<string, string | number>): string => {
   let value: string = zh[key]
   if (params !== undefined) {
     for (const [k, v] of Object.entries(params)) {
@@ -44,6 +45,21 @@ const t = (key: CollaborationKey, params?: Record<string, string | number>): str
     }
   }
   return value
+}) as never as TranslateNS<'collaboration'>
+
+/** Slot-host standard props these share tests never exercise, stubbed once and spread first so per-test props override them. */
+const standardPropStubs = {
+  sessionId: undefined as never,
+  useSessions: vi.fn() as never,
+  useWorkspaces: vi.fn() as never,
+  useRemoteAccess: vi.fn() as never,
+  usePanelInfo: vi.fn() as never,
+  useSession: vi.fn() as never,
+  useProjection: vi.fn() as never,
+  useInput: vi.fn() as never,
+  inputActions: vi.fn() as never,
+  session: undefined as never,
+  input: undefined as never,
 }
 
 const RUNTIME_ID = '11111111-1111-4111-8111-111111111111' as NonNullable<SessionRuntimeTarget['runtimeId']>
@@ -157,7 +173,7 @@ describe('session-shares-client helpers and store', () => {
   it('loads summary, incoming shares, creates/revokes grants, and handles external share view lifecycle', async () => {
     const transport: SessionSharesTransport = {
       shareId: null,
-      loadSummary: vi.fn(async () => ({
+      loadSummary: vi.fn<SessionSharesTransport['loadSummary']>(async () => ({
         policy,
         sessions: {
           [SESSION_ID]: {
@@ -175,7 +191,7 @@ describe('session-shares-client helpers and store', () => {
       createShare: vi.fn(async () => ({ share: sampleShare(), token: 'dshs_tok', sharePath: '/s/dshs_tok' })),
       revokeShare: vi.fn(async () => sampleShare({ active: false })),
       listUsers: vi.fn(async () => [{ id: 9, username: 'peer', displayName: '外部成员' }]),
-      loadShareContext: vi.fn(async () => ({ status: 'expired' })),
+      loadShareContext: vi.fn<SessionSharesTransport['loadShareContext']>(async () => ({ status: 'expired' })),
       leaveShare: vi.fn(async () => {}),
       redirectHome: vi.fn(),
     }
@@ -269,6 +285,7 @@ describe('Sidebar shared-session visual indicators and CSS contract', () => {
 
     const { container: leadingContainer } = render(
       <SessionShareRowLeading
+        {...standardPropStubs}
         sessionId={SESSION_ID}
         useCollaboration={useCollaboration}
         useSessionShares={useSessionShares}
@@ -279,6 +296,7 @@ describe('Sidebar shared-session visual indicators and CSS contract', () => {
 
     const { container: trailingContainer } = render(
       <SessionShareRowTrailing
+        {...standardPropStubs}
         sessionId={SESSION_ID}
         useCollaboration={useCollaboration}
         useSessionShares={useSessionShares}
@@ -289,6 +307,7 @@ describe('Sidebar shared-session visual indicators and CSS contract', () => {
 
     render(
       <SessionShareRowHover
+        {...standardPropStubs}
         sessionId={SESSION_ID}
         useCollaboration={useCollaboration}
         useSessionShares={useSessionShares}
@@ -301,10 +320,11 @@ describe('Sidebar shared-session visual indicators and CSS contract', () => {
     const setMenuOpen = vi.fn()
     render(
       <SessionShareRowMenuItem
+        {...standardPropStubs}
         sessionId={SESSION_ID}
         displayTitle="线上故障排查"
         useMenuOpenState={() => [true, setMenuOpen] as const}
-        useShortcuts={() => undefined}
+        useShortcuts={vi.fn() as never}
         useCollaboration={useCollaboration}
         useSessionShares={useSessionShares}
         openShareDialog={openShareDialog}
@@ -326,6 +346,7 @@ describe('Header trigger, sharer dialog, warning dock, guest overlay, incoming d
     const openShareDialog = vi.fn()
     render(
       <SessionExternalShareAction
+        {...standardPropStubs}
         sessionId={SESSION_ID}
         useSession={selector => selector({ title: '线上故障排查' } as never)}
         useCollaboration={selector => selector(baseCollaboration)}
@@ -389,6 +410,7 @@ describe('Header trigger, sharer dialog, warning dock, guest overlay, incoming d
     const showToast = vi.fn()
     render(
       <SharerSessionWarningDock
+        {...standardPropStubs}
         sessionId={SESSION_ID}
         useSession={selector => selector({ title: '线上故障排查' } as never)}
         useCollaboration={selector => selector(baseCollaboration)}
@@ -425,6 +447,7 @@ describe('Header trigger, sharer dialog, warning dock, guest overlay, incoming d
     })
     render(
       <SessionShareOverlay
+        {...standardPropStubs}
         useCollaboration={selector => selector(baseCollaboration)}
         useSessionShares={selector => selector(guestSnap)}
         openSharedSession={openSharedSession}
@@ -459,7 +482,7 @@ describe('Header trigger, sharer dialog, warning dock, guest overlay, incoming d
     expect(screen.getByText('线上故障排查')).toBeTruthy()
     cleanup()
 
-    render(<ReadOnlyComposer interactions={[]} session={undefined} matched="share-read-only" t={t} />)
+    render(<ReadOnlyComposer {...standardPropStubs} interactions={[]} session={undefined} matched="share-read-only" t={t} />)
     expect(screen.getByText('只读限时分享')).toBeTruthy()
   })
 })
