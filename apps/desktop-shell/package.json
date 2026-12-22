@@ -27,5 +27,6 @@
     "png-to-ico": "3.0.2",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"
-  }
+  },
+  "author": "CoHarness contributors"
 }
