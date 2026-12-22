@@ -54,7 +54,7 @@ async function main(): Promise<void> {
     shellPreload: join(import.meta.dirname, '..', 'preload', 'shell.cjs'),
   })
 
-  const probeFetch: ProbeFetch = (url, init) => net.fetch(url, init) as unknown as ReturnType<ProbeFetch>
+  const probeFetch: ProbeFetch = (url, init) => net.fetch(url, init)
 
   ipcMain.handle('shell:get-state', async () => {
     const servers = await registry.list()

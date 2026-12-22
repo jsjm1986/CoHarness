@@ -121,7 +121,7 @@ export class WindowManager {
         sandbox: true,
       },
     })
-    window.once('ready-to-show', () => window.show())
+    window.once('ready-to-show', () => { window.show() })
     void window.loadFile(this.#deps.shellUiIndex)
     window.webContents.setWindowOpenHandler(({ url }) => {
       if (url.startsWith('https:') || url.startsWith('http:')) void import('electron').then(({ shell }) => shell.openExternal(url))
@@ -167,7 +167,7 @@ export class WindowManager {
       },
     })
     if (state.maximized === true) window.maximize()
-    window.once('ready-to-show', () => window.show())
+    window.once('ready-to-show', () => { window.show() })
     this.#serverWindows.set(window.id, { serverId: entry.id, window })
     wireDownloadHandling(serverSession, () => undefined)
     attachServerGuards(window.webContents, entry.origin, {
@@ -176,7 +176,7 @@ export class WindowManager {
     window.webContents.on('page-title-updated', (_event, title) => {
       if (!window.isDestroyed()) window.setTitle(`[${entry.label}] ${title}`)
     })
-    const persist = (): void => this.#rememberState(entry.id, window)
+    const persist = (): void => { this.#rememberState(entry.id, window) }
     window.on('resize', persist)
     window.on('move', persist)
     window.on('close', persist)

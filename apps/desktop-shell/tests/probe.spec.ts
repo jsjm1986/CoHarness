@@ -34,7 +34,7 @@ describe('probeServer', () => {
     await fn(origin)
   }
 
-  const nodeFetch: ProbeFetch = (url, init) => fetch(url, init) as unknown as Awaited<ReturnType<ProbeFetch>>
+  const nodeFetch: ProbeFetch = (url, init) => fetch(url, init)
 
   it('succeeds against a real HTTP server serving the identity', async () => {
     await withServer((_req, res) => {

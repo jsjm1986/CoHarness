@@ -28,7 +28,7 @@ export function parseInstanceIdentity(body: unknown): InstanceIdentity | null {
   const record = body as Record<string, unknown>
   if (typeof record.product !== 'string') return null
   const nullable = (value: unknown): string | null | undefined =>
-    value === null || typeof value === 'string' ? value as string | null : undefined
+    value === null || typeof value === 'string' ? value : undefined
   const version = nullable(record.version)
   const release = nullable(record.release)
   const instanceName = nullable(record.instanceName)
@@ -52,7 +52,7 @@ export type ProbeFetch = (url: string, init: {
  */
 export async function probeServer(origin: string, fetchImpl: ProbeFetch, timeoutMs = 8000): Promise<ProbeResult> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(new Error('probe timed out')), timeoutMs)
+  const timer = setTimeout(() => { controller.abort(new Error('probe timed out')) }, timeoutMs)
   let response: Awaited<ReturnType<ProbeFetch>>
   try {
     response = await fetchImpl(`${origin}${WELL_KNOWN_PATH}`, {

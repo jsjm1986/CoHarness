@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('coharnessShell', {
   openServer: (id: string) => invoke('shell:open-server', id),
   removeServer: (id: string) => invoke('shell:remove-server', id),
   onFocusAddForm: (listener: () => void) => {
-    const wrapped = (): void => listener()
+    const wrapped = (): void => { listener() }
     ipcRenderer.on('shell:focus-add-form', wrapped)
     return () => { ipcRenderer.removeListener('shell:focus-add-form', wrapped) }
   },

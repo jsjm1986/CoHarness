@@ -22,8 +22,8 @@ export function installMenu(deps: MenuDeps): void {
       submenu: [
         { role: 'about' },
         { type: 'separator' },
-        { label: t(zh, '服务器列表', 'Server List'), accelerator: 'CmdOrCtrl+Shift+L', click: () => deps.openLauncher(false) },
-        { label: t(zh, '添加服务器…', 'Add Server…'), accelerator: 'CmdOrCtrl+Shift+A', click: () => deps.openLauncher(true) },
+        { label: t(zh, '服务器列表', 'Server List'), accelerator: 'CmdOrCtrl+Shift+L', click: () => { deps.openLauncher(false) } },
+        { label: t(zh, '添加服务器…', 'Add Server…'), accelerator: 'CmdOrCtrl+Shift+A', click: () => { deps.openLauncher(true) } },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
@@ -37,8 +37,8 @@ export function installMenu(deps: MenuDeps): void {
   }
 
   const serverEntries: MenuItemConstructorOptions[] = [
-    { label: t(zh, '服务器列表', 'Server List'), accelerator: 'CmdOrCtrl+Shift+L', click: () => deps.openLauncher(false) },
-    { label: t(zh, '添加服务器…', 'Add Server…'), accelerator: 'CmdOrCtrl+Shift+A', click: () => deps.openLauncher(true) },
+    { label: t(zh, '服务器列表', 'Server List'), accelerator: 'CmdOrCtrl+Shift+L', click: () => { deps.openLauncher(false) } },
+    { label: t(zh, '添加服务器…', 'Add Server…'), accelerator: 'CmdOrCtrl+Shift+A', click: () => { deps.openLauncher(true) } },
   ]
   // macOS carries the entries in the application menu; other platforms file them under File.
   template.push({

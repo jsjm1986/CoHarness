@@ -77,7 +77,7 @@ export function wireDownloadHandling(session: Session, parentOf: (contents: WebC
       ? dialog.showSaveDialog(options)
       : dialog.showSaveDialog(parent, options)
     void picked.then(({ filePath, canceled }) => {
-      if (canceled || filePath === undefined || filePath === '') {
+      if (canceled || filePath === '') {
         item.cancel()
         return
       }
@@ -88,9 +88,9 @@ export function wireDownloadHandling(session: Session, parentOf: (contents: WebC
           title: 'CoHarness',
           body: `${fileName} — 下载完成 / Download complete`,
         })
-        notification.on('click', () => shell.showItemInFolder(filePath))
+        notification.on('click', () => { shell.showItemInFolder(filePath) })
         notification.show()
       })
-    }).catch(() => item.cancel())
+    }).catch(() => { item.cancel() })
   })
 }
