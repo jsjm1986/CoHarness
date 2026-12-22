@@ -1,5 +1,6 @@
 appId: com.coharness.desktop
 productName: CoHarness
+executableName: CoHarness
 copyright: Copyright © 2026 CoHarness contributors
 directories:
   output: dist

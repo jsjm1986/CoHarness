@@ -106,6 +106,13 @@ jobs:
           APPLE_API_KEY_ISSUER: ${{ secrets.APPLE_API_KEY_ISSUER }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Empty-string secrets are not the same as undefined for electron-builder:
+          # an empty CSC_LINK is treated as a certificate path and fails the build.
+          foreach ($name in 'CSC_LINK', 'CSC_KEY_PASSWORD', 'APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_KEY_ISSUER') {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue
+            }
+          }
           npx electron-builder ${{ matrix.builder-flag }} --publish never
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
         working-directory: apps/desktop-shell
