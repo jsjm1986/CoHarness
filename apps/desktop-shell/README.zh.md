@@ -1,0 +1,58 @@
+# CoHarness 桌面壳
+
+[English](README.md) | 中文
+
+面向自托管 CoHarness 网关的 Electron 瘦客户端。壳在顶层加载托管的 Web UI，
+因此服务端发版即可更新产品界面，无需客户端发版——与 `apps/android-shell`
+同一模式。
+
+## 多服务器模型
+
+壳不绑定任何部署域名。首次启动时要求输入服务器地址，规范化后先探测
+`/.well-known/coharness` 再接受；无法返回 CoHarness 身份文档的地址会被就地
+拒绝。每台服务器使用按 origin 哈希命名的独立 `persist:` 分区，cookie 与
+存储绝不跨部署串味；多台服务器——以及每台服务器的多个窗口——在单进程内
+并存。窗口标题携带实例名（`[实例名] 文档标题`），并行使用多个组织时不会
+混淆。
+
+同源 `window.open` 在同一分区内打开为壳窗口（多 Runtime 流程依赖它）；
+跨源导航一律离开壳、转入系统浏览器。下载走平台保存对话框，而不是被静默
+丢弃。preload 桥只转发输入事件——不向所连接的服务器暴露任何文件系统或
+shell 能力，因此恶意或被入侵的部署也无法超出浏览器标签页的能力范围。
+
+## 开发
+
+本包有意**排除在 pnpm workspace 之外**（`pnpm-workspace.yaml` 中的
+`!apps/desktop-shell`）：它与 monorepo 不共享任何代码，把
+electron/electron-builder 闭包——install 脚本、发布年龄审查、其钉死的
+传递工具链——并入 workspace 锁文件会拖累每一次安装。此处使用普通 npm。
+
+```sh
+npm install
+npm run dev
+npm test
+npm run dist:mac
+```
+
+端到端验证：用 `npm run dev` 启动壳，输入网关地址（本地
+`pnpm --dir gateway dev` 实例或生产部署均可）并登录。开发逃生开关
+`DSH_DESKTOP_SHELL_ALLOW_UNPROBED=1` 可跳过身份探测，用于早于 well-known
+端点的网关——打包产物绝不可携带它。
+
+## 发布
+
+用附注标签 `desktop-v<version>` 打在 master 上，`<version>` 与
+`package.json` 的 `version` 一致；`.github/workflows/desktop-shell-release.yml`
+校验标签、运行壳测试，在原生 runner 上构建 macOS（arm64 + x64 zip）、
+Windows（x64 + ARM64 NSIS）、Linux（x64 + ARM64 AppImage），并通过
+sha256 校验把产物挂到草稿 release。
+
+签名为机会式：配置 `DESKTOP_CSC_LINK` / `DESKTOP_CSC_KEY_PASSWORD`
+（以及 Apple API key 公证密钥）后 electron-builder 自动签名；未配置时产物
+未签名，release 说明中携带 Gatekeeper/SmartScreen 绕过指引。
+
+## 图标
+
+`npm run icons` 将萤火虫图案（`shell/firefly.svg`，与安卓壳共用）渲染为
+`build/icon.png`、`icon.ico`、`icon.icns`。图案变更后须一并提交重新生成
+的产物。

@@ -1,0 +1,178 @@
+name: Desktop Shell Release
+
+# Independent release line from the server payloads (coharness-release.yml):
+# the shell versions on its own cadence and publishes end-user installers.
+# Trigger by tagging master as desktop-v<version> where <version> matches
+# apps/desktop-shell/package.json, or dispatch manually after such a tag exists.
+
+on:
+  push:
+    tags: ['desktop-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: desktop-shell-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify tag and run shell tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Resolve and verify the release tag
+        id: tag
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./apps/desktop-shell/package.json').version")
+          tag="desktop-v$version"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "$GITHUB_REF" = "refs/tags/$tag"
+            test "$(git cat-file -t "$GITHUB_REF")" = tag
+          else
+            # Manual dispatch validates that the tag exists and points at HEAD.
+            git fetch --force origin "refs/tags/$tag:refs/tags/$tag"
+            test "$(git rev-parse "$tag^{commit}")" = "$(git rev-parse HEAD)"
+          fi
+          printf 'tag=%s\nversion=%s\n' "$tag" "$version" >> "$GITHUB_OUTPUT"
+      - name: Install shell dependencies
+        run: npm ci --prefix apps/desktop-shell
+      - name: Run shell unit and integration tests
+        run: npm test --prefix apps/desktop-shell
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos
+            runner: macos-15
+            builder-flag: --mac
+          - target: windows
+            runner: windows-2025
+            builder-flag: --win
+          - target: linux
+            runner: ubuntu-24.04
+            builder-flag: --linux
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install shell dependencies
+        run: |
+          npm ci --prefix apps/desktop-shell
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Compile the shell
+        run: |
+          npm run build --prefix apps/desktop-shell
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package installers
+        # Signing is opportunistic: with the Apple/Windows certificate secrets
+        # configured electron-builder signs (and notarizes macOS) automatically;
+        # without them the artifacts are unsigned and the release notes carry
+        # the gatekeeper/SmartScreen bypass instructions.
+        env:
+          CSC_LINK: ${{ secrets.DESKTOP_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_KEY_ISSUER: ${{ secrets.APPLE_API_KEY_ISSUER }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npx electron-builder ${{ matrix.builder-flag }} --publish never
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        working-directory: apps/desktop-shell
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.target }}
+          path: |
+            apps/desktop-shell/dist/*.zip
+            apps/desktop-shell/dist/*.exe
+            apps/desktop-shell/dist/*.AppImage
+            apps/desktop-shell/dist/*.blockmap
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    name: Create release draft from verified artifacts
+    needs: [verify, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/desktop-packages
+      - name: Create the draft release and attach artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages="$RUNNER_TEMP/desktop-packages"
+          ls -la "$packages"
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            printf '## CoHarness Desktop %s\n\n' "$RELEASE_VERSION"
+            printf 'Multi-server desktop client for self-hosted CoHarness gateways.\n\n'
+            printf '| Platform | Artifact |\n|---|---|\n'
+            printf '| macOS (Apple Silicon) | CoHarness-macOS-arm64.zip |\n'
+            printf '| macOS (Intel) | CoHarness-macOS-x64.zip |\n'
+            printf '| Windows (x64) | CoHarness-Windows-x64-Setup.exe |\n'
+            printf '| Windows (ARM64) | CoHarness-Windows-arm64-Setup.exe |\n'
+            printf '| Linux (x64) | CoHarness-Linux-x64.AppImage |\n'
+            printf '| Linux (ARM64) | CoHarness-Linux-arm64.AppImage |\n\n'
+            printf 'Unsigned builds: macOS requires right-click -> Open (or `xattr -d com.apple.quarantine` on the extracted app); Windows shows a SmartScreen prompt - choose "More info" -> "Run anyway".\n'
+          } > "$notes"
+          read_release() {
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              | jq -ce --arg tag "$RELEASE_TAG" 'add | .[] | select(.tag_name == $tag)'
+          }
+          if ! draft=$(read_release); then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "CoHarness Desktop $RELEASE_VERSION" --notes-file "$notes"
+            draft=$(read_release)
+          fi
+          jq -e --arg tag "$RELEASE_TAG" '.draft and .tag_name == $tag' <<< "$draft" >/dev/null
+          for file in "$packages"/*; do
+            digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+            uploaded=$(jq -r --arg name "$(basename "$file")" '.assets[] | select(.name == $name) | .digest // "missing-digest"' <<< "$draft")
+            if [[ -z "$uploaded" ]]; then
+              gh release upload "$RELEASE_TAG" "$file" --repo "$GITHUB_REPOSITORY"
+            elif [[ "$uploaded" != "$digest" ]]; then
+              printf 'Draft asset differs from verified artifact %s\n' "$(basename "$file")" >&2
+              exit 1
+            fi
+          done

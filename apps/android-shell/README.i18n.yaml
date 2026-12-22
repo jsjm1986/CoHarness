@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/android-shell/README.md
 document:
-  en: cfd03b8b8585b485cc4cf56a0f47cce08e4a9ec0
-  zh: 80d427c9c5e12ea2eec2e250e36a8bbc437d9583
+  en: c0405d61182f4e19ba08329855dd728d71a9a695
+  zh: b5fa0f131abf09f498677714d29dfc9b39c498fa
 /android-shell:
-  en: 05458519a1dbc99f
-  zh: 71f977976d5a9a9b
+  en: 99fe9a3669c7590c
+  zh: 42df40a411246328
 /android-shell/first-setup:
   en: bf1dee88b396bd87
   zh: e146a79e154b0b29

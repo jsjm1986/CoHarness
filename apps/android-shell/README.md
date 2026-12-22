@@ -2,7 +2,9 @@
 
 English | [中文](README.zh.md)
 
-This directory contains the CoHarness Capacitor Android shell that loads the hosted Web UI. The default deployment URL is `https://harness.maycran.com/`; override it with `DSH_ANDROID_WEB_URL` when building another environment.
+This directory contains the CoHarness Capacitor Android shell that loads the hosted Web UI. No deployment URL is baked in: the server address is chosen at runtime through the shell's server-configuration screen, so one published APK serves every self-hosted deployment.
+
+On first launch the shell asks for a server address, normalizes it, and probes `/.well-known/coharness` before accepting it — an address that does not answer a CoHarness identity document is rejected in place. Once an active server exists the launcher forwards straight into the shell; the server list is reachable again through the app-icon long-press shortcut ("服务器管理"). Mobile keeps one active server at a time, and switching servers replaces the WebView storage wholesale so cookies and site data never cross deployments.
 
 The Android application id is `com.coharness`. Register this exact id with Firebase and any Android vendor push console.
 
@@ -11,9 +13,9 @@ The Android application id is `com.coharness`. Register this exact id with Fireb
 ```sh
 cd apps/android-shell
 pnpm install
-DSH_ANDROID_WEB_URL=https://harness.maycran.com/ pnpm run build
+pnpm run build
 pnpm run cap:add
-DSH_ANDROID_WEB_URL=https://harness.maycran.com/ pnpm run cap:sync
+pnpm run cap:sync
 ```
 
 Place the `google-services.json` downloaded from the Firebase console at `android/app/google-services.json` when FCM is enabled. Do not commit a server-side Firebase service-account JSON file. Then run:
