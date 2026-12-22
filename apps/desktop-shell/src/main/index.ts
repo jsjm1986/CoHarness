@@ -1,8 +1,8 @@
 /** CoHarness desktop shell entry: single instance, server registry, IPC, and lifecycle. */
 import { join } from 'node:path'
 import { app, ipcMain, net, session } from 'electron'
-import { normalizeServerUrl } from '../shared/server-url.js'
-import { probeServer, type ProbeFetch } from '../shared/probe-contract.js'
+import type { ProbeFetch } from '../shared/probe-contract.js'
+import { evaluateServerAdd } from './add-server.js'
 import { ServerRegistry, partitionForServer } from './servers.js'
 import { WindowManager } from './windows.js'
 import { installMenu } from './menu.js'
@@ -25,17 +25,18 @@ interface AddServerSuccess {
 
 type AddServerResult = AddServerSuccess | {
   readonly ok: false
-  readonly error: 'invalid-url' | 'unreachable' | 'http-status' | 'not-coharness' | 'invalid-body'
+  readonly error: 'invalid-url'
+} | {
+  /** The probe could not confirm a CoHarness instance. Adding is still possible
+   *  through an explicit user confirmation (allowUnverified), because every
+   *  gateway deployed before the identity endpoint fails this probe and the
+   *  shell must stay usable against them. The window guards are the actual
+   *  security boundary; verification is a confidence signal, not a gate. */
+  readonly ok: false
+  readonly error: 'unverified'
+  readonly reason: 'network' | 'http-status' | 'invalid-body' | 'not-coharness'
   readonly detail?: string
   readonly status?: number
-}
-
-function hostLabel(origin: string): string {
-  try {
-    return new URL(origin).host
-  } catch {
-    return origin
-  }
 }
 
 async function main(): Promise<void> {
@@ -64,24 +65,17 @@ async function main(): Promise<void> {
     }
   })
 
-  ipcMain.handle('shell:add-server', async (_event, input: unknown): Promise<AddServerResult> => {
-    if (typeof input !== 'string') return { ok: false, error: 'invalid-url' }
-    const normalized = normalizeServerUrl(input)
-    if (!normalized.ok) return { ok: false, error: 'invalid-url' }
-    let label = hostLabel(normalized.origin)
-    if (!ALLOW_UNPROBED) {
-      const probe = await probeServer(normalized.origin, probeFetch)
-      if (!probe.ok) {
-        if (probe.reason === 'network') return { ok: false, error: 'unreachable', detail: probe.detail }
-        if (probe.reason === 'http-status') return { ok: false, error: 'http-status', status: probe.status }
-        if (probe.reason === 'invalid-body') return { ok: false, error: 'invalid-body' }
-        return { ok: false, error: 'not-coharness' }
-      }
-      if (probe.identity.instanceName !== null && probe.identity.instanceName.trim() !== '') {
-        label = probe.identity.instanceName.trim()
-      }
+  ipcMain.handle('shell:add-server', async (_event, request: unknown, allowUnverified?: unknown): Promise<AddServerResult> => {
+    if (typeof request !== 'string') return { ok: false, error: 'invalid-url' }
+    const evaluation = await evaluateServerAdd(request, probeFetch, allowUnverified === true, !ALLOW_UNPROBED)
+    if (evaluation.kind === 'invalid') return { ok: false, error: 'invalid-url' }
+    if (evaluation.kind === 'unverified') {
+      const failure = { ok: false as const, error: 'unverified' as const, reason: evaluation.reason }
+      if (evaluation.detail !== undefined) return { ...failure, detail: evaluation.detail }
+      if (evaluation.status !== undefined) return { ...failure, status: evaluation.status }
+      return failure
     }
-    const { entry, existing } = await registry.add({ origin: normalized.origin, label, secure: normalized.secure })
+    const { entry, existing } = await registry.add({ origin: evaluation.origin, label: evaluation.label, secure: evaluation.secure })
     return {
       ok: true,
       entry: { id: entry.id, origin: entry.origin, label: entry.label, secure: entry.secure },

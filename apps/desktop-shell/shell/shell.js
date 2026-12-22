@@ -18,12 +18,15 @@ const STRINGS = {
     duplicate: '该服务器已在列表中，正在打开…',
     downloads: '应用下载',
     insecureTag: 'HTTP',
+    addAnyway: '仍然添加',
+    unverified: {
+      network: '无法连接该服务器（请检查地址和网络）。如果地址无误，你仍然可以添加后稍后使用。',
+      'http-status': '服务器未返回 CoHarness 身份信息：它可能版本过旧（缺少实例端点），也可能不是 CoHarness。',
+      'invalid-body': '服务器的响应无法识别：它可能版本过旧，也可能不是 CoHarness。',
+      'not-coharness': '该地址看起来不是 CoHarness 服务器。',
+    },
     errors: {
       'invalid-url': '地址格式不正确，请输入域名或完整网址，例如 harness.example.com',
-      'unreachable': '无法连接该服务器，请检查地址和网络。',
-      'http-status': '服务器未返回有效的身份信息：它可能不是 CoHarness，或版本过旧（需要包含实例端点的版本）。',
-      'not-coharness': '该地址不是 CoHarness 服务器。',
-      'invalid-body': '服务器返回了无法识别的身份信息。',
     },
   },
   en: {
@@ -41,12 +44,15 @@ const STRINGS = {
     duplicate: 'Already in the list. Opening…',
     downloads: 'Downloads',
     insecureTag: 'HTTP',
+    addAnyway: 'Add anyway',
+    unverified: {
+      network: 'Cannot reach this server (check the address and your network). If the address is correct, you can still add it and use it later.',
+      'http-status': 'The server returned no CoHarness identity: it may run an older version without the instance endpoint, or it is not CoHarness.',
+      'invalid-body': 'The server response was not recognizable: it may run an older version, or it is not CoHarness.',
+      'not-coharness': 'This address does not look like a CoHarness server.',
+    },
     errors: {
       'invalid-url': 'Invalid address. Enter a host or URL such as harness.example.com',
-      'unreachable': 'Cannot reach this server. Check the address and your network.',
-      'http-status': 'The server returned no valid identity: it may not be CoHarness, or it runs an older version without the instance endpoint.',
-      'not-coharness': 'This address is not a CoHarness server.',
-      'invalid-body': 'The server returned an unrecognized identity response.',
     },
   },
 }
@@ -143,30 +149,60 @@ async function refresh() {
   version.textContent = `v${snapshot.version ?? ''}`
 }
 
-async function onSubmit(event) {
-  event.preventDefault()
-  const input = document.getElementById('server-input')
+function setUnverifiedVisible(visible) {
+  document.getElementById('unverified-row').hidden = !visible
+}
+
+async function attemptAdd(value, allowUnverified) {
   const button = document.getElementById('add-button')
-  const value = input.value.trim()
-  if (value === '') return
+  const anyway = document.getElementById('add-anyway-button')
   button.disabled = true
+  anyway.disabled = true
+  setUnverifiedVisible(false)
   setMessage(t('probing'), 'progress')
   try {
-    const result = await bridge.addServer(value)
+    const result = await bridge.addServer(value, allowUnverified)
     if (!result.ok) {
-      const message = state.strings.errors[result.error] ?? result.error
-      setMessage(message, 'error')
+      if (result.error === 'unverified') {
+        const warning = state.strings.unverified[result.reason] ?? state.strings.unverified['not-coharness']
+        setMessage(warning, 'warn')
+        setUnverifiedVisible(true)
+        anyway.dataset.value = value
+        return
+      }
+      setMessage(state.strings.errors[result.error] ?? result.error, 'error')
       return
     }
     if (!result.entry.secure) setMessage(t('insecureHttp'), 'warn')
     else setMessage(result.existing ? t('duplicate') : t('added'), 'ok')
-    input.value = ''
+    resetInput()
     await refresh()
     await bridge.openServer(result.entry.id)
   } finally {
     button.disabled = false
+    anyway.disabled = false
   }
 }
+
+function resetInput() {
+  document.getElementById('server-input').value = ''
+}
+
+async function onSubmit(event) {
+  event.preventDefault()
+  const input = document.getElementById('server-input')
+  const value = input.value.trim()
+  if (value === '') return
+  await attemptAdd(value, false)
+}
+
+document.getElementById('add-anyway-button').addEventListener('click', async (event) => {
+  const value = event.currentTarget.dataset.value ?? ''
+  if (value === '') return
+  await attemptAdd(value, true)
+})
+
+document.getElementById('server-input').addEventListener('input', () => setUnverifiedVisible(false))
 
 document.getElementById('add-form').addEventListener('submit', onSubmit)
 if (typeof bridge.onFocusAddForm === 'function') {
