@@ -13,6 +13,7 @@ import { resolve } from 'node:path'
 import { pnpmInvocation } from './pnpm-invocation.ts'
 import { ensureGatewayRuntimePackages, gatewayRuntimePackageLinksValid } from './gateway-runtime-packages.ts'
 import { verifyReleaseRuntimeDigest, writeReleaseRuntimeDigest } from '../gateway/src/runtime-dependency-fingerprint.ts'
+import { assertCompleteCompilerOutputs } from './build-artifacts.ts'
 
 interface BuildStep {
   label: string
@@ -71,6 +72,7 @@ function verifyArtifacts(): void {
   if (failures.length > 0) {
     throw new Error(`build-production: missing or empty production payloads:\n${failures.join('\n')}`)
   }
+  assertCompleteCompilerOutputs(root)
   console.log('build-production: verified Harness, Web, Gateway, Admin UI, and plugin payloads')
 }
 

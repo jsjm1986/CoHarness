@@ -34,6 +34,8 @@
 
 Windows 节点先把发布包放入最终目录，再从该目录运行 `pnpm exec tsx scripts/gateway-runtime-packages.ts`，为发布包内已构建的工作区包创建目录联接。在 Windows 上按锁文件安装依赖，由 pnpm 为目标平台创建原生依赖链接。记录该平台的 Runtime 指纹后，在切换前从同一目录运行 `pnpm run build:production --verify-only`。
 
+Gateway 目录不是 pnpm 工作区成员，其外部运行时依赖（`ws`、`argon2`、`better-sqlite3`、`pg`、`koffi`）由目录内的 `npm install` 提供。npm 会把 `node_modules/@deepseek-ai/*` 目录联接当作外来条目清除，因此须先运行 `npm install` 再执行 `gateway-runtime-packages.ts`，或在安装后重跑该链接脚本；不能假设联接在安装后仍然存在。重启计划任务前，把 Gateway 环境文件中的 `HGW_RELEASE_ROOT` 更新为新发布包；启动会拒绝位于配置的发布根之外的 Gateway 目录。
+
 1. 复制构建完成的 `gateway/` 目录，以及 `scripts/gateway-runtime-packages.ts` 中 `GATEWAY_RUNTIME_PACKAGES` 列出的每个相邻包，并保留各自相对于仓库根目录的位置；`build:production` 会在 `gateway/lib/` 生成 Gateway 入口及其本地模块，并创建编译 ESM 图所需的相对链接 `gateway/node_modules/@deepseek-ai/*`——对应 `GATEWAY_RUNTIME_PACKAGES` 中的每个 workspace 包；缺任一条链接的编译 release 会被 `validate_release` 拒绝。使用生产 Node 在 Gateway 目录执行 `npm install && npm rebuild better-sqlite3 argon2`，然后由纯 Node 启动 `lib/index.js`。编译后的 Gateway 保留 `@deepseek-ai/dsh-llm/discovery` 包导入，因此相邻包的构建 `lib/` 与生成的链接都必须包含在 release 中；新激活不使用源码 `tsx` loader，release controller 仍允许把只有源码的旧 release 作为回滚目标。`public/admin` 已被 gitignore，因此只能在 `build:production` 生成该目录后再从 checkout 复制。同样要把 `native/system/` 复制到 `/srv/harness/native/system`：flock 绑定与 Landlock launcher 的 `bin/` 产物都被 gitignore，源码归档本身无法提供它们，宿主平台载荷缺失的编译 release 会被 `validate_release` 拒绝。
 2. 把构建完成的 `plugins/dsh-directory-guard/` 目录复制到 `/srv/harness/plugins/dsh-directory-guard`，把 `plugins/dsh-model-governance/` 复制到 `/srv/harness/plugins/dsh-model-governance`。钉死的 npm dsh 以纯 Node 运行插件 `lib/`，不使用 tsx。即使 `HGW_GUARD_PATCH=off`，模型治理仍是强制项。
 3. 把公司默认凭据写入 `/srv/harness/gateway-data/company.env`（`DEEPSEEK_API_KEY=...`，权限 600）。每次运行时启动都会把它复制到 `$DSH_HOME/.env`；用户在 Settings 里设置的个人 key 存放于 `.credentials.yaml`，优先级更高，共享项目运行时则把凭据设置暴露为只读并使用公司来源。
@@ -196,6 +198,8 @@ RELEASE_NAME=coharness-REVISION
 "$CONTROL" activate "$HOME/harness-gateway-releases/$RELEASE_NAME"
 "$CONTROL" status
 ```
+
+`launchctl disable` 只对将来的 bootstrap 生效，不会改变当前已加载的任务：`launchctl stop` 之后，仍然加载的 KeepAlive 任务会在节流窗口内重生，激活检查会拒绝正在运行的 Gateway。此时把 plist 复制一份并改为 `KeepAlive` 与 `RunAtLoad` 均为 false，`bootout` 原任务后用修改过的副本 bootstrap，任务保持注册但不运行。完成激活后恢复原始 plist，再执行一次 `bootout`/`bootstrap`，让候选版本在正常 KeepAlive 监督下运行。
 
 维护期间，数据库写入纪元一致时，Gateway 接收持有额度的 Runtime 代次发来的已认证资源完成回执。Runtime 可在退出前结算预留额度。
 

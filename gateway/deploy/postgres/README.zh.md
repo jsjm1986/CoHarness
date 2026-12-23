@@ -67,6 +67,8 @@ npm run pg:check
 
 激活前在候选 Gateway 目录配置目标数据库和组织，运行 `pnpm run pg:deploy status`。账本停在 160 时，普通启动和 `pg:migrate` 会停止。核对迁移文件名和摘要，保留独立且已验证的数据库与受管文件备份。所有组织都须进入维护模式，等写入方全部停机或完成物理隔离后，再运行 `pnpm run pg:deploy apply`。确认状态中没有待执行 SQL、摘要差异或待移动记录，核验候选和回退包都能读取该账本后再退出维护。
 
+部署命令只能通过 `pnpm run pg:*` 脚本调用，这些脚本固定传入 `--tsconfig tsconfig.run.json`。在 Gateway 目录直接执行 `node --import tsx` 会自动发现类型检查用的 `tsconfig.json`，其 paths 指向 `.d.ts` 声明文件，模块解析会在声明文件内的 `.ts` 再导出上失败。
+
 | 状态 | 协调迁移的处理 |
 | --- | --- |
 | `migration_maintenance=resource` | 保留 160 及其资源准入记录，执行 161，创建空的验证机登记和授权表。 |

@@ -187,6 +187,8 @@ describe('workspace build artifact CLI', { timeout: 30_000 }, () => {
     const result = f.cli('create')
     expect(result.status, result.output).toBe(1)
     expect(result.output).toMatch(/missing or stale compiler outputs|non-generated file/)
+    if (kind === 'missing') expect(result.output).toContain('missing: apps/web/lib/types/src/index.d.ts')
+    if (kind === 'stale') expect(result.output).toContain('stale: apps/web/lib/types/src/deleted.js')
   })
 
   it('requires wildcard exports to match an emitted file, not only a directory', () => {

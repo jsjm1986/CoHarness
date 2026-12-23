@@ -67,6 +67,8 @@ When rebuilding into 163 from an encrypted governance package at 159, either sup
 
 Before activating a release, run `pnpm run pg:deploy status` in the candidate Gateway directory with the target database and organization configured. At 160, ordinary startup and `pg:migrate` stop. Read the migration names and checksums, preserve a verified independent backup of the database and managed files, enter maintenance for every organization and wait for writer convergence. Use `pnpm run pg:deploy apply` only after all writers have stopped or are physically isolated. Confirm that status shows no pending SQL, drift or relocation. Verify both releases against that ledger before leaving maintenance.
 
+Invoke the deployment commands only through the `pnpm run pg:*` scripts, which pin `--tsconfig tsconfig.run.json`. A bare `node --import tsx` invocation in the Gateway directory auto-discovers the typecheck `tsconfig.json`, whose paths target `.d.ts` declaration files, and fails module resolution on the `.ts` re-exports inside them.
+
 | Status | Effect of the coordinated apply |
 | --- | --- |
 | `migration_maintenance=resource` | Preserve 160 and its admission evidence. Install the empty verification tables at 161. |
