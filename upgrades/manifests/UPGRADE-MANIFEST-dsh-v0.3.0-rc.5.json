@@ -1,0 +1,135 @@
+{
+    "schemaVersion": 3,
+    "reviewDate": "2026-12-24",
+    "status": "candidate-only-p7-release-gates-pending",
+    "upstream": {
+        "repository": "https://github.com/deepseek-ai/deepseek-harness.git",
+        "previousTag": "dsh-v0.3.0-rc.4",
+        "previousCommit": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+        "targetTags": [
+            {
+                "tag": "dsh-v0.3.0-rc.5",
+                "commit": "42235f1263a2e7bd2e07617d27f498dcbb77a261",
+                "previous": "dsh-v0.3.0-rc.4",
+                "release": "https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.5",
+                "commits": 7,
+                "nonMerges": 5,
+                "paths": 472
+            }
+        ],
+        "mergeCommits": [
+            "42235f1263a2e7bd2e07617d27f498dcbb77a261",
+            "6e2b46dba294c25f0206f34301b58f52a93a3da1"
+        ]
+    },
+    "baseline": {
+        "branch": "master",
+        "commit": "813a865ec9082d426f797db86485eba22a316898"
+    },
+    "implementationCommit": "81f8ad53270b14de5a2c8fb79372216a4b084dc0",
+    "targetVersion": "unassigned",
+    "plan": "upgrades/plans/UPGRADE-PLAN-dsh-v0.3.0-rc.5.md",
+    "decisions": [
+        {
+            "id": "pwsh-omitted-description",
+            "status": "adapt",
+            "localOwner": "packages/shell/tool-pwsh/",
+            "reviewState": "implemented-local-external-validation-pending",
+            "upstreamCommits": [
+                "a4b3f482842d7e368ad7149c468db9e069be3813"
+            ],
+            "decision": "模型参数仍要求 description 和 command。执行时可省略 description，传入空白或错误类型仍拒绝。保留现有审批、沙箱校验和作业后台化等本地扩展，与 Bash 行为齐平。",
+            "upstreamPaths": [
+                "packages/shell/tool-pwsh/README.i18n.yaml",
+                "packages/shell/tool-pwsh/README.md",
+                "packages/shell/tool-pwsh/README.zh.md",
+                "packages/shell/tool-pwsh/src/index.ts",
+                "packages/shell/tool-pwsh/tests/integration.spec.ts",
+                "packages/shell/tool-pwsh/tests/tools.spec.ts"
+            ]
+        },
+        {
+            "id": "pwsh-one-shot-terminal-identification",
+            "status": "adapt",
+            "localOwner": "packages/client/ui-tool/",
+            "reviewState": "implemented-local-external-validation-pending",
+            "upstreamCommits": [
+                "a4b3f482842d7e368ad7149c468db9e069be3813"
+            ],
+            "decision": "省略说明的 pwsh 调用结束后，与 Bash 一致地用结果记录的绝对工作目录识别单次执行；无可靠目录的 pwsh 结果保持持久终端展示，避免推断退出状态。",
+            "upstreamPaths": [
+                "packages/client/ui-tool/README.i18n.yaml",
+                "packages/client/ui-tool/README.md",
+                "packages/client/ui-tool/README.zh.md",
+                "packages/client/ui-tool/src/client/tool/models/terminal-card-model.ts",
+                "packages/client/ui-tool/tests/terminal-card.client.spec.tsx"
+            ]
+        },
+        {
+            "id": "promoted-background-terminal-status",
+            "status": "adapt",
+            "localOwner": "packages/client/ui-tool/",
+            "reviewState": "implemented-local-external-validation-pending",
+            "upstreamCommits": [
+                "258e1bd9cdfe26fd8b0325ea4d0812ee2c4891c2"
+            ],
+            "decision": "前台命令超时转入后台作业的结果不携带退出状态，终端卡片保持通用展示而非渲染为已完成。本地渲染器在标记行后追加作业交接指导文本，识别逻辑按本地真实形态扩展为接受裸标记或标记加指导结尾，并拒绝标记后接续普通输出的偶然文本。",
+            "upstreamPaths": [
+                "packages/client/ui-tool/README.i18n.yaml",
+                "packages/client/ui-tool/README.md",
+                "packages/client/ui-tool/README.zh.md",
+                "packages/client/ui-tool/src/client/tool/models/terminal-card-model.ts",
+                "packages/client/ui-tool/src/client/tool/toolviews/bash-sample.tsx",
+                "packages/client/ui-tool/tests/terminal-card.client.spec.tsx"
+            ]
+        },
+        {
+            "id": "pwsh-omitted-description-replay",
+            "status": "reject",
+            "localOwner": "snapshots/session/",
+            "reviewState": "implemented-local-external-validation-pending",
+            "upstreamCommits": [
+                "a4b3f482842d7e368ad7149c468db9e069be3813",
+                "b9be366212cc8a9329b8d37c114bcd81941dad91"
+            ],
+            "decision": "上游第 4 代会话回放与本地读取器不兼容：本地 v4 准入沿用 v3 结构规则，要求 system/message 携带 plugin 来源，而上游 fixture 使用分节 system-prompt 来源；本地既有回放均为第 7 代格式。按回放目录规则该场景须由属主以当前格式重新录制而非手工翻译，省略说明路径由单元与集成测试覆盖。",
+            "upstreamPaths": [
+                "snapshots/session/pwsh-omitted-description/session.v4.jsonl",
+                "snapshots/session/pwsh-omitted-description/snapshot.yml"
+            ]
+        },
+        {
+            "id": "webworker-preview-showcase",
+            "status": "reject",
+            "localOwner": "CoHarness",
+            "reviewState": "implemented-local-external-validation-pending",
+            "upstreamCommits": [
+                "33b5be954033588a5227a604ba72becb012ba1ed"
+            ],
+            "decision": "上游为实验性 webworker-runtime 包的预览陈列与 preview-boot 端到端设施新增用例；两者在 CoHarness 树内均不存在，不构成可适配对象。",
+            "upstreamPaths": [
+                "apps/web/tests/preview-boot.e2e.ts",
+                "packages/experimental/webworker-runtime/README.i18n.yaml",
+                "packages/experimental/webworker-runtime/README.md",
+                "packages/experimental/webworker-runtime/README.zh.md",
+                "packages/experimental/webworker-runtime/tests/fixtures/vfs-example/home/sessions/--dsh-workspace--/preview-showcase/session.v4.jsonl",
+                "packages/experimental/webworker-runtime/tests/fixtures/vfs-example/home/storages/session_projcache.json",
+                "packages/experimental/webworker-runtime/tests/vfs-example-fixture.spec.ts",
+                "packages/experimental/webworker-runtime/tests/vfs-example-fixture.ts"
+            ]
+        },
+        {
+            "id": "release-version",
+            "status": "retain",
+            "localOwner": "CoHarness",
+            "reviewState": "implemented-local-external-validation-pending",
+            "upstreamCommits": [
+                "70e4c2ebb98220759053e97bb3034a13f7cc2498"
+            ],
+            "decision": "上游发布提交只调整各 package.json 的 version。保留 CoHarness 自有版本和支持的 Node 范围。",
+            "upstreamPathCount": 450,
+            "pathListSha256": "a2f985da77718a1f9720ca6008c1ab206584dbb99cab1d1295a9c312ec6c6e99",
+            "pathListEncoding": "UTF-8, sorted by path, one path per line including a final LF"
+        }
+    ]
+}
