@@ -5,8 +5,9 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
+import { UserDocId } from '@deepseek-ai/dsh-userdoc'
 import { TypertLookupFailure } from '@deepseek-ai/dsh-typert-protocol'
 import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
@@ -32,13 +33,10 @@ async function createPersonalShareFixture(mode: 'ro' | 'rw') {
   await ctx.plugin(ApprovalService).await()
   await ctx.plugin(UserQuestionService).await()
 
-  const sharedSession = ctx.sessions.create(SessionId('sess-shared'), { cwd: WORK_ROOT })
-  sharedSession.append('session/title', { title: 'Shared Session' })
-  const childSession = ctx.sessions.fork(sharedSession.id, 0, SessionId('sess-child'), {
-    cwd: WORK_ROOT,
-    origin: 'subagent',
-  })
-  const foreignSession = ctx.sessions.create(SessionId('sess-foreign'), { cwd: WORK_ROOT })
+  const sharedSession = ctx.sessions.create(SessionId('sess-shared'), { meta: { cwd: WORK_ROOT } })
+  sharedSession.append('session/title', { title: 'Shared Session', messageSeqs: [], source: { kind: 'fallback' } })
+  const childSession = ctx.sessions.fork(sharedSession, SessionSeq(0), SessionId('sess-child'))
+  const foreignSession = ctx.sessions.create(SessionId('sess-foreign'), { meta: { cwd: WORK_ROOT } })
   ctx.agents.register(stubAgent(ctx, sharedSession))
   ctx.agents.register(stubAgent(ctx, childSession))
   ctx.agents.register(stubAgent(ctx, foreignSession))
@@ -142,7 +140,7 @@ describe('ApiProxy single-session share containment', () => {
         fx.proxy.sessions.prompt(req({
           sessionId: fx.sharedSession.id,
           mode: 'queue',
-          content: [{ type: 'document', docId: 'doc-secret' }],
+          content: [{ type: 'document', docId: UserDocId('doc-secret') }],
         })),
         fx.proxy.sessions.history(req({ sessionId: fx.foreignSession.id })),
         fx.proxy.workspace.create(req({ path: WORK_ROOT })),
@@ -178,7 +176,7 @@ describe('ApiProxy single-session share containment', () => {
 
   const typert = (endpoint: string, args: Record<string, unknown>) => {
     const [namespace, method] = endpoint.split('/') as [string, string]
-    return { endpoint, service: namespace, namespace, method, args, mode: 'unary' as const }
+    return { endpoint, service: namespace, namespace, method, args }
   }
 
   it('enforces explicit Typert Remote allowlist and ro/rw separation for shared principals', async () => {
