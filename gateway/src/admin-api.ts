@@ -2255,7 +2255,7 @@ async function dispatch(
       deps.sessionShares.getPolicy(),
       deps.sessionShares.listForAdmin({ includeInactive, ...(limit === undefined ? {} : { limit }) }),
     ])
-    await reply.json(200, { policy, shares })
+    await reply.json(200, { policy, items: shares })
     return true
   }
 

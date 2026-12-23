@@ -120,12 +120,25 @@
   flex: none;
 }
 
-/* Scope shell isolation strictly while viewing an external share link */
-:global(html[data-dsh-share-view='true']) :global([data-sidebar-collapsed]) {
+/* Scope shell isolation strictly while viewing an external share link:
+   the guest sees exactly the countdown bar plus the one shared conversation. */
+:global(html[data-dsh-share-view='true']) :global([data-app-frame]) {
+  /* The fixed .externalBar (40px) must never cover the conversation title bar;
+     reserve its height on the whole shell grid rather than on the sidebar. */
   padding-top: 40px;
   box-sizing: border-box;
+  /* Collapse the shell to one column: auto-placement then seats the center
+     column in the single track, and the hidden sidebar/details columns leave
+     no empty grid tracks behind. */
+  grid-template-columns: minmax(0, 1fr) !important;
 }
 
+:global(html[data-dsh-share-view='true']) :global([data-sidebar-root]),
+:global(html[data-dsh-share-view='true']) :global([data-sidebar-column]),
+:global(html[data-dsh-share-view='true']) :global([data-details-column]),
+:global(html[data-dsh-share-view='true']) :global([data-sidebar-drawer-toggle]),
+:global(html[data-dsh-share-view='true']) :global([data-side='sidebar']),
+:global(html[data-dsh-share-view='true']) :global([data-side='details']),
 :global(html[data-dsh-share-view='true']) :global([role='navigation']),
 :global(html[data-dsh-share-view='true']) :global([data-row-key^='workspace:']) {
   display: none;

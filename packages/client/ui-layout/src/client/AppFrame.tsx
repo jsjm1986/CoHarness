@@ -47,7 +47,7 @@ function CenterColumn(props: { children?: ReactNode }) {
  * whether the center makes room.
  */
 function DetailsColumn(props: { children?: ReactNode; fullscreen: boolean }) {
-  return <div className={css.detailsCol} data-fullscreen={props.fullscreen || undefined}>{props.children}</div>
+  return <div className={css.detailsCol} data-details-column="" data-fullscreen={props.fullscreen || undefined}>{props.children}</div>
 }
 
 /**
@@ -453,6 +453,7 @@ export function AppFrame({
             ? `${cols.sidebar}px minmax(0, 1fr)`
             : `${cols.sidebar}px minmax(0, 1fr) ${cols.details}px`,
         }}
+      data-app-frame=""
       data-viewport={mode}
       data-viewport-short={shortCompact || undefined}
       data-sidebar-collapsed={sidebarCollapsed || undefined}
@@ -466,6 +467,7 @@ export function AppFrame({
             ref={topbarToggleRef}
             type="button"
             className={css.topbarToggle}
+            data-sidebar-drawer-toggle=""
             aria-label={drawerOpen ? t('drawer.close') : t('drawer.open')}
             aria-expanded={drawerOpen}
             onClick={() => { actions.toggleSidebar() }}
@@ -503,7 +505,7 @@ export function AppFrame({
         />
       )}
       {/* One sidebar owner preserves open portals and drafts across viewport modes. */}
-      <div ref={drawerEl} className={mode === 'compact' ? css.drawer : css.sidebarCol} data-open={drawerOpen || undefined}>
+      <div ref={drawerEl} className={mode === 'compact' ? css.drawer : css.sidebarCol} data-sidebar-column="" data-open={drawerOpen || undefined}>
         {renderSlot('sidebar', {
           collapsed: mode === 'compact' ? false : sidebarCollapsed,
           // Match the drawer's min(82%, 300px) width, including narrow phones.

@@ -639,6 +639,10 @@ describe('Gateway server and admin-api session sharing routes', () => {
         headers: { cookie: 'hgw_session=admin-tok' },
       })
       expect(adminList.status).toBe(200)
+      const adminListBody = await adminList.json() as { policy?: unknown; items?: unknown; shares?: unknown }
+      expect(Array.isArray(adminListBody.items)).toBe(true)
+      expect(adminListBody.policy).toBeDefined()
+      expect(adminListBody.shares).toBeUndefined()
 
       const adminPolicy = await fetch(`${fx.baseUrl}/admin/api/session-shares/policy`, {
         method: 'PUT',

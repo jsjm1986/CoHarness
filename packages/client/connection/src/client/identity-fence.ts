@@ -182,7 +182,9 @@ export function createBrowserIdentityFence(fetcher: typeof fetch, origin: string
     } finally { signal.removeEventListener('abort', abort) }
   }
   const scopeSensitive = (path: string): boolean => path === '/api' || path.startsWith('/api/')
-    || ['/account/api/context', '/account/api/workbench/context', '/account/api/workbench/catalog', '/account/api/usage', '/account/api/activity'].includes(path)
+    || ['/account/api/context', '/account/api/workbench/context', '/account/api/workbench/catalog', '/account/api/usage', '/account/api/activity',
+      '/account/api/session-shares', '/account/api/session-shares/summary'].includes(path)
+    || path.startsWith('/account/api/session-shares/') && path.endsWith('/revoke')
   const pinRuntime = (url: URL, target?: ClientRuntimeTarget): void => {
     const path = routePath(url)
     if (shareId !== null && (path === '/api' || path.startsWith('/api/') || path === '/share/api/context')

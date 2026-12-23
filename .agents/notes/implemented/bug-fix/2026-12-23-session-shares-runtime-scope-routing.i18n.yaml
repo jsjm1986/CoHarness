@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-23-session-shares-runtime-scope-routing.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-session-shares-runtime-scope-routing.md
+document:
+  en: 45d7dd75ea88dca6038e4d1c421b7fa0cc2527e1
+  zh: 02f9c16ba18c3678365f6790ffa473eac3f5d55d
+/agent-note-session-shares-runtime-scope-routing:
+  en: 317ea4a9892aac75
+  zh: 2fa5b8ac2280decf
+/agent-note-session-shares-runtime-scope-routing/problem:
+  en: 633d0012214cc08d
+  zh: 0fcda35e4204641c
+/agent-note-session-shares-runtime-scope-routing/decision:
+  en: 1b596fecbddcb208
+  zh: c218783fe46983be
+/agent-note-session-shares-runtime-scope-routing/alternatives-considered:
+  en: 478790ba51ae277d
+  zh: e7e3c080d7b8e686
+/agent-note-session-shares-runtime-scope-routing/consequences:
+  en: db522e4eb6b95805
+  zh: 5b9a4ff9aeeb7292

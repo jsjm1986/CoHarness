@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-23-project-runtime-plugin-roster-coverage.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-project-runtime-plugin-roster-coverage.md
+document:
+  en: 0497e3c01054a92d1b8e00684de92d677a226e38
+  zh: 33e769fa515e996dca795091cf5ec048c8d2d3ec
+/agent-note-project-runtime-plugin-roster-coverage:
+  en: c23a3955a9817db4
+  zh: 42334dee0f98d84b
+/agent-note-project-runtime-plugin-roster-coverage/problem:
+  en: 0b866faa2be08a81
+  zh: c7ac4aed381d9881
+/agent-note-project-runtime-plugin-roster-coverage/decision:
+  en: 1c1da5c5b2f295fe
+  zh: 96378af4e70506b9
+/agent-note-project-runtime-plugin-roster-coverage/alternatives-considered:
+  en: 8494c49fc3a9a86e
+  zh: a4ecb758b0e75d1a
+/agent-note-project-runtime-plugin-roster-coverage/consequences:
+  en: 70668bab61405f91
+  zh: a1a0f4f9fdc6abcb

@@ -83,4 +83,14 @@ describe('SessionSharesPage', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: '确认强制撤销' }))
     expect(api.revokeAdminSessionShare).toHaveBeenCalledWith(sampleShare.id)
   })
+
+  it('renders the empty state instead of crashing when the wire items key is missing or not an array', async () => {
+    vi.mocked(api.listAdminSessionShares).mockResolvedValue({
+      policy: samplePolicy,
+      items: undefined as never,
+    })
+    render(<SessionSharesPage />)
+    expect(await screen.findByRole('button', { name: '保存策略' })).toBeTruthy()
+    expect(screen.queryByText('线上发布检查')).toBeNull()
+  })
 })

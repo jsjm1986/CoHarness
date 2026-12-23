@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionId, SessionRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
+import { clientSessionKey } from '@deepseek-ai/dsh-client-runtime/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { CollaborationSnapshot } from '../src/client/collaboration-client.ts'
 import {
@@ -30,6 +31,7 @@ import { SessionShareDialog } from '../src/client/SessionShareDialog.tsx'
 import { SessionShareOverlay, SharerSessionWarningDock } from '../src/client/SessionShareBanner.tsx'
 import { IncomingSharesDialog } from '../src/client/IncomingSharesDialog.tsx'
 import { ReadOnlyComposer } from '../src/client/ReadOnlyComposer.tsx'
+import { pinSharedSessionOpen, type SharedOpenSessions } from '../src/client/share-open.ts'
 import { zh, type CollaborationKey } from '../src/client/locales.ts'
 
 afterEach(() => {
@@ -268,6 +270,52 @@ describe('session-shares-client helpers and store', () => {
     expect(await transport.loadIncoming(new AbortController().signal)).toHaveLength(1)
     expect(await transport.loadShareContext(new AbortController().signal)).toEqual({ status: 'expired' })
   })
+
+  it('scopes share requests to the runtime-qualified session target while baring the wire id', async () => {
+    const qualified = clientSessionKey({ kind: 'project', projectId: 44, runtimeId: RUNTIME_ID }, SESSION_ID) as SessionId
+    const seen: string[] = []
+    const bodies: unknown[] = []
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      seen.push(url)
+      if (init?.body !== undefined) bodies.push(JSON.parse(String(init.body)))
+      if (url.includes('sessionId=')) {
+        return Response.json({ policy, items: [] })
+      }
+      if (init?.method === 'POST') {
+        return Response.json({ share: sampleShare(), token: 'dshs_token', sharePath: '/s/x' })
+      }
+      return new Response(null, { status: 204 })
+    })
+    const transport = createBrowserSessionSharesTransport({ fetcher, shareId: null })
+    await transport.loadForSession(qualified, new AbortController().signal)
+    await transport.createShare({
+      sessionId: qualified, audience: 'guest', mode: 'ro', ttlSeconds: 3600,
+    })
+    expect(seen).toHaveLength(2)
+    for (const url of seen) {
+      expect(url).toContain(`dshTarget=${encodeURIComponent('project:44')}`)
+      expect(url).toContain(`dshRuntime=${encodeURIComponent(RUNTIME_ID)}`)
+    }
+    // The wire payload carries the bare Host id, never the qualified key.
+    expect(seen[0]).toContain(`sessionId=${SESSION_ID}`)
+    expect(seen[0]).not.toContain(encodeURIComponent(qualified))
+    expect(bodies[0]).toMatchObject({ sessionId: SESSION_ID })
+  })
+
+  it('leaves unqualified session ids to the identity fence target pinning', async () => {
+    const seen: string[] = []
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      seen.push(url)
+      return Response.json({ policy, items: [] })
+    })
+    const transport = createBrowserSessionSharesTransport({ fetcher, shareId: null })
+    await transport.loadForSession(SESSION_ID, new AbortController().signal)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).not.toContain('dshTarget=')
+    expect(seen[0]).not.toContain('dshRuntime=')
+  })
 })
 
 describe('Sidebar shared-session visual indicators and CSS contract', () => {
@@ -484,5 +532,106 @@ describe('Header trigger, sharer dialog, warning dock, guest overlay, incoming d
 
     render(<ReadOnlyComposer {...standardPropStubs} interactions={[]} session={undefined} matched="share-read-only" t={t} />)
     expect(screen.getByText('只读限时分享')).toBeTruthy()
+  })
+})
+
+/** Minimal scripted sessions service driving the pin watcher through list states. */
+function fakeSessions(initial: { byId?: Record<string, unknown>; current?: SessionId } = {}): {
+  sessions: SharedOpenSessions
+  publish(next: { byId?: Record<string, unknown>; current?: SessionId }): void
+  openCalls: SessionId[]
+  failOpen: boolean
+} {
+  let snapshot = {
+    byId: { ...(initial.byId ?? {}) },
+    current: initial.current as SessionId | undefined,
+  }
+  const listeners = new Set<() => void>()
+  const openCalls: SessionId[] = []
+  const fake = {
+    openCalls,
+    failOpen: false,
+    sessions: {
+      list: {
+        getSnapshot: () => snapshot,
+        subscribe: (listener: () => void) => {
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+      },
+      open: (key: SessionId) => {
+        if (fake.failOpen) throw new Error('sessions.select: unknown session')
+        openCalls.push(key)
+        snapshot = { ...snapshot, current: key }
+      },
+    } satisfies SharedOpenSessions,
+    publish: (next: { byId?: Record<string, unknown>; current?: SessionId }) => {
+      snapshot = {
+        byId: { ...snapshot.byId, ...(next.byId ?? {}) },
+        current: next.current === undefined ? snapshot.current : next.current,
+      }
+      for (const listener of [...listeners]) listener()
+    },
+  }
+  return fake
+}
+
+describe('pinSharedSessionOpen share-view timing resilience', () => {
+  it('defers opening when the share context resolves before session.list, then opens once the row lands', () => {
+    const fake = fakeSessions()
+    const dispose = pinSharedSessionOpen(fake.sessions, SESSION_ID)
+    // The crucial invariant: no throw, no premature open while the row is unknown.
+    expect(fake.openCalls).toEqual([])
+    fake.publish({ byId: { [SESSION_ID]: { title: 'shared' } } })
+    expect(fake.openCalls).toEqual([SESSION_ID])
+    dispose()
+  })
+
+  it('resolves a runtime-qualified row key from the bare share session id', () => {
+    const qualified = clientSessionKey({ kind: 'personal', runtimeId: RUNTIME_ID }, SESSION_ID) as SessionId
+    expect(qualified).not.toBe(SESSION_ID)
+    const fake = fakeSessions({ byId: { [qualified]: { title: 'shared' } } })
+    const dispose = pinSharedSessionOpen(fake.sessions, SESSION_ID)
+    expect(fake.openCalls).toEqual([qualified])
+    dispose()
+  })
+
+  it('re-pins the viewer when the selection drifts away from the shared session', () => {
+    const fake = fakeSessions({ byId: { [SESSION_ID]: { title: 'shared' } } })
+    const dispose = pinSharedSessionOpen(fake.sessions, SESSION_ID)
+    expect(fake.openCalls).toEqual([SESSION_ID])
+    // Selection drifts (a re-pull reseats current elsewhere); the next list
+    // publication must re-select the one shared session.
+    fake.publish({ current: 'sess-other' as SessionId })
+    expect(fake.openCalls).toEqual([SESSION_ID, SESSION_ID])
+    dispose()
+  })
+
+  it('survives open throwing on a vanishing row and retries on the next publication', () => {
+    const fake = fakeSessions({ byId: { [SESSION_ID]: { title: 'shared' } } })
+    fake.failOpen = true
+    const dispose = pinSharedSessionOpen(fake.sessions, SESSION_ID)
+    expect(fake.openCalls).toEqual([])
+    fake.failOpen = false
+    fake.publish({ byId: { [SESSION_ID]: { title: 'shared' } } })
+    expect(fake.openCalls).toEqual([SESSION_ID])
+    dispose()
+  })
+
+  it('stops pinning once disposed', () => {
+    const fake = fakeSessions()
+    const dispose = pinSharedSessionOpen(fake.sessions, SESSION_ID)
+    dispose()
+    fake.publish({ byId: { [SESSION_ID]: { title: 'shared' } } })
+    expect(fake.openCalls).toEqual([])
+  })
+
+  it('does not reopen when the shared session is already current', () => {
+    const fake = fakeSessions({ byId: { [SESSION_ID]: { title: 'shared' } }, current: SESSION_ID })
+    const dispose = pinSharedSessionOpen(fake.sessions, SESSION_ID)
+    expect(fake.openCalls).toEqual([])
+    fake.publish({ byId: { [SESSION_ID]: { title: 'shared' } } })
+    expect(fake.openCalls).toEqual([])
+    dispose()
   })
 })

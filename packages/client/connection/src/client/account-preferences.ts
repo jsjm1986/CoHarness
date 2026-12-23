@@ -320,13 +320,57 @@ async function request(
   return parse(await readApiResponseJson(response))
 }
 
+/** Local-default account preferences mirroring the Gateway's own defaults. */
+function shareViewPreferences(): AccountPreferencesView {
+  return {
+    revision: 0,
+    values: {
+      locale: {},
+      'ui-theme': {
+        preference: 'system', fontSize: 14, codeFontSize: 11, terminalFontSize: 13,
+        textFontFamily: '', codeFontFamily: '', terminalFontFamily: '',
+      },
+      'ui-conversation': {
+        busyEnter: 'queue',
+        chatContentWidth: DEFAULT_CHAT_CONTENT_WIDTH,
+        chatFullWidth: false,
+        chatFontSize: DEFAULT_CHAT_FONT_SIZE,
+        transcriptView: DEFAULT_TRANSCRIPT_VIEW_MODE,
+        performanceUsage: DEFAULT_PERFORMANCE_USAGE_MODE,
+        linkOpening: DEFAULT_LINK_OPENING,
+      },
+    },
+    overrides: { locale: {}, 'ui-theme': {}, 'ui-conversation': {} },
+    migrated: true,
+  }
+}
+
+/** Detect the anonymous external share view from the page URL, whose cookie
+ * cannot read the account API — every request would 401. */
+function isExternalShareView(): boolean {
+  try {
+    return new URL(globalThis.location.href).searchParams.has('dshShare')
+  } catch (_unreadableLocation) {
+    return false
+  }
+}
+
 /** Create the same-origin account preference transport used by the Web app.
+ * External share viewers receive local defaults and mutations settle in
+ * memory only, so the anonymous session never hits the account API.
  * @param fetcher - HTTP function used for same-origin requests.
  * @returns the account preference transport.
  */
 export function createBrowserAccountPreferencesTransport(
   fetcher: typeof fetch = globalThis.fetch,
 ): AccountPreferencesTransport {
+  if (isExternalShareView()) {
+    const local = shareViewPreferences()
+    return {
+      describe: () => Promise.resolve(local),
+      mutate: () => Promise.resolve(local),
+    }
+  }
   return {
     describe: signal => request(fetcher, {
       method: 'GET',

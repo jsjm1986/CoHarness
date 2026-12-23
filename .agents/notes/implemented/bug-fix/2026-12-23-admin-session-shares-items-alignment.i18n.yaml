@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-23-admin-session-shares-items-alignment.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-admin-session-shares-items-alignment.md
+document:
+  en: 5b264691c20814d82a8cd7b025fb996a03febe52
+  zh: 52020d4a370f25e9806d60d6a1fd54d1e747ef6a
+/agent-note-admin-session-shares-items-alignment:
+  en: 2482e5304c6aed83
+  zh: 489169c6190413f9
+/agent-note-admin-session-shares-items-alignment/problem:
+  en: 8d310e5edf48ebb5
+  zh: 605630b33352d344
+/agent-note-admin-session-shares-items-alignment/decision:
+  en: 092749d43a1856b0
+  zh: 73ed93a10c79d54d
+/agent-note-admin-session-shares-items-alignment/alternatives-considered:
+  en: 75a31ff64d3f680a
+  zh: dbbf8bbf08924ad3
+/agent-note-admin-session-shares-items-alignment/consequences:
+  en: 78007b8de031104a
+  zh: 8332b99352324cf2

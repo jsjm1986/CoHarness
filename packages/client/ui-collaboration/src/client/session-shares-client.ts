@@ -4,6 +4,7 @@
  * isolated external share view (`?dshShare=...`).
  */
 import {
+  addressRuntimeUrl,
   parseClientSessionKey,
   type SessionId,
   type SessionRuntimeTarget,
@@ -408,6 +409,18 @@ export function createBrowserSessionSharesTransport(options: {
 } = {}): SessionSharesTransport {
   const runFetch = options.fetcher ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init))
   const shareId = options.shareId === undefined ? currentSearchShareId() : options.shareId
+  // A share operation belongs to the Runtime its Session lives in, which is
+  // not necessarily the page's pinned one (project space, cross-Runtime
+  // view). The runtime-qualified key carries that target; the wire payload
+  // keeps the bare Host id either way.
+  const scopedPath = (path: string, sessionId?: string): string => {
+    if (sessionId === undefined) return path
+    const parsed = parseClientSessionKey(sessionId)
+    if (parsed === undefined) return path
+    const url = new URL(path, 'http://gateway')
+    addressRuntimeUrl(url, parsed.runtime)
+    return `${url.pathname}${url.search}`
+  }
   return {
     shareId,
     async loadSummary(signal) {
@@ -445,7 +458,8 @@ export function createBrowserSessionSharesTransport(options: {
       return items
     },
     async loadForSession(sessionId, signal) {
-      const response = await runFetch(`/account/api/session-shares?sessionId=${encodeURIComponent(sessionId)}`, {
+      const path = scopedPath(`/account/api/session-shares?sessionId=${encodeURIComponent(bareShareSessionId(sessionId))}`, sessionId)
+      const response = await runFetch(path, {
         credentials: 'same-origin',
         signal,
       })
@@ -463,11 +477,11 @@ export function createBrowserSessionSharesTransport(options: {
       return { policy, items }
     },
     async createShare(input) {
-      const response = await runFetch('/account/api/session-shares', {
+      const response = await runFetch(scopedPath('/account/api/session-shares', input.sessionId), {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(input),
+        body: JSON.stringify({ ...input, sessionId: bareShareSessionId(input.sessionId) }),
       })
       if (!response.ok) throw await readJsonError(response)
       const body = record(await response.json())
@@ -764,7 +778,9 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
     sessionId: SessionId | string,
     signal: AbortSignal,
   ): Promise<{ policy: SessionSharePolicy; items: SessionShareView[] }> {
-    return this.transport.loadForSession(bareShareSessionId(sessionId), signal)
+    // The transport bares the wire id itself; the qualified key must survive
+    // so it can scope the request to the Session's own Runtime.
+    return this.transport.loadForSession(sessionId, signal)
   }
 
   /**
@@ -773,10 +789,7 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
    * @returns created share record and one-time raw redemption link/token.
    */
   async createShare(input: CreateSessionSharePayload): Promise<SessionShareCreatedView> {
-    const created = await this.transport.createShare({
-      ...input,
-      sessionId: bareShareSessionId(input.sessionId),
-    })
+    const created = await this.transport.createShare(input)
     void this.loadSummary()
     return created
   }
@@ -799,7 +812,7 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
    */
   async revokeAllForSession(sessionId: SessionId | string): Promise<number> {
     const controller = new AbortController()
-    const { items } = await this.transport.loadForSession(bareShareSessionId(sessionId), controller.signal)
+    const { items } = await this.transport.loadForSession(sessionId, controller.signal)
     const activeItems = items.filter(item => item.active)
     for (const item of activeItems) {
       await this.transport.revokeShare(item.id)

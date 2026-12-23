@@ -48,7 +48,7 @@ export function SessionSharesPage() {
         setDraftRw(result.policy.allowRwShares)
         setDraftMaxMinutes(String(Math.round(result.policy.maxTtlSeconds / 60)))
         setDraftDefaultMinutes(String(Math.round(result.policy.defaultTtlSeconds / 60)))
-        setItems(result.items)
+        setItems(Array.isArray(result.items) ? result.items : [])
         setError('')
       })
       .catch((cause: unknown) => {

@@ -64,7 +64,19 @@ export function apply(ctx: ClientContext): void {
   // The standalone rescue origin has its own narrow editor. It cannot read
   // the Host settings document, even with a signed browser session.
   const rescueModels = !connection.isLoopback && Reflect.get(globalThis, '__DSH_RESCUE_MODELS__') === true
-  const mirror = new SettingsDescribeMirror(connection.api, rescueModels ? 'memory' : 'host', firstSubscription?.promise)
+  // Anonymous external share viewers may not read settings at all; serving
+  // the memory-backed mirror keeps every surface on its defaults without a
+  // forbidden describe read repeating against the share fence.
+  const shareView = (() => {
+    try {
+      return new URL(globalThis.location.href).searchParams.has('dshShare')
+    } catch (_unreadableLocation) {
+      return false
+    }
+  })()
+  const mirror = new SettingsDescribeMirror(
+    connection.api, rescueModels || shareView ? 'memory' : 'host', firstSubscription?.promise,
+  )
   const accountMirror = new AccountPreferencesMirror(connection.accountPreferences)
   ctx.effect(() => {
     const remote = (ctx.get('remote') as ClientContext['remote']).$forTarget()

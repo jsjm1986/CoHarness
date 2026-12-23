@@ -641,3 +641,36 @@ it('propagates dshShare on /api, /share/api, sockets, and private URLs without r
     fence.dispose()
   }
 })
+
+it('pins dshRuntime/dshTarget onto session-share account endpoints so project-space shares hit their owning Runtime', async () => {
+  const PROJECT_TARGET = 'project:44'
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'))
+  const fence = createBrowserIdentityFence(fetcher, ORIGIN, vi.fn(), `?dshRuntime=${ADVISORY_RUNTIME}&dshTarget=${encodeURIComponent(PROJECT_TARGET)}`)
+  try {
+    fence.setRuntimeTarget({ kind: 'project', projectId: 44, projectName: 'qa', runtimeId: ADVISORY_RUNTIME } as never)
+    fence.confirm(7)
+    for (const path of [
+      '/account/api/session-shares/summary',
+      '/account/api/session-shares?sessionId=session-abc',
+      '/account/api/session-shares/11111111-1111-4111-8111-111111111111/revoke',
+    ]) {
+      await fence.fetch(`${ORIGIN}${path}`, { method: 'POST' })
+      const url = requestedUrl(fetcher.mock.calls.at(-1)![0])
+      expect(url.searchParams.get('dshRuntime'), path).toBe(ADVISORY_RUNTIME)
+      expect(url.searchParams.get('dshTarget'), path).toBe(PROJECT_TARGET)
+    }
+    await fence.fetch(`${ORIGIN}/account/api/session-shares`, { method: 'POST' })
+    const createUrl = requestedUrl(fetcher.mock.calls.at(-1)![0])
+    expect(createUrl.searchParams.get('dshRuntime')).toBe(ADVISORY_RUNTIME)
+    expect(createUrl.searchParams.get('dshTarget')).toBe(PROJECT_TARGET)
+
+    // The cross-runtime incoming inbox stays unpinned: it is aggregated across every Runtime.
+    const before = fetcher.mock.calls.length
+    await fence.fetch(`${ORIGIN}/account/api/session-shares/incoming`)
+    const inboxUrl = requestedUrl(fetcher.mock.calls.at(-1)![0])
+    expect(fetcher.mock.calls.length).toBe(before + 1)
+    expect(inboxUrl.searchParams.has('dshRuntime')).toBe(false)
+  } finally {
+    fence.dispose()
+  }
+})

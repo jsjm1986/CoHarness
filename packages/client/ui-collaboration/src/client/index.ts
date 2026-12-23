@@ -19,6 +19,7 @@ import {
 import {
   SessionSharesClient, createBrowserSessionSharesTransport,
 } from './session-shares-client.ts'
+import { pinSharedSessionOpen } from './share-open.ts'
 import {
   ConversationShareAction, type ConversationShareInjected,
 } from './ConversationShareAction.tsx'
@@ -310,9 +311,23 @@ export function apply(ctx: ClientContext): void {
     revokeAllForSession: sessionId => sessionShares.revokeAllForSession(sessionId),
     showToast: (text, tone) => { sessionShares.showToast(text, tone) },
   })
+  // Shared-session auto-open: the share context can resolve before `session.list`
+  // lands, and `ctx.sessions.open` throws `sessions.select: unknown session` in
+  // that window — crashing the overlay through the slot ErrorBoundary. The pin
+  // watcher resolves the runtime-qualified key reactively and opens only once
+  // the row exists.
+  let cancelPendingSharedOpen: (() => void) | undefined
+  const openSharedSessionSafely = (sessionId: SessionId): void => {
+    cancelPendingSharedOpen?.()
+    cancelPendingSharedOpen = pinSharedSessionOpen(ctx.sessions, sessionId)
+  }
+  ctx.effect(() => () => {
+    cancelPendingSharedOpen?.()
+    cancelPendingSharedOpen = undefined
+  }, 'ui-collaboration: shared-open watch')
   const shareOverlayInjected = (): SessionShareOverlayInjected => ({
     hooks: shareHooks,
-    openSharedSession: (sessionId) => { ctx.sessions.open(sessionId) },
+    openSharedSession: openSharedSessionSafely,
     leaveShare: () => sessionShares.leaveShare(),
     closeDialog: () => { sessionShares.closeDialog() },
     listForSession: (sessionId, signal) => sessionShares.listForSession(sessionId, signal),
