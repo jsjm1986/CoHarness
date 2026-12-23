@@ -168,8 +168,9 @@ interface ShellCall {
 }
 
 /**
- * A command without a description can belong to a persistent shell. Only
- * one-shot Bash records its absolute execution directory on the result.
+ * A command without a description can belong to a persistent shell. Only the
+ * one-shot Bash and PowerShell tools record the absolute execution directory
+ * on the result.
  * @param block - running or settled Tool block.
  * @returns the shell presentation facts, or null for other or malformed calls.
  */
@@ -185,7 +186,7 @@ function shellCall(block: ToolCallBlock): ShellCall | null {
   if (workdir !== undefined && typeof workdir !== 'string') return null
   if (background !== undefined && typeof background !== 'boolean') return null
   if (!validEscalationFields(args)) return null
-  const cwd = name === 'bash' && 'kind' in block ? recordedAbsolutePath(block.meta, 'cwd') : undefined
+  const cwd = 'kind' in block ? recordedAbsolutePath(block.meta, 'cwd') : undefined
   return {
     cwd,
     persistent: description === undefined && cwd === undefined,
@@ -215,21 +216,46 @@ export function isSettledPersistentShellCall(block: ToolCallBlock): boolean {
 }
 
 /**
- * Identify a settled foreground shell preview whose spill footer can hide the
- * exit marker; the result presentation cannot tell that footer from an exit
- * status, so the output must remain generic without an inferred exit code.
+ * The marker line a `bash` or `pwsh` result carries when a foreground command outlives its timeout
+ * and continues as a background job, and the job hand-off guidance the Host renderers append after
+ * it. Both literals are owned by those tools' Host renderers; the upstream bare form without
+ * guidance stays accepted so results recorded by other producers keep the same guard.
+ */
+const PROMOTED_MARKER_LINE = /(?:^|\n)\[still running after [^;\n]+ms; moved to background job [^\]\n]+\]/
+const PROMOTED_JOB_GUIDANCE =
+  '\nThe command keeps running in the background. You will be notified when it finishes; '
+  + 'read newer output with job_output, stop it with job_kill.'
+
+/**
+ * Whether the output ends with the background-job marker, bare or followed by its hand-off guidance:
+ * the command was still running when the call returned, so the text carries no exit status. Output
+ * continuing past the marker in any other shape is ordinary output that merely quotes it.
+ * @param output - settled result text.
+ * @returns whether the promoted marker owns the result tail.
+ */
+function endsWithPromotedMarker(output: string): boolean {
+  const match = PROMOTED_MARKER_LINE.exec(output)
+  if (match === null) return false
+  const rest = output.slice(match.index + match[0].length)
+  return rest === '' || rest === PROMOTED_JOB_GUIDANCE
+}
+
+/**
+ * Identify a settled foreground shell result whose text cannot establish an exit status: a preview
+ * whose spill footer can hide the exit marker, or the output so far of a command that continues as
+ * a background job after its timeout.
  * @param block - running or settled Tool block.
  * @returns whether the shell output must remain generic without an inferred exit status.
  */
-export function isSpilledShellCall(block: ToolCallBlock): boolean {
+export function isStatuslessShellCall(block: ToolCallBlock): boolean {
   if (!('kind' in block)) return false
   const call = shellCall(block)
-  return call !== null && !call.background && spilledOutput(block)
+  return call !== null && !call.background && statuslessOutput(block)
 }
 
-function spilledOutput(block: ToolResultNode): boolean {
+function statuslessOutput(block: ToolResultNode): boolean {
   const output = singleResultText(block)
-  return output !== undefined && hasSpillNotice(output)
+  return output !== undefined && (hasSpillNotice(output) || endsWithPromotedMarker(output))
 }
 
 /**
@@ -238,7 +264,7 @@ function spilledOutput(block: ToolResultNode): boolean {
  *
  * The call side supplies the command and its working directory; the result
  * side supplies the captured output and exit status. The generic card handles
- * persistent results, job acknowledgements, spill previews and these cases:
+ * persistent results, job acknowledgements, spill previews, commands moved to a background job after their timeout, and these cases:
  *
  * - Neither side declares `card:'terminal'` — including a `card` value this
  *   UI version does not know, which arrives over the wire and therefore
@@ -277,7 +303,7 @@ export function terminalCardModel(block: ToolCallBlock, sessionCwd?: string): Te
   // A replayed presenter can see the command without knowing which shell
   // produced it. These results cannot establish one process exit status.
   const shell = shellCall(block)
-  if (shell !== null && (shell.persistent || shell.background || spilledOutput(block))) return null
+  if (shell !== null && (shell.persistent || shell.background || statuslessOutput(block))) return null
   const result = block.resultView?.card === 'terminal' ? block.resultView : null
   if (result === null) return null
   return {

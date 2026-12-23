@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-24-pwsh-description-and-promoted-status.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-24-pwsh-description-and-promoted-status.md
+document:
+  en: 2fc6dd2128ce8707649c887d0c09515218e7f8ed
+  zh: 3b2b9409504645f07969385e7ee6925d8e22d1d2
+/agent-note-accept-powershell-commands-without-a-display-description-and-keep-promoted-output-statusless:
+  en: aab29b3e6313a0bd
+  zh: 7589d7a1168e1002
+/agent-note-accept-powershell-commands-without-a-display-description-and-keep-promoted-output-statusless/problem:
+  en: cb2fc27b7b487846
+  zh: 0785b93c6d95d6f6
+/agent-note-accept-powershell-commands-without-a-display-description-and-keep-promoted-output-statusless/decision:
+  en: 0b95584bc3707969
+  zh: b2f059c4a6d6bc52
+/agent-note-accept-powershell-commands-without-a-display-description-and-keep-promoted-output-statusless/alternatives-considered:
+  en: f33fe6e9ae41f1df
+  zh: 1bced8941e1080a5
+/agent-note-accept-powershell-commands-without-a-display-description-and-keep-promoted-output-statusless/consequences:
+  en: 179309988e0fa152
+  zh: 4cb58f21ce06377b
+/agent-note-accept-powershell-commands-without-a-display-description-and-keep-promoted-output-statusless/verification:
+  en: b0ca276076df1110
+  zh: db33512c4d5156b9

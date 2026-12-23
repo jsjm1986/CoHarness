@@ -24,7 +24,7 @@ import type { ToolCallViewProps } from '../../contract/slots.ts'
 import {
   isBackgroundShellCall,
   isSettledPersistentShellCall,
-  isSpilledShellCall,
+  isStatuslessShellCall,
   terminalBlockLabels,
   terminalCardModel,
   terminalFailed,
@@ -95,10 +95,11 @@ function StartedBashRow({ toolName, block, sessionId, useSessions, useDisclosure
   // Background launches expose their acknowledgement without assigning the
   // job an exit status. Execution failures (for example cancellation before
   // the process reports a terminal result), persistent results, and spill
-  // previews also keep the generic input/output presentation, which keeps
-  // their recorded args and full error reachable.
+  // previews and commands moved to a background job also keep the generic
+  // input/output presentation, which keeps their recorded args and full error
+  // reachable.
   const genericError = terminal === null
-    && (model.state === 'error' || isSettledPersistentShellCall(block) || isSpilledShellCall(block) || background)
+    && (model.state === 'error' || isSettledPersistentShellCall(block) || isStatuslessShellCall(block) || background)
     && (model.bodyRaw !== null || model.output !== null)
   const expandable = terminal !== null || genericError || openDetails !== undefined
   const open = expanded && expandable
