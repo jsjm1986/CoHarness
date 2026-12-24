@@ -181,7 +181,10 @@ try {
               AND i.organization_id=$2 AND u.public_id=$3`, [port, context.organizationId, placement.id])
             break
           } catch (error) {
-            if (attempt >= 4 || !String(error).includes('UNIQUE')) throw error
+            // SQLite reports UNIQUE in uppercase text; postgres reports SQLSTATE 23505.
+            const collision = String(error).includes('UNIQUE')
+              || (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505')
+            if (attempt >= 4 || !collision) throw error
             await new Promise((ready, reject) => relay.close(err => err ? reject(err) : ready()))
             await listen(relay)
           }
