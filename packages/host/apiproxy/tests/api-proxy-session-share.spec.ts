@@ -223,6 +223,10 @@ describe('ApiProxy single-session share containment', () => {
       }
       await expect(authorizeTypertRemote(rwFx.ctx, typert('commands/execute', { agentId: rwFx.sharedSession.id, line: '/compact' }))).resolves.toBeUndefined()
 
+      const childPrompt = (parentSessionId: string) => typert('subagents/prompt', { request: { parentSessionId, childSessionId: rwFx.childSession.id } })
+      await expect(authorizeTypertRemote(rwFx.ctx, childPrompt(rwFx.sharedSession.id))).resolves.toBeUndefined()
+      await expect(authorizeTypertRemote(rwFx.ctx, childPrompt(rwFx.foreignSession.id))).rejects.toBeInstanceOf(TypertLookupFailure)
+
       await expect(authorizeTypertRemote(rwFx.ctx, typert('terminal/create', { sessionId: rwFx.sharedSession.id }))).rejects.toBeInstanceOf(TypertLookupFailure)
     } finally {
       await rwFx.ctx.fiber.dispose()

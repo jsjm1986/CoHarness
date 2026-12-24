@@ -121,6 +121,8 @@ describe('isShareAllowedRuntimeRequest', () => {
     expect(isShareAllowedRuntimeRequest('POST', '/api/session.prompt', 'rw')).toBe(true)
     expect(isShareAllowedRuntimeRequest('POST', '/api/respond', 'ro')).toBe(false)
     expect(isShareAllowedRuntimeRequest('POST', '/api/respond', 'rw')).toBe(true)
+    expect(isShareAllowedRuntimeRequest('POST', '/api/subagents/prompt', 'ro')).toBe(false)
+    expect(isShareAllowedRuntimeRequest('POST', '/api/subagents/prompt', 'rw')).toBe(true)
     expect(isShareAllowedRuntimeRequest('POST', '/api/workspaceFiles.upload', 'ro')).toBe(false)
     expect(isShareAllowedRuntimeRequest('POST', '/api/workspaceFiles.upload', 'rw')).toBe(true)
 

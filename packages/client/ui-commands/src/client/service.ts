@@ -387,6 +387,9 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
   ): Promise<SubmitOutcome> {
     const attachments = images.map(image => ({ type: 'image' as const, ...image }))
     const result = await this.ctx.remote.commands.execute(session.sessionId, line, attachments)
+    if (!result.ok && result.error.code === 'collaboration-forbidden') {
+      throw new Error(this.t('notice.forbidden', { command: submittedCommandName(line) }))
+    }
     if (!result.ok) throw new Error(`command.execute failed: ${result.error.code}: ${result.error.message}`)
     if (result.value === undefined) return { kind: 'error', text: `unknown or malformed command: ${line}` }
     this.notifyExecuted(session.sessionId, submittedCommandName(line), result.value.result)

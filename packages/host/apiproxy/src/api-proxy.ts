@@ -267,6 +267,8 @@ export const PROJECT_TYPERT_PROCESS_WIDE_READS: ReadonlySet<string> = new Set([
   'dynamicCordisRunner/inventory',
   'llm/listProviders',
   'llm/listConfigurableProviders',
+  // Lists only models the runtime's access policy allows; carries no credentials.
+  'imageGeneration/models',
   'permissionPresets/catalog',
   'pluginRegistryProbe/fastest',
   'speech/catalog',
@@ -430,9 +432,9 @@ const SHARE_TYPERT_READ_ENDPOINTS: ReadonlySet<string> = new Set([
 ])
 
 /** Explicit Typert Remote write endpoints allowed under a `rw` time-bounded single-session share. */
-const SHARE_TYPERT_WRITE_ENDPOINTS: ReadonlySet<string> = new Set([
+export const SHARE_TYPERT_WRITE_ENDPOINTS: ReadonlySet<string> = new Set([
   'commands/execute',
-  'subagents/promptByParent',
+  'subagents/prompt',
   'subagents/interruptByParent',
 ])
 

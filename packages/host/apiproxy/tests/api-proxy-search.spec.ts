@@ -198,6 +198,7 @@ describe('session.search', () => {
     const readable = new Set(hits.map(({ header }) => header.id))
     for (const { header } of hits) ctx.sessions.create(header.id, { meta: header })
     const authority = {
+      participant: { scope: { kind: 'project' } },
       authorize: () => Promise.resolve({ projectId: 1, visibility: 'project' }),
       readableSessionIds: (ids: readonly SessionId[]) => Promise.resolve(new Set(ids.filter(id => readable.has(id)))),
     }
@@ -240,6 +241,7 @@ describe('session.search', () => {
         return new Set(ids)
       })
     ctx.provide('collaboration', { capture: () => ({
+      participant: { scope: { kind: 'project' } },
       authorize: () => Promise.resolve({ visibility: 'project' }),
       readableSessionIds,
     }) } as never)
@@ -256,6 +258,7 @@ describe('session.search', () => {
     const match = hit('session')
     ctx.sessions.create(match.header.id, { meta: match.header })
     ctx.provide('collaboration', { capture: () => ({
+      participant: { scope: { kind: 'project' } },
       authorize: () => Promise.resolve({ visibility: 'project' }),
       readableSessionIds: (ids: readonly SessionId[]) => Promise.resolve(new Set(ids)),
     }) } as never)

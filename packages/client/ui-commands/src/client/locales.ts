@@ -26,6 +26,7 @@ export const zh = {
   'status.empty': '无选项',
   'overlay.aria': '/{command} 选项',
   'listbox.aria': '/{command} 匹配项',
+  'notice.forbidden': '你没有权限执行 /{command}。',
   'notice.imagesUnsupported': '/{command} 不接受图片附件，请先移除图片',
 } satisfies Record<string, string>
 
@@ -57,6 +58,7 @@ export const en = {
   'status.applying': 'Applying…',
   'status.empty': 'No options',
   'overlay.aria': '/{command} options',
+  'notice.forbidden': 'You do not have permission to run /{command}.',
   'listbox.aria': '/{command} matches',
   'notice.imagesUnsupported': '/{command} does not accept image attachments; remove them first',
 } satisfies Record<CommandKey, string>

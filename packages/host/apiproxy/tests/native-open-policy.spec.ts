@@ -40,7 +40,7 @@ describe('native opening deployment policy', () => {
       capture: () => ({ participant: { scope: { kind: 'personal' } } }),
     } as never)
     if (policy === 'execution-authority') ctx.provide('executionAuthorityRequired', true)
-    if (policy === 'gateway-runtime') ctx.provide('gatewayRuntime', { identity: { kind: 'personal', id: 'u1' } } as never)
+    if (policy === 'gateway-runtime') ctx.provide('gatewayRuntime', { identity: { kind: 'personal', id: 'u1' }, current: () => undefined } as never)
     const open = vi.fn(async () => {})
     const api = createApiProxy(ctx, { cwd: workspace, defaultModelSelection: () => ({ provider: 'p', model: 'm' }), canOpenPath: () => policy !== 'disabled', openPath: open })
     try {

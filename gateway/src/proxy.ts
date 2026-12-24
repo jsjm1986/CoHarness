@@ -165,7 +165,7 @@ const SHARE_ALLOWED_POST_WRITE = new Set([
   '/api/jobs.kill',
   '/api/workspaceFiles.upload',
   '/api/commands/execute',
-  '/api/subagents/promptByParent',
+  '/api/subagents/prompt',
   '/api/subagents/interruptByParent',
 ])
 
