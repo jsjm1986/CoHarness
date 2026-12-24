@@ -1677,7 +1677,8 @@
     },
     "packages/experimental/read-aloud": {
       "entry": [
-        "tests/**/*.spec.ts"
+        "tests/**/*.spec.ts",
+        "tests/remote-standin.ts"
       ],
       "project": [
         "src/**/*.ts",
@@ -1685,6 +1686,19 @@
       ],
       "ignoreDependencies": [
         "zod"
+      ]
+    },
+    "packages/experimental/session-auto-resume": {
+      "entry": [
+        "tests/**/*.spec.ts",
+        "tests/**/*.spec.tsx",
+        "tests/remote-standin.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "src/**/*.tsx",
+        "tests/**/*.ts",
+        "tests/**/*.tsx"
       ]
     },
     "packages/experimental/badge-skill-bundle": {
