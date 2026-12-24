@@ -64,6 +64,8 @@ interface CompactionTransactionOptions {
   readonly flush?: () => Promise<void>
   /** Manual command that initiated this transaction, when present. */
   readonly sourceCommandId?: CommandId
+  /** What the caller does after a failure, recorded with it; absent when the caller reports the failure itself. */
+  readonly failureOutcome?: 'retry' | 'paused'
 }
 
 interface CompactionEntryState {
@@ -246,9 +248,12 @@ export async function compactSurfaceRegion(
     failure = { error, stage: closing ? 'commit' : stage }
     if (!closing) {
       closing = true
+      const callerOutcome = signal.aborted ? 'cancelled' : options.failureOutcome
+      const outcome = options.owner === null ? undefined : callerOutcome
       try {
         session.append('compaction/end', {
           ...lifecycle, error: errorChain(error),
+          ...outcome === undefined ? {} : { outcome },
           ...unappliedSummary === undefined ? {} : { unappliedSummary },
         })
         closed = true

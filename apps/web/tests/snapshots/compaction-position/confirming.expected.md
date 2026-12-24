@@ -1,0 +1,10 @@
+- region "Compact at":
+  - text: Compact at
+  - status: ~131K (50%)
+  - text: "{{min}}%"
+  - slider "Compact at": "50"
+  - text: 85%
+  - alertdialog "Compact at":
+    - paragraph: Your next message will compact the context, ~147K → {{after}}. Earlier content becomes a summary.
+    - button "Cancel"
+    - button "Confirm"

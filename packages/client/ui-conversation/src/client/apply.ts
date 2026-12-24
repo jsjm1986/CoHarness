@@ -828,6 +828,8 @@ export function apply(ctx: Context): void {
       'conversation.input.plan': { kind: 'single', scope: 'session' },
       'conversation.input.model': { kind: 'single', scope: 'session' },
       'conversation.input.status': { kind: 'single', scope: 'session' },
+      'conversation.context.marker': { kind: 'list', scope: 'session' },
+      'conversation.context.control': { kind: 'list', scope: 'session' },
     },
     inject: (sessionId: SessionId | undefined): ComposerBarInjected => {
       if (sessionId === undefined) {

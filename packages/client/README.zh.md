@@ -32,6 +32,7 @@ dsh web GUI 的浏览器侧：shell 启动、浏览器与宿主通信、共享 U
 | [`ui-thread-messaging/`](ui-thread-messaging/README.zh.md) | 管理跨对话协作的账户权限。 |
 | [`ui-tool/`](ui-tool/README.zh.md) | 编排工具调用树和按工具键控的视图。 |
 | [`ui-workflow-run/`](ui-workflow-run/README.zh.md) | 把持久工作流运行回放为 Chat 嵌套折叠项，并只为实时子 Session 提供导航。 |
+| [`ui-compaction-threshold/`](ui-compaction-threshold/README.zh.md) | 在上下文面板中加入自动压缩位置滑动条。 |
 | [`ui-goal/`](ui-goal/README.zh.md) | 展示和管理当前目标。 |
 | [`ui-trajectory/`](ui-trajectory/README.zh.md) | 提供 agent（智能体）活动的其他视图。 |
 | [`ui-commands/`](ui-commands/README.zh.md) | 提供会话感知的命令发现与分发。 |

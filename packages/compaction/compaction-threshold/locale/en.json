@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Compaction position",
+    "description": "Lets people choose how full the context may get before older history is condensed."
+  }
+}

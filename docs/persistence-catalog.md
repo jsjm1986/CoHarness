@@ -33,10 +33,11 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:browser-use/stagehand-llm-request` | event | `f627d479dde2be5fd843d350a8dd3d9c1ab6045c0d101c575261e06a2ef64517` | [`event:browser-use/stagehand-llm-request`](#persistence-type-eventbrowser-usestagehand-llm-request) |
 | `event:command/done` | event | `15196447222782e773eb943c92b18316ce96b9af0f0cfddb6e57ba8274ecc5ff` | [`event:command/done`](#persistence-type-eventcommanddone) |
 | `event:command/run` | event | `37184378c6439257d105c4e2022d80fc9c3a3f7c7f6ac661b00bc9f18d871006` | [`event:command/run`](#persistence-type-eventcommandrun) |
-| `event:compaction/end` | event | `af468850378e995191eadffb8fca4aec2bcff6f5ce660494246f14119f2c0ec5` | [`event:compaction/end`](#persistence-type-eventcompactionend) |
+| `event:compaction/end` | event | `deecb70a1fd705b6301ee278a2f997fcdd9250208cdf717d6e863d19ce3a759e` | [`event:compaction/end`](#persistence-type-eventcompactionend) |
 | `event:compaction/prune` | event | `7f7fd5a6b0064f597534b29ff62ef26e786dffccf5e14f654a7d4fcea2c35f04` | [`event:compaction/prune`](#persistence-type-eventcompactionprune) |
 | `event:compaction/start` | event | `db874d463b0fdec77e9da1c4568f37cb70bd6596781eb93800db44fb8a116965` | [`event:compaction/start`](#persistence-type-eventcompactionstart) |
 | `event:compaction/summary` | event | `e2f9a41e0989f54ed8cee80f8db2bcf9d60a5c810dc9d45b83fa050b9dce7602` | [`event:compaction/summary`](#persistence-type-eventcompactionsummary) |
+| `event:compaction/threshold` | event | `1acca3cb9a682435e4caccfdecee547a3057393d9fad9a81f301677aa9a87c09` | [`event:compaction/threshold`](#persistence-type-eventcompactionthreshold) |
 | `event:deliverables/presented` | event | `13d3d180f977bf78081d487ffa0ecb75857349bcab29a5a3fb48189fca2a6176` | [`event:deliverables/presented`](#persistence-type-eventdeliverablespresented) |
 | `event:developer/message` | event | `9a2ac53dcff175b5378450eae996e6a5af9c9d0e0f95058cebbb08e5af4bada2` | [`event:developer/message`](#persistence-type-eventdevelopermessage) |
 | `event:feedback/message-delete` | event | `7641b74a731237003b2cff1e72e21ea4b9c1b23e59f1c83a337dab25b2932d2f` | [`event:feedback/message-delete`](#persistence-type-eventfeedbackmessage-delete) |
@@ -423,6 +424,14 @@ Source: [`packages/interaction/commands/src/types.ts:105`](../packages/interacti
   sourceCommandId?: CommandId
   turn: number | null
   error?: string
+  /**
+   * How an unsuccessful open-turn attempt continues: `retry` at a later
+   * step, `paused` until a compaction succeeds or its route or position
+   * changes, or not at all because its caller `cancelled` it. Absent on
+   * success, for standalone attempts, and when the caller reports the
+   * failure itself.
+   */
+  outcome?: 'retry' | 'paused' | 'cancelled'
   /** Completed model work when the replacement could not be published. */
   unappliedSummary?: CompactionSummaryRecord
 }
@@ -454,7 +463,7 @@ Source: [`packages/compaction/compaction/src/types.ts:75`](../packages/compactio
 }
 ```
 
-Source: [`packages/compaction/compaction/src/types.ts:92`](../packages/compaction/compaction/src/types.ts)
+Source: [`packages/compaction/compaction/src/types.ts:100`](../packages/compaction/compaction/src/types.ts)
 
 <a id="compactionstart--log-only"></a>
 
@@ -489,6 +498,28 @@ Source: [`packages/compaction/compaction/src/types.ts:60`](../packages/compactio
 ```
 
 Source: [`packages/compaction/compaction/src/types.ts:70`](../packages/compaction/compaction/src/types.ts)
+
+<a id="compactionthreshold--log-only"></a>
+
+#### `compaction/threshold` — log-only
+
+```ts persistence-catalog
+/**
+ * Records the automatic-compaction position selected for this session.
+ * Log-only: it changes when later compactions run and never reaches the
+ * model. `percent` is a share of whichever context window the session
+ * uses; null returns to the automatic position. An `after-turn` selection
+ * replaces the active one when the open turn ends. `actor` is present only
+ * for a change made in a shared project conversation.
+ */
+'compaction/threshold': {
+  percent: number | null
+  applies: CompactionThresholdApplies
+  actor?: CompactionThresholdActor
+}
+```
+
+Source: [`packages/compaction/compaction-threshold/src/types.ts:68`](../packages/compaction/compaction-threshold/src/types.ts)
 
 ### `deliverables/*`
 
@@ -1601,6 +1632,14 @@ SHA-256: `5b232a9b9bfcc0fc6794dab7865bcf203a65785c5de5aa647a51228bff628413`
 
 `"after"`
 
+<a id="persistence-type-after-turn"></a>
+
+### `"after-turn"`
+
+SHA-256: `a274ba16d54f4b96dde0e3d6b1d5479d29c4b8bd30a6c01a32d2dbd8b9588502`
+
+`"after-turn"`
+
 <a id="persistence-type-agent-instructions"></a>
 
 ### `"agent-instructions"`
@@ -1928,6 +1967,14 @@ SHA-256: `e2d0367e5716bc188435e51718ebff8ce873190625fa93b1c5331102d98758fa`
 SHA-256: `ef4f00923b9edbae15c7ef05320280bf61147ca17146cf59690359bfd5e5da45`
 
 `"compaction/summary"`
+
+<a id="persistence-type-compactionthreshold"></a>
+
+### `"compaction/threshold"`
+
+SHA-256: `26ba98ec5c4396acb0afb84f6bfb0ecab431857d903d23bae421bb0275283177`
+
+`"compaction/threshold"`
 
 <a id="persistence-type-complete"></a>
 
@@ -4057,7 +4104,7 @@ Sources: [`packages/llm/llm/src/assistant-stream.ts:44`](../packages/llm/llm/src
 
 SHA-256: `88a610b831be6d92612a464be5c7d0b88ec24d97bd299837bf74bf7672183c9a`
 
-Sources: [`packages/llm/llm/src/types.ts:487`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:489`](../packages/llm/llm/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4073,7 +4120,7 @@ Sources: [`packages/llm/llm/src/types.ts:487`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `d4b739491689cc6bb13d07ffac1a32239875abda364c0d5edd8f74faf5e9c00d`
 
-Sources: [`packages/llm/llm/src/types.ts:488`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:490`](../packages/llm/llm/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4087,7 +4134,7 @@ Sources: [`packages/llm/llm/src/types.ts:488`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `3bec87f9e6ab3da03346f49923d3c51621debc0159df68605e543c3b2a026f90`
 
-Sources: [`packages/llm/llm/src/types.ts:484`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:486`](../packages/llm/llm/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4101,7 +4148,7 @@ Sources: [`packages/llm/llm/src/types.ts:484`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `af04cec9d0a114a7579ada5cc793a7d355bdaaf2f94d252b6d4480c134f734db`
 
-Sources: [`packages/llm/llm/src/types.ts:489`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:491`](../packages/llm/llm/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4115,7 +4162,7 @@ Sources: [`packages/llm/llm/src/types.ts:489`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `2abb711460e6238d851c30f3e4bdd87a2aa1887ee70575b3d3b7b25610673095`
 
-Sources: [`packages/llm/llm/src/types.ts:486`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:488`](../packages/llm/llm/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4129,7 +4176,7 @@ Sources: [`packages/llm/llm/src/types.ts:486`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `95080295115fbd83544520ba247b68a03790131f6a2eac323d388758cb542f65`
 
-Sources: [`packages/llm/llm/src/types.ts:485`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:487`](../packages/llm/llm/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4143,7 +4190,7 @@ Sources: [`packages/llm/llm/src/types.ts:485`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `a2b49331716ba0a7078b026d145306a70eae64b7313c3e6204bd931e75ec3bb1`
 
-Sources: [`packages/llm/llm/src/types.ts:495`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:497`](../packages/llm/llm/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4546,7 +4593,7 @@ Array of [`event:auto-review/request.data.request.toolHistory.updates.item`](#pe
 
 SHA-256: `defc3b10aa677ffb824f0ddbe486f8862589abaf42039cdf29cca6c9470bee4d`
 
-Sources: [`packages/llm/llm/src/types.ts:538`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:540`](../packages/llm/llm/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4673,7 +4720,7 @@ Sources: [`packages/interaction/commands/src/types.ts:105`](../packages/interact
 
 ### `event:compaction/end`
 
-SHA-256: `af468850378e995191eadffb8fca4aec2bcff6f5ce660494246f14119f2c0ec5`
+SHA-256: `deecb70a1fd705b6301ee278a2f997fcdd9250208cdf717d6e863d19ce3a759e`
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4687,7 +4734,7 @@ SHA-256: `af468850378e995191eadffb8fca4aec2bcff6f5ce660494246f14119f2c0ec5`
 
 ### `event:compaction/end.data`
 
-SHA-256: `a7e2f67e694252320140c018d65aa28e4067285da8763aa2e245f077804c300d`
+SHA-256: `68c76187335d07f68111533a71f8ec4582d4d1c3125afa4c0aa1ec882fc7b367`
 
 Sources: [`packages/compaction/compaction/src/types.ts:75`](../packages/compaction/compaction/src/types.ts)
 
@@ -4695,9 +4742,22 @@ Sources: [`packages/compaction/compaction/src/types.ts:75`](../packages/compacti
 |---|---|---|
 | `compactionId` | required | `string` |
 | `error` | optional | `string` |
+| `outcome` | optional | [`event:compaction/end.data.outcome`](#persistence-type-eventcompactionenddataoutcome) |
 | `sourceCommandId` | optional | `string` |
 | `turn` | required | [`packages/core/session/src/types.ts#OptionalSessionSeq`](#persistence-type-packagescoresessionsrctypestsoptionalsessionseq) |
 | `unappliedSummary` | optional | [`packages/compaction/compaction/src/types.ts#CompactionSummaryRecord`](#persistence-type-packagescompactioncompactionsrctypestscompactionsummaryrecord) |
+
+<a id="persistence-type-eventcompactionenddataoutcome"></a>
+
+### `event:compaction/end.data.outcome`
+
+SHA-256: `4e50799f4988d86d2d2a06143a6baa5b92f31e805e038bc589445c89fbfccc8c`
+
+One of:
+
+- `"cancelled"`
+- `"paused"`
+- `"retry"`
 
 <a id="persistence-type-eventcompactionenddataunappliedsummaryvariant-0"></a>
 
@@ -4726,7 +4786,7 @@ SHA-256: `a99ec0993c62c058e50af9f68922202a3b54f5e259bc2abf1915a73381d2316d`
 
 SHA-256: `9e41386b3a0c9572b0d63078492ebb3997da7d3a830d44e0259418bd02f4bcb2`
 
-Sources: [`packages/compaction/compaction/src/types.ts:22`](../packages/compaction/compaction/src/types.ts) · [`packages/compaction/compaction/src/types.ts:94`](../packages/compaction/compaction/src/types.ts)
+Sources: [`packages/compaction/compaction/src/types.ts:102`](../packages/compaction/compaction/src/types.ts) · [`packages/compaction/compaction/src/types.ts:22`](../packages/compaction/compaction/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4773,7 +4833,7 @@ SHA-256: `7f7fd5a6b0064f597534b29ff62ef26e786dffccf5e14f654a7d4fcea2c35f04`
 
 SHA-256: `5dd766ccd1702a1142ad8b4bd44f2242f8e8a6752669ad3de0a5d224329b1438`
 
-Sources: [`packages/compaction/compaction/src/types.ts:92`](../packages/compaction/compaction/src/types.ts)
+Sources: [`packages/compaction/compaction/src/types.ts:100`](../packages/compaction/compaction/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4822,6 +4882,34 @@ SHA-256: `e2f9a41e0989f54ed8cee80f8db2bcf9d60a5c810dc9d45b83fa050b9dce7602`
 | `seq` | required | `number` |
 | `time` | required | `number` |
 | `type` | required | `"compaction/summary"` |
+
+<a id="persistence-type-eventcompactionthreshold"></a>
+
+### `event:compaction/threshold`
+
+SHA-256: `1acca3cb9a682435e4caccfdecee547a3057393d9fad9a81f301677aa9a87c09`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`event:compaction/threshold.data`](#persistence-type-eventcompactionthresholddata) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"compaction/threshold"` |
+
+<a id="persistence-type-eventcompactionthresholddata"></a>
+
+### `event:compaction/threshold.data`
+
+SHA-256: `34cd887850f5cd3788534cf24721b1d5ef87cb971d2a080459ca885cdcc317b4`
+
+Sources: [`packages/compaction/compaction-threshold/src/types.ts:68`](../packages/compaction/compaction-threshold/src/types.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `actor` | optional | [`packages/compaction/compaction-threshold/src/types.ts#CompactionThresholdActor`](#persistence-type-packagescompactioncompaction-thresholdsrctypestscompactionthresholdactor) |
+| `applies` | required | [`packages/compaction/compaction-threshold/src/types.ts#CompactionThresholdApplies`](#persistence-type-packagescompactioncompaction-thresholdsrctypestscompactionthresholdapplies) |
+| `percent` | required | [`packages/core/session/src/types.ts#OptionalSessionSeq`](#persistence-type-packagescoresessionsrctypestsoptionalsessionseq) |
 
 <a id="persistence-type-eventdeliverablespresented"></a>
 
@@ -7385,6 +7473,14 @@ SHA-256: `e8de0f457fed5b9ff94dc4950b59ef75fd8ba8af665cc7899485924a62653367`
 
 `"notice"`
 
+<a id="persistence-type-now"></a>
+
+### `"now"`
+
+SHA-256: `19848a0c8d64d881618000d0e0d16b50928f3f7c2df08c553cc22285ac6ca01a`
+
+`"now"`
+
 <a id="persistence-type-null"></a>
 
 ### `null`
@@ -7552,6 +7648,32 @@ Sources: [`packages/compaction/compaction-image-offload/src/projection.ts:9`](..
 |---|---|---|
 | `imageIndexes` | required | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
 | `seq` | required | `number` |
+
+<a id="persistence-type-packagescompactioncompaction-thresholdsrctypestscompactionthresholdactor"></a>
+
+### `packages/compaction/compaction-threshold/src/types.ts#CompactionThresholdActor`
+
+SHA-256: `fb4a860a20c475df3ab2a069a757aceb4af920a695e59a483bef898cd0f37346`
+
+Sources: [`packages/compaction/compaction-threshold/src/types.ts:7`](../packages/compaction/compaction-threshold/src/types.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `displayName` | required | `string` |
+| `userId` | required | `number` |
+
+<a id="persistence-type-packagescompactioncompaction-thresholdsrctypestscompactionthresholdapplies"></a>
+
+### `packages/compaction/compaction-threshold/src/types.ts#CompactionThresholdApplies`
+
+SHA-256: `5cd6094f31a55f7b1261a563743040694b4a718daf7d0bfc3c3aa90dd7039fa2`
+
+Sources: [`packages/compaction/compaction-threshold/src/types.ts:18`](../packages/compaction/compaction-threshold/src/types.ts)
+
+One of:
+
+- `"after-turn"`
+- `"now"`
 
 <a id="persistence-type-packagescompactioncompactionsrccheckpointtscompactioncheckpointsource"></a>
 
@@ -8984,7 +9106,7 @@ Sources: [`packages/llm/llm/src/types.ts:71`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `0acd94fe8794574c9ae72c7855ee16d29c546096d4af760d16d1225385764555`
 
-Sources: [`packages/llm/llm/src/types.ts:461`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:463`](../packages/llm/llm/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -8997,7 +9119,7 @@ Sources: [`packages/llm/llm/src/types.ts:461`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `f51ce0725052a1ba9799d65a42e8d95400d779fd225fcae32357f2ccffd84586`
 
-Sources: [`packages/llm/llm/src/types.ts:531`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:533`](../packages/llm/llm/src/types.ts)
 
 One of:
 
@@ -9014,7 +9136,7 @@ One of:
 
 SHA-256: `34781a31fba38f2732d53fbd976f7981f51edc540d48048a0f84c2446c394cd1`
 
-Sources: [`packages/llm/llm/src/types.ts:523`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:525`](../packages/llm/llm/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9027,7 +9149,7 @@ Sources: [`packages/llm/llm/src/types.ts:523`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `741f67b2987ddc2f26ffe5a8db3ec0bb00b721135f458eaa8d57d4f04ba91dcb`
 
-Sources: [`packages/llm/llm/src/types.ts:483`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:485`](../packages/llm/llm/src/types.ts)
 
 One of:
 
@@ -9104,7 +9226,7 @@ Sources: [`packages/llm/llm/src/types.ts:108`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `4a482ea34c788a0622fbcb7b53967b066565dae44cf83b2191677956cd504116`
 
-Sources: [`packages/llm/llm/src/types.ts:534`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:536`](../packages/llm/llm/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9130,7 +9252,7 @@ Sources: [`packages/llm/llm/src/types.ts:130`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `66ba70f6f068da443f969a0b947a013c3addd776b9b60a0a393759c19825e9a2`
 
-Sources: [`packages/llm/llm/src/types.ts:509`](../packages/llm/llm/src/types.ts)
+Sources: [`packages/llm/llm/src/types.ts:511`](../packages/llm/llm/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -10051,6 +10173,14 @@ SHA-256: `34d1ab5c5df378186d6054b1a1beea9a41e41965d6f336f0bc0025c441a82e66`
 SHA-256: `4902846b72aabae5f4e20e8f518d7fbfd62f1fef44d180c56793e2edf2ef0903`
 
 `"retired"`
+
+<a id="persistence-type-retry"></a>
+
+### `"retry"`
+
+SHA-256: `63ba8895cc09e4693cf0819fdcd18c084bef195febda5b6a23af279b3852be36`
+
+`"retry"`
 
 <a id="persistence-type-ro"></a>
 

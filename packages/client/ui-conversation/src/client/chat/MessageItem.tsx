@@ -12,7 +12,7 @@ import type {
 import { isSessionPersistenceFailureMessage, resourceFailure, threadMessageKind } from '@deepseek-ai/dsh-client-runtime/client'
 import { IconBranchOutline16, JsonBlock, projectUserText, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, MessageImageSource } from '../contract/slots.ts'
-import { CompactionItem } from './CompactionItem.tsx'
+import { CompactionActivityItem, CompactionItem } from './CompactionItem.tsx'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
 import { MessageIconActions } from './MessageIconActions.tsx'
 import { ResourceFailureActions } from './ResourceFailureActions.tsx'
@@ -354,6 +354,13 @@ export const ContextMessageNodeView = memo(function ContextMessageNodeView({ nod
 /** Automatic compaction keyed Chat renderer. */
 export const CompactionNodeView = memo(function CompactionNodeView({ node, t }: ChatNodeViewProps<'compaction'>) {
   return <CompactionItem node={node.data} t={t} />
+})
+
+/** Running, failed, or paused automatic compaction keyed Chat renderer. */
+export const CompactionActivityNodeView = memo(function CompactionActivityNodeView({
+  node, t,
+}: Pick<ChatNodeViewProps<'compaction-activity' | 'compaction-paused'>, 'node' | 't'>) {
+  return <CompactionActivityItem activity={node.data} t={t} />
 })
 
 /** Correlated retry-chain keyed Chat renderer. */

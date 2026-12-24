@@ -40,6 +40,9 @@
       "path": "../../core/session"
     },
     {
+      "path": "../../compaction/compaction-threshold"
+    },
+    {
       "path": "../../credentials/credentials"
     },
     {

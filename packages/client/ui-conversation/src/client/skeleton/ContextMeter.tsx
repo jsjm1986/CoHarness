@@ -1,7 +1,7 @@
 /** Composer context-occupancy meter: a ring and percentage beside the send
  * button fed by the `contextPressure` projection, with a click-open panel of
  * the heuristic `contextBreakdown` composition (system prompt, tools,
- * conversation). Renders nothing until a provider reports both pressure and a
+ * conversation) and the entries other plugins contribute to it. Renders nothing until a provider reports both pressure and a
  * route capacity. */
 
 import { useEffect, useRef, useState } from 'react'
@@ -35,11 +35,13 @@ const ROWS = [
 
 export interface ContextMeterProps {
   useProjection: UseProjection
+  /** The owning bar's slot renderer, for the panel's marker and control entries. */
+  renderSlot: ComposerBarProps['renderSlot']
   /** The owning bar's locale seat, passed down as a plain prop. */
   t: ComposerBarProps['t']
 }
 
-export function ContextMeter({ useProjection, t }: ContextMeterProps) {
+export function ContextMeter({ useProjection, renderSlot, t }: ContextMeterProps) {
   const pressure = useProjection('contextPressure')
   const breakdown = useProjection('contextBreakdown')
   const [open, setOpen] = useState(false)
@@ -75,6 +77,7 @@ export function ContextMeter({ useProjection, t }: ContextMeterProps) {
 
   if (context === null) return null
   const percent = context.percent
+  const usage = { usedTokens: context.usedTokens, contextWindow: context.contextWindow }
   const reading = `${percent}%`
   const [headBefore = '', headAfter = ''] = t('context.aria', { percent: READING_SLOT })
     .split(READING_SLOT)
@@ -112,14 +115,17 @@ export function ContextMeter({ useProjection, t }: ContextMeterProps) {
           {`~${formatTokens(context.usedTokens, t)} / ${formatTokens(context.contextWindow, t)}`}
         </span>
       </div>
-      <div className={css.bar}>
-        {segments.map(segment => (
-          <div
-            key={segment.key}
-            className={segment.color === undefined ? css.segment : `${css.segment} ${segment.color}`}
-            style={{ width: `${segment.width}%` }}
-          />
-        ))}
+      <div className={css.usage}>
+        <div className={css.bar}>
+          {segments.map(segment => (
+            <div
+              key={segment.key}
+              className={segment.color === undefined ? css.segment : `${css.segment} ${segment.color}`}
+              style={{ width: `${segment.width}%` }}
+            />
+          ))}
+        </div>
+        <div className={css.markers}>{renderSlot('conversation.context.marker', usage)}</div>
       </div>
       {breakdown !== undefined && (
         <dl className={css.rows}>
@@ -134,6 +140,7 @@ export function ContextMeter({ useProjection, t }: ContextMeterProps) {
           ))}
         </dl>
       )}
+      {renderSlot('conversation.context.control', usage)}
     </div>
   )
 

@@ -367,6 +367,8 @@ export const PROJECT_TYPERT_PERSONAL_CONFIGURATION: ReadonlySet<string> = new Se
   // Recovery markers and decisions belong to an independent local Host.
   'sessionAutoResume/watch',
   'sessionAutoResume/decide',
+  // One shared runtime cannot hold a personal default for each member.
+  'compactionThreshold/saveDefault',
   'llm/discoverModels',
   // Translation limits disclose personal provider preferences and availability.
   'cotTranslation/limits',

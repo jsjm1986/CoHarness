@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/ui-compaction-threshold/README.md
+document:
+  en: e40c580b768ef3c7dfdd9dfe8a9abcfd80ac35ec
+  zh: b07eb9fb45e4695c2049b6664801f5f257c028f4
+/:
+  en: 693048bfa3565715
+  zh: 5aac91b9ccdcc789
+/deepseek-ai-dsh-client-ui-compaction-threshold:
+  en: 7d0fa8f088035f1f
+  zh: a2eef931fa2ccd64
+/deepseek-ai-dsh-client-ui-compaction-threshold/summary:
+  en: 11995fc1e5855bf5
+  zh: 95cafd94106d8718
+/deepseek-ai-dsh-client-ui-compaction-threshold/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: de7dd2d24b1fd4c0
+/deepseek-ai-dsh-client-ui-compaction-threshold/use-this-package:
+  en: cbfb7097d9e09d0c
+  zh: 013585c862380876
+/deepseek-ai-dsh-client-ui-compaction-threshold/understand-the-implementation:
+  en: 170243375ec92a40
+  zh: e045dcb64cfaf6d7
+/deepseek-ai-dsh-client-ui-compaction-threshold/further-exploration:
+  en: f8179408a0060e64
+  zh: aeff35a6465adba1
+/deepseek-ai-dsh-client-ui-compaction-threshold/model-experience:
+  en: 4e9546374a0520a3
+  zh: 10b02beae4eaa494
+/deepseek-ai-dsh-client-ui-compaction-threshold/model-experience/kv-cache-effect:
+  en: f9ed1b34827846fc
+  zh: 57d543d436e2799c
+/deepseek-ai-dsh-client-ui-compaction-threshold/known-limitations-and-deferred-work:
+  en: c417857e9ed08d7d
+  zh: c69edebb75f3b2da
+/deepseek-ai-dsh-client-ui-compaction-threshold/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 3bb0c20c93f16f98

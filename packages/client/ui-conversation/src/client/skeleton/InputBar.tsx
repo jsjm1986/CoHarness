@@ -1292,7 +1292,7 @@ export const InputBar = memo(function InputBar({
           <div ref={statusSeat.footer} className={css.statusHome} />
         </div>
       </div>
-      {contextSeat.mount && createPortal(<ContextMeter useProjection={useProjection} t={t} />, contextSeat.mount)}
+      {contextSeat.mount && createPortal(<ContextMeter useProjection={useProjection} renderSlot={renderSlot} t={t} />, contextSeat.mount)}
       {statusSeat.mount && createPortal(renderSlot('conversation.input.status', {}), statusSeat.mount)}
     </div>
   )

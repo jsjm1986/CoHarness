@@ -723,7 +723,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-compaction-basic`
 
 - `inject`: `llm` · `tokenMeter` · `sessions`
-- `source`: [`packages/compaction/compaction-basic/src/types.ts:40`](../packages/compaction/compaction-basic/src/types.ts)
+- `source`: [`packages/compaction/compaction-basic/src/types.ts:42`](../packages/compaction/compaction-basic/src/types.ts)
 
 ```ts config-catalog
 /** Basic compaction configuration with an optional exact-target policy table. */
@@ -754,6 +754,8 @@ export interface CompactionPolicyConfig {
   compactionRetries?: number
   /** Maximum retries after canonical context overflow; `0` disables recovery. Defaults to `1`. */
   maxOverflowRetries?: number
+  /** Consecutive failed step-boundary compactions after which steps stop requesting summaries. Positive integer; defaults to `3`. */
+  maxPressureFailures?: number
 }
 
 /** Exact provider/model override merged over the default compaction policy. */
@@ -765,6 +767,31 @@ export interface ModelCompactPolicyConfig extends CompactionPolicyConfig {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-compaction-basic -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-compaction-threshold -->
+<a id="deepseek-aidsh-compaction-threshold"></a>
+
+## `@deepseek-ai/dsh-compaction-threshold`
+
+- `inject`: `agents` · `sessionProjections`
+- `source`: [`packages/compaction/compaction-threshold/src/index.ts:65`](../packages/compaction/compaction-threshold/src/index.ts)
+
+```ts config-catalog
+/** Deployment limits for selectable positions. */
+export interface Config {
+  /** Window share used when the backend's own rule leaves too little conversation. Defaults to `0.7`. */
+  fallbackRatio?: number
+  /** Largest selectable window share. Defaults to `0.85`. */
+  maxRatio?: number
+  /** Conversation tokens that must fit between two compactions. Defaults to `48000`. */
+  minConversationTokens?: number
+  /** Reply tokens that must fit once the position is reached. Defaults to `32000`. */
+  minReplyTokens?: number
+  /** Assumed summary size when estimating the context left by a compaction. Defaults to `4096`. */
+  summaryTokens?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-compaction-threshold -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-compaction-tool-result-pruner -->
 <a id="deepseek-aidsh-compaction-tool-result-pruner"></a>
@@ -6237,6 +6264,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-client-ui-brand-official` | — | [`packages/client/ui-brand-official/src/index.ts`](../packages/client/ui-brand-official/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-collaboration` | — | [`packages/client/ui-collaboration/src/index.ts`](../packages/client/ui-collaboration/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-commands` | — | [`packages/client/ui-commands/src/index.ts`](../packages/client/ui-commands/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-compaction-threshold` | — | [`packages/client/ui-compaction-threshold/src/index.ts`](../packages/client/ui-compaction-threshold/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-conversation` | — | [`packages/client/ui-conversation/src/index.ts`](../packages/client/ui-conversation/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-cordis` | — | [`packages/extensions/ui-cordis/src/index.ts`](../packages/extensions/ui-cordis/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-deliverables` | `systemPrompt` | [`packages/client/ui-deliverables/src/index.ts`](../packages/client/ui-deliverables/src/index.ts) |

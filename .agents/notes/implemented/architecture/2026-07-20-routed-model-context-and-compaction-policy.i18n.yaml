@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-07-20-routed-model-context-and-compaction-policy.md
 document:
-  en: ca898acefa4dde9190e0d17249ec07cc875d454f
-  zh: 7eddcd6d9c71670532b7be5409439dc079ca79ca
+  en: 78f37835c2757e916ad234ef4744d090bdfef639
+  zh: 65d64ee4cdad7252ad808963abd77e66a4a045e4
 /agent-note-routed-model-context-and-compaction-policy:
   en: eca190695d4857f5
   zh: f9d6411b8a8612ae
@@ -21,8 +21,8 @@ document:
   en: 51d1b39d06407320
   zh: 85c88f6b5d8508d6
 /agent-note-routed-model-context-and-compaction-policy/decision/compact-basic-resolves-a-target-spec:
-  en: 1a940ed17ec510d5
-  zh: 6e5fb808b59387f1
+  en: 080ec3dfbdc3a407
+  zh: 6298b69e8c780a89
 /agent-note-routed-model-context-and-compaction-policy/decision/target-specific-pressure-failures-preserve-optional-composition:
   en: 8fc0f70c12b5d3bb
   zh: ea6c1825835b4a2e

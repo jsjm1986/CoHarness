@@ -320,6 +320,7 @@ describe('compact configuration and defaults', () => {
       maxTokens: 65_536,
       compactionRetries: 1,
       maxOverflowRetries: 1,
+      maxPressureFailures: 3,
       modelPolicies: [],
       auto: true,
     })
@@ -513,6 +514,7 @@ describe('compact configuration and defaults', () => {
       [{ modelPolicies: [{ provider: MODEL, model: MODEL, headroomTokens: -1 }] }, /headroomTokens.*non-negative integer/],
       [{ compactionRetries: -1 }, /compactionRetries/],
       [{ maxOverflowRetries: -1 }, /maxOverflowRetries/],
+      [{ maxPressureFailures: 0 }, /maxPressureFailures/],
       [{ auto: 'yes' }, /auto must be a boolean/],
       [{ summarizationProvider: 1 }, /summarizationProvider must be a string/],
       [{ summarizationModel: 1 }, /summarizationModel must be a string/],
@@ -857,9 +859,11 @@ describe('pressure measurement and retention', () => {
     const compact = service(compactConfig, ctx)
     const measure = vi.spyOn(ctx.tokenMeter, 'measure')
     const stop = new Error('stop after first decision')
-    vi.spyOn(compact, 'compactRegion').mockRejectedValueOnce(stop)
+    const session = conversation(4)
+    // The transaction's opening marker is the first write after the decision.
+    vi.spyOn(session, 'append').mockImplementationOnce(() => { throw stop })
 
-    await expect(compactIfNeeded(compact, conversation(4))).rejects.toBe(stop)
+    await expect(compactIfNeeded(compact, session)).rejects.toBe(stop)
     expect(measure).toHaveBeenCalledTimes(1)
   })
 

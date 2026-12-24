@@ -808,6 +808,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'The basic backend consumes post-step pressure and request-error recovery events; there is no model-facing compact tool.',
   },
   {
+    key: 'compactionThreshold',
+    pkg: 'compaction-threshold',
+    title: 'Selected compaction position',
+    mode: 'core',
+    consumers: ['compaction-basic'],
+    note: 'Folds the position a person selected from the session log; the compaction backend answers compaction/facts and asks for the resulting trigger.',
+  },
+  {
     key: 'subagents',
     pkg: 'subagent',
     title: 'Subagent provider and continuation service',

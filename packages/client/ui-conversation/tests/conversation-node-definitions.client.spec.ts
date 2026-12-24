@@ -1331,6 +1331,61 @@ describe('built-in conversation node Definitions', () => {
     })
   })
 
+  it('shows an automatic compaction while it runs, then only its checkpoint', () => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'compaction/start', { compactionId: 'auto', turn: 1 }),
+    ])
+    expect(node(snapshot(value), 'compaction-activity')).toMatchObject({ anchorSeq: 2, data: { status: 'running' } })
+
+    for (const event of [
+      at(3, 'compaction/summary', {
+        compactionId: 'auto', summary: [{ type: 'text', text: 'facts' }], shadowedSeqs: [0], shadowedTokenCount: 9,
+      }),
+      at(4, 'user/message', {
+        ...textMessage('auto-checkpoint', 'checkpoint'), source: { kind: 'compact-checkpoint', compactionId: 'auto' },
+      }, { surfaceOp: { op: 'replace', startSeq: 0, endSeq: 0 } }),
+      at(5, 'compaction/end', { compactionId: 'auto', turn: 1 }),
+    ]) value.append(event)
+    value.flush()
+    expect(node(snapshot(value), 'compaction-activity')).toBeUndefined()
+    expect(node(snapshot(value), 'compaction')?.data).toMatchObject({ summary: 'facts' })
+  })
+
+  it.each([
+    { outcome: 'retry', status: 'failed', kind: 'compaction-activity' },
+    { outcome: 'paused', status: 'paused', kind: 'compaction-paused' },
+    { outcome: undefined, status: 'failed', kind: 'compaction-activity' },
+  ])('keeps a failed automatic compaction after its turn as $kind ($outcome)', ({ outcome, status, kind }) => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'compaction/start', { compactionId: 'auto', turn: 1 }),
+      at(3, 'compaction/end', { compactionId: 'auto', turn: 1, error: '429 rate limited', outcome }),
+      at(4, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ])
+    expect(node(snapshot(value), kind)?.data).toEqual({ status, error: '429 rate limited' })
+  })
+
+  it.each([
+    { name: 'cancelled with its turn', events: [
+      at(3, 'compaction/end', { compactionId: 'auto', turn: 1, error: 'stopped', outcome: 'cancelled' }),
+    ] },
+    { name: 'closed without a checkpoint or an error', events: [at(3, 'compaction/end', { compactionId: 'auto', turn: 1 })] },
+    { name: 'left open by a stopped process', events: [at(3, 'turn/end', { turn: 1, reason: { kind: 'completed' } })] },
+  ])('shows nothing for a compaction $name', ({ events }) => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }), at(2, 'compaction/start', { compactionId: 'auto', turn: 1 }), ...events,
+    ])
+    expect(node(snapshot(value), 'compaction-activity')).toBeUndefined()
+  })
+
+  it('does not report activity from a window that starts inside the transaction', () => {
+    const value = assembler([
+      at(3, 'compaction/end', { compactionId: 'auto', turn: 1, error: '429 rate limited', outcome: 'retry' }),
+    ], true)
+    expect(node(snapshot(value), 'compaction-activity')).toBeUndefined()
+  })
+
   it('ignores legacy compaction transactions without correlation ids', () => {
     const value = assembler([
       at(10, 'compaction/start', { turn: null }),

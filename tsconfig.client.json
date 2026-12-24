@@ -106,6 +106,7 @@
     { "path": "./packages/client/ui-schedule" },
     { "path": "./packages/client/ui-directory-picker-browse" },
     { "path": "./packages/client/ui-directory-picker-native" },
+    { "path": "./packages/client/ui-compaction-threshold" },
     { "path": "./packages/client/ui-goal" },
     { "path": "./packages/client/ui-project-activity" },
     { "path": "./packages/client/ui-memory" },

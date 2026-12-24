@@ -12,6 +12,9 @@
       "path": "../compaction"
     },
     {
+      "path": "../compaction-threshold"
+    },
+    {
       "path": "../compaction-tool-result-pruner"
     },
     {

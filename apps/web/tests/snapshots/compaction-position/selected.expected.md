@@ -1,0 +1,8 @@
+- region "Compact at":
+  - text: Compact at
+  - status: ~210K (80%)
+  - text: "{{min}}%"
+  - slider "Compact at": "80"
+  - text: 85%
+  - button "Use automatic"
+  - text: New chats use this too

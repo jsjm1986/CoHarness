@@ -31,6 +31,8 @@ const POSITIONS: Readonly<Record<string, ChatGroupTree>> = {
   'turn-error': 'turn',
   'turn-max-tokens': 'turn',
   'model-retry': 'process',
+  'compaction-activity': 'process',
+  'compaction-paused': 'turn',
 }
 
 /**

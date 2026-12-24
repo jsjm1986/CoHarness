@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/llm-streaming.md
 document:
-  en: 8dd86a6fdc1f5ce604e20965c02bd66bac3aecd1
-  zh: 549ee3a9e08aed2de6466d68682747b68e3c84b1
+  en: 6ec87b42e7f6cc34c06da95eb1ed7a308e3eb84b
+  zh: 0d47a9f21ebf9084edba9e9de388acc8156ea781
 /llm-streaming:
   en: d40ab180baf95513
   zh: 93fddbf35c0d366a

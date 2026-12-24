@@ -844,6 +844,39 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'compactionThreshold',
+    summary: 'Owns each session\'s automatic-compaction position and the personal default behind new sessions.',
+    description: 'Owns each session\'s automatic-compaction position and the personal default behind new sessions.',
+    methods: [
+      {
+        signature: 'thresholdTokens(session: Session, facts: CompactionFacts): number | undefined',
+        description: 'Resolve where automatic compaction runs for one session.',
+        parameters: [{ name: 'session', description: 'session whose logged selection applies.' }, { name: 'facts', description: 'route and policy facts of the request being checked.' }],
+        returns: 'the position in tokens, or undefined when neither the selection nor the backend rule has one.',
+      },
+      {
+        signature: '@Remote(\'budget\') async budget(agent: Agent): Promise<CompactionBudget | null>',
+        description: 'Describe the position and its limits for the latest request route.',
+        parameters: [{ name: 'agent', description: 'live agent owning the session.' }],
+        returns: 'the current budget, or null before the first request and without a compaction backend.',
+      },
+      {
+        signature: '@Remote(\'select\') async select(agent: Agent, percent: number | null): Promise<CompactionThresholdApplies>',
+        description: 'Select the position for one session. A position that compacts later applies to the next request; one that compacts earlier waits until an open turn ends. Repeating the latest selection records nothing.',
+        parameters: [{ name: 'agent', description: 'live agent owning the session.' }, { name: 'percent', description: 'window share from 1 to 100, or null for the automatic position. Values outside the route\'s selectable range are kept and clamped wherever they are applied.' }],
+        returns: 'when the selection takes effect.',
+        throws: ['{RemoteError} `gateway/bad-request` for an invalid share, or `compaction-threshold/unavailable` when the current route offers no selection.'],
+      },
+      {
+        signature: '@Remote(\'saveDefault\') async saveDefault(percent: number | null): Promise<void>',
+        description: 'Save the requesting user\'s position for sessions started later. Existing sessions keep their own selection.',
+        parameters: [{ name: 'percent', description: 'window share from 1 to 100, or null for the automatic position.' }],
+        returns: 'completion once the setting is stored.',
+        throws: ['{RemoteError} `gateway/bad-request` for an invalid share or without a settings provider.'],
+      },
+    ],
+  },
+  {
     key: 'computerUse',
     summary: 'Owns one optional provider registration in the shared computer-use service.',
     description: 'Owns one optional provider registration in the shared computer-use service.',
@@ -6481,6 +6514,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'compaction/facts',
+    mode: 'waterfall',
+    signature: '\'compaction/facts\'( this: Scoped<Agent>, payload: { agent: Agent }, next: () => Promise<CompactionFacts | undefined>, ): Promise<CompactionFacts | undefined>',
+    summary: 'Ask the compaction backend mounted for one agent about its latest request route.',
+    description: 'Ask the compaction backend mounted for one agent about its latest request route. A backend answers for the agents it compacts; `next()` delegates when it has no route to report.',
+    parameters: [{ name: 'payload', description: '.agent - agent whose route is described.' }, { name: 'next', description: 'delegate to the next backend.' }],
+  },
+  {
     name: 'compaction/summary-error',
     mode: 'waterfall',
     signature: '\'compaction/summary-error\'(payload: { session: Session; sourceEventSeqs: readonly SessionSeq[]; error: unknown; signal?: AbortSignal }, next: () => boolean): boolean',
@@ -7817,12 +7858,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CompactionAgentContext {\n    session: Session;\n    options: {\n        provider?: string;\n        model?: string;\n    };\n}',
   },
   {
+    name: 'CompactionBudget',
+    declaration: 'export interface CompactionBudget {\n    readonly contextWindow: number;\n    readonly current: CompactionPosition | null;\n    readonly automatic: CompactionPosition | null;\n    readonly positions: readonly CompactionPosition[];\n    readonly afterTokens: number;\n    readonly paused: boolean;\n    readonly writable: boolean;\n    readonly personalDefault: {\n        readonly percent: number | null;\n    } | null;\n}',
+  },
+  {
+    name: 'CompactionFacts',
+    declaration: 'export interface CompactionFacts {\n    readonly contextWindow: number;\n    readonly outputTokens: number;\n    readonly outputFitsContext: boolean;\n    readonly ruleTokens: number | undefined;\n    readonly retainTokens: number;\n    readonly paused: boolean;\n}',
+  },
+  {
     name: 'CompactionId',
     declaration: 'export type CompactionId = Branded<\'CompactionId\'>;',
   },
   {
+    name: 'CompactionPosition',
+    declaration: 'export interface CompactionPosition {\n    readonly percent: number;\n    readonly tokens: number;\n    readonly replyTokens: number | null;\n}',
+  },
+  {
     name: 'CompactionResult',
     declaration: 'export interface CompactionResult {\n    compactionId: CompactionId;\n    sourceCommandId?: CommandId;\n    startSeq: SessionSeq;\n    summarySeq: SessionSeq;\n    endSeq: SessionSeq;\n    summary: ContentBlock[];\n    shadowedRange: {\n        start: SessionSeq;\n        end: SessionSeq;\n    };\n    shadowedSeqs: SessionSeq[];\n    shadowedTokenCount: number;\n}',
+  },
+  {
+    name: 'CompactionThresholdApplies',
+    declaration: 'export type CompactionThresholdApplies = \'now\' | \'after-turn\';',
   },
   {
     name: 'CompactionTrigger',
@@ -9290,7 +9347,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmResolvedModelInfo',
-    declaration: 'export interface LlmResolvedModelInfo extends LlmModelInfo {\n    context?: LlmModelContext;\n    defaultMaxTokens?: number;\n    reasoning?: LlmModelReasoningInfo;\n    systemPromptUpdate?: SystemPromptUpdate;\n    toolUpdate?: ToolUpdate;\n}',
+    declaration: 'export interface LlmResolvedModelInfo extends LlmModelInfo {\n    context?: LlmModelContext;\n    defaultMaxTokens?: number;\n    outputFitsContext?: true;\n    reasoning?: LlmModelReasoningInfo;\n    systemPromptUpdate?: SystemPromptUpdate;\n    toolUpdate?: ToolUpdate;\n}',
   },
   {
     name: 'LlmRuntime',

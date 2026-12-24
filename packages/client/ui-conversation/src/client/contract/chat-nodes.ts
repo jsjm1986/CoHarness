@@ -45,6 +45,16 @@ export interface ManualCompactionChatData {
   readonly compaction: CompactionSummaryNode | null
 }
 
+/** Automatic compaction without a checkpoint: still running, or ended by a failure. */
+export type CompactionActivityChatData =
+  | { readonly status: 'running' }
+  | {
+    /** `paused` when repeated failures stopped further automatic attempts. */
+    readonly status: 'failed' | 'paused'
+    /** Recorded failure chain. */
+    readonly error: string
+  }
+
 /** Model-visible system prompt captured from a durable request header. */
 export interface SystemPromptChatData {
   readonly text: string

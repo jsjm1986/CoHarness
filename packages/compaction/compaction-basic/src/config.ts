@@ -33,6 +33,7 @@ const POLICY_CONFIG_KEYS = [
   'maxTokens',
   'compactionRetries',
   'maxOverflowRetries',
+  'maxPressureFailures',
 ] as const
 
 /** Complete public top-level configuration key set. */
@@ -104,6 +105,7 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     maxTokens,
     compactionRetries: config.compactionRetries ?? 1,
     maxOverflowRetries: config.maxOverflowRetries ?? 1,
+    maxPressureFailures: config.maxPressureFailures ?? 3,
     modelPolicies,
     auto: config.auto ?? true,
   })
@@ -135,6 +137,7 @@ export function resolveTargetPolicy(
     maxTokens: override?.maxTokens ?? config.maxTokens,
     compactionRetries: override?.compactionRetries ?? config.compactionRetries,
     maxOverflowRetries: override?.maxOverflowRetries ?? config.maxOverflowRetries,
+    maxPressureFailures: override?.maxPressureFailures ?? config.maxPressureFailures,
   })
 }
 
@@ -148,12 +151,14 @@ export function resolveTargetPolicy(
  * @param policy - merged policy for the exact routed target.
  * @param contextWindow - positive adapter-owned capacity for that target.
  * @param reservedCompletionTokens - output tokens one routed request reserves.
+ * @param position - pressure threshold that replaces the policy's own; absent derives it from the policy.
  * @returns detached immutable pressure and retention budgets.
  */
 export function resolveCompactSpec(
   policy: ResolvedTargetPolicy,
   contextWindow: number,
   reservedCompletionTokens: number,
+  position?: number,
 ): ResolvedCompactSpec {
   const targetKey = `${policy.target.provider}/${policy.target.model}`
   if (!Number.isInteger(contextWindow) || contextWindow <= 0) {
@@ -179,7 +184,7 @@ export function resolveCompactSpec(
     )
   }
   const pressureBudgetTokens = messageBudgetTokens - policy.headroomTokens
-  if (pressureBudgetTokens <= 0) {
+  if (position === undefined && pressureBudgetTokens <= 0) {
     throw new TargetPressureConfigError(
       targetKey,
       `compaction-basic: ${targetKey} reserves ${reservedCompletionTokens} completion tokens `
@@ -188,13 +193,11 @@ export function resolveCompactSpec(
       + 'compaction headroomTokens, or configure a larger adapter model contextWindow',
     )
   }
-  const thresholdTokens = Math.floor(Math.min(
+  const thresholdTokens = position ?? Math.floor(Math.min(
     contextWindow * policy.thresholdRatio,
     pressureBudgetTokens,
   ))
-  const retainTokens = policy.retainTokens === undefined
-    ? Math.floor(messageBudgetTokens * policy.retainRatio)
-    : policy.retainTokens
+  const retainTokens = retainedTokens(policy, messageBudgetTokens)
   if (retainTokens >= thresholdTokens) {
     throw new TargetPressureConfigError(
       targetKey,
@@ -213,7 +216,18 @@ export function resolveCompactSpec(
     maxTokens: policy.maxTokens,
     compactionRetries: policy.compactionRetries,
     maxOverflowRetries: policy.maxOverflowRetries,
+    maxPressureFailures: policy.maxPressureFailures,
   })
+}
+
+/**
+ * Size the recent conversation kept verbatim by one compaction.
+ * @param policy - merged policy for the exact routed target.
+ * @param messageBudgetTokens - context window minus the reserved output.
+ * @returns the retained-tail budget in tokens.
+ */
+export function retainedTokens(policy: ResolvedTargetPolicy, messageBudgetTokens: number): number {
+  return policy.retainTokens ?? Math.floor(messageBudgetTokens * policy.retainRatio)
 }
 
 /** Choose an explicit retention form or inherit the already-resolved fallback. */
@@ -285,6 +299,7 @@ function validatePolicy(
   const maxTokens = config.maxTokens
   const compactionRetries = config.compactionRetries
   const maxOverflowRetries = config.maxOverflowRetries
+  const maxPressureFailures = config.maxPressureFailures
   if (thresholdRatio !== undefined) assertRatio(`${name}.thresholdRatio`, thresholdRatio)
   if (headroomTokens !== undefined) assertNonNegativeInteger(`${name}.headroomTokens`, headroomTokens)
   if (retainRatio !== undefined) assertRatio(`${name}.retainRatio`, retainRatio)
@@ -299,6 +314,7 @@ function validatePolicy(
   if (maxOverflowRetries !== undefined) {
     assertNonNegativeInteger(`${name}.maxOverflowRetries`, maxOverflowRetries)
   }
+  if (maxPressureFailures !== undefined) assertPositiveInteger(`${name}.maxPressureFailures`, maxPressureFailures)
 
   validateSummarizationPair(config, name)
 }

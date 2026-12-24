@@ -377,6 +377,19 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'conversation.input.model': { kind: 'single'; scope: 'session'; owner: InputControlOwnerProps }
     /** A session status trigger beside the composer tools, moved below the card after the context meter when compact space runs out. */
     'conversation.input.status': { kind: 'single'; scope: 'session'; owner: {} }
+    /**
+     * Marks drawn over the usage bar of the open context panel. An entry
+     * positions itself absolutely by window share: `left: 70%` sits where the
+     * bar reads 70%. The layer takes no pointer input; anything the user must
+     * operate belongs in `conversation.context.control`.
+     */
+    'conversation.context.marker': { kind: 'list'; scope: 'session'; owner: ContextUsageOwnerProps }
+    /**
+     * Controls about context capacity, stacked under the composition rows of
+     * the open context panel. Entries mount when the panel opens, so a read on
+     * mount is a read on open.
+     */
+    'conversation.context.control': { kind: 'list'; scope: 'session'; owner: ContextUsageOwnerProps }
   }
 
   /**
@@ -896,11 +909,20 @@ export interface InputControlOwnerProps {
   onOpenSettings?: (section: 'model' | 'reasoning' | 'permission') => void
 }
 
+/** Owner share of the context panel's marker and control entries. */
+export interface ContextUsageOwnerProps {
+  /** Estimated size of the next request, as shown in the panel header. */
+  usedTokens: number
+  /** Context capacity of the newest request route. */
+  contextWindow: number
+}
+
 /** Full composer-bar props: standard kit & owner share & control-seat render share & injected share (hooks bound) & locale seat. */
 export type ComposerBarProps =
   PropsRuntime<'conversation.composer.bar'>
   & PropsRenderSlots<
     'conversation.input.attachments' | 'conversation.input.placeholder' | 'conversation.input.plan' | 'conversation.input.model' | 'conversation.input.status'
+    | 'conversation.context.marker' | 'conversation.context.control'
   >
   & InjectFace<ComposerBarInjected>
   & PropsLocale<'conversation'>

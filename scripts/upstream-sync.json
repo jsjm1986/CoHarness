@@ -207,6 +207,9 @@
     "client/ui-documents": {
       "sovereignty": "owned"
     },
+    "client/ui-compaction-threshold": {
+      "sovereignty": "owned"
+    },
     "client/ui-goal": {
       "sovereignty": "adapted",
       "note": ".agents/notes/implemented/bug-fix/2026-09-03-user-owned-goal-pause-activation.md"
@@ -413,6 +416,9 @@
     },
     "compaction/compaction-image-offload": {
       "sovereignty": "adapted"
+    },
+    "compaction/compaction-threshold": {
+      "sovereignty": "owned"
     },
     "compaction/compaction-tool-result-pruner": {
       "sovereignty": "adapted"

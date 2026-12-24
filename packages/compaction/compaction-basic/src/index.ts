@@ -10,16 +10,18 @@ import { CompactionEngine, ManualCompactionError, ToolPairingIndex } from '@deep
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import { SessionSeq, type EpochHeader, type Session } from '@deepseek-ai/dsh-session'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError } from '@deepseek-ai/dsh-llm'
-import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
+import type { LlmCallConfig, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { Agent, ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
-// Type-only: makes the optional sibling service available to `ctx.get()`.
+// Type-only: makes the optional sibling services available to `ctx.get()`.
 import type {} from '@deepseek-ai/dsh-compaction-tool-result-pruner'
+import type { CompactionFacts } from '@deepseek-ai/dsh-compaction-threshold'
 import {
   resolveCompactSpec,
   resolveConfig,
   resolveTargetPolicy,
+  retainedTokens,
   TargetPressureConfigError,
 } from './config.ts'
 import {
@@ -34,6 +36,7 @@ import type {
   BasicCompactionConfig,
   ModelCompactPolicyConfig,
   ResolvedConfig,
+  ResolvedTargetPolicy,
 } from './types.ts'
 
 export type {
@@ -108,6 +111,11 @@ function conversationTarget(agent: Agent, answered: SummaryRoute | undefined): S
   return routedTarget(agent.session) ?? completeRoute(agent.options)
 }
 
+/** Identify one exact provider/model route. */
+function routeKey(target: SummaryRoute): string {
+  return `${target.provider}/${target.model}`
+}
+
 const thresholdRatioSchema = z.number()
 const headroomTokensSchema = z.number().step(1).min(0)
 const retainRatioSchema = z.number()
@@ -117,6 +125,7 @@ const summarizationModelSchema = z.string()
 const maxTokensSchema = z.number().step(1).min(1)
 const compactionRetriesSchema = z.number().step(1).min(0)
 const maxOverflowRetriesSchema = z.number().step(1).min(0)
+const maxPressureFailuresSchema = z.number().step(1).min(1)
 
 const modelPolicy: z<ModelCompactPolicyConfig> = z.object({
   provider: z.string().required(),
@@ -130,6 +139,7 @@ const modelPolicy: z<ModelCompactPolicyConfig> = z.object({
   maxTokens: maxTokensSchema,
   compactionRetries: compactionRetriesSchema,
   maxOverflowRetries: maxOverflowRetriesSchema,
+  maxPressureFailures: maxPressureFailuresSchema,
 })
 
 /**
@@ -153,6 +163,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     maxTokens: maxTokensSchema,
     compactionRetries: compactionRetriesSchema,
     maxOverflowRetries: maxOverflowRetriesSchema,
+    maxPressureFailures: maxPressureFailuresSchema,
     modelPolicies: z.array(modelPolicy),
     auto: z.boolean(),
   })
@@ -161,6 +172,8 @@ export class BasicCompactionEngine extends CompactionEngine {
   readonly config: ResolvedConfig
 
   private readonly warnedPressureConfigTargets = new Set<string>()
+  /** Consecutive failed step-boundary compactions on one route. */
+  private readonly pressureFailures = new WeakMap<Session, { route: string; count: number }>()
   private readonly overflowRetries = new WeakMap<Agent, number>()
   private readonly overflowAgents = new WeakMap<Session, Agent>()
   private readonly pairing = new ToolPairingIndex()
@@ -210,7 +223,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     const preflight = new WeakMap<Agent, { turn: number; step: number; header: EpochHeader }>()
     const compactSwitch = async (agent: Agent, header: EpochHeader, signal: AbortSignal): Promise<void> => {
       try {
-        const result = await this.runOwned(signal, active => this.compactPressure(agent, header, active, true))
+        const result = await this.runOwned(signal, active => this.compactPressure(agent, header, active, null))
         if (result !== null) logResult(result, 'model switch')
       } catch (error: unknown) {
         signal.throwIfAborted()
@@ -282,10 +295,13 @@ export class BasicCompactionEngine extends CompactionEngine {
     // A successful response starts a fresh overflow-recovery sequence even
     // when tool calls continue the same turn into another request.
     ctx.on('session/event', (session, event) => {
+      if (event.type === 'compaction/threshold') this.pressureFailures.delete(session)
       if (event.type !== 'assistant/message') return
       const agent = this.overflowAgents.get(session)
       if (agent !== undefined) this.overflowRetries.delete(agent)
     })
+
+    ctx.on('compaction/facts', async ({ agent }, next) => await this.latestFacts(agent) ?? next())
 
     ctx.on('agent/request-error', async (
       { agent, failure, signal },
@@ -379,7 +395,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     if (header === undefined || routedTarget(agent.session) === undefined) return null
     switch (trigger) {
       case 'pressure':
-        return this.compactPressure(agent, header, signal, false)
+        return this.compactStepPressure(agent, header, signal)
       case 'context-overflow': {
         this.ctx.get('toolResultPruner')?.pruneSession(agent.session)
         const measurement = this.ctx.tokenMeter.measure(agent.session)
@@ -393,12 +409,94 @@ export class BasicCompactionEngine extends CompactionEngine {
     }
   }
 
-  /** Price a proposed envelope while summaries retain the last committed route. */
+  /** Describe the latest request route; absent before a request and for a route without a known capacity. */
+  private async latestFacts(agent: Agent): Promise<CompactionFacts | undefined> {
+    const header = agent.session.requestHeader()
+    const target = routedTarget(agent.session)
+    if (header === undefined || target === undefined) return undefined
+    const info = await this.ctx.llm.resolveModelInfo(target.provider, target.model)
+    return this.routeFacts(agent.session, resolveTargetPolicy(this.config, target), header, info)
+  }
+
+  /** Collect what a selected position depends on; absent when the output reservation fills the window. */
+  private routeFacts(
+    session: Session,
+    policy: ResolvedTargetPolicy,
+    header: EpochHeader,
+    info: LlmResolvedModelInfo,
+  ): CompactionFacts | undefined {
+    const contextWindow = info.context?.contextWindow ?? 0
+    const outputTokens = reservedCompletionTokens(header, info.defaultMaxTokens)
+    if (outputTokens >= contextWindow) return undefined
+    let ruleTokens: number | undefined
+    try {
+      ruleTokens = resolveCompactSpec(policy, contextWindow, outputTokens).thresholdTokens
+    } catch {
+      // TargetPressureConfigError, this call's only failure: the policy's own
+      // reservations exceed the window, so its rule names no position.
+    }
+    return {
+      contextWindow,
+      outputTokens,
+      outputFitsContext: info.outputFitsContext === true,
+      ruleTokens,
+      retainTokens: retainedTokens(policy, contextWindow - outputTokens),
+      paused: this.failuresOn(session, policy) >= policy.maxPressureFailures,
+    }
+  }
+
+  /** Count consecutive step-boundary failures recorded for the current route. */
+  private failuresOn(session: Session, { target }: ResolvedTargetPolicy): number {
+    const recorded = this.pressureFailures.get(session)
+    return recorded?.route === routeKey(target) ? recorded.count : 0
+  }
+
+  /**
+   * Run step-boundary pressure on the routed model. After `maxPressureFailures`
+   * consecutive failures on one route, only the model-free pass runs until a
+   * compaction commits, the route changes, or the session selects another
+   * position. A cancelled attempt and a pressure configuration error do not
+   * count; an attempt whose checkpoint still leaves the request above its
+   * threshold does.
+   */
+  private async compactStepPressure(
+    agent: Agent,
+    header: EpochHeader,
+    signal: AbortSignal,
+  ): Promise<CompactionResult | null> {
+    const { session } = agent
+    const policy = resolveTargetPolicy(this.config, header.config)
+    const failures = this.failuresOn(session, policy)
+    const pauses = failures + 1 >= policy.maxPressureFailures
+    try {
+      return await this.compactPressure(agent, header, signal, {
+        paused: failures >= policy.maxPressureFailures,
+        failureOutcome: pauses ? 'paused' : 'retry',
+      })
+    } catch (error: unknown) {
+      if (!(error instanceof TargetPressureConfigError) && !signal.aborted) {
+        this.pressureFailures.set(session, { route: routeKey(policy.target), count: failures + 1 })
+        if (pauses) {
+          this.ctx.logger.warn(
+            `step compaction is paused after ${failures + 1} consecutive failures `
+            + 'until a compaction succeeds, the model changes, or the session selects another position',
+          )
+        }
+      }
+      throw error
+    }
+  }
+
+  /**
+   * Price a proposed envelope while summaries retain the last committed route.
+   * A model switch passes a null `step`: its history must fit below the
+   * threshold, and its summaries are priced for the destination.
+   */
   private async compactPressure(
     agent: Agent,
     header: EpochHeader,
     signal: AbortSignal,
-    requireFit: boolean,
+    step: { readonly paused: boolean; readonly failureOutcome: 'retry' | 'paused' } | null,
   ): Promise<CompactionResult | null> {
     const target = header.config
     const policy = resolveTargetPolicy(this.config, target)
@@ -408,7 +506,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     const info = await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)
     signal.throwIfAborted()
     assertNoActiveCompaction(agent.session, 'automatic pressure compaction', this.entries)
-    const targetKey = `${target.provider}/${target.model}`
+    const targetKey = routeKey(target)
     if (info.context === undefined) {
       throw new TargetPressureConfigError(
         targetKey,
@@ -416,10 +514,13 @@ export class BasicCompactionEngine extends CompactionEngine {
         + 'configure contextWindow on that adapter model',
       )
     }
+    const thresholds = this.ctx.get('compactionThreshold')
+    const facts = thresholds === undefined ? undefined : this.routeFacts(agent.session, policy, header, info)
     const spec = resolveCompactSpec(
       policy,
       info.context.contextWindow,
       reservedCompletionTokens(header, info.defaultMaxTokens),
+      facts === undefined ? undefined : thresholds?.thresholdTokens(agent.session, facts),
     )
     if (measurement.totalTokens < spec.thresholdTokens) return null
 
@@ -429,6 +530,7 @@ export class BasicCompactionEngine extends CompactionEngine {
       prune.pruneSession(agent.session)
       measurement = meter.measure(agent.session, header)
     }
+    if (step?.paused === true) return null
     let result: CompactionResult | null = null
     for (let attempt = 0; ; attempt += 1) {
       if (measurement.totalTokens < spec.thresholdTokens) return result
@@ -440,15 +542,19 @@ export class BasicCompactionEngine extends CompactionEngine {
       }
       const range = selectCompactableRange(agent.session, measurement, spec.retainTokens, this.pairing)
       if (range === null) {
-        if (result === null && !requireFit) return null
+        if (result === null && step !== null) return null
         throw new Error(
           'no safe compaction range can reduce context below threshold '
           + `(${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`,
         )
       }
-      result = requireFit
-        ? await this.compactCurrentTurn(range.start, range.end, agent, signal, header)
-        : await this.compactRegion(range.start, range.end, agent, signal)
+      // A selected position can lie far below the context it replaces. Estimates taken before the provider
+      // counts the shorter context may still read above it while only the new summary is left to shorten,
+      // so the next request's usage decides whether more is needed.
+      if (facts !== undefined && step !== null && result !== null && range.start === range.end) return result
+      result = await this.compactCurrentTurn(range.start, range.end, agent, signal, step === null
+        ? { pricingHeader: header }
+        : { failureOutcome: step.failureOutcome })
       signal.throwIfAborted()
       measurement = meter.measure(agent.session, header)
     }
@@ -472,22 +578,25 @@ export class BasicCompactionEngine extends CompactionEngine {
     return this.runOwned(signal, active => this.compactCurrentTurn(start, end, agent, active))
   }
 
-  private compactCurrentTurn(
+  /** Run one open-turn transaction; a committed checkpoint ends a pause of step-boundary summaries. */
+  private async compactCurrentTurn(
     start: SessionSeq,
     end: SessionSeq,
     agent: Agent,
     signal: AbortSignal,
-    pricingHeader?: EpochHeader,
+    { pricingHeader, failureOutcome }: { pricingHeader?: EpochHeader; failureOutcome?: 'retry' | 'paused' } = {},
   ): Promise<CompactionResult> {
-    return compactSurfaceRegion(
+    const result = await compactSurfaceRegion(
       this.regionDependencies(pricingHeader),
       agent.session,
       start,
       end,
       agent,
-      { owner: 'current-turn', stability: 'whole-surface' },
+      { owner: 'current-turn', stability: 'whole-surface', ...failureOutcome === undefined ? {} : { failureOutcome } },
       signal,
     )
+    this.pressureFailures.delete(agent.session)
+    return result
   }
 
   /**
@@ -520,7 +629,7 @@ export class BasicCompactionEngine extends CompactionEngine {
             this.pairing,
           )
           if (range === null) return null
-          return await compactSurfaceRegion(
+          const result = await compactSurfaceRegion(
             this.regionDependencies(),
             agent.session,
             range.start,
@@ -536,6 +645,8 @@ export class BasicCompactionEngine extends CompactionEngine {
             },
             operationSignal,
           )
+          this.pressureFailures.delete(agent.session)
+          return result
         } catch (error: unknown) {
           if (agentSignal.aborted && operationSignal.reason === agentSignal.reason) {
             throw new ManualCompactionError(

@@ -91,10 +91,21 @@
   display: none;
 }
 
+.usage {
+  position: relative;
+  margin: 10px 0 var(--dsw-space-3);
+}
+
+/* Contributed marks may stand taller than the bar, whose own overflow is clipped. */
+.markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 .bar {
   display: flex;
   gap: 1px;
-  margin: 10px 0 var(--dsw-space-3);
   height: 4px;
   border-radius: 999px;
   corner-shape: round;

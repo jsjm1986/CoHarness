@@ -17,6 +17,8 @@ export const REMOTE_SESSION_POLICIES: Readonly<Record<string, RemoteSessionPolic
   'commands/execute': { action: 'write', path: ['agentId'], execution: 'operation' },
   'fileReferences/list': { action: 'read', path: ['agentId'] },
   'sessionReferenceResolver/candidates': { action: 'read', path: ['agentId'] },
+  'compactionThreshold/budget': { action: 'read', path: ['agentId'] },
+  'compactionThreshold/select': { action: 'write', path: ['agentId'], execution: 'none' },
   'goals/create': { action: 'write', path: ['agentId'], execution: 'request' },
   'goals/edit': { action: 'write', path: ['agentId'], execution: 'request' },
   'goals/pause': { action: 'write', path: ['agentId'], execution: 'none' },

@@ -411,6 +411,10 @@
     - id: ui-goal
       name: '@deepseek-ai/dsh-client-ui-goal'
 
+    # Automatic-compaction position: slider and tick in the composer's context panel.
+    - id: ui-compaction-threshold
+      name: '@deepseek-ai/dsh-client-ui-compaction-threshold'
+
     # Shared-project activity feed: member messages and chosen answers in the
     # right Sidebar; the tab type registers only while project scope is active.
     - id: ui-project-activity
@@ -587,6 +591,12 @@
 # `dsh-agent-preset-registry`' own default (`includeUserRoot`), so a composition that
 # never reaches that patch still finds a person's presets.
 - insert:
+    # The compaction POSITION sits beside the token meter for the same reason
+    # `goals` does: the Gateway serves it as Remote endpoints, and every preset's
+    # `compaction-basic` reads the one instance through `ctx.get`.
+    - id: compaction-threshold
+      name: '@deepseek-ai/dsh-compaction-threshold'
+
     - id: office-kit
       name: '@deepseek-ai/dsh-office-kit'
 

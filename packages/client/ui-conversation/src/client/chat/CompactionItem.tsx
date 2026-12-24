@@ -13,10 +13,50 @@ import {
   IconChevronDownOutline14,
   IconChevronRightOutline14,
   MarkdownText,
+  StateDot,
+  TextShimmer,
 } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { CompactionActivityChatData } from '../contract/chat-nodes.ts'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
 import { markdownLabels } from '../markdown-labels.ts'
 import css from './MessageItem.module.css'
+
+/** Row title of each activity. */
+const ACTIVITY_TITLES = {
+  running: 'message.compaction.running',
+  failed: 'message.compaction.failed',
+  paused: 'message.compaction.paused',
+} as const
+
+/**
+ * The row an automatic compaction shows while it has no checkpoint. A failure
+ * keeps its recorded reason on the same line, complete in the tooltip.
+ * @param props.activity - live or failed transaction state.
+ * @param props.t - the owning view's locale seat.
+ * @returns the status row.
+ */
+export const CompactionActivityItem = memo(function CompactionActivityItem({ activity, t }: {
+  activity: CompactionActivityChatData
+  t: ChatViewSlotProps['t']
+}) {
+  const running = activity.status === 'running'
+  return (
+    <div className={css.compactionRow}>
+      <div className={css.compactionButton} role="status">
+        <span className={css.compactionLeading} aria-hidden>
+          {running ? <IconApiOutline14 /> : <StateDot state="error" />}
+        </span>
+        <TextShimmer active={running} className={css.compactionTitle}>{t(ACTIVITY_TITLES[activity.status])}</TextShimmer>
+        {activity.status !== 'running' && (
+          <>
+            <span className={css.compactionSep} aria-hidden />
+            <span className={css.compactionSummary} title={activity.error}>{activity.error}</span>
+          </>
+        )}
+      </div>
+    </div>
+  )
+})
 
 interface CompactionItemProps {
   node: CompactionSummaryNode
