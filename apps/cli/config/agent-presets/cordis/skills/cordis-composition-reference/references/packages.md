@@ -77,6 +77,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@deepseek-ai/dsh-client-ui-directory-picker-native` | no | Native directory-picker surface: the renderless workspace directory-flow occupant driving the host's OS chooser |
 | `@deepseek-ai/dsh-client-ui-documents` | no | Workspace document manager UI: browse, preview, upload, and delete uploaded documents |
 | `@deepseek-ai/dsh-client-ui-goal` | no | Session goal surface: GoalBar docked above the composer, read from the goal session projection |
+| `@deepseek-ai/dsh-client-ui-image-generation` | no | Generated images in the conversation and the image-model settings |
 | `@deepseek-ai/dsh-client-ui-input-trigger` | no | Input trigger pipeline: '/' and '@' detection, candidate menu, pick routing to registered sources |
 | `@deepseek-ai/dsh-client-ui-jobs` | no | Session-header background-job list: live registry state mirrored from session/jobs frames |
 | `@deepseek-ai/dsh-client-ui-layout` | no | Shell plugin: three-column AppFrame with drag handles, ctx.layout viewing-state service (navigation + panels) |
@@ -293,6 +294,13 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@deepseek-ai/dsh-host-plugin-inventory` | no | Read-only Remote projection of current Cordis Loader plugin state |
 | `@deepseek-ai/dsh-host-userdoc-http` | no | Streaming browser HTTP consumer for user-uploaded documents |
 | `@deepseek-ai/dsh-host-webserver` | yes | Web route-registration plugin: HTTP(S) and upgrade routes, an optional TLS listener, structured index injections, and static dist fallback; knows no harness concepts |
+
+## image
+
+| Package | Config | Description |
+|---|---|---|
+| `@deepseek-ai/dsh-image-generation` | yes | Image generation through the image models a DeepSeek Harness runtime may call |
+| `@deepseek-ai/dsh-tool-image-generation` | yes | Model-facing image creation and editing tool |
 
 ## interaction
 

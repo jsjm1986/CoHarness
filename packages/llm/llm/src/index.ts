@@ -20,6 +20,7 @@ import type {
   LlmModelContext,
   LlmModelDiscoveryRequest,
   LlmModelInfo,
+  LlmModelKind,
   LlmResolvedModelInfo,
   LlmProviderInfo,
   ModelModality,
@@ -320,9 +321,11 @@ export abstract class LlmAdapter {
    * @param _provider - one provider route owned by this adapter.
    * @param _signal - optional cancellation; asynchronous adapters observe it
    * and settle only after their cleanup finishes.
+   * @param _kind - kind the caller will keep; an adapter may return other
+   * kinds, which {@link LlmRuntime.listModels} leaves out.
    * @returns discoverable models in adapter-preferred order.
    */
-  listModels(_provider: string, _signal?: AbortSignal): Promise<readonly LlmModelInfo[]> {
+  listModels(_provider: string, _signal?: AbortSignal, _kind?: LlmModelKind): Promise<readonly LlmModelInfo[]> {
     return Promise.resolve([])
   }
 
@@ -745,6 +748,7 @@ export class LlmRuntime extends TypertRemoteService {
       seen.add(model.id)
       models.push({
         id: model.id,
+        ...model.kind === undefined ? {} : { kind: model.kind },
         ...model.name === undefined ? {} : { name: model.name },
         ...model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow },
         ...model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens },
@@ -840,16 +844,17 @@ export class LlmRuntime extends TypertRemoteService {
    * selection and submission to the advertised models.
    * @param provider - registered provider route to inspect.
    * @param signal - optional cancellation for this catalog read.
+   * @param kind - what the listed models are called for; conversation models by default.
    * @returns detached model metadata in adapter-preferred order.
    */
-  async listModels(provider: string, signal?: AbortSignal): Promise<LlmModelInfo[]> {
+  async listModels(provider: string, signal?: AbortSignal, kind: LlmModelKind = 'chat'): Promise<LlmModelInfo[]> {
     signal?.throwIfAborted()
     const { adapter, catalog } = this.registration(provider)
     const readSignal = signal === undefined
       ? catalog.lifetime.signal : AbortSignal.any([signal, catalog.lifetime.signal])
     const read = Promise.resolve().then(() => {
       readSignal.throwIfAborted()
-      return adapter.listModels(provider, readSignal)
+      return adapter.listModels(provider, readSignal, kind)
     })
     catalog.reads.add(read)
     let models: readonly LlmModelInfo[]
@@ -880,9 +885,10 @@ export class LlmRuntime extends TypertRemoteService {
         id: model.id,
         name: model.name,
         ...model.description === undefined ? {} : { description: model.description },
+        ...model.kind === undefined ? {} : { kind: model.kind },
         ...inputModalities === undefined ? {} : { inputModalities },
       }
-    })
+    }).filter(model => (model.kind ?? 'chat') === kind)
   }
 
   /**
@@ -971,6 +977,7 @@ export class LlmRuntime extends TypertRemoteService {
       id: model,
       name: resolved.name,
       ...resolved.description === undefined ? {} : { description: resolved.description },
+      ...resolved.kind === undefined ? {} : { kind: resolved.kind },
       ...inputModalities === undefined ? {} : { inputModalities },
       ...context === undefined ? {} : { context: { contextWindow: context.contextWindow } },
       ...defaultMaxTokens === undefined ? {} : { defaultMaxTokens },
@@ -1093,6 +1100,7 @@ export class LlmRuntime extends TypertRemoteService {
    */
   async prepareCall(config: LlmCallConfig, signal?: AbortSignal): Promise<PreparedLlmCall> {
     const state = await this.prepareCallState(config, signal)
+    assertChatModel(state.modelInfo)
     return this.bindPreparedCall(state,
       (options, dispatchRequest, deferCleanup) => state.adapterCall.stream(options, dispatchRequest, deferCleanup))
   }
@@ -1302,6 +1310,7 @@ export class LlmRuntime extends TypertRemoteService {
       if (prepared === undefined) {
         const adapterCall = await adapter.prepareCall(options.provider, options.model, options.signal)
         modelInfo = this.normalizeModelInfo(registration, options.model, adapterCall.model)
+        assertChatModel(modelInfo)
         resolvedConfig = this.resolveCallWithInfo(options, modelInfo).config
         dispatch = (options, dispatchRequest, deferCleanup) => adapterCall.stream(options, dispatchRequest, deferCleanup)
       } else {
@@ -1557,6 +1566,15 @@ export class LlmRuntime extends TypertRemoteService {
       { provider: options.provider, model: options.model, ...lifetime === undefined ? {} : { ownerSignal: lifetime } },
     )
   }
+}
+
+/** Refuse a conversation request addressed to a model that only serves another operation. */
+function assertChatModel(model: LlmResolvedModelInfo): void {
+  if (model.kind === undefined || model.kind === 'chat') return
+  throw new LlmError(
+    `Model "${model.provider}/${model.id}" is configured for ${model.kind} and cannot answer a conversation; select a chat model.`,
+    'MODEL_KIND_UNSUPPORTED',
+  )
 }
 
 /** Select middleware from the adapter generation's execution role. */

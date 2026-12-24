@@ -341,6 +341,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 export interface LlmDiscoveredModel {
   /** Model id the endpoint accepts. */
   id: string
+  /** What the model is called for, as disclosed or as its name shows; absent means nothing identifies it as other than a chat model. */
+  kind?: LlmModelKind
   /** Human-readable name when the endpoint supplies one. */
   name?: string
   /** Maximum combined request and response context, when disclosed. */
@@ -355,6 +357,24 @@ export interface LlmDiscoveredModel {
   reasoningEfforts?: Readonly<Record<string, string>>
 }
 
+/**
+ * What a model is called for. A `chat` model answers conversation requests; an
+ * `image-generation` model answers only the `image-generation` operation.
+ */
+export type LlmModelKind = 'chat' | 'image-generation'
+
+/**
+ * Request formats an image model may be served through. The model's provider
+ * decides the format, so one route protocol can carry any of them.
+ */
+export const LLM_IMAGE_APIS = [
+  'openai-images', 'openai-chat', 'openai-responses', 'google', 'openrouter', 'seedream',
+  'dashscope', 'minimax', 'siliconflow', 'xai', 'flux',
+] as const
+
+/** One of {@link LLM_IMAGE_APIS}. */
+export type LlmImageApi = typeof LLM_IMAGE_APIS[number]
+
 /** One adapter-discovered model; catalog membership is advisory, not request validation. */
 export interface LlmModelInfo {
   /** Provider route that owns this model entry. */
@@ -365,6 +385,8 @@ export interface LlmModelInfo {
   name: string
   /** Optional user-facing distinction from otherwise similar models. */
   description?: string
+  /** What the model is called for; absent means `chat`. */
+  kind?: LlmModelKind
   /** Accepted request modalities; absent means unknown, while an explicit omission is negative capability. */
   inputModalities?: readonly ModelModality[]
   /** Declared mid-conversation system prompt handling; absent means only a leading system message is read. */
@@ -591,7 +613,7 @@ export interface GenerateOptions {
    * map the purpose to model-hidden transport metadata or purpose-specific
    * generation policy. Ordinary conversation requests leave it unset.
    */
-  purpose?: 'compaction' | 'session-title' | 'auto-review' | 'memory' | 'session-handoff' | 'web-search' | 'translation' | 'timeline-report'
+  purpose?: 'compaction' | 'session-title' | 'auto-review' | 'memory' | 'session-handoff' | 'web-search' | 'image-generation' | 'translation' | 'timeline-report'
 }
 
 export type { MessageId, ToolCallId, ProviderRequestId, LlmAttemptId, ReasoningEffortId } from './brand.ts'

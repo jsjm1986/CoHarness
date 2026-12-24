@@ -29,3 +29,19 @@
   - button "添加提供方":
     - img
     - text: 添加提供方
+  - region "图片生成":
+    - heading "图片生成" [level=3]
+    - paragraph: 对话中生成和修改图片时使用的模型。
+    - paragraph: 还没有可用的生图模型。在上方添加或编辑服务商，拉取模型，或在模型的“容量”里把用途改为“生成图片”。
+    - text: 生图模型
+    - combobox "生图模型":
+      - option "自动（—）" [selected]
+    - text: 默认尺寸
+    - combobox "默认尺寸"
+    - paragraph: 可以写比例（16:9）、清晰度（2K）、两者一起（16:9 2K），或像素（1536x1024）。留空由模型决定，对话中也可以另外指定。
+    - text: 默认质量
+    - combobox "默认质量":
+      - option "自动" [selected]
+      - option "低（更快）"
+      - option "中"
+      - option "高（更慢）"

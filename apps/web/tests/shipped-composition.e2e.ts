@@ -42,6 +42,7 @@ const EXPECTED_TOOLS = [
   'document_render',
   'edit',
   'exit_plan_mode',
+  'generate_image',
   'get_goal',
   'interrupt_agent',
   'job_kill',

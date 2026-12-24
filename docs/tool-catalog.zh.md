@@ -58,6 +58,7 @@
 | `@deepseek-ai/dsh-tool-working-directory` | `working_directory` | `ctx.tools`、`ctx.workingDirectory` | `tool/call`、`working-directory/change`、`user context for directory changes`、`tool/result` | - | 读取或修改调用方 Session 的目录。现有 shell 与进程保留各自的目录；起始元数据和权限根保持不变。 |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`、`ctx.workflowEngine`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents the script children)` | `tool/call`、`tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-workspace-dependencies` | `load_workspace_dependencies` | `ctx.tools` | `tool/call`, `tool/result` | - | - |
+| `@deepseek-ai/dsh-tool-image-generation` | `generate_image` | `ctx.tools`、`ctx.imageGeneration`、`ctx.attachments`、`ctx.fs`、`ctx.workingDirectory` | `tool/call`、`image/generation-request`、`带有生成图片附件的 tool/result`、`设置 save_path 时新增一个文件` | - | 仅在运行时有可用生图模型的步骤中提供。每次调用只发送一次请求，从不重试。 |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`、`web_search` | `ctx.tools`、`ctx.web`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可见 schema 在更换后端时保持稳定。 |
 
 <a id="deepseek-aidsh-plugin-manager"></a>
@@ -3331,6 +3332,62 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 ```
 
 来源：[`packages/skill/tool-workspace-dependencies/src/index.ts`](../packages/skill/tool-workspace-dependencies/src/index.ts)
+
+<a id="deepseek-aidsh-tool-image-generation"></a>
+
+## `@deepseek-ai/dsh-tool-image-generation`
+
+### `generate_image`
+
+使用用户选定的生图模型，根据描述创建图片，或编辑、合并已有图片。适合照片、插画、概念图、纹理等画面。图表、示意图、简单图标和界面文字改用代码编写；图片中需要精确呈现的文字、数字和标志也用代码添加。修改图片时，把它放入 reference_images，并说明改什么、保持什么不变。每次调用生成一张图片并可能计费，因此除非结果不符合要求，否则不要重复调用；需要多个版本时，每个版本调用一次。用户会直接看到生成的图片，因此不要在回复中再次链接或嵌入。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "prompt": {
+      "type": "string",
+      "description": "Complete description of the wanted image: subject, setting, composition, style, lighting, and any text to show. For an edit, say what to change and what to keep."
+    },
+    "reference_images": {
+      "type": "array",
+      "description": "Up to 5 images to edit or follow, in the order the prompt mentions them. Each is an image id from this conversation (sha256:...) or an image file path.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "size": {
+      "type": "string",
+      "description": "Ratio such as 16:9, resolution tier such as 2K, both as \"16:9 2K\", or exact pixels such as 1536x1024. Prefer a ratio; models accept different pixel sizes. Omit it to use the configured size."
+    },
+    "quality": {
+      "type": "string",
+      "description": "Rendering effort, for models that have the option. Omit it unless the user asks for a draft or for the best quality.",
+      "enum": [
+        "auto",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "transparent_background": {
+      "type": "boolean",
+      "description": "Ask for a transparent background, for models that support it."
+    },
+    "save_path": {
+      "type": "string",
+      "description": "Also save the original file here when the image belongs in the project, such as an asset used by code or a document. An existing file is never replaced, and the extension follows the image format."
+    }
+  },
+  "required": [
+    "prompt"
+  ]
+}
+```
+
+来源：[`packages/image/tool-image-generation/src/index.ts`](../packages/image/tool-image-generation/src/index.ts)
+
+仅在运行时有可用生图模型的步骤中提供。每次调用只发送一次请求，从不重试。
 
 <a id="deepseek-aidsh-tool-web"></a>
 

@@ -67,6 +67,15 @@ describePg('PostgreSQL digest model administration', () => {
     } finally { await f.close(); await other.close() }
   })
 
+  it('leaves image models out of the digest choices', async () => {
+    const f = await fixture()
+    try {
+      await pool.query(`UPDATE harness.model_providers SET profile='{"models":[{"id":"own-model","kind":"image-generation"},{"id":"space model"}]}' WHERE id=$1`, [f.provider])
+      expect((await f.service.digestModelSettings(f.actorId)).candidates).toEqual([{ provider: 'org-shared', model: 'space model' }])
+      await expect(f.service.setDigestModel('org-shared/own-model', f.actorId)).rejects.toThrow('digest-model-unavailable')
+    } finally { await f.close() }
+  })
+
   it.each(['model', 'provider'] as const)('rechecks %s eligibility after a configuration writer commits', async kind => {
     const f = await fixture(), held = await pool.connect(), name = `digest-target-${randomUUID()}`
     const reader = createPostgresPool(databaseUrl!, { max: 1, application_name: name }), service = f.create(reader)

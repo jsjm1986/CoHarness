@@ -411,6 +411,11 @@
     - id: ui-goal
       name: '@deepseek-ai/dsh-client-ui-goal'
 
+    # Generated images in the conversation, and the image-model choice on the
+    # Models and Plugins pages.
+    - id: ui-image-generation
+      name: '@deepseek-ai/dsh-client-ui-image-generation'
+
     # Automatic-compaction position: slider and tick in the composer's context panel.
     - id: ui-compaction-threshold
       name: '@deepseek-ai/dsh-client-ui-compaction-threshold'
@@ -578,6 +583,9 @@
   disabled: true
 
 - id: tool-web
+  disabled: true
+
+- id: tool-image-generation
   disabled: true
 
 # The preset roster. `config/agent-presets/` ships with the deployment and is

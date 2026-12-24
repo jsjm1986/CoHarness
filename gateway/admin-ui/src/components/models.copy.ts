@@ -8,6 +8,7 @@ export const zh = {
   overrideInherit: '继承角色',
   overrideAllow: '允许',
   overrideDeny: '拒绝',
+  kindImage: '生图',
 } satisfies Record<string, string>
 
 /** Shared model row locale key union. */
@@ -22,4 +23,5 @@ export const en = {
   overrideInherit: 'Inherit from role',
   overrideAllow: 'Allow',
   overrideDeny: 'Deny',
+  kindImage: 'Images',
 } satisfies Record<ModelsCopyKey, string>

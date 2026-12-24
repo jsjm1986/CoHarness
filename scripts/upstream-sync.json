@@ -214,6 +214,9 @@
       "sovereignty": "adapted",
       "note": ".agents/notes/implemented/bug-fix/2026-09-03-user-owned-goal-pause-activation.md"
     },
+    "client/ui-image-generation": {
+      "sovereignty": "owned"
+    },
     "client/ui-input-trigger": {
       "sovereignty": "adapted"
     },
@@ -837,6 +840,12 @@
     "identity/anonymous-user-id": {
       "sovereignty": "adapted",
       "note": ".agents/notes/implemented/architecture/2026-09-25-gateway-deployment-maintenance.md"
+    },
+    "image/image-generation": {
+      "sovereignty": "owned"
+    },
+    "image/tool-image-generation": {
+      "sovereignty": "owned"
     },
     "interaction/commands": {
       "sovereignty": "adapted"

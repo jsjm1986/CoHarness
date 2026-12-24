@@ -54,6 +54,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-experimental-tool-worktree` | `enter_worktree`, `exit_worktree` | `ctx.tools`, `ctx.worktrees`, `a calling Agent` | `tool/call`, `Git branch and checkout`, `working-directory/change`, `tool/result` | - | Explicit experimental composition only. Enter an existing worktree or create a branch and checkout from a pinned local commit under existing write permissions. Exit returns the Session to its original directory and retains the branch and checkout. |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`, `ctx.workflowEngine`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents the script children)` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-workspace-dependencies` | `load_workspace_dependencies` | `ctx.tools` | `tool/call`, `tool/result` | - | - |
+| `@deepseek-ai/dsh-tool-image-generation` | `generate_image` | `ctx.tools`, `ctx.imageGeneration`, `ctx.attachments`, `ctx.fs`, `ctx.workingDirectory` | `tool/call`, `image/generation-request`, `tool/result with the generated image attachment`, `one new file when save_path is set` | - | Offered only in steps where an image model is available to the runtime. Every call sends one request and is never retried. |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`, `web_search` | `ctx.tools`, `ctx.web`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | web_search and web_fetch keep provider selection behind ctx.web so model-visible schemas stay stable across backend swaps. |
 
 <a id="deepseek-aidsh-plugin-manager"></a>
@@ -3323,6 +3324,62 @@ Get absolute paths to bundled Python and library directories, plus bundled Pytho
 ```
 
 Source: [`packages/skill/tool-workspace-dependencies/src/index.ts`](../packages/skill/tool-workspace-dependencies/src/index.ts)
+
+<a id="deepseek-aidsh-tool-image-generation"></a>
+
+## `@deepseek-ai/dsh-tool-image-generation`
+
+### `generate_image`
+
+Create an image from a description, or edit and combine existing images, with the image model selected by the user. Use it for photos, illustrations, concept art, textures, and other pictures. Write charts, diagrams, simple icons, and interface text as code instead, and add exact text, numbers, and logos to a picture in code. To change an image, pass it in reference_images and state what changes and what must stay the same. Each call produces one image and may be charged, so do not repeat a call unless the result misses the request; for several variants, make one call per variant. The user sees the finished image directly, so do not link or embed it again in the reply.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "prompt": {
+      "type": "string",
+      "description": "Complete description of the wanted image: subject, setting, composition, style, lighting, and any text to show. For an edit, say what to change and what to keep."
+    },
+    "reference_images": {
+      "type": "array",
+      "description": "Up to 5 images to edit or follow, in the order the prompt mentions them. Each is an image id from this conversation (sha256:...) or an image file path.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "size": {
+      "type": "string",
+      "description": "Ratio such as 16:9, resolution tier such as 2K, both as \"16:9 2K\", or exact pixels such as 1536x1024. Prefer a ratio; models accept different pixel sizes. Omit it to use the configured size."
+    },
+    "quality": {
+      "type": "string",
+      "description": "Rendering effort, for models that have the option. Omit it unless the user asks for a draft or for the best quality.",
+      "enum": [
+        "auto",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "transparent_background": {
+      "type": "boolean",
+      "description": "Ask for a transparent background, for models that support it."
+    },
+    "save_path": {
+      "type": "string",
+      "description": "Also save the original file here when the image belongs in the project, such as an asset used by code or a document. An existing file is never replaced, and the extension follows the image format."
+    }
+  },
+  "required": [
+    "prompt"
+  ]
+}
+```
+
+Source: [`packages/image/tool-image-generation/src/index.ts`](../packages/image/tool-image-generation/src/index.ts)
+
+Offered only in steps where an image model is available to the runtime. Every call sends one request and is never retried.
 
 <a id="deepseek-aidsh-tool-web"></a>
 

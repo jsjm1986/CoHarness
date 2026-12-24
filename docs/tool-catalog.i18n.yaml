@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/tool-catalog.md
 document:
-  en: 684635f84a62eae1a1a06f6f1588cf41c78bc1a7
-  zh: c3df22aabaea20a16d424b2195b0d853ffdd9ebf
+  en: bbae1cd780548cd68379f74501a55bd705c1c99e
+  zh: 200cdcb7a6990327ead622313c21978a6869ef12
 /:
   en: 0be8ffbf23193557
   zh: ce2c69aa86875171
@@ -12,8 +12,8 @@ document:
   en: ddbe8316ec6b1363
   zh: b2d705c03641df84
 /tool-schema-catalog/tool-package-map:
-  en: 53a98b1c1b6b5c68
-  zh: 0a3c30b9601c94cd
+  en: 6fd611c4e7d910a2
+  zh: df11ed8ee555fd39
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762
@@ -378,8 +378,14 @@ document:
   en: 96bffc40b80df4b8
   zh: 96bffc40b80df4b8
 /tool-schema-catalog/deepseek-ai-dsh-tool-workspace-dependencies/load-workspace-dependencies:
-  en: 77b88764ff3464e9
-  zh: a9ca7eeb15ada747
+  en: 27340956dcfe0bfb
+  zh: 572e6fcb1c3d2552
+/tool-schema-catalog/deepseek-ai-dsh-tool-image-generation:
+  en: b698b56efdf0b7f0
+  zh: b698b56efdf0b7f0
+/tool-schema-catalog/deepseek-ai-dsh-tool-image-generation/generate-image:
+  en: 1ac612b9a6274665
+  zh: efbbd8e7b210dd7c
 /tool-schema-catalog/deepseek-ai-dsh-tool-web:
   en: 4b9918342d3aa931
   zh: 4b9918342d3aa931

@@ -816,6 +816,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Folds the position a person selected from the session log; the compaction backend answers compaction/facts and asks for the resulting trigger.',
   },
   {
+    key: 'imageGeneration',
+    pkg: 'image-generation',
+    title: 'Image generation',
+    mode: 'core',
+    consumers: ['tool-image-generation'],
+    note: 'Chooses an image model and sends one governed request; the model adapter of the route implements the image-generation operation.',
+  },
+  {
     key: 'subagents',
     pkg: 'subagent',
     title: 'Subagent provider and continuation service',

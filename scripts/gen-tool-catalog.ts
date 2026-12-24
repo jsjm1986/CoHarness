@@ -91,6 +91,8 @@ import * as ToolSubagentOar from '@deepseek-ai/dsh-experimental-tool-subagent-oa
 import * as ToolTeam from '@deepseek-ai/dsh-experimental-tool-agent-team'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
 import * as ToolSubagent from '@deepseek-ai/dsh-tool-subagent'
+import ImageGeneration from '@deepseek-ai/dsh-image-generation'
+import * as ToolImageGeneration from '@deepseek-ai/dsh-tool-image-generation'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
 import WorkflowEngine from '@deepseek-ai/dsh-workflow'
 import type { WorkflowRun, WorkflowStartRequest } from '@deepseek-ai/dsh-workflow'
@@ -803,6 +805,20 @@ const TOOL_PACKAGES: ToolPackage[] = [
       // Schema harvest never prepares a payload; the directory need not exist.
       await ctx.plugin(ToolWorkspaceDependencies, { source: resolve(root, '.tmp/tool-catalog/primary-runtime') })
     },
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-image-generation',
+    dir: 'tool-image-generation',
+    source: 'packages/image/tool-image-generation/src/index.ts',
+    requires: ['ctx.tools', 'ctx.imageGeneration', 'ctx.attachments', 'ctx.fs', 'ctx.workingDirectory'],
+    writes: ['tool/call', 'image/generation-request', 'tool/result with the generated image attachment', 'one new file when save_path is set'],
+    async mount(ctx) {
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(CatalogAttachmentStore)
+      await ctx.plugin(ImageGeneration, {})
+      await ctx.plugin(ToolImageGeneration, {})
+    },
+    note: 'Offered only in steps where an image model is available to the runtime. Every call sends one request and is never retried.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-web',

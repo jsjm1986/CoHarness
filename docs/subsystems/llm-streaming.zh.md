@@ -22,6 +22,10 @@ interface ManagedModelProfile {
   id: string
   /** Display name shown by model selectors. */
   name: string
+  /** What the model is called for; absent means `chat`. */
+  kind?: ManagedModelKind
+  /** Request format of an image model; absent recognizes it from the endpoint and the model name. */
+  imageApi?: ManagedModelImageApi
   /** Maximum combined request and response context. */
   contextWindow?: number
   /** Maximum output tokens. */
@@ -637,6 +641,16 @@ interface LlmConfigurableProvider {
 ```
 
 ```ts type-equiv
+/**
+ * What a model is called for. A `chat` model answers conversation requests; an
+ * `image-generation` model answers only the `image-generation` operation.
+ */
+type LlmModelKind = 'chat' | 'image-generation'
+```
+
+`ctx.llm.listModels()` 每次只返回一种用途的模型，调用方不指定时返回 `chat`，因此生图模型不会出现在对话模型选择器中。用生图模型发起对话请求会以 `MODEL_KIND_UNSUPPORTED` 失败。另一种用途见[图片生成](image-generation.zh.md)。
+
+```ts type-equiv
 /** One adapter-discovered model; catalog membership is advisory, not request validation. */
 interface LlmModelInfo {
   /** Provider route that owns this model entry. */
@@ -647,6 +661,8 @@ interface LlmModelInfo {
   name: string
   /** Optional user-facing distinction from otherwise similar models. */
   description?: string
+  /** What the model is called for; absent means `chat`. */
+  kind?: LlmModelKind
   /** Accepted request modalities; absent means unknown, while an explicit omission is negative capability. */
   inputModalities?: readonly ModelModality[]
   /** Declared mid-conversation system prompt handling; absent means only a leading system message is read. */
@@ -761,7 +777,7 @@ interface GenerateOptions {
    * map the purpose to model-hidden transport metadata or purpose-specific
    * generation policy. Ordinary conversation requests leave it unset.
    */
-  purpose?: 'compaction' | 'session-title' | 'auto-review' | 'memory' | 'session-handoff' | 'web-search' | 'translation' | 'timeline-report'
+  purpose?: 'compaction' | 'session-title' | 'auto-review' | 'memory' | 'session-handoff' | 'web-search' | 'image-generation' | 'translation' | 'timeline-report'
 }
 ```
 
@@ -847,6 +863,8 @@ interface LlmModelDiscoveryRequest {
 interface LlmDiscoveredModel {
   /** Model id the endpoint accepts. */
   id: string
+  /** What the model is called for, as disclosed or as its name shows; absent means nothing identifies it as other than a chat model. */
+  kind?: LlmModelKind
   /** Human-readable name when the endpoint supplies one. */
   name?: string
   /** Maximum combined request and response context, when disclosed. */
@@ -1020,9 +1038,11 @@ declare abstract class LlmAdapter {
      * @param _provider - one provider route owned by this adapter.
      * @param _signal - optional cancellation; asynchronous adapters observe it
      * and settle only after their cleanup finishes.
+     * @param _kind - kind the caller will keep; an adapter may return other
+     * kinds, which {@link LlmRuntime.listModels} leaves out.
      * @returns discoverable models in adapter-preferred order.
      */
-  listModels(_provider: string, _signal?: AbortSignal): Promise<readonly LlmModelInfo[]>;
+  listModels(_provider: string, _signal?: AbortSignal, _kind?: LlmModelKind): Promise<readonly LlmModelInfo[]>;
   /**
      * Resolve all metadata available for one exact model. This query is
      * independent of the advisory catalog and does not validate request routing.
@@ -1230,9 +1250,10 @@ fileRequestText(ref: FileAttachmentRef): string
  * selection and submission to the advertised models.
  * @param provider - registered provider route to inspect.
  * @param signal - optional cancellation for this catalog read.
+ * @param kind - what the listed models are called for; conversation models by default.
  * @returns detached model metadata in adapter-preferred order.
  */
-async listModels(provider: string, signal?: AbortSignal): Promise<LlmModelInfo[]>
+async listModels(provider: string, signal?: AbortSignal, kind: LlmModelKind = 'chat'): Promise<LlmModelInfo[]>
 
 /**
  * Resolve and validate all metadata from the adapter that owns one exact

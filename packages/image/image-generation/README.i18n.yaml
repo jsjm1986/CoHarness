@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/image/image-generation/README.md
+document:
+  en: 7466ae4bfe688a32fbcafe5f82d5544d039ec5bc
+  zh: f883fea5467553f9b0eae010ce8813db22ea782a
+/:
+  en: 4a3e68801ec7792e
+  zh: 4322450cac56d6cc
+/deepseek-ai-dsh-image-generation:
+  en: 89877fee4c092fd5
+  zh: f7bf3159d1d15175
+/deepseek-ai-dsh-image-generation/summary:
+  en: 4971b2aa84c50807
+  zh: 384247092bb1f0da
+/deepseek-ai-dsh-image-generation/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 405b30feaf48c087
+/deepseek-ai-dsh-image-generation/use-this-package:
+  en: 541e6f017cd58816
+  zh: a37c7b3b194bc2c7
+/deepseek-ai-dsh-image-generation/use-this-package/request-formats:
+  en: 2000fc2ff80a3157
+  zh: a554136e9bdb7d05
+/deepseek-ai-dsh-image-generation/understand-the-implementation:
+  en: f4fb3bd770a0a7c7
+  zh: 3feaba526fa0def3
+/deepseek-ai-dsh-image-generation/further-exploration:
+  en: fccbfa6807580456
+  zh: f9fee19379820849
+/deepseek-ai-dsh-image-generation/model-experience:
+  en: bcbbf470ff4652e6
+  zh: 426f7fd66d00fb53
+/deepseek-ai-dsh-image-generation/model-experience/kv-cache-effect:
+  en: f88ef1d2af06db44
+  zh: 91ab131c7f8e425a
+/deepseek-ai-dsh-image-generation/known-limitations-and-deferred-work:
+  en: 312e38129362dfc1
+  zh: 1352bd539d4d3e07
+/deepseek-ai-dsh-image-generation/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: bd8a8936229e035e

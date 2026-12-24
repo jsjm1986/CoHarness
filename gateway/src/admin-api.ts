@@ -181,8 +181,9 @@ function parseModelRow(raw: unknown, mode: 'upsert' | 'edit'): ModelRow {
     }
     return value
   }
+  if (input.kind !== undefined && input.kind !== 'image-generation') throw new GatewayInputError('kind must be image-generation when present')
   return {
-    provider, model, displayName, enabled: bool('enabled', true), adminAllowed: bool('adminAllowed', true),
+    provider, model, displayName, ...input.kind === undefined ? {} : { kind: input.kind }, enabled: bool('enabled', true), adminAllowed: bool('adminAllowed', true),
     userAllowed: bool('userAllowed', false), inputMicrosPerMillion: integer('inputMicrosPerMillion'),
     outputMicrosPerMillion: integer('outputMicrosPerMillion'), cacheReadMicrosPerMillion: integer('cacheReadMicrosPerMillion'),
     cacheWriteMicrosPerMillion: integer('cacheWriteMicrosPerMillion'),

@@ -748,6 +748,23 @@ describe('listing capability fields', () => {
     expect((await read({ data: [{ id: 'm', ...fields }] })).models).toEqual([{ id: 'm', name: 'm', ...expected }])
   })
 
+  it('recognizes image models by their modalities, and by name when the listing states none', async () => {
+    const images: [string, boolean][] = [
+      ['gpt-image-2.6-flare', true], ['google/gemini-3-pro-image', true], ['gemini-2.5-flash-image-preview', true], ['nano-banana-3', true],
+      ['doubao-seedream-5-5-261028', true], ['qwen-image-2.0-pro', true], ['Qwen/Qwen-Image', false], ['wan2.7-image-pro', true],
+      ['cogview-3-flash', false], ['dall-e-3', false], ['image-01', true], ['grok-imagine-image-2.0', true], ['black-forest-labs/flux-2-pro', true],
+    ]
+    stubResponse(jsonResponse({ data: [
+      ...images.map(([id]) => ({ id })),
+      ...['gpt-6.3-astra', 'gemini-3-pro', 'qwen3-vl', 'image-captioner', 'fluxion-chat'].map(id => ({ id })),
+      { id: 'gemini-image-chat', architecture: { output_modalities: ['text', 'image'] } },
+      { id: 'house-painter', architecture: { output_modalities: ['image'], input_modalities: ['text'] } },
+    ] }))
+    const listed = await discoverModelsAtEndpoint({ api: 'openai-completions', baseURL: 'https://relay.example/v1' })
+    const found = listed.filter(model => model.kind === 'image-generation')
+    expect(found.map(model => [model.id, model.inputModalities?.includes('image') === true])).toEqual([...images, ['house-painter', false]])
+  })
+
   it('reads a bare array and a models array that names models without an id', async () => {
     expect((await read([{ id: 't', context_length: 8192 }])).models).toEqual([{ id: 't', name: 't', contextWindow: 8192 }])
     vi.unstubAllGlobals()

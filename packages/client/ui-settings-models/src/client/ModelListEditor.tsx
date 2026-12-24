@@ -17,6 +17,7 @@
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import type { LlmImageApi } from '@deepseek-ai/dsh-llm/types'
 import { Button, IconChevronRightOutline14, IconTrashOutline16, Modal, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import { formatCapacity, parseCapacity } from './DeepSeekModelsEditor.tsx'
 import type { DeepSeekModelDraft } from './DeepSeekModelsEditor.tsx'
@@ -90,6 +91,8 @@ export interface ModelDiscoveryView {
   contextWindow?: number
   /** Maximum output tokens, when disclosed. */
   maxTokens?: number
+  /** What the model is called for, when disclosed. */
+  kind?: string
   /** Accepted request modalities when the source discloses them; absent means unknown. */
   inputModalities?: readonly string[]
   /** Whether the model reasons, when disclosed; `true` without {@link reasoningEfforts} means no selectable level is known. */
@@ -193,12 +196,16 @@ function disclosedFields(
   candidate: ModelDiscoveryView,
   acceptsLevel: (level: string, wire: string) => boolean,
 ): Record<string, unknown> {
+  const name = candidate.name === undefined ? {} : { name: candidate.name }
+  const input = candidate.inputModalities === undefined ? {} : { input: [...candidate.inputModalities] }
+  // An image model takes no conversation limits, so a listing's token counts are left out.
+  if (candidate.kind === 'image-generation') return { ...name, kind: candidate.kind, ...input }
   const efforts = Object.entries(candidate.reasoningEfforts ?? {}).filter(([level, wire]) => acceptsLevel(level, wire))
   return {
-    ...candidate.name === undefined ? {} : { name: candidate.name },
+    ...name,
     ...candidate.contextWindow === undefined ? {} : { contextWindow: candidate.contextWindow },
     ...candidate.maxTokens === undefined ? {} : { maxTokens: candidate.maxTokens },
-    ...candidate.inputModalities === undefined ? {} : { input: [...candidate.inputModalities] },
+    ...input,
     ...efforts.length === 0 ? {} : { reasoningEfforts: Object.fromEntries(efforts) },
   }
 }
@@ -210,6 +217,8 @@ function disclosedFields(
  * @param fields - {@link disclosedFields} of the candidate with the same id.
  */
 function blankFields(model: ModelDraft, fields: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  // The user already decided what a configured model is for; only its name can still be missing.
+  if (generatesImages(model) !== (fields['kind'] === 'image-generation')) return {}
   const window = numberOf(model, 'contextWindow') ?? fields['contextWindow']
   return Object.fromEntries(Object.entries(fields).filter(([key, value]) => {
     const current = model[key]
@@ -219,6 +228,26 @@ function blankFields(model: ModelDraft, fields: Readonly<Record<string, unknown>
     // An output cap the row's own context window cannot hold would reserve all of it.
     return key !== 'maxTokens' || typeof window !== 'number' || Number(value) < window
   }))
+}
+
+/** Label of each image request format; the record keeps the choices complete. */
+const IMAGE_API_LABELS: Readonly<Record<LlmImageApi, keyof typeof en>> = {
+  'openai-images': 'imageApiOpenAIImages',
+  'openai-chat': 'imageApiOpenAIChat',
+  'openai-responses': 'imageApiOpenAIResponses',
+  'google': 'imageApiGoogle',
+  'openrouter': 'imageApiOpenRouter',
+  'seedream': 'imageApiSeedream',
+  'dashscope': 'imageApiDashScope',
+  'minimax': 'imageApiMiniMax',
+  'siliconflow': 'imageApiSiliconFlow',
+  'xai': 'imageApiXAI',
+  'flux': 'imageApiFlux',
+}
+
+/** Whether a row is configured to generate images instead of answering conversations. */
+function generatesImages(model: ModelDraft): boolean {
+  return model['kind'] === 'image-generation'
 }
 
 /** Read a model's generic-provider reasoning mode. */
@@ -252,6 +281,8 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const [candidateQuery, setCandidateQuery] = useState('')
   const declared = props.reasoningLevels !== undefined
   const offered = protocolReasoningLevels(probe.api, props.reasoningLevels ?? THINKING_LEVELS)
+  // A route without a stated protocol inherits its provider's, which the Host checks when the profile is saved.
+  const offersImages = probe.api === undefined || /^(?:openai|google)-/u.test(probe.api) || models.some(generatesImages)
   const rowState = useModelRows(models, onChange, disabled, t)
 
   const editCapacity = (index: number, field: CapacityField, text: string): void => {
@@ -278,6 +309,14 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         Object.entries({ ...model, ...next }).filter(([key]) => !cleared.has(key)),
       )
     }))
+  }
+
+  /** Change what a model is for. Conversation limits do not apply to an image model, so they leave the row. */
+  const setPurpose = (index: number, image: boolean): void => {
+    patch(index, image
+      ? { kind: 'image-generation', contextWindow: undefined, maxTokens: undefined, reasoningEfforts: undefined, compat: undefined }
+      : { kind: undefined, imageApi: undefined })
+    for (const field of ['contextWindow', 'maxTokens']) rowState.edit(index, field, undefined)
   }
 
   /** Change the whole reasoning declaration while keeping row fields intact. */
@@ -336,6 +375,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
 
   /** Describe what the source disclosed about one candidate, then what it left out. */
   const candidateFacts = (candidate: ModelDiscoveryView): string => {
+    if (candidate.kind === 'image-generation') return t('purposeImage')
     const known: string[] = []
     const missing: string[] = []
     if (candidate.contextWindow === undefined) missing.push(t('fetchFieldContext'))
@@ -637,53 +677,91 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
           {rowState.rows[index]?.expanded === true
             ? (
               <div className={styles['modelAdvanced']}>
-                <p
-                  id={`${capacityHelpPrefix}-capacity-${String(index)}`}
-                  className={styles['capacityHelp']}
-                >
-                  {t('modelCapacityHelp')}
-                </p>
-                <label className={styles['modelField']}>
-                  <span className={styles['modelFieldLabel']}>{t('modelContextWindow')}</span>
-                  <input
-                    className={styles['input']}
-                    type="text"
-                    inputMode="numeric"
-                    value={capacityText(model, index, 'contextWindow')}
-                    placeholder={CAPACITY_HINT.contextWindow}
-                    aria-label={`${t('modelContextWindow')} ${index + 1}`}
-                    aria-describedby={`${capacityHelpPrefix}-capacity-${String(index)}`}
-                    disabled={disabled}
-                    onChange={(event) => { editCapacity(index, 'contextWindow', event.target.value) }}
-                  />
-                </label>
-                <label className={styles['modelField']}>
-                  <span className={styles['modelFieldLabel']}>{t('modelMaxTokens')}</span>
-                  <input
-                    className={styles['input']}
-                    type="text"
-                    inputMode="numeric"
-                    value={capacityText(model, index, 'maxTokens')}
-                    placeholder={CAPACITY_HINT.maxTokens}
-                    aria-label={`${t('modelMaxTokens')} ${index + 1}`}
-                    aria-describedby={`${capacityHelpPrefix}-capacity-${String(index)}`}
-                    disabled={disabled}
-                    onChange={(event) => { editCapacity(index, 'maxTokens', event.target.value) }}
-                  />
-                </label>
+                {offersImages
+                  ? (
+                    <label className={styles['modelField']}>
+                      <span className={styles['modelFieldLabel']}>{t('modelPurpose')}</span>
+                      <select
+                        className={`${styles['input']} ${styles['selectInput']}`}
+                        value={generatesImages(model) ? 'image-generation' : 'chat'}
+                        aria-label={`${t('modelPurpose')} ${index + 1}`}
+                        disabled={disabled}
+                        onChange={(event) => { setPurpose(index, event.target.value === 'image-generation') }}
+                      >
+                        <option value="chat">{t('purposeChat')}</option>
+                        <option value="image-generation">{t('purposeImage')}</option>
+                      </select>
+                    </label>
+                  )
+                  : null}
+                {generatesImages(model) ? (
+                  <>
+                    <label className={styles['modelField']}>
+                      <span className={styles['modelFieldLabel']}>{t('modelImageApi')}</span>
+                      <select
+                        className={`${styles['input']} ${styles['selectInput']}`}
+                        value={textOf(model, 'imageApi')}
+                        aria-label={`${t('modelImageApi')} ${index + 1}`}
+                        disabled={disabled}
+                        onChange={(event) => { patch(index, { imageApi: event.target.value === '' ? undefined : event.target.value }) }}
+                      >
+                        <option value="">{t('imageApiAuto')}</option>
+                        {Object.entries(IMAGE_API_LABELS).map(([api, label]) => <option key={api} value={api}>{t(label)}</option>)}
+                      </select>
+                    </label>
+                    <p className={styles['capacityHelp']}>{t('purposeImageHelp')}</p>
+                  </>
+                ) : (
+                  <>
+                    <p
+                      id={`${capacityHelpPrefix}-capacity-${String(index)}`}
+                      className={styles['capacityHelp']}
+                    >
+                      {t('modelCapacityHelp')}
+                    </p>
+                    <label className={styles['modelField']}>
+                      <span className={styles['modelFieldLabel']}>{t('modelContextWindow')}</span>
+                      <input
+                        className={styles['input']}
+                        type="text"
+                        inputMode="numeric"
+                        value={capacityText(model, index, 'contextWindow')}
+                        placeholder={CAPACITY_HINT.contextWindow}
+                        aria-label={`${t('modelContextWindow')} ${index + 1}`}
+                        aria-describedby={`${capacityHelpPrefix}-capacity-${String(index)}`}
+                        disabled={disabled}
+                        onChange={(event) => { editCapacity(index, 'contextWindow', event.target.value) }}
+                      />
+                    </label>
+                    <label className={styles['modelField']}>
+                      <span className={styles['modelFieldLabel']}>{t('modelMaxTokens')}</span>
+                      <input
+                        className={styles['input']}
+                        type="text"
+                        inputMode="numeric"
+                        value={capacityText(model, index, 'maxTokens')}
+                        placeholder={CAPACITY_HINT.maxTokens}
+                        aria-label={`${t('modelMaxTokens')} ${index + 1}`}
+                        aria-describedby={`${capacityHelpPrefix}-capacity-${String(index)}`}
+                        disabled={disabled}
+                        onChange={(event) => { editCapacity(index, 'maxTokens', event.target.value) }}
+                      />
+                    </label>
+                  </>
+                )}
                 <label className={styles['modelCheckboxField']}>
                   <input
                     type="checkbox"
                     checked={acceptsImages(model['input'])}
-                    aria-label={`${t('modelAcceptsImages')} ${index + 1}`}
+                    aria-label={`${t(generatesImages(model) ? 'modelEditsImages' : 'modelAcceptsImages')} ${index + 1}`}
                     disabled={disabled}
                     onChange={(event) => {
                       patch(index, { input: event.target.checked ? ['text', 'image'] : ['text'] })
                     }}
                   />
-                  <span className={styles['modelFieldLabel']}>{t('modelAcceptsImages')}</span>
+                  <span className={styles['modelFieldLabel']}>{t(generatesImages(model) ? 'modelEditsImages' : 'modelAcceptsImages')}</span>
                 </label>
-                {reasoningField(model, index)}
+                {generatesImages(model) ? null : reasoningField(model, index)}
               </div>
             )
             : null}

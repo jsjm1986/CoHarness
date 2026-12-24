@@ -42,6 +42,9 @@
       "path": "../../compaction/compaction-threshold"
     },
     {
+      "path": "../../image/image-generation"
+    },
+    {
       "path": "../../credentials/credentials"
     },
     {

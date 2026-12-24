@@ -293,6 +293,10 @@
     fetch: true
     searchTimeoutMs: 60000
 
+# The `imageGeneration` service and its model choice stay in the host composition.
+- id: tool-image-generation
+  name: '@deepseek-ai/dsh-tool-image-generation'
+
 # ── presentation ────────────────────────────────────────────────────────────
 
 # PTC for this agent alone. The row waits for the host's `ptcRuntime`

@@ -14,6 +14,7 @@
 
 import { builtinProviders, getAllBuiltinModels, getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import type { BuiltinProvider } from '@earendil-works/pi-ai/providers/all'
+import type { LlmImageApi, LlmModelKind } from '@deepseek-ai/dsh-llm'
 import type {
   AnthropicMessagesCompat,
   Api,
@@ -797,6 +798,18 @@ export interface PiAiModelProfile {
   id: string
   /** Display name for selectors; defaults to the catalog name, then the id. */
   name?: string
+  /**
+   * What the model is called for; absent means `chat`. An `image-generation`
+   * entry takes only {@link name}, {@link imageApi}, and {@link input} (`image`
+   * admits reference images), and is offered beside the route's chat models
+   * without replacing them.
+   */
+  kind?: LlmModelKind
+  /**
+   * Request format of an image model; absent recognizes it from the provider's
+   * host and the model name, and uses the OpenAI Images API otherwise.
+   */
+  imageApi?: LlmImageApi
   /** Maximum combined request and response context in tokens. */
   contextWindow?: number
   /**
@@ -837,7 +850,7 @@ export interface PiAiModelProfile {
  * rest of the catalog serving untouched, which is what makes "correct one
  * model, keep the other thirty-seven" a three-line edit.
  */
-export type PiAiModelOverride = Omit<PiAiModelProfile, 'id'>
+export type PiAiModelOverride = Omit<PiAiModelProfile, 'id' | 'kind' | 'imageApi'>
 
 /** The route-level facts model materialization reads. */
 export interface RouteCatalogRequest {
@@ -847,9 +860,9 @@ export interface RouteCatalogRequest {
   api?: string
   /** Endpoint override; absent defers to the catalog model, then the catalog provider. */
   baseURL?: string
-  /** Configured catalog; absent means the whole installed catalog for this route. */
+  /** Configured catalog; without a chat entry the route also serves its whole installed catalog. */
   models?: readonly PiAiModelProfile[]
-  /** Installed-catalog customizations by model id; only meaningful while `models` is absent. */
+  /** Installed-catalog customizations by model id; only meaningful while `models` lists no chat model. */
   modelOverrides?: Readonly<Record<string, PiAiModelOverride>>
   /** Route-level wire-compatibility switches, landing on each model whose protocol declares them; entries override per field. */
   compat?: PiAiCompatProfile
@@ -1035,12 +1048,35 @@ export interface RouteCatalog {
    * picked, so only an explicit configuration lands here.
    */
   configuredMaxTokens: ReadonlyMap<string, number>
+  /** Models that serve image generation instead of conversations, by id, with the request format when one is set. */
+  imageModels: ReadonlyMap<string, { readonly api?: LlmImageApi }>
+}
+
+/** Route protocols whose endpoint and key also serve image requests. */
+const IMAGE_GENERATION_APIS: ReadonlySet<string> = new Set(['openai-completions', 'openai-responses', 'google-generative-ai'])
+
+/** Whether a compat field holds a choice; the config schema fills absent object fields with empty objects. */
+function isStated(value: unknown): boolean {
+  return value !== undefined && (typeof value !== 'object' || value === null || Object.keys(value).length > 0)
+}
+
+/** Refuse image-model settings that no image request could honor. */
+function assertImageModel(provider: string, entry: PiAiModelProfile, api: string): void {
+  if (!IMAGE_GENERATION_APIS.has(api)) {
+    invalid(provider, `model "${entry.id}" generates images, which the "${api}" protocol does not serve;`
+      + ` use a route that speaks ${[...IMAGE_GENERATION_APIS].join(' or ')}`)
+  }
+  const unread = (['contextWindow', 'maxTokens', 'reasoningEfforts'] as const).find(field => entry[field] !== undefined)
+    ?? (Object.values(entry.compat ?? {}).some(isStated) ? 'compat' : undefined)
+  if (unread !== undefined) {
+    invalid(provider, `model "${entry.id}" sets "${unread}", which image generation does not use; remove it`)
+  }
 }
 
 /**
  * Materialize one route's catalog by merging the installed catalog defaults
- * under the configured entries. A route with no configured `models` serves the
- * installed catalog unchanged, which is what keeps an existing
+ * under the configured entries. A route that configures no chat model serves the
+ * installed catalog unchanged, beside any image models it lists, which is what keeps an existing
  * `providers: { deepseek: { apiKeyEnv: … } }` profile working untouched.
  * @param request - the route-level catalog facts.
  * @param validation - strict writes reject every error; deferred reads retain model diagnostics.
@@ -1058,7 +1094,9 @@ export function resolveRouteModels(
   // An absent `models` key and an empty one are the same request: the config
   // schema materializes `[]` for the absent case, and an empty catalog could
   // serve no request anyway, so both mean "serve the installed catalog".
-  const configured = request.models ?? []
+  // Image models never answer conversations, so listing only those does too.
+  const listed = request.models ?? []
+  const configured = listed.filter(entry => entry.kind !== 'image-generation')
   const overrides = request.modelOverrides ?? {}
   const modelErrors = new Map<string, string>()
   // Writes reject missing referents. Stored overrides retain a diagnostic
@@ -1089,8 +1127,11 @@ export function resolveRouteModels(
   // models entry may declare — capacities, efforts, compat — resolves through
   // the same path with the same diagnostics and request-default semantics.
   const entries: readonly PiAiModelProfile[] = configured.length > 0
-    ? configured
-    : [...defaults.values()].map(model => ({ id: model.id, ...overrides[model.id] }))
+    ? listed
+    : [
+      ...[...defaults.values()].map(model => ({ id: model.id, ...overrides[model.id] })),
+      ...listed,
+    ]
   if (entries.length === 0) {
     invalid(provider, 'resolves no models; the installed catalog does not describe this route, so its models'
       + ' must be listed in configuration')
@@ -1102,6 +1143,7 @@ export function resolveRouteModels(
   assertOfferedCompatFields(provider, 'route', request.compat)
   const seen = new Set<string>()
   const configuredMaxTokens = new Map<string, number>()
+  const imageModels = new Map<string, { readonly api?: LlmImageApi }>()
   const resolveEntry = (entry: PiAiModelProfile): Model<Api> => {
     assertOfferedCompatFields(provider, `model "${entry.id}"`, entry.compat)
     if (entry.id.length === 0) invalid(provider, 'has a model with an empty id')
@@ -1120,6 +1162,12 @@ export function resolveRouteModels(
       invalid(provider, `cannot serve model "${entry.id}"; the installed catalog does not list it, and this provider's`
         + ' models use more than one API protocol, so its protocol cannot be inferred; add the model through a custom'
         + ' model API instead')
+    }
+    if (entry.kind === 'image-generation') {
+      assertImageModel(provider, entry, api)
+      imageModels.set(entry.id, entry.imageApi === undefined ? {} : { api: entry.imageApi })
+    } else if (entry.imageApi !== undefined) {
+      invalid(provider, `model "${entry.id}" sets "imageApi", which only an image-generation model uses`)
     }
     const baseUrl = request.baseURL ?? base?.baseUrl ?? providerBaseUrl
     if (baseUrl === undefined) {
@@ -1184,5 +1232,5 @@ export function resolveRouteModels(
     invalid(provider, `sets compat "${field}", but no model on the route speaks a protocol that takes it;`
       + ` it exists on ${takers.join(', ')}`)
   }
-  return { models: serviceableModels, configuredMaxTokens, modelErrors }
+  return { models: serviceableModels, configuredMaxTokens, imageModels, modelErrors }
 }

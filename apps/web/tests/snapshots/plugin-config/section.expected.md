@@ -25,6 +25,9 @@
     - button "查看 网页搜索": 网页搜索 DeepSeek 搜索提供方。
     - switch "启用组件 网页搜索" [checked]
   - listitem:
+    - button "查看 图片生成": 图片生成 对话中生成和修改图片时使用的模型。
+    - switch "启用组件 图片生成" [checked]
+  - listitem:
     - button "查看 记忆": 记忆 跨会话保留的持久记忆
     - switch "启用组件 记忆" [checked]
 - heading "可选插件" [level=3]

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { UserRow } from '../src/auth.ts'
 import { OrganizationModelCredentialCipher } from '../src/organization-model-credentials.ts'
 import { createPostgresPool, runMigrations } from '../src/postgres/database.ts'
 import { PostgresModelGovernanceService } from '../src/postgres/model-governance-service.ts'
@@ -190,6 +191,24 @@ describePg('PostgreSQL administrator model authority', () => {
       try { await blocker.query('ROLLBACK') } finally { blocker.release() }
       await pending; await reader.end(); await f.close()
     }
+  })
+
+  it('marks an image model in the catalog and projects its purpose, format, and access to each runtime', async () => {
+    const f = await fixture()
+    try {
+      const { governance, actor, member } = f
+      await pool.query(`UPDATE harness.model_providers SET profile=jsonb_build_object('models',jsonb_build_array(
+        jsonb_build_object('id',$2::text,'kind','image-generation','imageApi','seedream'))) WHERE organization_id=$1`, [f.context.organizationId, model.model])
+      const row = (await governance.listModels())[0]!
+      expect(row).toMatchObject({ model: model.model, kind: 'image-generation' })
+      await governance.upsertModel({ ...row, expected: row, displayName: 'Painter' }, actor.id)
+      expect((await governance.listModels())[0]).toEqual({ ...row, displayName: 'Painter' })
+      for (const [id, allowed] of [[actor.id, true], [member.id, false]] as const) {
+        const policy = await governance.policyFor({ id } as UserRow)
+        expect(policy.models).toEqual([{ provider: model.provider, model: model.model, allowed }])
+        expect(policy.providers.flatMap(entry => entry.models)).toMatchObject([{ id: model.model, kind: 'image-generation', imageApi: 'seedream' }])
+      }
+    } finally { await f.close() }
   })
 
   it('rejects stale model drafts before appending price history', async () => {

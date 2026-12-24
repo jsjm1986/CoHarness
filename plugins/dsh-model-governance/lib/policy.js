@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { resolveRetryPolicy } from '@deepseek-ai/dsh-llm';
+import { LLM_IMAGE_APIS, resolveRetryPolicy } from '@deepseek-ai/dsh-llm';
 const ORGANIZATION_PROVIDER_PATTERN = /^org-[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const ORGANIZATION_CREDENTIAL_REF_PATTERN = /^DSH_[A-Z0-9_]+$/;
 const PROJECT_PROVIDER_PATTERN = /^project-[1-9][0-9]*-[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -233,6 +233,14 @@ function modelProfile(value, provider, modelIndex, protocol) {
     const source = record(value, field);
     const id = requiredString(source.id, `${field}.id`);
     const name = requiredString(source.name, `${field}.name`);
+    const { kind } = source;
+    if (kind !== undefined && kind !== 'chat' && kind !== 'image-generation') {
+        throw new Error(`model-governance: ${field}.kind must be chat or image-generation`);
+    }
+    const imageApi = LLM_IMAGE_APIS.find(name => name === source.imageApi);
+    if (source.imageApi !== undefined && imageApi === undefined) {
+        throw new Error(`model-governance: ${field}.imageApi must be one of ${LLM_IMAGE_APIS.join(', ')}`);
+    }
     const contextWindow = optionalPositiveInteger(source.contextWindow, `${field}.contextWindow`);
     const maxTokens = optionalPositiveInteger(source.maxTokens, `${field}.maxTokens`);
     const input = modalities(source.input, `${field}.input`);
@@ -241,6 +249,8 @@ function modelProfile(value, provider, modelIndex, protocol) {
     return {
         id,
         name,
+        ...kind === undefined ? {} : { kind },
+        ...imageApi === undefined ? {} : { imageApi },
         ...contextWindow === undefined ? {} : { contextWindow },
         ...maxTokens === undefined ? {} : { maxTokens },
         ...input === undefined ? {} : { input },

@@ -455,6 +455,15 @@
         fetch: true
         searchTimeoutMs: 60000
 
+    # Image generation calls the image models of the ordinary provider routes, so
+    # it carries no endpoint or key of its own. Without a callable image model
+    # the tool is not offered.
+    - id: image-generation
+      name: '@deepseek-ai/dsh-image-generation'
+
+    - id: tool-image-generation
+      name: '@deepseek-ai/dsh-tool-image-generation'
+
     - id: present
       name: '@deepseek-ai/dsh-tool-present'
 

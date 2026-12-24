@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Image generation tool",
+    "description": "Lets the model create and edit images in a conversation and save originals to the project."
+  }
+}

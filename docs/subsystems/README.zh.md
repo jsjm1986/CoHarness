@@ -11,6 +11,7 @@
 | [token-meter.md](token-meter.zh.md) | 不可变的标量与位置回放度量，附带已消费日志修订号 |
 | [scope.md](scope.zh.md) | 作用域注册标识、dispatch 载体，以及拥有的 `Scope` 上下文 |
 | [typert.md](typert.zh.md) | 远程调用描述符、lookup/Context 声明、Typert 注册表，以及 Host Gateway/Client API 边界 |
+| [image-generation.md](image-generation.zh.md) | 生图模型选择、接口格式、生成的图片，以及 `ctx.imageGeneration` 服务 |
 | [goal.md](goal.zh.md) | 持久 goal 标识、生命周期快照、激活、变更记录与 Round 归属 |
 | [memory.md](memory.zh.md) | 作用域种类、条目/修订/来源类型、写入者联合、写入拒绝，以及 `ctx.memory` 持久记录服务 |
 | [schedule.md](schedule.zh.md) | 宿主持有的提醒记录、本地钟表规则、时间修改、投递记录与 Session 跟进交付 |

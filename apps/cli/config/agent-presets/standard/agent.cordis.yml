@@ -283,6 +283,10 @@
     fetch: true
     searchTimeoutMs: 60000
 
+# The `imageGeneration` service and its model choice stay in the host composition.
+- id: tool-image-generation
+  name: '@deepseek-ai/dsh-tool-image-generation'
+
 # Session-history search, trace, and read tools; the `sessionQuery` service and
 # its SQLite index stay in the host composition.
 - id: tool-session-query

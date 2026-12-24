@@ -38,6 +38,7 @@
     "tests/scaffold.ts",
     "tests/inspector-boot.e2e.ts",
     "tests/compaction-position.e2e.ts",
+    "tests/image-generation.e2e.ts",
     "tests/expected.ts",
     "tests/scaffold-hermetic.e2e.ts",
     "tests/startup-rpc-budget.e2e.ts",

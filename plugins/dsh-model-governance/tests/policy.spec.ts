@@ -161,4 +161,16 @@ describe('model-governance policy projection', () => {
   ] satisfies Array<[string, Record<string, unknown>]>)('rejects %s before publishing a Provider snapshot', (_name, overrides) => {
     expect(() => policyReader(writePolicy(completePolicy(overrides))).load()).toThrow(/model-governance/)
   })
+
+  it('passes the purpose and request format of an image model, and refuses unknown ones', () => {
+    const withModel = (fields: object): string => {
+      const policy = completePolicy()
+      const [provider] = policy.providers as Array<Record<string, unknown>>
+      return writePolicy({ ...policy, providers: [{ ...provider, models: [{ id: 'painter', name: 'Painter', ...fields }] }] })
+    }
+    expect(policyReader(withModel({ kind: 'image-generation', imageApi: 'google' })).load().providers[0]?.models)
+      .toMatchObject([{ id: 'painter', kind: 'image-generation', imageApi: 'google' }])
+    expect(() => policyReader(withModel({ kind: 'video' })).load()).toThrow(/kind must be chat or image-generation/)
+    expect(() => policyReader(withModel({ kind: 'image-generation', imageApi: 'other' })).load()).toThrow(/imageApi must be one of/)
+  })
 })

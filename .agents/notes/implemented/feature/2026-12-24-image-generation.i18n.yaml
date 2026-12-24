@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-24-image-generation.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-24-image-generation.md
+document:
+  en: 675ad7030ad3193ed987d49b984d2a18a9286c32
+  zh: 6049d6726ba7f69c4c3f9295815a47377121f8f1
+/agent-note-image-generation-through-configured-models:
+  en: 0a60d89c5e6c9d25
+  zh: 938e729cac457b67
+/agent-note-image-generation-through-configured-models/problem:
+  en: 95c7bbd6fe3ac8f6
+  zh: f1734be226b64414
+/agent-note-image-generation-through-configured-models/decision:
+  en: 25d6fe087e48a624
+  zh: a0acc09bd9645165
+/agent-note-image-generation-through-configured-models/alternatives-considered:
+  en: 5eb7217f3dd7b24f
+  zh: cb1dbc12c7f8593f
+/agent-note-image-generation-through-configured-models/consequences:
+  en: 5e1218ec1e1f0030
+  zh: d81613be07e626f9
+/agent-note-image-generation-through-configured-models/verification:
+  en: 65d840e163513543
+  zh: 1cf438a2efb4e615

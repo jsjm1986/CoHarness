@@ -106,9 +106,14 @@ kind: "package-reference"
 <a id="catalog-resolution"></a>
 ## Catalog 解析
 
-profile 的 `models` 列表是*替换*该路由已安装 catalog，而不是扩充它；省略它（或留空）则原样服务该 catalog。每个条目都会从同 `id` 的已安装模型继承自身未设置的字段，因此把 catalog 路由收窄到两个模型、更正某个容量，或加入一个比已安装 catalog 更新的模型，都是一行编辑——但一旦声明了 `models` 列表，该路由要继续服务的每个模型就都必须出现在其中，条目哪怕只写一个 `id` 也足够。可配置的条目字段是 `id`、`name`、`contextWindow`、`maxTokens`、`reasoningEfforts` 与 `compat`。定价与输入模态没有 harness 消费方，因此沿用已安装条目或直接缺席。
+profile 的 `models` 列表是*替换*该路由已安装 catalog，而不是扩充它；省略它（或留空）则原样服务该 catalog。每个条目都会从同 `id` 的已安装模型继承自身未设置的字段，因此把 catalog 路由收窄到两个模型、更正某个容量，或加入一个比已安装 catalog 更新的模型，都是一行编辑——但一旦声明了 `models` 列表，该路由要继续服务的每个模型就都必须出现在其中，条目哪怕只写一个 `id` 也足够。可配置的条目字段是 `id`、`name`、`contextWindow`、`maxTokens`、`reasoningEfforts`、`compat`，以及用于[生图模型](#image-models)的 `kind` 与 `imageApi`。定价与输入模态没有 harness 消费方，因此沿用已安装条目或直接缺席。
 
 `modelOverrides` 无需这份代价就能就地重塑单个已安装 catalog 模型：每个键是一个 catalog 模型 id，每个值可写 `models` 条目接受的同一批字段，只是 id 落在键上，而 catalog 的其余部分原样继续服务——「改一个模型、其余三十七个原样保留」只是一次三行编辑。一条覆盖会成为该 catalog 条目的配置，因此容量、档位与 compat 沿与 `models` 条目相同的路径解析，携带相同的诊断与相同的请求默认值语义。覆盖只在正服务自身 catalog 的 catalog 路由上才有意义：与 `models` 列表并存的一份（该列表本就替换了 catalog）、落在手工声明路由上的一份（其模型已在 `models` 中完整写出），或点名了 catalog 未描述模型的一份，都会被拒绝而非跳过，因为一个静默保持原样的模型，就是一个否则要有人费力追查的笔误。
+
+<a id="image-models"></a>
+### 生图模型
+
+带有 `kind: image-generation` 的条目用于[图片生成](../../image/image-generation/README.zh.md)，而不是对话。它只接受 `name`、`input`（`[text, image]` 表示接受参考图）和 `imageApi`，并且路由必须使用 `openai-completions`、`openai-responses` 或 `google-generative-ai`。`imageApi` 指定接口格式；没有设置时，按接口地址和模型名决定。生图条目不会替换已安装 catalog：只列出生图模型的路由会同时继续提供自己的对话模型。
 
 ### 按模型的推理（reasoning）档位
 
@@ -174,7 +179,7 @@ entry config 与可编辑的 `llm-pi-ai` settings namespace 属于个人 Provide
 
 协议请求委托给共享的 `@deepseek-ai/dsh-llm/discovery` helper，Gateway 的同一操作也使用它。该 helper 读取四种已有正式定义的列表。`openai-completions` 与 `openai-responses` 使用 bearer 认证请求 `GET {baseURL}/models`；`anthropic-messages` 使用 `x-api-key` 加 `anthropic-version: 2023-06-01` 请求 `GET {baseURL}/v1/models`；`google-generative-ai` 使用 `x-goog-api-key` 请求 `GET {baseURL}/models`，只保留支持 `generateContent` 的模型。OpenAI 列表发现先请求输入前缀，只有收到 404、405 或明确的 `text/html` 响应时才请求一次 `/v1` 切换项，并与消息请求共享进程内缓存。回复可以是裸数组、`data` 数组，或 `models` 数组或映射。Azure 尽管出身 OpenAI 也被排除——它用 `api-key` 标头认证并要求 `api-version` 查询参数——Codex 则走 OAuth；其余协议一律以 `DISCOVERY_UNSUPPORTED` 回答，让界面回退到手工填写，而不是把认证失败报成一个没有模型的提供方。`baseURL` 按前缀而非待解析 URL 处理，因此部署路径中的各段都会保留；Anthropic base 末尾的 `/v1` 会在列表请求和消息请求中统一规范化。
 
-许多列表只公布 id。上下文窗口、输出上限、图片输入和思考等级按网关已知使用的字段名读取，可以位于顶层或嵌套对象中；不会根据模型 id 推断任何内容。不低于上下文窗口的输出上限只是重复共享窗口，因此会被省略；也不会报告 `off` 等级，因为声明它会改变未指定强度的请求所发送的内容。没有可用 id 的条目会被跳过而不是让整份列表失败，其余仍由采纳方补齐。回复在四兆字节上限下读取，且上限落在实际收到的字节上——端点是用户自己填的 URL，因此会先看声明长度，但绝不把它当作边界。端点不可达、凭据被拒、响应非 JSON、以及响应没有模型列表，都会以 `DISCOVERY_FAILED` 失败，消息点名端点；仅当 401 或 403 时才点名凭据。读取响应体期间被取消会呈现为 `ABORTED`，与请求发出之前被取消一致。
+许多列表只公布 id。上下文窗口、输出上限、图片输入和思考等级按网关已知使用的字段名读取，可以位于顶层或嵌套对象中；只会根据模型 id 识别生图模型。不低于上下文窗口的输出上限只是重复共享窗口，因此会被省略；也不会报告 `off` 等级，因为声明它会改变未指定强度的请求所发送的内容。没有可用 id 的条目会被跳过而不是让整份列表失败，其余仍由采纳方补齐。回复在四兆字节上限下读取，且上限落在实际收到的字节上——端点是用户自己填的 URL，因此会先看声明长度，但绝不把它当作边界。端点不可达、凭据被拒、响应非 JSON、以及响应没有模型列表，都会以 `DISCOVERY_FAILED` 失败，消息点名端点；仅当 401 或 403 时才点名凭据。读取响应体期间被取消会呈现为 `ABORTED`，与请求发出之前被取消一致。
 
 <a id="providermodel-routing-and-replay"></a>
 ## 提供方／模型路由与回放

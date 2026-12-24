@@ -1049,6 +1049,8 @@ export type ModelGovernanceRow = {
   outputMicrosPerMillion: number
   cacheReadMicrosPerMillion: number
   cacheWriteMicrosPerMillion: number
+  /** Present for a model that generates images. */
+  kind?: 'image-generation'
 }
 
 export type ModelProviderProtocol = 'openai-completions' | 'openai-responses' | 'anthropic-messages'

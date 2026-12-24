@@ -1,3 +1,4 @@
+import { LLM_IMAGE_APIS } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   discoverOrganizationModels,
@@ -86,6 +87,14 @@ describe('organization model settings validation', () => {
     })).toMatchObject({ 'org-primary': { compat: {}, models: [{ compat: {} }] } })
   })
 
+  it('accepts an image model with a request format and offers both fields in the editor schema', () => {
+    const models = [{ id: 'chat' }, { id: 'painter', kind: 'image-generation', imageApi: 'google', input: ['text', 'image'], compat: {} }]
+    expect(validateOrganizationProfiles({ providers: { 'org-primary': { ...profile, models } } }))
+      .toMatchObject({ 'org-primary': { models } })
+    const schema = JSON.stringify(organizationModelSettingsSchema())
+    expect([...LLM_IMAGE_APIS, 'image-generation'].filter(value => !schema.includes(`"value":"${value}"`))).toEqual([])
+  })
+
   it('rejects literal API keys in project profiles', () => {
     expect(() => validateProjectProfiles({
       providers: {
@@ -114,6 +123,11 @@ describe('organization model settings validation', () => {
     ['mode-specific retry field', { ...openAiProfile, retryPolicy: { mode: 'always', maxRetries: 1 } }, /unsupported field maxRetries/],
     ['invalid retry backoff', { ...openAiProfile, retryPolicy: { mode: 'normal', backoff: { initialDelayMs: 0 } } }, /initialDelayMs/],
     ['reversed retry backoff', { ...openAiProfile, retryPolicy: { mode: 'always', backoff: { initialDelayMs: 20, maxDelayMs: 10 } } }, /less than or equal/],
+    ['an unknown model purpose', { ...profile, models: [{ id: 'painter', kind: 'video' }] }, /kind must be chat or image-generation/],
+    ['an image format on a chat model', { ...profile, models: [{ id: 'chat', imageApi: 'google' }] }, /only used by image generation/],
+    ['an unknown image format', { ...profile, models: [{ id: 'painter', kind: 'image-generation', imageApi: 'other' }] }, /imageApi must be one of/],
+    ['chat limits on an image model', { ...profile, models: [{ id: 'painter', kind: 'image-generation', maxTokens: 5 }] }, /maxTokens is not used by image generation/],
+    ['an image model on anthropic-messages', { ...profile, api: 'anthropic-messages', models: [{ id: 'painter', kind: 'image-generation' }] }, /anthropic-messages does not serve/],
     ['duplicate retry codes', { ...openAiProfile, retryPolicy: { mode: 'normal', retryableCodes: ['TIMEOUT', 'TIMEOUT'] } }, /must not contain duplicates/],
   ] satisfies Array<[string, Record<string, unknown>, RegExp]>)('rejects %s', (_name, invalid, message) => {
     expect(() => validateOrganizationProfiles({ providers: { 'org-primary': invalid } })).toThrow(message)

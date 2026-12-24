@@ -49,6 +49,7 @@ import {
 } from '../components/ui.tsx'
 import { formatCompact, formatMoney, Metric, PricingState, QuotaSummary } from '../components/usage.tsx'
 import { MemoryPermissions } from '../components/MemoryPermissions.tsx'
+import { ModelIdentity } from '../components/models.tsx'
 import { zh as copyZh, en as copyEn, type ProjectDetailCopyKey } from './project-detail.copy.ts'
 
 type MatrixMode = GrantMode | 'none'
@@ -625,7 +626,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
                       const providerEnabled = modelProviders.find(provider => provider.provider === model.provider)?.status === 'enabled'
                       return (
                         <tr key={key}>
-                          <td><ProjectModelIdentity model={model} /></td>
+                          <td><ModelIdentity row={model} /></td>
                           <td><StatusBadge tone={providerEnabled && model.enabled ? 'success' : 'warning'}>{providerEnabled && model.enabled ? t('modelAvailable') : t('modelUnavailable')}</StatusBadge></td>
                           <td><Switch label={assignedToProject ? t('modelGranted') : t('modelNotGranted')} checked={assignedToProject} disabled={modelPending !== ''} onChange={value => { void changeModelAssignment(model, value) }} /></td>
                         </tr>
@@ -641,7 +642,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
                     return (
                       <article className="mobileItem" key={key}>
                         <div className="mobileItemHeader">
-                          <ProjectModelIdentity model={model} />
+                          <ModelIdentity row={model} />
                           <StatusBadge tone={providerEnabled && model.enabled ? 'success' : 'warning'}>{providerEnabled && model.enabled ? t('modelAvailable') : t('modelUnavailable')}</StatusBadge>
                         </div>
                         <div className="mobileItemBody">
@@ -809,15 +810,6 @@ function MemberIdentity({ user }: { user: AdminUser }) {
     <div className="userIdentity">
       <span className="avatar" aria-hidden="true">{(user.displayName || user.username).slice(0, 1)}</span>
       <span className="identityText"><strong>{user.displayName || user.username}</strong><span>@{user.username} · {user.role === 'admin' ? t('roleAdmin') : t('roleUser')}</span></span>
-    </div>
-  )
-}
-
-function ProjectModelIdentity({ model }: { model: ModelGovernanceRow }) {
-  return (
-    <div className="modelIdentity">
-      <span className="itemIcon"><Sparkles aria-hidden="true" /></span>
-      <span className="modelIdentityText"><strong>{model.displayName}</strong><span className="codeText">{model.provider}/{model.model}</span></span>
     </div>
   )
 }

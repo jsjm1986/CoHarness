@@ -151,6 +151,8 @@ function managedModel(model: ManagedModelProfile): PiAiModelProfile {
   return {
     id: model.id,
     name: model.name,
+    ...model.kind === undefined ? {} : { kind: model.kind },
+    ...model.imageApi === undefined ? {} : { imageApi: model.imageApi },
     ...model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow },
     ...model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens },
     ...model.input === undefined ? {} : { input: [...model.input] },

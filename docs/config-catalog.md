@@ -2472,6 +2472,39 @@ export interface TlsConfig {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-host-webserver -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-image-generation -->
+<a id="deepseek-aidsh-image-generation"></a>
+
+## `@deepseek-ai/dsh-image-generation`
+
+- `inject`: `llm` · `attachments`
+- `source`: [`packages/image/image-generation/src/index.ts:35`](../packages/image/image-generation/src/index.ts)
+
+```ts config-catalog
+/** Model choice, default output options, and the response bound. */
+export interface Config {
+  /** Chosen image model, addressed by its provider route; absent uses the first callable one. */
+  route?: {
+    /** Provider route id of the chosen model. */
+    provider?: string
+    /** Model id on that route. */
+    model?: string
+  }
+  /** Output size for requests that name none: pixels, a ratio, or a tier. Absent leaves the choice to the provider. */
+  size?: string
+  /** Rendering effort for requests that name none. Defaults to `auto`. */
+  quality?: ImageQuality
+  /** Largest provider response, and largest separately downloaded image, in bytes. Defaults to 64 MiB. */
+  maxResponseBytes?: number
+  /** Pause between status reads of a provider that finishes images in the background, in milliseconds. Defaults to 1000. */
+  pollIntervalMs?: number
+}
+
+/** Rendering effort requested from the provider; `auto` leaves the choice to it. */
+export type ImageQuality = 'auto' | 'low' | 'medium' | 'high'
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-image-generation -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-jobs-local -->
 <a id="deepseek-aidsh-jobs-local"></a>
 
@@ -2506,7 +2539,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-llm`
 
-- `source`: [`packages/llm/llm/src/index.ts:424`](../packages/llm/llm/src/index.ts)
+- `source`: [`packages/llm/llm/src/index.ts:427`](../packages/llm/llm/src/index.ts)
 
 ```ts config-catalog
 /** Runtime controls for bounded adapter-stream teardown. */
@@ -2541,8 +2574,8 @@ export interface Config extends ProtocolConfig {
 ## `@deepseek-ai/dsh-llm-pi-ai`
 
 - `inject`: `llm`
-- `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `ChatTemplateKwargValue` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`)
-- `source`: [`packages/llm/llm-pi-ai/src/config.ts:262`](../packages/llm/llm-pi-ai/src/config.ts)
+- `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `ChatTemplateKwargValue` (`@earendil-works/pi-ai`) · [`LlmImageApi`](../packages/llm/llm/src/index.ts) · [`LlmModelKind`](subsystems/llm-streaming.md) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`)
+- `source`: [`packages/llm/llm-pi-ai/src/config.ts:264`](../packages/llm/llm-pi-ai/src/config.ts)
 
 ```ts config-catalog
 /** Plugin configuration: the provider routes this instance owns. */
@@ -2672,6 +2705,18 @@ export interface PiAiModelProfile {
   id: string
   /** Display name for selectors; defaults to the catalog name, then the id. */
   name?: string
+  /**
+   * What the model is called for; absent means `chat`. An `image-generation`
+   * entry takes only {@link name}, {@link imageApi}, and {@link input} (`image`
+   * admits reference images), and is offered beside the route's chat models
+   * without replacing them.
+   */
+  kind?: LlmModelKind
+  /**
+   * Request format of an image model; absent recognizes it from the provider's
+   * host and the model name, and uses the OpenAI Images API otherwise.
+   */
+  imageApi?: LlmImageApi
   /** Maximum combined request and response context in tokens. */
   contextWindow?: number
   /**
@@ -2712,7 +2757,7 @@ export interface PiAiModelProfile {
  * rest of the catalog serving untouched, which is what makes "correct one
  * model, keep the other thirty-seven" a three-line edit.
  */
-export type PiAiModelOverride = Omit<PiAiModelProfile, 'id'>
+export type PiAiModelOverride = Omit<PiAiModelProfile, 'id' | 'kind' | 'imageApi'>
 
 /**
  * pi-ai wire-compatibility switches, set on the route (its models' default) or
@@ -5342,6 +5387,25 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-goal -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-image-generation -->
+<a id="deepseek-aidsh-tool-image-generation"></a>
+
+## `@deepseek-ai/dsh-tool-image-generation`
+
+- `inject`: `tools` · `imageGeneration` · `attachments` · `fs` · `workingDirectory`
+- `source`: [`packages/image/tool-image-generation/src/index.ts:29`](../packages/image/tool-image-generation/src/index.ts)
+
+```ts config-catalog
+/** Tool limits. */
+export interface Config {
+  /** Cooperative time limit of one call in milliseconds. Defaults to five minutes. */
+  timeoutMs?: number
+  /** Largest number of reference images in one call. Defaults to 5. */
+  maxReferences?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-image-generation -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-jobs -->
 <a id="deepseek-aidsh-tool-jobs"></a>
 
@@ -6013,7 +6077,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-web-fetch-http`
 
 - `inject`: `web`
-- `source`: [`packages/web/web-fetch-http/src/index.ts:36`](../packages/web/web-fetch-http/src/index.ts)
+- `source`: [`packages/web/web-fetch-http/src/index.ts:37`](../packages/web/web-fetch-http/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the provider's transport and size limits plus its `User-Agent` (all defaulted). */
@@ -6272,6 +6336,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-client-ui-directory-picker-native` | — | [`packages/client/ui-directory-picker-native/src/index.ts`](../packages/client/ui-directory-picker-native/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-documents` | — | [`packages/client/ui-documents/src/index.ts`](../packages/client/ui-documents/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-goal` | — | [`packages/client/ui-goal/src/index.ts`](../packages/client/ui-goal/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-image-generation` | — | [`packages/client/ui-image-generation/src/index.ts`](../packages/client/ui-image-generation/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-input-trigger` | — | [`packages/client/ui-input-trigger/src/index.ts`](../packages/client/ui-input-trigger/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-jobs` | — | [`packages/client/ui-jobs/src/index.ts`](../packages/client/ui-jobs/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-layout` | — | [`packages/client/ui-layout/src/index.ts`](../packages/client/ui-layout/src/index.ts) |

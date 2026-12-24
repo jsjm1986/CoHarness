@@ -81,6 +81,7 @@ import { resolveImageRequestBudget } from './image-policy.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
 import { toStreamChunks } from './stream.ts'
 import { piAiSearchOperations } from './search-operation.ts'
+import { piAiImageOperations } from './image-operation.ts'
 import { perplexitySearchOperations } from './perplexity-operation.ts'
 import { nativeStreamOperations } from './native-stream.ts'
 import { bindThinkingToPrefix } from './prefix-binding.ts'
@@ -517,6 +518,7 @@ export class PiAiAdapter extends LlmAdapter {
         provider,
         id: model.id,
         name: model.name,
+        ...profile.imageModels.has(model.id) ? { kind: 'image-generation' as const } : {},
         inputModalities: [...model.input],
       }))
     })
@@ -536,6 +538,9 @@ export class PiAiAdapter extends LlmAdapter {
   private modelInfo(snapshot: PiAiSnapshot, provider: string, model: string): LlmResolvedModelInfo {
     const profile = this.profileOf(snapshot, provider)
     const resolvedModel = this.modelOf(snapshot, provider, model)
+    if (profile.imageModels.has(model)) {
+      return { provider, id: model, name: resolvedModel.name, kind: 'image-generation', inputModalities: [...resolvedModel.input] }
+    }
     // A configured level this model cannot take describes as no default, so
     // the request path still refuses it instead of running at `off`.
     const defaultLevel = profile.reasoning === undefined
@@ -563,7 +568,9 @@ export class PiAiAdapter extends LlmAdapter {
     const profile = this.profileOf(snapshot, provider)
     const resolvedModel = this.modelOf(snapshot, provider, model)
     const endpoint = modelEndpointCandidatesFor(resolvedModel, profile, this.endpointCache)
-    const operations = piAiSearchOperations(profile, resolvedModel, endpoint.candidates[0], this.config.resolveApiKey)
+    const operations = profile.imageModels.has(model)
+      ? piAiImageOperations(profile, resolvedModel, endpoint.candidates, profile.imageModels.get(model)?.api, this.config.resolveApiKey)
+      : piAiSearchOperations(profile, resolvedModel, endpoint.candidates[0], this.config.resolveApiKey)
       ?? perplexitySearchOperations(profile, resolvedModel, endpoint.candidates[0], this.config.resolveApiKey)
       ?? nativeStreamOperations(profile, resolvedModel, endpoint.candidates[0], this.config.resolveApiKey)
     return Promise.resolve({

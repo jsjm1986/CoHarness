@@ -45,6 +45,9 @@
       "path": "../../util/values"
     },
     {
+      "path": "../../image/image-generation"
+    },
+    {
       "path": "../../web/web-search-deepseek"
     },
     {

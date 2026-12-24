@@ -9,7 +9,7 @@
 import { attributionHeaders } from './attribution.ts'
 import { normalizeApiKey } from './api-key.ts'
 import { INVALID_CREDENTIAL_CODE, isQuotaExceededError, LlmError } from './error.ts'
-import type { LlmDiscoveredModel, ModelModality } from './types.ts'
+import type { LlmDiscoveredModel, LlmModelKind, ModelModality } from './types.ts'
 
 /** Protocols whose documented `GET /models` response this helper can read. */
 export const MODEL_LISTING_PROTOCOLS = [
@@ -380,6 +380,34 @@ function entryModalities(
   return images ? ['text', 'image'] : ['text']
 }
 
+/**
+ * Names of image model families. Most OpenAI-compatible listings state only an
+ * id, and an image model taken for a chat model fails on its first request.
+ */
+const IMAGE_MODEL_NAMES = [
+  /(?:^|\/)(?:gpt-image|chatgpt-image|dall-e|cogview|glm-image|qwen-image|grok-imagine-image|imagen-|image-01|flux[.-])/iu,
+  /seedream|nano-?banana|(?:gemini|wan)[\w.]*-(?:[\w.]+-)*image(?:$|-)/iu,
+]
+const namesImageModel = (id: string): boolean => IMAGE_MODEL_NAMES.some(pattern => pattern.test(id))
+
+/** Recognized image models that create images only from text. */
+const TEXT_ONLY_IMAGE_MODELS = /dall-e-3|cogview|glm-image|imagen-|qwen-image(?!-(?:edit|2))/iu
+
+/**
+ * Read whether the entry only produces images: from the modalities it states,
+ * otherwise from its name. A model that states text output answers
+ * conversations, so it stays a chat model.
+ */
+function entryKind(id: string, fields: ListingFields, objects: readonly ListingFields[]): LlmModelKind | undefined {
+  const produced = [
+    ...objects.flatMap(object => valuesOf(object, ['outputmodalities'])),
+    ...nestedFields(fields, ['modalities']).flatMap(object => valuesOf(object, ['output'])),
+  ].map(strings).find(modalities => modalities.length > 0)
+  const images = produced?.every(modality => modality.toLowerCase() === 'image')
+    ?? (valuesOf(fields, ['type']).includes('image') || namesImageModel(id))
+  return images ? 'image-generation' : undefined
+}
+
 /** Reasoning level names one object states, in whichever listing format it uses. */
 function effortNames(entry: ListingFields): string[] {
   const objects = [entry, ...nestedFields(entry, EFFORT_OBJECTS)]
@@ -557,7 +585,8 @@ function listingRows(body: unknown): { readonly key?: string; readonly raw: unkn
  * the Web form receives a complete human-readable row.
  *
  * Capabilities are read from the field names listings are known to use and
- * stay absent otherwise; nothing is inferred from a model id. An output
+ * stay absent otherwise. A model id is read only to recognize image models,
+ * which a listing without modalities does not tell apart. An output
  * capacity that is not below the context capacity restates the shared window
  * instead of limiting output, so it is left out: adopting it would reserve the
  * whole window for the reply.
@@ -578,12 +607,15 @@ function readListing(body: unknown): LlmDiscoveredModel[] {
     const maxTokens = output !== undefined && contextWindow !== undefined && output >= contextWindow ? undefined : output
     const objects = [fields, ...nestedFields(fields, CAPABILITY_OBJECTS)]
     const features = valuesOf(fields, FEATURE_LIST_NAMES).flatMap(strings)
+    const kind = entryKind(id, fields, objects)
     const inputModalities = entryModalities(fields, objects, features)
+      ?? (kind === 'image-generation' && namesImageModel(id) && !TEXT_ONLY_IMAGE_MODELS.test(id) ? ['text', 'image'] as const : undefined)
     const efforts = entryEfforts(entry)
     const reasoning = entryReasoning(objects, features) ?? (efforts === undefined ? undefined : true)
     return [{
       id,
       name,
+      ...kind === undefined ? {} : { kind },
       ...contextWindow === undefined ? {} : { contextWindow },
       ...maxTokens === undefined ? {} : { maxTokens },
       ...inputModalities === undefined ? {} : { inputModalities },
@@ -593,8 +625,13 @@ function readListing(body: unknown): LlmDiscoveredModel[] {
   })
 }
 
-/** Extract a short, non-secret diagnostic from a provider error response. */
-function errorDetail(body: string, secret: string | undefined): string | undefined {
+/**
+ * Extract a short, non-secret diagnostic from a provider error response.
+ * @param body - complete error response body.
+ * @param secret - credential sent with the request, removed from the diagnostic.
+ * @returns the provider's own code and message, or undefined when the body states none.
+ */
+export function providerErrorDetail(body: string, secret: string | undefined): string | undefined {
   const trim = body.trim()
   if (trim === '' || trim.startsWith('<')) return undefined
   let value: unknown
@@ -612,6 +649,10 @@ function errorDetail(body: string, secret: string | undefined): string | undefin
     add(root.code)
     add(root.type)
     add(root.message)
+    // Validation errors of FastAPI-style servers.
+    for (const entry of Array.isArray(root.detail) ? root.detail : [root.detail]) {
+      add(entry !== null && typeof entry === 'object' ? (entry as Record<string, unknown>).msg : entry)
+    }
     const nested = root.error
     if (nested !== null && typeof nested === 'object' && !Array.isArray(nested)) {
       const row = nested as Record<string, unknown>
@@ -729,7 +770,7 @@ async function fetchListingCandidate(
     // the body is malformed or exceeds the response bound.
     if (response.status === 400 || response.status === 401 || response.status === 402
       || response.status === 403 || response.status === 429) {
-      try { detail = errorDetail(await readBounded(response, url), apiKey) } catch { detail = undefined }
+      try { detail = providerErrorDetail(await readBounded(response, url), apiKey) } catch { detail = undefined }
     } else {
       await cancelCandidate(response)
     }

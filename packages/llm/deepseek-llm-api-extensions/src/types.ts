@@ -24,7 +24,7 @@ export interface DeepSeekLlmApiExtensionRequest {
   /** Resolved provider endpoint, when the adapter can identify it. */
   readonly endpoint?: string
   /** Auxiliary request classification, when present. */
-  readonly purpose?: 'compaction' | 'session-title' | 'auto-review' | 'memory' | 'session-handoff' | 'web-search' | 'translation' | 'timeline-report'
+  readonly purpose?: 'compaction' | 'session-title' | 'auto-review' | 'memory' | 'session-handoff' | 'web-search' | 'image-generation' | 'translation' | 'timeline-report'
   /** Cancellation for request preparation; providers must stop promptly after abort. */
   readonly signal: AbortSignal
 }

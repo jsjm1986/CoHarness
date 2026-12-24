@@ -2422,6 +2422,32 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'imageGeneration',
+    summary: 'Owns the image-model choice and sends image requests through ordinary model policy.',
+    description: 'Owns the image-model choice and sends image requests through ordinary model policy.',
+    methods: [
+      {
+        signature: '@Remote(\'models\') async models(signal: AbortSignal): Promise<ImageModelCatalog>',
+        description: 'List the image models this runtime may call and the one it uses by default.',
+        parameters: [{ name: 'signal', description: 'cancellation of the catalog reads.' }],
+        returns: 'callable models, the current choice, and providers that failed to answer.',
+      },
+      {
+        signature: 'async available(signal: AbortSignal): Promise<boolean>',
+        description: 'Whether a request could reach an image model. A provider that fails to answer counts, so a passing outage does not withdraw the capability.',
+        parameters: [{ name: 'signal', description: 'cancellation of the catalog reads.' }],
+        returns: 'whether at least one image model is callable or unknown.',
+      },
+      {
+        signature: 'async generate(request: GenerateImageRequest, session: Session, signal: AbortSignal): Promise<GenerateImageResult>',
+        description: 'Create or edit one image with the current model. The request is recorded in the session before it is sent and is never retried, because a provider may charge for each attempt.',
+        parameters: [{ name: 'request', description: 'prompt, reference images, and output options that replace the configured defaults.' }, { name: 'session', description: 'conversation that asks for the image and is charged for it.' }, { name: 'signal', description: 'cancellation of the whole request.' }],
+        returns: 'the image exactly as the provider produced it.',
+        throws: ['{LlmError} when no model is available, the model cannot use reference images, or the provider fails.'],
+      },
+    ],
+  },
+  {
     key: 'inspector',
     summary: 'Shared Host/Client service façade over the realm\'s source publisher.',
     description: 'Shared Host/Client service façade over the realm\'s source publisher.',
@@ -2594,9 +2620,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the same deterministic handle text used at adapter dispatch.',
       },
       {
-        signature: 'async listModels(provider: string, signal?: AbortSignal): Promise<LlmModelInfo[]>',
+        signature: 'async listModels(provider: string, signal?: AbortSignal, kind: LlmModelKind = \'chat\'): Promise<LlmModelInfo[]>',
         description: 'Discover models advertised by one registered provider. Catalog membership does not constrain core routing. Catalog-driven entry points may restrict selection and submission to the advertised models.',
-        parameters: [{ name: 'provider', description: 'registered provider route to inspect.' }, { name: 'signal', description: 'optional cancellation for this catalog read.' }],
+        parameters: [{ name: 'provider', description: 'registered provider route to inspect.' }, { name: 'signal', description: 'optional cancellation for this catalog read.' }, { name: 'kind', description: 'what the listed models are called for; conversation models by default.' }],
         returns: 'detached model metadata in adapter-preferred order.',
       },
       {
@@ -8171,7 +8197,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DeepSeekLlmApiExtensionRequest',
-    declaration: 'export interface DeepSeekLlmApiExtensionRequest {\n    readonly body: Readonly<Record<string, DeepSeekLlmApiJson>>;\n    readonly sessionId?: string;\n    readonly endpoint?: string;\n    readonly purpose?: \'compaction\' | \'session-title\' | \'auto-review\' | \'memory\' | \'session-handoff\' | \'web-search\' | \'translation\' | \'timeline-report\';\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface DeepSeekLlmApiExtensionRequest {\n    readonly body: Readonly<Record<string, DeepSeekLlmApiJson>>;\n    readonly sessionId?: string;\n    readonly endpoint?: string;\n    readonly purpose?: \'compaction\' | \'session-title\' | \'auto-review\' | \'memory\' | \'session-handoff\' | \'web-search\' | \'image-generation\' | \'translation\' | \'timeline-report\';\n    readonly signal: AbortSignal;\n}',
   },
   {
     name: 'DeepSeekLlmApiJson',
@@ -8942,8 +8968,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface GatewayShareGrantClaims {\n    readonly shareId: string;\n    readonly sessionId: string;\n    readonly mode: \'ro\' | \'rw\';\n    readonly expiresAt: number;\n    readonly audience: \'guest\' | \'user\';\n    readonly actorDisplayName: string;\n    readonly actorUserId?: number;\n}',
   },
   {
+    name: 'GeneratedImage',
+    declaration: 'export interface GeneratedImage {\n    readonly data: Uint8Array;\n    readonly mediaType: ImageMediaType;\n}',
+  },
+  {
+    name: 'GenerateImageRequest',
+    declaration: 'export interface GenerateImageRequest extends ImageOutputOptions {\n    readonly prompt: string;\n    readonly references: readonly ImageAttachmentRef[];\n}',
+  },
+  {
+    name: 'GenerateImageResult',
+    declaration: 'export interface GenerateImageResult extends GeneratedImage {\n    readonly model: ImageModelChoice;\n}',
+  },
+  {
     name: 'GenerateOptions',
-    declaration: 'export interface GenerateOptions {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    operation?: LlmOperationInput;\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    resourceOrigin?: ResourceOriginIntent;\n    purpose?: \'compaction\' | \'session-title\' | \'auto-review\' | \'memory\' | \'session-handoff\' | \'web-search\' | \'translation\' | \'timeline-report\';\n}',
+    declaration: 'export interface GenerateOptions {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    operation?: LlmOperationInput;\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    resourceOrigin?: ResourceOriginIntent;\n    purpose?: \'compaction\' | \'session-title\' | \'auto-review\' | \'memory\' | \'session-handoff\' | \'web-search\' | \'image-generation\' | \'translation\' | \'timeline-report\';\n}',
   },
   {
     name: 'GenericCallView',
@@ -9048,6 +9086,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ImageMediaType',
     declaration: 'export type ImageMediaType = \'image/png\' | \'image/jpeg\' | \'image/webp\' | \'image/gif\';',
+  },
+  {
+    name: 'ImageModelCatalog',
+    declaration: 'export interface ImageModelCatalog {\n    readonly models: readonly ImageModelChoice[];\n    readonly current: ImageModelChoice | null;\n    readonly failures: readonly string[];\n}',
+  },
+  {
+    name: 'ImageModelChoice',
+    declaration: 'export interface ImageModelChoice {\n    readonly provider: string;\n    readonly providerName: string;\n    readonly model: string;\n    readonly modelName: string;\n    readonly acceptsReferences: boolean;\n}',
+  },
+  {
+    name: 'ImageOutputOptions',
+    declaration: 'export interface ImageOutputOptions {\n    readonly size?: string;\n    readonly quality?: ImageQuality;\n    readonly background?: \'transparent\';\n}',
+  },
+  {
+    name: 'ImageQuality',
+    declaration: 'export type ImageQuality = \'auto\' | \'low\' | \'medium\' | \'high\';',
   },
   {
     name: 'ImageRequestTarget',
@@ -9239,7 +9293,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmAdapter',
-    declaration: 'export abstract class LlmAdapter {\n    readonly callKind: LlmCallKind;\n    readonly reportsDispatchCredential: boolean;\n    providerInfo(provider: string): LlmProviderInfo;\n    providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined;\n    imageRequestPricing(_provider: string, _model: string): import(\'./types.ts\').LlmImageRequestPricing | undefined;\n    imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    listModels(_provider: string, _signal?: AbortSignal): Promise<readonly LlmModelInfo[]>;\n    resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;\n    abstract stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup): AsyncIterable<StreamChunk>;\n}',
+    declaration: 'export abstract class LlmAdapter {\n    readonly callKind: LlmCallKind;\n    readonly reportsDispatchCredential: boolean;\n    providerInfo(provider: string): LlmProviderInfo;\n    providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined;\n    imageRequestPricing(_provider: string, _model: string): import(\'./types.ts\').LlmImageRequestPricing | undefined;\n    imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    listModels(_provider: string, _signal?: AbortSignal, _kind?: LlmModelKind): Promise<readonly LlmModelInfo[]>;\n    resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall>;\n    abstract stream(options: GenerateOptions, dispatchRequest?: LlmOperationDispatch, deferCleanup?: LlmDeferCleanup): AsyncIterable<StreamChunk>;\n}',
   },
   {
     name: 'LlmAttemptId',
@@ -9267,11 +9321,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmDiscoveredModel',
-    declaration: 'export interface LlmDiscoveredModel {\n    id: string;\n    name?: string;\n    contextWindow?: number;\n    maxTokens?: number;\n    inputModalities?: readonly ModelModality[];\n    reasoning?: boolean;\n    reasoningEfforts?: Readonly<Record<string, string>>;\n}',
+    declaration: 'export interface LlmDiscoveredModel {\n    id: string;\n    kind?: LlmModelKind;\n    name?: string;\n    contextWindow?: number;\n    maxTokens?: number;\n    inputModalities?: readonly ModelModality[];\n    reasoning?: boolean;\n    reasoningEfforts?: Readonly<Record<string, string>>;\n}',
   },
   {
     name: 'LlmFailure',
     declaration: 'export interface LlmFailure {\n    readonly message: string;\n    readonly code: string;\n    readonly status?: number;\n    readonly providerRetryAfterMs?: number;\n    readonly requestId?: ProviderRequestId;\n    readonly offloadImages?: number;\n}',
+  },
+  {
+    name: 'LlmImageApi',
+    declaration: 'export type LlmImageApi = typeof LLM_IMAGE_APIS[number];',
   },
   {
     name: 'LlmImageRequestPrice',
@@ -9291,7 +9349,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmModelInfo',
-    declaration: 'export interface LlmModelInfo {\n    provider: string;\n    id: string;\n    name: string;\n    description?: string;\n    inputModalities?: readonly ModelModality[];\n    systemPromptUpdate?: SystemPromptUpdate;\n}',
+    declaration: 'export interface LlmModelInfo {\n    provider: string;\n    id: string;\n    name: string;\n    description?: string;\n    kind?: LlmModelKind;\n    inputModalities?: readonly ModelModality[];\n    systemPromptUpdate?: SystemPromptUpdate;\n}',
+  },
+  {
+    name: 'LlmModelKind',
+    declaration: 'export type LlmModelKind = \'chat\' | \'image-generation\';',
   },
   {
     name: 'LlmModelReasoningInfo',
@@ -9410,12 +9472,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ManagedModelCompat {\n    thinkingFormat?: string;\n    supportsReasoningEffort?: boolean;\n}',
   },
   {
+    name: 'ManagedModelImageApi',
+    declaration: 'export type ManagedModelImageApi = \'openai-images\' | \'openai-chat\' | \'openai-responses\' | \'google\' | \'openrouter\' | \'seedream\' | \'dashscope\' | \'minimax\' | \'siliconflow\' | \'xai\' | \'flux\';',
+  },
+  {
+    name: 'ManagedModelKind',
+    declaration: 'export type ManagedModelKind = \'chat\' | \'image-generation\';',
+  },
+  {
     name: 'ManagedModelModality',
     declaration: 'export type ManagedModelModality = \'text\' | \'image\';',
   },
   {
     name: 'ManagedModelProfile',
-    declaration: 'export interface ManagedModelProfile {\n    id: string;\n    name: string;\n    contextWindow?: number;\n    maxTokens?: number;\n    input?: ManagedModelModality[];\n    reasoningEfforts?: false | ManagedModelReasoningEfforts;\n    compat?: ManagedModelCompat;\n}',
+    declaration: 'export interface ManagedModelProfile {\n    id: string;\n    name: string;\n    kind?: ManagedModelKind;\n    imageApi?: ManagedModelImageApi;\n    contextWindow?: number;\n    maxTokens?: number;\n    input?: ManagedModelModality[];\n    reasoningEfforts?: false | ManagedModelReasoningEfforts;\n    compat?: ManagedModelCompat;\n}',
   },
   {
     name: 'ManagedModelProviderProfile',
@@ -9923,11 +9993,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PiAiModelOverride',
-    declaration: 'export type PiAiModelOverride = Omit<PiAiModelProfile, \'id\'>;',
+    declaration: 'export type PiAiModelOverride = Omit<PiAiModelProfile, \'id\' | \'kind\' | \'imageApi\'>;',
   },
   {
     name: 'PiAiModelProfile',
-    declaration: 'export interface PiAiModelProfile {\n    id: string;\n    name?: string;\n    contextWindow?: number;\n    maxTokens?: number;\n    input?: PiAiModality[];\n    reasoningEfforts?: false | PiAiReasoningEfforts;\n    compat?: PiAiCompatProfile;\n}',
+    declaration: 'export interface PiAiModelProfile {\n    id: string;\n    name?: string;\n    kind?: LlmModelKind;\n    imageApi?: LlmImageApi;\n    contextWindow?: number;\n    maxTokens?: number;\n    input?: PiAiModality[];\n    reasoningEfforts?: false | PiAiReasoningEfforts;\n    compat?: PiAiCompatProfile;\n}',
   },
   {
     name: 'PiAiPromptCacheKeyMode',

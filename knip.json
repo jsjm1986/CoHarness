@@ -249,6 +249,26 @@
         "tests/**/*.tsx"
       ]
     },
+    "packages/client/ui-compaction-threshold": {
+      "entry": [
+        "tests/**/*.spec.tsx"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "src/**/*.tsx",
+        "tests/**/*.tsx"
+      ]
+    },
+    "packages/client/ui-image-generation": {
+      "entry": [
+        "tests/**/*.spec.tsx"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "src/**/*.tsx",
+        "tests/**/*.tsx"
+      ]
+    },
     "packages/client/ui-directory-picker-browse": {
       "entry": [
         "tests/**/*.spec.tsx"

@@ -1,4 +1,4 @@
-import type { LlmDiscoveredModel } from '@deepseek-ai/dsh-llm'
+import { LLM_IMAGE_APIS, type LlmDiscoveredModel } from '@deepseek-ai/dsh-llm'
 import { GatewayInputError } from './input-error.ts'
 import { discoverModelsAtEndpoint } from '@deepseek-ai/dsh-llm/discovery'
 import { ORGANIZATION_PROVIDER_PATTERN, type ModelProviderProtocol } from './model-governance.ts'
@@ -176,6 +176,20 @@ function validateModel(
   if (typeof row.id !== 'string' || row.id.trim() === '') throw new Error(`${path}.id must be a non-empty string`)
   if (row.name !== undefined && (typeof row.name !== 'string' || row.name.trim() === '')) {
     throw new Error(`${path}.name must be a non-empty string`)
+  }
+  if (row.kind !== undefined && row.kind !== 'chat' && row.kind !== 'image-generation') {
+    throw new Error(`${path}.kind must be chat or image-generation`)
+  }
+  if (row.imageApi !== undefined) {
+    if (row.kind !== 'image-generation') throw new Error(`${path}.imageApi is only used by image generation; remove it`)
+    if (!LLM_IMAGE_APIS.some(name => name === row.imageApi)) throw new Error(`${path}.imageApi must be one of ${LLM_IMAGE_APIS.join(', ')}`)
+  }
+  if (row.kind === 'image-generation') {
+    if (protocol === 'anthropic-messages') throw new Error(`${path} generates images, which anthropic-messages does not serve`)
+    const unread = ['contextWindow', 'maxTokens', 'reasoningEfforts', 'compat'].find(key => row[key] !== undefined
+      // The shared schema fills an absent compat with an empty object.
+      && !(key === 'compat' && typeof row[key] === 'object' && row[key] !== null && Object.keys(row[key]).length === 0))
+    if (unread !== undefined) throw new Error(`${path}.${unread} is not used by image generation; remove it`)
   }
   for (const key of ['contextWindow', 'maxTokens'] as const) {
     if (row[key] !== undefined) positiveInteger(row[key], `${path}.${key}`)

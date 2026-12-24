@@ -1,0 +1,17 @@
+- region "Image generation":
+  - heading "Image generation" [level=3]
+  - paragraph: The model used to create and edit images in conversations.
+  - text: Image model
+  - combobox "Image model":
+    - option "Automatic (gpt-image-relay)" [selected]
+    - option "gpt-image-relay · My relay"
+    - option "cogview-relay · My relay"
+  - text: Default size
+  - combobox "Default size"
+  - paragraph: A ratio (16:9), a resolution (2K), both (16:9 2K), or pixels (1536x1024). Leave blank to let the model decide; a conversation can still ask for another size.
+  - text: Default quality
+  - combobox "Default quality":
+    - option "Automatic" [selected]
+    - option "Low (faster)"
+    - option "Medium"
+    - option "High (slower)"

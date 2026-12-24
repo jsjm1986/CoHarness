@@ -168,6 +168,10 @@ flowchart LR
   cfg --> plugin_dsh_base_web_fetch_http
   plugin_dsh_base_tool_web["tool-web<br/>@deepseek-ai/dsh-tool-web"]
   cfg --> plugin_dsh_base_tool_web
+  plugin_dsh_base_image_generation["image-generation<br/>@deepseek-ai/dsh-image-generation"]
+  cfg --> plugin_dsh_base_image_generation
+  plugin_dsh_base_tool_image_generation["tool-image-generation<br/>@deepseek-ai/dsh-tool-image-generation"]
+  cfg --> plugin_dsh_base_tool_image_generation
   plugin_dsh_base_present["present<br/>@deepseek-ai/dsh-tool-present"]
   cfg --> plugin_dsh_base_present
   plugin_dsh_base_mcp_resources["mcp-resources<br/>@deepseek-ai/dsh-mcp-resources"]
@@ -270,6 +274,8 @@ flowchart LR
 | `web-deepseek-api` | `@deepseek-ai/dsh-web-deepseek-api` |
 | `web-fetch-http` | `@deepseek-ai/dsh-web-fetch-http` |
 | `tool-web` | `@deepseek-ai/dsh-tool-web` |
+| `image-generation` | `@deepseek-ai/dsh-image-generation` |
+| `tool-image-generation` | `@deepseek-ai/dsh-tool-image-generation` |
 | `present` | `@deepseek-ai/dsh-tool-present` |
 | `mcp-resources` | `@deepseek-ai/dsh-mcp-resources` |
 | `tools` | `@deepseek-ai/dsh-tools` |
