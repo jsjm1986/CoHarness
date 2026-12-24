@@ -2,6 +2,7 @@
 import { EventEmitter, once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import { PassThrough, Readable } from 'node:stream'
+import { setImmediate } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import type { AddressInfo } from 'node:net'
@@ -166,6 +167,26 @@ describe('connection node half', () => {
       const renewed = browserCookie(reloaded, host)
       expect(reloaded.authorizeIndex(fakeRequest({ host, cookie: renewed }, '/'), fakeResponse().response)).toBe(true)
     } finally { await ctx.fiber.dispose() }
+  })
+
+  it('keeps its transport until a consumer that is still cleaning up has finished', async () => {
+    const { ctx, dispose } = await mounted()
+    const started = Promise.withResolvers<undefined>()
+    const finish = Promise.withResolvers<undefined>()
+    let withdrawn = false
+    try {
+      const consumer = await ctx.plugin({ inject: ['connection'], apply: (scope: Context) => {
+        scope.effect(() => async () => { started.resolve(undefined); await finish.promise })
+      } })
+      const consumerGone = consumer.dispose()
+      await started.promise
+      const providerGone = dispose().then(() => { withdrawn = true })
+      await setImmediate()
+      expect(withdrawn).toBe(false)
+      finish.resolve(undefined)
+      await Promise.all([consumerGone, providerGone])
+      expect(withdrawn).toBe(true)
+    } finally { finish.resolve(undefined); await ctx.fiber.dispose() }
   })
 
   it.each([false, true])('publishes the project tail cache permission only on explicit opt-in (%s)', async (enabled) => {
