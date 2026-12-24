@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/llm-pi-ai/README.md
 document:
-  en: 5ee00e1decba74a8a9256687177b8a730ca782bd
-  zh: 37586559a13057e938a8d3c51196fef2567493aa
+  en: 1510525f38013761e117434357ae794e25c42328
+  zh: 6f00e1ebb7d5f38d18f9722db930a6827fe1e664
 /:
   en: 5b95296b78f8bc9c
   zh: 61495d48365178df
@@ -27,14 +27,14 @@ document:
   en: a77fa06844b4e9ff
   zh: f412b94219d17002
 /deepseek-ai-dsh-llm-pi-ai/catalog-resolution/wire-compatibility-switches:
-  en: 6d3bc9fd1d70c801
-  zh: 49dc35b4a5da9f54
+  en: d4cc290ea93d54da
+  zh: 5548b5773d3b6445
 /deepseek-ai-dsh-llm-pi-ai/dynamic-configuration-settings-credentials:
   en: a6a6f69657d75abd
   zh: dbc48c5979011889
 /deepseek-ai-dsh-llm-pi-ai/endpoint-interrogation:
-  en: 7f578c1cf4e3d329
-  zh: 079a81829d70ad44
+  en: c65e640e3c19631e
+  zh: a66d471066234085
 /deepseek-ai-dsh-llm-pi-ai/provider-model-routing-and-replay:
   en: cc014a4d7ad0c971
   zh: 0b533f784b622165

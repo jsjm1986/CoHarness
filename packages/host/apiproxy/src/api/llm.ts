@@ -106,4 +106,8 @@ export interface DiscoveredModelView {
   maxTokens?: number
   /** Accepted request modalities when the source discloses them; absent means unknown. */
   inputModalities?: ModelModality[]
+  /** Whether the model reasons, when disclosed; `true` without {@link reasoningEfforts} means no selectable level is known. */
+  reasoning?: boolean
+  /** Selectable reasoning levels when disclosed, each mapped to the value the endpoint accepts. Never includes `off`. */
+  reasoningEfforts?: Record<string, string>
 }

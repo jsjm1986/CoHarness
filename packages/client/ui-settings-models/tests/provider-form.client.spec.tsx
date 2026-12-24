@@ -1795,3 +1795,122 @@ describe('API key field', () => {
     expect(screen.queryByText(en.customTitle)).toBeNull()
   })
 })
+
+describe('filling what the provider discloses', () => {
+  const relay = (models: Record<string, unknown>[]) => ({
+    providers: { relay: { baseURL: 'https://relay.example/v1', api: 'openai-completions', models } }, declaredRoutes: ['relay'],
+  })
+  const answering = (...value: Record<string, unknown>[]) =>
+    vi.fn<ModelDiscoveryProbe>(() => Promise.resolve({ ok: true, value: value as never }))
+  const box = (id: string) => screen.getByRole<HTMLInputElement>('checkbox', { name: id })
+
+  async function fetchCandidates(): Promise<HTMLElement> {
+    openEditor('relay')
+    fireEvent.click(screen.getByText(en.fetchModels))
+    await screen.findByText(en.fetchTitle)
+    return screen.getByRole('dialog', { name: en.fetchTitle })
+  }
+
+  async function adoptAndApply(mutate: ReturnType<typeof vi.fn>): Promise<unknown> {
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    fireEvent.click(screen.getByText(en.apply))
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    return firstMutate(mutate).ops[0]?.value
+  }
+
+  it('shows and writes every disclosed parameter of a new model', async () => {
+    const { mutate } = await mountSection({
+      ...relay([]),
+      discover: answering(
+        { id: 'full', name: 'Full', contextWindow: 256_000, maxTokens: 64_000, inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: { high: 'high', low: 'low' } },
+        { id: 'fixed-level', name: 'fixed-level', contextWindow: 262_144, maxTokens: 131_072, inputModalities: ['text'], reasoning: true },
+        { id: 'plain', reasoning: false },
+        { id: 'bare' },
+      ),
+    })
+    const picker = await fetchCandidates()
+
+    for (const text of [
+      'Context 256K · Max output 64K · Accepts images · Reasoning levels Low/High',
+      'Context 262144 · Max output 131072 · No image input · Reasons, levels not listed',
+      'No reasoning · Not listed: Context, Max output, Image input',
+      'Not listed: Context, Max output, Image input, Reasoning levels',
+    ]) expect(within(picker).getByText(text)).toBeTruthy()
+
+    expect(await adoptAndApply(mutate)).toEqual([
+      { id: 'full', name: 'Full', contextWindow: 256_000, maxTokens: 64_000, input: ['text', 'image'], reasoningEfforts: { high: 'high', low: 'low' } },
+      { id: 'fixed-level', name: 'fixed-level', contextWindow: 262_144, maxTokens: 131_072, input: ['text'] },
+      { id: 'plain' },
+      { id: 'bare' },
+    ])
+  })
+
+  it('fills only the blanks of a configured model', async () => {
+    const candidate = { contextWindow: 256_000, maxTokens: 64_000, inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: { high: 'high' } }
+    const { mutate } = await mountSection({
+      ...relay([
+        { id: 'blank', input: [] },
+        { id: 'tuned', name: 'Mine', contextWindow: 32_000, input: ['text'], reasoningEfforts: false },
+      ]),
+      discover: answering({ id: 'blank', name: 'blank', ...candidate }, { id: 'tuned', name: 'Theirs', ...candidate }),
+    })
+    const picker = await fetchCandidates()
+
+    expect(box('blank').checked).toBe(true)
+    // Its one blank is an output cap larger than the window the user set.
+    expect(box('tuned').checked).toBe(false)
+    expect(within(picker).getByText(`${en.fetchWillFill}Context, Max output, Image input, Reasoning levels`)).toBeTruthy()
+    expect(within(picker).getByText(en.fetchAdded)).toBeTruthy()
+
+    fireEvent.click(box('tuned'))
+    expect(await adoptAndApply(mutate)).toEqual([
+      { id: 'blank', contextWindow: 256_000, maxTokens: 64_000, input: ['text', 'image'], reasoningEfforts: { high: 'high' } },
+      { id: 'tuned', name: 'Mine', contextWindow: 32_000, input: ['text'], reasoningEfforts: false },
+    ])
+  })
+
+  it('shows a filled capacity in a field the user had emptied', async () => {
+    await mountSection({
+      ...relay([{ id: 'm', contextWindow: 8192 }]), discover: answering({ id: 'm', name: 'Named', contextWindow: 256_000 }),
+    })
+    openEditor('relay')
+    expandModel(1)
+    const field = screen.getByLabelText<HTMLInputElement>(`${en.modelContextWindow} 1`)
+    fireEvent.change(field, { target: { value: '' } })
+    expect(field.placeholder).toBe('1M')
+    fireEvent.click(screen.getByText(en.fetchModels))
+    await screen.findByText(`${en.fetchWillFill}Display name, Context`)
+    fireEvent.click(screen.getByText(en.fetchAdopt))
+    expect(field.value).toBe('256K')
+  })
+
+  it('leaves a catalog route\u2019s rows inheriting', async () => {
+    const { mutate } = await mountSection({
+      providers: { relay: { models: [{ id: 'kept' }] } },
+      discover: answering({ id: 'kept', contextWindow: 4096 }, { id: 'new', contextWindow: 4096, reasoning: true, reasoningEfforts: { high: 'high' } }),
+    })
+    await fetchCandidates()
+    expect(box('kept').checked).toBe(false)
+    expect(await adoptAndApply(mutate)).toEqual([{ id: 'kept' }, { id: 'new', contextWindow: 4096 }])
+  })
+
+  it('switches reasoning levels on for a level the user picks, and off for good', async () => {
+    const { mutate } = await mountSection({ ...relay([{ id: 'm' }]), discover: answering({ id: 'm', reasoningEfforts: { low: 'low' } }) })
+    openEditor('relay')
+    expandModel(1)
+    const toggle = screen.getByRole('switch', { name: `${en.modelReasoning} 1` })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText(en.reasoningSwitchHelp)).toBeTruthy()
+
+    fireEvent.click(toggle)
+    // Turning it on claims no level by itself.
+    expect(buttonNamed(en.apply).disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText(`${en.reasoningHigh} 1`))
+    expect(buttonNamed(en.apply).disabled).toBe(false)
+
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByText(en.fetchModels))
+    await screen.findByText(en.fetchAdded)
+    expect(await adoptAndApply(mutate)).toEqual([{ id: 'm', reasoningEfforts: false }])
+  })
+})

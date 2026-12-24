@@ -349,6 +349,10 @@ export interface LlmDiscoveredModel {
   maxTokens?: number
   /** Accepted input types when disclosed by the catalog or endpoint; absent means unknown. */
   inputModalities?: readonly ModelModality[]
+  /** Whether the model reasons, when disclosed; `true` without {@link reasoningEfforts} means no selectable level is known. */
+  reasoning?: boolean
+  /** Selectable reasoning levels when disclosed, each mapped to the value the endpoint accepts. Never includes `off`. */
+  reasoningEfforts?: Readonly<Record<string, string>>
 }
 
 /** One adapter-discovered model; catalog membership is advisory, not request validation. */

@@ -2,24 +2,24 @@
   - heading "选择要添加的模型" [level=2]
   - button "关闭":
     - img
-  - paragraph: 以下是模型提供方的可用模型，勾选要添加的模型。
+  - paragraph: 以下是模型提供方的可用模型，勾选要添加的模型。已添加的模型只补全空白参数，不会覆盖已填内容。
   - searchbox "搜索模型"
   - button "取消全选"
   - list:
     - listitem:
       - checkbox "MiniMax-M2.7" [checked]
-      - text: MiniMax-M2.7
+      - text: MiniMax-M2.7 上下文 204800 · 最大输出 131072 · 不支持图片 · 思考等级 最低/低/中/高
     - listitem:
       - checkbox "MiniMax-M2.7-highspeed" [checked]
-      - text: MiniMax-M2.7-highspeed
+      - text: MiniMax-M2.7-highspeed 上下文 204800 · 最大输出 131072 · 不支持图片 · 思考等级 最低/低/中/高
     - listitem:
       - checkbox "MiniMax-M3" [checked]
-      - text: MiniMax-M3
+      - text: MiniMax-M3 上下文 1M · 最大输出 524288 · 支持图片 · 思考等级 最低/低/中/高
     - listitem:
       - checkbox "MiniMax-M3.1-Flash" [checked]
-      - text: MiniMax-M3.1-Flash
+      - text: MiniMax-M3.1-Flash 上下文 1M · 最大输出 524288 · 支持图片 · 思考等级 低/中/高/超高/最高
     - listitem:
       - checkbox "MiniMax-M4" [checked]
-      - text: MiniMax-M4
+      - text: MiniMax-M4 上下文 1M · 最大输出 262144 · 支持图片 · 思考等级 低/中/高/超高/最高
   - button "取消"
   - button "添加所选"

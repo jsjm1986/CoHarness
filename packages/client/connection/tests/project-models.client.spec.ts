@@ -65,7 +65,7 @@ describe('project model settings browser transport', () => {
         })
       }
       if (url.endsWith('/discover')) {
-        return new Response(JSON.stringify({ models: [{ id: 'chat', name: 'Chat', contextWindow: 4096 }] }), {
+        return new Response(JSON.stringify({ models: [{ id: 'chat', name: 'Chat', contextWindow: 4096, inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: { high: 'high' } }] }), {
           status: 200, headers: { 'content-type': 'application/json' },
         })
       }
@@ -84,7 +84,7 @@ describe('project model settings browser transport', () => {
     await transport.setCredential(7, 'KEY', 'secret')
     await transport.unsetCredential(7, 'KEY')
     await expect(transport.discover(7, { api: 'anthropic-messages' })).resolves.toEqual({
-      models: [{ id: 'chat', name: 'Chat', contextWindow: 4096 }],
+      models: [{ id: 'chat', name: 'Chat', contextWindow: 4096, inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: { high: 'high' } }],
     })
     expect(fetcher).toHaveBeenCalled()
   })
@@ -103,6 +103,15 @@ describe('project model settings browser transport', () => {
     }))
     const malformedTransport = createBrowserProjectModelSettingsTransport(malformed)
     await expect(malformedTransport.discover(7, {})).rejects.toThrow(/discovered model id/)
+    for (const [row, message] of [
+      [{ id: 'chat', reasoning: 'yes' }, /discovered reasoning support/],
+      [{ id: 'chat', reasoningEfforts: { high: '' } }, /discovered reasoning level/],
+    ] as const) {
+      const transport = createBrowserProjectModelSettingsTransport(vi.fn(async () => new Response(JSON.stringify({ models: [row] }), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      })))
+      await expect(transport.discover(7, {})).rejects.toThrow(message)
+    }
 
     const shell = vi.fn(async () => new Response('<html />', {
       status: 200, headers: { 'content-type': 'text/html' },

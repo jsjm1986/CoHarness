@@ -1,3 +1,4 @@
+import type { LlmDiscoveredModel } from '@deepseek-ai/dsh-llm'
 import { GatewayInputError } from '../input-error.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
@@ -863,7 +864,7 @@ export class PostgresModelGovernanceService {
     api?: string
     apiKey?: string
     signal?: AbortSignal
-  }): Promise<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>> {
+  }): Promise<LlmDiscoveredModel[]> {
     const { actorUserId, ...draft } = request
     const prepared = await transaction(this.context.pool, async client => {
       if (actorUserId !== undefined) await lockAdministrator(client, this.context, actorUserId)
@@ -1081,7 +1082,7 @@ export class PostgresModelGovernanceService {
     apiKey?: string
     signal?: AbortSignal
     allowPrivateNetwork: boolean
-  }): Promise<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>> {
+  }): Promise<LlmDiscoveredModel[]> {
     const prepared = await transaction(this.context.pool, async (client) => {
       const project = await lockProjectManagement(client, this.context, request.projectId, request.actorUserId)
       const stored = request.apiKey === undefined

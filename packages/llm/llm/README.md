@@ -122,7 +122,7 @@ Each `LlmRuntime` records the exact requests its loops assemble. The loop record
 | [`src/content.ts`](src/content.ts) | Shared file and image helpers: content walks, file projection, image offload accounting, and offloaded-image projection |
 | [`src/api-key.ts`](src/api-key.ts) | Credential format check shared by every adapter |
 | [`src/adapter-failure.ts`](src/adapter-failure.ts) | Failure normalization into terminal finish chunks |
-| [`src/discovery.ts`](src/discovery.ts) | Provider-neutral HTTP model discovery for OpenAI-compatible and Anthropic Messages endpoints |
+| [`src/discovery.ts`](src/discovery.ts) | Provider-neutral HTTP model discovery for OpenAI-compatible, Anthropic Messages, and Gemini endpoints |
 | [`src/text-thinking-guard.ts`](src/text-thinking-guard.ts) | Fail-closed guard that withholds tagged reasoning serialized in an ordinary text block |
 | [`src/never.ts`](src/never.ts) | `assertNever` exhaustiveness helper for closed core unions |
 

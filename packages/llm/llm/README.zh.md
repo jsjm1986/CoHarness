@@ -122,7 +122,7 @@ for await (const chunk of ctx.llm.stream({
 | [`src/content.ts`](src/content.ts) | 共享文件与图片辅助函数：内容遍历、文件投影、图片卸载计数与已卸载图片投影 |
 | [`src/api-key.ts`](src/api-key.ts) | 每个适配器共享的凭据格式校验 |
 | [`src/adapter-failure.ts`](src/adapter-failure.ts) | 把失败归一化为终止 finish 分片 |
-| [`src/discovery.ts`](src/discovery.ts) | 面向 OpenAI 兼容与 Anthropic Messages 端点的提供方中立 HTTP 模型发现 |
+| [`src/discovery.ts`](src/discovery.ts) | 面向 OpenAI 兼容、Anthropic Messages 与 Gemini 端点的提供方中立 HTTP 模型发现 |
 | [`src/text-thinking-guard.ts`](src/text-thinking-guard.ts) | 失败关闭防护：拦截普通文本块中序列化的带标签推理前缀 |
 | [`src/never.ts`](src/never.ts) | 面向封闭联合类型的 `assertNever` 穷尽性断言 |
 

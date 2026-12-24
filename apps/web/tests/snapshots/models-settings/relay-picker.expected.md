@@ -1,0 +1,19 @@
+- dialog "选择要添加的模型":
+  - heading "选择要添加的模型" [level=2]
+  - button "关闭":
+    - img
+  - paragraph: 以下是模型提供方的可用模型，勾选要添加的模型。已添加的模型只补全空白参数，不会覆盖已填内容。
+  - searchbox "搜索模型"
+  - button "取消全选"
+  - list:
+    - listitem:
+      - checkbox "relay-flash" [checked]
+      - text: relay-flash 上下文 262144 · 最大输出 131072 · 不支持图片 · 支持思考，未列出等级
+    - listitem:
+      - checkbox "relay-vision" [checked]
+      - text: relay-vision 上下文 1M · 最大输出 64K · 支持图片 · 思考等级 低/高
+    - listitem:
+      - checkbox "relay-bare" [checked]
+      - text: relay-bare 未提供：上下文、最大输出、图片输入、思考等级
+  - button "取消"
+  - button "添加所选"

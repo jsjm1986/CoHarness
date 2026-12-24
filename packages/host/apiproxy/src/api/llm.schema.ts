@@ -50,6 +50,8 @@ export const discoveredModelViewSchema = z.object({
   contextWindow: z.number().int().positive().optional(),
   maxTokens: z.number().int().positive().optional(),
   inputModalities: z.array(z.enum(['text', 'image'])).optional(),
+  reasoning: z.boolean().optional(),
+  reasoningEfforts: z.record(z.string(), z.string().min(1)).optional(),
 }) satisfies z.ZodType<Wire<DiscoveredModelView>>
 
 /** llm.discoverModels request payload. */

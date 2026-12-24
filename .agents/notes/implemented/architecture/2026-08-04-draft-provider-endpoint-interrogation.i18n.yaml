@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-04-draft-provider-endpoint-interrogation.md
 document:
-  en: 4c68be9014ec10c83e43890359e2a8a2a1a73ecf
-  zh: 574acf3d0144135fdc2ab8f7894876a2b9e5ac86
+  en: 94d91cda981b1fcfaa263344e65591cfc425edf0
+  zh: bd12b08f332fffe907931762a9b99017c8607f50
 /agent-note-interrogating-a-draft-provider-endpoint:
   en: a465a218bbc2f74e
   zh: 60d1eae3c79337a0
@@ -12,17 +12,17 @@ document:
   en: beeda6eb5abe07fc
   zh: 097e4a34533a465c
 /agent-note-interrogating-a-draft-provider-endpoint/decision:
-  en: eadb23d08c6f6d0e
-  zh: ed54b191d6eb47aa
+  en: 12799ad22502f786
+  zh: 7afb2a93fea74e0e
 /agent-note-interrogating-a-draft-provider-endpoint/decision/why-not-pi-ai-s-own-refresh-machinery:
   en: 61d217b3fc3862ce
   zh: 214f15cbfe0c6fa8
 /agent-note-interrogating-a-draft-provider-endpoint/alternatives-considered:
-  en: 80fb50023662aab8
-  zh: 0df48899b6e50696
+  en: f4e97a482b4d87e2
+  zh: c716f6b136034973
 /agent-note-interrogating-a-draft-provider-endpoint/consequences:
-  en: 35ca62846ef627e4
-  zh: 290d42f0d8e4e20a
+  en: ac65c04d12fd958f
+  zh: e938d2dbcea8d09c
 /agent-note-interrogating-a-draft-provider-endpoint/testing:
   en: 2421f617a7125424
   zh: 1932260411de959e

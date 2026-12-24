@@ -1146,7 +1146,7 @@ describe('llm.discoverModels', () => {
       seen.push({ baseURL: probe.baseURL, api: probe.api, apiKey: probe.apiKey })
       return Promise.resolve([
         { id: 'acme-large', name: 'Acme Large', contextWindow: 65_536, maxTokens: 4096 },
-        { id: 'acme-small', inputModalities: ['text', 'image'] },
+        { id: 'acme-small', inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: { high: 'high' } },
       ])
     })
     const api = createApiProxy(ctx, DEFAULTS)
@@ -1160,7 +1160,7 @@ describe('llm.discoverModels', () => {
 
     expect(value.models).toEqual([
       { id: 'acme-large', name: 'Acme Large', contextWindow: 65_536, maxTokens: 4096 },
-      { id: 'acme-small', inputModalities: ['text', 'image'] },
+      { id: 'acme-small', inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: { high: 'high' } },
     ])
     expect(seen).toEqual([{
       baseURL: 'https://gateway.acme.example/v1',

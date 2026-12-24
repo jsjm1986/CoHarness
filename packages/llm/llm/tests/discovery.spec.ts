@@ -44,11 +44,12 @@ describe('model listing protocol support', () => {
   it('publishes the supported protocols and rejects unknown ones', () => {
     expect(MODEL_LISTING_PROTOCOLS).toEqual([
       'anthropic-messages',
+      'google-generative-ai',
       'openai-completions',
       'openai-responses',
     ])
     for (const protocol of MODEL_LISTING_PROTOCOLS) expect(supportsModelListing(protocol)).toBe(true)
-    expect(supportsModelListing('google-generative-ai')).toBe(false)
+    expect(supportsModelListing('azure-openai-responses')).toBe(false)
   })
 })
 
@@ -521,7 +522,7 @@ describe('discoverModelsAtEndpoint', () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
 
-    await expect(discoverModelsAtEndpoint({ baseURL: 'https://gateway.example', api: 'google-generative-ai' }))
+    await expect(discoverModelsAtEndpoint({ baseURL: 'https://gateway.example', api: 'azure-openai-responses' }))
       .rejects.toMatchObject({ code: 'DISCOVERY_UNSUPPORTED' })
     await expect(discoverModelsAtEndpoint({ baseURL: '   ' }))
       .rejects.toMatchObject({ code: 'DISCOVERY_FAILED' })
@@ -583,9 +584,11 @@ describe('discoverModelsAtEndpoint', () => {
       })
 
     vi.unstubAllGlobals()
-    stubResponse(jsonResponse({ models: [] }))
-    await expect(discoverModelsAtEndpoint({ baseURL: 'https://gateway.example' }))
-      .rejects.toThrow(/neither a "data" array nor a "models" object/)
+    for (const body of [{ models: 'none' }, null]) {
+      stubResponse(jsonResponse(body))
+      await expect(discoverModelsAtEndpoint({ baseURL: 'https://gateway.example' }))
+        .rejects.toThrow(/neither a "data" array nor a "models" list/)
+    }
   })
 
   it('enforces the four-megabyte limit for declared and streamed responses', async () => {
@@ -656,5 +659,118 @@ describe('discoverModelsAtEndpoint', () => {
     await bodyReady.promise
     controller.abort('caller stopped during body read')
     await expect(probe).rejects.toMatchObject({ code: 'ABORTED' })
+  })
+})
+
+describe('listing capability fields', () => {
+  const effort = (...levels: string[]) => Object.fromEntries(levels.map(level => [level, level]))
+
+  async function read(body: unknown, api = 'openai-completions') {
+    const requests = stubResponse(jsonResponse(body))
+    return { models: await discoverModelsAtEndpoint({ baseURL: 'https://gateway.example/v1', api, apiKey: 'probe-key' }), requests }
+  }
+
+  it.each([
+    ['a relay that puts the level in the model name', {
+      alias_of: 'relay-flash-max', context_tokens: 262_144, max_output_tokens: 131_072,
+      supports_images: false, supports_thinking: true, supports_documents: false,
+    }, { contextWindow: 262_144, maxTokens: 131_072, inputModalities: ['text'], reasoning: true }],
+    ['Anthropic', {
+      max_input_tokens: 200_000, max_tokens: 64_000,
+      capabilities: {
+        image_input: { supported: true }, thinking: { supported: true, types: { enabled: { supported: true } } },
+        effort: { supported: true, low: { supported: true }, high: { supported: true }, xhigh: null, max: { supported: false } },
+      },
+    }, { contextWindow: 200_000, maxTokens: 64_000, inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: effort('low', 'high') }],
+    ['an Anthropic model that takes only adaptive thinking', {
+      capabilities: {
+        thinking: { supported: true, types: { adaptive: { supported: true }, enabled: { supported: false } } },
+        effort: { supported: true, low: { supported: true } },
+      },
+    }, { reasoning: true }],
+    ['Cerebras', {
+      limits: { max_context_length: 131_072, max_completion_tokens: 40_960 }, capabilities: { vision: false, reasoning: true },
+    }, { contextWindow: 131_072, maxTokens: 40_960, inputModalities: ['text'], reasoning: true }],
+    ['Chutes', {
+      context_length: 262_144, max_output_length: 65_536, input_modalities: ['TEXT', 'IMAGE'], supported_features: ['tools', 'reasoning'],
+    }, { contextWindow: 262_144, maxTokens: 65_536, inputModalities: ['text', 'image'], reasoning: true }],
+    ['DeepInfra', { metadata: { context_length: 131_072, max_tokens: 16_384 } }, { contextWindow: 131_072, maxTokens: 16_384 }],
+    ['Groq', { context_window: 131_072, max_completion_tokens: 32_768 }, { contextWindow: 131_072, maxTokens: 32_768 }],
+    ['Hugging Face, whose routes differ', {
+      architecture: { input_modalities: ['text', 'image'] }, reasoning: { supported_efforts: ['high', 'low'] },
+      providers: [
+        { context_length: 262_144, max_completion_tokens: 65_536 }, { context_length: 131_072 }, { max_completion_tokens: 32_768 },
+      ],
+    }, { contextWindow: 131_072, maxTokens: 32_768, inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: effort('high', 'low') }],
+    ['LLM Gateway, whose routes accept different levels', {
+      context_length: 128_000, max_output: 16_384,
+      providers: [{ reasoning_efforts: ['low', 'medium', 'high'] }, { reasoning_efforts: ['low', 'high', 'max'] }],
+    }, { contextWindow: 128_000, maxTokens: 16_384, reasoning: true, reasoningEfforts: effort('low', 'high') }],
+    ['Kilo', {
+      opencode: { reasoning_options: [{ type: 'effort', values: ['none', 'low', 'high'] }] },
+    }, { reasoning: true, reasoningEfforts: effort('low', 'high') }],
+    ['Mistral', { max_context_length: 131_072, capabilities: { vision: true } }, { contextWindow: 131_072, inputModalities: ['text', 'image'] }],
+    ['Novita', {
+      context_size: 1_048_576, max_output_tokens: 393_216, features: ['reasoning', 'vision'],
+      tiered_billing_configs: [{ min_tokens: 128_000, max_tokens: 256_000 }],
+    }, { contextWindow: 1_048_576, maxTokens: 393_216, inputModalities: ['text', 'image'], reasoning: true }],
+    ['OpenCode', {
+      limit: { context: 200_000, input: 160_000, output: 32_000 }, modalities: { input: ['text'], output: ['text'] },
+      capabilities: { reasoning: { supported: true, effort: ['low', 'High', 'max'] } },
+    }, { contextWindow: 200_000, maxTokens: 32_000, inputModalities: ['text'], reasoning: true, reasoningEfforts: { low: 'low', high: 'High', max: 'max' } }],
+    ['Poe', {
+      context_window: { context_length: 400_000, max_output_tokens: 128_000 },
+      parameters: [{ name: 'verbosity', schema: { enum: ['low'] } }, { name: 'reasoning_effort', schema: { enum: ['min', 'high'] } }],
+    }, { contextWindow: 400_000, maxTokens: 128_000, reasoning: true, reasoningEfforts: { minimal: 'min', high: 'high' } }],
+    ['Requesty', { supports_vision: true, supports_image_generation: false, supports_reasoning: false, reasoning_efforts: ['low'] },
+      { inputModalities: ['text', 'image'], reasoning: false }],
+    ['Synthetic', { reasoning_parameters: { efforts: ['none', 'xhigh'] } }, { reasoning: true, reasoningEfforts: effort('xhigh') }],
+    ['Venice', {
+      model_spec: {
+        availableContextTokens: 1_000_000, maxCompletionTokens: 65_536,
+        capabilities: { supportsVision: true, supportsReasoning: true, reasoningEffortOptions: ['low', 'medium'] },
+      },
+    }, { contextWindow: 1_000_000, maxTokens: 65_536, inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: effort('low', 'medium') }],
+    ['vLLM', { max_model_len: 32_768 }, { contextWindow: 32_768 }],
+    ['an entry that states only an input limit', { limit: { input: 160_000 } }, { contextWindow: 160_000 }],
+  ])('reads %s', async (_name, fields, expected) => {
+    expect((await read({ data: [{ id: 'm', ...fields }] })).models).toEqual([{ id: 'm', name: 'm', ...expected }])
+  })
+
+  it.each([
+    ['output equal to the context', { context_length: 262_144, max_output_tokens: 262_144 }, { contextWindow: 262_144 }],
+    ['prices under short names', { input: 3, output: 15, context: 1, pricing: { output: 15 } }, {}],
+    ['values of the wrong type', {
+      context_length: '128K', capabilities: 'vision', input_modalities: 'image', reasoning: null, reasoning_efforts: [1], parameters: [null, { name: 'reasoning_effort' }], providers: ['x'],
+    }, {}],
+    ['levels it does not know', { reasoning: {}, reasoning_efforts: ['none', 'instant'] }, {}],
+  ])('leaves out %s', async (_name, fields, expected) => {
+    expect((await read({ data: [{ id: 'm', ...fields }] })).models).toEqual([{ id: 'm', name: 'm', ...expected }])
+  })
+
+  it('reads a bare array and a models array that names models without an id', async () => {
+    expect((await read([{ id: 't', context_length: 8192 }])).models).toEqual([{ id: 't', name: 't', contextWindow: 8192 }])
+    vi.unstubAllGlobals()
+    expect((await read({ models: [{ name: 'command', context_length: 4096, features: ['vision'] }, { id: 'kept', name: 'Kept' }, {}, 'x'] })).models)
+      .toEqual([
+        { id: 'command', name: 'command', contextWindow: 4096, inputModalities: ['text', 'image'] },
+        { id: 'kept', name: 'Kept' },
+      ])
+  })
+
+  it('asks Gemini with its own header and lists only the models that chat', async () => {
+    const requests = stubResponse(jsonResponse({
+      models: [
+        { name: 'models/gemini-x', displayName: 'Gemini X', inputTokenLimit: 1_048_576, outputTokenLimit: 65_536, thinking: true, supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/embedding-x', supportedGenerationMethods: ['embedContent'] },
+      ],
+      nextPageToken: 'more',
+    }))
+    await expect(discoverModelsAtEndpoint({ baseURL: 'https://gemini.example/v1beta', api: 'google-generative-ai', apiKey: 'probe-key' }))
+      .resolves.toEqual([{ id: 'gemini-x', name: 'Gemini X', contextWindow: 1_048_576, maxTokens: 65_536, reasoning: true }])
+    expect(requests.map(request => request.url)).toEqual(['https://gemini.example/v1beta/models?pageSize=1000'])
+    const headers = new Headers(requests[0]?.init.headers)
+    expect(headers.get('x-goog-api-key')).toBe('probe-key')
+    expect(headers.get('authorization')).toBeNull()
   })
 })

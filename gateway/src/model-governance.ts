@@ -1,3 +1,4 @@
+import type { LlmDiscoveredModel } from '@deepseek-ai/dsh-llm'
 import { GatewayInputError } from './input-error.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
@@ -552,7 +553,7 @@ export class ModelGovernanceService {
     throw new Error('SQLite model governance has no organization credential support')
   }
 
-  discoverOrganizationModels(_request: { actorUserId?: number; provider?: string; baseURL?: string; api?: string; apiKey?: string }): Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }> {
+  discoverOrganizationModels(_request: { actorUserId?: number; provider?: string; baseURL?: string; api?: string; apiKey?: string }): LlmDiscoveredModel[] {
     throw new Error('SQLite model governance has no organization model discovery support')
   }
 

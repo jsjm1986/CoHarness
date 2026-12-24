@@ -1153,7 +1153,15 @@ export function unsetOrganizationCredential(ref: string): Promise<void> {
  * @returns discovered model metadata.
  */
 export function discoverOrganizationModels(body: OrganizationModelDiscovery, signal?: AbortSignal): Promise<{
-  models: Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>
+  models: Array<{
+    id: string
+    name?: string
+    contextWindow?: number
+    maxTokens?: number
+    inputModalities?: readonly string[]
+    reasoning?: boolean
+    reasoningEfforts?: Readonly<Record<string, string>>
+  }>
 }> {
   return request('/admin/api/model-settings/discover', { method: 'POST', body: JSON.stringify(body), signal })
 }

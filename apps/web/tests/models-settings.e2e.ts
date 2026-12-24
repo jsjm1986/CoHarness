@@ -15,9 +15,12 @@
 // settings unsets reach the wire.
 import { responsiveBrowser } from './responsive-browser.ts'
 import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright'
+import { parse as parseYaml } from 'yaml'
 
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import {
@@ -32,6 +35,7 @@ const CONFIGURED_EXPECTED = join(SNAPSHOT_DIR, 'configured.expected.md')
 const DECLARED_EXPECTED = join(SNAPSHOT_DIR, 'declared.expected.md')
 const DECLARED_EDIT_EXPECTED = join(SNAPSHOT_DIR, 'declared-edit.expected.md')
 const MODEL_PICKER_EXPECTED = join(SNAPSHOT_DIR, 'model-picker.expected.md')
+const RELAY_PICKER_EXPECTED = join(SNAPSHOT_DIR, 'relay-picker.expected.md')
 const NATIVE_DELETE_EXPECTED = join(SNAPSHOT_DIR, 'native-delete.expected.md')
 const DELETE_EXPECTED = join(SNAPSHOT_DIR, 'delete.expected.md')
 const CREDENTIAL_EXPECTED = join(SNAPSHOT_DIR, 'credential.expected.md')
@@ -323,6 +327,66 @@ describe('web e2e: Models settings page configures a dormant provider', () => {
     expect(tripwire.pageErrors).toEqual([])
   }, 60_000)
 
+  it('fills a custom provider\u2019s models with what its endpoint discloses', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-models-relay'))
+    const listing = createServer((_request, response) => {
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify({ object: 'list', data: [
+        // The level is part of the model this id stands for, so only support is stated.
+        { id: 'relay-flash', alias_of: 'relay-flash-max', context_tokens: 262_144, max_output_tokens: 131_072, supports_images: false, supports_thinking: true },
+        { id: 'relay-vision', context_length: 1_000_000, max_completion_tokens: 64_000, architecture: { input_modalities: ['text', 'image'] }, reasoning: { supported_efforts: ['high', 'low'] } },
+        { id: 'relay-bare' },
+      ] }))
+    })
+    await new Promise<void>((resolve) => { listing.listen(0, '127.0.0.1', resolve) })
+    try {
+      const dialog = page.getByRole('dialog', { name: '设置' })
+      const add = dialog.getByRole('button', { name: '添加提供方' })
+      await expect.poll(async () => add.isEnabled(), { timeout: 10_000 }).toBe(true)
+      await add.click()
+      await dialog.getByRole('tab', { name: '自定义', exact: true }).click()
+      const custom = dialog.locator('#models-add-custom-panel')
+      await custom.getByLabel('Provider ID').fill('relay')
+      await custom.getByLabel('显示名称').fill('Relay')
+      await custom.getByLabel('API 地址').fill(`http://127.0.0.1:${String((listing.address() as AddressInfo).port)}/v1`)
+      await custom.getByRole('button', { name: '获取可用模型' }).click()
+      const picker = page.getByRole('dialog', { name: '选择要添加的模型' })
+      await picker.waitFor({ timeout: 10_000 })
+      const snapshot = await captureStableAria(page, '[role="dialog"][aria-label="选择要添加的模型"]', scaffold.workspaceCwd)
+      await compareOrRefreshGolden(RELAY_PICKER_EXPECTED, snapshot, MODE)
+      await picker.getByRole('button', { name: '添加所选' }).click()
+
+      for (const row of [1, 2]) await custom.getByRole('button', { name: `容量 ${String(row)}`, exact: true }).click()
+      expect(await custom.getByLabel('上下文窗口（token） 1').inputValue()).toBe('262144')
+      expect(await custom.getByLabel('最大输出（token） 1').inputValue()).toBe('131072')
+      expect(await custom.getByLabel('接受图片输入 1').isChecked()).toBe(false)
+      expect(await custom.getByLabel('接受图片输入 2').isChecked()).toBe(true)
+      const levels = (row: number) => custom.getByRole('switch', { name: `思考等级 ${String(row)}` })
+      expect(await levels(1).getAttribute('aria-checked')).toBe('false')
+      expect(await levels(2).getAttribute('aria-checked')).toBe('true')
+      expect(await custom.getByRole('checkbox', { name: '高 2', exact: true }).isChecked()).toBe(true)
+      expect(await custom.getByRole('checkbox', { name: '中 2', exact: true }).isChecked()).toBe(false)
+
+      await levels(1).click()
+      const create = custom.getByRole('button', { name: '创建提供方', exact: true })
+      expect(await create.isEnabled()).toBe(false)
+      await custom.getByRole('checkbox', { name: '高 1', exact: true }).check()
+      await create.click()
+      await dialog.getByText('Relay', { exact: true }).first().waitFor({ timeout: 10_000 })
+      const { providers } = (parseYaml(await readFile(join(scaffold.harnessHome, 'settings.yaml'), 'utf8')) as {
+        'llm-pi-ai': { providers: Record<string, { models: unknown }> }
+      })['llm-pi-ai']
+      expect(providers['relay']?.models).toEqual([
+        { id: 'relay-flash', name: 'relay-flash', contextWindow: 262_144, maxTokens: 131_072, input: ['text'], reasoningEfforts: { high: 'high' } },
+        { id: 'relay-vision', name: 'relay-vision', contextWindow: 1_000_000, maxTokens: 64_000, input: ['text', 'image'], reasoningEfforts: { high: 'high', low: 'low' } },
+        { id: 'relay-bare', name: 'relay-bare' },
+      ])
+      expect(tripwire.pageErrors).toEqual([])
+    } finally {
+      await new Promise((resolve) => { listing.close(resolve) })
+    }
+  }, 60_000)
+
   it('confirms an identified provider deletion before removing its profile and key', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-models-delete'))
     const settingsDialog = page.getByRole('dialog', { name: '设置' })
@@ -359,7 +423,7 @@ describe('web e2e: Models settings page configures a dormant provider', () => {
     await assertFixtureInventory(SNAPSHOT_DIR, [
       'configured.expected.md', 'declared-edit.expected.md', 'declared.expected.md',
       'delete.expected.md', 'empty.expected.md', 'model-picker.expected.md',
-      'native-delete.expected.md', 'credential.expected.md',
+      'native-delete.expected.md', 'credential.expected.md', 'relay-picker.expected.md',
     ])
   })
 })

@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-24-disclosed-model-parameters.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-24-disclosed-model-parameters.md
+document:
+  en: 204d0b214175e5ea141ea6da1b4ade6ff3ec53bd
+  zh: 4bd16c9577134b04bf3ec9dbb4973e7de56ffe5d
+/agent-note-adopt-every-parameter-a-model-listing-discloses:
+  en: b34c88a1b9fdf8f9
+  zh: 371941b324693a57
+/agent-note-adopt-every-parameter-a-model-listing-discloses/problem:
+  en: 6615fcba59e395b3
+  zh: d147766ca0b126a1
+/agent-note-adopt-every-parameter-a-model-listing-discloses/decision:
+  en: 3bd62dbf62a4272a
+  zh: 03f9fb6216c1a0b2
+/agent-note-adopt-every-parameter-a-model-listing-discloses/alternatives-considered:
+  en: 53e7b35480b4b914
+  zh: 47ee26bbe98ce484
+/agent-note-adopt-every-parameter-a-model-listing-discloses/consequences:
+  en: 46d5c4eb2d610d56
+  zh: 1d0f032dc08041cb
+/agent-note-adopt-every-parameter-a-model-listing-discloses/testing:
+  en: 571d2b640f3fd31a
+  zh: cea06e1a856e87e2

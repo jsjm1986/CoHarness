@@ -80,7 +80,9 @@ describe('catalog-route model discovery', () => {
     const models = await ctx.llm.discoverModels('llm-pi-ai', { provider: 'openai' })
     const installed = getBuiltinModels('openai').find(model => model.id === 'gpt-6-astra')
     expect(installed?.input).toContain('image')
-    expect(models.find(model => model.id === 'gpt-6-astra')).toMatchObject({ inputModalities: installed?.input })
+    expect(models.find(model => model.id === 'gpt-6-astra')).toMatchObject({
+      inputModalities: installed?.input, reasoning: true, reasoningEfforts: { high: 'high' },
+    })
   })
 
   it('answers from the installed registry, with capacities and no network call', async () => {
@@ -428,11 +430,11 @@ describe('draft-provider model discovery', () => {
   })
 
   it('reports a reply that is not a model listing', async () => {
-    const server = await listingServer({ body: '{"models":[]}' })
+    const server = await listingServer({ body: '{"models":"none"}' })
     const ctx = await harness()
 
     await expect(ctx.llm.discoverModels('llm-pi-ai', { baseURL: server.url }))
-      .rejects.toThrow(/neither a "data" array nor a "models" object/)
+      .rejects.toThrow(/neither a "data" array nor a "models" list/)
 
     const broken = await listingServer({ body: 'not json at all' })
     await expect(ctx.llm.discoverModels('llm-pi-ai', { baseURL: broken.url }))
@@ -462,7 +464,7 @@ describe('draft-provider model discovery', () => {
       .rejects.toMatchObject({ code: 'DISCOVERY_FAILED' })
   })
 
-  it.each(['azure-openai-responses', 'openai-codex-responses', 'google-generative-ai'])(
+  it.each(['azure-openai-responses', 'openai-codex-responses'])(
     'says it cannot interrogate %s rather than guessing a shape',
     async (api) => {
       // Azure authenticates with an `api-key` header and an `api-version`
@@ -581,16 +583,18 @@ describe('probe key format', () => {
  * top-level fields and entry objects verbatim; only a recorded entry list is
  * cut down to the named entries so the archive stays small.
  */
+const ALL_EFFORTS = { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' }
+
 const RECORDED_LISTINGS = [
   {
     name: 'OpenRouter GET /api/v1/models',
     file: 'openrouter-2026-09-02.json',
     api: 'openai-completions',
     models: [
-      { id: 'anthropic/claude-fable-5.1', name: 'Anthropic: Claude Fable 5.1', contextWindow: 1_000_000, maxTokens: 128_000 },
+      { id: 'anthropic/claude-fable-5.1', name: 'Anthropic: Claude Fable 5.1', contextWindow: 1_000_000, maxTokens: 128_000, inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: ALL_EFFORTS },
       // The router's own aggregate route reports no completion cap.
-      { id: 'openrouter/auto-beta', name: 'Auto Router (Beta)', contextWindow: 2_000_000 },
-      { id: 'deepseek/deepseek-v4-flash', name: 'DeepSeek: DeepSeek V4 Flash 0423', contextWindow: 1_048_576, maxTokens: 384_000 },
+      { id: 'openrouter/auto-beta', name: 'Auto Router (Beta)', contextWindow: 2_000_000, inputModalities: ['text', 'image'], reasoning: true },
+      { id: 'deepseek/deepseek-v4-flash', name: 'DeepSeek: DeepSeek V4 Flash 0423', contextWindow: 1_048_576, maxTokens: 384_000, inputModalities: ['text'], reasoning: true, reasoningEfforts: { xhigh: 'xhigh', high: 'high' } },
     ],
   },
   {
@@ -598,9 +602,9 @@ const RECORDED_LISTINGS = [
     file: 'models-dev-anthropic-2026-09-02.json',
     api: 'openai-completions',
     models: [
-      { id: 'claude-opus-4-7', name: 'Claude Opus 4.7', contextWindow: 1_000_000, maxTokens: 128_000 },
-      { id: 'claude-fable-5-1', name: 'Claude Fable 5.1', contextWindow: 1_000_000, maxTokens: 128_000 },
-      { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5 (latest)', contextWindow: 200_000, maxTokens: 64_000 },
+      { id: 'claude-opus-4-7', name: 'Claude Opus 4.7', contextWindow: 1_000_000, maxTokens: 128_000, inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: ALL_EFFORTS },
+      { id: 'claude-fable-5-1', name: 'Claude Fable 5.1', contextWindow: 1_000_000, maxTokens: 128_000, inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: ALL_EFFORTS },
+      { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5 (latest)', contextWindow: 200_000, maxTokens: 64_000, inputModalities: ['text', 'image'], reasoning: true },
     ],
   },
   {
@@ -618,8 +622,8 @@ const RECORDED_LISTINGS = [
     file: 'anthropic-reference-example.json',
     api: 'anthropic-messages',
     // The reference example fills both capacities with 0, which is not a
-    // usable capacity, so the row carries the name alone.
-    models: [{ id: 'claude-opus-5', name: 'Claude Opus 5' }],
+    // usable capacity, so the row carries its capabilities alone.
+    models: [{ id: 'claude-opus-5', name: 'Claude Opus 5', inputModalities: ['text', 'image'], reasoning: true, reasoningEfforts: ALL_EFFORTS }],
   },
 ]
 

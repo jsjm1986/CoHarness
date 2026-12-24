@@ -751,6 +751,8 @@ export class LlmRuntime extends TypertRemoteService {
         ...model.inputModalities === undefined ? {} : {
           inputModalities: [...model.inputModalities],
         },
+        ...model.reasoning === undefined ? {} : { reasoning: model.reasoning },
+        ...model.reasoningEfforts === undefined ? {} : { reasoningEfforts: { ...model.reasoningEfforts } },
       })
     }
     return models

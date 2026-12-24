@@ -1,3 +1,4 @@
+import type { LlmDiscoveredModel } from '@deepseek-ai/dsh-llm'
 import type { ReviewedRuntime, RuntimeId } from './runtime-catalog.ts'
 import type { AuditQueryFilter, AuditRow } from './audit.ts'
 import type { GatewayAccountPreferencesService } from './account-preferences.ts'
@@ -437,7 +438,7 @@ export interface GatewayModelGovernanceService {
     api?: string
     apiKey?: string
     signal?: AbortSignal
-  }): Awaitable<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>>
+  }): Awaitable<LlmDiscoveredModel[]>
   /**
    * Qualify a prepared project model read against current account, project and computer permissions.
    * @param projectId - selected public project identifier on this Gateway's computer.
@@ -476,7 +477,7 @@ export interface GatewayModelGovernanceService {
      * administrators may reach such endpoints.
      */
     allowPrivateNetwork: boolean
-  }): Awaitable<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>>
+  }): Awaitable<LlmDiscoveredModel[]>
   /** Resolve either an organization or project-owned reference for a runtime. */
   resolveManagedCredential?(subject: ModelUsageSubject, ref: string, use?: import('./model-governance.ts').ManagedCredentialUse): Awaitable<string | null>
   /** Resolve a file projection's exact local assignment before issuing or reusing its reporting credential. */

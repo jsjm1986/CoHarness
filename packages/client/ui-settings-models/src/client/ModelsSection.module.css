@@ -1001,8 +1001,24 @@ select.input {
   cursor: pointer;
 }
 
-.candidateId {
+.candidateBody {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.candidateFacts {
+  display: flex;
+  flex-direction: column;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.candidateId {
   font-family: var(--ds-font-family-code);
   font-size: 0.8125rem;
   overflow-wrap: anywhere;

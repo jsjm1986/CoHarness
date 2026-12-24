@@ -1,3 +1,4 @@
+import type { LlmDiscoveredModel } from '@deepseek-ai/dsh-llm'
 import { GatewayInputError } from './input-error.ts'
 import { discoverModelsAtEndpoint } from '@deepseek-ai/dsh-llm/discovery'
 import { ORGANIZATION_PROVIDER_PATTERN, type ModelProviderProtocol } from './model-governance.ts'
@@ -351,7 +352,7 @@ export async function discoverOrganizationModels(request: {
   signal?: AbortSignal
   /** `false` restricts every connection, including redirects, to public unicast addresses. */
   allowPrivateNetwork: boolean
-}): Promise<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>> {
+}): Promise<LlmDiscoveredModel[]> {
   if (request.baseURL === undefined || request.baseURL.trim() === '') {
     throw new GatewayInputError('set a baseURL before discovering models')
   }
