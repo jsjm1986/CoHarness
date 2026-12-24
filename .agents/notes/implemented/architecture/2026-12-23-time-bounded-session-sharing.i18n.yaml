@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-23-time-bounded-session-sharing.md
 document:
-  en: 55e000c0649bdfaddb4f6966dd11789ab9548e17
-  zh: 52498e443fda470708b6c2a79f0064c1c59ad56e
+  en: 637ac2b4ac7086a16722fa1bb24bbe0d7593554d
+  zh: f0d4aedcb7acdba14349deb7e8eab55849032bf5
 /agent-note-time-bounded-external-session-sharing:
   en: 8980e1610672214d
   zh: e160f116bab1fa90
@@ -12,11 +12,11 @@ document:
   en: bffa797fbab6b1a4
   zh: d34a10198551da52
 /agent-note-time-bounded-external-session-sharing/decision:
-  en: 1a0a676417e96634
-  zh: 9f8b01bbebb066ef
+  en: b437cb5edb422535
+  zh: c030b134bf48fbd2
 /agent-note-time-bounded-external-session-sharing/alternatives-considered:
-  en: c35a167159bf1d67
-  zh: 3ee85798a8d2db7a
+  en: bb3eb89ecff0a367
+  zh: 01974ddef4c4a96c
 /agent-note-time-bounded-external-session-sharing/consequences:
   en: 6761fdb877bfdec5
   zh: 94dd7bddfbd814a0

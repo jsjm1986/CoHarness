@@ -51,6 +51,8 @@ import {
   Gauge,
   GitBranch,
   Globe,
+  HandHelping,
+  Handshake,
   FolderRoot,
   Lightbulb,
   Link,
@@ -212,6 +214,10 @@ export const IconDislikeOutline16 = glyph(ThumbsDown, 16)
 export const IconDislikeFill16 = glyph(ThumbsDown, 16, true)
 /** ic_ds_share_outline_16 */
 export const IconShareOutline16 = ph(PH.export, 16)
+/** ic_ds_collaborate_outline_16 */
+export const IconCollaborateOutline16 = glyph(Handshake, 16)
+/** ic_ds_hand_over_outline_16 */
+export const IconHandOverOutline16 = glyph(HandHelping, 16)
 /** ic_ds_edit_outline_16 */
 export const IconEditOutline16 = glyph(Pencil, 16)
 /** ic_ds_think_outline_14 */

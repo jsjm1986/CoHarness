@@ -1,12 +1,12 @@
 /**
- * In-conversation sharer warning dock, external-share persistent top strip,
+ * In-conversation sharer notice, external-share persistent top strip,
  * expired-share terminal overlay, and shell.overlay host for the share dialog
  * and transient operation toasts.
  */
 import { useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
-  Button, IconClockOutline16, IconShareOutline16, IconShieldAlertOutline16,
+  Button, IconClockOutline16,
   IconWarningOutline16, Modal, Toast,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
@@ -25,6 +25,7 @@ import {
 } from './session-shares-client.ts'
 import { SessionShareDialog } from './SessionShareDialog.tsx'
 import type { NS } from './locales.ts'
+import { ShareModeIcon } from './SessionShareRowIndicators.tsx'
 import css from './SessionShareBanner.module.css'
 
 /** Injected dependencies for the sharer-side composer warning dock. */
@@ -45,7 +46,7 @@ export type SharerWarningDockProps =
   & PropsLocale<typeof NS>
 
 /**
- * Render an unmistakable amber warning strip above the composer when the
+ * Render a one-line share notice with manage and revoke actions when the
  * currently open conversation has active external shares.
  * @param props - active session props, reactive stores, and quick-revoke callbacks.
  * @returns warning dock element, or null when unshared.
@@ -79,7 +80,7 @@ export function SharerSessionWarningDock({
   return (
     <div className={css.sharerDock} role="status" data-dsh-sharer-warning="true">
       <span className={css.sharerSummary}>
-        <IconShieldAlertOutline16 size={15} className={css.sharerIcon} aria-hidden />
+        <ShareModeIcon mode={summary.mode} />
         <span>
           {t('share.dock.activeNotice', {
             mode: modeLabel,
@@ -90,7 +91,7 @@ export function SharerSessionWarningDock({
       </span>
       <span className={css.sharerActions}>
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
           disabled={revoking}
           onClick={() => { openShareDialog(sessionId) }}
@@ -98,9 +99,9 @@ export function SharerSessionWarningDock({
           {t('share.dock.manage')}
         </Button>
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
-          className={css.dangerButton}
+          className={css.revokeButton}
           disabled={revoking}
           onClick={() => { void handleRevokeAll() }}
         >
@@ -213,7 +214,7 @@ export function SessionShareOverlay({
         >
           <div className={css.externalInfo}>
             <span className={clsx(css.externalBadge, isRo && css.externalBadgeRo)}>
-              <IconShareOutline16 size={13} aria-hidden />
+              <ShareModeIcon mode={isRo ? 'ro' : 'rw'} />
               <span>{isRo ? t('share.mode.roShort') : t('share.mode.rwShort')}</span>
             </span>
             <span className={css.externalMeta}>

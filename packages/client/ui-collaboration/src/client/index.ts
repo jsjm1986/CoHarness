@@ -27,7 +27,7 @@ import {
   SessionExternalShareAction, type SessionExternalShareActionInjected,
 } from './SessionExternalShareAction.tsx'
 import {
-  SessionShareRowHover, SessionShareRowLeading, SessionShareRowMenuItem, SessionShareRowTrailing,
+  SessionShareRowHover, SessionShareRowMenuItem, SessionShareRowTrailing,
   type SessionShareRowInjected, type SessionShareRowMenuInjected,
 } from './SessionShareRowIndicators.tsx'
 import {
@@ -59,7 +59,7 @@ export type {
 export type { ConversationShareActionProps, ConversationShareInjected } from './ConversationShareAction.tsx'
 export type { SessionExternalShareActionInjected, SessionExternalShareActionProps } from './SessionExternalShareAction.tsx'
 export type {
-  SessionShareRowHoverProps, SessionShareRowInjected, SessionShareRowLeadingProps,
+  SessionShareRowHoverProps, SessionShareRowInjected,
   SessionShareRowMenuInjected, SessionShareRowMenuProps, SessionShareRowTrailingProps,
 } from './SessionShareRowIndicators.tsx'
 export type {
@@ -404,14 +404,6 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     inject: externalShareActionInjected,
   }, SessionExternalShareAction))
-
-  ctx.slots.inject('sidebar.session.row.leading', () => ctx.slots.register({
-    name: 'sidebar.session.row.leading',
-    id: 'collaboration-external-share-leading',
-    order: -10,
-    locale: NS,
-    inject: shareRowInjected,
-  }, SessionShareRowLeading))
 
   ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
     name: 'sidebar.session.row.trailing',

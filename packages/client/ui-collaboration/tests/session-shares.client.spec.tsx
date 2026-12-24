@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionId, SessionRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
@@ -22,7 +20,6 @@ import {
 import {
   canShareInCurrentSpace,
   SessionShareRowHover,
-  SessionShareRowLeading,
   SessionShareRowMenuItem,
   SessionShareRowTrailing,
 } from '../src/client/SessionShareRowIndicators.tsx'
@@ -318,29 +315,11 @@ describe('session-shares-client helpers and store', () => {
   })
 })
 
-describe('Sidebar shared-session visual indicators and CSS contract', () => {
-  it('marks shared rows in leading, trailing, hover, and menu slots and defines amber row tint in Rows.module.css', () => {
-    const rowsCss = readFileSync(
-      resolve(import.meta.dirname, '../../ui-workspace/src/client/rows/Rows.module.css'),
-      'utf8',
-    )
-    expect(rowsCss).toContain(".sessionRow:has([data-dsh-shared-session='true'])")
-    expect(rowsCss).toContain('--dsw-alias-state-warn-primary')
-
+describe('Sidebar shared-session indicators', () => {
+  it('marks shared rows in trailing, hover, and menu slots', () => {
     const snap = shareSnapshot()
     const useCollaboration = <R,>(selector: (s: CollaborationSnapshot) => R) => selector(baseCollaboration)
     const useSessionShares = <R,>(selector: (s: SessionSharesSnapshot) => R) => selector(snap)
-
-    const { container: leadingContainer } = render(
-      <SessionShareRowLeading
-        {...standardPropStubs}
-        sessionId={SESSION_ID}
-        useCollaboration={useCollaboration}
-        useSessionShares={useSessionShares}
-        t={t}
-      />,
-    )
-    expect(leadingContainer.querySelector('[data-dsh-shared-session="true"]')).toBeTruthy()
 
     const { container: trailingContainer } = render(
       <SessionShareRowTrailing
@@ -351,7 +330,8 @@ describe('Sidebar shared-session visual indicators and CSS contract', () => {
         t={t}
       />,
     )
-    expect(trailingContainer.querySelector('[data-dsh-shared-session="true"]')?.textContent).toContain('分享协作')
+    expect(trailingContainer.textContent).toBe('分享协作')
+    expect(trailingContainer.querySelector('svg')).toBeTruthy()
 
     render(
       <SessionShareRowHover

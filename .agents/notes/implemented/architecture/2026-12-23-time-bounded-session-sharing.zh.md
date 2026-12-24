@@ -16,7 +16,7 @@
 
 在 Host 侧，[packages/context/gateway-runtime/src/index.ts](../../../../packages/context/gateway-runtime/src/index.ts)、[packages/context/collaboration/src/index.ts](../../../../packages/context/collaboration/src/index.ts)、[packages/context/collaboration-gateway/src/index.ts](../../../../packages/context/collaboration-gateway/src/index.ts)、[packages/context/gateway-execution/src/user-terminal.ts](../../../../packages/context/gateway-execution/src/user-terminal.ts) 与 [packages/host/apiproxy/src/api-proxy.ts](../../../../packages/host/apiproxy/src/api-proxy.ts) 在个人与项目 Runtime 上均校验 `claims.share`，将 `sessions.list`、`workspace.list` 及 `events.host`/`events.mux` 过滤至单一被分享会话谱系，拒绝新建/分叉/重命名/搜索/切模型、工作区变更、设置、凭据、用户文档附件注入、终端、桌面以及白名单外的 Typert Remote 端点，并返回 `canOpenPath: false`。
 
-在 Web 前端，[packages/client/connection/src/client/identity-fence.ts](../../../../packages/client/connection/src/client/identity-fence.ts) 将 `dshShare` 透传至所有 `/api/*`、`/share/api/*`、WebSocket 与文件下载/上传 URL，并避免访客与指定账号因主身份不同触发刷新循环。[packages/client/ui-workspace/src/client/rows/Rows.module.css](../../../../packages/client/ui-workspace/src/client/rows/Rows.module.css) 通过 `[data-dsh-shared-session='true']` 为对外分享中的侧栏会话行赋予琥珀色底色与左侧警示色条，[packages/client/ui-collaboration/src/client/](../../../../packages/client/ui-collaboration/src/client/) 注册了行首/行尾/悬停/右键菜单标识、会话顶栏入口、带一键撤销的输入框上方警示条、分享管理弹窗、`ScopeControl` 中的「他人分享给我的会话」入口以及带倒计时顶栏、只读输入框替代和到期遮罩的隔离外部视图。[gateway/admin-ui/src/pages/SessionSharesPage.tsx](../../../../gateway/admin-ui/src/pages/SessionSharesPage.tsx) 提供组织级策略治理与强制撤销能力。
+在 Web 前端，[packages/client/connection/src/client/identity-fence.ts](../../../../packages/client/connection/src/client/identity-fence.ts) 将 `dshShare` 透传至所有 `/api/*`、`/share/api/*`、WebSocket 与文件下载/上传 URL，并避免访客与指定账号因主身份不同触发刷新循环。对外分享中的侧栏会话行沿用普通行样式。[packages/client/ui-collaboration/src/client/](../../../../packages/client/ui-collaboration/src/client/) 注册了行尾/悬停/右键菜单标识、会话顶栏入口、输入框旁带一键撤销的单行提示、分享管理弹窗、`ScopeControl` 中的「他人分享给我的会话」入口以及带倒计时顶栏、只读输入框替代和到期遮罩的隔离外部视图。[gateway/admin-ui/src/pages/SessionSharesPage.tsx](../../../../gateway/admin-ui/src/pages/SessionSharesPage.tsx) 提供组织级策略治理与强制撤销能力。
 
 ## 备选方案
 
@@ -24,7 +24,9 @@
 
 **在浏览器 URL 查询参数中长期保留原始兑换令牌。** 将 `dshs_...` 留在 SPA 地址中会经浏览器历史、Referer 头或截图泄露访问凭证；经 `POST /s/:token/redeem` 换取 HttpOnly Cookie（访客）或绑定已登录账号（指定用户）后再重定向至 `/?dshShare=<uuid>`，可将秘密令牌彻底隔离在 URL 之外。
 
-**仅在侧栏行首槽位显示分享图标。** 由于已完成绿点与运行中指示器会占用 `sidebar.session.row.leading`，仅放行首图标会在活跃或刚完成的会话上被覆盖消失；将整行琥珀色底色、左侧色条、空闲行首图标与常驻行尾徽章组合使用，可确保所有状态下分享中的会话都一眼可见。
+**仅在侧栏行首槽位显示分享图标。** 由于已完成绿点与运行中指示器会占用 `sidebar.session.row.leading`，仅放行首图标会在活跃或刚完成的会话上被覆盖消失；因此标识放在行尾槽位：协作为握手图标加文字，只读为递手图标加文字。
+
+**为整行加底色和左侧色条。** 未采用：色条、底色、图标和填充徽章重复表达同一件事，让列表显得笨重。
 
 ## 影响
 

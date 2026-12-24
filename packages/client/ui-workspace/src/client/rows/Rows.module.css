@@ -44,25 +44,6 @@
   box-shadow: var(--dsw-elevation-control);
 }
 
-/* Externally shared sessions carry an unmistakable warm amber tint and left
-   accent bar across idle, running, completed, hovered, and selected states. */
-.sessionRow:has([data-dsh-shared-session='true']) {
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent);
-  box-shadow: inset 2.5px 0 0 var(--dsw-alias-state-warn-primary);
-}
-
-@media (hover: hover) {
-  .sessionRow:has([data-dsh-shared-session='true']):hover {
-    background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent);
-  }
-}
-
-.sessionRow.selected:has([data-dsh-shared-session='true']) {
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 13%, var(--dsw-alias-bg-raised));
-  --dsw-elevation-stroke-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-border-l3));
-  box-shadow: inset 2.5px 0 0 var(--dsw-alias-state-warn-primary), var(--dsw-elevation-control);
-}
-
 .searchResultRow {
   display: flex;
   flex-direction: column;
@@ -574,16 +555,6 @@
      lifted card reads as a button, not a selection marker. */
   background: var(--dsw-alias-interactive-bg-active);
   box-shadow: none;
-}
-
-:global([data-viewport='compact']) .sessionRow:has([data-dsh-shared-session='true']) {
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 11%, transparent);
-  box-shadow: inset 2.5px 0 0 var(--dsw-alias-state-warn-primary);
-}
-
-:global([data-viewport='compact']) .sessionRow.selected:has([data-dsh-shared-session='true']) {
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, var(--dsw-alias-interactive-bg-active));
-  box-shadow: inset 2.5px 0 0 var(--dsw-alias-state-warn-primary);
 }
 
 :global([data-viewport='compact']) .flatSessionRowWithoutStatus,

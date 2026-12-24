@@ -4,7 +4,7 @@
  * amber with remaining duration while active external shares exist.
  */
 import clsx from 'clsx'
-import { IconShareOutline16, Tooltip, useMediaQuery } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconCollaborateOutline16, Tooltip, useMediaQuery } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
@@ -67,7 +67,7 @@ export function SessionExternalShareAction({
       data-dsh-external-share-trigger={summary === undefined ? 'idle' : 'active'}
       onClick={() => { openShareDialog(sessionId) }}
     >
-      <IconShareOutline16 size={14} className={css.icon} aria-hidden />
+      <IconCollaborateOutline16 size={14} className={css.icon} aria-hidden />
       <span className={css.label}>{label}</span>
     </button>
   )

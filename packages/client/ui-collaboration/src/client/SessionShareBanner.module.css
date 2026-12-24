@@ -1,18 +1,15 @@
-/* Sharer-side in-conversation warning dock strip above the composer */
+/* Sharer-side one-line notice in the composer dock */
 .sharerDock {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--dsw-space-2);
-  padding: 6px var(--dsw-space-3);
-  margin: 0 auto var(--dsw-space-2);
+  gap: 0 var(--dsw-space-2);
+  padding: var(--dsw-space-1) var(--dsw-space-3) 0;
+  margin: 0 auto;
   max-width: min(760px, 100%);
   box-sizing: border-box;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 42%, transparent);
-  border-radius: var(--dsw-radius-md);
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, var(--dsw-alias-bg-base));
-  color: var(--dsw-alias-state-warn-label);
+  color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;
 }
@@ -20,31 +17,26 @@
 .sharerSummary {
   display: inline-flex;
   align-items: center;
-  gap: var(--dsw-space-2);
+  gap: 6px;
   min-width: 0;
-  font-weight: 500;
 }
 
-.sharerIcon {
+.sharerSummary > svg {
   flex: none;
 }
 
 .sharerActions {
   display: inline-flex;
   align-items: center;
-  gap: var(--dsw-space-2);
   flex: none;
 }
 
-.dangerButton {
-  border-color: color-mix(in srgb, var(--dsw-alias-state-danger-primary) 45%, transparent);
-  color: var(--dsw-alias-state-danger-label, var(--dsw-alias-state-danger-primary));
+.sharerActions button {
+  color: var(--dsw-alias-label-secondary);
 }
 
-@media (hover: hover) {
-  .dangerButton:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--dsw-alias-state-danger-primary) 10%, transparent);
-  }
+.sharerActions .revokeButton {
+  color: var(--dsw-alias-state-error-primary);
 }
 
 /* External recipient persistent top strip */

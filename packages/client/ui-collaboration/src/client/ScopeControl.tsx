@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   IconCheckOutline16, IconChevronLeftOutline14, IconChevronRightOutline14, IconCloseFill14, IconGlobeOutline14,
-  IconSearchOutline16, IconPlusOutline16, IconSettingsOutline16, IconShareOutline16, IconShieldOutline16, IconUserOutline16,
+  IconSearchOutline16, IconPlusOutline16, IconSettingsOutline16, IconHandOverOutline16, IconShieldOutline16, IconUserOutline16,
   IconUsersOutline16, IconWarningOutline16, IconFollowsystemOutline16,
   Button, Menu, Modal, SegmentedTabs, Tag, holdInert, useDismissOnOutsidePointer, useMediaQuery, useModalLayer, type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -492,7 +492,7 @@ export function ScopeControl({
           {incomingShares.length > 0 && <span className={css.badge}>{incomingShares.length}</span>}
         </span>
       ),
-      icon: <IconShareOutline16 size={16} />,
+      icon: <IconHandOverOutline16 size={16} />,
     })
   }
   if (loadEnvironments !== undefined) {
@@ -895,7 +895,7 @@ export function ScopeControl({
                   </button>}
                   {listIncomingShares !== undefined && <button type="button" className={css.managementRow}
                     onClick={() => { setIncomingOpen(true); refreshIncomingShares() }}>
-                    <IconShareOutline16 size={16} /><span><strong>{t('share.incoming.action')}</strong><small>{t('share.incoming.hint')}</small></span>{incomingShares.length > 0 && <span className={css.badge}>{incomingShares.length}</span>}{pageDisclose}
+                    <IconHandOverOutline16 size={16} /><span><strong>{t('share.incoming.action')}</strong><small>{t('share.incoming.hint')}</small></span>{incomingShares.length > 0 && <span className={css.badge}>{incomingShares.length}</span>}{pageDisclose}
                   </button>}
                   {createProject !== undefined && <button type="button" className={css.managementRow} onClick={() => { setManagerMode('create') }}>
                     <IconPlusOutline16 size={16} /><span><strong>{t('manager.createAction')}</strong><small>{t('scope.createOwnerHint')}</small></span>{pageDisclose}
