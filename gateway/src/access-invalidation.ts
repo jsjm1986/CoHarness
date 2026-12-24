@@ -524,7 +524,7 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
         const next = BigInt(row.revision)
         if (next !== cursor + 1n) throw new Error('access invalidation revision is not contiguous')
         for (const subject of subjects(row.subjects)) {
-          const key = `${subject.nodeId ?? '*'}:${subject.userId ?? '*'}:${subject.projectId ?? '*'}:${subject.shareId ?? '*'}:${subject.sharePolicy === true ? '1' : '0'}`
+          const key = `${subject.nodeId ?? '*'}:${subject.userId ?? '*'}:${subject.projectId ?? '*'}:${subject.shareId ?? '*'}:${subject.sharePolicy === true ? '1' : '0'}:${subject.documentCatalog === true ? '1' : '0'}`
           const prior = changes.get(key)
           changes.set(key, { ...subject, ...(prior?.restartRuntime === true ? { restartRuntime: true } : {}) })
         }
@@ -533,7 +533,7 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
     }
     for (const [key, subject] of changes) {
       if (subject.nodeId === undefined) continue
-      const orgWide = changes.get(`*:${subject.userId ?? '*'}:${subject.projectId ?? '*'}`)
+      const orgWide = changes.get(`*:${subject.userId ?? '*'}:${subject.projectId ?? '*'}:${subject.shareId ?? '*'}:${subject.sharePolicy === true ? '1' : '0'}:${subject.documentCatalog === true ? '1' : '0'}`)
       if (orgWide !== undefined && (orgWide.restartRuntime === true || subject.restartRuntime !== true)) {
         changes.delete(key)
       }
