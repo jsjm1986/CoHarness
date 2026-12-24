@@ -10,3 +10,13 @@
 .section > :global([data-slot='settings.general.item']) > :last-child {
   border-bottom: none;
 }
+
+.export {
+  padding: 16px 0;
+}
+
+@media (max-width: 767px) {
+  .export {
+    padding: var(--dsw-space-3) 0;
+  }
+}

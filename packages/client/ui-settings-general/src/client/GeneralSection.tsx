@@ -22,7 +22,7 @@ export function GeneralSection({ renderSlot, exportSettingsJson, t }: GeneralSec
     <div className={css.section}>
       {renderSlot('settings.general.item', {})}
       {exported !== undefined && t !== undefined && (
-        <div>
+        <div className={css.export}>
           <Button
             variant="outline"
             size="sm"
