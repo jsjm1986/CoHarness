@@ -55,6 +55,12 @@ describe('FilesBody remote Web row actions and upload', () => {
     fireEvent.click(more)
     fireEvent.keyDown(document, { key: 'Escape' })
 
+    // A second press of the same control closes the menu it opened
+    fireEvent.click(more)
+    expect(screen.getByRole('menu')).toBeTruthy()
+    fireEvent.click(more)
+    expect(screen.queryByRole('menu')).toBeNull()
+
     // Download failures surface Error and non-Error messages
     downloadFile.mockRejectedValueOnce(new Error('Disk busy'))
     fireEvent.click(more)
@@ -65,6 +71,43 @@ describe('FilesBody remote Web row actions and upload', () => {
     fireEvent.click(more)
     fireEvent.click(screen.getByText(zh['action.download']))
     expect(await screen.findByText(zh['upload.failed'].replace('{message}', 'raw-failure'))).toBeTruthy()
+  })
+
+  it('opens the row menu from the keyboard, returns focus to the file and leaves one tab stop per file', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const other = document.createElement('input')
+    document.body.append(other)
+    const saveFileToDocuments = vi.fn(() => { other.focus() })
+    const { view, script } = mountBody(ROOT, undefined, { saveFileToDocuments })
+    await act(() => script.watches.ready(ROOT))
+    await act(() => script.settle({ ok: true, value: ROOT_LEVEL }))
+    const item = view.container.querySelector(`[data-files-path="${ROOT}/README.md"]`)!
+    const row = item.querySelector<HTMLButtonElement>(':scope > button')!
+    expect(item.querySelector<HTMLButtonElement>('[data-files-row-more]')!.tabIndex).toBe(-1)
+    expect(row.getAttribute('aria-keyshortcuts')).toBe('Shift+F10')
+
+    act(() => { row.focus() })
+    for (const init of [{ key: 'F10' }, { key: 'F10', shiftKey: true, ctrlKey: true }, { key: 'a' }]) {
+      fireEvent.keyDown(row, init)
+      expect(screen.queryByRole('menu')).toBeNull()
+    }
+
+    expect(fireEvent.keyDown(row, { key: 'F10', shiftKey: true })).toBe(false)
+    expect(screen.getByRole('menu').contains(document.activeElement)).toBe(true)
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    await waitFor(() => { expect(document.activeElement).toBe(row) })
+
+    fireEvent.keyDown(row, { key: 'ContextMenu' })
+    fireEvent.click(screen.getByText(zh['action.copyPath']))
+    expect(writeText).toHaveBeenCalledWith('README.md')
+    await waitFor(() => { expect(document.activeElement).toBe(row) })
+
+    fireEvent.keyDown(row, { key: 'ContextMenu' })
+    await act(async () => { fireEvent.click(screen.getByText(zh['action.saveToDocuments'])); await Promise.resolve() })
+    expect(document.activeElement).toBe(other)
+    other.remove()
   })
 
   it('uploads selected files to workspace root or active directory and shows upload failures', async () => {

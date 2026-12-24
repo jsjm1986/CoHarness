@@ -95,8 +95,17 @@ interface TreeContext {
   readonly t: TranslateNS<'sidebarFiles'>
 }
 
-function FileRowMenu({ name, path, tree }: { name: string; path: string; tree: TreeContext }): ReactNode {
-  const [open, setOpen] = useState(false)
+/** How a file row's action menu was opened; the keyboard path moves focus into the menu and back to the row. */
+type RowMenuState = 'closed' | 'pointer' | 'keyboard'
+
+function FileRowMenu({ name, path, tree, state, setState }: {
+  name: string
+  path: string
+  tree: TreeContext
+  state: RowMenuState
+  setState: (state: RowMenuState) => void
+}): ReactNode {
+  const open = state !== 'closed'
   const items: MenuEntry[] = [
     ...(tree.onDownload === undefined ? [] : [{ id: 'download', label: tree.t('action.download'), icon: <IconDownloadOutline16 size={15} /> }]),
     ...(tree.onSaveToDocuments === undefined ? [] : [{ id: 'save', label: tree.t('action.saveToDocuments'), icon: <IconBrowseOutline16 size={15} /> }]),
@@ -105,13 +114,14 @@ function FileRowMenu({ name, path, tree }: { name: string; path: string; tree: T
   return (
     <Menu
       open={open}
-      onClose={() => { setOpen(false) }}
+      autoFocus={state === 'keyboard'}
+      onClose={() => { setState('closed') }}
       align="end"
       portal
       dense
       items={items}
       onSelect={(id) => {
-        setOpen(false)
+        setState('closed')
         if (id === 'download') tree.onDownload?.(path)
         else if (id === 'save') tree.onSaveToDocuments?.(path)
         else tree.onCopyPath(path)
@@ -119,6 +129,7 @@ function FileRowMenu({ name, path, tree }: { name: string; path: string; tree: T
       anchor={(
         <button
           type="button"
+          // Tab moves from file to file; Shift+F10 on the row opens this menu.
           tabIndex={-1}
           className={css.rowMore}
           aria-label={tree.t('action.more', { name })}
@@ -127,7 +138,7 @@ function FileRowMenu({ name, path, tree }: { name: string; path: string; tree: T
           data-files-row-more
           onClick={(event) => {
             event.stopPropagation()
-            setOpen(value => !value)
+            setState(open ? 'closed' : 'pointer')
           }}
         >
           <IconEllipsisOutline16 size={14} />
@@ -152,13 +163,42 @@ function Entry({ parent, entry, tree }: { parent: string; entry: WorkspaceFileEn
       </li>
     )
   }
+  return <FileEntry name={entry.name} path={path} tree={tree} />
+}
+
+/** One file's row and its action menu, reachable by pointer and from the focused row. */
+function FileEntry({ name, path, tree }: { name: string; path: string; tree: TreeContext }): ReactNode {
+  const [menu, setMenu] = useState<RowMenuState>('closed')
+  const itemRef = useRef<HTMLLIElement>(null)
+  const rowRef = useRef<HTMLButtonElement>(null)
+  const previous = useRef<RowMenuState>('closed')
+  useEffect(() => {
+    const returning = previous.current === 'keyboard' && menu === 'closed'
+    previous.current = menu
+    if (!returning) return
+    // An action that opened its own surface keeps the focus it took.
+    const active = document.activeElement
+    if (active === document.body || itemRef.current?.contains(active) === true) rowRef.current?.focus()
+  }, [menu])
   return (
-    <li className={`${css.item} ${css.fileItem}`} data-files-entry="file" data-files-path={path}>
-      <button type="button" className={css.row} onClick={() => { tree.onOpen(path) }}>
-        <FileTypeIcon kind={classifyFileType(entry.name)} size={16} className={css.fileIcon} />
-        <span className={css.name}>{entry.name}</span>
+    <li ref={itemRef} className={`${css.item} ${css.fileItem}`} data-files-entry="file" data-files-path={path}>
+      <button
+        ref={rowRef}
+        type="button"
+        className={css.row}
+        aria-keyshortcuts="Shift+F10"
+        onClick={() => { tree.onOpen(path) }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+          if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return
+          event.preventDefault()
+          setMenu('keyboard')
+        }}
+      >
+        <FileTypeIcon kind={classifyFileType(name)} size={16} className={css.fileIcon} />
+        <span className={css.name}>{name}</span>
       </button>
-      <FileRowMenu name={entry.name} path={path} tree={tree} />
+      <FileRowMenu name={name} path={path} tree={tree} state={menu} setState={setMenu} />
     </li>
   )
 }
