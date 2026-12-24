@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-desktop-preview-file-capture.md
 document:
-  en: 311fbf8ce010cc6c0c2ea5a1c7aa52081bf9b73a
-  zh: 73e27934321ae02f98ab4d882286874ac6e7c7f2
+  en: 37ede93d7fdd05b5d785025e175296c4d5111785
+  zh: 73d3db00fb2b0c0c65ea371756fc4c725c8efdba
 /agent-note-operator-preview-follows-screenshots-the-driver-writes-to-files:
   en: 76ec4253c8c7e454
   zh: b43fa1ee107160f2
@@ -12,8 +12,8 @@ document:
   en: 5bd98e0d3310abe4
   zh: 57c946d6688c351c
 /agent-note-operator-preview-follows-screenshots-the-driver-writes-to-files/decision:
-  en: d6c82c6577c7400e
-  zh: 9b4513ee5916c0df
+  en: 636fe457c0c56038
+  zh: 1f8e1ab3d85cad2d
 /agent-note-operator-preview-follows-screenshots-the-driver-writes-to-files/alternatives-considered:
   en: 2ec2e14fb286c521
   zh: 0dbfb88d8a331fce

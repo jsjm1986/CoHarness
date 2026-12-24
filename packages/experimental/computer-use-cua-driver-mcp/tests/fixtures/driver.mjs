@@ -1,5 +1,5 @@
 /** External stdio fixture; it never reads or controls the host desktop. */
-import { appendFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { appendFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -48,9 +48,14 @@ lines.on('line', (line) => {
               ? (() => {
                 // Match the installed driver: a file capture suppresses the inline image and
                 // reports the canonical written path in structuredContent instead.
-                writeFileSync(request.params.arguments.screenshot_out_file, Buffer.from(png, 'base64'))
+                const { screenshot_out_file: target, window_id: window } = request.params.arguments
+                writeFileSync(target, Buffer.from(png, 'base64'))
+                const written = realpathSync(target)
+                // Window 5 has a file time ahead of the host clock; window 6 is gone before the response.
+                if (window === 5) utimesSync(written, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000))
+                if (window === 6) rmSync(written)
                 return { content: [{ type: 'text', text: 'Window tree' }],
-                  structuredContent: { app_name: 'Viewer', window_title: 'Report', screenshot_file_path: realpathSync(request.params.arguments.screenshot_out_file), screenshot_frame_valid: true } }
+                  structuredContent: { app_name: 'Viewer', window_title: 'Report', screenshot_file_path: written, screenshot_frame_valid: true } }
               })()
               : { content: [{ type: 'text', text: 'Window tree' }, { type: 'image', mimeType: 'image/png', data: request.params.arguments.window_id === 2 ? 'AAAA' : png }],
                 ...request.params.arguments.window_id === 3 ? {} : { structuredContent: { app_name: 'Viewer', window_title: 'Report' } } }

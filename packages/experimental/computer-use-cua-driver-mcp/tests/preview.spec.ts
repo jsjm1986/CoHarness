@@ -155,6 +155,24 @@ it('degrades a capture file rewritten after the driver returned it', async () =>
   expect(await preview.read(f.root, f.user, {}, f.signal)).toEqual({})
 })
 
+it('shows a capture whose file time is ahead of the host clock and rejects a rewrite with an older time', async () => {
+  const f = await fixture(), preview = f.ctx.computerUse.preview!
+  const file = join(f.directory, 'ahead.png')
+  await f.call('get_window_state', { window_id: 5, screenshot_out_file: file })
+  expect((await preview.read(f.root, f.user, {}, f.signal))?.frame).toBeDefined()
+  await f.call('get_window_state', { window_id: 1, screenshot_out_file: join(f.directory, 'older.png') })
+  const earlier = new Date(Date.now() - 60_000)
+  await utimes(join(f.directory, 'older.png'), earlier, earlier)
+  expect(await preview.read(f.root, f.user, {}, f.signal)).toEqual({})
+})
+
+it('shows no picture for a capture that is already missing when the driver returns it', async () => {
+  const f = await fixture(), preview = f.ctx.computerUse.preview!
+  const file = join(f.directory, 'missing.png')
+  await f.call('get_window_state', { window_id: 6, screenshot_out_file: file })
+  expect(await preview.read(f.root, f.user, {}, f.signal)).toEqual({})
+})
+
 it('degrades the file read when the operator request is already aborted', async () => {
   const f = await fixture(), preview = f.ctx.computerUse.preview!
   const file = join(f.directory, 'shot.png')
