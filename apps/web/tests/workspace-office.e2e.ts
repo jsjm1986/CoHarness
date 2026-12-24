@@ -489,21 +489,6 @@ describe('web e2e: authorized Office preview', () => {
           await fit.click()
           await responsivePage.getByRole('menuitemradio', { name: 'Fit width', exact: true }).click()
           await expect.poll(() => preview.locator('[data-document-zoom-scrollport]').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
-          const budget = await preview.evaluate((section) => {
-            const rows: Array<{ who: string; h: number }> = []
-            rows.push({ who: 'viewport', h: window.innerHeight })
-            rows.push({ who: 'section', h: section.getBoundingClientRect().height })
-            for (const child of section.children) {
-              rows.push({ who: `child:${child.tagName}.${String(child.getAttribute('class') ?? '').slice(0, 44)}`, h: Math.round(child.getBoundingClientRect().height) })
-            }
-            const frame = section.querySelector('[class*="frame"]')
-            if (frame !== null) {
-              rows.push({ who: 'FRAME', h: Math.round(frame.getBoundingClientRect().height) })
-              for (const fc of frame.children) rows.push({ who: `frame-child:${fc.tagName}.${String(fc.getAttribute('class') ?? '').slice(0, 40)}`, h: Math.round(fc.getBoundingClientRect().height) })
-            }
-            return rows
-          })
-          console.log('VERT-BUDGET', JSON.stringify(budget))
           const content = await preview.locator('[data-document-zoom-scrollport]').boundingBox()
           const controls = await preview.locator('[data-document-zoom-controls]').boundingBox()
           expect(content).not.toBeNull()
