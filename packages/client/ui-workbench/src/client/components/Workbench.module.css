@@ -263,7 +263,10 @@
 .filePreviewActions { display: flex; gap: 8px; padding: 8px; flex-wrap: wrap; flex: none; }
 
 @container file-preview (max-height: 160px) {
-  .filePreviewActions { padding-block: 0; }
+  /* Extreme height compression is zero-sum: a wrapped action row eats the
+   * document frame whole. Keep the row on one line and let overflow scroll
+   * instead; normal-height previews keep the roomier wrapped layout. */
+  .filePreviewActions { flex-wrap: nowrap; overflow-x: auto; padding-block: 0; }
 }
 
 .previewReloadLabels { display: grid; grid-template-columns: max-content; white-space: nowrap; }

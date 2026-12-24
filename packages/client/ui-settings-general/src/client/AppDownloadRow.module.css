@@ -33,9 +33,24 @@
   text-decoration: underline;
 }
 
+/* Standalone row actions are not inline prose links: the audit floor is 24px
+ * on desktop and the touch target on coarse pointers. The hit padding keeps
+ * the row visually unchanged because the flex row centers the link box. */
+.action {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+}
+
 @media (max-width: 767px) {
   .row {
     gap: var(--dsw-space-3);
     padding: var(--dsw-space-3) 0;
+  }
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .action {
+    min-height: var(--dsw-touch-target);
   }
 }
