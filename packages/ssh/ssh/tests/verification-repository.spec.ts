@@ -111,3 +111,14 @@ it('limits the number of requested blobs and stops before the next batch if the 
   expect(spawn).toHaveBeenCalledTimes(2)
   expect(spawn.mock.calls[1]![0].stdio?.stdin).toEqual({ data: (blob + '\n').repeat(1024) })
 })
+
+it('withholds the caller\'s Git variables, so they cannot redirect the prepared repository', async () => {
+  vi.stubEnv('GIT_OBJECT_DIRECTORY', '/elsewhere')
+  try {
+    const { repo, spawn } = await fixture({ text: commit })
+    await expect(repo.head(signal)).resolves.toBe(commit)
+    const { env } = spawn.mock.calls[0]![0]
+    expect(env).toHaveProperty('GIT_OBJECT_DIRECTORY', undefined)
+    expect(env).toMatchObject({ GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' })
+  } finally { vi.unstubAllEnvs() }
+})

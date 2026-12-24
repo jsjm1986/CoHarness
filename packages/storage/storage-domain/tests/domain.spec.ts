@@ -211,6 +211,33 @@ describe('DomainFacility.open', () => {
     })
   })
 
+  it('moves an invalid record aside and opens without it when the backend can move documents', async () => {
+    const salvageSpec = defineDomain({
+      name: 'salvage',
+      version: 1,
+      invalidRecords: 'backup-and-skip',
+      tables: { items: domainTable<string, Item>(itemSchema) },
+    })
+    const pool = new MemoryMediaPool()
+    {
+      const { facility } = await harness({ pool })
+      const items = (await facility.open(salvageSpec)).table('items')
+      await items.put('bad', { label: 'x', count: 2 })
+      await items.put('good', { label: 'y', count: 3 })
+    }
+    pool.media.get('salvage')!.tables.get('items')!.set('bad', { label: 'x', count: 'NaN' })
+    const { facility, backend, ctx } = await harness({ pool })
+    const backupRecord = vi.fn(async (table: string, key: string) => `${table}/${key}.backup`)
+    const open = backend.kv.open.bind(backend.kv)
+    vi.spyOn(backend.kv, 'open').mockImplementation(async descriptor => Object.assign(await open(descriptor), { backupRecord }))
+    const logged = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    const items = (await facility.open(salvageSpec)).table('items')
+    expect(backupRecord).toHaveBeenCalledExactlyOnceWith('items', 'bad')
+    expect(items.get('bad')).toBeUndefined()
+    expect(items.get('good')).toEqual({ label: 'y', count: 3 })
+    expect(logged).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("moved to 'items/bad.backup' and treated as absent"))
+  })
+
   it('rejects a stored global that fails its schema with the global marker', async () => {
     const pool = new MemoryMediaPool()
     pool.versions.set('demo', 1)
@@ -251,6 +278,21 @@ describe('plugin apply', () => {
     disposeBackend()
     await vi.waitFor(() => { expect(ctx.get('storageDomain')).toBeUndefined() })
     await fiber.dispose()
+  })
+
+  it('closes its domains when a routed backend asks its consumers to drain', async () => {
+    const ctx = new Context()
+    await ctx.plugin(Storage)
+    const backend = new MemoryStorageBackend()
+    ctx.storage.backend.register('memory', backend)
+    ctx.provide(storageBackendServiceKey('memory'), backend)
+    await ctx.plugin({ name: 'storage-domain-drain-test', inject: ['storage'], apply: (scope: Context) => apply(scope, { backend: 'memory' }) })
+    try {
+      const domain = await ctx.storageDomain.open(bareSpec)
+      await ctx.storage.backend.drain(backend)
+      expect(ctx.storageDomain.get('bare')).toBeUndefined()
+      await expect(domain.table('rows').put('late', { label: 'x', count: 1 })).rejects.toMatchObject({ code: 'closed' })
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('waits for routed backends, then mounts one lifecycle-bound service and form', async () => {

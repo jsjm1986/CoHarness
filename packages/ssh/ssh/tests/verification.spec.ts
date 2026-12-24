@@ -165,6 +165,19 @@ describe.skipIf(process.platform === 'win32')('dedicated verification helper', (
     } finally { await host.close() }
   })
 
+  it('refuses to describe the repository when the sandbox probe is only partly enforced', async () => {
+    vi.spyOn(identities, 'readVerificationIdentity').mockResolvedValue(id)
+    const host = await createHelperHarness(false)
+    try {
+      await host.client.request('hello', { protocol: SSH_PROTOCOL_VERSION, workspace: host.root, leaseMs: 30_000, verificationId: id }, helloSchema)
+      vi.spyOn(LocalSandboxProvider.prototype, 'confine').mockResolvedValueOnce({
+        argv: ['fixture-probe'], enforcement: 'partial', denialSignatures: [], runnerFailureRules: [],
+      })
+      await expect(host.client.request('verification.describe', {}, descriptor)).rejects.toThrow('full sandbox enforcement')
+      await expect(host.client.request('verification.open', { commit: 'a'.repeat(40), changes }, z.null())).rejects.toThrow('Unexpected')
+    } finally { await host.close() }
+  })
+
   it('refuses partial enforcement even if the earlier sandbox probe succeeded', async () => {
     const host = await fixture()
     try {

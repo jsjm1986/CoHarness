@@ -326,6 +326,26 @@ describe('session.history projections block', () => {
     }
   })
 
+  it('previews the body of a message forwarded from another conversation without its sender header', async () => {
+    const { ctx, session } = await harness(true)
+    const registry = ctx.sessionProjections
+    registry.register(turnBoundaryProjectionDefinition)
+    try {
+      const rpcId = 'thread-message-MESSAGE-1'
+      const events = [
+        session.append('turn/start', { turn: 1 }),
+        session.append('user/message', createUserMessage({
+          content: [{ type: 'text', text: '【来自其他对话】sender' }, { type: 'text', text: 'forwarded body' }],
+          source: { kind: 'user', rpcId: RpcId(rpcId) },
+        }), { surfaceOp: 'append' }),
+      ]
+      const { historyContext } = withHistoryContext(registry.snapshot(session), events, registry.stateOf(session, 'turnBoundary'))
+      expect(historyContext?.prompt).toMatchObject({ text: 'forwarded body', rpcId })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('serves the unit value on the tail page with asOfSeq = last event seq', async () => {
     const { ctx, session } = await harness(true)
     ctx.sessionProjections.register(lastUserUnit())

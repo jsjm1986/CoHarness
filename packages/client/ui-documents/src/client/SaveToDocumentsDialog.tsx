@@ -86,7 +86,7 @@ export function SaveToDocumentsDialog({
         onClose={state.saving ? onCancelSave : onClose}
         title={t('save.title')}
         closeLabel={t('modal.close')}
-        className={hasScopes ? (css.dialogWide ?? '') : (css.dialogCompact ?? '')}
+        className={(hasScopes ? css.dialogWide : css.dialogCompact) as string}
         footer={(
           <div className={css.footer}>
             <Button
