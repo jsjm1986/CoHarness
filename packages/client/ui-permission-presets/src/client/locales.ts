@@ -58,6 +58,7 @@ export const accessZh = {
   'unavailable.admin-required': '仅管理员可选择完全权限。',
   'unavailable.auto-ineligible': '此账户没有 Auto 资格，请选择普通权限模式。',
 
+  'sharedLocked': '权限由分享人设置，协作人不能更改。',
   'preset.readOnly': '仅可查看',
   'preset.workspaceWrite': '工作区内修改',
   'preset.fullAccess': '完全权限',
@@ -73,6 +74,7 @@ export type PermissionAccessKey = keyof typeof accessZh
 
 /** English dictionary for the current-session popup gate. */
 export const accessEn = {
+  'sharedLocked': 'The sharer controls permissions; share recipients cannot change them.',
   'currentUnavailable': 'The selected mode is unavailable for this account. Choose a standard mode.',
   'unavailable.unverified': 'Account eligibility is unconfirmed. Reconnect and try again.',
   'unavailable.admin-required': 'Full access is available to administrators only.',

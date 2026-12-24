@@ -1,9 +1,11 @@
-/** Project-participant labels for user and steering Chat bubbles. */
+/** Project-participant and share-recipient labels for user and steering Chat bubbles. */
 
 /** Participant label projected from durable message source metadata. */
 export interface MessageSender {
   readonly name: string
   readonly admin: boolean
+  /** The author entered through a guest share link, so the name is self-declared. */
+  readonly guest: boolean
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -21,14 +23,20 @@ function trimmed(value: unknown): string | undefined {
 /**
  * Project a Chat sender label from durable `user/message` source metadata.
  * @param source - message source recorded on the conversation node.
- * @returns display name and admin flag, or undefined when absent.
+ * @returns display name with admin and guest flags, or undefined when absent.
  */
 export function messageSender(source: unknown): MessageSender | undefined {
   const participant = record(record(source)?.participant)
   if (participant === undefined) return undefined
+  // A share recipient acts under the sharer's account; the grant names the author.
+  const share = record(participant.share)
+  if (share !== undefined) {
+    const actor = trimmed(share.actorDisplayName)
+    return actor === undefined ? undefined : { name: actor, admin: false, guest: share.audience === 'guest' }
+  }
   const name = trimmed(participant.displayName) ?? trimmed(participant.username)
   if (name === undefined) return undefined
-  return { name, admin: participant.role === 'admin' }
+  return { name, admin: participant.role === 'admin', guest: false }
 }
 
 /**

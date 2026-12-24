@@ -138,7 +138,7 @@ import type { JobView as RegistryJobView } from '@deepseek-ai/dsh-jobs'
 // Type-only: resolves `ctx.get('sessionProjectionCache')` (the cold listing column).
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
 // Type-only edges: resolve the command-change stream and `ctx.get('skills')`.
-import type {} from '@deepseek-ai/dsh-commands'
+import { parseCommand } from '@deepseek-ai/dsh-commands'
 import {
   CollaborationError,
   collaborationCapabilities,
@@ -436,6 +436,12 @@ const SHARE_TYPERT_WRITE_ENDPOINTS: ReadonlySet<string> = new Set([
   'subagents/interruptByParent',
 ])
 
+/**
+ * Commands refused under any share: the sharer keeps the Session's sandbox and
+ * approval settings, like the model selection refused by `session.selectModel`.
+ */
+const SHARE_REFUSED_COMMANDS: ReadonlySet<string> = new Set(['permission'])
+
 /** Gateway request metadata needed by the proxy, independent of its HTTP transport implementation. */
 interface GatewayRequestPrincipalView {
   readonly claims: {
@@ -678,6 +684,12 @@ export async function authorizeTypertRemote(
     const isWrite = SHARE_TYPERT_WRITE_ENDPOINTS.has(payload.endpoint)
     const allowed = SHARE_TYPERT_READ_ENDPOINTS.has(payload.endpoint) || (share.mode === 'rw' && isWrite)
     if (!allowed) rejectTypertCollaboration(new CollaborationError('forbidden'), action)
+    if (payload.endpoint === 'commands/execute') {
+      const command = typeof payload.args.line === 'string' ? parseCommand(payload.args.line) : undefined
+      if (command !== undefined && SHARE_REFUSED_COMMANDS.has(command.name)) {
+        rejectTypertCollaboration(new CollaborationError('forbidden'), 'write')
+      }
+    }
     if (payload.endpoint === 'permissionPresets/catalog') return
     const reqArgs = typeof payload.args.request === 'object' && payload.args.request !== null && !Array.isArray(payload.args.request)
       ? payload.args.request as Record<string, unknown>
@@ -2653,6 +2665,14 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   /** Return the authenticated project participant recorded on a human message. */
   function projectParticipant(authority: CollaborationAuthority | undefined): CollaborationParticipant | undefined {
     return authority?.participant.scope.kind === 'project' ? authority.participant : undefined
+  }
+
+  /**
+   * Return the participant recorded on a human message: every project member,
+   * plus share recipients in personal scope, whose input is not the owner's.
+   */
+  function messageParticipant(authority: CollaborationAuthority | undefined): CollaborationParticipant | undefined {
+    return authority?.participant.share === undefined ? projectParticipant(authority) : authority.participant
   }
 
   async function timeAdmission<T>(observe: PromptAdmissionObserver | undefined, phase: PromptAdmissionPhase,
@@ -5999,10 +6019,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         if ('refused' in resolved) return resolved.refused
         const agent = resolved.agent
         // Request identity and optional browser zone ride the exact durable user message.
-        const participant = projectParticipant(authorized.authority)
+        const participant = messageParticipant(authorized.authority)
         const receipt = request.payload.durable === true && requestId !== undefined
           ? {
-            key: promptReceiptKey(sessionId, participant?.userId, requestId),
+            key: promptReceiptKey(sessionId, projectParticipant(authorized.authority)?.userId, requestId),
             digest: promptFingerprint(promptInputJson(mode, canonicalTimeZone ?? null, content)),
           }
           : undefined

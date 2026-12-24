@@ -139,6 +139,7 @@ export function apply(ctx: ClientContext): void {
     }
     const syncPolicy = (): void => {
       if (sessionShares.getSnapshot().isShareView) {
+        projectUiPolicy?.setAccountPermissions('shared')
         const shareContext = sessionShares.getSnapshot().shareContext
         if (shareContext !== undefined) {
           ctx.sessions.setBaseRuntimeTarget?.(shareContext.runtimeKind === 'project' && shareContext.projectId !== undefined

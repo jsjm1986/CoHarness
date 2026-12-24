@@ -18,6 +18,8 @@
 
 在 Web 前端，[packages/client/connection/src/client/identity-fence.ts](../../../../packages/client/connection/src/client/identity-fence.ts) 将 `dshShare` 透传至所有 `/api/*`、`/share/api/*`、WebSocket 与文件下载/上传 URL，并避免访客与指定账号因主身份不同触发刷新循环。对外分享中的侧栏会话行沿用普通行样式。[packages/client/ui-collaboration/src/client/](../../../../packages/client/ui-collaboration/src/client/) 注册了行尾/悬停/右键菜单标识、会话顶栏入口、输入框旁带一键撤销的单行提示、分享管理弹窗、`ScopeControl` 中的「他人分享给我的会话」入口以及带倒计时顶栏、只读输入框替代和到期遮罩的隔离外部视图。[gateway/admin-ui/src/pages/SessionSharesPage.tsx](../../../../gateway/admin-ui/src/pages/SessionSharesPage.tsx) 提供组织级策略治理与强制撤销能力。
 
+接收者以分享人的账号行事，因此作者身份和权限变更与访问权限分开处理。Host 会在个人和项目 scope 中，为接收者的每条消息记录分享授权；Chat、排队栏和项目归属提示据此显示接收者的名字，Chat 还会标明免登录链接的名字由访客自填。`commands/execute` 对所有分享拒绝 `/permission`，否则分享人的账号会替接收者授权更宽的沙箱；输入框把当前模式显示为锁定。分享人和 `rw` 接收者共用一个队列，可以编辑、删除或插话发送对方的排队消息，也可以停止对方的轮次。
+
 ## 备选方案
 
 **临时共享登录令牌或直接邀请加入项目。** 临时项目成员身份会暴露项目内全部公开会话、文档与工作区变更权限，且无法覆盖个人空间或免登录访客场景；独立的单会话限时授权配合 Gateway 与 Host 双层隔离更符合最小权限原则。

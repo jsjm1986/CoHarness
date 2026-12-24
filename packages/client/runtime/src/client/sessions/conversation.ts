@@ -384,6 +384,8 @@ export interface QueuedMessage {
   readonly preview: string
   /** Complete editable text, or null for attached documents or non-text blocks. */
   readonly text: string | null
+  /** Recorded human author, absent for the sole owner of a personal Session. */
+  readonly participant?: unknown
 }
 
 /** One image displayed by a local submission echo before durable admission. */

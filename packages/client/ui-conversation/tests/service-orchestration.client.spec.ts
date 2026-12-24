@@ -150,8 +150,10 @@ describe('ConversationController', () => {
       expect(b.shell.state.getSnapshot().draft).toBe('already here\n\nunfinished')
       expect(other.state.getSnapshot().draft).toBe('')
       const revoke = b.runtime.ctx.on('conversation/document-admission', () => 'deny')
-      expect(append('unavailable')).toBe(false)
+      // Refused documents do not make the text composer read-only.
+      expect(append('kept')).toBe(true)
       revoke()
+      b.shell.setDraft('')
       b.root.blocks.set(id, { reason: 'Read only' })
       expect(append('blocked')).toBe(false)
       b.root.blocks.set(id, undefined)

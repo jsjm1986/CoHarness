@@ -15,6 +15,7 @@ import {
 import type { MessageImageLoader } from '../contract/slots.ts'
 import type { QueueAction, QueueItemId, QueueRow } from '../contract/queue.ts'
 import { NS } from '../locales.ts'
+import { messageSender } from '../message-sender.ts'
 import css from './QueueDock.module.css'
 
 /** Queue operations injected by the session-scoped registration. */
@@ -180,6 +181,7 @@ export function QueueDock({ sessionId, useSession, updateQueue, appendToDraft, n
         <ul id={listId} className={css.list} hidden={!listVisible}>
           {listVisible && queue.map((row) => {
             const imageRefs = queueImageRefs(row.content)
+            const sender = messageSender(row)
             return (
               <li key={row.id} className={css.row}>
                 {/* Single-item strip has no count header, so the row itself carries the queue glyph. */}
@@ -196,6 +198,7 @@ export function QueueDock({ sessionId, useSession, updateQueue, appendToDraft, n
                   )
                   : (
                     <>
+                      {sender !== undefined && <span className={css.sender} title={sender.name}>{sender.name}</span>}
                       {imageRefs.length > 0 && (
                         <span className={css.thumbs}>
                           {imageRefs.map((attachment, index) => (

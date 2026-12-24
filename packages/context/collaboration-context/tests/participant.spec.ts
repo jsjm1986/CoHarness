@@ -49,3 +49,14 @@ it('renders the public project fields and normalizes the transcript name', () =>
   expect(participantNoticeSummary({ ...participant, displayName: '  Alice\n  Chen  ' })).toBe('Message from Alice Chen')
   expect(participantNoticeSummary({ ...participant, displayName: ' \n ' })).toBe('Message from alice')
 })
+
+it('names the share recipient rather than the sharer whose account carries the request', () => {
+  const share = { shareId: 's', sessionId: 'x', mode: 'rw', expiresAt: 1, audience: 'guest', actorDisplayName: '外部访客' } as never
+  const guest = { ...participant, role: 'admin', share } as const
+  const parse = (text: string): unknown => JSON.parse(text.slice(text.indexOf('{')))
+  const project = { projectId: 9, projectName: 'Shared project', projectMode: 'rw' }
+  expect(parse(renderParticipantNotice(guest))).toEqual({ displayName: '外部访客', role: 'guest', sharedBy: 'Alice Chen', ...project })
+  expect(participantNoticeSummary(guest)).toBe('Message from 外部访客')
+  const named = { ...participant, share: { ...(share as object), audience: 'user', actorDisplayName: 'Zhou', actorUserId: 8 } as never }
+  expect(parse(renderParticipantNotice(named))).toEqual({ userId: 8, displayName: 'Zhou', role: 'user', sharedBy: 'Alice Chen', ...project })
+})

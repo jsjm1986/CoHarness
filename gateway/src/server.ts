@@ -1761,10 +1761,12 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         guestName = form.get('guestName') ?? undefined
       }
       if (info.audience === 'guest') {
+        const visitorName = guestName === undefined || guestName.trim() === ''
+          ? language === 'zh' ? '外部访客' : 'External Guest' : guestName
         try {
           const redeemed = await deps.sessionShares.redeemGuest(rawToken, {
             ...(passcode === undefined ? {} : { passcode }),
-            ...(guestName === undefined ? {} : { guestName }),
+            guestName: visitorName,
             ip: clientIp(req),
             ...(typeof req.headers['user-agent'] === 'string' ? { userAgent: req.headers['user-agent'] } : {}),
           })

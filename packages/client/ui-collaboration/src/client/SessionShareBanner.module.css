@@ -40,6 +40,16 @@
 }
 
 /* External recipient persistent top strip */
+:global(html[data-dsh-share-view='true']) {
+  --dsh-share-bar-height: 40px;
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  :global(html[data-dsh-share-view='true']) {
+    --dsh-share-bar-height: calc(var(--dsw-touch-target) + 4px);
+  }
+}
+
 .externalBar {
   position: fixed;
   top: 0;
@@ -47,12 +57,11 @@
   right: 0;
   z-index: 40;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--dsw-space-2);
-  min-height: 40px;
-  padding: 6px var(--dsw-space-4);
+  height: var(--dsh-share-bar-height);
+  padding: 0 var(--dsw-space-4);
   box-sizing: border-box;
   border-bottom: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, var(--dsw-alias-border-l2));
   background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, var(--dsw-alias-bg-raised));
@@ -72,7 +81,6 @@
 
 .externalInfo {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--dsw-space-2);
   min-width: 0;
@@ -80,6 +88,7 @@
 
 .externalBadge {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
@@ -96,10 +105,16 @@
 }
 
 .externalMeta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--dsw-alias-label-secondary);
 }
 
 .externalCountdown {
+  flex: none;
+  white-space: nowrap;
   color: var(--dsw-alias-state-warn-label);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -115,9 +130,9 @@
 /* Scope shell isolation strictly while viewing an external share link:
    the guest sees exactly the countdown bar plus the one shared conversation. */
 :global(html[data-dsh-share-view='true']) :global([data-app-frame]) {
-  /* The fixed .externalBar (40px) must never cover the conversation title bar;
+  /* The fixed .externalBar must never cover the conversation title bar;
      reserve its height on the whole shell grid rather than on the sidebar. */
-  padding-top: 40px;
+  padding-top: var(--dsh-share-bar-height);
   box-sizing: border-box;
   /* Collapse the shell to one column: auto-placement then seats the center
      column in the single track, and the hidden sidebar/details columns leave
@@ -128,12 +143,16 @@
 :global(html[data-dsh-share-view='true']) :global([data-sidebar-root]),
 :global(html[data-dsh-share-view='true']) :global([data-sidebar-column]),
 :global(html[data-dsh-share-view='true']) :global([data-details-column]),
-:global(html[data-dsh-share-view='true']) :global([data-sidebar-drawer-toggle]),
 :global(html[data-dsh-share-view='true']) :global([data-side='sidebar']),
 :global(html[data-dsh-share-view='true']) :global([data-side='details']),
 :global(html[data-dsh-share-view='true']) :global([role='navigation']),
 :global(html[data-dsh-share-view='true']) :global([data-row-key^='workspace:']) {
   display: none;
+}
+
+/* The compact title bar places its children by column; keep the toggle's cell. */
+:global(html[data-dsh-share-view='true']) :global([data-sidebar-drawer-toggle]) {
+  visibility: hidden;
 }
 
 .expiredBody {

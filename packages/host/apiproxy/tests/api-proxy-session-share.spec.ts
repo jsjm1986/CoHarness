@@ -174,6 +174,23 @@ describe('ApiProxy single-session share containment', () => {
     }
   })
 
+  it('records the share grant on a recipient message in a personal Session', async () => {
+    const fx = await createPersonalShareFixture('rw')
+    try {
+      const followup = vi.fn()
+      Object.assign(fx.ctx.agents.get(fx.sharedSession.id)!, { followup })
+      const sent = await fx.proxy.sessions.prompt(req({
+        sessionId: fx.sharedSession.id, mode: 'queue', content: [{ type: 'text', text: '访客消息' }],
+      }))
+      expect(sent.result).toMatchObject({ ok: true })
+      expect(followup.mock.calls).toMatchObject([[{
+        source: { kind: 'user', participant: { share: { actorDisplayName: '外部访客', audience: 'guest' } } },
+      }]])
+    } finally {
+      await fx.ctx.fiber.dispose()
+    }
+  })
+
   const typert = (endpoint: string, args: Record<string, unknown>) => {
     const [namespace, method] = endpoint.split('/') as [string, string]
     return { endpoint, service: namespace, namespace, method, args }
@@ -199,6 +216,12 @@ describe('ApiProxy single-session share containment', () => {
     const rwFx = await createPersonalShareFixture('rw')
     try {
       await expect(authorizeTypertRemote(rwFx.ctx, typert('commands/execute', { sessionId: rwFx.sharedSession.id }))).resolves.toBeUndefined()
+
+      for (const line of ['/permission danger-full-access', '/permission read-only', '/permission']) {
+        await expect(authorizeTypertRemote(rwFx.ctx, typert('commands/execute', { agentId: rwFx.sharedSession.id, line })), line)
+          .rejects.toBeInstanceOf(TypertLookupFailure)
+      }
+      await expect(authorizeTypertRemote(rwFx.ctx, typert('commands/execute', { agentId: rwFx.sharedSession.id, line: '/compact' }))).resolves.toBeUndefined()
 
       await expect(authorizeTypertRemote(rwFx.ctx, typert('terminal/create', { sessionId: rwFx.sharedSession.id }))).rejects.toBeInstanceOf(TypertLookupFailure)
     } finally {

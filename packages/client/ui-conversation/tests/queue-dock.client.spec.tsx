@@ -154,6 +154,18 @@ describe('QueueDock', () => {
     expect(view.container.querySelector('[data-submission-echo]')).toBeNull()
   })
 
+  it('names the author of each attributed row', () => {
+    const participant = { userId: 7, username: 'lin', displayName: 'Lin', role: 'user' }
+    const snap = snapshotWith([
+      { ...row('own', '分享人消息'), participant },
+      { ...row('guest', '访客消息'), participant: { ...participant, share: { audience: 'guest', actorDisplayName: '外部访客' } } },
+      row('plain', '无署名'),
+    ])
+    const view = render(<QueueDock {...kitFor(snap)} useSession={liveSession(snap).useSession} />)
+    fireEvent.click(view.getByRole('button', { name: /3/ }))
+    expect(view.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Lin分享人消息', '外部访客访客消息', '无署名'])
+  })
+
   it('leaves pending steering to the conversation flow', () => {
     const steering = { ...row('s-1', 'interrupt'), placement: 'steering' as const }
     const snap = snapshotWith([steering])

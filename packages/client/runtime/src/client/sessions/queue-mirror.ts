@@ -51,6 +51,7 @@ export class SessionQueueMirror {
    */
   replace(items: QueueItems): void {
     this.current = items.map((item) => {
+      const { source } = item.message
       const forwarded = threadMessageKind(item, item.message.content) !== undefined
       return {
         id: item.id,
@@ -60,6 +61,7 @@ export class SessionQueueMirror {
         content: item.message.content,
         preview: previewOf(forwarded ? item.message.content.slice(1) : item.message.content),
         text: forwarded ? null : textOf(item.message),
+        ...(source.kind === 'user' && 'participant' in source ? { participant: source.participant } : {}),
       }
     })
   }

@@ -67,7 +67,9 @@ export interface PermissionSelectProps {
   onOpenSettings?: (section: 'model' | 'reasoning' | 'permission') => void
 }
 
-export function PermissionSelect({ value, catalog, availability, locked, command, t, presentation = 'trigger', onOpenSettings }: PermissionSelectProps) {
+export function PermissionSelect({ value, catalog, availability, locked: composerLocked, command, t, presentation = 'trigger', onOpenSettings }: PermissionSelectProps) {
+  const shared = availability === 'shared'
+  const locked = composerLocked || shared
   const [pick, setPick] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [confirmation, setConfirmation] = useState<string | null>(null)
@@ -140,7 +142,7 @@ export function PermissionSelect({ value, catalog, availability, locked, command
   const currentUnavailable = permissionUnavailableReason(value.currentValue, availability)
   const modeLabel = current === undefined ? displayName(currentValue) : optionLabel(current, t)
   const currentLabel = currentUnavailable === undefined ? modeLabel : `${modeLabel} · ${t('access.unavailableLabel')}`
-  const notice = currentUnavailable === undefined ? null : (
+  const notice = shared ? <span className={css.unavailable} role="status">{t('access.sharedLocked')}</span> : currentUnavailable === undefined ? null : (
     <span className={css.unavailable} role="status">
       {t('access.currentUnavailable', { name: modeLabel })} {t(`access.unavailable.${currentUnavailable}`)}
     </span>
@@ -207,7 +209,7 @@ export function PermissionSelect({ value, catalog, availability, locked, command
             type="button"
             className={css.trigger}
             aria-label={t('input.accessMode', { name: currentLabel })}
-            title={currentUnavailable === undefined ? current?.description
+            title={shared ? t('access.sharedLocked') : currentUnavailable === undefined ? current?.description
               : `${t('access.currentUnavailable', { name: modeLabel })} ${t(`access.unavailable.${currentUnavailable}`)}`}
             disabled={locked || busy}
             onClick={(event) => {

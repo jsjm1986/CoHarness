@@ -300,6 +300,16 @@ describe('ui-permission browser plugin', () => {
     await injected!.select('read-only')
   })
 
+  it('lists every mode as locked for a share recipient', async () => {
+    const b = await bench()
+    b.values.set(sid('s1'), SELECT)
+    b.qualify('shared')
+    const options = await b.decoration()!.ui.options({ sessionId: sid('s1') }, new AbortController().signal)
+    expect(options.length).toBeGreaterThan(0)
+    for (const option of options) expect(option).toMatchObject({ disabled: true, detail: accessEn['sharedLocked'] })
+    expect(options.every(option => option.confirmation === undefined)).toBe(true)
+  })
+
   it('availability follows the projection key; options mark the current value active and exclude custom', async () => {
     const b = await bench()
     const c = b.decoration()!

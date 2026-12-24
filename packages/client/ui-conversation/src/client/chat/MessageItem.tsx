@@ -194,6 +194,7 @@ function UserStyleBubble({
           <div className={css.sender} data-message-sender>
             <span className={css.senderName}>{sender.name}</span>
             {sender.admin && <span className={css.senderRole}>{t('participant.admin')}</span>}
+            {sender.guest && <span className={css.senderRole}>{t('participant.guest')}</span>}
           </div>
         )}
         {renderMessageImages({ images, align: 'end' })}

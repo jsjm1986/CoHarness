@@ -13,21 +13,28 @@ const participant = {
 
 describe('messageSender', () => {
   it('reads the display name from a project user source', () => {
-    expect(messageSender({ kind: 'user', participant })).toEqual({ name: 'Lin', admin: false })
+    expect(messageSender({ kind: 'user', participant })).toEqual({ name: 'Lin', admin: false, guest: false })
   })
 
   it('marks an administrator sender', () => {
     expect(messageSender({
       kind: 'user',
       participant: { ...participant, role: 'admin' },
-    })).toEqual({ name: 'Lin', admin: true })
+    })).toEqual({ name: 'Lin', admin: true, guest: false })
   })
 
   it('falls back to username when the display name is blank', () => {
     expect(messageSender({
       kind: 'user',
       participant: { ...participant, displayName: '   ' },
-    })).toEqual({ name: 'lin', admin: false })
+    })).toEqual({ name: 'lin', admin: false, guest: false })
+  })
+
+  it('names the share recipient instead of the sharer', () => {
+    const sent = (share: object) => messageSender({ kind: 'user', participant: { ...participant, role: 'admin', share } })
+    expect(sent({ audience: 'guest', actorDisplayName: '外部访客' })).toEqual({ name: '外部访客', admin: false, guest: true })
+    expect(sent({ audience: 'user', actorDisplayName: 'Zhou' })).toEqual({ name: 'Zhou', admin: false, guest: false })
+    expect(sent({ audience: 'guest', actorDisplayName: ' ' })).toBeUndefined()
   })
 
   it('returns undefined without a readable participant name', () => {

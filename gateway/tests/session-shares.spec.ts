@@ -521,6 +521,15 @@ describe('Gateway server and admin-api session sharing routes', () => {
       const location = redeemed.headers.get('location') ?? ''
       expect(location).toContain(`dshShare=${SHARE_ID}`)
       expect(location).not.toContain('dshs_')
+      for (const [language, name] of [['zh', '外部访客'], ['en', 'External Guest']] as const) {
+        await fetch(`${fx.baseUrl}/s/dshs_guest_token_1234567890123456789012/redeem`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://127.0.0.1', cookie: `hgw_lang=${language}` },
+          body: 'passcode=goodpass&guestName=+',
+          redirect: 'manual',
+        })
+        expect(fx.sessionShares.redeemGuest).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ guestName: name }))
+      }
       const cookie = redeemed.headers.get('set-cookie') ?? ''
       expect(cookie).toContain(`${SHARE_COOKIE}=guest_cookie_token_123`)
       expect(cookie).toContain('HttpOnly')

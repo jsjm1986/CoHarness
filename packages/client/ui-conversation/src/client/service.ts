@@ -414,7 +414,7 @@ export class ConversationController extends Service implements IConversation {
       if (current?.ctx !== binding.ctx || current.session !== binding.session || owner() !== captured
         || sessions.runtimeIdentityFor?.(sessionId)?.nodeId !== nodeId
         || sessions.list.getSnapshot().byId[sessionId]?.executionRestriction === 'recovery-read-only'
-        || !this.canAttachDocument(sessionId)) return false
+        || !this.acceptsInput(sessionId)) return false
       const shell = this.input.for(binding.ctx)
       const draft = shell.state.getSnapshot().draft
       const next = draft === '' ? text : draft + '\n\n' + text
@@ -429,8 +429,12 @@ export class ConversationController extends Service implements IConversation {
    * @returns Whether an attachment or recovered text can be inserted.
    */
   canAttachDocument(sessionId: SessionId): boolean {
+    return this.ctx.bail('conversation/document-admission', sessionId) !== 'deny' && this.acceptsInput(sessionId)
+  }
+
+  /** Whether the live composer can take new draft content, independent of document permission. */
+  private acceptsInput(sessionId: SessionId): boolean {
     if (this.disposed) return false
-    if (this.ctx.bail('conversation/document-admission', sessionId) === 'deny') return false
     const sessions = this.ctx.get('sessions')
     const binding = sessions?.binding(sessionId)
     if (binding === undefined || binding.session.getSnapshot().removed

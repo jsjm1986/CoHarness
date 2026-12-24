@@ -67,11 +67,11 @@ function optionsOf(
       return {
         id: option.value,
         label: localizedPermissionPreset(option.value, option.name, key => t(key)),
-        ...(reason === undefined
+        ...(availability === 'shared' ? { disabled: true, detail: t('sharedLocked') } : reason === undefined
           ? option.description === undefined ? {} : { detail: option.description }
           : { disabled: true, detail: `${option.value === value.currentValue ? `${t('currentUnavailable')} ` : ''}${t(`unavailable.${reason}`)}` }),
         ...(option.value === value.currentValue ? { active: true } : {}),
-        ...(option.value === FULL_ACCESS_PRESET && reason === undefined
+        ...(option.value === FULL_ACCESS_PRESET && reason === undefined && availability !== 'shared'
           ? {
             confirmation: {
               title: t('confirm.title'),
@@ -101,6 +101,7 @@ export function apply(ctx: ClientContext): void {
     const disposers = [
       ctx.locale.register(ACCESS_NS, 'zh', {
         'currentUnavailable': accessZh['currentUnavailable'],
+        'sharedLocked': accessZh['sharedLocked'],
         'unavailable.unverified': accessZh['unavailable.unverified'],
         'unavailable.admin-required': accessZh['unavailable.admin-required'],
         'unavailable.auto-ineligible': accessZh['unavailable.auto-ineligible'],
@@ -115,6 +116,7 @@ export function apply(ctx: ClientContext): void {
       }),
       ctx.locale.register(ACCESS_NS, 'en', {
         'currentUnavailable': accessEn['currentUnavailable'],
+        'sharedLocked': accessEn['sharedLocked'],
         'unavailable.unverified': accessEn['unavailable.unverified'],
         'unavailable.admin-required': accessEn['unavailable.admin-required'],
         'unavailable.auto-ineligible': accessEn['unavailable.auto-ineligible'],

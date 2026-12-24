@@ -741,7 +741,8 @@ export class SubagentRuntime extends TypertRemoteService {
         { parentSessionId },
       )
     }
-    const participant = authority?.participant.scope.kind === 'project' ? authority.participant : undefined
+    const participant = authority?.participant.scope.kind === 'project' || authority?.participant.share !== undefined
+      ? authority.participant : undefined
     const source: BrowserPromptSource = {
       kind: 'user',
       rpcId: request.requestId,
