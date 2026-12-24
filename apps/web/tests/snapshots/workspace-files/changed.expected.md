@@ -1,6 +1,12 @@
 - region "notes.txt":
   - button "Close preview"
   - button "Reload"
+  - button "Download":
+    - img
+    - text: Download
+  - button "Save to My Documents":
+    - img
+    - text: Save to My Documents
   - button "Previous page" [disabled]
   - button "Next page" [disabled]
   - status: This file changed. Reload to see its current content.

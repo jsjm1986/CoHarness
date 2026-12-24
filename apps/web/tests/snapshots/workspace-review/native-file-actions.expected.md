@@ -5,12 +5,34 @@
   - menuitem "Open a copy in Fixture Editor (default)":
     - img
     - text: Open a copy in Fixture Editor (default)
+  - separator
+  - menuitem "Download file":
+    - img
+    - text: Download file
+  - menuitem "Save to My Documents":
+    - img
+    - text: Save to My Documents
+  - menuitem "Copy workspace path":
+    - img
+    - text: Copy workspace path
   - menuitem "Open original file’s folder":
     - img
     - text: Open original file’s folder
 - region "review.txt":
   - button "Close preview"
   - button "Reload"
+  - button "Download":
+    - img
+    - text: Download
+  - button "Save to My Documents":
+    - img
+    - text: Save to My Documents
+  - button "Download":
+    - img
+    - text: Download
+  - button "Save to My Documents":
+    - img
+    - text: Save to My Documents
   - button "Open a copy in the default app"
   - button "Locate original in file manager"
   - text: Binary content (Base64) AAECAw==

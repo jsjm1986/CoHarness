@@ -33,6 +33,10 @@
 - paragraph: SEARCH_DONE
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":

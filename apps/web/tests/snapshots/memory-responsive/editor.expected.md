@@ -3,6 +3,8 @@
 - textbox "Search memory"
 - button "Refresh":
   - img
+- button "Export memory":
+  - img
 - button "New":
   - img
 - heading "New memory" [level=2]

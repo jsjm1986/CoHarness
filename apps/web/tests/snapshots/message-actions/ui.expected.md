@@ -36,6 +36,10 @@
 - button "b.txt"
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation" [disabled]:
   - img
 - text: Available only on the last message of a completed turn
@@ -52,6 +56,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: DONE
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img

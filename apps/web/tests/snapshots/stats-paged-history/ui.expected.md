@@ -46,6 +46,10 @@
 - paragraph: r1
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -61,6 +65,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r2
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -78,6 +86,10 @@
 - paragraph: r3
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -93,6 +105,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r4
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -110,6 +126,10 @@
 - paragraph: r5
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -125,6 +145,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r6
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -142,6 +166,10 @@
 - paragraph: r7
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -157,6 +185,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r8
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -174,6 +206,10 @@
 - paragraph: r9
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -189,6 +225,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r10
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -206,6 +246,10 @@
 - paragraph: r11
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -221,6 +265,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r12
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -238,6 +286,10 @@
 - paragraph: r13
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -253,6 +305,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r14
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -270,6 +326,10 @@
 - paragraph: r15
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -285,6 +345,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r16
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -302,6 +366,10 @@
 - paragraph: r17
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -317,6 +385,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r18
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -334,6 +406,10 @@
 - paragraph: r19
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -349,6 +425,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r20
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -366,6 +446,10 @@
 - paragraph: r21
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -381,6 +465,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r22
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -398,6 +486,10 @@
 - paragraph: r23
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -413,6 +505,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r24
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -430,6 +526,10 @@
 - paragraph: r25
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -445,6 +545,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r26
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -462,6 +566,10 @@
 - paragraph: r27
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -477,6 +585,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: r28
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img

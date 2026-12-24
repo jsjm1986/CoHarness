@@ -1,4 +1,6 @@
 - text: "{{cwd}}"
+- button "Upload file to workspace":
+  - img
 - button "Reload":
   - img
 - list:
@@ -19,3 +21,5 @@
     - list:
       - listitem:
         - button "restored.txt"
+        - button "More actions for restored.txt":
+          - img

@@ -1,1 +1,1 @@
-- alert: This workbook exceeds the preview size limit. Open it in a spreadsheet app or preview a smaller copy.
+- alert: This workbook exceeds the preview size limit. Download it to open in a spreadsheet app, or preview a smaller copy.

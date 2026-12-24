@@ -1,3 +1,5 @@
+- button "Download (.md)"
+- button "Save to My Documents"
 - button "Edit memory"
 - text: Delete this memory? This cannot be undone.
 - button "Delete"

@@ -18,7 +18,14 @@
 - button "Copy":
   - img
 - code: "{ \"meta\": { \"name\": \"snapshot-flow\", \"description\": \"one child for the snapshot\" }, \"script\": \"\\nphase('Run')\\nconst reply = await agent('Reply with exactly the word WF_CHILD_OK and nothing else.')\\nreturn { reply }\\n\" }"
-- text: Output Recorded result
+- text: Output
+- button "Download output":
+  - img
+  - text: Download output
+- button "Save to My Documents":
+  - img
+  - text: Save to My Documents
+- text: Recorded result
 - list:
   - listitem:
     - text: snapshot-flow Completed

@@ -8,6 +8,12 @@
   - img
 - button "Open review.txt in sidebar":
   - img
+- button "Download current file":
+  - img
+- button "Save to My Documents":
+  - img
+- button "Download patch (.diff)":
+  - img
 - button "Open a copy of review.txt in the default app":
   - img
 - tooltip "Could not open. Click to retry."
@@ -23,6 +29,12 @@
 - button "Line wrap":
   - img
 - button "Open review.txt in sidebar":
+  - img
+- button "Download current file":
+  - img
+- button "Save to My Documents":
+  - img
+- button "Download patch (.diff)":
   - img
 - button "Open a copy of review.txt in the default app":
   - img

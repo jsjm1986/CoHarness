@@ -16,6 +16,10 @@
 - button "Review threads, 2 in total": Threads 2
 - progressbar "Viewed files": 0 / 1 viewed
 - text: +2 −1
+- button "Download patch (.patch)":
+  - img
+- button "Save patch to My Documents":
+  - img
 - button "Refresh changes":
   - img
 - button "Collapse all files":

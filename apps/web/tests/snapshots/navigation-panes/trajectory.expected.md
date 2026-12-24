@@ -2,6 +2,8 @@
   - button "Use actual duration": Duration
   - button "Collapse turns": Turns
   - button "Collapse calls": Calls
+  - button "Export JSON"
+  - button "Save to My Documents"
   - img
   - searchbox "Search trajectory"
 - region "Trajectory timeline":

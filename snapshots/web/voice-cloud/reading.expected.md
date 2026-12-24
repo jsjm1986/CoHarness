@@ -1,6 +1,14 @@
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Stop reading"
+- button "Download audio (.wav)":
+  - img
+- button "Save audio to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":

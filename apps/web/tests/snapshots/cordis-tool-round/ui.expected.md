@@ -28,6 +28,10 @@
 - paragraph: CORDIS_UI_READY
 - button "Copy":
   - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
+  - img
 - button "Branch into a new conversation":
   - img
 - group "Turn time and speed":
@@ -43,6 +47,10 @@
 - "button \"Completed in {{duration}}\" [disabled]"
 - paragraph: The Cordis Plugin is running.
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img
@@ -61,6 +69,10 @@
   - img
 - paragraph: CORDIS_UI_DONE
 - button "Copy":
+  - img
+- button "Download Markdown":
+  - img
+- button "Save to My Documents":
   - img
 - button "Branch into a new conversation":
   - img

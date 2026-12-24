@@ -1,6 +1,15 @@
 - region "guide.md":
   - button "Close preview"
   - button "Reload"
+  - button "Download":
+    - img
+    - text: Download
+  - button "Save to My Documents":
+    - img
+    - text: Save to My Documents
+  - button "Copy Markdown":
+    - img
+    - text: Copy Markdown
   - term: name
   - definition: guide
   - term: description

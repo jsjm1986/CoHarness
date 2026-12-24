@@ -18,7 +18,14 @@
 - button "Copy":
   - img
 - code: "{ \"job_id\": \"a3a14aae-b8f1-4068-93ce-16ea38595a07\", \"wait\": true }"
-- text: Output Recorded result
+- text: Output
+- button "Download output":
+  - img
+  - text: Download output
+- button "Save to My Documents":
+  - img
+  - text: Save to My Documents
+- text: Recorded result
 - list:
   - listitem:
     - text: a3a14aae-b8f1-4068-93ce-16ea38595a07 Failed

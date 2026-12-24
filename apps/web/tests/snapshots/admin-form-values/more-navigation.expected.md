@@ -7,6 +7,8 @@
       - /url: /admin/documents
     - link "归档":
       - /url: /admin/archives
+    - link "会话分享":
+      - /url: /admin/session-shares
     - link "终端":
       - /url: /admin/terminals
     - link "SSH":
