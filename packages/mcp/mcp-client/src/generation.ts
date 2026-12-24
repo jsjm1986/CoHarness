@@ -132,9 +132,8 @@ const SESSION_REJECTION = /session|not initialized/i
  */
 export function sessionRejected(error: unknown): boolean {
   if (!(error instanceof SdkHttpError) || error.code !== SdkErrorCode.ClientHttpNotImplemented) return false
-  if (error.status === 404) return true
   const body = error.data.text
-  return error.status === 400 && typeof body === 'string' && SESSION_REJECTION.test(body)
+  return error.status === 404 || (error.status === 400 && typeof body === 'string' && SESSION_REJECTION.test(body))
 }
 
 /**

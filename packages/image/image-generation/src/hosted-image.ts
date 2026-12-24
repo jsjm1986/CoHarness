@@ -80,17 +80,19 @@ export async function downloadImage(
     + 'If this computer uses a proxy tool, let it connect to that host.', 'IMAGE_DOWNLOAD_FAILED', { cause: failure })
 }
 
+/** Read a successful reply; any other status becomes the failure's reason. */
+async function readImage(response: Parameters<typeof readWebResponseBytes>[0], limit: number): Promise<Uint8Array> {
+  if (response.ok) return await readWebResponseBytes(response, limit)
+  await response.body?.cancel()
+  throw new Error(`HTTP ${String(response.status)}`)
+}
+
 /** One download attempt. */
 async function fetchImage(url: URL, sameOrigin: boolean, limit: number, signal: AbortSignal): Promise<Uint8Array> {
   const request = sameOrigin
     ? { response: await fetch(url, { redirect: 'error', signal }), close: () => Promise.resolve() }
     : await requestPublicWeb(url, { accept: 'image/*' }, signal, url.protocol === 'https:' ? { resolve: resolveThroughProxyTool } : {})
-  const { response } = request
   try {
-    if (!response.ok) {
-      await response.body?.cancel()
-      throw new Error(`HTTP ${String(response.status)}`)
-    }
-    return await readWebResponseBytes(response, limit)
+    return await readImage(request.response, limit)
   } finally { await request.close() }
 }
