@@ -28,7 +28,7 @@ describe('gen-tool-catalog collectToolCatalog', () => {
     expect(names).toEqual([
       'ask_user_question', 'bash', 'bash', 'cordis_inspect', 'cordis_inspect_self',
       'create_goal', 'document_convert', 'document_recalculate', 'document_render', 'edit', 'enter_worktree',
-      'exit_plan_mode', 'exit_worktree', 'get_goal', 'glob', 'grep',
+      'exit_plan_mode', 'exit_worktree', 'generate_image', 'get_goal', 'glob', 'grep',
       'interrupt_agent', 'job_kill', 'job_list', 'job_output',
       'list_agents', 'list_mcp_resource_templates', 'list_mcp_resources',
       'list_subagent_models', 'load_workspace_dependencies', 'lsp', 'memory_delete', 'memory_read',

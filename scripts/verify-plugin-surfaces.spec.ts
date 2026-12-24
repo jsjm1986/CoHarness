@@ -32,7 +32,7 @@ describe('verify-plugin-surfaces', () => {
       '@deepseek-ai/dsh-model-governance',
       '@deepseek-ai/dsh-steward-tools',
     ])
-    expect(facts.dynamicClientPackages).toHaveLength(77)
+    expect(facts.dynamicClientPackages).toHaveLength(79)
     expect(facts.dynamicClientPackages).toContain('@deepseek-ai/dsh-client-ui-thread-messaging')
     expect(facts.dynamicClientPackages).toContain('@deepseek-ai/dsh-experimental-client-ui-sidechat')
     expect(facts.dynamicClientPackages).toContain('@deepseek-ai/dsh-experimental-client-ui-read-aloud')

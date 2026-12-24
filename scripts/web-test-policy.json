@@ -421,6 +421,7 @@
   "experimental/session-inspector": "workbench",
   "goal/goal": "conversation",
   "host/plugin-inventory": "settings",
+  "image/image-generation": "conversation",
   "interaction/permission-presets": "settings",
   "llm/token-meter": "conversation",
   "memory/memory": [
