@@ -4348,7 +4348,6 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '',
     declaredBy: 'an entry in \'sidebar.workspaces\' (client-ui-workspace), so it exists while that entry is mounted',
     occupants: [
-      'client-ui-collaboration SessionShareRowLeading id \'collaboration-external-share-leading\'',
       'client-ui-schedule SessionScheduleMark id \'schedule-mark\'',
     ],
     replaceRisk: 'none',
