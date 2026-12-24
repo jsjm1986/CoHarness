@@ -29,7 +29,8 @@ async function exchange(
       const parts: Buffer[] = []
       for await (const part of request as AsyncIterable<Buffer>) parts.push(part)
       const text = Buffer.concat(parts).toString()
-      received.push({ method: request.method!, path: request.url!, headers: request.headers, json: text.startsWith('{') ? JSON.parse(text) as unknown : text })
+      const body: unknown = text.startsWith('{') ? JSON.parse(text) : text
+      received.push({ method: request.method!, path: request.url!, headers: request.headers, json: body })
       const reply = queue.shift() ?? { status: 500, json: { message: 'no scripted reply' } }
       response.writeHead(reply.status ?? 200, { 'content-type': 'application/json' })
       response.end(JSON.stringify(reply.json))

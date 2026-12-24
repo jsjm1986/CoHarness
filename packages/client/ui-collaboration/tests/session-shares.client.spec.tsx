@@ -278,7 +278,7 @@ describe('session-shares-client helpers and store', () => {
     const fetcher = vi.fn<typeof fetch>(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       seen.push(url)
-      if (init?.body !== undefined) bodies.push(JSON.parse(String(init.body)))
+      if (typeof init?.body === 'string') bodies.push(JSON.parse(init.body))
       if (url.includes('sessionId=')) {
         return Response.json({ policy, items: [] })
       }
@@ -544,7 +544,7 @@ function fakeSessions(initial: { byId?: Record<string, unknown>; current?: Sessi
 } {
   let snapshot = {
     byId: { ...(initial.byId ?? {}) },
-    current: initial.current as SessionId | undefined,
+    current: initial.current,
   }
   const listeners = new Set<() => void>()
   const openCalls: SessionId[] = []
