@@ -170,7 +170,7 @@ function readManifest(rel: string): Manifest {
 export function manifestPatterns(rootMembers: readonly string[]): string[] {
   return [
     'package.json',
-    ...rootMembers.map(member => `${member}/package.json`),
+    ...rootMembers.filter(member => !member.startsWith('!')).map(member => `${member}/package.json`),
     // The demo leaves join the workspace through `examples/package.json`, so
     // their own manifests are members of nothing and no glob above reaches them.
     'examples/*/package.json',
@@ -194,12 +194,23 @@ function workspaceMembers(rel: string): string[] {
  * would silently push dev-area manifests into the runtime tier.
  */
 function loadWorkspaceManifests(): { manifests: Map<string, Manifest>; names: Set<string> } {
-  const patterns = manifestPatterns(workspaceMembers('pnpm-workspace.yaml'))
+  const members = workspaceMembers('pnpm-workspace.yaml')
+  const patterns = manifestPatterns(members)
+  // Workspace negations (`!apps/desktop-shell`) withdraw a tree from the workspace, so
+  // its manifests are as absent here as they are from the lockfile: a positive glob like
+  // `apps/*` still reaches them textually, and without this filter the scan would demand
+  // store metadata for packages the monorepo install never carries.
+  const exclusions = members
+    .filter(member => member.startsWith('!'))
+    .map(member => new RegExp(`^${member.slice(1).split('/').map(segment =>
+      segment.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/]*'),
+    ).join('/')}(?:/|$)`))
   const manifests = new Map<string, Manifest>()
   const names = new Set<string>()
   for (const pattern of patterns) {
     for (const path of globSync(pattern, { cwd: root })) {
       const normalized = path.replaceAll('\\', '/')
+      if (exclusions.some(exclusion => exclusion.test(normalized))) continue
       const manifest = readManifest(normalized)
       manifests.set(normalized, manifest)
       if (manifest.name !== undefined) names.add(manifest.name)
