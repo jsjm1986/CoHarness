@@ -81,7 +81,7 @@ export async function downloadImage(
 }
 
 /** Read a successful reply; any other status becomes the failure's reason. */
-async function readImage(response: Parameters<typeof readWebResponseBytes>[0], limit: number): Promise<Uint8Array> {
+async function readImage(response: Parameters<typeof readWebResponseBytes>[0] & Pick<Response, 'ok' | 'status'>, limit: number): Promise<Uint8Array> {
   if (response.ok) return await readWebResponseBytes(response, limit)
   await response.body?.cancel()
   throw new Error(`HTTP ${String(response.status)}`)
