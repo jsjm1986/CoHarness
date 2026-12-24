@@ -5,7 +5,7 @@ import type {
   ForgeBaseBranch, ForgeLens, ForgeLensFrame, ForgeLensId, ForgeLensInput, ForgeLocalDiff, ForgeLocalScope,
 } from '../src/index.ts'
 import { lensVersion } from '../src/lens-version.ts'
-import { bench, git, repository, scratch } from './harness.ts'
+import { MANY_GIT_PROCESSES_TIMEOUT_MS, bench, git, repository, scratch } from './harness.ts'
 import type { Bench } from './harness.ts'
 
 const cleanups: (() => Promise<void>)[] = []
@@ -91,7 +91,7 @@ describe('forgePanel local changes of a branch no worktree has checked out', () 
     // A remote-tracking branch is never checked out, so it too is read from its commits.
     const remote = await forgePanel.localDiff(opened.session, whole('refs/remotes/origin/release'), signal)
     expect([paths(remote), remote.worktree]).toEqual([['topic.txt'], undefined])
-  })
+  }, MANY_GIT_PROCESSES_TIMEOUT_MS)
 
   it('has the branch scope alone', async () => {
     const { repo } = await project()
@@ -261,7 +261,7 @@ describe('forgePanel local changes of a branch a worktree has checked out', () =
     // the reads above report the directory they confirmed, in the spelling of the process.
     const own = await forgePanel.diffBases(opened.session, null, '', signal)
     expect(own.local).toEqual([{ ref: TOPIC, name: 'topic', worktree: tree.replaceAll('\\', '/') }])
-  })
+  }, MANY_GIT_PROCESSES_TIMEOUT_MS)
 
   it('reads the Session\'s own checkout when the head names its checked-out branch', async () => {
     const { repo } = await project()

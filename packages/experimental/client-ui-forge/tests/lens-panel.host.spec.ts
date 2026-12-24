@@ -8,7 +8,7 @@ import type {
   ForgeExtensionState, ForgeLens, ForgeLensFrame, ForgeLensId, ForgeLensInput, ForgeLensRequest, ForgeLensResult,
 } from '../src/index.ts'
 import { lensVersion } from '../src/lens-version.ts'
-import { bench, follow, git, hold, pullUrl, repository, scratch, shellTurn } from './harness.ts'
+import { MANY_GIT_PROCESSES_TIMEOUT_MS, bench, follow, git, hold, pullUrl, repository, scratch, shellTurn } from './harness.ts'
 import type { Bench } from './harness.ts'
 
 const cleanups: (() => Promise<void>)[] = []
@@ -181,7 +181,7 @@ describe('forgePanel lenses over local changes', () => {
       'tracked.txt old="staged\\n" new="working\\n"',
       'tracked.txt old="initial\\n" new="staged\\n"',
     ])
-  })
+  }, MANY_GIT_PROCESSES_TIMEOUT_MS)
 
   it('reads a renamed file\'s old side at its previous path and a deleted file\'s new side as missing', async () => {
     const repo = await project()

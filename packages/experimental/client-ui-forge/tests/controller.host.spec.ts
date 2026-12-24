@@ -13,7 +13,7 @@ import { GitOutputTooLarge } from '../src/git.ts'
 import { WORKTREE_RECORD } from '../src/worktree.ts'
 import { missingWorktree } from '../src/panel.ts'
 import {
-  bench, branches, commitAt, demo, follow, git, hold, notice, prompt, proposeStep, pullUrl,
+  MANY_GIT_PROCESSES_TIMEOUT_MS, bench, branches, commitAt, demo, follow, git, hold, notice, prompt, proposeStep, pullUrl,
   rejectionOf, repository, scratch, sendPrompt, shellTurn, snapshot, startStep, startTurn,
 } from './harness.ts'
 import type { Bench, BenchOptions, Follower } from './harness.ts'
@@ -64,18 +64,15 @@ const ready = (state: ForgePanelState): boolean => state.checkout.state === 'rea
 /** Text of a notice a plugin queues for the next step, as the approval service does after a policy change. */
 const POLICY_NOTICE = 'The user changed the approval policy from "ask the user for approval" to "never ask the user for approval".'
 
-/** Worktree facts of a Session without a worktree service, request, or creation, whose checkout can host a worktree. */
+/**
+ * Worktree facts of a Session without a worktree service, request, or creation, whose checkout can host a worktree.
+ * Working in a created worktree adds no blocker: the Session's writable root stays the source checkout, which holds
+ * both the worktree pool and the Git directory.
+ */
 const UNAVAILABLE = {
   editable: false, blocker: null, namePrefix: 'dsh-', request: null, created: null, creation: null, failure: null, missing: null,
   restoration: null, waiting: null,
 }
-
-/**
- * The same facts once the Session works in its worktree. Its root no longer contains the repository's Git
- * directory, which another worktree would have to write; the worktree service's linked-worktree grant covers that
- * directory except on Windows. The option that shows the blocker is hidden by then.
- */
-const IN_WORKTREE = { ...UNAVAILABLE, blocker: process.platform === 'win32' ? 'outside-writable-root' as const : null }
 
 /** Matches a generated branch name with the default prefix. */
 const GENERATED_BRANCH: unknown = expect.stringMatching(/^dsh-[0-9a-f]{8}$/)
@@ -576,7 +573,7 @@ describe('forgePanel local changes', () => {
     // The write is the only cause of the inspection that measures the restored file away.
     await expect(opened.ctx.forgePanel.localWrite(opened.session, { kind: 'restore', files: [tracked] }, signal)).resolves.toEqual({ undo: null })
     await expect(follower.until(state => state.local?.files.length === 1)).resolves.toMatchObject({ local: { files: [{ path: 'notes.md' }] } })
-  })
+  }, MANY_GIT_PROCESSES_TIMEOUT_MS)
 
   it('reports a deleted file whose path holds a directory by code', async () => {
     const { repo } = await project()
@@ -665,7 +662,7 @@ describe('forgePanel local changes', () => {
     await expect(lonely.ctx.forgePanel.localCommits(lonely.session, null, null, signal)).rejects.toMatchObject({ code: 'forgePanel/no-fork-point' })
     const outside = await open(await plain())
     await expect(outside.ctx.forgePanel.localCommits(outside.session, null, null, signal)).rejects.toMatchObject({ code: 'forgePanel/not-a-checkout' })
-  }, 60_000)
+  }, MANY_GIT_PROCESSES_TIMEOUT_MS)
 
   it('lists more refs than other Git output may print, up to maxDiffBytes', async () => {
     const { repo } = await project()
@@ -1235,7 +1232,7 @@ describe('forgePanel worktree requests', () => {
       repository: demo,
       readiness: { state: 'ready', message: null, signIn: null },
       changeRequests: [],
-      worktree: { ...IN_WORKTREE, request: { from: null, name: null }, created },
+      worktree: { ...UNAVAILABLE, request: { from: null, name: null }, created },
       local: { base: created?.baseCommit.slice(0, 7), files: [] },
     })
     expect(opened.provider.probes).toEqual(['fake.test'])
@@ -1391,7 +1388,7 @@ describe('forgePanel worktree creation while a message waits', () => {
     const waiting = { ...UNAVAILABLE, editable: true, request: { from: null, name: null }, waiting: 'creation' }
     expect(prepare.worktree).toEqual({ ...waiting, creation: { ...running, phase: 'prepare' } })
     expect(checkout.worktree).toEqual({ ...waiting, creation: { ...running, phase: 'checkout' } })
-    expect(moved.worktree).toEqual({ ...IN_WORKTREE, request: { from: null, name: null }, created })
+    expect(moved.worktree).toEqual({ ...UNAVAILABLE, request: { from: null, name: null }, created })
     expect(moved.checkout).toEqual({ state: 'ready', checkout: { root: created?.path, branch, linked: true, commit: COMMIT } })
     expect(created).toEqual({
       path: join(repo, '.agents', 'worktrees', ...branch.split('/')),
@@ -1703,11 +1700,11 @@ describe('forgePanel removed worktrees', () => {
     await opened.agent.whenIdle()
     const restored = await restoration
 
-    expect(missing.worktree).toEqual({ ...IN_WORKTREE, request: { from: null, name: null }, created, missing: { branchExists: true }, waiting: 'restoration' })
+    expect(missing.worktree).toEqual({ ...UNAVAILABLE, request: { from: null, name: null }, created, missing: { branchExists: true }, waiting: 'restoration' })
     expect(preparing.worktree).toMatchObject({ missing: { branchExists: true }, restoration: { phase: 'prepare' }, waiting: 'restoration' })
     expect(checkingOut.worktree.restoration).toEqual({ phase: 'checkout' })
     expect(restored).toMatchObject({ directory: created.path, checkout: { state: 'ready', checkout: { root: created.path, branch: created.branch } } })
-    expect(restored.worktree).toEqual({ ...IN_WORKTREE, request: { from: null, name: null }, created })
+    expect(restored.worktree).toEqual({ ...UNAVAILABLE, request: { from: null, name: null }, created })
     expect(await git(created.path, 'rev-parse', 'HEAD')).toBe(tip)
     expect(await readFile(join(created.path, 'later.txt'), 'utf8')).toBe('later.txt\n')
     expect(opened.ctx.workingDirectory.get(opened.session)).toBe(created.path)

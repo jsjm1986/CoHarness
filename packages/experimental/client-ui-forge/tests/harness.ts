@@ -38,6 +38,12 @@ import { CREATED_RECORD } from '@deepseek-ai/dsh-experimental-worktree'
 import { WORKTREE_RECORD } from '../src/worktree.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
+/**
+ * Budget of a case that starts dozens of Git processes in sequence. A coverage lane whose host is shared by every
+ * partition runs them more than ten times slower than an idle host does, past the lane's own 30 s case budget.
+ */
+export const MANY_GIT_PROCESSES_TIMEOUT_MS = 120_000
+
 const execute = promisify(execFile)
 
 function executableFile(path: string): boolean {
