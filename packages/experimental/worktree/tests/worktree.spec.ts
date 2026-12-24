@@ -68,7 +68,10 @@ describe('creating and entering retained worktrees', () => {
     const remote = await repo()
     await git(remote, 'commit', '--allow-empty', '-m', 'remote advance')
     await git(root, 'remote', 'add', 'team', root)
-    await git(root, 'remote', 'add', 'team/sub', remote)
+    // Current `git remote add` refuses a nested name while the configuration
+    // keeps meaning what it always did; write the legacy shape directly.
+    await git(root, 'config', 'remote.team/sub.url', remote)
+    await git(root, 'config', 'remote.team/sub.fetch', '+refs/heads/*:refs/remotes/team/sub/*')
     ctx = await harness(root)
     const agent = testAgent(ctx, root)
     for (const from of ['main', 'refs/remotes/other/main']) {
