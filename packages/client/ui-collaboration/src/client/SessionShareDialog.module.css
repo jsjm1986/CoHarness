@@ -310,8 +310,8 @@
 .error {
   padding: var(--dsw-space-2) var(--dsw-space-3);
   border-radius: var(--dsw-radius-md);
-  background: color-mix(in srgb, var(--dsw-alias-state-danger-primary) 12%, transparent);
-  color: var(--dsw-alias-state-danger-label, var(--dsw-alias-state-danger-primary));
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+  color: var(--dsw-alias-state-error-primary);
   font-size: 12px;
   line-height: 18px;
 }
@@ -406,13 +406,13 @@
 }
 
 .dangerButton {
-  border-color: color-mix(in srgb, var(--dsw-alias-state-danger-primary) 45%, transparent);
-  color: var(--dsw-alias-state-danger-label, var(--dsw-alias-state-danger-primary));
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent);
+  color: var(--dsw-alias-state-error-primary);
 }
 
 @media (hover: hover) {
   .dangerButton:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--dsw-alias-state-danger-primary) 10%, transparent);
+    background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
   }
 }
 

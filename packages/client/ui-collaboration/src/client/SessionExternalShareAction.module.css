@@ -56,6 +56,10 @@
 }
 
 @media (max-width: 639px) {
+  .trigger {
+    justify-content: center;
+  }
+
   .label {
     display: none;
   }
