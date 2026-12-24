@@ -52,6 +52,8 @@ interface GatewayPrincipalClaims {
   asset?: { method: 'GET' | 'HEAD'; path: string }
   /** Request step for an empty draft in the selected personal Runtime. */
   personalDraft?: 'prepare' | 'admit-input'
+  /** Single-session containment grant for time-bounded external sharing. */
+  share?: GatewayShareGrantClaims
 }
 ```
 
@@ -193,6 +195,8 @@ interface CollaborationParticipant {
       readonly mode: 'ro' | 'rw'
       readonly canManage?: boolean
     }
+  /** Present only for external time-bounded shared-session traffic. */
+  readonly share?: CollaborationShareGrant
 }
 ```
 

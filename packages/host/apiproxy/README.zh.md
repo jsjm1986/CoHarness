@@ -63,7 +63,7 @@ Host 为 `hostSessionLifecycle` 保存创建、恢复与 fork 句柄。永久清
 
 使用 `dsh-host-apiproxy` 作为共享 API 网关：零依赖、浏览器可导入的 TypeScript API 契约、一对 fetch 载体，以及每个 HTTP 载体包装的宿主侧 `ApiProxyService`（`ctx.apiProxy`）。其 `workspaceFiles.*` 方法在授权、包含性与版本防护下按公开界限提供会话相对文件读取。
 
-桌面状态返回经 Session 授权的 `DesktopStatus`：标注实时占用情况、对话的申请或排队阶段以及空闲过期时间的完整确认、`{ unavailableReason: 'headless' | 'disabled' }`，或表示没有环境限制且未配置政策的 `null`。提供方或环境元数据报告限制时，确认操作在进入部署政策或驱动前以 `desktop-unavailable` 拒绝。读取可用性之前仍先检查 Session 权限。
+桌面状态返回经 Session 授权的 `DesktopStatus`：标注实时占用、申请或排队阶段与空闲过期的完整确认、`{ unavailableReason: 'headless' | 'disabled' }`，或无限制与政策时的 `null`。提供方或环境限制会在进入部署政策或驱动前以 `desktop-unavailable` 拒绝确认。读取可用性之前仍先检查 Session 权限。
 
 ## 目录
 

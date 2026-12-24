@@ -61,7 +61,7 @@ The Host retains its create, resume and fork handles for `hostSessionLifecycle`.
 
 Use `dsh-host-apiproxy` as the shared API gateway: a zero-dependency TypeScript API contract importable from the browser, a fetch carrier pair, and the host-side `ApiProxyService` (`ctx.apiProxy`) that every HTTP carrier wraps. Its `workspaceFiles.*` methods serve session-relative file reads under authorization, containment, and version guards with advertised bounds.
 
-Desktop status returns the Session-authorized `DesktopStatus`: a full confirmation annotated with live occupancy, the conversation's application or queue phase, and the idle expiry, `{ unavailableReason: 'headless' | 'disabled' }`, or `null` when no limitation or policy is configured. A known provider or environment limitation rejects confirmation with `desktop-unavailable` before the deployment policy or driver runs. Session authorization precedes availability reads.
+Desktop status returns the Session-authorized `DesktopStatus`: full confirmation annotated with live occupancy, application or queue phase, and idle expiry, `{ unavailableReason: 'headless' | 'disabled' }`, or `null` without limitations or policy. Provider or environment limitations reject confirmation with `desktop-unavailable` before deployment policy or driver runs. Session authorization precedes availability reads.
 
 ## Table of Contents
 
