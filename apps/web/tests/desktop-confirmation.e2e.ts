@@ -51,7 +51,8 @@ describe('web e2e: explicit root desktop confirmation', () => {
           }
           expect(path).toBe('/internal/runtime/execution/desktop-confirmation')
           return Response.json({ rootSessionId: ROOT, nodeId: 'acceptance-node', desktop: 'display-0', userId: 12,
-            eligible: true, confirmed, occupancy: { available: true, inUse: false, heldByThisSession: false, queued: 0 } })
+            eligible: true, confirmed, idleTtlMs: 1_800_000,
+            occupancy: { available: true, inUse: false, heldByThisSession: false, queued: 0 } })
         },
       }, agent => agent, 'display-0'),
     })
@@ -79,23 +80,23 @@ describe('web e2e: explicit root desktop confirmation', () => {
       .filter(event => event.type === 'turn/start').length
     const baseline = turnStarts()
     await page.getByRole('button', { name: 'Desktop access', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Desktop confirmation', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Request desktop access', exact: true })
     await dialog.getByText('acceptance-node', { exact: true }).waitFor()
     expect(saves).toEqual([])
     const text = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(join(DIRECTORY, 'dialog.expected.md'), text, webSnapshotMode())
     rejectSave = true
-    await dialog.getByRole('button', { name: 'Confirm this desktop', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Request desktop access', exact: true }).click()
     await dialog.getByRole('alert').waitFor()
     expect(confirmed).toBe(false)
     expect(saves).toEqual([])
     rejectSave = false
     await dialog.getByRole('button', { name: 'Check again', exact: true }).click()
-    await dialog.getByRole('button', { name: 'Confirm this desktop', exact: true }).click()
-    await dialog.getByText('You confirmed this root session may use this desktop.', { exact: true }).waitFor()
+    await dialog.getByRole('button', { name: 'Request desktop access', exact: true }).click()
+    await dialog.getByText('You applied. This root session may use this desktop.', { exact: true }).waitFor()
     expect(confirmed).toBe(true)
-    await dialog.getByRole('button', { name: 'Withdraw my confirmation', exact: true }).click()
-    await dialog.getByText('You have not confirmed this root session may use this desktop.', { exact: true }).waitFor()
+    await dialog.getByRole('button', { name: 'Withdraw my application', exact: true }).click()
+    await dialog.getByText('You have not applied for this root session to use this desktop.', { exact: true }).waitFor()
     expect(saves).toEqual([true, false])
     expect(turnStarts()).toBe(baseline)
     expect(tripwire.pageErrors).toEqual([])

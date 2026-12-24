@@ -1,16 +1,19 @@
-- dialog "Desktop confirmation":
-  - heading "Desktop confirmation" [level=2]
+- dialog "Request desktop access":
+  - heading "Request desktop access" [level=2]
   - button "Close":
     - img
-  - paragraph: Your confirmation is shared with child agents and PTC within this root session. New participants, another root or a changed desktop require confirmation again.
+  - paragraph: After you apply, child agents and PTC within this root session may operate the desktop. One conversation uses it at a time and others queue automatically. When window pictures are enabled, the person who started the task sees the window that the agent operates. New participants, another root or a changed desktop require another application.
+  - paragraph: After 30 minutes without a desktop operation, the application expires and the desktop is released.
   - term: Desktop
   - definition: display-0
+  - term: Usage
+  - definition: Free
   - term: Execution node
   - definition: acceptance-node
   - term: Root session
   - definition: desktop-confirmation-root
   - term: Current account
   - definition: "12"
-  - status: You have not confirmed this root session may use this desktop.
+  - status: You have not applied for this root session to use this desktop.
   - button "Check again"
-  - button "Confirm this desktop"
+  - button "Request desktop access"
