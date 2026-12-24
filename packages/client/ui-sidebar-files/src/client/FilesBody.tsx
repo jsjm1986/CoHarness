@@ -119,6 +119,7 @@ function FileRowMenu({ name, path, tree }: { name: string; path: string; tree: T
       anchor={(
         <button
           type="button"
+          tabIndex={-1}
           className={css.rowMore}
           aria-label={tree.t('action.more', { name })}
           aria-haspopup="menu"
