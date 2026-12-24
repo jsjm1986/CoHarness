@@ -102,8 +102,12 @@ export function apply(ctx: Context): void {
       mediaQuery(query) {
         const existing = media.get(query)
         if (existing !== undefined) return existing
-        const list = window.matchMedia(query)
-        const source: HostObservable<boolean> = {
+        // Non-browser runs (node e2e booting the client tree) have no matchMedia.
+        const list = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query) : undefined
+        const source: HostObservable<boolean> = list === undefined ? {
+          getSnapshot: () => false,
+          subscribe: () => () => {},
+        } : {
           getSnapshot: () => list.matches,
           subscribe(listener) {
             list.addEventListener('change', listener)
