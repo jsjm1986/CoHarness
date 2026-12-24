@@ -13,6 +13,7 @@ import type { FsTarget } from '@deepseek-ai/dsh-fs'
 import type { GenerateImageResult } from '@deepseek-ai/dsh-image-generation'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import type { Session } from '@deepseek-ai/dsh-session'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-working-directory'
@@ -80,10 +81,11 @@ async function saveTarget(ctx: Context, path: string, options: { cwd?: string; s
 
 /** Write the original bytes to a new file whose extension names their real format. */
 async function saveOriginal(
-  ctx: Context, exec: ToolExecution, path: string, result: GenerateImageResult, options: { cwd?: string; signal: AbortSignal },
+  ctx: Context, exec: ToolExecution, session: Session, path: string, result: GenerateImageResult,
+  options: { cwd?: string; signal: AbortSignal },
 ): Promise<string> {
   const target = await saveTarget(ctx, `${path.slice(0, path.length - extname(path).length)}${EXTENSIONS[result.mediaType]}`, options)
-  const policy = ctx.get('sandboxPolicy')?.resolve({ ...exec.agent === undefined ? {} : { session: exec.agent.session } })
+  const policy = ctx.get('sandboxPolicy')?.resolve({ session })
   const outcome = await ctx.fs.writeBytes(target, result.data, { kind: 'createIfAbsent' }, options.signal, policy)
   ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, exec)
   return ctx.fs.processPath(target)
@@ -179,7 +181,7 @@ export function apply(ctx: Context, config: Config): void {
       let saved: Pick<GeneratedImageValue, 'path' | 'save_error'> = {}
       if (savePath !== undefined) {
         try {
-          saved = { path: await saveOriginal(ctx, exec, savePath, result, options) }
+          saved = { path: await saveOriginal(ctx, exec, agent.session, savePath, result, options) }
         } catch (error: unknown) {
           // The image is already paid for and stored, so a file problem must not discard it.
           saved = { save_error: error instanceof Error ? error.message : String(error) }

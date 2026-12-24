@@ -46,10 +46,9 @@ export async function resolveReferences(
 /** Images in the messages the conversation currently contains. */
 function conversationImages(session: Session): ImageAttachmentRef[] {
   return session.surface.nodes.flatMap((seq) => {
-    // Current surface nodes index the durable log.
-    // oxlint-disable-next-line typescript/no-deprecated
-    const event = session.eventAt(seq)
-    const message = event === undefined ? undefined : session.deriveEventMessage(event)
+    // Current surface nodes index the durable log, so the event exists.
+    // oxlint-disable-next-line typescript/no-non-null-assertion, typescript/no-deprecated
+    const message = session.deriveEventMessage(session.eventAt(seq)!)
     return message?.content.flatMap(block => block.type === 'image' ? [block.attachment] : []) ?? []
   })
 }

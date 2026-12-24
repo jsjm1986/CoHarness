@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { LLM_IMAGE_APIS, type LlmImageApi, type TokenUsage } from '@deepseek-ai/dsh-llm'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { resolveImageApi } from '../src/apis/index.ts'
 import { nearestRatio, nearestTier, parseSize, pixelSize } from '../src/apis/shared.ts'
 import { prepareImageRequest, type ImageGenerationParameters } from '../src/index.ts'
@@ -15,12 +15,13 @@ const DATA_URL = `data:image/png;base64,${B64}`
 const REF: ImageAttachmentRef = { attachmentId: AttachmentId(`sha256:${'a'.repeat(64)}`), mediaType: 'image/png', bytes: PNG.length, width: 1, height: 1 }
 
 interface Received { method: string; path: string; headers: Record<string, string | string[] | undefined>; json: unknown }
-type Reply = { status?: number; json: unknown }
+/** A scripted answer; `drop` closes the connection instead. */
+type Reply = { status?: number; json: unknown; drop?: boolean }
 
 /** Serve scripted replies and send one request in the given format. */
 async function exchange(
   api: LlmImageApi, basePath: string, replies: (origin: string) => Reply[],
-  options: Partial<ImageGenerationParameters> & { model?: string; signal?: AbortSignal } = {},
+  options: Partial<ImageGenerationParameters> & { model?: string; signal?: AbortSignal; anonymous?: boolean } = {},
 ) {
   const received: Received[] = []
   let queue: Reply[] = []
@@ -32,6 +33,7 @@ async function exchange(
       const body: unknown = text.startsWith('{') ? JSON.parse(text) : text
       received.push({ method: request.method!, path: request.url!, headers: request.headers, json: body })
       const reply = queue.shift() ?? { status: 500, json: { message: 'no scripted reply' } }
+      if (reply.drop === true) { request.socket.destroy(); return }
       response.writeHead(reply.status ?? 200, { 'content-type': 'application/json' })
       response.end(JSON.stringify(reply.json))
     })()
@@ -40,12 +42,12 @@ async function exchange(
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
   const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
   queue = replies(origin)
-  const { model = 'painter', signal, ...parameters } = options
+  const { model = 'painter', signal, anonymous = false, ...parameters } = options
   const prepared = prepareImageRequest({ baseURLs: [`${origin}${basePath}`], model, protocol: 'openai-completions', api }, {
     prompt: 'a red kite', references: [], readReference: async ref => ({ ref, data: PNG }), maxResponseBytes: 1_000_000, pollIntervalMs: 5, ...parameters,
   })
   const usage: TokenUsage[] = []
-  const run = async () => prepared.run(await prepared.loadReferences(), { headers: new Headers(), apiKey: 'secret-key' }, (value) => { usage.push(value) }, signal)
+  const run = async () => prepared.run(await prepared.loadReferences(), { headers: new Headers(), ...anonymous ? {} : { apiKey: 'secret-key' } }, (value) => { usage.push(value) }, signal)
   return { received, usage, request: prepared.request, run }
 }
 
@@ -159,6 +161,63 @@ describe('image request formats', () => {
     expect(seedream.received[0]?.json).toMatchObject({ image: DATA_URL, background: 'transparent', output_format: 'png' })
   })
 
+  it.each<[LlmImageApi, string, Partial<ImageGenerationParameters>, object]>([
+    ['openai-images', 'dall-e-3', { quality: 'high', background: 'transparent' }, { quality: 'hd', background: 'transparent' }],
+    ['openai-images', 'cogview-3-flash', { quality: 'low' }, { quality: 'standard' }],
+    ['openai-images', 'glm-image', { quality: 'high' }, {}],
+    ['openrouter', 'painter', { size: '1536x1024', quality: 'high', background: 'transparent' }, { size: '1536x1024', quality: 'high', background: 'transparent' }],
+    ['openrouter', 'painter', { size: '16:9', quality: 'auto' }, { aspect_ratio: '16:9' }],
+    ['seedream', 'painter', { size: '4K' }, { size: '4K', response_format: 'b64_json' }],
+    ['siliconflow', 'painter', {}, {}],
+    ['minimax', 'painter', { size: '1536x1024' }, { response_format: 'base64', width: 1536, height: 1024 }],
+  ])('writes the options of %s for %s: %o', async (api, model, options, fields) => {
+    const { request } = await exchange(api, '/v1', finished({}), { model, ...options })
+    const count = api === 'seedream' || api === 'siliconflow' ? {} : { n: 1 }
+    expect(request.body).toEqual({ model, prompt: 'a red kite', ...count, ...fields })
+  })
+
+  it.each<[LlmImageApi, string, Partial<ImageGenerationParameters>, string, unknown]>([
+    ['openai-chat', 'painter', { size: '2K' }, 'image_config', { image_size: '2K' }],
+    ['openai-chat', 'painter', { size: '16:9' }, 'image_config', { aspect_ratio: '16:9' }],
+    ['google', 'painter', { background: 'transparent' }, 'generationConfig', { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { background: 'TRANSPARENT' } }],
+    ['dashscope', 'wan2.7-image', { size: '4K' }, 'parameters', { n: 1, size: '4K' }],
+    ['dashscope', 'qwen-image', { size: '4K' }, 'parameters', { n: 1, size: '2048*2048' }],
+  ])('writes the nested options of %s for %s: %o', async (api, model, options, field, value) => {
+    const { request } = await exchange(api, '/v1', finished({}), { model, ...options })
+    expect(request.body[field]).toEqual(value)
+  })
+
+  it('gives FLUX Kontext a ratio instead of pixels', async () => {
+    const sized = await exchange('flux', '/v1', finished({}), { model: 'flux-kontext-pro', size: '1600x900' })
+    expect(sized.request.body).toEqual({ prompt: 'a red kite', output_format: 'png', aspect_ratio: '16:9' })
+    const free = await exchange('flux', '/v1', finished({}), { model: 'flux-kontext-pro' })
+    expect(free.request.body).toEqual({ prompt: 'a red kite', output_format: 'png' })
+  })
+
+  it('numbers the reference images for SiliconFlow\'s international site', async () => {
+    const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ images: [{ url: DATA_URL }] }))
+    onTestFinished(() => { fetched.mockRestore() })
+    const prepared = prepareImageRequest({ baseURLs: ['https://api.siliconflow.com/v1'], model: 'painter', protocol: 'openai-completions' }, {
+      prompt: 'a red kite', references: [REF, REF], readReference: async ref => ({ ref, data: PNG }), maxResponseBytes: 1_000_000, pollIntervalMs: 5,
+    })
+    const image = await prepared.run(await prepared.loadReferences(), { headers: new Headers() }, () => {})
+    expect(image.data).toEqual(PNG)
+    const [address, init] = fetched.mock.calls[0]!
+    expect(address).toBe('https://api.siliconflow.com/v1/images/generations')
+    expect(JSON.parse(init?.body as string)).toEqual({ model: 'painter', prompt: 'a red kite', image: DATA_URL, image2: DATA_URL })
+  })
+
+  it.each<[string, LlmImageApi, object]>([
+    ['an Images API list from a chat endpoint', 'openai-chat', { data: [{ b64_json: B64 }] }],
+    ['a camel-case address after a text part', 'openai-chat', { choices: [{ message: { content: [{ type: 'text', text: 'Here' }, { type: 'image_url', imageUrl: DATA_URL }] } }] }],
+    ['a data URL from the Responses tool', 'openai-responses', { output: [{ type: 'image_generation_call', result: DATA_URL }] }],
+    ['a MiniMax address list', 'minimax', { data: { image_urls: [DATA_URL] } }],
+    ['a list whose first entry has no image', 'openai-images', { data: [{ revised_prompt: 'a kite' }, { url: DATA_URL }] }],
+  ])('reads %s', async (_case, api, reply) => {
+    const { run } = await exchange(api, '/v1', finished(reply))
+    expect(await run()).toEqual({ data: PNG, mediaType: 'image/png' })
+  })
+
   it.each([
     ['a Markdown data URL', `Done ![kite](${DATA_URL})`],
     ['a typed content part', [{ type: 'image_url', image_url: { url: DATA_URL } }]],
@@ -174,13 +233,34 @@ describe('image request formats', () => {
     ['google', { candidates: [{ finishReason: 'IMAGE_SAFETY' }] }, 'IMAGE_SAFETY'],
     ['google', { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Only words.' }] } }] }, 'Only words.'],
     ['minimax', { base_resp: { status_code: 1026, status_msg: 'sensitive content' } }, 'sensitive content'],
+    ['minimax', {}, 'finished without returning an image'],
+    ['openai-chat', { choices: [{ message: { content: [{ type: 'text', text: 'Not this one.' }] } }] }, 'Not this one.'],
     ['dashscope', { output: { choices: [] } }, 'finished without returning an image'],
+    ['dashscope', { message: 'Model is offline' }, 'Model is offline'],
+    ['dashscope', { output: { choices: [{ finish_reason: 'stop' }, { message: { content: [{ text: 'Blocked prompt' }] } }] } }, 'Blocked prompt'],
   ])('repeats the reason %s gives for returning no image', async (api, reply, reason) => {
     const { run } = await exchange(api, '/v1', finished(reply))
     await expect(run()).rejects.toMatchObject({ code: 'IMAGE_GENERATION_EMPTY', message: expect.stringContaining(reason) as string })
   })
 
+  it('shortens a long explanation', async () => {
+    const { run } = await exchange('openai-chat', '/v1', finished({ choices: [{ message: { content: 'x'.repeat(301) } }] }))
+    await expect(run()).rejects.toMatchObject({ message: `The provider returned no image: ${'x'.repeat(300)}…` })
+  })
+
+  it.each<[LlmImageApi, object]>([
+    ['google', { usageMetadata: { promptTokenCount: 5 } }],
+    ['openrouter', { usage: { prompt_tokens: 5 } }],
+    ['openrouter', { usage: { completion_tokens: 20 } }],
+  ])('reports no tokens when %s states only %o', async (api, counts) => {
+    const reply = api === 'google' ? { candidates: [{ content: { parts: [{ inlineData: { data: B64 } }] } }] } : { data: [{ b64_json: B64 }] }
+    const { run, usage } = await exchange(api, '/v1', finished({ ...reply, ...counts }))
+    expect((await run()).data).toEqual(PNG)
+    expect(usage).toEqual([])
+  })
+
   it.each<[LlmImageApi, object, TokenUsage]>([
+    ['google', { usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 20 } }, { inputTokens: 5, outputTokens: 20 }],
     ['google', { usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 20, thoughtsTokenCount: 3 } }, { inputTokens: 5, outputTokens: 23 }],
     ['openrouter', { usage: { prompt_tokens: 0, completion_tokens: 4175 } }, { inputTokens: 0, outputTokens: 4175 }],
     ['seedream', { usage: { generated_images: 1, output_tokens: 16384, total_tokens: 16384 } }, { inputTokens: 0, outputTokens: 16384 }],
@@ -198,6 +278,34 @@ describe('image request formats', () => {
   })
 })
 
+describe('image request transport', () => {
+  it('refuses a route without an endpoint', () => {
+    expect(() => prepareImageRequest({ baseURLs: [], model: 'painter', protocol: 'openai-completions' }, {
+      prompt: 'x', references: [], readReference: vi.fn(), maxResponseBytes: 1, pollIntervalMs: 5,
+    })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: 'The image model "painter" has no endpoint.' }))
+  })
+
+  it('sends no authentication when the route has no key', async () => {
+    const { run, received } = await exchange('openai-images', '/v1', finished({ data: [{ b64_json: B64 }] }), { anonymous: true })
+    await run()
+    expect(received).toHaveLength(1)
+    expect(received[0]?.headers['authorization']).toBeUndefined()
+  })
+
+  it.each<[string, Reply, Partial<ImageGenerationParameters>, string, string]>([
+    ['a closed connection', { json: {}, drop: true }, {}, 'NETWORK', '/v1/images/generations could not be sent: fetch failed'],
+    ['a reply above the limit', { json: { data: [{ b64_json: B64 }] } }, { maxResponseBytes: 16 }, 'INVALID_RESPONSE', 'could not be read'],
+    ['a JSON list', { json: [] }, {}, 'INVALID_RESPONSE', 'did not answer with an image result'],
+    ['an error without a reason', { json: { error: {} } }, {}, 'IMAGE_GENERATION_FAILED', 'the provider gave no reason'],
+    ['a missing endpoint', { status: 404, json: {} }, {}, 'ENDPOINT_NOT_FOUND', 'is not available (HTTP 404). Check the image request format configured for "painter"'],
+    ['an unpaid account', { status: 402, json: {} }, {}, 'QUOTA', 'failed (HTTP 402)'],
+  ])('reports %s after one request', async (_case, reply, options, code, message) => {
+    const { run, received } = await exchange('openai-images', '/v1', () => [reply], options)
+    await expect(run()).rejects.toMatchObject({ code, message: expect.stringContaining(message) as string })
+    expect(received).toHaveLength(1)
+  })
+})
+
 describe('FLUX jobs', () => {
   const start = (origin: string): Reply => ({ json: { id: 'job', polling_url: `${origin}/v1/get_result?id=job` } })
 
@@ -210,6 +318,20 @@ describe('FLUX jobs', () => {
     expect(received[0]).toMatchObject({ path: '/v1/flux-2-pro', headers: { 'x-key': 'secret-key' }, json: { prompt: 'a red kite', width: 1344, height: 768, input_image: B64, input_image_2: B64 } })
     expect(received[0]?.headers['authorization']).toBeUndefined()
     expect(received.slice(1).every(entry => entry.method === 'GET' && entry.path === '/v1/get_result?id=job')).toBe(true)
+  })
+
+  it('keeps waiting after a dropped connection of a cancellable request', async () => {
+    const { run, received } = await exchange('flux', '/v1', origin => [
+      start(origin), { json: {}, drop: true }, { json: { status: 'Ready', result: { sample: DATA_URL } } },
+    ], { signal: new AbortController().signal })
+    expect((await run()).data).toEqual(PNG)
+    expect(received).toHaveLength(3)
+  })
+
+  it('refuses a job that does not say where to collect the image', async () => {
+    const { run, received } = await exchange('flux', '/v1', finished({ status: 'Pending' }))
+    await expect(run()).rejects.toMatchObject({ code: 'INVALID_RESPONSE', message: expect.stringContaining('without saying where to collect it') as string })
+    expect(received).toHaveLength(1)
   })
 
   it('names the state of a job that ended without an image', async () => {

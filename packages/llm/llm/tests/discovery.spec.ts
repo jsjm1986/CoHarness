@@ -459,6 +459,8 @@ describe('discoverModelsAtEndpoint', () => {
     ['a JSON array', '[1, 2]', undefined, []],
     ['a JSON object with no diagnostic fields', '{"status":"nope"}', undefined, []],
     ['a nested error object', '{"error":{"code":"E_AUTH","type":"auth","message":"bad key"}}', 'relay-key', ['E_AUTH: auth: bad key']],
+    ['a list of validation errors', '{"detail":[{"loc":["body"],"msg":"field required"},"size is too large"]}', 'relay-key', ['field required: size is too large']],
+    ['one validation error', '{"detail":"model is unknown"}', 'relay-key', ['model is unknown']],
     ['a nested error string', '{"error":"quota reached"}', 'relay-key', ['quota reached']],
     ['an overlong diagnostic', JSON.stringify({ message: 'm'.repeat(300) }), 'relay-key', [`${'m'.repeat(239)}…`]],
   ] as const)('summarizes %s from a provider error body', async (_label, body, apiKey, expectedFragments) => {

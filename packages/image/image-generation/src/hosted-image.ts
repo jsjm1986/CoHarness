@@ -87,8 +87,10 @@ async function fetchImage(url: URL, sameOrigin: boolean, limit: number, signal: 
     : await requestPublicWeb(url, { accept: 'image/*' }, signal, url.protocol === 'https:' ? { resolve: resolveThroughProxyTool } : {})
   const { response } = request
   try {
-    if (response.ok) return await readWebResponseBytes(response, limit)
-    await response.body?.cancel()
-    throw new Error(`HTTP ${String(response.status)}`)
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw new Error(`HTTP ${String(response.status)}`)
+    }
+    return await readWebResponseBytes(response, limit)
   } finally { await request.close() }
 }

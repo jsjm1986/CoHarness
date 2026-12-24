@@ -6,7 +6,7 @@ import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import LlmRuntime, { createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { PiAiAdapter } from '../src/adapter.ts'
+import { PiAiAdapter, type PiAiAdapterOptions } from '../src/adapter.ts'
 import { Config, resolveProfiles, type PiAiProviderProfile } from '../src/config.ts'
 import { memoryAuth } from './auth-double.ts'
 
@@ -16,7 +16,8 @@ const REF: ImageAttachmentRef = { attachmentId: AttachmentId(`sha256:${'a'.repea
 interface Received { path: string; type: string; authorization: string | undefined; text: string }
 type Reply = { status?: number; type?: string; body: string | Buffer }
 
-async function fixture(reply: (request: Received) => Reply, profile: Partial<PiAiProviderProfile> = {}, basePath = '') {
+async function fixture(reply: (request: Received) => Reply, profile: Partial<PiAiProviderProfile> = {}, basePath = '',
+  resolveApiKey: PiAiAdapterOptions['resolveApiKey'] = async () => ({ value: 'secret-key', source: 'file' })) {
   const requests: Received[] = []
   const server = createServer((request, response) => {
     void (async () => {
@@ -45,7 +46,7 @@ async function fixture(reply: (request: Received) => Reply, profile: Partial<PiA
     models: [{ id: 'chatty' }, { id: 'painter', kind: 'image-generation', input: ['text', 'image'] }], ...profile,
   } })
   ctx.llm.registerAdapter(['relay'], new PiAiAdapter({
-    profiles: () => profiles, resolveApiKey: async () => ({ value: 'secret-key', source: 'file' }), auth: memoryAuth(),
+    profiles: () => profiles, resolveApiKey, auth: memoryAuth(),
   }))
   const generate = async (references: readonly ImageAttachmentRef[] = [], signal?: AbortSignal) => {
     const call = await ctx.llm.prepareOperation({ provider: 'relay', model: 'painter' }, 'image-generation', {
@@ -101,6 +102,39 @@ describe('image models of a provider route', () => {
 })
 
 describe('image requests', () => {
+  it('refuses a provider whose only credential is its own login', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(LlmRuntime)
+    const profiles = resolveProfiles({ openai: { models: [{ id: 'gpt-image-2', kind: 'image-generation' }] } })
+    ctx.llm.registerAdapter(['openai'], new PiAiAdapter({ profiles: () => profiles, resolveApiKey: async () => undefined, auth: memoryAuth() }))
+    await expect(ctx.llm.prepareOperation({ provider: 'openai', model: 'gpt-image-2' }, 'image-generation', {
+      prompt: 'x', references: [], readReference: vi.fn(), maxResponseBytes: 1, pollIntervalMs: 10,
+    })).rejects.toMatchObject({ code: 'MODEL_OPERATION_AUTH_UNSUPPORTED' })
+  })
+
+  it('uses the request format set on the model', async () => {
+    const { requests, generate } = await fixture(() => ({
+      body: JSON.stringify({ choices: [{ message: { images: [{ image_url: { url: `data:image/png;base64,${PNG.toString('base64')}` } }] } }] }),
+    }), { models: [{ id: 'painter', kind: 'image-generation', imageApi: 'openai-chat' }] }, '/v1')
+    expect((await generate()).image.data).toEqual(PNG)
+    expect(requests.map(request => request.path)).toEqual(['/v1/chat/completions'])
+  })
+
+  it.each([
+    ['a key without a recorded source', 'plain-key', 'Bearer plain-key'],
+    ['no key at all', undefined, undefined],
+  ])('sends the request with %s', async (_case, key, authorization) => {
+    const { ctx, requests, generate } = await fixture(inline, {}, '/v1', async () => key)
+    const usage: StreamChunk[] = []
+    ctx.on('llm/stream', async function* (_options, next) {
+      for await (const chunk of next()) { if (chunk.type === 'usage') usage.push(chunk); yield chunk }
+    })
+    expect((await generate()).image.data).toEqual(PNG)
+    expect(requests.map(request => request.authorization)).toEqual([authorization])
+    expect(usage).toEqual([{ type: 'usage', usage: { inputTokens: 7, outputTokens: 90 } }])
+  })
+
   it('sends a new image as JSON with the route key and reports usage', async () => {
     const { ctx, requests, origin, generate } = await fixture(inline, {}, '/v1')
     const usage: StreamChunk[] = []
@@ -141,6 +175,14 @@ describe('image requests', () => {
       : { body: JSON.stringify({ data: [{ url: '/files/1.png' }] }) }, {}, '/v1')
     expect((await generate()).image.data).toEqual(new Uint8Array(PNG))
     expect(requests[1]).toMatchObject({ path: '/files/1.png', authorization: undefined })
+  })
+
+  it('repeats the download of a hosted result, but not the paid request, before it gives up', async () => {
+    const { requests, generate } = await fixture(request => request.path === '/files/1.png'
+      ? { status: 503, body: 'busy' }
+      : { body: JSON.stringify({ data: [{ url: '/files/1.png' }] }) }, {}, '/v1')
+    await expect(generate()).rejects.toMatchObject({ code: 'IMAGE_DOWNLOAD_FAILED', message: expect.stringContaining('HTTP 503') as string })
+    expect(requests.map(request => request.path)).toEqual(['/v1/images/generations', '/files/1.png', '/files/1.png', '/files/1.png'])
   })
 
   it('refuses a hosted result on another private address', async () => {

@@ -1,15 +1,17 @@
 /** `generate_image` through a real agent turn: model step, image request, stored attachment, and saved file. */
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { AttachmentId, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 import ImageGeneration, { type ImageGenerationParameters } from '@deepseek-ai/dsh-image-generation'
-import { createUserMessage, LlmAdapter, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createDeveloperMessage, createUserMessage, LlmAdapter, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelInfo, LlmModelKind, PreparedAdapterCall, StreamChunk, ToolResultMessage } from '@deepseek-ai/dsh-llm'
+import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as ToolImageGeneration from '../src/index.ts'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64')
@@ -117,6 +119,72 @@ describe('generate_image', () => {
     const [second] = await run({ prompt: 'make it blue', reference_images: [id.slice(0, 20), 'style.png'] })
     expect(second?.isError).toBe(false)
     expect(adapter.images[1]?.references).toMatchObject([{ attachmentId: id }, { name: 'style.png', mediaType: 'image/png' }])
+  })
+
+  it('asks for the shortened id to be completed when it names several pictures', async () => {
+    const { adapter, agent, run } = await bench()
+    const picture = (last: string): ImageAttachmentRef =>
+      ({ attachmentId: AttachmentId(`sha256:${'c'.repeat(63)}${last}`), mediaType: 'image/png', bytes: PNG.length, width: 1, height: 1 })
+    // A message without content keeps its place in the conversation but holds no picture.
+    agent.session.append('developer/message', { turn: 1, step: 1, message: createDeveloperMessage({ content: [], source: { kind: 'test' } }) }, { surfaceOp: 'append' })
+    agent.session.append('user/message', createUserMessage({
+      content: [picture('1'), picture('2')].map(attachment => ({ type: 'image' as const, attachment })), source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const short = `sha256:${'c'.repeat(12)}`
+    const [ambiguous] = await run({ prompt: 'make it blue', reference_images: [short] })
+    expect(ambiguous?.isError).toBe(true)
+    expect(text(ambiguous)).toContain(`"${short}" matches several images in this conversation; use the complete id.`)
+    expect(adapter.images).toEqual([])
+    await run({ prompt: 'make it blue', reference_images: [picture('2').attachmentId] })
+    expect(adapter.images).toMatchObject([{ references: [picture('2')] }])
+  })
+
+  it('passes the requested quality on', async () => {
+    const { adapter, run } = await bench()
+    await run({ prompt: 'a red kite', quality: 'high' })
+    expect(adapter.images).toMatchObject([{ quality: 'high' }])
+  })
+
+  it('writes the original under the sandbox policy of its conversation', async () => {
+    const { ctx, root, agent, run } = await bench()
+    await ctx.plugin(SandboxPolicyService, { mode: 'workspace-write', workspaceRoot: join(root, 'elsewhere') })
+    const writeBytes = vi.spyOn(ctx.fs, 'writeBytes')
+    await run({ prompt: 'a red kite', save_path: 'kite.png' })
+    expect(writeBytes).toHaveBeenCalledTimes(1)
+    expect(writeBytes.mock.calls[0]?.[4]).toMatchObject({ mode: 'workspace-write', workspaceRoot: root, sessionId: agent.session.id })
+    expect(await readFile(join(root, 'kite.png'))).toEqual(PNG)
+  })
+
+  it('keeps the paid picture when the file is refused with a reason that is not an Error object', async () => {
+    const { ctx, run } = await bench()
+    let checks = 0
+    ctx.on('fs/authorize-target', () => {
+      // The first check precedes the paid request; the second guards the file itself.
+      if (++checks === 2) throw 'the disk is read-only'
+    })
+    const [result] = await run({ prompt: 'a red kite', save_path: 'kite.png' })
+    expect(result?.isError).toBe(false)
+    expect(imageId(result)).toMatch(/^sha256:/)
+    expect(text(result)).toContain('the file was not saved: the disk is read-only')
+  })
+
+  it('shows a picture that the store keeps without a name', async () => {
+    const { ctx, run } = await bench()
+    const { attachments } = ctx
+    const save = attachments.saveImage.bind(attachments)
+    vi.spyOn(attachments, 'saveImage').mockImplementation(async ({ data, mediaType }) => save({ data, mediaType }))
+    const [result] = await run({ prompt: 'a red kite' })
+    expect(result).toMatchObject({ isError: false, content: [{ type: 'text' }, { type: 'image', attachment: { mediaType: 'image/png', width: 1 } }] })
+    expect(result?.content[1]).not.toHaveProperty('attachment.name')
+  })
+
+  it('has a readable title and refuses to run outside a conversation', async () => {
+    const { ctx, adapter } = await bench()
+    const tool = ctx.tools.getBinding('generate_image')!
+    expect(tool.presentCall?.({ prompt: 'a red kite' })).toEqual({ card: 'generic', title: 'Generate image' })
+    await expect(tool.execute({ prompt: 'a red kite' }, { signal: new AbortController().signal } as Parameters<typeof tool.execute>[1]))
+      .rejects.toThrow('generate_image needs a conversation')
+    expect(adapter.images).toEqual([])
   })
 
   it('never replaces a file and keeps the paid picture', async () => {
