@@ -504,7 +504,7 @@ export class PostgresSessionShareService implements SessionShareService {
            FROM harness.runtime_environments e
            JOIN harness.compute_nodes n ON n.organization_id = e.organization_id AND n.id = e.node_id AND n.status = 'active'
            JOIN harness.computer_use_permissions g ON (g.organization_id, g.node_id, g.user_id) = (e.organization_id, e.node_id, $3) AND g.enabled
-           WHERE e.organization_id = $1 AND e.id = $2 AND e.owner_kind = 'personal' AND e.owner_id = $3 AND e.retired_at IS NULL`,
+           WHERE e.organization_id = $1 AND e.id = $2 AND e.owner_kind = 'user' AND e.owner_id = $3 AND e.retired_at IS NULL`,
           [this.context.organizationId, input.runtimeId, sharerRow.id],
         )).rows[0]
         if (env === undefined) {

@@ -12,6 +12,7 @@ import type { RuntimeId, RuntimeNodeId } from '../src/runtime-catalog.ts'
 import { createGatewayServer, type GatewayDeps, type GatewayHandlers, type GatewayRequestContext } from '../src/server.ts'
 import {
   DEFAULT_SESSION_SHARE_POLICY,
+  PostgresSessionShareService,
   SHARE_COOKIE,
   SessionShareError,
   type AuthenticatedShareSession,
@@ -20,6 +21,7 @@ import {
   type SessionShareSummaryEntry,
   type SessionShareView,
 } from '../src/session-shares.ts'
+import type { PostgresRuntimeContext } from '../src/postgres/runtime-context.ts'
 import { StreamPrincipalLeases } from '../src/stream-principal-leases.ts'
 import { testConfig } from './test-config.ts'
 
@@ -698,5 +700,86 @@ describe('Gateway server and admin-api session sharing routes', () => {
     } finally {
       await fx.close()
     }
+  })
+
+  it('matches personal runtimes by owner_kind = user when creating a personal session share', async () => {
+    const queries: string[] = []
+    const expiresAt = new Date(Date.now() + 3_600_000).toISOString()
+    const createdAt = new Date().toISOString()
+    const runQuery = async (sql: string) => {
+      queries.push(sql)
+      if (sql.includes('FROM harness.session_share_policies')) return { rows: [], rowCount: 0 }
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 }
+      if (sql.includes('FROM harness.users u') && sql.includes('JOIN harness.memberships m')) {
+        return { rows: [{ id: 'user-internal-7', role: 'admin' }], rowCount: 1 }
+      }
+      if (sql.includes('FROM harness.runtime_environments e')) {
+        // Real schema constrains runtime_environments.owner_kind to 'user' | 'project'.
+        return sql.includes("e.owner_kind = 'user'")
+          ? { rows: [{ id: RUNTIME_ID, node_id: NODE_ID }], rowCount: 1 }
+          : { rows: [], rowCount: 0 }
+      }
+      if (sql.includes('INSERT INTO harness.session_shares')) {
+        return { rows: [{ id: SHARE_ID }], rowCount: 1 }
+      }
+      if (sql.includes('FROM harness.session_shares s')) {
+        return {
+          rows: [{
+            id: SHARE_ID,
+            runtime_id: RUNTIME_ID,
+            runtime_kind: 'user',
+            node_id: NODE_ID,
+            node_name: 'mac-mini',
+            project_public_id: null,
+            project_name: null,
+            session_id: 'sess-personal',
+            session_title: 'Compare upload and indexing medians',
+            sharer_public_id: String(sharer.id),
+            sharer_username: sharer.username,
+            sharer_display_name: sharer.displayName,
+            audience_kind: 'guest',
+            target_public_id: null,
+            target_username: null,
+            target_display_name: null,
+            mode: 'rw',
+            token_prefix: 'dshs_test123',
+            has_passcode: false,
+            label: null,
+            expires_at: expiresAt,
+            created_at: createdAt,
+            revoked_at: null,
+            revoke_reason: null,
+            last_accessed_at: null,
+            access_count: 0,
+            last_accessor_label: null,
+          }],
+          rowCount: 1,
+        }
+      }
+      return { rows: [], rowCount: 0 }
+    }
+    const client = { query: runQuery, release: vi.fn() }
+    const pool = { query: runQuery, connect: vi.fn(async () => client) }
+    const service = new PostgresSessionShareService({
+      pool,
+      organizationId: 'org-1',
+      nodeId: NODE_ID,
+    } as never as PostgresRuntimeContext)
+
+    const created = await service.createShare(sharer, {
+      runtimeId: RUNTIME_ID,
+      runtimeKind: 'user',
+      sessionId: 'sess-personal',
+      sessionTitle: 'Compare upload and indexing medians',
+      audience: 'guest',
+      mode: 'rw',
+      ttlSeconds: 3600,
+    })
+
+    expect(created.share.id).toBe(SHARE_ID)
+    expect(created.share.runtimeKind).toBe('user')
+    expect(created.sharePath).toMatch(/^\/s\/dshs_/u)
+    expect(queries.some(sql => sql.includes("e.owner_kind = 'user'"))).toBe(true)
+    expect(queries.some(sql => sql.includes("owner_kind = 'personal'"))).toBe(false)
   })
 })
