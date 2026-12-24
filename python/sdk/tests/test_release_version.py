@@ -192,9 +192,8 @@ def test_wheel_gate_blocks_the_size_limit_before_reading_the_archive(tmp_path: P
 
 
 @pytest.mark.parametrize("platform_tag,selected", [
-    ("manylinux_2_28_x86_64", "wasm"), ("macosx_15_0_arm64", "darwin-arm64"),
-    ("macosx_15_0_x86_64", "darwin-x64"), ("win_amd64", "win32-x64"),
-    ("manylinux_2_28_x86_64", "linux-x64"), ("macosx_15_0_arm64", "wasm"),
+    ("manylinux_2_28_x86_64", "linux-x64-glibc"), ("manylinux_2_28_aarch64", "linux-arm64-glibc"),
+    ("macosx_15_0_arm64", "darwin-arm64"), ("macosx_15_0_x86_64", "darwin-x64"), ("win_amd64", "win32-x64"),
 ])
 @pytest.mark.parametrize("invalid", [None, "asset", "missing-engine", "foreign-engine", "helper-mode"])
 def test_office_wheel_requires_only_target_engine(
@@ -202,11 +201,9 @@ def test_office_wheel_requires_only_target_engine(
 ) -> None:
     root = "runtime-office/node_modules"
     wheel = tmp_path / "office.zip"
-    native = selected != "wasm"
-    if invalid == "helper-mode" and (not native or platform_tag == "win_amd64"):
+    if invalid == "helper-mode" and platform_tag == "win_amd64":
         pytest.skip("executable mode applies to POSIX native helpers")
-    engine = ({"kind": "native", "executable": "bin/helper"} if native else
-              {"kind": "wasm", "loader": "loader.cjs", "wasm": "engine.wasm", "data": "engine.data", "metadata": "fonts.json"})
+    engine = {"kind": "native", "executable": "bin/helper"}
     with zipfile.ZipFile(wheel, "w") as archive:
         archive.writestr(f"{root}/@deepseek-ai/libreoffice-kit/package.json", json.dumps({
             "optionalDependencies": {f"@deepseek-ai/libreoffice-kit-{selected}": "0.0.1"},
@@ -214,15 +211,15 @@ def test_office_wheel_requires_only_target_engine(
         base = f"{root}/@deepseek-ai/libreoffice-kit-{selected}"
         if invalid != "missing-engine":
             archive.writestr(f"{base}/prebuilds.json", json.dumps({"engine": engine}))
-        for field in (("executable",) if native else ("loader", "wasm", "data", "metadata")):
-            if invalid == "asset" and field == ("executable" if native else "data"):
+        for field in ("executable",):
+            if invalid == "asset":
                 continue
             asset = zipfile.ZipInfo(f"{base}/{engine[field]}")
             asset.external_attr = (0o644 if invalid == "helper-mode" else 0o755) << 16
             archive.writestr(asset, b"payload")
         if invalid == "foreign-engine":
-            foreign = "wasm" if native else "darwin-arm64"
-            archive.writestr(f"{root}/@deepseek-ai/libreoffice-kit-{foreign}/prebuilds.json", "{}")
+            # WASM is no longer a kit engine; even a declared-looking fallback is foreign payload.
+            archive.writestr(f"{root}/@deepseek-ai/libreoffice-kit-wasm/prebuilds.json", "{}")
     with zipfile.ZipFile(wheel) as archive:
         if invalid is None:
             build_python_release.verify_office_payload(archive, root, platform_tag)
