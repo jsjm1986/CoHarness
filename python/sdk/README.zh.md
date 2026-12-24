@@ -8,6 +8,8 @@
 python -m pip install deepseek-harness-sdk
 ```
 
+要通过 SDK 运行源码版 CoHarness，请按 [Python 贡献者工作流](../development.zh.md)从本仓库构建 wheel 包。
+
 ## 启动运行时
 
 Python SDK 没有独立的应用入口。它以 `--profile sdk` 启动内置的 `dsh` CLI（命令行界面）；所选 profile 负责 JSON-RPC 服务器、agent（智能体）组合、凭据、持久化、工具和关闭流程。

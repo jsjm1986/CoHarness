@@ -146,9 +146,9 @@ describe('translation pairing switchers', () => {
 
   it('accepts only the canonical public URL for an absolute switcher', () => {
     const targets = languageSwitcherTargets('python/sdk/README.zh.md')
-    const canonicalMarkdown = '# README\n\nEnglish | [中文](https://github.com/deepseek-ai/deepseek-harness/blob/master/python/sdk/README.zh.md)\n'
+    const canonicalMarkdown = '# README\n\nEnglish | [中文](https://github.com/jsjm1986/CoHarness/blob/master/python/sdk/README.zh.md)\n'
     const canonical = parseTranslationMarkdown(canonicalMarkdown)
-    const wrongMarkdown = '# README\n\nEnglish | [中文](https://github.com/deepseek-ai/deepseek-harness/blob/master/other/README.zh.md)\n'
+    const wrongMarkdown = '# README\n\nEnglish | [中文](https://github.com/jsjm1986/CoHarness/blob/master/other/README.zh.md)\n'
     const wrongPath = parseTranslationMarkdown(wrongMarkdown)
 
     expect(translationStructureSignature(canonical, targets, {
@@ -163,7 +163,7 @@ describe('translation pairing switchers', () => {
       isTranslationPairSource: fixturePairSource,
       markdown: wrongMarkdown,
     }).links).toEqual([
-      'https://github.com/deepseek-ai/deepseek-harness/blob/master/other/README.zh.md',
+      'https://github.com/jsjm1986/CoHarness/blob/master/other/README.zh.md',
     ])
   })
 
@@ -387,9 +387,6 @@ describe('translation scope discovery', () => {
     'CONTRIBUTING.md',
     'CONTRIBUTING.zh.md',
     'CONTRIBUTING.i18n.yaml',
-    'BRAND_GUIDELINES.md',
-    'BRAND_GUIDELINES.zh.md',
-    'BRAND_GUIDELINES.i18n.yaml',
     'SAFETY.md',
     'SAFETY.zh.md',
     'SAFETY.i18n.yaml',
@@ -409,7 +406,6 @@ describe('translation scope discovery', () => {
   it.each([
     'packages/example/guide.md',
     'packages/example/CONTRIBUTING.md',
-    'packages/example/BRAND_GUIDELINES.md',
     'other/tutorial.md',
     'website/reference.md',
     'packages/example/README.txt',

@@ -5,7 +5,7 @@
   "targetRelease": "coharness-full-real-20261102-r44",
   "scopeSource": "actual UI routes, active plugin/configuration inventory, public user/Admin operations and supported workflows",
   "evidenceRule": "Static review, unit tests and page loads never count as successful real task execution. Every supported function needs a scoped real scenario and resulting-state evidence. Unsupported and environment-blocked cases stay explicit.",
-  "productionOrigin": "https://harness.maycran.com",
+  "productionOrigin": "https://harness.example.com",
   "environments": [
     "mac-primary",
     "ubuntu-secondary-headless",
@@ -55,7 +55,7 @@
         },
         "localTlsControl": {
           "result": ".artifacts/full-real-task-20261031/steps/r6-open-real-gateway-with-local-tls-transport.json",
-          "sameOrigin": "https://harness.maycran.com",
+          "sameOrigin": "https://harness.example.com",
           "backend": "same production Gateway8899 and actual PostgreSQL/runtime services",
           "aProjectUiReadyMs": 1038,
           "scope": "Private QA browser DNS mapping and self-signed TLS reverse proxy, streamed actual HTTP/WebSocket responses; no application response stubs, no system proxy/DNS/trust change. Does not establish public-edge performance."
@@ -1024,7 +1024,7 @@
           ".artifacts/full-real-task-20261031/r24-public-linux-current-readonly.json",
           ".artifacts/full-real-task-20261031/r24-linux-public-topology-confirmed.json"
         ],
-        "result": "Main Mac uses existing public tunnel. Direct public-IP SSH to Linux was reverified after a transient closure. Linux cloudflared count0; Node Agent still62949/restarts2, connects outbound to https://harness.maycran.com, localGateway loopback8999; shared database uses existing SSH reverse loopback15432. Both Gateway health responses200 and node lease48 live."
+        "result": "Main Mac uses existing public tunnel. Direct public-IP SSH to Linux was reverified after a transient closure. Linux cloudflared count0; Node Agent still62949/restarts2, connects outbound to https://harness.example.com, localGateway loopback8999; shared database uses existing SSH reverse loopback15432. Both Gateway health responses200 and node lease48 live."
       },
       "protectedNativeInputs": ".artifacts/full-real-task-20261031/steps/r24-source-agent-regression-readonly-protected-tabs.json",
       "nodeBridgeRetirementSourceFix": {
@@ -3762,7 +3762,7 @@
     },
     "networkClarification": {
       "mainWeb": "Existing Cloudflare tunnel for the local primary ingress",
-      "linuxManagement": "Direct SSH to the public IP101.36.115.219",
+      "linuxManagement": "Direct SSH to the public IP192.0.2.10",
       "nodeData": "Linux Node Agent initiates HTTPS/WebSocket to the main public origin; it traverses the main tunnel, with no cloudflared process installed on Linux",
       "database": "Existing SSH reverse loopback15432 to the primary local PostgreSQL",
       "scope": "No public Linux Gateway port exposure or topology change was requested or performed."
@@ -4184,7 +4184,7 @@
       "at": "2026-10-31T21:23:03.686926+00:00",
       "release": "coharness-full-real-20261101-r22",
       "result": "Both nodes serving at epoch99 with schema102. No new migration. Immutable1140 sources and96 reference artifacts matched;8 build gates,221 model/Auto/SDK cases and the native dual Gateway browser replay passed.24 screenshots recorded.16 doc quick gates passed in the release tree and4 Git-dependent gates passed using an isolated index. Original old browser is preserved; a separate real A tab retains43-character draft and Admin unsaved form across deployment.",
-      "network": "Mac main entrance uses its existing public tunnel. Ubuntu has publicIP101.36.115.219, direct SSH works and cloudflared process count is zero. Business is the node outbound channel to the main entrance; no additional public tunnel was configured.",
+      "network": "Mac main entrance uses its existing public tunnel. Ubuntu has publicIP192.0.2.10, direct SSH works and cloudflared process count is zero. Business is the node outbound channel to the main entrance; no additional public tunnel was configured.",
       "evidence": [
         ".artifacts/full-real-task-20261031/r22-source-overlay.json",
         ".artifacts/full-real-task-20261031/r22-serving-confirmation.json",
@@ -4247,7 +4247,7 @@
       "at": "2026-11-01T09:12:35.807473+00:00",
       "status": "read_only_confirmed",
       "evidence": ".artifacts/full-real-task-20261031/r26-linux-agent-actual-endpoints-readonly.json",
-      "result": "Linux has direct SSH over public101.36.115.219 and no cloudflared. Its saved Node Agent center is https://harness.maycran.com and its local Gateway is127.0.0.1:8999; shared DB remains on Main through the existing SSH route. No network configuration changed.",
+      "result": "Linux has direct SSH over public192.0.2.10 and no cloudflared. Its saved Node Agent center is https://harness.example.com and its local Gateway is127.0.0.1:8999; shared DB remains on Main through the existing SSH route. No network configuration changed.",
       "limitation": "Linux direct public Web UI has not been newly exposed or claimed; node access continues through the Main public origin."
     },
     {

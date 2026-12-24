@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write gateway/deploy/README.md
 document:
-  en: 1082c075cf18f78cf3697982a335ccb6ddd14d2c
-  zh: 03afdfba94620bffd382e548f59433185dc74118
+  en: 83227199ea96ff50c906520dcbc238bf22bcf06d
+  zh: e550ac645811a7a2bed3e2a353f444c21ec49764
 /production-deployment-runbook:
   en: bab9204fe333e354
   zh: dda096b4b8c30c4b
@@ -24,11 +24,11 @@ document:
   en: 8765a3c3b973ca05
   zh: 4096b9a05eb923c2
 /production-deployment-runbook/android-shell-and-push-providers:
-  en: 27bfd905af326534
-  zh: e27e57ea234c3657
+  en: af55e521a45e5421
+  zh: 3bf78f505441b3d1
 /production-deployment-runbook/tls-entry-and-cutover:
-  en: 5716f70c79602150
-  zh: 5785e144d8da5ee9
+  en: 97a8ae6daed269f2
+  zh: 1c02e567740cc2ed
 /production-deployment-runbook/acceptance:
   en: 6381007832bdb568
   zh: 6e4727e1fad60137

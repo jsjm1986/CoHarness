@@ -71,7 +71,7 @@ Android 应用 id 是 `com.coharness`。在 JPush，以及需要使用时的 Fir
 
 Gateway 发送端需要把 JPush Master Secret 和 Firebase service-account JSON 以 `0600` 权限保存到主机。启用 JPush 时同时设置 `HGW_JPUSH_APP_KEY` 与 `HGW_JPUSH_MASTER_SECRET`；启用 FCM 时还要设置 `HGW_FCM_PROJECT_ID` 与 `HGW_FCM_SERVICE_ACCOUNT_FILE`。Gateway 正常启动会应用 PostgreSQL migration 010，使 FCM 与 JPush Token 在各自 provider 内保持唯一。
 
-使用 Java/Android SDK 工具链并指向已部署 Web UI 构建薄壳。当前部署使用 `DSH_ANDROID_WEB_URL=https://harness.maycran.com/ pnpm --dir apps/android-shell run build`、`DSH_ANDROID_WEB_URL=https://harness.maycran.com/ pnpm --dir apps/android-shell run cap:sync`，然后执行 `cd apps/android-shell/android && ./gradlew assembleRelease`。发布普通 Web UI 资源不需要再次构建 APK；只有原生工程、权限、包名、图标或通知处理逻辑变化时才重建。AI turn 完成后，Gateway 会向会话创建者的设备发送包含会话 id 和事件序号的通知，点击后打开现有 Web UI 会话。
+使用 Java/Android SDK 工具链并指向已部署 Web UI 构建薄壳。例如使用 `DSH_ANDROID_WEB_URL=https://harness.example.com/ pnpm --dir apps/android-shell run build`、`DSH_ANDROID_WEB_URL=https://harness.example.com/ pnpm --dir apps/android-shell run cap:sync`，然后执行 `cd apps/android-shell/android && ./gradlew assembleRelease`。发布普通 Web UI 资源不需要再次构建 APK；只有原生工程、权限、包名、图标或通知处理逻辑变化时才重建。AI turn 完成后，Gateway 会向会话创建者的设备发送包含会话 id 和事件序号的通知，点击后打开现有 Web UI 会话。
 
 ## TLS 入口与切流
 
@@ -91,7 +91,7 @@ upstream harness_gateway {
 server {
   listen 443 ssl;
   http2 on;
-  server_name harness.maycran.com;
+  server_name harness.example.com;
   gzip on;
   gzip_types application/json application/javascript text/javascript text/css image/svg+xml text/plain;
   location / {
@@ -112,7 +112,7 @@ server {
 
 登录失败只会让该用户名在产生失败的客户端来源上被锁定；同一来源跨用户名累计 20 次失败会锁定该来源；IPv6 来源按 /64 归组。Gateway 从 `X-Forwarded-For` 中最右侧且不在 `HGW_TRUSTED_PROXIES`（默认 `127.0.0.1,::1`）内的一跳读取客户端地址，因此入口必须像上面那样追加该请求头；Cloudflare Tunnel 已自带该请求头。缺少该请求头时，所有请求共用回环来源，只有按用户名的锁定生效。
 
-切流清单：设置 `HGW_PUBLIC_ORIGINS=https://harness.maycran.com`（Secure Cookie 随之开启），把入口上游改为 `127.0.0.1:8899`，然后**停掉此前直接暴露的单个 dsh 实例**（或改绑回环）——切流后除 TLS 入口外任何来源都不得触达主机端口。
+切流清单：设置 `HGW_PUBLIC_ORIGINS=https://harness.example.com`（Secure Cookie 随之开启），把入口上游改为 `127.0.0.1:8899`，然后**停掉此前直接暴露的单个 dsh 实例**（或改绑回环）——切流后除 TLS 入口外任何来源都不得触达主机端口。
 
 ## 验收
 

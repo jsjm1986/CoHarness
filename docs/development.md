@@ -116,6 +116,8 @@ The vendor manifest guard checks that changes under `vendor/*/src` are staged wi
 
 Apart from the scoped staged-record verification, the hooks intentionally do not run tests, snapshots, documentation checks, builds, or hygiene. Contributors run the [checks relevant to the changed behavior](../AGENTS.md#run-relevant-checks-locally) once; CI owns exhaustive coverage, built-artifact smokes, and the Node 22.19, 24, and 26 compatibility matrix.
 
+The pre-push hook also runs `scripts/check-private-values.mjs`, which refuses the push when `HEAD` contains a value from a private list kept outside the repository. `DSH_PRIVATE_VALUES_FILE` names the list, one value per line.
+
 Contributors can opt into the comprehensive local gate set with `pnpm run check:all`. It covers every check except the per-file coverage lane and the platform matrix, which CI owns. The command is independent of the Git hooks and is not an agent instruction.
 
 ### CI gates

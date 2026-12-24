@@ -35,4 +35,4 @@ Multi-node fleets boot the managed web client for every account and every runtim
 
 - `gateway-admission.host.spec.ts` renders `{kind:'personal',runtimeId}` for a claimed allocation and keeps scope-only targets for legacy claims.
 - `document-identity.client.spec.ts` accepts runtimeId-bearing targets and rejects malformed or extra-key input.
-- Deployed fleet: `https://harness.maycran.com/?dshRuntime=<id>` served `runtimeTarget:{kind:'personal',runtimeId:<id>}` and Chrome booted the full UI — sidebar node list, sessions, workbench — in place of the previous `web boot: 57 entries did not activate` loop.
+- Deployed fleet: `https://harness.example.com/?dshRuntime=<id>` served `runtimeTarget:{kind:'personal',runtimeId:<id>}` and Chrome booted the full UI — sidebar node list, sessions, workbench — in place of the previous `web boot: 57 entries did not activate` loop.

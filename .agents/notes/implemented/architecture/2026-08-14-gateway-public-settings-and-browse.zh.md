@@ -6,7 +6,7 @@ Status: implemented
 
 ## 问题
 
-隧道公网源（`harness.maycran.com`）上的浏览器用的就是操作者在 `127.0.0.1` 打开的同一单用户实例，但两处客户端检查把公网主机名当成未认证的局域网客户端。设置 scope 根据 `connection.isLoopback` 绑定 `memory` 持久化，因此插件配置、主题、语言、模型、凭据和权限行从不调用 `settings.describe`，渲染为空白。网关实例在带显示的机器上绑定 `127.0.0.1`，`directory-picker-auto` 会挂上系统选文件夹框；网关把 `Host`/`Origin` 改写成实例回环，于是 `host.pickDirectory` 成功，Finder 对话框开在宿主桌面上，另一台设备上的浏览器看不见。
+隧道公网源（`harness.example.com`）上的浏览器用的就是操作者在 `127.0.0.1` 打开的同一单用户实例，但两处客户端检查把公网主机名当成未认证的局域网客户端。设置 scope 根据 `connection.isLoopback` 绑定 `memory` 持久化，因此插件配置、主题、语言、模型、凭据和权限行从不调用 `settings.describe`，渲染为空白。网关实例在带显示的机器上绑定 `127.0.0.1`，`directory-picker-auto` 会挂上系统选文件夹框；网关把 `Host`/`Origin` 改写成实例回环，于是 `host.pickDirectory` 成功，Finder 对话框开在宿主桌面上，另一台设备上的浏览器看不见。
 
 ## 决策
 

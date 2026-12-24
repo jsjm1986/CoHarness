@@ -17,12 +17,14 @@
 克隆仓库以使用其中的可运行示例，创建虚拟环境，并安装 SDK 及其同版本内置运行时：
 
 ```sh
-git clone https://github.com/deepseek-ai/deepseek-harness.git
-cd deepseek-harness
+git clone https://github.com/jsjm1986/CoHarness.git
+cd CoHarness
 python -m venv .venv
 . .venv/bin/activate
 python -m pip install deepseek-harness-sdk
 ```
+
+要通过 SDK 运行源码版 CoHarness，请按 [Python 贡献者工作流](../../../python/development.zh.md)从本仓库构建 wheel 包。
 
 安装后的运行时不需要系统提供 Node.js。需要从源码构建运行时或 wheel 包的仓库贡献者应使用 [Python 贡献者工作流](../../../python/development.zh.md)。
 

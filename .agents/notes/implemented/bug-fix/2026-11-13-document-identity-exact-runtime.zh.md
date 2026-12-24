@@ -35,4 +35,4 @@ fence 随后以 `dshTarget=<scope>&dshRuntime=<精确 id>` 钉住所有 scope �
 
 - `gateway-admission.host.spec.ts` 为带分配的断言渲染 `{kind:'personal',runtimeId}`，对遗留断言保持 scope 级目标。
 - `document-identity.client.spec.ts` 接受携带 runtimeId 的 target，并拒绝畸形或多键输入。
-- 已部署舰队实测：`https://harness.maycran.com/?dshRuntime=<id>` 服务出 `runtimeTarget:{kind:'personal',runtimeId:<id>}`,Chrome 完整启动 UI——侧栏节点列表、会话列表、工作台——取代了此前的 `web boot: 57 entries did not activate` 循环。
+- 已部署舰队实测：`https://harness.example.com/?dshRuntime=<id>` 服务出 `runtimeTarget:{kind:'personal',runtimeId:<id>}`,Chrome 完整启动 UI——侧栏节点列表、会话列表、工作台——取代了此前的 `web boot: 57 entries did not activate` 循环。

@@ -22,9 +22,7 @@
 
 **CoHarness 是一个面向团队共同构建、验证和强化人与 Agent 协作范式的全插件化 Harness。**
 
-CoHarness 将 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 Cordis 插件运行时与面向认证团队的产品层结合起来。它不预设一种固定的 Agent 形态或固定的协作流程，而是让团队共同组装适合自身工作的模型、工具、角色、上下文、权限、委托关系和工作流程，并将真实项目中验证有效的实践沉淀为插件、Skill、Profile、Bundle 或 Workflow。用户看到的品牌是 CoHarness；运行时软件包名称、插件 id、文件命名规范和兼容性 API 有意保留 `dsh` 词汇，以便持续进行上游适配。
-
-CoHarness 是独立维护的衍生项目，不是把上游版本重新命名后发布。底层插件和智能体运行时的契约仍以上游 DSH 为参考；CoHarness 在此基础上维护自己的 Gateway、协作、管理、文档、部署和 Android 能力。上游同步采用选择性、基于行为的方式，本仓库不承诺与每个上游版本逐文件或逐提交完全一致。
+CoHarness 将 Cordis 插件运行时与面向认证团队的产品层结合起来，包括 Gateway、协作、管理、文档、部署工具，以及桌面与 Android 应用。它不预设一种固定的 Agent 形态或固定的协作流程，而是让团队共同组装适合自身工作的模型、工具、角色、上下文、权限、委托关系和工作流程，并将真实项目中验证有效的实践沉淀为插件、Skill、Profile、Bundle 或 Workflow。命令行工具名为 `dsh`，软件包名称、插件 id 和配置文件使用同一前缀。
 
 <a id="contents"></a>
 
@@ -37,7 +35,7 @@ CoHarness 是独立维护的衍生项目，不是把上游版本重新命名后�
 - **在本机试用的个人用户**：直接阅读[以个人用户身份开始](#individual)。
 - **开发者与集成者**：[架构文档](docs/architecture.zh.md)、[仓库目录](#repo-layout)和[开发与验证](#development)。
 
-本页内容：[适合谁](#audience) · [选择运行方式](#deployment-options) · [桌面与移动应用](#apps) · [以个人用户身份开始](#individual) · [以团队方式使用](#team) · [协同哲学](#philosophy) · [当前能力](#capabilities) · [本地运行](#run) · [仓库目录](#repo-layout) · [开发与验证](#development) · [状态与兼容范围](#status) · [参与与支持](#support) · [许可证与归属](#license)
+本页内容：[适合谁](#audience) · [选择运行方式](#deployment-options) · [桌面与移动应用](#apps) · [以个人用户身份开始](#individual) · [以团队方式使用](#team) · [协同哲学](#philosophy) · [当前能力](#capabilities) · [本地运行](#run) · [仓库目录](#repo-layout) · [开发与验证](#development) · [状态与兼容范围](#status) · [参与与支持](#support) · [许可证](#license)
 
 <a id="audience"></a>
 
@@ -198,7 +196,7 @@ pnpm run build:production
 | [`gateway/`](gateway/README.zh.md) | PostgreSQL 认证控制面、Admin SPA、代理、运行时生命周期、治理、用量、审计和部署资源。 |
 | [`packages/`](packages/README.zh.md) | Cordis 能力软件包以及浏览器/Host UI 软件包。 |
 | [`engineering/`](engineering/README.zh.md) | 跨软件包的质量、性能和安全记录。 |
-| [`upgrades/`](upgrades/README.zh.md) | 按 release 保存的上游计划、manifest、对齐矩阵和审查记录。 |
+| [`upgrades/`](upgrades/README.zh.md) | 各版本的升级计划、manifest 和审查记录。 |
 | [`plugins/`](plugins) | 树外策略和安全插件，包括模型治理与目录强制。 |
 | [`python/`](python/README.zh.md) | Python SDK 和 bundled runtime carrier。 |
 | [`native/`](native/README.zh.md) | 原生启动器，包括基于 Landlock 的进程隔离。 |
@@ -236,7 +234,7 @@ PostgreSQL 测试需要临时 `HGW_TEST_DATABASE_URL`；Provider e2e 测试需�
 
 CoHarness 处于发布前开发阶段。公共 API、配置、数据库 schema、Session format 和部署流程可能发生不兼容变更。PostgreSQL migration 由 Gateway 启动 runner 应用；SQLite 只作为停止写入后的导入与回滚来源，不是生产控制面。
 
-项目面向希望自行运行完整工作空间的团队。部署可以只使用本地 DSH runtime、只使用 Gateway，或同时使用二者。依赖 PostgreSQL、Linux systemd、Android 厂商服务、Codex、Claude Code 或外部模型 Provider 的功能，需要先配置对应依赖，不会被无提示地替换成无关回退。
+项目面向希望自行运行完整工作空间的团队。部署可以只使用本地 runtime、只使用 Gateway，或同时使用二者。依赖 PostgreSQL、Linux systemd、Android 厂商服务、Codex、Claude Code 或外部模型 Provider 的功能，需要先配置对应依赖，不会被无提示地替换成无关回退。
 
 <a id="support"></a>
 
@@ -244,14 +242,12 @@ CoHarness 处于发布前开发阶段。公共 API、配置、数据库 schema�
 
 - 在 [GitHub Issues](https://github.com/jsjm1986/CoHarness/issues) 报告 CoHarness 问题和产品问题。
 - 项目官网：[jsjm1986.github.io/CoHarness](https://jsjm1986.github.io/CoHarness/)。
-- 准备修改前请阅读[贡献指南](CONTRIBUTING.zh.md)。
+- 欢迎提交 Pull Request，见[贡献指南](CONTRIBUTING.zh.md)。
+- 安全问题的报告方式见[安全策略](SECURITY.md)。
 - 插件、工具、服务和 LLM adapter 的开发流程见[开发者文档](docs/user/develop/basic/index.zh.md)。
-- 上游 DSH 契约、生态软件包和上游讨论请访问 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)。
 
 <a id="license"></a>
 
-## 许可证与归属
+## 许可证
 
-CoHarness 使用 [Apache License 2.0](LICENSE) 发布。本仓库是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的独立衍生项目，并按要求保留上游版权与许可证声明。
-
-第三方依赖、vendor 源码及其许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。仓库许可证不替代第三方声明，也不替代源代码之外适用的 Provider、平台和服务条款。
+CoHarness 使用 [Apache License 2.0](LICENSE) 许可证。第三方声明见 [NOTICE](NOTICE) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

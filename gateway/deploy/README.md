@@ -69,7 +69,7 @@ For JPush, set `JPUSH_APPKEY` as a Gradle property or environment variable when 
 
 For Gateway delivery, store the JPush Master Secret and any Firebase service-account JSON on the host with mode `0600`. Set `HGW_JPUSH_APP_KEY` and `HGW_JPUSH_MASTER_SECRET` together for JPush. For FCM also set `HGW_FCM_PROJECT_ID` and `HGW_FCM_SERVICE_ACCOUNT_FILE`. Normal Gateway startup applies PostgreSQL migration 010, which keeps FCM and JPush registrations unique per provider.
 
-Build the shell against the deployed Web UI with a Java/Android SDK toolchain. For the current deployment use `DSH_ANDROID_WEB_URL=https://harness.maycran.com/ pnpm --dir apps/android-shell run build` and `DSH_ANDROID_WEB_URL=https://harness.maycran.com/ pnpm --dir apps/android-shell run cap:sync`, then `cd apps/android-shell/android && ./gradlew assembleRelease`. Publishing ordinary Web UI assets does not require another APK; rebuild only for native project, permission, package, icon, or notification-handler changes. A completed AI turn sends the creator's devices a notification containing the session id and event sequence, and tapping it opens the existing Web UI session.
+Build the shell against the deployed Web UI with a Java/Android SDK toolchain. For example, use `DSH_ANDROID_WEB_URL=https://harness.example.com/ pnpm --dir apps/android-shell run build` and `DSH_ANDROID_WEB_URL=https://harness.example.com/ pnpm --dir apps/android-shell run cap:sync`, then `cd apps/android-shell/android && ./gradlew assembleRelease`. Publishing ordinary Web UI assets does not require another APK; rebuild only for native project, permission, package, icon, or notification-handler changes. A completed AI turn sends the creator's devices a notification containing the session id and event sequence, and tapping it opens the existing Web UI session.
 
 ## TLS entry and cutover
 
@@ -89,7 +89,7 @@ upstream harness_gateway {
 server {
   listen 443 ssl;
   http2 on;
-  server_name harness.maycran.com;
+  server_name harness.example.com;
   gzip on;
   gzip_types application/json application/javascript text/javascript text/css image/svg+xml text/plain;
   location / {
@@ -110,7 +110,7 @@ Multi-computer deployments over high-latency PostgreSQL tunnels keep warm pool c
 
 Login failures lock a username only for the client source that produced them, and 20 failures from one source across usernames lock that source; IPv6 sources are grouped per /64. The Gateway reads the client address from the rightmost `X-Forwarded-For` hop not listed in `HGW_TRUSTED_PROXIES` (default `127.0.0.1,::1`), so the entry must append that header as above; Cloudflare Tunnel supplies it already. Without it, every request shares the loopback source and only the per-username lock applies.
 
-Cutover checklist: set `HGW_PUBLIC_ORIGINS=https://harness.maycran.com` (Secure cookies switch on it), reload the entry to upstream `127.0.0.1:8899`, then **stop the previously exposed single dsh instance** (or rebind it to loopback) — after cutover nothing but the TLS entry may reach the host ports.
+Cutover checklist: set `HGW_PUBLIC_ORIGINS=https://harness.example.com` (Secure cookies switch on it), reload the entry to upstream `127.0.0.1:8899`, then **stop the previously exposed single dsh instance** (or rebind it to loopback) — after cutover nothing but the TLS entry may reach the host ports.
 
 ## Acceptance
 

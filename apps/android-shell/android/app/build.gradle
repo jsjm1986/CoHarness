@@ -1,5 +1,10 @@
 apply plugin: 'com.android.application'
 
+// Machine-local defaults; Git ignores this file.
+def localProperties = new Properties()
+def localPropertiesFile = rootProject.file('local.properties')
+if (localPropertiesFile.exists()) localPropertiesFile.withInputStream { localProperties.load(it) }
+
 def propertyOrEnvironment = { String name, String fallback = '' ->
     def value = project.findProperty(name)
     if (value != null && value.toString().trim() != '') return value.toString().trim()
@@ -39,7 +44,7 @@ android {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField "boolean", "NATIVE_PUSH_ENABLED", "true"
         buildConfigField "String", "PUSH_GATEWAY_ORIGIN",
-            "\"${propertyOrEnvironment('DSH_ANDROID_WEB_URL', 'https://harness.maycran.com').replaceAll('/+$', '')}\""
+            "\"${propertyOrEnvironment('DSH_ANDROID_WEB_URL', localProperties.getProperty('DSH_ANDROID_WEB_URL', '')).replaceAll('/+$', '')}\""
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
         }

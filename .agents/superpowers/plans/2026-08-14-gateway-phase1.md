@@ -147,12 +147,12 @@ describe('loadConfig', () => {
   it('honors HGW_ environment overrides', () => {
     const cfg = loadConfig({
       HGW_PORT: '9001',
-      HGW_PUBLIC_ORIGINS: 'https://harness.maycran.com,http://127.0.0.1:9001',
+      HGW_PUBLIC_ORIGINS: 'https://harness.example.com,http://127.0.0.1:9001',
       HGW_USERS_ROOT: '/srv/harness/users',
       HGW_IDLE_TIMEOUT_MS: '60000',
     })
     expect(cfg.port).toBe(9001)
-    expect(cfg.publicOrigins).toEqual(['https://harness.maycran.com', 'http://127.0.0.1:9001'])
+    expect(cfg.publicOrigins).toEqual(['https://harness.example.com', 'http://127.0.0.1:9001'])
     expect(cfg.usersRoot).toBe('/srv/harness/users')
     expect(cfg.idleTimeoutMs).toBe(60000)
     expect(cfg.secureCookies).toBe(true)

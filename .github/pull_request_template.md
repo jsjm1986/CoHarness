@@ -1,13 +1,21 @@
-<!-- 写 Fixes #NN 表示解决并自动关闭；写 Related to #NN 仅关联。 -->
-<!-- 进入评审的非 Draft 人类 PR 至少引用一个同仓库 Issue。 -->
-<!-- 解决型 PR 与 Issue 同步 Priority；解决多个 Issue 时取最高值。 -->
+<!-- 感谢贡献！中文或英文均可。 / Thank you for contributing! Chinese or English. -->
 
-关联 Issue：
+关联 Issue / Related issue：
 
-变更轨道：
+<details>
+<summary>变更与验证 / Change and verification</summary>
+
+- 问题 / Problem：
+- 变更 / Change：
+- 运行过的检查 / Checks run：
+
+</details>
+
+<details>
+<summary>维护者：变更轨道 / Maintainers: change track</summary>
 
 - [ ] 产品轨道：CoHarness 新功能或修复（Cordis capability seam / 业务 owner）
-- [ ] 上游轨道：针对确切 upstream tag/commit 的选择性对齐
+- [ ] 同步轨道：同步外部代码的确切 tag/commit
 
 如果选择产品轨道：
 
@@ -15,25 +23,19 @@
 - 生命周期、权限、Session/wire 或模型可见影响：
 - Agent Note、README/JSDoc、snapshot 和 invariant：
 
-如果选择上游轨道：
+如果选择同步轨道：
 
-- 上游基线与目标：
+- 基线与目标：
 - 升级 plan / manifest / alignment matrix：
 - 破坏性 API、wire、Session 或迁移影响：
 - 与 CoHarness 业务等价实现或保留边界：
 - 完整 diff / release notes / package / generated / vendor / native 审查证据：
 - 本次特有的分类或未标准化决定：
 
-<details>
-<summary>变更与验证</summary>
-
-- 变更：
-- 验证：
-
 </details>
 
 <details>
-<summary>合并前检查清单</summary>
+<summary>维护者：合并前检查清单 / Maintainers: pre-merge checklist</summary>
 
 - [ ] 已基于最新 `master`，并确认 PR base、head 与依赖 PR 的 exact SHA。
 - [ ] 已运行与变更范围匹配的 focused tests、typecheck、lint/build 和必要的打包或运行时 smoke。

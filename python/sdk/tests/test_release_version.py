@@ -34,7 +34,7 @@ def test_wheel_verification_uses_distribution_metadata_not_nested_libraries(tmp_
         archive.writestr("deepseek_harness_sdk-1.2.3.dist-info/WHEEL", "Tag: py3-none-any\n")
         archive.writestr("deepseek_harness_sdk-1.2.3.dist-info/METADATA",
                          "Name: deepseek-harness-sdk\nVersion: 1.2.3\nLicense-Expression: Apache-2.0\n"
-                         "License-File: LICENSE\nRequires-Dist: deepseek-harness-runtime-bin==1.2.3\n")
+                         "License-File: LICENSE\nLicense-File: NOTICE\nRequires-Dist: deepseek-harness-runtime-bin==1.2.3\n")
     build_python_release.verify_wheel(wheel, "sdk", "1.2.3", None)
 
 
@@ -107,8 +107,9 @@ def test_stage_sdk_keeps_distribution_module_and_runtime_pin_distinct(tmp_path: 
     assert 'version = "1.2.3"' in pyproject
     assert 'license = "Apache-2.0"' in pyproject
     assert '"deepseek-harness-runtime-bin==1.2.3"' in pyproject
-    assert 'license-files = ["LICENSE"]' in pyproject
-    assert (destination / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
+    assert 'license-files = ["LICENSE", "NOTICE"]' in pyproject
+    for filename in ("LICENSE", "NOTICE"):
+        assert (destination / filename).read_bytes() == (ROOT / filename).read_bytes()
     assert (destination / "src" / "deepseek_harness" / "__init__.py").is_file()
 
 
@@ -162,11 +163,11 @@ def test_stage_runtime_copies_only_the_files_owned_by_each_platform_wheel(tmp_pa
         pyproject = (destination / "pyproject.toml").read_text()
         assert f'name = "{build_python_release.RUNTIME_DISTRIBUTIONS[part]}"' in pyproject
         assert 'license = "Apache-2.0"' in pyproject
-        assert 'license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]' in pyproject
+        assert 'license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]' in pyproject
         assert ('dsh = "deepseek_harness_runtime:main"' in pyproject) is (part == "runtime")
         for name in ("office", "tools", "python"):
             assert (f'"deepseek-harness-runtime-{name}==1.2.3"' in pyproject) is (part == "runtime")
-        for filename in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        for filename in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"):
             assert (destination / filename).read_bytes() == (ROOT / filename).read_bytes()
 
 

@@ -230,10 +230,11 @@ def rewrite_version(pyproject: Path, version: str) -> None:
 def stage_license_files(destination: Path, *, include_notices: bool) -> None:
     """Copy legal files and declare them as wheel license payloads."""
     shutil.copy2(ROOT / "LICENSE", destination / "LICENSE")
-    license_files = '["LICENSE"]'
+    shutil.copy2(ROOT / "NOTICE", destination / "NOTICE")
+    license_files = '["LICENSE", "NOTICE"]'
     if include_notices:
         shutil.copy2(ROOT / "THIRD_PARTY_NOTICES.md", destination / "THIRD_PARTY_NOTICES.md")
-        license_files = '["LICENSE", "THIRD_PARTY_NOTICES.md"]'
+        license_files = '["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]'
     pyproject = destination / "pyproject.toml"
     text, count = re.subn(
         r'^(license = "[^"]+")$',
@@ -360,7 +361,7 @@ def verify_wheel(
             raise RuntimeError(
                 f"{wheel} has license expression {metadata.get('License-Expression')}, expected Apache-2.0"
             )
-        expected_license_files = ["LICENSE"] if package == "sdk" else ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+        expected_license_files = ["LICENSE", "NOTICE"] if package == "sdk" else ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]
         license_files = [Path(name).name for name in metadata.get_all("License-File") or []]
         if license_files != expected_license_files:
             raise RuntimeError(

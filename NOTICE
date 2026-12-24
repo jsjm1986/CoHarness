@@ -1,15 +1,13 @@
 CoHarness
 Copyright 2026 CoHarness contributors
 
-This product includes software developed by DeepSeek:
+CoHarness is licensed under the Apache License, Version 2.0; see LICENSE.
 
-  DeepSeek Harness (https://github.com/deepseek-ai/deepseek-harness)
-
-including the vendored Cordis sources under vendor/, which are licensed
-under the MIT License. The upstream copyright and permission notice is
-retained here and in each vendored package's own LICENSE file:
+This product includes software from the following projects.
 
 ---
+
+DeepSeek Harness, https://github.com/deepseek-ai/deepseek-harness
 
 MIT License
 
@@ -35,7 +33,7 @@ SOFTWARE.
 
 ---
 
-The timeline package also includes the following notice.
+Timeline plugin (packages/experimental/timeline)
 
 MIT License
 
@@ -58,3 +56,15 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+The timeline scheduler, model query, and report format are adapted from
+kermanx/dsh-progress-check, Copyright (c) 2026 kermanx, under the MIT License.
+The full text is in packages/experimental/timeline/docs/THIRD_PARTY_NOTICES.md.
+
+---
+
+Patch parsing and text updates (packages/fs/fs-patch) are adapted from OpenAI
+Codex, Copyright 2025 OpenAI, under the Apache License, Version 2.0. The list
+of modifications is in packages/fs/fs-patch/LICENSE.
+
+Other third-party licenses are listed in THIRD_PARTY_NOTICES.md.

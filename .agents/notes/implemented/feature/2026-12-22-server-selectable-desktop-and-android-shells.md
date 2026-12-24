@@ -6,7 +6,7 @@ English | [中文](2026-12-22-server-selectable-desktop-and-android-shells.zh.md
 
 ## Problem
 
-CoHarness is open source and every organization deploys its own gateway origin, but the Android shell baked one deployment's URL in at build time and no desktop client existed at all. A shell that hardcodes `harness.maycran.com` forces every other deployer to rebuild the client, and a user belonging to two organizations could not use both from one installation.
+CoHarness is open source and every organization deploys its own gateway origin, but the Android shell baked one deployment's URL in at build time and no desktop client existed at all. A shell that hardcodes `harness.example.com` forces every other deployer to rebuild the client, and a user belonging to two organizations could not use both from one installation.
 
 ## Decision
 

@@ -2,28 +2,25 @@
 
 [English](CONTRIBUTING.md) | 中文
 
-参与 CoHarness 开发请参阅[仓库开发指南](docs/development.zh.md)。问题反馈与支持渠道见 [CoHarness README](README.zh.md)。
+感谢你关注 CoHarness！欢迎提交问题、想法、文档、翻译、插件和代码，中文或英文均可。
 
-## 上游 DeepSeek Harness
+## Issue
 
-以下贡献政策来自上游 DeepSeek Harness 项目。
+在 [GitHub Issues](https://github.com/jsjm1986/CoHarness/issues) 报告 bug 或提出功能建议。安全问题见[安全策略](SECURITY.md)。
 
-感谢你愿意为 DeepSeek Harness 作出贡献！
+## Pull Request
 
-我们深信开源社区的力量，这份信念从项目最初就塑造着 DeepSeek Harness。
+1. 较大的改动请先开 Issue 讨论方案。
+2. Fork 本仓库，并从 `master` 创建分支。
+3. 按[开发指南](docs/development.zh.md)准备开发环境。
+4. 完成改动，并更新相关测试和文档。
+5. 运行 `pnpm run typecheck`、`pnpm run lint` 和受影响的测试，见[测试指南](docs/testing.zh.md)。
+6. 向 `master` 提交 Pull Request，说明改了什么、为什么改。
 
-DeepSeek Harness 仍处于早期阶段，并在积极开发中。很抱歉，我们目前无法接受外部 PR（Pull Request）。不过，贡献代码远非帮助本仓库建设的唯一途径。你还可以通过许多其他方式参与进来：
+## 插件
 
-- 在 GitHub Discussions 中发现并报告问题或 bug：
-  - 为你希望引起团队关注的讨论投票。我们的团队规模很小，可能无法回复每个帖子，但我们会持续关注，并在分配资源时将这些讨论纳入考虑。
-- 为生态系统作出贡献：
-  - 创建令你感兴趣的插件，并分享给其他人：
-    - 为你的 GitHub 项目添加 `dsh-plugin` 话题，让其他人更容易找到你的插件。
-  - 撰写有关 DeepSeek Harness 的博客文章和操作指南。
-  - 回答问题并帮助其他社区成员。
+大多数新行为都可以做成插件，从[开发者文档](docs/user/develop/basic/index.zh.md)开始。
 
-DeepSeek Harness 的设计支持深度定制。我们并不认为官方仓库中的包天然就比社区开发的包更重要。你可以将本仓库看作一种理念、一份官方示例以及一处灵感来源，而不是我们要求社区遵循的方向。
+## 许可证
 
-我们已经看到社区中涌现出令人期待的项目，也希望生态系统继续沿着自己的方向发展。
-
-探索未至之境。
+贡献采用 [Apache License 2.0](LICENSE) 许可证。

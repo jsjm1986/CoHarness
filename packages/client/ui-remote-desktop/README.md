@@ -52,7 +52,7 @@ The `openScreen` callback is part of the injected face so tests mount the body w
 
 - [Remote-desktop capability](../../remote-desktop/remote-desktop/README.md)
 - [VNC provider](../../remote-desktop/remote-desktop-vnc/README.md)
-- [Remote-desktop administration](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/client/ui-remote-desktop-admin) (README.zh.md in-repo)
+- [Remote-desktop administration](https://github.com/jsjm1986/CoHarness/tree/master/packages/client/ui-remote-desktop-admin) (README.zh.md in-repo)
 - [Right sidebar](../../client/ui-sidebar-right/README.md)
 
 **Runtime invariant:** No companion is published. Attach state and target lists come from `ctx.remoteDesktops` each render cycle; the plugin keeps no shadow of the capability's records.

@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-14-gateway-public-settings-and-browse.md
 document:
-  en: d3fb6248261f0310258d351cfd8c62fed315a743
-  zh: a65a59600c13b49856785d742312b7eb05ddaf56
+  en: b2ffcf4a90b6e8554560c1c30ebdad9182c3d217
+  zh: dc78fe2786130ebdb8c521ddf974a18c518a9bcf
 /agent-note-gateway-public-settings-and-in-app-directory-browse:
   en: 74eecfe08b1734f7
   zh: d854dc676439d7de
 /agent-note-gateway-public-settings-and-in-app-directory-browse/problem:
-  en: 10a9c7f48d6e7e28
-  zh: 7764ca895c4ed431
+  en: 3c3533b843684e81
+  zh: 37ff6d43a05a8961
 /agent-note-gateway-public-settings-and-in-app-directory-browse/decision:
   en: 7e9d59c1df600241
   zh: 126ebafefa1b20b9
