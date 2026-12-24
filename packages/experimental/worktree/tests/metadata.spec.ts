@@ -1,9 +1,8 @@
-import { writeFileSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { admittedRepository, checkoutRepository } from '../src/metadata.ts'
-import { git, harness, repository, testAgent } from './harness.ts'
+import { git, harness, replacePointer, repository, testAgent } from './harness.ts'
 
 async function linked() {
   const root = await repository()
@@ -24,7 +23,7 @@ async function linked() {
 describe('linked worktree registration and existing write grants', () => {
   it('resolves reciprocal relative pointers without widening a linked workspace to its Git directory', async () => {
     const { checkout, fs, dotGit, common, admin, target, signal } = await linked()
-    await writeFile(dotGit, `gitdir: ${relative(checkout, admin)}\n`)
+    replacePointer(dotGit, `gitdir: ${relative(checkout, admin)}\n`)
     await writeFile(join(admin, 'gitdir'), `${relative(admin, dotGit)}\n`)
     const policy = { mode: 'workspace-write', workspaceRoot: checkout } as const
     await expect(admittedRepository(fs, policy, target, signal)).rejects.toThrow('require existing write grants')
@@ -38,7 +37,7 @@ describe('linked worktree registration and existing write grants', () => {
 
   it('retains the separate Git directory layout without accepting it as a linked child', async () => {
     const { fs, dotGit, common, target, signal } = await linked()
-    await writeFile(dotGit, `gitdir: ${common}\n`)
+    replacePointer(dotGit, `gitdir: ${common}\n`)
     const expected = await fs.resolve(common)
     expect(await checkoutRepository(fs, target, signal)).toEqual(expected)
     expect(await checkoutRepository(fs, target, signal, expected)).toBeUndefined()
@@ -50,14 +49,14 @@ describe('linked worktree registration and existing write grants', () => {
     'rejects a linked source with %s metadata', async (kind) => {
       const { fs, dotGit, common, admin, target, signal } = await linked()
       if (kind === 'missing') await rm(dotGit)
-      if (kind === 'blank') await writeFile(dotGit, '')
-      if (kind === 'extra line') await writeFile(dotGit, `gitdir: ${admin}\nmore\n`)
+      if (kind === 'blank') replacePointer(dotGit, '')
+      if (kind === 'extra line') replacePointer(dotGit, `gitdir: ${admin}\nmore\n`)
       if (kind === 'empty back') await writeFile(join(admin, 'gitdir'), '')
       if (kind === 'wrong back') await writeFile(join(admin, 'gitdir'), '../other/.git')
       if (kind === 'wrong common') await writeFile(join(admin, 'commondir'), '../../..')
       if (kind === 'not worktrees' || kind === 'moved worktrees') {
         await rename(join(common, 'worktrees'), join(common, 'elsewhere'))
-        await writeFile(dotGit, `gitdir: ${join(common, 'elsewhere', 'linked')}\n`)
+        replacePointer(dotGit, `gitdir: ${join(common, 'elsewhere', 'linked')}\n`)
         if (kind === 'not worktrees') await mkdir(join(common, 'worktrees'))
       }
       if (kind.startsWith('missing ')) await rename(join(common, kind.slice(8)), join(common, 'hidden'))
@@ -80,7 +79,7 @@ describe('linked worktree registration and existing write grants', () => {
     const agent = testAgent(ctx, root)
     const checkout = join(root, '.agents', 'worktrees', 'changed')
     await expect(ctx.worktrees.create(agent, { name: 'changed' }, undefined, (phase) => {
-      if (phase === 'checkout') writeFileSync(join(checkout, '.git'), `gitdir: ${common}\n`)
+      if (phase === 'checkout') replacePointer(join(checkout, '.git'), `gitdir: ${common}\n`)
     })).rejects.toThrow('registration changed')
     expect(ctx.workingDirectory.get(agent.session)).toBe(root)
     await expect(readFile(join(checkout, 'tracked.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
@@ -97,7 +96,7 @@ describe('linked worktree registration and existing write grants', () => {
 
   it('refuses oversized pointer files before reading an unbounded path', async () => {
     const { fs, dotGit, target, signal } = await linked()
-    await writeFile(dotGit, (await readFile(dotGit, 'utf8')).padEnd(8193, 'x'))
+    replacePointer(dotGit, (await readFile(dotGit, 'utf8')).padEnd(8193, 'x'))
     await expect(checkoutRepository(fs, target, signal)).rejects.toMatchObject({ code: 'FS_TOO_LARGE' })
   })
 })

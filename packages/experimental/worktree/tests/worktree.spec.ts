@@ -46,6 +46,31 @@ describe('creating and entering retained worktrees', () => {
     await expect(ctx.worktrees.exit(agent)).rejects.toMatchObject({ code: 'WORKTREE_NOT_ENTERED' })
   })
 
+  it('enters a registered worktree by name, returns from it, and refuses names the pool does not hold', async () => {
+    const root = await repo()
+    const path = join(root, '.agents', 'worktrees', 'topic')
+    await git(root, 'worktree', 'add', '-b', 'topic', path, 'HEAD')
+    ctx = await harness(root)
+    const agent = testAgent(ctx, root)
+    const { signal } = new AbortController()
+    await expect(ctx.worktrees.enter(agent, { name: '../topic' }, signal)).rejects.toMatchObject({ code: 'WORKTREE_INVALID_ARGUMENT' })
+    await expect(ctx.worktrees.enter(agent, { name: 'absent' }, signal)).rejects.toMatchObject({ code: 'WORKTREE_NOT_FOUND' })
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+    const entered = { path, branch: 'topic', repositoryRoot: root }
+    expect(await ctx.worktrees.enter(agent, { name: 'topic' }, signal)).toEqual(entered)
+    expect(await ctx.worktrees.exit(agent, signal)).toEqual(entered)
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+  })
+
+  it('returns from a worktree it created to the checkout the creation started from', async () => {
+    const root = await repo()
+    ctx = await harness(root)
+    const agent = testAgent(ctx, root)
+    const created = await ctx.worktrees.create(agent, { name: 'topic' })
+    expect(await ctx.worktrees.exit(agent)).toEqual(created)
+    expect(ctx.workingDirectory.get(agent.session)).toBe(root)
+  })
+
   it('keeps the working directory when the projection disappears during exit', async () => {
     const root = await repo()
     ctx = await harness(root)

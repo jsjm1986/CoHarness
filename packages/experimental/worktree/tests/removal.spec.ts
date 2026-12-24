@@ -6,7 +6,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { inspectRemoval, removeCheckout } from '../src/removal.ts'
 import type { GitCommands, GitRead, GitScan } from '../src/removal.ts'
 import type { RestoreWorktreeRequest } from '../src/types.ts'
-import { git, harness, repository, testAgent } from './harness.ts'
+import { git, harness, replacePointer, repository, testAgent } from './harness.ts'
 
 /** A Git runner over the fixture's unconfined git, as the service's danger-full-access runner behaves. */
 const run: GitRead = async (directory, args) => ({ stdout: await git(directory, ...args), exitCode: 0 })
@@ -62,7 +62,7 @@ describe('safe worktree removal', () => {
     const { ctx, agent, worktree, root } = await fixture()
     const other = join(root, 'other')
     await git(root, 'worktree', 'add', '-b', 'other', other)
-    await writeFile(join(worktree.path, '.git'), await readFile(join(other, '.git')))
+    replacePointer(join(worktree.path, '.git'), await readFile(join(other, '.git'), 'utf8'))
     const admit = vi.fn(() => true)
     expect(await remove(ctx, agent, worktree, admit)).toBe(false)
     expect(admit).not.toHaveBeenCalled()
