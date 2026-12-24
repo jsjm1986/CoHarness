@@ -83,6 +83,10 @@
   padding: var(--dsw-space-3);
   border-bottom: 0.5px solid var(--dsw-alias-border-l1);
   background: var(--dsw-alias-bg-layer-2);
+  /* Elevated surface: the preview scrolling against this panel takes the l2
+     thumb tokens, as in every other elevated card (see ui-theme styles/scrollbar.css). */
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 
 .clipboardSection {

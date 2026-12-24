@@ -77,6 +77,7 @@
   height: 28px;
   border: 0;
   border-radius: 999px;
+  corner-shape: round;
   background: transparent;
   color: var(--dsw-alias-label-primary);
   font-size: 13px;

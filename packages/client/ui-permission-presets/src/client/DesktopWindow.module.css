@@ -11,6 +11,10 @@
   background: var(--dsw-alias-bg-layer-2);
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l2);
   box-shadow: var(--dsw-elevation-prominent);
+  /* Elevated surface: the window's own scrollbar takes the l2 thumb tokens, as
+     in every other elevated card (see ui-theme styles/scrollbar.css). */
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 
 /* The composer stack's shared card column. */

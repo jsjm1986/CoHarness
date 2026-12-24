@@ -63,7 +63,7 @@
   height: var(--dsh-share-bar-height);
   padding: 0 var(--dsw-space-4);
   box-sizing: border-box;
-  border-bottom: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, var(--dsw-alias-border-l2));
+  border-bottom: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, var(--dsw-alias-border-l2));
   background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, var(--dsw-alias-bg-raised));
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
@@ -93,6 +93,7 @@
   gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
+  corner-shape: round;
   background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 22%, transparent);
   color: var(--dsw-alias-state-warn-label);
   font-weight: 500;

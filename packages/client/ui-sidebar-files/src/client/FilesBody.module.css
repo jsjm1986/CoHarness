@@ -142,7 +142,7 @@
   gap: var(--dsw-space-2);
   padding: 6px 12px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l3);
-  color: var(--dsw-alias-status-danger);
+  color: var(--dsw-alias-state-error-primary);
   font-size: 12px;
 }
 
