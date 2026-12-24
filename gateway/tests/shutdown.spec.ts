@@ -80,7 +80,7 @@ function fixture(failing: readonly string[]) {
     resourcePressure: { dispose: asynchronous('pressure') }, tunnelAccess: { shutdown: asynchronous('tunnel') },
     reaperTask: { wait: asynchronous('reaper') }, archiveRetentionTask: { wait: asynchronous('archives') },
     documentRetentionTask: { wait: asynchronous('retention') }, desktopSweepTask: { wait: asynchronous('desktop') },
-    progressSweepTask: { wait: asynchronous('progress-sweep') }, proxyHandlers: { close: operation('proxy') },
+    progressSweepTask: { wait: asynchronous('progress-sweep') }, unsubscribeReadCache: operation('read-cache'), proxyHandlers: { close: operation('proxy') },
     remoteDesktopBroker: { dispose: asynchronous('desktop-broker') }, desktopCredentialFiber: { dispose: asynchronous('desktop-credentials') },
     localDocuments: { dispose: asynchronous('documents') }, topology: { dispose: asynchronous('topology') }, accessMonitor: { close: asynchronous('access') },
     server, intake, closeListeningServer: async (listener: unknown) => { operation(listener === server ? 'server' : 'intake')() },
@@ -95,7 +95,7 @@ function fixture(failing: readonly string[]) {
 }
 
 const CLEANUP_ORDER = ['peer-backups', 'relay', 'release-assets', 'progress', 'model-budget', 'pressure', 'tunnel', 'reaper', 'archives',
-  'retention', 'desktop', 'progress-sweep', 'proxy', 'desktop-broker', 'desktop-credentials', 'instances', 'channels', 'services',
+  'retention', 'desktop', 'progress-sweep', 'read-cache', 'proxy', 'desktop-broker', 'desktop-credentials', 'instances', 'channels', 'services',
   'documents', 'topology', 'access', 'server', 'intake', 'writers', 'drafts', 'index', ...POOL_CLEANUP_ORDER, 'volume', 'performance']
 
 it.each(['peer-backups', 'relay', 'release-assets', 'progress', 'reaper', 'channels', 'services', 'proxy', 'documents', 'topology', 'access', 'server',
@@ -258,7 +258,7 @@ it('cancels accepted tunnel startup before waiting for its HTTP writer to drain'
     SHUTDOWN_TIMEOUT_MS: 10000, setTimeout: () => timer, clearTimeout: () => {}, clearInterval: () => {},
     process: { exit }, progress: { close }, gatewayModelBudget: { close }, resourcePressure: { dispose: close },
     reaperTask: { wait: close }, archiveRetentionTask: { wait: close }, documentRetentionTask: { wait: close },
-    desktopSweepTask: { wait: close }, progressSweepTask: { wait: close }, proxyHandlers: { close }, localDocuments: { dispose: close }, topology: { dispose: close },
+    desktopSweepTask: { wait: close }, progressSweepTask: { wait: close }, unsubscribeReadCache: close, proxyHandlers: { close }, localDocuments: { dispose: close }, topology: { dispose: close },
     remoteDesktopBroker: undefined, desktopCredentialFiber: undefined,
     accessMonitor: { close }, server: {}, intake: {}, closeListeningServer: close,
     governanceRebuildLifetime: { abort: () => {} }, governanceRebuildTimer: undefined, governanceRebuildTask: undefined,
