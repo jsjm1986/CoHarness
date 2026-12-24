@@ -1,16 +1,16 @@
 /** Organization session-sharing governance copy. */
 
 export const zh = {
-  pageTitle: '限时会话分享治理',
+  pageTitle: '协作分享治理',
   pageDescription: '管理组织级外部会话分享开关、最长授权时长与权限边界，并监控或强制撤销生效中的会话分享。',
   sectionPolicy: '组织分享策略',
   sectionShares: '会话分享记录',
-  toggleEnabled: '允许外部限时会话分享',
+  toggleEnabled: '允许外部协作分享',
   toggleEnabledHelp: '关闭后禁止新建分享，且所有生效中的外部访问将立即中断。',
   toggleGuest: '允许免登录访客链接',
   toggleGuestHelp: '关闭后仅允许分享给指定已注册的系统账号。',
   togglePersonal: '允许分享个人空间会话',
-  togglePersonalHelp: '允许用户限时分享其个人 Runtime 中的单个会话。',
+  togglePersonalHelp: '允许用户协作分享其个人 Runtime 中的单个会话。',
   toggleRw: '允许对话协作（读写）分享',
   toggleRwHelp: '关闭后所有新建与生效中的高危读写分享受控，仅支持只读查看。',
   maxTtlLabel: '最长授权时长（分钟）',

@@ -386,7 +386,7 @@ export function shareLandingPage(
 ): string {
   const { language, error, token, loggedInUsername } = options
   const en = language === 'en'
-  const title = en ? 'Shared Session - COHARNESS' : '限时会话分享 - COHARNESS'
+  const title = en ? 'Shared Session - COHARNESS' : '协作分享 - COHARNESS'
   const styles = `${AUTH_STYLES}<style>
 .share-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:0.8125rem;font-weight:500;margin-bottom:14px}
 .share-badge.ro{background:#eef2ff;color:#3730a3}
@@ -406,7 +406,7 @@ export function shareLandingPage(
           : (en ? 'Share Link Unavailable' : '分享链接无效或已失效')
     const detail = en
       ? 'This time-bounded session link can no longer be opened. Ask the sharer to create a new link if needed.'
-      : '此限时会话授权已结束或无效。如需继续访问，请联系分享人重新发起限时分享。'
+      : '此协作分享已结束或无效。如需继续访问，请联系分享人重新发起协作分享。'
     return layout(title, `<div class="card auth-card" style="max-width:420px">
 <div class="brand">${BRAND_LOCK}</div>
 <h1>${escapeHtml(heading)}</h1>
@@ -445,7 +445,7 @@ ${info.label ? `<div><strong>${en ? 'Note:' : '备注：'}</strong> ${escapeHtml
     actionHtml = `<form method="post" action="${escapeHtml(actionUrl)}">
 <label class="auth-field"><span>${en ? 'Display name (optional)' : '访客昵称（可选）'}</span><input name="guestName" maxlength="64" placeholder="${en ? 'External Guest' : '例如：外部协作者'}"></label>
 ${info.hasPasscode ? `<label class="auth-field"><span>${en ? 'Access passcode' : '访问口令'}</span><input name="passcode" type="password" maxlength="128" required></label>` : ''}
-<p><button class="auth-submit" type="submit">${en ? 'Enter Shared Session' : '进入限时共享会话'}</button></p>
+<p><button class="auth-submit" type="submit">${en ? 'Enter Shared Session' : '进入协作分享会话'}</button></p>
 </form>`
   } else if (loggedInUsername === undefined) {
     const returnTo = token ? `/s/${encodeURIComponent(token)}` : '/'
@@ -461,14 +461,14 @@ ${info.hasPasscode ? `<label class="auth-field"><span>${en ? 'Access passcode' :
   } else {
     actionHtml = `<form method="post" action="${escapeHtml(actionUrl)}">
 <p class="muted">${escapeHtml(en ? `Signed in as @${loggedInUsername}.` : `当前已登录账号：@${loggedInUsername}`)}</p>
-<p><button class="auth-submit" type="submit">${en ? 'Open Shared Session' : '打开限时共享会话'}</button></p>
+<p><button class="auth-submit" type="submit">${en ? 'Open Shared Session' : '打开协作分享会话'}</button></p>
 </form>`
   }
 
   return layout(title, `<div class="card auth-card" style="max-width:440px">
 <div class="brand">${BRAND_LOCK}</div>
 <span class="share-badge ${isRw ? 'rw' : 'ro'}">${escapeHtml(modeLabel)}</span>
-<h1>${en ? 'Time-Bounded Session Share' : '限时会话分享邀请'}</h1>
+<h1>${en ? 'Time-Bounded Session Share' : '协作分享邀请'}</h1>
 ${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ''}
 ${meta}
 ${riskBox}

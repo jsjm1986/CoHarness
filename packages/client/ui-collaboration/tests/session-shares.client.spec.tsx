@@ -362,7 +362,7 @@ describe('Sidebar shared-session visual indicators and CSS contract', () => {
         t={t}
       />,
     )
-    expect(screen.getByText(/对外限时分享中/)).toBeTruthy()
+    expect(screen.getByText(/对外协作分享中/)).toBeTruthy()
 
     const openShareDialog = vi.fn()
     const setMenuOpen = vi.fn()
@@ -437,7 +437,17 @@ describe('Header trigger, sharer dialog, warning dock, guest overlay, incoming d
     )
 
     expect(await screen.findByText(/生效中的分享（1）/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '生成限时分享' }))
+    expect(screen.getByText('对话协作 · 使用场景与风险利弊')).toBeTruthy()
+    expect(screen.getByText('适用场景')).toBeTruthy()
+    expect(screen.getByText('优势（利）')).toBeTruthy()
+    expect(screen.getByText('风险注意（弊）')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('radio', { name: /只读查看/ }))
+    expect(screen.getByText('只读查看 · 使用场景与风险利弊')).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: /对话协作/ }))
+    expect(screen.getByText('对话协作 · 使用场景与风险利弊')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '生成协作分享' }))
     expect(await screen.findByText('分享链接已生成')).toBeTruthy()
     expect(createShare).toHaveBeenCalledWith(expect.objectContaining({
       sessionId: SESSION_ID,
@@ -469,7 +479,7 @@ describe('Header trigger, sharer dialog, warning dock, guest overlay, incoming d
         t={t}
       />,
     )
-    expect(screen.getByText(/当前对话正在对外限时分享/)).toBeTruthy()
+    expect(screen.getByText(/当前对话正在对外协作分享/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '立即撤销' }))
     await vi.waitFor(() => { expect(revokeAll).toHaveBeenCalledWith(SESSION_ID) })
     cleanup()
@@ -531,7 +541,7 @@ describe('Header trigger, sharer dialog, warning dock, guest overlay, incoming d
     cleanup()
 
     render(<ReadOnlyComposer {...standardPropStubs} interactions={[]} session={undefined} matched="share-read-only" t={t} />)
-    expect(screen.getByText('只读限时分享')).toBeTruthy()
+    expect(screen.getByText('只读协作分享')).toBeTruthy()
   })
 })
 

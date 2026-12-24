@@ -326,12 +326,35 @@ export function SessionShareDialog({
               </button>
             </div>
 
-            {mode === 'rw' && (
-              <div className={css.riskBanner}>
-                <IconShieldAlertOutline16 size={16} className={css.riskIcon} aria-hidden />
-                <span>{t('share.form.rwWarning')}</span>
+            <div
+              className={clsx(css.guideCard, mode === 'rw' && css.guideCardWarn)}
+              data-dsh-share-guide={mode}
+            >
+              <div className={css.guideHeader}>
+                <IconShieldAlertOutline16 size={15} className={css.riskIcon} aria-hidden />
+                <span>{mode === 'rw' ? t('share.guide.rwTitle') : t('share.guide.roTitle')}</span>
               </div>
-            )}
+              <dl className={css.guideList}>
+                <div className={css.guideRow}>
+                  <dt className={css.guideTerm}>{t('share.guide.scenariosLabel')}</dt>
+                  <dd className={css.guideDetail}>
+                    {mode === 'rw' ? t('share.guide.rwScenarios') : t('share.guide.roScenarios')}
+                  </dd>
+                </div>
+                <div className={css.guideRow}>
+                  <dt className={css.guideTerm}>{t('share.guide.benefitsLabel')}</dt>
+                  <dd className={css.guideDetail}>
+                    {mode === 'rw' ? t('share.guide.rwBenefits') : t('share.guide.roBenefits')}
+                  </dd>
+                </div>
+                <div className={css.guideRow}>
+                  <dt className={css.guideTerm}>{t('share.guide.risksLabel')}</dt>
+                  <dd className={mode === 'rw' ? css.guideRiskDetail : css.guideDetail}>
+                    {mode === 'rw' ? t('share.guide.rwRisks') : t('share.guide.roRisks')}
+                  </dd>
+                </div>
+              </dl>
+            </div>
 
             <div className={css.field}>
               <span className={css.fieldLabel}>{t('share.form.duration')}</span>
