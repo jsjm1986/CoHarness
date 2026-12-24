@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { SessionId, SessionRuntimeTarget } from '@deepseek-ai/dsh-client-runtime/client'
+import type { SessionId } from '@deepseek-ai/dsh-client-runtime/client'
 import { clientSessionKey } from '@deepseek-ai/dsh-client-runtime/client'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { CollaborationSnapshot } from '../src/client/collaboration-client.ts'
 import {
   activeShareSummaryFor,
@@ -12,10 +11,8 @@ import {
   SessionSharesClient,
   sharedSessionUrl,
   type ExternalShareContext,
-  type SessionSharePolicy,
   type SessionSharesSnapshot,
   type SessionSharesTransport,
-  type SessionShareView,
 } from '../src/client/session-shares-client.ts'
 import {
   canShareInCurrentSpace,
@@ -29,117 +26,14 @@ import { SessionShareOverlay, SharerSessionWarningDock } from '../src/client/Ses
 import { IncomingSharesDialog } from '../src/client/IncomingSharesDialog.tsx'
 import { ReadOnlyComposer } from '../src/client/ReadOnlyComposer.tsx'
 import { pinSharedSessionOpen, type SharedOpenSessions } from '../src/client/share-open.ts'
-import { zh, type CollaborationKey } from '../src/client/locales.ts'
+import {
+  baseCollaboration, NODE_ID, policy, RUNTIME_ID, sampleShare, SESSION_ID, SHARE_ID, shareSnapshot, standardPropStubs, t,
+} from './session-share-fixtures.client.ts'
 
 afterEach(() => {
   cleanup()
   delete document.documentElement.dataset.dshShareView
 })
-
-const t = ((key: CollaborationKey, params?: Record<string, string | number>): string => {
-  let value: string = zh[key]
-  if (params !== undefined) {
-    for (const [k, v] of Object.entries(params)) {
-      value = value.replaceAll(`{${k}}`, String(v))
-    }
-  }
-  return value
-}) as never as TranslateNS<'collaboration'>
-
-/** Slot-host standard props these share tests never exercise, stubbed once and spread first so per-test props override them. */
-const standardPropStubs = {
-  sessionId: undefined as never,
-  useSessions: vi.fn() as never,
-  useWorkspaces: vi.fn() as never,
-  useRemoteAccess: vi.fn() as never,
-  usePanelInfo: vi.fn() as never,
-  useSession: vi.fn() as never,
-  useProjection: vi.fn() as never,
-  useInput: vi.fn() as never,
-  inputActions: vi.fn() as never,
-  session: undefined as never,
-  input: undefined as never,
-}
-
-const RUNTIME_ID = '11111111-1111-4111-8111-111111111111' as NonNullable<SessionRuntimeTarget['runtimeId']>
-const NODE_ID = '22222222-2222-4222-8222-222222222222' as NonNullable<SessionRuntimeTarget['nodeId']>
-const SHARE_ID = '33333333-3333-4333-8333-333333333333'
-const SESSION_ID = 'sess-shared' as SessionId
-
-const policy: SessionSharePolicy = {
-  enabled: true,
-  allowGuestLinks: true,
-  allowPersonalShares: true,
-  allowRwShares: true,
-  maxTtlSeconds: 86_400,
-  defaultTtlSeconds: 3_600,
-}
-
-const baseCollaboration: CollaborationSnapshot = {
-  status: 'ready',
-  contextVerified: true,
-  context: {
-    user: { id: 7, username: 'lin', displayName: '林工', role: 'member' },
-    scope: { kind: 'personal' },
-    environment: { id: RUNTIME_ID, nodeId: NODE_ID, nodeName: 'mac-mini' },
-    projects: [],
-  },
-  stagedVisibility: 'project',
-  scopeBusy: false,
-  conversations: {},
-}
-
-function shareSnapshot(overrides: Partial<SessionSharesSnapshot> = {}): SessionSharesSnapshot {
-  const now = 1_700_000_000_000
-  return {
-    isShareView: false,
-    shareViewStatus: 'idle',
-    policy,
-    summaryLoaded: true,
-    summaryBySession: {
-      [SESSION_ID]: {
-        count: 1,
-        mode: 'rw',
-        soonestExpiresAt: new Date(now + 45 * 60_000).toISOString(),
-        latestExpiresAt: new Date(now + 45 * 60_000).toISOString(),
-        hasGuest: true,
-        hasNamedUser: false,
-      },
-    },
-    incomingShares: [],
-    incomingLoaded: true,
-    dialogTarget: null,
-    toast: null,
-    now,
-    ...overrides,
-  }
-}
-
-function sampleShare(overrides: Partial<SessionShareView> = {}): SessionShareView {
-  const now = 1_700_000_000_000
-  return {
-    id: SHARE_ID,
-    runtimeId: RUNTIME_ID,
-    runtimeKind: 'user',
-    nodeId: NODE_ID,
-    nodeName: 'mac-mini',
-    sessionId: SESSION_ID,
-    sessionTitle: '线上故障排查',
-    sharerUserId: 7,
-    sharerUsername: 'lin',
-    sharerDisplayName: '林工',
-    audience: 'guest',
-    mode: 'rw',
-    tokenPrefix: 'dshs_test123',
-    hasPasscode: false,
-    expiresAt: new Date(now + 45 * 60_000).toISOString(),
-    createdAt: new Date(now).toISOString(),
-    accessCount: 2,
-    lastAccessorLabel: '访客 A',
-    active: true,
-    ...overrides,
-  }
-}
 
 describe('session-shares-client helpers and store', () => {
   it('formats countdowns, builds shared URLs, and resolves active summaries', () => {
@@ -583,6 +477,15 @@ describe('pinSharedSessionOpen share-view timing resilience', () => {
     const fake = fakeSessions({ byId: { [qualified]: { title: 'shared' } } })
     const dispose = pinSharedSessionOpen(fake.sessions, SESSION_ID)
     expect(fake.openCalls).toEqual([qualified])
+    dispose()
+  })
+
+  it('never opens an unrelated conversation while the shared row is missing', () => {
+    const fake = fakeSessions({ byId: { 'sess-private': { title: 'private' } } })
+    const dispose = pinSharedSessionOpen(fake.sessions, SESSION_ID)
+    expect(fake.openCalls).toEqual([])
+    fake.publish({ byId: { [SESSION_ID]: { title: 'shared' } } })
+    expect(fake.openCalls).toEqual([SESSION_ID])
     dispose()
   })
 

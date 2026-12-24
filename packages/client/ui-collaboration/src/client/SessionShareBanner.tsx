@@ -65,7 +65,6 @@ export function SharerSessionWarningDock({
   const modeLabel = summary.mode === 'rw' ? t('share.mode.rwShort') : t('share.mode.roShort')
 
   const handleRevokeAll = async (): Promise<void> => {
-    if (revoking) return
     setRevoking(true)
     try {
       await revokeAllForSession(sessionId)

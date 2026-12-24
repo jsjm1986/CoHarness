@@ -86,32 +86,27 @@ export function SessionShareDialog({
   const [audience, setAudience] = useState<SessionShareAudience>('guest')
   const [targetUserId, setTargetUserId] = useState<string>('')
   const [mode, setMode] = useState<SessionShareMode>('rw')
-  const [durationMinutes, setDurationMinutes] = useState<number>(60)
+  // Null until the user picks a duration, so the policy's default applies whenever it arrives.
+  const [chosenMinutes, setDurationMinutes] = useState<number | null>(null)
   const [passcode, setPasscode] = useState('')
   const [label, setLabel] = useState('')
 
-  const reload = useCallback((signal?: AbortSignal) => {
-    const controller = signal === undefined ? new AbortController() : undefined
-    const activeSignal = signal ?? controller?.signal
-    if (activeSignal === undefined) return
+  const reload = useCallback((signal: AbortSignal) => {
     setLoading(true)
     setError(null)
-    void listForSession(sessionId, activeSignal)
+    void listForSession(sessionId, signal)
       .then((result) => {
-        if (activeSignal.aborted) return
+        if (signal.aborted) return
         setPolicy(result.policy)
         setItems(result.items)
         if (!result.policy.allowGuestLinks) setAudience('user')
         if (!result.policy.allowRwShares) setMode('ro')
-        const maxMin = Math.floor(result.policy.maxTtlSeconds / 60)
-        const defaultMin = Math.max(5, Math.min(maxMin, Math.round(result.policy.defaultTtlSeconds / 60)))
-        setDurationMinutes(prev => (prev > maxMin ? defaultMin : prev))
       })
       .catch((err: unknown) => {
-        if (!activeSignal.aborted) setError(errorCopy(err, t))
+        if (!signal.aborted) setError(errorCopy(err, t))
       })
       .finally(() => {
-        if (!activeSignal.aborted) setLoading(false)
+        if (!signal.aborted) setLoading(false)
       })
   }, [listForSession, sessionId, t])
 
@@ -121,6 +116,7 @@ export function SessionShareDialog({
     setCreated(null)
     setPasscode('')
     setLabel('')
+    setDurationMinutes(null)
     reload(controller.signal)
     void listUsers()
       .then((list) => {
@@ -133,13 +129,14 @@ export function SessionShareDialog({
   }, [open, reload, listUsers, currentUserId])
 
   const maxMinutes = policy === null ? 1440 : Math.max(5, Math.floor(policy.maxTtlSeconds / 60))
+  const durationMinutes = chosenMinutes
+    ?? (policy === null ? 60 : Math.max(5, Math.min(maxMinutes, Math.round(policy.defaultTtlSeconds / 60))))
   const availablePresets = useMemo(
     () => PRESET_MINUTES.filter(minutes => minutes <= maxMinutes),
     [maxMinutes],
   )
 
   const handleCreate = async (): Promise<void> => {
-    if (submitting) return
     const ttlSeconds = Math.round(durationMinutes * 60)
     if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 300 || ttlSeconds > (policy?.maxTtlSeconds ?? 86_400)) {
       setError(t('share.error.invalidTtl'))
@@ -176,7 +173,7 @@ export function SessionShareDialog({
   }
 
   const handleCopyLink = async (sharePath: string): Promise<void> => {
-    const fullUrl = typeof window === 'undefined' ? sharePath : `${window.location.origin}${sharePath}`
+    const fullUrl = `${window.location.origin}${sharePath}`
     try {
       await navigator.clipboard.writeText(fullUrl)
       onToast(t('share.toast.copied'), 'success')
@@ -205,7 +202,7 @@ export function SessionShareDialog({
   const inactiveItems = items.filter(item => !item.active || Date.parse(item.expiresAt) <= now)
   const fullCreatedUrl = created === null
     ? ''
-    : (typeof window === 'undefined' ? created.sharePath : `${window.location.origin}${created.sharePath}`)
+    : `${window.location.origin}${created.sharePath}`
 
   return (
     <CollaborationDialog
@@ -380,10 +377,7 @@ export function SessionShareDialog({
                     max={maxMinutes}
                     value={durationMinutes}
                     aria-label={t('share.form.customMinutes')}
-                    onChange={(event) => {
-                      const parsed = Number(event.target.value)
-                      if (Number.isFinite(parsed)) setDurationMinutes(parsed)
-                    }}
+                    onChange={(event) => { setDurationMinutes(Number(event.target.value)) }}
                   />
                   <span>{t('share.form.minutesUnit')}</span>
                 </label>

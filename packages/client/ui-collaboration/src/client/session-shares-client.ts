@@ -413,8 +413,7 @@ export function createBrowserSessionSharesTransport(options: {
   // not necessarily the page's pinned one (project space, cross-Runtime
   // view). The runtime-qualified key carries that target; the wire payload
   // keeps the bare Host id either way.
-  const scopedPath = (path: string, sessionId?: string): string => {
-    if (sessionId === undefined) return path
+  const scopedPath = (path: string, sessionId: string): string => {
     const parsed = parseClientSessionKey(sessionId)
     if (parsed === undefined) return path
     const url = new URL(path, 'http://gateway')
@@ -620,7 +619,6 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
   }
 
   private tickClock(): void {
-    if (this.disposed) return
     const now = Date.now()
     if (this.snapshot.isShareView && this.snapshot.shareContext !== undefined
       && Date.parse(this.snapshot.shareContext.expiresAt) <= now
@@ -814,10 +812,12 @@ export class SessionSharesClient implements HostObservable<SessionSharesSnapshot
     const controller = new AbortController()
     const { items } = await this.transport.loadForSession(sessionId, controller.signal)
     const activeItems = items.filter(item => item.active)
-    for (const item of activeItems) {
-      await this.transport.revokeShare(item.id)
+    try {
+      for (const item of activeItems) await this.transport.revokeShare(item.id)
+    } finally {
+      // A failed revocation leaves the earlier ones in effect, so the counts are reloaded either way.
+      await this.loadSummary()
     }
-    await this.loadSummary()
     return activeItems.length
   }
 
