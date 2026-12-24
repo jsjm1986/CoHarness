@@ -25,6 +25,7 @@ interface Registered {
   name: string
   id?: string
   key?: string
+  label?: () => string
   inject: (...args: unknown[]) => Record<string, unknown>
   component: ComponentType<never>
 }
@@ -354,8 +355,8 @@ describe('image model settings', () => {
   it('has one summary line and the same form on the Plugins page', async () => {
     applyHost()
     const { entry, settings } = await boot({ catalog: { models: [choice('painter')], current: null, failures: [] } })
-    const { component, inject: face, ...registration } = entry('plugins.item')
-    expect((registration as unknown as { label: () => string }).label()).toBe(t('settings.title'))
+    const { component, inject: face, label } = entry('plugins.item')
+    expect(label?.()).toBe(t('settings.title'))
     const { hooks, ...actions } = face() as { hooks: Record<string, never> }
     const Component = component as ComponentType<Record<string, unknown>>
     const props = { ...actions, t, useImageCatalog: bindSnapshotSelector(hooks['imageCatalog']!), useImageSettings: bindSnapshotSelector(hooks['imageSettings']!) }
