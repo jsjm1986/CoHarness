@@ -38,6 +38,14 @@ describe('coverage measurement selection', () => {
     expect(selectCoverageSources(sources, resolveCoveragePolicy('win32', false))).toEqual([])
   })
 
+  it('leaves sources whose only suites need a POSIX host to the POSIX lanes', () => {
+    const sources = ['packages/experimental/cua-window/src/shared-native.ts', 'packages/experimental/forge-gitlab/src/glab.ts']
+    for (const platform of ['linux', 'darwin'] as const) {
+      expect(selectCoverageSources(sources, resolveCoveragePolicy(platform, false))).toEqual(sources)
+    }
+    expect(selectCoverageSources(sources, resolveCoveragePolicy('win32', false))).toEqual([])
+  })
+
   it('gates activity requests and ownership while retaining its view and store exemptions', () => {
     const sources = [
       'packages/client/ui-project-activity/src/client/index.ts',

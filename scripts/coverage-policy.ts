@@ -104,6 +104,11 @@ export function resolveCoveragePolicy(platform: NodeJS.Platform, pwshAvailable: 
       // The gh runner's only suite (gh.spec.ts) skips entirely on win32; its
       // scripted stand-in requires a POSIX shell.
       'packages/experimental/forge-github/src/gh.ts',
+      // The glab runner's suite (glab.spec.ts) skips on win32 for the same reason.
+      'packages/experimental/forge-gitlab/src/glab.ts',
+      // The shared screenshot process is reached through a Unix socket in an
+      // owner-only /tmp directory; its suite (shared-native.spec.ts) skips on win32.
+      'packages/experimental/cua-window/src/shared-native.ts',
     ]
     : []
 

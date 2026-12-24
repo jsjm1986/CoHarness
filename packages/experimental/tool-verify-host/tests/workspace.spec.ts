@@ -1,8 +1,8 @@
 /** Real Session and source filesystem, with a recording transport in place of a verification host. */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Context, symbols } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
@@ -118,13 +118,26 @@ it('refuses traversal, ambiguous names, credentials, duplicate paths, binary con
   await expect(select('first', 'second')).rejects.toThrow('byte limit')
 })
 
-it.skipIf(process.platform === 'win32')('does not follow a symlink to an in-scope observed file or escape the Session project', async () => {
+it('does not follow a directory link out of the Session project', async () => {
+  const { cwd, select } = await fixture()
+  // Windows creates a junction without the privilege that other links need; a junction takes an absolute target.
+  await symlink(dirname(cwd), join(cwd, 'outside'), 'junction')
+  await expect(select('outside/x')).rejects.toThrow('outside')
+})
+
+it('refuses a directory that took the place of a changed file', async () => {
+  const { cwd, observe, select } = await fixture()
+  await observe('replaced', 'text')
+  await rm(join(cwd, 'replaced'))
+  await mkdir(join(cwd, 'replaced'))
+  await expect(select('replaced')).rejects.toThrow('current Session')
+})
+
+it.skipIf(process.platform === 'win32')('does not follow a symlink to an in-scope observed file', async () => {
   const { cwd, observe, select } = await fixture()
   await observe('good', 'text')
   await symlink('good', join(cwd, 'alias'))
-  await symlink('..', join(cwd, 'outside'))
   await expect(select('alias')).rejects.toThrow('current Session')
-  await expect(select('outside/x')).rejects.toThrow('outside')
 })
 
 it('rechecks source authorization, bytes and destination before releasing any content', async () => {
