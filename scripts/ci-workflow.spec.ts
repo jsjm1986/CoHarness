@@ -868,6 +868,18 @@ describe('CI workflow', () => {
       if (file.endsWith('sandbox.yml')) {
         expect(trigger.schedule).toBeDefined()
         expect(trigger.workflow_dispatch).toBeDefined()
+        const sandboxJob = workflowJob(workflow, 'sandbox-e2e')
+        const strategy = isRecord(sandboxJob.strategy) ? sandboxJob.strategy : undefined
+        const matrix = isRecord(strategy?.matrix) ? strategy.matrix : undefined
+        const include = Array.isArray(matrix?.include) ? matrix.include.filter(isRecord) : []
+        const seatbeltLeg = include.find(entry => entry.runner === 'seatbelt')
+        expect(seatbeltLeg).toMatchObject({ os: 'macos-15-intel', runner: 'seatbelt' })
+        const steps = Array.isArray(sandboxJob.steps) ? sandboxJob.steps.filter(isRecord) : []
+        const darwinUnit = steps.find(step => step.name === 'Unit tests (darwin parity)')
+        expect(darwinUnit).toMatchObject({
+          if: "matrix.runner == 'seatbelt'",
+          run: 'pnpm run check:ci:darwin-unit',
+        })
       }
     }
   })

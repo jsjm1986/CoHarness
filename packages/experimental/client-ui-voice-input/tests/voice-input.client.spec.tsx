@@ -465,7 +465,8 @@ it('does not open the microphone if a cloud approval stream ends without an uplo
   const b = cloudFixture()
   b.approve.mockImplementation(async function* () { yield* [] })
   fireEvent.click(screen.getByRole('button', { name: zh.start }))
-  expect((await screen.findByRole('status')).textContent).toContain(zh.cloudRevoked)
+  await screen.findByText(zh.cloudRevoked, { exact: false })
+  expect(screen.getByRole('status').textContent).toContain(zh.cloudRevoked)
   expect(b.capture.start).not.toHaveBeenCalled()
 })
 

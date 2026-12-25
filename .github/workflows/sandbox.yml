@@ -72,11 +72,13 @@ jobs:
           - os: ubuntu-24.04-arm
             runner: landlock
             timeout: 20
-          # seatbelt adds the full darwin unit suite under the sandbox e2e; hosted
-          # macOS runner speed varies enough that 35m still loses to slow runners.
-          - os: macos-latest
+          # Seatbelt (sandbox-exec) and /tmp -> /private/tmp canonicalization are
+          # architecture-independent macOS OS features. Pinning macos-15-intel
+          # avoids the congested macos-latest arm64 pool (which drops queued jobs
+          # at 15m under peak demand) while keeping darwin parity tests focused.
+          - os: macos-15-intel
             runner: seatbelt
-            timeout: 50
+            timeout: 25
     name: sandbox e2e (${{ matrix.runner }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -138,20 +140,15 @@ jobs:
           # the very platform that exists to prove it) is a failure, not a pass.
           echo "$out" | grep -qE 'Test Files[[:space:]]+2 passed \(2\)'
 
-      # The unit suite runs on ubuntu in `checks`; this is the one darwin leg
-      # in the workflow, so run it here too — the platform-dependent unit
-      # expectations (Seatbelt path canonicalization: /tmp IS /private/tmp)
-      # take their darwin branch only on this runner.
+      # The full unit suite already runs on Ubuntu coverage and Windows coverage.
+      # This darwin leg runs OS-integrated packages and every spec with a darwin
+      # branch (such as Seatbelt /tmp -> /private/tmp canonicalization) without
+      # spending 35+ minutes re-running platform-independent UI specs on 3-vCPU macOS.
       - name: Unit tests (darwin parity)
         if: matrix.runner == 'seatbelt'
-        # The same key and value the coverage and serial lanes grant: on the
-        # shared 3-vCPU runner, cases that inherit Vitest's 5000 ms default timed
-        # out in spawn.spec.ts and changes.spec.ts while passing in under a
-        # second on a quiet host. The ci-unit aggregate is `pnpm run test`
-        # through the path that consumes the variable.
         env:
           DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
-        run: pnpm run check:ci:unit
+        run: pnpm run check:ci:darwin-unit
 
       # Publish-path rehearsal, Landlock legs only. Build the launcher on its
       # native architecture, then install the local native and harness tarballs

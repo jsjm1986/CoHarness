@@ -23,6 +23,7 @@ import { writeGateEvidence } from './gate-evidence.ts'
 import { CommandDiagnostics } from './command-diagnostics.ts'
 import { createWebSnapshotPlan } from './run-web-snapshots.ts'
 import { BUILT_BIN_SMOKE_SUITES } from './keyless-e2e-suites.ts'
+import { discoverDarwinParityTests } from './darwin-parity-tests.ts'
 import { loadWebTestPolicy } from './web-test-policy.ts'
 
 /** A named aggregate exposed by the gate runner. */
@@ -34,6 +35,7 @@ export type Mode =
   | 'ci-coverage'
   | 'ci-coverage-scoped'
   | 'ci-unit'
+  | 'ci-darwin-unit'
   | 'ci-bench'
   | 'ci-snapshot'
   | 'ci-artifacts'
@@ -173,6 +175,7 @@ function parseMode(raw: string | undefined): Mode {
     case 'ci-coverage':
     case 'ci-coverage-scoped':
     case 'ci-unit':
+    case 'ci-darwin-unit':
     case 'ci-bench':
     case 'ci-snapshot':
     case 'ci-artifacts':
@@ -192,7 +195,7 @@ function parseMode(raw: string | undefined): Mode {
       return raw
     default:
       throw new Error(
-        `run-gates: expected mode ci-primary | ci-linux-primary | ci-static | ci-lint-contracts-ready | ci-coverage | ci-coverage-scoped | ci-unit | ci-bench | ci-snapshot | ci-artifacts | ci-consumers | ci-consumers-scoped | ci-web-focused | ci-web-full | ci-windows-blocking | ci-windows-complete | ci-windows-observational-ready | gateway-plugins | node-compat | check-all | hygiene | doc-sync | doc-quick, got ${JSON.stringify(raw)}.`,
+        `run-gates: expected mode ci-primary | ci-linux-primary | ci-static | ci-lint-contracts-ready | ci-coverage | ci-coverage-scoped | ci-unit | ci-darwin-unit | ci-bench | ci-snapshot | ci-artifacts | ci-consumers | ci-consumers-scoped | ci-web-focused | ci-web-full | ci-windows-blocking | ci-windows-complete | ci-windows-observational-ready | gateway-plugins | node-compat | check-all | hygiene | doc-sync | doc-quick, got ${JSON.stringify(raw)}.`,
       )
   }
 }
@@ -245,7 +248,7 @@ export function ciWorkerEnvironment(
   // DSH_COVERAGE_PARTITIONS; the oxlint contract spawns run-oxlint, which
   // reads DSH_OXLINT_THREADS), so the aggregate leaves the environment as
   // `pnpm run test` finds it.
-  if (!mode.startsWith('ci-') || mode === 'ci-unit') return {}
+  if (!mode.startsWith('ci-') || mode === 'ci-unit' || mode === 'ci-darwin-unit') return {}
   const budget = defaultParallelism(env, cpus)
   const testBudget = defaultParallelism(env, cpus, LOCAL_TEST_PARALLELISM_CAP)
   const additions: Record<string, string> = {}
@@ -340,6 +343,8 @@ export function gatesForMode(selected: Mode): Gate[] {
       return ciCoverageScopedGates()
     case 'ci-unit':
       return ciUnitGates()
+    case 'ci-darwin-unit':
+      return ciDarwinUnitGates()
     case 'ci-bench':
       return [pnpmScript('bench', 'test:bench', { label: 'performance benchmarks' })]
     case 'ci-snapshot':
@@ -816,6 +821,20 @@ function ciUnitGates(): Gate[] {
     pnpmScript('vendor-artifacts', 'build:vendor'),
     pnpmExec('unit', ['vitest', 'run'], {
       label: 'test',
+      needs: ['native-system', 'vendor-artifacts'],
+      streamOutput: true,
+    }),
+  ]
+}
+
+function ciDarwinUnitGates(): Gate[] {
+  const files = discoverDarwinParityTests(root)
+  return [
+    pnpmScript('native-system', 'build:native-system'),
+    pnpmScript('vendor-artifacts', 'build:vendor'),
+    pnpmExec('darwin-unit', ['vitest', 'run', ...files], {
+      label: `darwin parity tests (${String(files.length)} files)`,
+      displayCommand: `pnpm exec vitest run <${String(files.length)} darwin-parity files>`,
       needs: ['native-system', 'vendor-artifacts'],
       streamOutput: true,
     }),

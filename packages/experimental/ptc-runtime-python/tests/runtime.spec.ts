@@ -5025,7 +5025,8 @@ describe('PythonPtcRuntime — hostile peer', () => {
     expect(result.error?.kind).toBe('output-limit')
   }, 30_000)
 
-  it('checks and encodes a wide completion value in O(depth), not O(width)', async () => {
+  // Darwin deliberately skips RLIMIT_AS, so this Linux-only address-space repro cannot discriminate on macOS.
+  it.skipIf(process.platform === 'darwin')('checks and encodes a wide completion value in O(depth), not O(width)', async () => {
     // A wide flat list serializes to ~2 bytes per element but the pre-fix walk
     // enqueued one traversal tuple per element (_check_done_value) and one stack
     // entry plus a separator marker per element (_encode_json_plain) — ~56 bytes
@@ -5055,7 +5056,8 @@ describe('PythonPtcRuntime — hostile peer', () => {
     expect((result.value as number[]).length).toBe(6_000_000)
   }, 90_000)
 
-  it('validates wide binding arguments in O(depth), not O(width)', async () => {
+  // Darwin deliberately skips RLIMIT_AS, so this Linux-only address-space repro cannot discriminate on macOS.
+  it.skipIf(process.platform === 'darwin')('validates wide binding arguments in O(depth), not O(width)', async () => {
     // The completion-value walks are budgeted; this one is not. `dispatch` runs
     // `_lossless_json_violation` on the arguments the MODEL built, and no
     // child-side byte budget bounds them first: the frame ceiling is the host's
