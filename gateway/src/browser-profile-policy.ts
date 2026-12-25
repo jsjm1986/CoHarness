@@ -224,10 +224,23 @@ function isStrictDescendant(parent: string, candidate: string): boolean {
   return rel !== '' && !rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel)
 }
 
+function isDefaultOsChromeUserDataDir(canonicalPath: string): boolean {
+  const normalized = canonicalPath.replace(/\\/gu, '/').replace(/\/+$/u, '').toLowerCase()
+  return normalized.endsWith('/library/application support/google/chrome')
+    || normalized.endsWith('/library/application support/chromium')
+    || normalized.endsWith('/library/application support/microsoft edge')
+    || normalized.endsWith('/.config/google-chrome')
+    || normalized.endsWith('/.config/chromium')
+    || normalized.endsWith('/appdata/local/google/chrome/user data')
+    || normalized.endsWith('/appdata/local/microsoft/edge/user data')
+}
+
 /**
  * Validate an administrator-supplied host Chrome `user-data-dir` mount path.
- * Requires an existing directory strictly inside `allowedRoots` and disjoint
- * from every forbidden Gateway/user/project/release root.
+ * Requires an existing directory strictly inside `allowedRoots`, disjoint from
+ * every forbidden Gateway/user/project/release root, and not the OS default
+ * personal browser User Data directory (Chrome 136+ blocks remote debugging on
+ * the default directory and may reject legacy default-profile cookies).
  * @param rawUserDataDir - candidate absolute directory on the node host.
  * @param profileDirectory - optional Chrome profile subdir name (e.g. `Default`, `Profile 1`).
  * @param allowedRoots - configured `HGW_BROWSER_HOST_MOUNT_ROOTS`.
@@ -251,6 +264,12 @@ export function validateHostProfileMountPath(
     throw new Error(`Host Chrome profile directory does not exist: ${rawUserDataDir}`)
   }
   const canonical = realpathSync(rawUserDataDir)
+  if (isDefaultOsChromeUserDataDir(canonical)) {
+    throw new Error(
+      'Mounting the default OS Chrome User Data directory is blocked (Chrome 136+ forbids remote debugging on the default directory); '
+      + 'mount a dedicated non-default Chrome profile directory or use a Gateway-managed profile and sign in via Maintenance Login',
+    )
+  }
   const resolvedAllowed = allowedRoots.filter(existsSync).map(root => realpathSync(root))
   if (!resolvedAllowed.some(root => isStrictDescendant(root, canonical))) {
     throw new Error('Host Chrome profile path must be a strict subdirectory inside HGW_BROWSER_HOST_MOUNT_ROOTS')

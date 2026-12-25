@@ -161,6 +161,7 @@ export class GatewayBrowserStreamBroker {
       })
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Failed to start managed browser'
+      console.warn(`[browser-profiles] interactive viewer attach failed for ${pending.profileId}: ${msg}`)
       const body = JSON.stringify({ error: error instanceof BrowserProfileError ? error.code : 'browser-start-failed', message: msg })
       socket.end(`HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
       return false

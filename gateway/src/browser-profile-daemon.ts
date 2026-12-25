@@ -11,7 +11,7 @@
 
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, readlinkSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
 import { join, resolve } from 'node:path'
@@ -648,6 +648,22 @@ export class ManagedBrowserDaemon {
       }
     }
 
+    // Record (and for managed profiles, remove) any stale DevToolsActivePort left by an
+    // earlier Chrome run so waitForDevToolsUrl never dials a closed port from a prior process.
+    const portFilePath = join(userDataDir, 'DevToolsActivePort')
+    let stalePortContent: string | undefined
+    let stalePortMtimeMs = 0
+    if (existsSync(portFilePath)) {
+      if (profile.sourceKind === 'managed') {
+        try { rmSync(portFilePath, { force: true }) } catch {}
+      } else {
+        try {
+          stalePortContent = readFileSync(portFilePath, 'utf8')
+          stalePortMtimeMs = statSync(portFilePath).mtimeMs
+        } catch {}
+      }
+    }
+
     const args = buildChromeLaunchArgs({
       userDataDir,
       ...(profile.hostProfileDirectory ? { profileDirectory: profile.hostProfileDirectory } : {}),
@@ -656,75 +672,81 @@ export class ManagedBrowserDaemon {
     })
 
     const child = spawn(exe, args, { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] })
-    let rawWsUrl: string
+    let cdp: WebSocket | undefined
     try {
-      rawWsUrl = await this.waitForDevToolsUrl(child, userDataDir, this.config.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS)
+      const rawWsUrl = await this.waitForDevToolsUrl(
+        child,
+        userDataDir,
+        this.config.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS,
+        stalePortContent,
+        stalePortMtimeMs,
+      )
+      const rawPort = Number(new URL(rawWsUrl).port)
+      cdp = new WebSocket(rawWsUrl, { perMessageDeflate: false })
+      await once(cdp, 'open')
+
+      const instance: ManagedChromeInstance = {
+        profileId: profile.id,
+        userDataDir,
+        sourceKind: profile.sourceKind,
+        child,
+        ...(xvfb ? { xvfb } : {}),
+        rawWsUrl,
+        rawPort,
+        cdp,
+        pending: new Map(),
+        nextId: 1,
+        fingerprint,
+        policy: profile.policy,
+        activeTargetId: undefined,
+        sessionsByTarget: new Map(),
+        targetsBySession: new Map(),
+        lastAuditedUrlByFrame: new Map(),
+        frameListeners: new Set(),
+        tabListeners: new Set(),
+        noticeListeners: new Set(),
+        screencastSessionId: undefined,
+        closing: false,
+      }
+
+      cdp.on('message', (raw) => { this.handleCdpMessage(instance, raw.toString()) })
+      cdp.on('close', () => {
+        if (!instance.closing) {
+          instance.closing = true
+          this.instances.delete(profile.id)
+          this.revokeCdpProxyForProfile(profile.id)
+          for (const l of instance.noticeListeners) l({ kind: 'closed', message: '浏览器进程已退出' })
+        }
+      })
+      child.once('exit', () => {
+        if (!instance.closing) {
+          instance.closing = true
+          this.instances.delete(profile.id)
+          this.revokeCdpProxyForProfile(profile.id)
+        }
+        if (xvfb && xvfb.exitCode === null) try { xvfb.kill('SIGTERM') } catch {}
+      })
+
+      // Enable auto-attach with waitForDebuggerOnStart so fingerprint & Fetch guard apply before any page script executes.
+      await this.sendCdp(instance, 'Target.setDiscoverTargets', { discover: true })
+      await this.sendCdp(instance, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
+      const targets = await this.sendCdp(instance, 'Target.getTargets', {}) as { targetInfos: { targetId: string; type: string; url: string; title: string }[] }
+      for (const info of targets.targetInfos) {
+        if (info.type !== 'page') continue
+        if (!instance.sessionsByTarget.has(info.targetId)) {
+          const attached = await this.sendCdp(instance, 'Target.attachToTarget', { targetId: info.targetId, flatten: true }) as { sessionId: string }
+          await this.initializePageSession(instance, attached.sessionId, info.targetId, info.title, info.url, false)
+        }
+      }
+
+      this.instances.set(profile.id, instance)
+      return instance
     } catch (error) {
+      try { cdp?.terminate() } catch {}
       try { child.kill('SIGTERM') } catch {}
       if (xvfb) try { xvfb.kill('SIGTERM') } catch {}
       throw error
     }
-
-    const rawPort = Number(new URL(rawWsUrl).port)
-    const cdp = new WebSocket(rawWsUrl, { perMessageDeflate: false })
-    await once(cdp, 'open')
-
-    const instance: ManagedChromeInstance = {
-      profileId: profile.id,
-      userDataDir,
-      sourceKind: profile.sourceKind,
-      child,
-      ...(xvfb ? { xvfb } : {}),
-      rawWsUrl,
-      rawPort,
-      cdp,
-      pending: new Map(),
-      nextId: 1,
-      fingerprint,
-      policy: profile.policy,
-      activeTargetId: undefined,
-      sessionsByTarget: new Map(),
-      targetsBySession: new Map(),
-      lastAuditedUrlByFrame: new Map(),
-      frameListeners: new Set(),
-      tabListeners: new Set(),
-      noticeListeners: new Set(),
-      screencastSessionId: undefined,
-      closing: false,
-    }
-
-    cdp.on('message', (raw) => { this.handleCdpMessage(instance, raw.toString()) })
-    cdp.on('close', () => {
-      if (!instance.closing) {
-        instance.closing = true
-        this.instances.delete(profile.id)
-        this.revokeCdpProxyForProfile(profile.id)
-        for (const l of instance.noticeListeners) l({ kind: 'closed', message: '浏览器进程已退出' })
-      }
-    })
-    child.once('exit', () => {
-      if (!instance.closing) {
-        instance.closing = true
-        this.instances.delete(profile.id)
-        this.revokeCdpProxyForProfile(profile.id)
-      }
-      if (xvfb && xvfb.exitCode === null) try { xvfb.kill('SIGTERM') } catch {}
-    })
-
-    // Enable auto-attach with waitForDebuggerOnStart so fingerprint & Fetch guard apply before any page script executes.
-    await this.sendCdp(instance, 'Target.setDiscoverTargets', { discover: true })
-    await this.sendCdp(instance, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
-    const targets = await this.sendCdp(instance, 'Target.getTargets', {}) as { targetInfos: { targetId: string; type: string; url: string; title: string }[] }
-    for (const info of targets.targetInfos) {
-      if (info.type !== 'page') continue
-      if (!instance.sessionsByTarget.has(info.targetId)) {
-        const attached = await this.sendCdp(instance, 'Target.attachToTarget', { targetId: info.targetId, flatten: true }) as { sessionId: string }
-        await this.initializePageSession(instance, attached.sessionId, info.targetId, info.title, info.url, false)
-      }
-    }
-
-    this.instances.set(profile.id, instance)
-    return instance
   }
 
   private async initializePageSession(
@@ -994,7 +1016,13 @@ export class ManagedBrowserDaemon {
     })
   }
 
-  private waitForDevToolsUrl(child: ChildProcess, userDataDir: string, timeoutMs: number): Promise<string> {
+  private waitForDevToolsUrl(
+    child: ChildProcess,
+    userDataDir: string,
+    timeoutMs: number,
+    stalePortContent?: string,
+    stalePortMtimeMs = 0,
+  ): Promise<string> {
     return new Promise((resolveUrl, rejectUrl) => {
       let settled = false
       let stderrBuf = ''
@@ -1024,7 +1052,10 @@ export class ManagedBrowserDaemon {
         const portFile = join(userDataDir, 'DevToolsActivePort')
         if (!existsSync(portFile)) return
         try {
-          const lines = readFileSync(portFile, 'utf8').trim().split(/\r?\n/u)
+          const stat = statSync(portFile)
+          const raw = readFileSync(portFile, 'utf8')
+          if (stalePortContent !== undefined && raw === stalePortContent && stat.mtimeMs <= stalePortMtimeMs) return
+          const lines = raw.trim().split(/\r?\n/u)
           if (lines.length >= 2 && /^\d+$/u.test(lines[0]!) && lines[1]!.startsWith('/devtools/browser/')) {
             finish(undefined, `ws://127.0.0.1:${lines[0]!}${lines[1]!}`)
           }
@@ -1118,6 +1149,7 @@ export class ManagedBrowserDaemon {
 
     wss.handleUpgrade(req, socket, head, (clientWs) => {
       const upstream = new WebSocket(upstreamUrl, { perMessageDeflate: false })
+      const pendingToUpstream: string[] = []
       let profileSet = this.cdpProxySockets.get(lease.profileId)
       if (!profileSet) {
         profileSet = new Set()
@@ -1126,12 +1158,16 @@ export class ManagedBrowserDaemon {
       profileSet.add(clientWs)
 
       const cleanup = () => {
+        pendingToUpstream.length = 0
         profileSet?.delete(clientWs)
         try { upstream.close() } catch {}
         try { clientWs.close() } catch {}
       }
 
       upstream.on('open', () => {
+        for (const queued of pendingToUpstream.splice(0)) {
+          if (upstream.readyState === WebSocket.OPEN) upstream.send(queued)
+        }
         upstream.on('message', (data) => {
           if (clientWs.readyState === WebSocket.OPEN) clientWs.send(data.toString())
         })
@@ -1177,7 +1213,9 @@ export class ManagedBrowserDaemon {
             return
           }
         }
-        if (upstream.readyState === WebSocket.OPEN) upstream.send(raw.toString())
+        const serialized = raw.toString()
+        if (upstream.readyState === WebSocket.OPEN) upstream.send(serialized)
+        else if (upstream.readyState === WebSocket.CONNECTING) pendingToUpstream.push(serialized)
       })
     })
   }

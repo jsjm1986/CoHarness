@@ -112,6 +112,10 @@ describe('browser-profile-policy', () => {
     mkdirSync(nestedForbidden, { recursive: true })
     expect(() => validateHostProfileMountPath(nestedForbidden, undefined, [allowedRoot], [nestedForbidden])).toThrow(/must not overlap/iu)
 
+    const defaultMacChrome = join(allowedRoot, 'Library', 'Application Support', 'Google', 'Chrome')
+    mkdirSync(defaultMacChrome, { recursive: true })
+    expect(() => validateHostProfileMountPath(defaultMacChrome, undefined, [allowedRoot], [forbiddenRoot])).toThrow(/default OS Chrome/iu)
+
     if (process.platform !== 'win32') {
       const escapeLink = join(allowedRoot, 'escape-link')
       symlinkSync(outsideDir, escapeLink)
