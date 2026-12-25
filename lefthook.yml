@@ -41,6 +41,11 @@ pre-commit:
     - name: vendor manifest guard
       run: scripts/check-vendor-manifest.sh
 
+commit-msg:
+  jobs:
+    - name: human-only commit attribution
+      run: node_modules/.bin/tsx scripts/verify-human-attribution.ts --commit-msg {1}
+
 pre-merge-commit:
   jobs:
     - name: translation pairing (staged records)

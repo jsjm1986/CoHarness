@@ -1247,6 +1247,45 @@ describe('Git hooks', () => {
       expect(pairing).toMatchObject({ exclude: ['.agents/notes/archived/**'] })
     }
   })
+
+  it('enforces human-only commit attribution on commit-msg and in PR workflows', () => {
+    const lefthook = loadWorkflow('lefthook.yml')
+    const commitMsg = lefthook['commit-msg']
+    if (!isRecord(commitMsg) || !Array.isArray(commitMsg.jobs)) {
+      throw new TypeError('lefthook must define commit-msg jobs')
+    }
+    expect(commitMsg.jobs.filter(isRecord)).toContainEqual(expect.objectContaining({
+      name: 'human-only commit attribution',
+      run: 'node_modules/.bin/tsx scripts/verify-human-attribution.ts --commit-msg {1}',
+    }))
+
+    const ci = loadWorkflow('.github/workflows/ci.yml')
+    const prScope = workflowJob(ci, 'pr-scope')
+    expect(prScope.permissions).toMatchObject({ contents: 'read', 'pull-requests': 'read' })
+    const prScopeSteps = (prScope.steps as unknown[]).filter(isRecord)
+    const attributionIndex = prScopeSteps.findIndex(step => step.name === 'Verify human-only commit and PR attribution')
+    const scopeIndex = prScopeSteps.findIndex(step => step.id === 'scope')
+    expect(attributionIndex).toBeGreaterThanOrEqual(0)
+    expect(attributionIndex).toBeLessThan(scopeIndex)
+    expect(prScopeSteps[attributionIndex]).toMatchObject({
+      run: 'pnpm run verify-human-attribution --pr',
+    })
+    expect(prScopeSteps[attributionIndex]?.if).toBeUndefined()
+    expect(prScopeSteps[attributionIndex]?.['continue-on-error']).toBeUndefined()
+
+    const prAttribution = loadWorkflow('.github/workflows/pr-attribution.yml')
+    const pullRequestEvent = workflowEvent(prAttribution, 'pull_request')
+    expect(pullRequestEvent.types).toEqual(['opened', 'edited', 'synchronize', 'reopened', 'labeled', 'unlabeled'])
+    expect(prAttribution.permissions).toMatchObject({ contents: 'read', 'pull-requests': 'read' })
+    const job = workflowJob(prAttribution, 'human-attribution')
+    const steps = (job.steps as unknown[]).filter(isRecord)
+    const verifyStep = steps.find(step => step.name === 'Verify human-only commit and PR attribution')
+    expect(verifyStep).toMatchObject({
+      run: 'node scripts/verify-human-attribution.ts --pr',
+    })
+    expect(verifyStep?.if).toBeUndefined()
+    expect(verifyStep?.['continue-on-error']).toBeUndefined()
+  })
 })
 
 function loadWorkflow(path: string): Record<string, unknown> {

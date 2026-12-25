@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write CONTRIBUTING.md
 document:
-  en: c4a2481d5856d8760c4bdc369ccdcc7ba14766cf
-  zh: 93845afe5e4595acc8ce36d9f435a4301a2d087f
+  en: 24d33295698df7a85e45a2788cb2491de8233e7b
+  zh: 1472821872270e2a2b6f38ff52836e56db124006
 /contributing:
   en: 46910f6ac5ea74fe
   zh: 2202741ce17d5b22
@@ -14,6 +14,9 @@ document:
 /contributing/pull-requests:
   en: 48ee9d525af80b02
   zh: 497df6cfa2cd01a6
+/contributing/commit-and-pull-request-attribution:
+  en: b056f1b38a0b780f
+  zh: 314749872d32d243
 /contributing/plugins:
   en: 49bbc166c3ee80c0
   zh: 3f67acf6b22a27e7

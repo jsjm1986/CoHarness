@@ -182,6 +182,7 @@
     "verify-dsh-package-licenses": "tsx scripts/verify-dsh-package-licenses.ts",
     "verify-export-jsdoc": "tsx scripts/verify-export-jsdoc.ts",
     "verify-github-protection": "tsx scripts/verify-github-protection.ts",
+    "verify-human-attribution": "tsx scripts/verify-human-attribution.ts",
     "verify-md-links": "tsx scripts/verify-md-links.ts",
     "verify-md-wrap": "tsx scripts/verify-md-wrap.ts",
     "verify-mermaid": "tsx scripts/verify-mermaid.ts",

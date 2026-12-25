@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-25-human-only-attribution-gate.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-12-25-human-only-attribution-gate.md
+document:
+  en: c25f719c206c099fa5037f7f3d19fb0c825a609a
+  zh: ba93243e4d6fa857244f81002ea1ca0fdb83d245
+/agent-note-human-only-commit-and-pull-request-attribution:
+  en: dc8ba1d2456d905b
+  zh: 9541183d8c113894
+/agent-note-human-only-commit-and-pull-request-attribution/problem:
+  en: dd76119831ebb787
+  zh: da6a8f7f1e1758d5
+/agent-note-human-only-commit-and-pull-request-attribution/decision:
+  en: a37993e1c7b0c6d8
+  zh: 56e16907f5b2a064
+/agent-note-human-only-commit-and-pull-request-attribution/alternatives-considered:
+  en: 329ba6329ef171ea
+  zh: bdb751161c7afc2f
+/agent-note-human-only-commit-and-pull-request-attribution/consequences:
+  en: 268b41e0fe9e0138
+  zh: 68b310a2ed8f1752

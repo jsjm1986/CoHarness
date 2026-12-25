@@ -17,6 +17,10 @@ Report bugs and suggest features in [GitHub Issues](https://github.com/jsjm1986/
 5. Run `pnpm run typecheck`, `pnpm run lint`, and the affected tests; see the [testing guide](docs/testing.md).
 6. Open a pull request against `master` that explains what changed and why.
 
+## Commit and pull-request attribution
+
+Contributors retain ownership of every commit and pull request they open, even when assisted by coding tools. Commit authors, committers, and PR openers must be human GitHub `User` accounts (with `dependabot[bot]` as the sole allowed dependency bot), and commit messages, PR titles, and PR bodies must omit `Co-authored-by:` trailers and automated tool promotion footers (such as `Generated with [...]` links or robot-emoji credits). For genuine human pair-programming, a maintainer may add the `allow-coauthor` PR label so verified human `Co-authored-by: Name <email>` trailers pass CI.
+
 ## Plugins
 
 Most new behavior can be a plugin. Start with the [developer documentation](docs/user/develop/basic/index.md).

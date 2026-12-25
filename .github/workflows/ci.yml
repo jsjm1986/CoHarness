@@ -71,6 +71,9 @@ jobs:
     runs-on: ubuntu-latest
     name: PR scope / lane selection
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       run_expensive: ${{ steps.scope.outputs.run_expensive }}
       reason: ${{ steps.scope.outputs.reason }}
@@ -118,6 +121,11 @@ jobs:
 
       - name: Validate workflow contracts before lane selection
         run: pnpm exec vitest run scripts/ci-workflow.spec.ts scripts/ci-pr-proofs.spec.ts scripts/e2e-tier-separation.spec.ts scripts/verify-pr-results.spec.ts
+
+      - name: Verify human-only commit and PR attribution
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: pnpm run verify-human-attribution --pr
 
       - name: Classify pull-request scope
         id: scope
