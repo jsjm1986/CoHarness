@@ -227,9 +227,10 @@ export class GatewayNodeServiceProxy {
   invalidate(subject: AccessInvalidationSubject): void {
     // Idle node transports carry no user or project credentials; only node- or
     // organization-scoped invalidations need to drain unused byte connections.
-    if (subject.userId === undefined && subject.projectId === undefined && subject.shareId === undefined && subject.sharePolicy !== true) {
+    if (subject.userId === undefined && subject.projectId === undefined && subject.shareId === undefined && subject.sharePolicy !== true && subject.browserProfileId === undefined) {
       void this.httpPool.closeIdle(subject.nodeId, true)
     }
+    if (subject.browserProfileId !== undefined) return
     for (const operation of this.active) {
       if (subject.shareId !== undefined) {
         if (operation.shareId === subject.shareId) operation.abort()

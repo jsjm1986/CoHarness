@@ -32,6 +32,8 @@ import {
 } from './apply-model-governance.ts'
 import type { UserRow } from './auth.ts'
 import { SessionShareError } from './session-shares.ts'
+import { BrowserProfileError } from './browser-profiles.ts'
+import { handleAdminBrowserProfiles } from './browser-profile-api.ts'
 import { CollaborationDeniedError } from './collaboration.ts'
 import { ORGANIZATION_PROVIDER_PATTERN } from './model-governance.ts'
 import { ModelDiscoveryTimeout, withModelDiscoveryRequest } from './model-discovery-request.ts'
@@ -250,6 +252,7 @@ function mapError(error: unknown): { status: number; error: string; code?: strin
   if (error instanceof WebhookEndpointError) return { status: error.status, error: error.message }
   if (error instanceof WebhookIntakeError) return { status: error.status, error: error.message }
   if (error instanceof RemoteDesktopServiceError) return { status: error.status, error: error.message }
+  if (error instanceof BrowserProfileError) return { status: error.status, error: error.message, code: error.code }
   if (error instanceof SshTargetError) return { status: error.status, error: error.message }
   if (error instanceof NodeConfigurationError) return { status: error.status, error: error.message }
   if (error instanceof NodeContentUnavailable) return { status: error.status, error: error.code }
@@ -803,7 +806,7 @@ async function dispatch(
     const lifetime = new AbortController()
     const close = () => { if (!res.writableFinished) lifetime.abort() }
     const unsubscribe = deps.accessMonitor?.subscribe(async subject => {
-      if (subject.documentCatalog === true || subject.shareId !== undefined || subject.sharePolicy === true) return
+      if (subject.documentCatalog === true || subject.shareId !== undefined || subject.sharePolicy === true || subject.browserProfileId !== undefined) return
       if (subject.projectId !== undefined || subject.userId !== undefined && subject.userId !== admin.id) return
       try {
         const current = await deps.users.getById(admin.id)
@@ -2316,6 +2319,28 @@ async function dispatch(
       if (error instanceof SessionShareError) { await reply.error(error.status, error.message, error.code); return true }
       throw error
     }
+  }
+
+  if (pathname === '/admin/api/browser-profiles' || pathname.startsWith('/admin/api/browser-profiles/')) {
+    if (deps.browserProfiles === undefined || deps.browserProfileContext === undefined) {
+      await reply.error(503, 'browser-profiles-unavailable')
+      return true
+    }
+    const handled = await handleAdminBrowserProfiles(deps.browserProfiles, deps.browserProfileContext, {
+      method,
+      pathname,
+      searchParams: new URL(req.url ?? '/', 'http://x').searchParams,
+      body,
+      adminPublicUserId: admin.id,
+    })
+    if (handled === undefined) return false
+    if (method !== 'GET') {
+      const profileMatch = /^\/admin\/api\/browser-profiles\/([0-9a-f-]+)/iu.exec(pathname)
+      if (profileMatch?.[1]) invalidateAccess?.({ browserProfileId: profileMatch[1] })
+      await write('admin.browser_profiles.mutate', { method, pathname, status: handled.status })
+    }
+    await reply.json(handled.status, handled.body)
+    return true
   }
 
   if (pathname === '/admin/api/audit') {

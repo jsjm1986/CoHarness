@@ -28,6 +28,8 @@ import { PushRegistrationError, type GatewayPushService, type PushProvider } fro
 import { gateCopy, gateLanguage, loginPage, passwordPage, environmentsPage, handoffAccountChangedPage, waitingPage, runtimeStartFailurePage, shareLandingPage, TOP_LEVEL_FRAME_POLICY, type RuntimeStartFailureReason, type RuntimeStartRetry } from './html.ts'
 import { isShareAllowedRuntimeRequest } from './proxy.ts'
 import { SHARE_COOKIE, SessionShareError, type AuthenticatedShareSession, type SessionShareAudience, type SessionShareMode } from './session-shares.ts'
+import { BrowserProfileError } from './browser-profiles.ts'
+import { handleAccountBrowserProfiles, type GatewayBrowserProfileController } from './browser-profile-api.ts'
 import { RuntimeStartObservations } from './runtime-start-observation.ts'
 import { NodeServiceResponseUnknownError } from './node-service-proxy.ts'
 import { browserReturnPath } from './browser-return.ts'
@@ -202,6 +204,10 @@ export interface GatewayDeps {
   archives?: ConversationArchiveService
   /** Optional time-bounded external session sharing service; absent in standalone fixtures. */
   sessionShares?: import('./session-shares.ts').SessionShareService
+  /** Optional node-owned Managed Browser Profiles controller (Admin/Account APIs & Screencast WS). */
+  browserProfiles?: GatewayBrowserProfileController
+  /** PostgreSQL runtime context bound to browserProfiles queries on this node. */
+  browserProfileContext?: Pick<import('./postgres/runtime-context.ts').PostgresRuntimeContext, 'pool' | 'organizationId' | 'nodeId'>
   /** Optional persistent device registry and multi-provider push delivery service. */
   push?: GatewayPushService
   /** Optional interactive-desktop coordinator; absent where desktop driving is disabled. */
@@ -1233,6 +1239,9 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         } else if (error instanceof SessionShareError) {
           res.setHeader('cache-control', 'no-store')
           send(res, error.status, JSON.stringify({ error: error.code, message: error.message }), 'application/json')
+        } else if (error instanceof BrowserProfileError) {
+          res.setHeader('cache-control', 'no-store')
+          send(res, error.status, JSON.stringify({ error: error.code, message: error.message }), 'application/json')
         } else if (error instanceof CollaborationDeniedError) {
           send(res, error.code === 'conversation-not-found' ? 404 : 403,
             JSON.stringify({ error: error.code }), 'application/json')
@@ -1250,7 +1259,7 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
         }
       }
       if (!(error instanceof AccessNodeDrainingError) && !(error instanceof BodyTooLargeError) && !(error instanceof RuntimeCapacityError) && !(error instanceof RuntimeCatalogError) && !(error instanceof NodeAccessError)
-        && !(error instanceof NodeServiceError) && !(error instanceof NodeChannelError) && !(error instanceof ComputerAccessError) && !(error instanceof DeploymentTopologyError) && !(error instanceof WebhookEndpointError) && !(error instanceof ProjectDecisionError) && !(error instanceof SessionShareError) && !(error instanceof ResourceCheckoutTimeout) && !(error instanceof PostgresCheckoutQueueFullError)) console.error('[gateway] request failed:', error)
+        && !(error instanceof NodeServiceError) && !(error instanceof NodeChannelError) && !(error instanceof ComputerAccessError) && !(error instanceof DeploymentTopologyError) && !(error instanceof WebhookEndpointError) && !(error instanceof ProjectDecisionError) && !(error instanceof SessionShareError) && !(error instanceof BrowserProfileError) && !(error instanceof ResourceCheckoutTimeout) && !(error instanceof PostgresCheckoutQueueFullError)) console.error('[gateway] request failed:', error)
     }).finally(() => { writerReleases.get(res)?.(); writerReleases.delete(res) })
   })
   if (cfg.nodeService.preparedReadDelegation === true) server.on('connection', (socket) => {
@@ -4037,6 +4046,36 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       return
     }
 
+    if (pathname === '/account/api/browser-profiles' || pathname.startsWith('/account/api/browser-profiles/')) {
+      res.setHeader('cache-control', 'no-store')
+      if (deps.browserProfiles === undefined || deps.browserProfileContext === undefined) {
+        send(res, 503, '{"error":"browser-profiles-unavailable"}', 'application/json')
+        return
+      }
+      const resolved = await selectedContext()
+      const runtimeId = conversationRuntime(resolved.context)
+      const body = req.method === 'GET' || req.method === 'HEAD' ? '' : await readBody(req, 65_536)
+      const handled = await handleAccountBrowserProfiles(deps.browserProfiles, deps.browserProfileContext, {
+        method: req.method ?? 'GET',
+        pathname,
+        searchParams: selection,
+        body,
+        userPublicId: user.id,
+        runtimeId,
+        runtimeKind: resolved.context.scope.kind === 'project' ? 'project' : 'user',
+        ...(resolved.context.scope.kind === 'project' ? {
+          projectPublicId: resolved.context.scope.projectId,
+          projectRole: resolved.context.scope.mode,
+        } : {}),
+      })
+      if (handled === undefined) {
+        send(res, 404, '{"error":"not-found"}', 'application/json')
+        return
+      }
+      await sendCompressed(req, res, handled.status, JSON.stringify(handled.body), 'application/json')
+      return
+    }
+
     if (pathname === '/account/api/conversations' && req.method === 'GET') {
       const resolved = await selectedContext()
       if (resolved.context.scope.kind !== 'project' || deps.collaboration === undefined) {
@@ -4257,6 +4296,35 @@ export function createGatewayServer(deps: GatewayDeps, handlers: GatewayHandlers
       if (requestedNode !== undefined && requestedNode !== deps.nodeServiceIdentity?.nodeId) throw new NodeServiceError(409, 'node-service/mismatch')
       const origin = req.headers.origin
       if (origin !== undefined && !cfg.publicOrigins.includes(origin)) { upgradeStatus = 403; socket.destroy(); return }
+      if (pathname === '/api/browser-profiles/ws') {
+        if (deps.browserProfiles === undefined || !deps.browserProfiles.enabled) {
+          upgradeStatus = 503
+          const body = '{"error":"browser-profiles-unavailable"}'
+          socket.end(`HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
+          return
+        }
+        if (requestUrl.searchParams.has('dshShare')) {
+          upgradeStatus = 403
+          const body = '{"error":"browser-profile-share-forbidden"}'
+          socket.end(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
+          return
+        }
+        const session = await currentUser(req)
+        if (session === null || session.user.mustChangePassword) {
+          upgradeStatus = 401
+          socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
+          return
+        }
+        const ticket = requestUrl.searchParams.get('ticket')
+        if (!ticket) {
+          upgradeStatus = 400
+          socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
+          return
+        }
+        const accepted = await deps.browserProfiles.broker.acceptUpgrade(req, socket, head, ticket)
+        upgradeStatus = accepted ? 101 : 403
+        return
+      }
       if (handlers.upgrade === undefined || !pathname.startsWith('/api')) { socket.destroy(); return }
       if (requestUrl.searchParams.has('dshShare')) {
         const shareIds = requestUrl.searchParams.getAll('dshShare')

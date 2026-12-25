@@ -91,6 +91,10 @@ import { PostgresMaintenanceService, type WriteGateVerdict } from './postgres/ma
 import { PostgresBackupService } from './postgres/backup-service.ts'
 import { RemoteDesktopService, RemoteDesktopServiceError } from './remote-desktop-service.ts'
 import { GatewayDesktopBroker } from './remote-desktop-broker.ts'
+import { BrowserProfileService } from './browser-profiles.ts'
+import { ManagedBrowserDaemon } from './browser-profile-daemon.ts'
+import { GatewayBrowserStreamBroker } from './browser-profile-broker.ts'
+import { createBrowserProfileController } from './browser-profile-api.ts'
 import { remoteDesktopAdministration } from './postgres/remote-desktop-administration.ts'
 import { createDeploymentCommands } from './deployment-commands.ts'
 import { PostgresDeploymentBackups } from './postgres/deployment-backups.ts'
@@ -390,13 +394,13 @@ const principalDirectory = new NodePrincipalDirectory(context, cfg.runtimeTokenC
 const forwardAuthority = createGatewayForwardAuthority(principalDirectory,
   { audienceNode: context.nodeId as RuntimeNodeId, organization: cfg.organizationSlug }, cfg.principalAssertionTtlMs)
 localAccessMonitor.subscribe((subject) => {
-  if (subject.documentCatalog === true || subject.shareId !== undefined || subject.sharePolicy === true) return
+  if (subject.documentCatalog === true || subject.shareId !== undefined || subject.sharePolicy === true || subject.browserProfileId !== undefined) return
   instanceRepository.invalidateRuntimeTokenCache()
 })
 // Issuer-key entries are keyed by *foreign* nodes: a revocation on another
 // node emits that node's id, which the scoped monitor would filter out.
 accessMonitor.subscribe((subject) => {
-  if (subject.documentCatalog === true || subject.shareId !== undefined || subject.sharePolicy === true) return
+  if (subject.documentCatalog === true || subject.shareId !== undefined || subject.sharePolicy === true || subject.browserProfileId !== undefined) return
   principalDirectory.invalidate()
 })
 const progress = new PostgresProgressService(context, { nodeContent: contentVolume, collaboration, governance, budget: gatewayModelBudget, accessMonitor: localAccessMonitor,
@@ -611,6 +615,31 @@ const poolUsage = (source: typeof pool) => ({
   maximum: source.options.max ?? null, admission: poolAdmissionSnapshot(source),
 })
 const releaseAssets = ReleaseAssets.forConfig(cfg)
+const browserProfileService = new BrowserProfileService(context, {
+  hostMountAllowedRoots: cfg.browserProfiles.hostMountAllowedRoots,
+  hostMountForbiddenRoots: [
+    cfg.stateRoot,
+    cfg.usersRoot,
+    cfg.projectsRoot,
+    cfg.userProjectsRoot,
+    cfg.projectRuntimesRoot,
+    cfg.backupDir,
+    cfg.gatewayDir,
+    cfg.dshRepoRoot,
+    ...cfg.projectPathRoots,
+  ],
+})
+const browserProfiles = createBrowserProfileController({
+  enabled: cfg.browserProfiles.enabled,
+  hostMountAllowedRoots: cfg.browserProfiles.hostMountAllowedRoots,
+  nodeId: context.nodeId,
+  service: browserProfileService,
+  createDaemon: (callbacks) => new ManagedBrowserDaemon({
+    profilesRoot: cfg.browserProfiles.profilesRoot,
+    ...(cfg.browserProfiles.chromeExecutablePath === undefined ? {} : { chromeExecutablePath: cfg.browserProfiles.chromeExecutablePath }),
+  }, callbacks),
+  createBroker: (daemon, onLeaseChanged) => new GatewayBrowserStreamBroker(browserProfileService, daemon, onLeaseChanged),
+})
 const remoteDesktop = new RemoteDesktopService(cfg.remoteDesktopDir, remoteDesktopAdministration(context), undefined, context.organizationId)
 const managedRemoteDesktop = cfg.remoteDesktopEnabled ? remoteDesktop : undefined
 if (cfg.launcher === 'systemd') await managedRemoteDesktop?.prepareRuntimeStore()
@@ -665,6 +694,8 @@ const deps: GatewayDeps = {
   governance,
   collaboration,
   sessionShares: new PostgresSessionShareService(context),
+  browserProfiles,
+  browserProfileContext: context,
   projectDecisions: collaboration,
   progress,
   documents: documentCatalog,
@@ -829,10 +860,18 @@ const peerBackups = await createPeerBackupGateway({ context, stateRoot: cfg.stat
 instances.prepareRecovery = async runtime => await governanceRebuild?.execution.beforeStart(runtime) ?? peerBackups.beforeRuntimeStart(runtime)
 const collaborationReadCache = new CollaborationReadCache()
 const unsubscribeReadCache = localAccessMonitor.subscribe((subject) => {
+  if (subject.browserProfileId !== undefined) {
+    void browserProfiles.invalidateProfile(subject.browserProfileId)
+    return
+  }
   if (subject.shareId !== undefined || subject.sharePolicy === true) return
   collaborationReadCache.invalidate(subject)
 })
 const invalidateAccess: GatewayAccessInvalidation = (subject) => {
+  if (subject.browserProfileId !== undefined) {
+    void browserProfiles.invalidateProfile(subject.browserProfileId)
+    return
+  }
   if (subject.shareId === undefined && subject.sharePolicy !== true) collaborationReadCache.invalidate(subject)
   proxyHandlers.invalidateAccess(subject)
   nodeServiceProxy.invalidate(subject)
@@ -939,6 +978,7 @@ const server = createGatewayServer(deps, {
     },
     remoteDesktop: managedRemoteDesktop,
     remoteDesktopBroker,
+    browserProfiles,
     executionIdentity,
     executionWriteEpoch: baselineWriteEpoch,
     resourceCheckout,
@@ -1188,6 +1228,9 @@ const documentRetentionTask = fencedTask('document retention sweep', async () =>
 const desktopSweepTask = fencedTask('desktop grant sweep', async () => {
   await desktops.sweep()
 })
+const browserProfileSweepTask = fencedTask('browser profile idle sweep', async () => {
+  await browserProfiles.sweepIdleLeases()
+})
 const progressSweepTask = fencedTask('project progress digest', async () => {
   await progress.sweep()
 })
@@ -1202,12 +1245,14 @@ if (cfg.reconcile.enabled) {
 const archiveRetentionSweep = setInterval(archiveRetentionTask.run, 60 * 60_000)
 const documentRetentionSweep = setInterval(documentRetentionTask.run, 60 * 60_000)
 const desktopSweep = setInterval(desktopSweepTask.run, Math.max(1_000, cfg.desktop.grantTtlMs / 2))
+const browserProfileSweep = setInterval(browserProfileSweepTask.run, 60_000)
 const progressSweep = setInterval(progressSweepTask.run, cfg.progress.sweepMs)
 reaper.unref()
 reconcileSweep?.unref()
 archiveRetentionSweep.unref()
 documentRetentionSweep.unref()
 desktopSweep.unref()
+browserProfileSweep.unref()
 progressSweep.unref()
 
 const CONNECTION_DRAIN_MS = 3000
@@ -1262,6 +1307,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   clearInterval(archiveRetentionSweep)
   clearInterval(documentRetentionSweep)
   clearInterval(desktopSweep)
+  clearInterval(browserProfileSweep)
   clearInterval(progressSweep)
   const failures: unknown[] = []
   const settle = async (operations: readonly (() => unknown)[]): Promise<void> => {
@@ -1283,10 +1329,11 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
     () => archiveRetentionTask.wait(),
     () => documentRetentionTask.wait(),
     () => desktopSweepTask.wait(),
+    () => browserProfileSweepTask.wait(),
     () => progressSweepTask.wait(),
   ])
   await settle([() => unsubscribeReadCache(), () => proxyHandlers.close()])
-  await settle([() => remoteDesktopBroker?.dispose()])
+  await settle([() => remoteDesktopBroker?.dispose(), () => browserProfiles.dispose()])
   await settle([() => desktopCredentialFiber?.dispose()])
   await settle([async () => {
     if (deadlineExpired) return

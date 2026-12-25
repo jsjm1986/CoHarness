@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Managed Browser Profile Tools",
+    "description": "Exposes browser_profile_list, browser_profile_use, and browser_profile_handoff to the agent."
+  }
+}

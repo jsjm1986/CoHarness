@@ -303,6 +303,14 @@ ${historyLimit}    recovery:
     recordingDir: ${JSON.stringify(join(cfg.remoteDesktopDir, 'recordings'))}
 `
   else patchText += '- id: remote-desktop-vnc\n  disabled: true\n- id: remote-desktop-stream\n  disabled: true\n'
+  if (cfg.browserProfiles.enabled && !variant.steward) {
+    patchText += `- insert:
+    - id: browser-profile-gateway
+      name: '@deepseek-ai/dsh-browser-profile-gateway'
+    - id: tool-browser-profile
+      name: '@deepseek-ai/dsh-tool-browser-profile'
+`
+  }
   const verification = variant.kind === 'project' && !variant.steward && !!cfg.verificationPackage
   if (cfg.desktopId !== undefined) patchText += managedDesktopPatch(cfg, cfg.desktopId, verification)
   else if (verification) patchText += '- id: gateway-execution\n  config:\n    verificationHosts: true\n'

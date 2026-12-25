@@ -43,7 +43,9 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 
 | Package | Config | Description |
 |---|---|---|
+| `@deepseek-ai/dsh-browser-profile-gateway` | yes | Gateway-backed provider for ctx.browserProfiles calling authenticated /internal/runtime/browser-profiles routes with fail-closed share isolation |
 | `@deepseek-ai/dsh-browser-use` | no | Exclusive named browser-use provider registration |
+| `@deepseek-ai/dsh-tool-browser-profile` | no | Model-facing browser_profile_list, browser_profile_use, and browser_profile_handoff tools for authenticated shared browser sessions |
 
 ## bundle
 

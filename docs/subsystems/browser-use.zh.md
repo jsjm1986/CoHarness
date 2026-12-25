@@ -46,6 +46,67 @@ MCP 提供方为其加载后创建的每个活动 Agent 初始化一个客户端
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.zh.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxbrowserprofiles--browserprofiles-abstract-seam"></a>
+
+### `ctx.browserProfiles` — `BrowserProfiles` (abstract seam)
+
+Capability seam for managed persistent browser profiles and exclusive human-agent collaboration leases.
+
+```ts cordis-catalog
+/**
+ * List managed browser profiles authorized for the caller's Runtime and session.
+ * @param sessionId - root conversation session identifier.
+ * @param signal - optional cancellation signal.
+ * @returns authorized profile metadata without cookies or secrets.
+ */
+abstract list(sessionId: SessionId, signal?: AbortSignal): Promise<readonly AuthorizedBrowserProfile[]>
+
+/**
+ * Acquire or reuse the exclusive lease for one profile and obtain its lease-gated Filtered CDP endpoint.
+ * When another session holds the profile, enqueues the caller strictly without exposing the holder's screen.
+ * @param profileId - target managed browser profile identifier.
+ * @param sessionId - root conversation session identifier.
+ * @param reason - optional human-readable purpose for audit attribution.
+ * @param signal - optional cancellation signal.
+ * @returns either the acquired lease with Filtered CDP endpoints or the FIFO queue position.
+ */
+abstract acquire( profileId: BrowserProfileId, sessionId: SessionId, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileAcquireResult>
+
+/**
+ * Transition active control between `'human'` and `'agent'` on an already-held lease.
+ * @param profileId - target managed browser profile identifier.
+ * @param sessionId - root conversation session identifier.
+ * @param controlOwner - next active controller (`'human'` or `'agent'`).
+ * @param reason - optional handoff explanation (e.g. login/2FA/CAPTCHA needed).
+ * @param signal - optional cancellation signal.
+ * @returns updated lease state.
+ */
+abstract handoff( profileId: BrowserProfileId, sessionId: SessionId, controlOwner: BrowserControlOwner, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileLease>
+
+/**
+ * Release the caller's active lease on a profile so queued sessions can proceed.
+ * @param profileId - target managed browser profile identifier.
+ * @param sessionId - root conversation session identifier.
+ * @param reason - optional release reason.
+ * @param signal - optional cancellation signal.
+ * @returns release receipt.
+ */
+abstract release( profileId: BrowserProfileId, sessionId: SessionId, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileReleaseResult>
+
+/**
+ * Remove the caller's session from the wait queue for a profile.
+ * @param profileId - target managed browser profile identifier.
+ * @param sessionId - root conversation session identifier.
+ * @param signal - optional cancellation signal.
+ * @returns true if a queued entry was cancelled.
+ */
+abstract cancelQueue( profileId: BrowserProfileId, sessionId: SessionId, signal?: AbortSignal, ): Promise<boolean>
+```
+
+Types: [SessionId](core.zh.md)
+
+Source: [`packages/browser-use/browser-profile/src/index.ts`](../../packages/browser-use/browser-profile/src/index.ts)
+
 <a id="ctxbrowseruse--browseruseregistry"></a>
 
 ### `ctx.browserUse` — `BrowserUseRegistry`

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/tool-catalog.md
 document:
-  en: bbae1cd780548cd68379f74501a55bd705c1c99e
-  zh: 200cdcb7a6990327ead622313c21978a6869ef12
+  en: 183be1d349f9ef4e7417b1f43c3d247da10b6131
+  zh: dd2da5fe7f627bf0aac6882c6717fe8753337409
 /:
   en: 0be8ffbf23193557
   zh: ce2c69aa86875171
@@ -12,8 +12,8 @@ document:
   en: ddbe8316ec6b1363
   zh: b2d705c03641df84
 /tool-schema-catalog/tool-package-map:
-  en: 6fd611c4e7d910a2
-  zh: df11ed8ee555fd39
+  en: 2e26e33f371254c5
+  zh: c87756a6ce069f5f
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762
@@ -201,8 +201,20 @@ document:
   en: 5bcfc051e364df29
   zh: b77e60c123800eb1
 /tool-schema-catalog/deepseek-ai-dsh-tool-schedule/schedule-update:
-  en: b9f4691532157a1d
-  zh: 8a0597790dc5f999
+  en: 45d923d180524d8d
+  zh: f1774cad4dc26e52
+/tool-schema-catalog/deepseek-ai-dsh-tool-browser-profile:
+  en: 418e3c10917a7a9a
+  zh: 418e3c10917a7a9a
+/tool-schema-catalog/deepseek-ai-dsh-tool-browser-profile/browser-profile-handoff:
+  en: 064a35579de5f42c
+  zh: 30de6653c9b68ad0
+/tool-schema-catalog/deepseek-ai-dsh-tool-browser-profile/browser-profile-list:
+  en: 3c7e79fad704c1ec
+  zh: 49e7b009339a70ee
+/tool-schema-catalog/deepseek-ai-dsh-tool-browser-profile/browser-profile-use:
+  en: aec7b2bae6903345
+  zh: 9b36420b282a6663
 /tool-schema-catalog/deepseek-ai-dsh-tool-lsp:
   en: 32982123b1f0e5bc
   zh: 32982123b1f0e5bc

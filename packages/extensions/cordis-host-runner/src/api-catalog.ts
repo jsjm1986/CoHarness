@@ -660,6 +660,43 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'browserProfiles',
+    summary: 'Capability seam for managed persistent browser profiles and exclusive human-agent collaboration leases.',
+    description: 'Capability seam for managed persistent browser profiles and exclusive human-agent collaboration leases.',
+    methods: [
+      {
+        signature: 'abstract list(sessionId: SessionId, signal?: AbortSignal): Promise<readonly AuthorizedBrowserProfile[]>',
+        description: 'List managed browser profiles authorized for the caller\'s Runtime and session.',
+        parameters: [{ name: 'sessionId', description: 'root conversation session identifier.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'authorized profile metadata without cookies or secrets.',
+      },
+      {
+        signature: 'abstract acquire( profileId: BrowserProfileId, sessionId: SessionId, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileAcquireResult>',
+        description: 'Acquire or reuse the exclusive lease for one profile and obtain its lease-gated Filtered CDP endpoint. When another session holds the profile, enqueues the caller strictly without exposing the holder\'s screen.',
+        parameters: [{ name: 'profileId', description: 'target managed browser profile identifier.' }, { name: 'sessionId', description: 'root conversation session identifier.' }, { name: 'reason', description: 'optional human-readable purpose for audit attribution.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'either the acquired lease with Filtered CDP endpoints or the FIFO queue position.',
+      },
+      {
+        signature: 'abstract handoff( profileId: BrowserProfileId, sessionId: SessionId, controlOwner: BrowserControlOwner, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileLease>',
+        description: 'Transition active control between `\'human\'` and `\'agent\'` on an already-held lease.',
+        parameters: [{ name: 'profileId', description: 'target managed browser profile identifier.' }, { name: 'sessionId', description: 'root conversation session identifier.' }, { name: 'controlOwner', description: 'next active controller (`\'human\'` or `\'agent\'`).' }, { name: 'reason', description: 'optional handoff explanation (e.g. login/2FA/CAPTCHA needed).' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'updated lease state.',
+      },
+      {
+        signature: 'abstract release( profileId: BrowserProfileId, sessionId: SessionId, reason?: string, signal?: AbortSignal, ): Promise<BrowserProfileReleaseResult>',
+        description: 'Release the caller\'s active lease on a profile so queued sessions can proceed.',
+        parameters: [{ name: 'profileId', description: 'target managed browser profile identifier.' }, { name: 'sessionId', description: 'root conversation session identifier.' }, { name: 'reason', description: 'optional release reason.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'release receipt.',
+      },
+      {
+        signature: 'abstract cancelQueue( profileId: BrowserProfileId, sessionId: SessionId, signal?: AbortSignal, ): Promise<boolean>',
+        description: 'Remove the caller\'s session from the wait queue for a profile.',
+        parameters: [{ name: 'profileId', description: 'target managed browser profile identifier.' }, { name: 'sessionId', description: 'root conversation session identifier.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'true if a queued entry was cancelled.',
+      },
+    ],
+  },
+  {
     key: 'browserUse',
     summary: 'Owns one optional provider registration in the shared browser-use service.',
     description: 'Owns one optional provider registration in the shared browser-use service.',
@@ -7588,6 +7625,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type AuthorizationStatus = \'authorized\' | \'cancelled\';',
   },
   {
+    name: 'AuthorizedBrowserProfile',
+    declaration: 'export interface AuthorizedBrowserProfile {\n    readonly id: BrowserProfileId;\n    readonly displayName: string;\n    readonly scope: BrowserProfileScope;\n    readonly siteTags: readonly string[];\n    readonly notes: string | null;\n    readonly allowAgentUse: boolean;\n    readonly callerHoldsLease: boolean;\n    readonly callerQueuePosition: number | null;\n    readonly occupied: boolean;\n    readonly controlOwner: BrowserControlOwner | null;\n    readonly fingerprintSummary: BrowserFingerprintSummary;\n}',
+  },
+  {
     name: 'AutomationCandidate',
     declaration: 'export interface AutomationCandidate {\n    readonly text: string;\n}',
   },
@@ -7642,6 +7683,38 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'BrandedNumber',
     declaration: 'export type BrandedNumber<B extends string> = number & {\n    readonly [BRAND]: B;\n};',
+  },
+  {
+    name: 'BrowserControlOwner',
+    declaration: 'export type BrowserControlOwner = \'human\' | \'agent\';',
+  },
+  {
+    name: 'BrowserFingerprintSummary',
+    declaration: 'export interface BrowserFingerprintSummary {\n    readonly platform: string;\n    readonly locale: string;\n    readonly timezoneId: string;\n    readonly viewport: {\n        readonly width: number;\n        readonly height: number;\n        readonly deviceScaleFactor: number;\n    };\n    readonly collisionKey: string;\n}',
+  },
+  {
+    name: 'BrowserLeaseId',
+    declaration: 'export type BrowserLeaseId = Branded<\'BrowserLeaseId\'>;',
+  },
+  {
+    name: 'BrowserProfileAcquireResult',
+    declaration: 'export type BrowserProfileAcquireResult = {\n    readonly status: \'acquired\';\n    readonly lease: BrowserProfileLease;\n    readonly reused: boolean;\n    readonly cdpHttpEndpoint: string;\n    readonly cdpWsEndpoint: string;\n} | {\n    readonly status: \'queued\';\n    readonly queueId: string;\n    readonly position: number;\n    readonly aheadCount: number;\n    readonly holderUsername: string | null;\n};',
+  },
+  {
+    name: 'BrowserProfileId',
+    declaration: 'export type BrowserProfileId = Branded<\'BrowserProfileId\'>;',
+  },
+  {
+    name: 'BrowserProfileLease',
+    declaration: 'export interface BrowserProfileLease {\n    readonly id: BrowserLeaseId;\n    readonly fencing: number;\n    readonly controlOwner: BrowserControlOwner;\n    readonly handoffReason: string | null;\n}',
+  },
+  {
+    name: 'BrowserProfileReleaseResult',
+    declaration: 'export interface BrowserProfileReleaseResult {\n    readonly releasedLeaseId: BrowserLeaseId | null;\n    readonly promotedNext: boolean;\n}',
+  },
+  {
+    name: 'BrowserProfileScope',
+    declaration: 'export type BrowserProfileScope = \'system\' | \'user\';',
   },
   {
     name: 'BrowserUseProviderName',

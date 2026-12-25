@@ -24,6 +24,8 @@ import { runtimeRemoteDesktop } from './runtime-remote-desktop-api.ts'
 import { runtimeThreadMessages, type ThreadMessageServices } from './thread-messages.ts'
 import { RemoteDesktopServiceError, type RemoteDesktopService } from './remote-desktop-service.ts'
 import type { GatewayDesktopBroker } from './remote-desktop-broker.ts'
+import { BrowserProfileError } from './browser-profiles.ts'
+import { handleRuntimeBrowserProfiles, type GatewayBrowserProfileController } from './browser-profile-api.ts'
 import { DesktopCoordinationError, type DesktopCoordinator } from './desktop-coordinator.ts'
 import type { RuntimeTarget } from './instances.ts'
 import { isRuntimeShutdownStorageRequest } from './runtime-shutdown.ts'
@@ -126,6 +128,8 @@ interface RuntimeApiDependencies {
   remoteDesktop?: RemoteDesktopService
   /** Authenticate managed VNC endpoints with the node's private credentials. */
   remoteDesktopBroker?: GatewayDesktopBroker | undefined
+  /** Node-owned Managed Browser Profiles controller (Filtered CDP Proxy & exclusive leases). */
+  browserProfiles?: GatewayBrowserProfileController | undefined
   /** Renew only socket registrations owned by this Gateway; absent disables private renewal. */
   renewStreamPrincipals?: (runtime: StreamLeaseRuntime, value: unknown, runtimeCurrent: () => Promise<boolean>) => Promise<StreamPrincipalRenewals>
   /** Fresh exact-bearer and write-epoch authorization reserved for registered stream liveness. */
@@ -1057,6 +1061,22 @@ export function createRuntimeApiHandler(
         const value = await runtimeRemoteDesktop(deps.remoteDesktop, {
           req, url, body, subject, context: deps.context, signal: () => requestSignal(req, res),
           principal: () => assertionFor(req, deps.principals, subject, true)!, broker: deps.remoteDesktopBroker, runtimeCurrent,
+        })
+        if (value === undefined) return false
+        res.setHeader('cache-control', 'no-store')
+        send(res, 200, value)
+        return true
+      }
+      if (pathname === '/internal/runtime/browser-profiles' || pathname.startsWith('/internal/runtime/browser-profiles/')) {
+        if (deps.browserProfiles === undefined) {
+          send(res, 503, { error: 'browser-profiles-unavailable' })
+          return true
+        }
+        const claims = req.headers[PRINCIPAL_HEADER] === undefined
+          ? undefined
+          : assertionFor(req, deps.principals, subject, true)
+        const value = await handleRuntimeBrowserProfiles(deps.browserProfiles, {
+          req, url, body, subject, ...(claims === undefined ? {} : { claims }), context: deps.context,
         })
         if (value === undefined) return false
         res.setHeader('cache-control', 'no-store')
@@ -2367,6 +2387,10 @@ export function createRuntimeApiHandler(
       }
       if (error instanceof RemoteDesktopServiceError) {
         send(res, error.status, { error: error.message })
+        return true
+      }
+      if (error instanceof BrowserProfileError) {
+        send(res, error.status, { error: error.code, message: error.message })
         return true
       }
       if (error instanceof DesktopCoordinationError) {

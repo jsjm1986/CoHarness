@@ -1,0 +1,1202 @@
+/** Administrator console for Managed Browser Profiles, persistent plaintext fingerprints, Runtime grants, and audit. */
+import { ArrowLeft, Copy, Globe, MonitorPlay, Plus, RefreshCw, RotateCcw, Shield, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import {
+  createAdminBrowserProfile,
+  createAdminBrowserProfileGrant,
+  deleteAdminBrowserProfile,
+  forceReleaseAdminBrowserProfile,
+  getAdminBrowserProfileDetail,
+  getAdminBrowserProfileEngine,
+  listAdminBrowserProfiles,
+  listProjects,
+  listUsers,
+  resetAdminBrowserProfile,
+  revokeAdminBrowserProfileGrant,
+  startAdminBrowserMaintenanceSession,
+  updateAdminBrowserProfile,
+  type AdminBrowserFingerprintInput,
+  type AdminBrowserFingerprintView,
+  type AdminBrowserProfile,
+  type AdminBrowserProfileAuditEvent,
+  type AdminBrowserProfileEngineInfo,
+  type AdminBrowserProfileGrant,
+  type AdminBrowserProfileQueueEntry,
+  type AdminUser,
+  type Project,
+} from '../api.ts'
+import {
+  Button,
+  ConfirmDialog,
+  Dialog,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  LoadingState,
+  PageHeader,
+  Section,
+  StatusBadge,
+} from '../components/ui.tsx'
+import { adminLanguage, translateCopy } from '../language.ts'
+import { zh as bpZh, en as bpEn } from './browser-profiles.copy.ts'
+import './browser-profiles.css'
+
+type DetailTab = 'overview' | 'grants' | 'policy' | 'audit'
+
+interface FingerprintDraft {
+  platform: '' | 'macOS' | 'Windows' | 'Linux'
+  chromeMajorVersion: string
+  chromeFullVersion: string
+  userAgent: string
+  locale: string
+  acceptLanguage: string
+  timezoneId: string
+  viewportWidth: string
+  viewportHeight: string
+  viewportDpr: string
+  screenWidth: string
+  screenHeight: string
+  hardwareConcurrency: string
+  deviceMemory: string
+  webrtcPolicy: 'default' | 'disable_non_proxied_udp'
+  proxyServer: string
+}
+
+function emptyFingerprintDraft(): FingerprintDraft {
+  return {
+    platform: '',
+    chromeMajorVersion: '',
+    chromeFullVersion: '',
+    userAgent: '',
+    locale: '',
+    acceptLanguage: '',
+    timezoneId: '',
+    viewportWidth: '',
+    viewportHeight: '',
+    viewportDpr: '',
+    screenWidth: '',
+    screenHeight: '',
+    hardwareConcurrency: '',
+    deviceMemory: '',
+    webrtcPolicy: 'default',
+    proxyServer: '',
+  }
+}
+
+function draftFromFingerprint(fp: AdminBrowserFingerprintView): FingerprintDraft {
+  return {
+    platform: fp.platform,
+    chromeMajorVersion: fp.chromeMajorVersion,
+    chromeFullVersion: fp.chromeFullVersion,
+    userAgent: fp.userAgent,
+    locale: fp.locale,
+    acceptLanguage: fp.acceptLanguage,
+    timezoneId: fp.timezoneId,
+    viewportWidth: String(fp.viewport.width),
+    viewportHeight: String(fp.viewport.height),
+    viewportDpr: String(fp.viewport.deviceScaleFactor),
+    screenWidth: String(fp.screen.width),
+    screenHeight: String(fp.screen.height),
+    hardwareConcurrency: String(fp.hardwareConcurrency),
+    deviceMemory: String(fp.deviceMemory),
+    webrtcPolicy: fp.webrtcPolicy,
+    proxyServer: fp.proxyServer ?? '',
+  }
+}
+
+function buildFingerprintInput(draft: FingerprintDraft, includeEmptyProxyAsNull: boolean): AdminBrowserFingerprintInput | undefined {
+  const out: AdminBrowserFingerprintInput = {}
+  if (draft.platform) out.platform = draft.platform
+  if (draft.chromeMajorVersion.trim()) out.chromeMajorVersion = draft.chromeMajorVersion.trim()
+  if (draft.chromeFullVersion.trim()) out.chromeFullVersion = draft.chromeFullVersion.trim()
+  if (draft.userAgent.trim()) out.userAgent = draft.userAgent.trim()
+  if (draft.locale.trim()) out.locale = draft.locale.trim()
+  if (draft.acceptLanguage.trim()) out.acceptLanguage = draft.acceptLanguage.trim()
+  if (draft.timezoneId.trim()) out.timezoneId = draft.timezoneId.trim()
+  const vw = Number(draft.viewportWidth)
+  const vh = Number(draft.viewportHeight)
+  const dpr = Number(draft.viewportDpr || '1')
+  if (Number.isFinite(vw) && vw > 0 && Number.isFinite(vh) && vh > 0) {
+    out.viewport = { width: Math.round(vw), height: Math.round(vh), deviceScaleFactor: Number.isFinite(dpr) && dpr >= 1 ? dpr : 1 }
+  }
+  const sw = Number(draft.screenWidth)
+  const sh = Number(draft.screenHeight)
+  if (Number.isFinite(sw) && sw > 0 && Number.isFinite(sh) && sh > 0) {
+    out.screen = { width: Math.round(sw), height: Math.round(sh), colorDepth: 24 }
+  }
+  const cores = Number(draft.hardwareConcurrency)
+  if (Number.isInteger(cores) && cores >= 2) out.hardwareConcurrency = cores
+  const mem = Number(draft.deviceMemory)
+  if (mem === 2 || mem === 4 || mem === 8 || mem === 16 || mem === 32) out.deviceMemory = mem
+  if (draft.webrtcPolicy) out.webrtcPolicy = draft.webrtcPolicy
+  const proxy = draft.proxyServer.trim()
+  if (proxy) out.proxyServer = proxy
+  else if (includeEmptyProxyAsNull) out.proxyServer = null
+  return Object.keys(out).length === 0 ? undefined : out
+}
+
+function formatTime(iso: string | null): string {
+  if (!iso) return '—'
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
+}
+
+function parseLines(raw: string): string[] {
+  return raw.split(/\r?\n/u).map(s => s.trim()).filter(Boolean)
+}
+
+function parseTags(raw: string): string[] {
+  return raw.split(/[,，\s]+/u).map(s => s.trim()).filter(Boolean)
+}
+
+/** Live interactive maintenance viewer for Admin Google/2FA sign-in over Screencast WS. */
+function MaintenanceViewer({
+  wsPath,
+  onClose,
+  t,
+}: {
+  wsPath: string
+  onClose: () => void
+  t: (key: keyof typeof bpZh) => string
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const wsRef = useRef<WebSocket | null>(null)
+  const [urlInput, setUrlInput] = useState('https://accounts.google.com')
+  const [notice, setNotice] = useState('')
+  const [frameSize, setFrameSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 })
+
+  useEffect(() => {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const ws = new WebSocket(`${proto}//${window.location.host}${wsPath}`)
+    wsRef.current = ws
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(String(event.data)) as {
+          type?: string
+          data?: string
+          width?: number
+          height?: number
+          tabs?: Array<{ url: string; active: boolean }>
+          message?: string
+        }
+        if (msg.type === 'frame' && typeof msg.data === 'string' && canvasRef.current !== null) {
+          const img = new Image()
+          img.onload = () => {
+            const canvas = canvasRef.current
+            if (canvas === null) return
+            const w = msg.width ?? img.width
+            const h = msg.height ?? img.height
+            if (canvas.width !== w || canvas.height !== h) {
+              canvas.width = w
+              canvas.height = h
+              setFrameSize({ w, h })
+            }
+            const ctx = canvas.getContext('2d')
+            ctx?.drawImage(img, 0, 0, w, h)
+          }
+          img.src = `data:image/jpeg;base64,${msg.data}`
+        } else if (msg.type === 'tabs' && Array.isArray(msg.tabs)) {
+          const active = msg.tabs.find(tab => tab.active)
+          if (active?.url) setUrlInput(active.url)
+        } else if (msg.type === 'notice' && msg.message) {
+          setNotice(msg.message)
+        }
+      } catch {
+        // Ignore malformed non-JSON frames from test stubs.
+      }
+    }
+    ws.onclose = () => { setNotice(prev => prev || 'WebSocket disconnected') }
+    return () => {
+      wsRef.current = null
+      ws.close()
+    }
+  }, [wsPath])
+
+  const sendCmd = useCallback((cmd: Record<string, unknown>) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify(cmd))
+    }
+  }, [])
+
+  const canvasCoords = (event: MouseEvent<HTMLCanvasElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const scaleX = rect.width > 0 ? frameSize.w / rect.width : 1
+    const scaleY = rect.height > 0 ? frameSize.h / rect.height : 1
+    return {
+      x: Math.max(0, Math.round((event.clientX - rect.left) * scaleX)),
+      y: Math.max(0, Math.round((event.clientY - rect.top) * scaleY)),
+    }
+  }
+
+  const handleMouse = (action: 'mousePressed' | 'mouseReleased' | 'mouseMoved', event: MouseEvent<HTMLCanvasElement>) => {
+    if (action === 'mousePressed') event.currentTarget.focus()
+    const { x, y } = canvasCoords(event)
+    const button = event.button === 2 ? 'right' : event.button === 1 ? 'middle' : 'left'
+    sendCmd({ type: 'mouse', action, x, y, button, clickCount: action === 'mouseMoved' ? 0 : 1 })
+  }
+
+  const handleKey = (action: 'keyDown' | 'keyUp', event: KeyboardEvent<HTMLCanvasElement>) => {
+    event.preventDefault()
+    sendCmd({
+      type: 'key',
+      action,
+      key: event.key,
+      code: event.code,
+      ...(action === 'keyDown' && event.key.length === 1 ? { text: event.key } : {}),
+    })
+  }
+
+  return (
+    <div className="bp-viewer-shell" data-testid="maintenance-viewer">
+      <div className="bp-viewer-toolbar">
+        <Button type="button" variant="secondary" onClick={() => sendCmd({ type: 'back' })}>←</Button>
+        <Button type="button" variant="secondary" onClick={() => sendCmd({ type: 'forward' })}>→</Button>
+        <Button type="button" variant="secondary" onClick={() => sendCmd({ type: 'reload' })}>↻</Button>
+        <input
+          className="input bp-viewer-url"
+          value={urlInput}
+          placeholder={t('maintenanceUrlPlaceholder')}
+          onChange={e => setUrlInput(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') sendCmd({ type: 'navigate', url: urlInput.trim() }) }}
+        />
+        <Button type="button" variant="primary" onClick={() => sendCmd({ type: 'navigate', url: urlInput.trim() })}>
+          {t('maintenanceGo')}
+        </Button>
+        <Button type="button" variant="secondary" onClick={onClose}>
+          {t('maintenanceStop')}
+        </Button>
+      </div>
+      {notice ? <div className="bp-viewer-notice">{notice}</div> : null}
+      <div className="bp-viewer-canvas-wrap">
+        <canvas
+          ref={canvasRef}
+          tabIndex={0}
+          width={frameSize.w}
+          height={frameSize.h}
+          className="bp-viewer-canvas"
+          onMouseDown={e => handleMouse('mousePressed', e)}
+          onMouseUp={e => handleMouse('mouseReleased', e)}
+          onMouseMove={e => { if (e.buttons !== 0) handleMouse('mouseMoved', e) }}
+          onWheel={e => {
+            const rect = e.currentTarget.getBoundingClientRect()
+            sendCmd({
+              type: 'wheel',
+              x: Math.max(0, Math.round(e.clientX - rect.left)),
+              y: Math.max(0, Math.round(e.clientY - rect.top)),
+              deltaX: e.deltaX,
+              deltaY: e.deltaY,
+            })
+          }}
+          onKeyDown={e => handleKey('keyDown', e)}
+          onKeyUp={e => handleKey('keyUp', e)}
+          onContextMenu={e => e.preventDefault()}
+        />
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Render the Managed Browser Profiles governance page in the Admin console.
+ * @returns The browser profiles management page.
+ */
+export function BrowserProfilesPage() {
+  const t = useMemo(() => translateCopy(adminLanguage(), { zh: bpZh, en: bpEn }), [])
+  const [engineInfo, setEngineInfo] = useState<AdminBrowserProfileEngineInfo | null>(null)
+  const [items, setItems] = useState<AdminBrowserProfile[]>([])
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'system' | 'user'>('all')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [reloadTick, setReloadTick] = useState(0)
+
+  // Create dialog state
+  const [createOpen, setCreateOpen] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [createSourceKind, setCreateSourceKind] = useState<'managed' | 'mounted_host_profile'>('managed')
+  const [createName, setCreateName] = useState('')
+  const [createTags, setCreateTags] = useState('')
+  const [createNotes, setCreateNotes] = useState('')
+  const [createHostDir, setCreateHostDir] = useState('')
+  const [createHostProfileDir, setCreateHostProfileDir] = useState('Default')
+  const [createIdleMinutes, setCreateIdleMinutes] = useState('30')
+  const [createFp, setCreateFp] = useState<FingerprintDraft>(emptyFingerprintDraft)
+
+  // Detail view state
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [detailTab, setDetailTab] = useState<DetailTab>('overview')
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailProfile, setDetailProfile] = useState<AdminBrowserProfile | null>(null)
+  const [detailGrants, setDetailGrants] = useState<AdminBrowserProfileGrant[]>([])
+  const [detailQueue, setDetailQueue] = useState<AdminBrowserProfileQueueEntry[]>([])
+  const [detailAudit, setDetailAudit] = useState<AdminBrowserProfileAuditEvent[]>([])
+
+  // Fingerprint editor state
+  const [editingFp, setEditingFp] = useState(false)
+  const [editFpDraft, setEditFpDraft] = useState<FingerprintDraft>(emptyFingerprintDraft)
+  const [savingFp, setSavingFp] = useState(false)
+
+  // Maintenance WS state
+  const [maintenanceWsPath, setMaintenanceWsPath] = useState<string | null>(null)
+
+  // Grants form state
+  const [users, setUsers] = useState<AdminUser[]>([])
+  const [projects, setProjects] = useState<Project[]>([])
+  const [grantKind, setGrantKind] = useState<'user_runtime' | 'project_runtime'>('user_runtime')
+  const [grantTargetId, setGrantTargetId] = useState('')
+  const [grantAllowAgent, setGrantAllowAgent] = useState(true)
+  const [grantAllowRo, setGrantAllowRo] = useState(false)
+  const [grantExpiresHours, setGrantExpiresHours] = useState('')
+  const [grantBusy, setGrantBusy] = useState(false)
+
+  // Policy form state
+  const [policyDisableDevtools, setPolicyDisableDevtools] = useState(true)
+  const [policyMode, setPolicyMode] = useState<'denylist' | 'allowlist'>('denylist')
+  const [policyAllowedText, setPolicyAllowedText] = useState('')
+  const [policyDeniedText, setPolicyDeniedText] = useState('')
+  const [policyIdleMinutes, setPolicyIdleMinutes] = useState('30')
+  const [savingPolicy, setSavingPolicy] = useState(false)
+
+  // Confirmations
+  const [confirmReset, setConfirmReset] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [actionBusy, setActionBusy] = useState(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    void Promise.all([
+      getAdminBrowserProfileEngine(controller.signal),
+      listAdminBrowserProfiles(scopeFilter === 'all' ? {} : { scope: scopeFilter }, controller.signal),
+    ])
+      .then(([engine, list]) => {
+        if (controller.signal.aborted) return
+        setEngineInfo(engine)
+        setItems(Array.isArray(list.items) ? list.items : [])
+        setError('')
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : t('readFailed'))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => controller.abort()
+  }, [scopeFilter, reloadTick, t])
+
+  const loadDetail = useCallback(async (profileId: string) => {
+    setDetailLoading(true)
+    try {
+      const [detail, userList, projectList] = await Promise.all([
+        getAdminBrowserProfileDetail(profileId),
+        users.length > 0 ? Promise.resolve(users) : listUsers('organization').catch(() => [] as AdminUser[]),
+        projects.length > 0 ? Promise.resolve(projects) : listProjects().catch(() => [] as Project[]),
+      ])
+      setDetailProfile(detail.profile)
+      setDetailGrants(Array.isArray(detail.grants) ? detail.grants : [])
+      setDetailQueue(Array.isArray(detail.queue) ? detail.queue : [])
+      setDetailAudit(Array.isArray(detail.audit) ? detail.audit : [])
+      if (users.length === 0 && userList.length > 0) setUsers(userList)
+      if (projects.length === 0 && projectList.length > 0) setProjects(projectList)
+      setEditFpDraft(draftFromFingerprint(detail.profile.fingerprint))
+      setPolicyDisableDevtools(detail.profile.policy.disableDevtools)
+      setPolicyMode(detail.profile.policy.urlPolicyMode)
+      setPolicyAllowedText(detail.profile.policy.allowedDomains.join('\n'))
+      setPolicyDeniedText(detail.profile.policy.deniedUrlPatterns.join('\n'))
+      setPolicyIdleMinutes(String(Math.max(1, Math.round(detail.profile.idleReleaseSeconds / 60))))
+      setError('')
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('readFailed'))
+    } finally {
+      setDetailLoading(false)
+    }
+  }, [projects, t, users])
+
+  useEffect(() => {
+    if (selectedId !== null) void loadDetail(selectedId)
+  }, [selectedId, loadDetail])
+
+  async function handleCreate(): Promise<void> {
+    if (creating || !createName.trim()) return
+    setCreating(true)
+    setError('')
+    setNotice('')
+    try {
+      const idleMin = Math.max(1, Math.min(1440, Number(createIdleMinutes) || 30))
+      const fp = buildFingerprintInput(createFp, false)
+      const created = await createAdminBrowserProfile({
+        sourceKind: createSourceKind,
+        displayName: createName.trim(),
+        siteTags: parseTags(createTags),
+        notes: createNotes.trim() || null,
+        ...(createSourceKind === 'mounted_host_profile' ? {
+          hostUserDataDir: createHostDir.trim(),
+          hostProfileDirectory: createHostProfileDir.trim() || 'Default',
+        } : {}),
+        ...(fp ? { fingerprint: fp } : {}),
+        idleReleaseSeconds: idleMin * 60,
+      })
+      setCreateOpen(false)
+      setCreateName('')
+      setCreateTags('')
+      setCreateNotes('')
+      setCreateHostDir('')
+      setCreateFp(emptyFingerprintDraft())
+      setNotice(t('createdNotice'))
+      setReloadTick(v => v + 1)
+      setSelectedId(created.profile.id)
+      setDetailTab('overview')
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  async function handleSaveFingerprint(): Promise<void> {
+    if (detailProfile === null || savingFp) return
+    setSavingFp(true)
+    setError('')
+    setNotice('')
+    try {
+      const fp = buildFingerprintInput(editFpDraft, true)
+      if (fp) {
+        const res = await updateAdminBrowserProfile(detailProfile.id, { fingerprint: fp })
+        setDetailProfile(res.profile)
+        setEditFpDraft(draftFromFingerprint(res.profile.fingerprint))
+      }
+      setEditingFp(false)
+      setReloadTick(v => v + 1)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      setSavingFp(false)
+    }
+  }
+
+  async function handleCopyFingerprint(): Promise<void> {
+    if (detailProfile === null) return
+    try {
+      await navigator.clipboard?.writeText(JSON.stringify(detailProfile.fingerprint, null, 2))
+      setNotice(t('fpCopied'))
+    } catch {
+      setNotice(t('fpCopied'))
+    }
+  }
+
+  async function handleStartMaintenance(): Promise<void> {
+    if (detailProfile === null || actionBusy) return
+    setActionBusy(true)
+    setError('')
+    try {
+      const res = await startAdminBrowserMaintenanceSession(detailProfile.id)
+      setMaintenanceWsPath(res.wsPath)
+      await loadDetail(detailProfile.id)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  async function handleForceRelease(): Promise<void> {
+    if (detailProfile === null || actionBusy) return
+    setActionBusy(true)
+    setError('')
+    try {
+      await forceReleaseAdminBrowserProfile(detailProfile.id)
+      setMaintenanceWsPath(null)
+      setNotice(t('forceReleasedNotice'))
+      await loadDetail(detailProfile.id)
+      setReloadTick(v => v + 1)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  async function handleConfirmReset(): Promise<void> {
+    if (detailProfile === null || actionBusy) return
+    setActionBusy(true)
+    setError('')
+    try {
+      await resetAdminBrowserProfile(detailProfile.id)
+      setConfirmReset(false)
+      setMaintenanceWsPath(null)
+      setNotice(t('resetDoneNotice'))
+      await loadDetail(detailProfile.id)
+      setReloadTick(v => v + 1)
+    } catch (cause: unknown) {
+      setConfirmReset(false)
+      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  async function handleToggleStatus(): Promise<void> {
+    if (detailProfile === null || actionBusy) return
+    setActionBusy(true)
+    setError('')
+    try {
+      const next = detailProfile.status === 'active' ? 'disabled' : 'active'
+      await updateAdminBrowserProfile(detailProfile.id, { status: next })
+      await loadDetail(detailProfile.id)
+      setReloadTick(v => v + 1)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  async function handleConfirmDelete(): Promise<void> {
+    if (detailProfile === null || actionBusy) return
+    setActionBusy(true)
+    setError('')
+    try {
+      await deleteAdminBrowserProfile(detailProfile.id)
+      setConfirmDelete(false)
+      setMaintenanceWsPath(null)
+      setSelectedId(null)
+      setDetailProfile(null)
+      setNotice(t('deletedNotice'))
+      setReloadTick(v => v + 1)
+    } catch (cause: unknown) {
+      setConfirmDelete(false)
+      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  async function handleAddGrant(): Promise<void> {
+    if (detailProfile === null || grantBusy) return
+    const targetNum = Number(grantTargetId)
+    if (!Number.isSafeInteger(targetNum) || targetNum <= 0) return
+    setGrantBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const hours = Number(grantExpiresHours)
+      const expiresAt = grantExpiresHours.trim() && Number.isFinite(hours) && hours > 0
+        ? new Date(Date.now() + hours * 3_600_000).toISOString()
+        : null
+      await createAdminBrowserProfileGrant(detailProfile.id, {
+        targetKind: grantKind,
+        ...(grantKind === 'user_runtime' ? { targetPublicUserId: targetNum } : { targetPublicProjectId: targetNum }),
+        allowAgentUse: grantAllowAgent,
+        allowProjectRoMembers: grantKind === 'project_runtime' ? grantAllowRo : false,
+        expiresAt,
+      })
+      setGrantTargetId('')
+      setGrantExpiresHours('')
+      setNotice(t('grantAddedNotice'))
+      await loadDetail(detailProfile.id)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      setGrantBusy(false)
+    }
+  }
+
+  async function handleRevokeGrant(grantId: string): Promise<void> {
+    if (detailProfile === null || grantBusy) return
+    setGrantBusy(true)
+    setError('')
+    try {
+      await revokeAdminBrowserProfileGrant(detailProfile.id, grantId)
+      setNotice(t('grantRevokedNotice'))
+      await loadDetail(detailProfile.id)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      setGrantBusy(false)
+    }
+  }
+
+  async function handleSavePolicy(): Promise<void> {
+    if (detailProfile === null || savingPolicy) return
+    setSavingPolicy(true)
+    setError('')
+    setNotice('')
+    try {
+      const idleMin = Math.max(1, Math.min(1440, Number(policyIdleMinutes) || 30))
+      await updateAdminBrowserProfile(detailProfile.id, {
+        disableDevtools: policyDisableDevtools,
+        urlPolicyMode: policyMode,
+        allowedDomains: parseLines(policyAllowedText),
+        deniedUrlPatterns: parseLines(policyDeniedText),
+        idleReleaseSeconds: idleMin * 60,
+      })
+      setNotice(t('policySavedNotice'))
+      await loadDetail(detailProfile.id)
+      setReloadTick(v => v + 1)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('actionFailed'))
+    } finally {
+      setSavingPolicy(false)
+    }
+  }
+
+  const occupancyBadge = (profile: AdminBrowserProfile) => {
+    if (profile.status !== 'active') return <StatusBadge tone="neutral">{t('statusDisabled')}</StatusBadge>
+    if (profile.activeLease === null) return <StatusBadge tone="success">{t('stateIdle')}</StatusBadge>
+    if (profile.activeLease.holderKind === 'admin_maintenance') {
+      return <StatusBadge tone="warning">{t('stateMaintenance')}</StatusBadge>
+    }
+    return profile.activeLease.controlOwner === 'agent'
+      ? <StatusBadge tone="info">{t('stateOccupiedAgent')}</StatusBadge>
+      : <StatusBadge tone="warning">{t('stateOccupiedHuman')}</StatusBadge>
+  }
+
+  const renderFingerprintFields = (draft: FingerprintDraft, setDraft: (next: FingerprintDraft) => void) => (
+    <div className="bp-form-grid">
+      <Field label={t('fpPlatform')}>
+        <select className="input" value={draft.platform} onChange={e => setDraft({ ...draft, platform: e.target.value as FingerprintDraft['platform'] })}>
+          <option value="">Auto (Host OS)</option>
+          <option value="macOS">macOS</option>
+          <option value="Windows">Windows</option>
+          <option value="Linux">Linux</option>
+        </select>
+      </Field>
+      <Field label={t('fpChromeMajor')}>
+        <input className="input" value={draft.chromeMajorVersion} placeholder="136" onChange={e => setDraft({ ...draft, chromeMajorVersion: e.target.value })} />
+      </Field>
+      <Field label={t('fpLocale')}>
+        <input className="input" value={draft.locale} placeholder="zh-CN / en-US" onChange={e => setDraft({ ...draft, locale: e.target.value })} />
+      </Field>
+      <Field label={t('fpTimezone')}>
+        <input className="input" value={draft.timezoneId} placeholder="Asia/Shanghai" onChange={e => setDraft({ ...draft, timezoneId: e.target.value })} />
+      </Field>
+      <Field label={t('fpAcceptLanguage')}>
+        <input className="input" value={draft.acceptLanguage} placeholder="zh-CN,zh;q=0.9,en;q=0.8" onChange={e => setDraft({ ...draft, acceptLanguage: e.target.value })} />
+      </Field>
+      <Field label={t('fpWebrtc')}>
+        <select className="input" value={draft.webrtcPolicy} onChange={e => setDraft({ ...draft, webrtcPolicy: e.target.value as FingerprintDraft['webrtcPolicy'] })}>
+          <option value="default">default</option>
+          <option value="disable_non_proxied_udp">disable_non_proxied_udp</option>
+        </select>
+      </Field>
+      <Field label="Viewport W / H / DPR">
+        <div className="bp-action-row">
+          <input className="input" style={{ width: 82 }} value={draft.viewportWidth} placeholder="1440" onChange={e => setDraft({ ...draft, viewportWidth: e.target.value })} />
+          <input className="input" style={{ width: 82 }} value={draft.viewportHeight} placeholder="900" onChange={e => setDraft({ ...draft, viewportHeight: e.target.value })} />
+          <input className="input" style={{ width: 64 }} value={draft.viewportDpr} placeholder="2" onChange={e => setDraft({ ...draft, viewportDpr: e.target.value })} />
+        </div>
+      </Field>
+      <Field label={t('fpCpuMem')}>
+        <div className="bp-action-row">
+          <input className="input" style={{ width: 82 }} value={draft.hardwareConcurrency} placeholder="8" onChange={e => setDraft({ ...draft, hardwareConcurrency: e.target.value })} />
+          <select className="input" style={{ width: 92 }} value={draft.deviceMemory} onChange={e => setDraft({ ...draft, deviceMemory: e.target.value })}>
+            <option value="">Auto</option>
+            <option value="4">4 GiB</option>
+            <option value="8">8 GiB</option>
+            <option value="16">16 GiB</option>
+            <option value="32">32 GiB</option>
+          </select>
+        </div>
+      </Field>
+      <Field label={t('fpProxy')} className="bp-form-wide">
+        <input className="input" value={draft.proxyServer} placeholder="http://user:pass@proxy.example:8080" onChange={e => setDraft({ ...draft, proxyServer: e.target.value })} />
+      </Field>
+      <Field label={t('fpUserAgent')} className="bp-form-wide">
+        <input className="input" value={draft.userAgent} placeholder="Auto-generated OS-coherent Chrome UA" onChange={e => setDraft({ ...draft, userAgent: e.target.value })} />
+      </Field>
+    </div>
+  )
+
+  return (
+    <div className="page">
+      <PageHeader
+        title={t('pageTitle')}
+        description={t('pageDescription')}
+        actions={
+          <div className="bp-action-row">
+            <Button type="button" variant="secondary" icon={RefreshCw} onClick={() => setReloadTick(v => v + 1)}>
+              {t('refresh')}
+            </Button>
+            <Button type="button" variant="primary" icon={Plus} onClick={() => setCreateOpen(true)}>
+              {t('createButton')}
+            </Button>
+          </div>
+        }
+      />
+
+      <ErrorBanner message={error} />
+      {notice ? <p role="status">{notice}</p> : null}
+
+      {engineInfo !== null ? (
+        <div className="bp-engine-bar" data-testid="engine-status">
+          {!engineInfo.enabled ? (
+            <StatusBadge tone="warning">{t('engineDisabled')}</StatusBadge>
+          ) : engineInfo.engine.available ? (
+            <>
+              <StatusBadge tone="success">{t('engineReady')}</StatusBadge>
+              <span className="bp-engine-path">{engineInfo.engine.executablePath}</span>
+              {engineInfo.engine.hasXvfb ? <span className="bp-tag">Xvfb</span> : null}
+            </>
+          ) : (
+            <StatusBadge tone="danger">{t('engineMissing')}</StatusBadge>
+          )}
+          <span className="bp-engine-path">
+            {engineInfo.hostMountAllowedRoots.length > 0
+              ? `${t('hostMountRoots')}: ${engineInfo.hostMountAllowedRoots.join(', ')}`
+              : t('hostMountDisabled')}
+          </span>
+        </div>
+      ) : null}
+
+      {selectedId !== null && detailProfile !== null ? (
+        <Section
+          title={detailProfile.displayName}
+          meta={occupancyBadge(detailProfile)}
+          actions={
+            <Button
+              type="button"
+              variant="secondary"
+              icon={ArrowLeft}
+              onClick={() => { setSelectedId(null); setDetailProfile(null); setMaintenanceWsPath(null); setEditingFp(false) }}
+            >
+              {t('closeDetail')}
+            </Button>
+          }
+        >
+          <div className="bp-tab-bar" role="tablist">
+            {(['overview', 'grants', 'policy', 'audit'] as DetailTab[]).map(tab => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={detailTab === tab}
+                className={`bp-tab-btn ${detailTab === tab ? 'active' : ''}`}
+                onClick={() => setDetailTab(tab)}
+              >
+                {tab === 'overview' ? t('tabOverview')
+                  : tab === 'grants' ? `${t('tabGrants')} (${detailGrants.length})`
+                  : tab === 'policy' ? t('tabPolicy')
+                  : `${t('tabAudit')} (${detailAudit.length})`}
+              </button>
+            ))}
+          </div>
+
+          {detailLoading ? <LoadingState label={t('loading')} /> : null}
+
+          {detailTab === 'overview' ? (
+            <div>
+              <div className="bp-action-row" style={{ marginBottom: 14 }}>
+                <Button type="button" variant="primary" icon={MonitorPlay} loading={actionBusy} onClick={() => void handleStartMaintenance()}>
+                  {t('maintenanceStart')}
+                </Button>
+                {detailProfile.activeLease !== null ? (
+                  <Button type="button" variant="secondary" loading={actionBusy} onClick={() => void handleForceRelease()}>
+                    {t('forceRelease')}
+                  </Button>
+                ) : null}
+                <Button type="button" variant="secondary" icon={RotateCcw} loading={actionBusy} onClick={() => setConfirmReset(true)}>
+                  {t('resetSession')}
+                </Button>
+                <Button type="button" variant="secondary" loading={actionBusy} onClick={() => void handleToggleStatus()}>
+                  {detailProfile.status === 'active' ? t('toggleDisable') : t('toggleEnable')}
+                </Button>
+                <Button type="button" variant="danger" icon={Trash2} loading={actionBusy} onClick={() => setConfirmDelete(true)}>
+                  {detailProfile.sourceKind === 'mounted_host_profile' ? t('detachProfile') : t('deleteProfile')}
+                </Button>
+              </div>
+              <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>{t('maintenanceHint')}</p>
+
+              {maintenanceWsPath !== null ? (
+                <MaintenanceViewer wsPath={maintenanceWsPath} onClose={() => void handleForceRelease()} t={t} />
+              ) : null}
+
+              <div style={{ marginTop: 16 }}>
+                <div className="bp-action-row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+                  <h3 style={{ margin: 0, fontSize: 14, fontWeight: 500 }}>{t('fpSectionTitle')}</h3>
+                  <div className="bp-action-row">
+                    <Button type="button" variant="secondary" icon={Copy} onClick={() => void handleCopyFingerprint()}>
+                      {t('fpCopyJson')}
+                    </Button>
+                    <Button type="button" variant="secondary" onClick={() => setEditingFp(v => !v)}>
+                      {t('fpEdit')}
+                    </Button>
+                  </div>
+                </div>
+
+                {editingFp ? (
+                  <div>
+                    <div className="bp-warning-box">{t('fpDriftWarning')}</div>
+                    {renderFingerprintFields(editFpDraft, setEditFpDraft)}
+                    <div className="bp-action-row" style={{ marginTop: 12 }}>
+                      <Button type="button" variant="primary" loading={savingFp} onClick={() => void handleSaveFingerprint()}>
+                        {t('fpSave')}
+                      </Button>
+                      <Button type="button" variant="secondary" onClick={() => { setEditingFp(false); setEditFpDraft(draftFromFingerprint(detailProfile.fingerprint)) }}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="bp-fp-grid" data-testid="plaintext-fingerprint-inspector">
+                    <div className="bp-fp-item">
+                      <span className="bp-fp-label">{t('fpPlatform')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.platform} ({detailProfile.fingerprint.platformString} / {detailProfile.fingerprint.secChUaArch})</span>
+                    </div>
+                    <div className="bp-fp-item">
+                      <span className="bp-fp-label">{t('fpChromeFull')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.chromeFullVersion} (major {detailProfile.fingerprint.chromeMajorVersion})</span>
+                    </div>
+                    <div className="bp-fp-item">
+                      <span className="bp-fp-label">{t('fpLocale')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.locale}</span>
+                    </div>
+                    <div className="bp-fp-item">
+                      <span className="bp-fp-label">{t('fpTimezone')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.timezoneId}</span>
+                    </div>
+                    <div className="bp-fp-item">
+                      <span className="bp-fp-label">{t('fpViewport')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.viewport.width} × {detailProfile.fingerprint.viewport.height} @ {detailProfile.fingerprint.viewport.deviceScaleFactor}x</span>
+                    </div>
+                    <div className="bp-fp-item">
+                      <span className="bp-fp-label">{t('fpScreen')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.screen.width} × {detailProfile.fingerprint.screen.height} × {detailProfile.fingerprint.screen.colorDepth}bit</span>
+                    </div>
+                    <div className="bp-fp-item">
+                      <span className="bp-fp-label">{t('fpCpuMem')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.hardwareConcurrency} cores / {detailProfile.fingerprint.deviceMemory} GiB</span>
+                    </div>
+                    <div className="bp-fp-item">
+                      <span className="bp-fp-label">{t('fpWebrtc')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.webrtcPolicy}</span>
+                    </div>
+                    <div className="bp-fp-item">
+                      <span className="bp-fp-label">{t('fpProxy')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.proxyServer ?? 'direct'}</span>
+                    </div>
+                    <div className="bp-fp-item">
+                      <span className="bp-fp-label">{t('fpLockedAt')}</span>
+                      <span className="bp-fp-value">{formatTime(detailProfile.fingerprint.lockedAt)}</span>
+                    </div>
+                    <div className="bp-fp-item">
+                      <span className="bp-fp-label">{t('fpSeed')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.seed}</span>
+                    </div>
+                    <div className="bp-fp-item">
+                      <span className="bp-fp-label">{t('fpAcceptLanguage')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.acceptLanguage}</span>
+                    </div>
+                    <div className="bp-fp-item bp-fp-item-wide">
+                      <span className="bp-fp-label">{t('fpUserAgent')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.userAgent}</span>
+                    </div>
+                    <div className="bp-fp-item bp-fp-item-wide">
+                      <span className="bp-fp-label">{t('fpSecChUa')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.secChUa} ({detailProfile.fingerprint.secChUaPlatform})</span>
+                    </div>
+                    <div className="bp-fp-item bp-fp-item-wide">
+                      <span className="bp-fp-label">{t('fpCollisionKey')}</span>
+                      <span className="bp-fp-value">{detailProfile.fingerprint.collisionKey}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {detailTab === 'grants' ? (
+            <div>
+              {detailProfile.scope === 'system' ? (
+                <div className="bp-form-grid" style={{ marginBottom: 16 }}>
+                  <Field label={t('grantTargetKind')}>
+                    <select className="input" value={grantKind} onChange={e => { setGrantKind(e.target.value as 'user_runtime' | 'project_runtime'); setGrantTargetId('') }}>
+                      <option value="user_runtime">{t('grantUserRuntime')}</option>
+                      <option value="project_runtime">{t('grantProjectRuntime')}</option>
+                    </select>
+                  </Field>
+                  <Field label={grantKind === 'user_runtime' ? t('grantSelectUser') : t('grantSelectProject')}>
+                    <select className="input" value={grantTargetId} onChange={e => setGrantTargetId(e.target.value)}>
+                      <option value="">—</option>
+                      {grantKind === 'user_runtime'
+                        ? users.map(u => <option key={u.id} value={String(u.id)}>{u.displayName} (@{u.username})</option>)
+                        : projects.map(p => <option key={p.id} value={String(p.id)}>{p.name} (#{p.id})</option>)}
+                    </select>
+                  </Field>
+                  <Field label={t('grantExpiresHours')}>
+                    <input className="input" value={grantExpiresHours} placeholder="24" onChange={e => setGrantExpiresHours(e.target.value)} />
+                  </Field>
+                  <div className="bp-form-wide bp-action-row">
+                    <label className="checkboxRow">
+                      <input type="checkbox" checked={grantAllowAgent} onChange={e => setGrantAllowAgent(e.target.checked)} />
+                      <span>{t('grantAllowAgent')}</span>
+                    </label>
+                    {grantKind === 'project_runtime' ? (
+                      <label className="checkboxRow">
+                        <input type="checkbox" checked={grantAllowRo} onChange={e => setGrantAllowRo(e.target.checked)} />
+                        <span>{t('grantAllowRo')}</span>
+                      </label>
+                    ) : null}
+                    <Button type="button" variant="primary" loading={grantBusy} disabled={!grantTargetId} onClick={() => void handleAddGrant()}>
+                      {t('grantAdd')}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
+              {detailGrants.length === 0 ? (
+                <EmptyState icon={Shield} title={t('grantsEmpty')} />
+              ) : (
+                <table className="dataTable">
+                  <thead>
+                    <tr>
+                      <th>{t('grantTargetKind')}</th>
+                      <th>Target</th>
+                      <th>Agent</th>
+                      <th>Expires</th>
+                      <th>{t('colActions')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {detailGrants.map(g => (
+                      <tr key={g.id}>
+                        <td>{g.targetKind === 'user_runtime' ? t('grantUserRuntime') : t('grantProjectRuntime')}</td>
+                        <td>{g.targetKind === 'user_runtime' ? (g.targetUsername ?? g.targetUserId) : (g.targetProjectName ?? g.targetProjectId)}</td>
+                        <td>{g.allowAgentUse ? 'Yes' : 'No'}</td>
+                        <td>{formatTime(g.expiresAt)}</td>
+                        <td>
+                          <Button type="button" variant="danger" loading={grantBusy} onClick={() => void handleRevokeGrant(g.id)}>
+                            {t('grantRevoke')}
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          ) : null}
+
+          {detailTab === 'policy' ? (
+            <div className="bp-form-grid">
+              <div className="bp-form-wide">
+                <label className="checkboxRow">
+                  <input type="checkbox" checked={policyDisableDevtools} onChange={e => setPolicyDisableDevtools(e.target.checked)} />
+                  <span>{t('policyDisableDevtools')}</span>
+                </label>
+              </div>
+              <Field label={t('policyMode')}>
+                <select className="input" value={policyMode} onChange={e => setPolicyMode(e.target.value as 'denylist' | 'allowlist')}>
+                  <option value="denylist">{t('policyModeDenylist')}</option>
+                  <option value="allowlist">{t('policyModeAllowlist')}</option>
+                </select>
+              </Field>
+              <Field label={t('fieldIdleMinutes')}>
+                <input className="input" value={policyIdleMinutes} onChange={e => setPolicyIdleMinutes(e.target.value)} />
+              </Field>
+              {policyMode === 'allowlist' ? (
+                <Field label={t('policyAllowedDomains')} className="bp-form-wide">
+                  <textarea className="input" rows={4} value={policyAllowedText} onChange={e => setPolicyAllowedText(e.target.value)} />
+                </Field>
+              ) : null}
+              <Field label={t('policyDeniedPatterns')} className="bp-form-wide">
+                <textarea className="input" rows={6} value={policyDeniedText} onChange={e => setPolicyDeniedText(e.target.value)} />
+              </Field>
+              <div className="bp-form-wide bp-action-row">
+                <Button type="button" variant="primary" loading={savingPolicy} onClick={() => void handleSavePolicy()}>
+                  {t('policySave')}
+                </Button>
+                {engineInfo ? (
+                  <Button type="button" variant="secondary" onClick={() => setPolicyDeniedText(engineInfo.defaultDeniedUrlPatterns.join('\n'))}>
+                    {t('policyLoadGooglePreset')}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {detailTab === 'audit' ? (
+            <div>
+              <h3 style={{ margin: '0 0 8px', fontSize: 14, fontWeight: 500 }}>{t('queueTitle')}</h3>
+              {detailQueue.length === 0 ? <p className="muted" style={{ fontSize: 13 }}>{t('queueEmpty')}</p> : (
+                <table className="dataTable" style={{ marginBottom: 16 }}>
+                  <thead><tr><th>#</th><th>User</th><th>Mode</th><th>Enqueued</th></tr></thead>
+                  <tbody>
+                    {detailQueue.map(q => (
+                      <tr key={q.id}>
+                        <td>{q.position}</td>
+                        <td>{q.actorUsername ?? q.actorUserId}</td>
+                        <td>{q.requestedMode}</td>
+                        <td>{formatTime(q.enqueuedAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <h3 style={{ margin: '12px 0 8px', fontSize: 14, fontWeight: 500 }}>{t('auditTitle')}</h3>
+              {detailAudit.length === 0 ? <p className="muted" style={{ fontSize: 13 }}>{t('auditEmpty')}</p> : (
+                <table className="dataTable">
+                  <thead><tr><th>Time</th><th>Actor</th><th>Mode</th><th>Event</th><th>Target</th></tr></thead>
+                  <tbody>
+                    {detailAudit.map(ev => (
+                      <tr key={ev.id}>
+                        <td>{formatTime(ev.createdAt)}</td>
+                        <td>{ev.actorUsername ?? 'system'}</td>
+                        <td>{ev.actorMode}</td>
+                        <td className="bp-mono-cell">{ev.eventType}</td>
+                        <td className="bp-mono-cell">{ev.targetDomain ? `${ev.targetDomain}${ev.targetPath ?? ''}` : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          ) : null}
+        </Section>
+      ) : (
+        <Section flush>
+          <div style={{ padding: '12px 16px 0' }}>
+            <div className="bp-filter-row">
+              {(['all', 'system', 'user'] as const).map(scope => (
+                <Button
+                  key={scope}
+                  type="button"
+                  variant={scopeFilter === scope ? 'primary' : 'secondary'}
+                  onClick={() => setScopeFilter(scope)}
+                >
+                  {scope === 'all' ? t('filterScopeAll') : scope === 'system' ? t('filterScopeSystem') : t('filterScopeUser')}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          {loading ? <LoadingState label={t('loading')} /> : items.length === 0 ? (
+            <EmptyState
+              icon={Globe}
+              title={t('emptyTitle')}
+              detail={t('emptyDescription')}
+              action={<Button type="button" variant="primary" icon={Plus} onClick={() => setCreateOpen(true)}>{t('createButton')}</Button>}
+            />
+          ) : (
+            <table className="dataTable">
+              <thead>
+                <tr>
+                  <th>{t('colName')}</th>
+                  <th>{t('colScope')}</th>
+                  <th>{t('colFingerprint')}</th>
+                  <th>{t('colOccupancy')}</th>
+                  <th>{t('colActions')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map(profile => (
+                  <tr key={profile.id}>
+                    <td>
+                      <div style={{ fontWeight: 500 }}>{profile.displayName}</div>
+                      {profile.notes ? <div className="muted" style={{ fontSize: 12 }}>{profile.notes}</div> : null}
+                      {profile.siteTags.length > 0 ? (
+                        <div className="bp-tags">
+                          {profile.siteTags.map(tag => <span key={tag} className="bp-tag">{tag}</span>)}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td>
+                      <div className="bp-tags">
+                        <span className="bp-tag">{profile.scope === 'system' ? t('scopeSystem') : `${t('scopeUser')} (${profile.ownerUsername ?? ''})`}</span>
+                        <span className="bp-tag">{profile.sourceKind === 'mounted_host_profile' ? t('sourceMounted') : t('sourceManaged')}</span>
+                      </div>
+                    </td>
+                    <td className="bp-mono-cell">
+                      <div>{profile.fingerprint.platform} · Chrome {profile.fingerprint.chromeMajorVersion} · {profile.fingerprint.locale} · {profile.fingerprint.timezoneId}</div>
+                      <div className="muted">{profile.fingerprint.viewport.width}×{profile.fingerprint.viewport.height}@{profile.fingerprint.viewport.deviceScaleFactor}x · {profile.fingerprint.hardwareConcurrency}c/{profile.fingerprint.deviceMemory}G · {profile.fingerprint.proxyServer ?? 'direct'}</div>
+                    </td>
+                    <td>
+                      <div>{occupancyBadge(profile)}</div>
+                      {profile.activeLease?.actorUsername ? <div className="muted" style={{ fontSize: 12 }}>{profile.activeLease.actorUsername}</div> : null}
+                      {profile.queueDepth > 0 ? <div className="muted" style={{ fontSize: 12 }}>{t('queueWaiting').replace('{count}', String(profile.queueDepth))}</div> : null}
+                    </td>
+                    <td>
+                      <Button type="button" variant="secondary" onClick={() => { setSelectedId(profile.id); setDetailTab('overview') }}>
+                        {t('openDetail')}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Section>
+      )}
+
+      <Dialog
+        open={createOpen}
+        wide
+        title={t('createDialogTitle')}
+        onClose={() => setCreateOpen(false)}
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button type="button" variant="primary" loading={creating} disabled={!createName.trim()} onClick={() => void handleCreate()}>
+              {t('createSubmit')}
+            </Button>
+          </>
+        }
+      >
+        <div className="bp-form-grid">
+          <Field label={t('fieldSourceKind')} className="bp-form-wide">
+            <select className="input" value={createSourceKind} onChange={e => setCreateSourceKind(e.target.value as 'managed' | 'mounted_host_profile')}>
+              <option value="managed">{t('sourceManagedDesc')}</option>
+              <option value="mounted_host_profile">{t('sourceMountedDesc')}</option>
+            </select>
+          </Field>
+          <Field label={t('fieldDisplayName')}>
+            <input className="input" value={createName} placeholder={t('fieldDisplayNamePlaceholder')} onChange={e => setCreateName(e.target.value)} />
+          </Field>
+          <Field label={t('fieldIdleMinutes')}>
+            <input className="input" value={createIdleMinutes} onChange={e => setCreateIdleMinutes(e.target.value)} />
+          </Field>
+          <Field label={t('fieldSiteTags')} className="bp-form-wide">
+            <input className="input" value={createTags} placeholder={t('fieldSiteTagsPlaceholder')} onChange={e => setCreateTags(e.target.value)} />
+          </Field>
+          <Field label={t('fieldNotes')} className="bp-form-wide">
+            <input className="input" value={createNotes} placeholder={t('fieldNotesPlaceholder')} onChange={e => setCreateNotes(e.target.value)} />
+          </Field>
+          {createSourceKind === 'mounted_host_profile' ? (
+            <>
+              <Field label={t('fieldHostUserDataDir')} className="bp-form-wide">
+                <input className="input" value={createHostDir} placeholder="/Users/ops/Library/Application Support/Google/Chrome" onChange={e => setCreateHostDir(e.target.value)} />
+              </Field>
+              <Field label={t('fieldHostProfileDir')}>
+                <input className="input" value={createHostProfileDir} placeholder="Default" onChange={e => setCreateHostProfileDir(e.target.value)} />
+              </Field>
+            </>
+          ) : null}
+        </div>
+        <div style={{ marginTop: 16 }}>
+          <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 500 }}>{t('fpSectionTitle')}</h3>
+          <p className="muted" style={{ margin: '0 0 10px', fontSize: 12 }}>{t('fpSectionHint')}</p>
+          {renderFingerprintFields(createFp, setCreateFp)}
+        </div>
+      </Dialog>
+
+      <ConfirmDialog
+        open={confirmReset}
+        title={t('resetConfirmTitle')}
+        description={t('resetConfirmBody')}
+        confirmLabel={t('resetConfirmAction')}
+        pending={actionBusy}
+        onConfirm={() => void handleConfirmReset()}
+        onClose={() => setConfirmReset(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmDelete}
+        title={t('deleteConfirmTitle')}
+        description={detailProfile?.sourceKind === 'mounted_host_profile' ? t('deleteConfirmMounted') : t('deleteConfirmManaged')}
+        confirmLabel={t('deleteConfirmAction')}
+        pending={actionBusy}
+        onConfirm={() => void handleConfirmDelete()}
+        onClose={() => setConfirmDelete(false)}
+      />
+    </div>
+  )
+}

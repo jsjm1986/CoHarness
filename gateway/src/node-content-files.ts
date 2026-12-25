@@ -36,6 +36,7 @@ export const LAUNCH_INJECTED_INVENTORY_EXTRAS: readonly string[] = [
   '@deepseek-ai/dsh-schedule', '@deepseek-ai/dsh-tool-schedule', '@deepseek-ai/dsh-collaboration-gateway',
   '@deepseek-ai/dsh-collaboration-context', '@deepseek-ai/dsh-session-persistence-gateway', '@deepseek-ai/dsh-gateway-execution/desktop-availability',
   '@deepseek-ai/dsh-project-questions-gateway',
+  '@deepseek-ai/dsh-browser-profile-gateway', '@deepseek-ai/dsh-tool-browser-profile',
   '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-experimental-cua-window', '@deepseek-ai/dsh-experimental-tool-verify-host',
   '@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp',
 ]

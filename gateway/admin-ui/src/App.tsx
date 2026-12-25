@@ -5,6 +5,7 @@ import {
   Archive,
   FileText,
   FolderKanban,
+  Globe,
   LogOut,
   Monitor,
   ScreenShare,
@@ -37,6 +38,7 @@ import { zh as computerZh, en as computerEn } from './computer.copy.ts'
 
 const ArchivesPage = lazyPage(async () => ({ default: (await import('./pages/ArchivesPage.tsx')).ArchivesPage }))
 const SessionSharesPage = lazyPage(async () => ({ default: (await import('./pages/SessionSharesPage.tsx')).SessionSharesPage }))
+const BrowserProfilesPage = lazyPage(async () => ({ default: (await import('./pages/BrowserProfilesPage.tsx')).BrowserProfilesPage }))
 const AuditPage = lazyPage(async () => ({ default: (await import('./pages/AuditPage.tsx')).AuditPage }))
 const DeploymentPage = lazyPage(async () => ({ default: (await import('./pages/DeploymentPage.tsx')).DeploymentPage }))
 const DesktopsPage = lazyPage(async () => ({ default: (await import('./pages/DesktopsPage.tsx')).DesktopsPage }))
@@ -172,6 +174,7 @@ const ADMIN_PAGES: RouteObject[] = [
   { path: 'documents', element: <DocumentsPage /> },
   { path: 'archives', element: <ArchivesPage /> },
   { path: 'session-shares', element: <SessionSharesPage /> },
+  { path: 'browser-profiles', element: <BrowserProfilesPage /> },
   { path: 'terminals', element: <TerminalsPage /> },
   { path: 'ssh', element: <SshPage /> },
   { path: 'verification-hosts', element: <VerificationPage /> },
@@ -200,6 +203,7 @@ const NAV_ITEMS: Array<{ to: string; labelKey: ChromeCopyKey; icon: LucideIcon; 
   { to: '/documents', labelKey: 'navDocuments', icon: FileText },
   { to: '/archives', labelKey: 'navArchives', icon: Archive },
   { to: '/session-shares', labelKey: 'navSessionShares', icon: Share2 },
+  { to: '/browser-profiles', labelKey: 'navBrowserProfiles', icon: Globe },
   { to: '/terminals', labelKey: 'navTerminals', icon: Terminal },
   { to: '/ssh', labelKey: 'navSsh', icon: Network },
   { to: '/verification-hosts', labelKey: 'navVerification', icon: ClipboardCheck },

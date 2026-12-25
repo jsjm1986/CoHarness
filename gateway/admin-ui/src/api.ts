@@ -2149,3 +2149,276 @@ export function revokeAdminSessionShare(shareId: string): Promise<{ share: Admin
     method: 'POST',
   })
 }
+
+/** Plaintext persistent browser fingerprint exposed verbatim in Admin UI (proxy password stripped). */
+export interface AdminBrowserFingerprintView {
+  version: 1
+  seed: string
+  platform: 'macOS' | 'Windows' | 'Linux'
+  platformString: string
+  chromeMajorVersion: string
+  chromeFullVersion: string
+  userAgent: string
+  secChUa: string
+  secChUaPlatform: string
+  secChUaArch: 'arm' | 'x86'
+  locale: string
+  acceptLanguage: string
+  timezoneId: string
+  viewport: { width: number; height: number; deviceScaleFactor: number }
+  screen: { width: number; height: number; colorDepth: number }
+  hardwareConcurrency: number
+  deviceMemory: 2 | 4 | 8 | 16 | 32
+  webrtcPolicy: 'default' | 'disable_non_proxied_udp'
+  proxyServer?: string
+  lockedAt: string
+  collisionKey: string
+}
+
+/** Partial fingerprint update payload when creating or revising a browser profile. */
+export interface AdminBrowserFingerprintInput {
+  platform?: 'macOS' | 'Windows' | 'Linux'
+  chromeMajorVersion?: string
+  chromeFullVersion?: string
+  userAgent?: string
+  locale?: string
+  acceptLanguage?: string
+  timezoneId?: string
+  viewport?: { width: number; height: number; deviceScaleFactor: number }
+  screen?: { width: number; height: number; colorDepth: number }
+  hardwareConcurrency?: number
+  deviceMemory?: 2 | 4 | 8 | 16 | 32
+  webrtcPolicy?: 'default' | 'disable_non_proxied_udp'
+  proxyServer?: string | null
+}
+
+/** Active exclusive lease summary on one managed browser profile. */
+export interface AdminBrowserProfileLease {
+  id: string
+  fencing: number
+  holderKey: string
+  holderKind: 'session' | 'admin_maintenance'
+  runtimeId: string | null
+  rootSessionId: string | null
+  actorUserId: string
+  actorPublicId: number | null
+  actorUsername: string | null
+  controlOwner: 'human' | 'agent'
+  handoffReason: string | null
+  state: 'held' | 'stopping' | 'released'
+  acquiredAt: string
+  heartbeatAt: string
+  lastActivityAt: string
+}
+
+/** Full managed browser profile view returned by Admin API. */
+export interface AdminBrowserProfile {
+  id: string
+  organizationId: string
+  nodeId: string
+  nodeName: string
+  scope: 'system' | 'user'
+  ownerUserId: string | null
+  ownerPublicId: number | null
+  ownerUsername: string | null
+  sourceKind: 'managed' | 'mounted_host_profile'
+  displayName: string
+  siteTags: string[]
+  notes: string | null
+  storageSubpath: string | null
+  hostUserDataDir: string | null
+  hostProfileDirectory: string | null
+  fingerprint: AdminBrowserFingerprintView
+  policy: {
+    disableDevtools: boolean
+    urlPolicyMode: 'denylist' | 'allowlist'
+    allowedDomains: string[]
+    deniedUrlPatterns: string[]
+  }
+  idleReleaseSeconds: number
+  status: 'active' | 'disabled'
+  lastVerifiedLoginAt: string | null
+  createdAt: string
+  updatedAt: string
+  activeLease: AdminBrowserProfileLease | null
+  queueDepth: number
+}
+
+/** Runtime grant attached to a system browser profile. */
+export interface AdminBrowserProfileGrant {
+  id: string
+  profileId: string
+  targetKind: 'user_runtime' | 'project_runtime'
+  targetUserId: string | null
+  targetPublicUserId: number | null
+  targetUsername: string | null
+  targetProjectId: string | null
+  targetPublicProjectId: number | null
+  targetProjectName: string | null
+  allowAgentUse: boolean
+  allowProjectRoMembers: boolean
+  expiresAt: string | null
+  createdAt: string
+  revokedAt: string | null
+}
+
+/** Wait-queue entry for a managed browser profile. */
+export interface AdminBrowserProfileQueueEntry {
+  id: string
+  profileId: string
+  holderKey: string
+  runtimeId: string
+  rootSessionId: string
+  actorUserId: string
+  actorPublicId: number | null
+  actorUsername: string | null
+  requestedMode: 'human' | 'agent'
+  position: number
+  enqueuedAt: string
+}
+
+/** Audit event row for one managed browser profile. */
+export interface AdminBrowserProfileAuditEvent {
+  id: number
+  profileId: string
+  nodeId: string
+  actorUserId: string | null
+  actorUsername: string | null
+  runtimeId: string | null
+  sessionId: string | null
+  leaseId: string | null
+  actorMode: 'human' | 'agent' | 'admin_maintenance' | 'system'
+  eventType: string
+  targetDomain: string | null
+  targetPath: string | null
+  detail: Record<string, unknown>
+  createdAt: string
+}
+
+/** Node browser-engine probe returned by `/admin/api/browser-profiles/engine`. */
+export interface AdminBrowserProfileEngineInfo {
+  enabled: boolean
+  nodeId: string
+  engine: { available: boolean; executablePath: string | null; hasXvfb: boolean }
+  hostMountAllowedRoots: string[]
+  defaultDeniedUrlPatterns: string[]
+}
+
+/** Probe Chrome/Chromium engine availability on the selected node. */
+export function getAdminBrowserProfileEngine(signal?: AbortSignal): Promise<AdminBrowserProfileEngineInfo> {
+  return request('/admin/api/browser-profiles/engine', { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
+}
+
+/** List managed browser profiles visible to administrators. */
+export function listAdminBrowserProfiles(
+  filter: { scope?: 'system' | 'user' } = {},
+  signal?: AbortSignal,
+): Promise<{ items: AdminBrowserProfile[]; nodeId: string }> {
+  const qs = new URLSearchParams()
+  if (filter.scope) qs.set('scope', filter.scope)
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return request(`/admin/api/browser-profiles${suffix}`, { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
+}
+
+/** Load one managed browser profile along with its grants, wait queue, and audit events. */
+export function getAdminBrowserProfileDetail(
+  profileId: string,
+  signal?: AbortSignal,
+): Promise<{
+  profile: AdminBrowserProfile
+  grants: AdminBrowserProfileGrant[]
+  queue: AdminBrowserProfileQueueEntry[]
+  audit: AdminBrowserProfileAuditEvent[]
+}> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}`, {
+    cache: 'no-store',
+    ...(signal === undefined ? {} : { signal }),
+  })
+}
+
+/** Create a system-scoped managed or host-mounted browser profile. */
+export function createAdminBrowserProfile(input: {
+  sourceKind: 'managed' | 'mounted_host_profile'
+  displayName: string
+  siteTags?: string[]
+  notes?: string | null
+  hostUserDataDir?: string
+  hostProfileDirectory?: string
+  fingerprint?: AdminBrowserFingerprintInput
+  disableDevtools?: boolean
+  urlPolicyMode?: 'denylist' | 'allowlist'
+  allowedDomains?: string[]
+  deniedUrlPatterns?: string[]
+  idleReleaseSeconds?: number
+}): Promise<{ profile: AdminBrowserProfile }> {
+  return request('/admin/api/browser-profiles', { method: 'POST', body: JSON.stringify(input) })
+}
+
+/** Update metadata, explicit plaintext fingerprint, policy, or active status of a browser profile. */
+export function updateAdminBrowserProfile(
+  profileId: string,
+  patch: {
+    displayName?: string
+    siteTags?: string[]
+    notes?: string | null
+    fingerprint?: AdminBrowserFingerprintInput
+    disableDevtools?: boolean
+    urlPolicyMode?: 'denylist' | 'allowlist'
+    allowedDomains?: string[]
+    deniedUrlPatterns?: string[]
+    idleReleaseSeconds?: number
+    status?: 'active' | 'disabled'
+  },
+): Promise<{ profile: AdminBrowserProfile }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  })
+}
+
+/** Delete a managed profile (or detach a mounted host profile without deleting host files). */
+export function deleteAdminBrowserProfile(profileId: string): Promise<{ deleted: boolean; sourceKind: string }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}`, { method: 'DELETE' })
+}
+
+/** Reset session cookies/storage of a browser profile while preserving its fixed plaintext fingerprint. */
+export function resetAdminBrowserProfile(profileId: string): Promise<{ reset: boolean; profile: AdminBrowserProfile | null }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/reset`, { method: 'POST' })
+}
+
+/** Open an admin maintenance login session returning a one-time interactive Screencast WebSocket path. */
+export function startAdminBrowserMaintenanceSession(
+  profileId: string,
+): Promise<{ lease: AdminBrowserProfileLease; streamTicket: string; wsPath: string }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/maintenance-session`, { method: 'POST' })
+}
+
+/** Force-release any active lease on a browser profile. */
+export function forceReleaseAdminBrowserProfile(profileId: string): Promise<{ releasedLeaseId: string | null; promotedLease: AdminBrowserProfileLease | null }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/force-release`, { method: 'POST' })
+}
+
+/** Grant a system browser profile to a user Runtime or project Runtime. */
+export function createAdminBrowserProfileGrant(
+  profileId: string,
+  input: {
+    targetKind: 'user_runtime' | 'project_runtime'
+    targetPublicUserId?: number
+    targetPublicProjectId?: number
+    allowAgentUse?: boolean
+    allowProjectRoMembers?: boolean
+    expiresAt?: string | null
+  },
+): Promise<{ grant: AdminBrowserProfileGrant }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/grants`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+/** Revoke one Runtime grant and disconnect any active stream for that profile. */
+export function revokeAdminBrowserProfileGrant(profileId: string, grantId: string): Promise<{ revoked: boolean }> {
+  return request(`/admin/api/browser-profiles/${encodeURIComponent(profileId)}/grants/${encodeURIComponent(grantId)}`, {
+    method: 'DELETE',
+  })
+}

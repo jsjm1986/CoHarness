@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Gateway 受管浏览器身份",
+    "description": "通过已认证的节点 Gateway 回环接口提供 ctx.browserProfiles 能力。"
+  }
+}

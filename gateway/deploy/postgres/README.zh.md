@@ -59,6 +59,8 @@ npm run pg:check
 
 迁移 [165](migrations/165_session_shares.sql) 新增组织级会话分享策略表（`harness.session_share_policies`）、限时会话分享授权表（`harness.session_shares`）与访客凭证会话表（`harness.session_share_guests`），并通过标记 `shareId` 或 `sharePolicy: true` 的访问失效触发器在不打断无关流的前提下实现即时撤销。
 
+迁移 [166](migrations/166_browser_profiles.sql) 新增节点作用域的持久化受管浏览器身份表（`harness.browser_profiles`，保存明文 `fingerprint_config` JSONB、可选宿主机 Chrome 挂载元数据及 URL/DevTools 安全策略）、Runtime 级授权表（`harness.browser_profile_grants`）、单活独占租约表（`harness.browser_profile_leases`）、严格 FIFO 排队表（`harness.browser_profile_queue`）与身份审计表（`harness.browser_profile_audit_events`），并通过标记 `browserProfileId` 的访问失效触发器实现即时断开。
+
 已执行的迁移必须与发布包中的文件名和校验值一致。161 对应验证机，162 对应代码工作视图。若账本在 161 记录代码工作视图或在 162 记录跨对话消息，升级会停止，迁移账本和账号数据保持不变。部署命令仍可能记录这次失败的操作。执行 163 后，回退包也必须识别完整的 163 账本。
 
 从 159、任一受支持的 160、161 或 162 的加密治理备份重建到 163 时，Gateway 按源版本的列清单读取偏好，并为跨对话消息使用默认权限。162 及之后的备份保留代码工作视图选择和导入时间，163 的备份还保留三个消息开关。

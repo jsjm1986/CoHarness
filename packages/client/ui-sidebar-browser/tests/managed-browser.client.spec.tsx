@@ -1,0 +1,604 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useSyncExternalStore } from 'react'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
+import { createBrowserControllers } from '../src/client/browser/BrowserController.ts'
+import type { BrowserFrameState } from '../src/client/browser/BrowserFrame.ts'
+import {
+  acquireManagedBrowserLease,
+  buildManagedBrowserWsUrl,
+  cancelManagedBrowserQueue,
+  createPersonalBrowserProfile,
+  deletePersonalBrowserProfile,
+  handoffManagedBrowserLease,
+  listManagedBrowserProfiles,
+  releaseManagedBrowserLease,
+  resetPersonalBrowserProfile,
+  updatePersonalBrowserProfile,
+  type ManagedBrowserProfileItem,
+} from '../src/client/browser/managed-profiles-client.ts'
+import { createBrowserStore } from '../src/client/browser/store.ts'
+import type { BrowserBodyProps } from '../src/client/view/BrowserBody.tsx'
+import { BrowserBody } from '../src/client/view/BrowserBody.tsx'
+import { zh } from '../src/client/locales.ts'
+
+const SESSION = 'session-1' as SessionId
+const TAB = 'tab-1' as TabId
+let seq = 0
+
+function hookOf<T>(store: { subscribe(listener: () => void): () => void; getSnapshot(): T }) {
+  return function useSelector<S>(select: (state: T) => S): S {
+    return select(useSyncExternalStore(
+      listener => store.subscribe(listener),
+      () => store.getSnapshot(),
+    ))
+  }
+}
+
+const absentFrame = {
+  subscribe: (_listener: () => void): (() => void) => () => {},
+  getSnapshot: (): BrowserFrameState | undefined => undefined,
+}
+
+function mountBody() {
+  const store = createBrowserStore().create(`managed-browser-test-${String(++seq)}`)
+  const lifetime = new AbortController()
+  const injected = createBrowserControllers(store.actions, () => true)
+  const { keyedHooks, ...commands } = injected
+  const props = {
+    sessionId: SESSION,
+    useSession: vi.fn(),
+    useProjection: vi.fn(),
+    useInput: vi.fn(),
+    inputActions: {} as BrowserBodyProps['inputActions'],
+    useSessions: vi.fn(),
+    useResource: vi.fn(),
+    useRemoteAccess: vi.fn(),
+    useWorkspaces: vi.fn(),
+    usePanelInfo: vi.fn(),
+    useSessionPendingInteraction: vi.fn(),
+    useTabInfo: () => ({
+      sidebar: { expanded: true, fullscreen: false },
+      panel: { id: 'pane' as PaneId },
+      tab: {
+        id: TAB, kind: 'browser', title: 'Browser', contentId: 'sidebar://browser/1', visible: true,
+        navigation: { address: 'sidebar://browser/1', revision: 0 },
+        signal: lifetime.signal,
+        actions: { bindCommands: () => () => {}, setPanelMode: vi.fn(), openResource: vi.fn(), openTab: vi.fn(), close: vi.fn() },
+      },
+    }),
+    useStore: hookOf(store),
+    actions: store.actions,
+    t: (key: keyof typeof zh) => zh[key],
+    ...commands,
+    useBrowserFrame: (key: string) => {
+      const frame = keyedHooks.browserFrame(key) ?? absentFrame
+      return useSyncExternalStore(frame.subscribe, frame.getSnapshot)
+    },
+  } as BrowserBodyProps
+  return render(<BrowserBody {...props} />)
+}
+
+function urlOf(input: RequestInfo | URL): string {
+  return typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+}
+
+const orgProfile: ManagedBrowserProfileItem = {
+  id: '11111111-1111-4111-8111-111111111111',
+  scope: 'system',
+  sourceKind: 'managed',
+  displayName: 'Google 团队主号',
+  siteTags: ['google.com'],
+  notes: '公共 Google 账号',
+  fingerprint: {
+    version: 1,
+    seed: '0123456789abcdef0123456789abcdef',
+    platform: 'macOS',
+    platformString: 'MacIntel',
+    chromeMajorVersion: '136',
+    chromeFullVersion: '136.0.7103.93',
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/136.0.0.0 Safari/537.36',
+    secChUa: '"Chromium";v="136"',
+    secChUaPlatform: '"macOS"',
+    secChUaArch: 'arm',
+    locale: 'zh-CN',
+    acceptLanguage: 'zh-CN,zh;q=0.9',
+    timezoneId: 'Asia/Shanghai',
+    viewport: { width: 1440, height: 900, deviceScaleFactor: 2 },
+    screen: { width: 1440, height: 900, colorDepth: 24 },
+    hardwareConcurrency: 8,
+    deviceMemory: 16,
+    webrtcPolicy: 'default',
+    lockedAt: '2026-12-26T00:00:00.000Z',
+    collisionKey: 'macOS|136|1440x900@2|cpu8|mem16|zh-CN|Asia/Shanghai|direct',
+  },
+  idleReleaseSeconds: 1800,
+  status: 'active',
+  activeLease: {
+    id: 'l-other',
+    fencing: 1,
+    holderKind: 'session',
+    actorUsername: 'bob',
+    controlOwner: 'human',
+    handoffReason: null,
+  },
+  queueDepth: 0,
+  allowAgentUse: true,
+  callerHoldsLease: false,
+  callerQueuePosition: null,
+}
+
+const personalProfile: ManagedBrowserProfileItem = {
+  ...orgProfile,
+  id: '22222222-2222-4222-8222-222222222222',
+  scope: 'user',
+  displayName: '我的 GitHub',
+  activeLease: null,
+  allowAgentUse: false,
+  fingerprint: {
+    ...orgProfile.fingerprint,
+    proxyServer: 'http://proxy.internal:8080',
+  },
+}
+
+class FakeWebSocket {
+  static readonly OPEN = 1
+  static readonly CLOSED = 3
+  static instances: FakeWebSocket[] = []
+  readyState = FakeWebSocket.OPEN
+  sent: string[] = []
+  onmessage: ((event: { data: string }) => void) | null = null
+  onclose: (() => void) | null = null
+  constructor(readonly url: string) {
+    FakeWebSocket.instances.push(this)
+  }
+  send(data: string) { this.sent.push(data) }
+  close() { this.readyState = FakeWebSocket.CLOSED }
+  emitMessage(payload: unknown) {
+    this.onmessage?.({ data: typeof payload === 'string' ? payload : JSON.stringify(payload) })
+  }
+  emitClose() {
+    this.readyState = FakeWebSocket.CLOSED
+    this.onclose?.()
+  }
+}
+
+describe('Managed browser profiles client & sidebar UI', () => {
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+    FakeWebSocket.instances = []
+    delete document.documentElement.dataset.dshShareView
+    window.history.replaceState({}, '', '/')
+  })
+
+  it('exercises managed-profiles-client query forwarding, error mapping, and fallback branches', async () => {
+    window.history.replaceState({}, '', '/?dshTarget=project:7&dshRuntime=rt-1&dshNode=node-1')
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ items: [orgProfile], engineAvailable: true, canCreatePersonal: false }), { status: 200 }),
+    )
+    const listed = await listManagedBrowserProfiles('s1')
+    expect(listed?.items).toHaveLength(1)
+    expect(urlOf(fetchMock.mock.calls[0]![0])).toContain('dshTarget=project%3A7')
+    expect(urlOf(fetchMock.mock.calls[0]![0])).toContain('dshRuntime=rt-1')
+    expect(urlOf(fetchMock.mock.calls[0]![0])).toContain('dshNode=node-1')
+
+    fetchMock.mockResolvedValueOnce(new Response('fail', { status: 503 }))
+    expect(await listManagedBrowserProfiles('s1')).toBeNull()
+
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ notItems: true }), { status: 200 }))
+    expect(await listManagedBrowserProfiles('s1')).toBeNull()
+
+    fetchMock.mockRejectedValueOnce(new Error('network'))
+    expect(await listManagedBrowserProfiles('s1')).toBeNull()
+
+    // Error mapping: message, error, fallback HTTP status, non-JSON error body, empty body
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ message: 'custom-msg' }), { status: 400 }))
+    await expect(createPersonalBrowserProfile({ displayName: 'x' })).rejects.toThrow('custom-msg')
+
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'code-only' }), { status: 403 }))
+    await expect(updatePersonalBrowserProfile('p1', { displayName: 'y' })).rejects.toThrow('code-only')
+
+    fetchMock.mockResolvedValueOnce(new Response('not-json', { status: 500 }))
+    await expect(resetPersonalBrowserProfile('p1')).rejects.toThrow('HTTP 500')
+
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 200 }))
+    expect(await deletePersonalBrowserProfile('p1')).toBeUndefined()
+
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ status: 'queued' }), { status: 200 }))
+    await acquireManagedBrowserLease('p1', 's1')
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ lease: { id: 'l1' } }), { status: 200 }))
+    await handoffManagedBrowserLease('p1', 's1', 'agent', 'why')
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ releasedLeaseId: 'l1' }), { status: 200 }))
+    await releaseManagedBrowserLease('p1', 's1')
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ cancelled: true }), { status: 200 }))
+    await cancelManagedBrowserQueue('p1', 's1')
+
+    // URL query ?dshShare= disables listing
+    window.history.replaceState({}, '', '/?dshShare=abc')
+    expect(await listManagedBrowserProfiles('s1')).toBeNull()
+
+    // WS URL builder chooses wss: on https: and ws: on http:
+    expect(buildManagedBrowserWsUrl('/api/ws?t=1', { protocol: 'https:', host: 'app.example.com' }))
+      .toBe('wss://app.example.com/api/ws?t=1')
+    expect(buildManagedBrowserWsUrl('/api/ws?t=1', { protocol: 'http:', host: '127.0.0.1:8080' }))
+      .toBe('ws://127.0.0.1:8080/api/ws?t=1')
+  })
+
+  it('handles empty catalog, strict queue polling, queue cancellation, engine missing, acquire error, and reconnect', async () => {
+    let mode: 'empty' | 'engineMissing' | 'error' | 'nonError' | 'queued' | 'queuedNull' = 'empty'
+    let failCancel = false
+    const heldOrgProfile: ManagedBrowserProfileItem = {
+      ...orgProfile,
+      id: '33333333-3333-4333-8333-333333333333',
+      displayName: '我当前持有的号',
+      callerHoldsLease: true,
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = urlOf(input)
+      if (url.startsWith('/account/api/browser-profiles?')) {
+        if (mode === 'empty') {
+          return new Response(JSON.stringify({ items: [], engineAvailable: true, canCreatePersonal: false }), { status: 200 })
+        }
+        return new Response(JSON.stringify({
+          items: [orgProfile, heldOrgProfile, personalProfile],
+          engineAvailable: mode !== 'engineMissing',
+          canCreatePersonal: true,
+        }), { status: 200 })
+      }
+      if (url.includes('/lease/acquire')) {
+        if (mode === 'nonError') throw 'non-error-failure'
+        if (mode === 'error') return new Response(JSON.stringify({ message: 'boom' }), { status: 500 })
+        return new Response(JSON.stringify({
+          status: 'queued',
+          queueId: 'q-1',
+          position: 2,
+          aheadCount: 1,
+          holderUsername: mode === 'queuedNull' ? null : 'bob',
+        }), { status: 200 })
+      }
+      if (url.includes('/queue/cancel')) {
+        if (failCancel) return new Response('err', { status: 500 })
+        return new Response(JSON.stringify({ cancelled: true }), { status: 200 })
+      }
+      return new Response('{}', { status: 200 })
+    })
+
+    // 0. Empty catalog with canCreatePersonal=false hides both optgroups and create button
+    const emptyView = mountBody()
+    expect(await screen.findByLabelText('浏览身份')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '+ 新建个人身份' })).toBeNull()
+    emptyView.unmount()
+
+    // 1. Engine missing state
+    mode = 'engineMissing'
+    const view = mountBody()
+    const select = await screen.findByLabelText('浏览身份')
+    fireEvent.change(select, { target: { value: orgProfile.id } })
+    expect((await screen.findByTestId('managed-browser-error')).textContent).toContain('未安装')
+    fireEvent.click(screen.getByRole('button', { name: '重新连接' }))
+    fireEvent.change(select, { target: { value: '' } })
+    view.unmount()
+
+    // 2. Non-Error throw -> Error -> reconnect -> queued with null holder -> polling -> cancel queue
+    mode = 'nonError'
+    mountBody()
+    const select2 = await screen.findByLabelText('浏览身份')
+    fireEvent.change(select2, { target: { value: orgProfile.id } })
+    expect((await screen.findByTestId('managed-browser-error')).textContent).toContain('断开')
+
+    mode = 'error'
+    fireEvent.click(screen.getByRole('button', { name: '重新连接' }))
+    await waitFor(() => { expect(screen.getByTestId('managed-browser-error').textContent).toContain('boom') })
+
+    mode = 'queuedNull'
+    vi.useFakeTimers()
+    fireEvent.click(screen.getByRole('button', { name: '重新连接' }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(screen.getByTestId('managed-browser-queue').textContent).toContain('第 2 位')
+
+    // Trigger interval poll once while queued
+    mode = 'queued'
+    await act(async () => { vi.advanceTimersByTime(4_100); await Promise.resolve(); await Promise.resolve() })
+    expect(screen.getByTestId('managed-browser-queue').textContent).toContain('bob')
+
+    vi.useRealTimers()
+    failCancel = true
+    fireEvent.click(screen.getByRole('button', { name: '取消排队' }))
+    await waitFor(() => { expect(screen.queryByTestId('managed-browser-queue')).toBeNull() })
+  })
+
+  it('streams interactive frames, tabs, navigation, mouse/wheel/key/IME/paste, handoff, and release', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    let handoffFail = false
+    let releaseFail = false
+    const drawImage = vi.fn()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as never)
+
+    class FakeImage {
+      width = 800
+      height = 600
+      onload: (() => void) | null = null
+      set src(_v: string) { this.onload?.() }
+    }
+    vi.stubGlobal('Image', FakeImage)
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = urlOf(input)
+      if (url.startsWith('/account/api/browser-profiles?')) {
+        return new Response(JSON.stringify({
+          items: [orgProfile, personalProfile],
+          engineAvailable: true,
+          canCreatePersonal: true,
+        }), { status: 200 })
+      }
+      if (url.includes('/lease/acquire')) {
+        return new Response(JSON.stringify({
+          status: 'acquired',
+          lease: { id: 'l-1', fencing: 1, holderKind: 'session', actorUsername: 'alice', controlOwner: 'human', handoffReason: null },
+          reused: false,
+          streamTicket: 'tkt',
+          wsPath: '/api/browser-profiles/ws?ticket=tkt',
+        }), { status: 200 })
+      }
+      if (url.includes('/lease/handoff')) {
+        if (handoffFail) return new Response(JSON.stringify({ message: 'handoff-err' }), { status: 409 })
+        return new Response(JSON.stringify({
+          lease: { id: 'l-1', fencing: 1, holderKind: 'session', actorUsername: 'alice', controlOwner: 'agent', handoffReason: 'auto' },
+        }), { status: 200 })
+      }
+      if (url.includes('/lease/release')) {
+        if (releaseFail) return new Response('err', { status: 500 })
+        return new Response(JSON.stringify({ releasedLeaseId: 'l-1' }), { status: 200 })
+      }
+      return new Response('{}', { status: 200 })
+    })
+
+    mountBody()
+    const select = await screen.findByLabelText('浏览身份')
+    fireEvent.change(select, { target: { value: orgProfile.id } })
+    await screen.findByTestId('managed-browser-handoff')
+    await waitFor(() => { expect(FakeWebSocket.instances.length).toBeGreaterThan(0) })
+
+    const ws = FakeWebSocket.instances[0]!
+    expect(ws.url).toContain('/api/browser-profiles/ws?ticket=tkt')
+
+    // Deliver single-tab strip first so the 1-tab non-closable render state is verified
+    act(() => {
+      ws.emitMessage({
+        type: 'tabs',
+        tabs: [{ targetId: 't0', title: 'Blank', url: '', active: true }],
+      })
+    })
+    expect(screen.queryByLabelText('关闭标签页')).toBeNull()
+
+    // Deliver frames (changed + identical dimensions + implicit image dims), multi tabs, control, notice, unknown, malformed JSON
+    act(() => {
+      ws.emitMessage({ type: 'frame', data: 'abc', width: 640, height: 480 })
+      ws.emitMessage({ type: 'frame', data: 'abc2', width: 640, height: 480 })
+      ws.emitMessage({ type: 'frame', data: 'def' })
+      ws.emitMessage({
+        type: 'tabs',
+        tabs: [
+          { targetId: 't1', title: 'Google', url: 'https://google.com', active: true },
+          { targetId: 't2', title: '', url: '', active: false },
+        ],
+      })
+      ws.emitMessage({ type: 'control', controlOwner: 'agent', reason: 'running' })
+      ws.emitMessage({ type: 'control', controlOwner: 'human' })
+      ws.emitMessage({ type: 'notice', message: 'Blocked URL' })
+      ws.emitMessage({ type: 'ping' })
+      ws.emitMessage('not-json{{{')
+    })
+    expect(drawImage).toHaveBeenCalled()
+    expect(screen.getByRole('status').textContent).toContain('Blocked URL')
+
+    // Tab strip interactions
+    const tabElems = screen.getAllByRole('tab')
+    fireEvent.click(tabElems[1]!)
+    fireEvent.click(screen.getAllByLabelText('关闭标签页')[0]!)
+    fireEvent.click(screen.getByLabelText('新建标签页'))
+
+    // Toolbar navigation (both with and without scheme, plus empty)
+    const addr = screen.getByLabelText('输入 HTTP(S) 地址')
+    fireEvent.change(addr, { target: { value: 'example.com' } })
+    fireEvent.submit(addr.closest('form')!)
+    fireEvent.change(addr, { target: { value: 'https://docs.google.com' } })
+    fireEvent.submit(addr.closest('form')!)
+    fireEvent.change(addr, { target: { value: '   ' } })
+    fireEvent.submit(addr.closest('form')!)
+    fireEvent.click(screen.getByLabelText('后退'))
+    fireEvent.click(screen.getByLabelText('前进'))
+    fireEvent.click(screen.getByLabelText('刷新'))
+
+    // Canvas mouse, wheel, keyboard, Cmd+V passthrough, IME composition, paste, context menu
+    const canvas = screen.getByTestId('managed-browser-stage').querySelector('canvas')!
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}),
+    })
+    fireEvent.mouseDown(canvas, { button: 0, clientX: 100, clientY: 50 })
+    fireEvent.mouseDown(canvas, { button: 1, clientX: 100, clientY: 50 })
+    fireEvent.mouseDown(canvas, { button: 2, clientX: 100, clientY: 50 })
+    fireEvent.mouseMove(canvas, { buttons: 0, clientX: 120, clientY: 60 })
+    fireEvent.mouseMove(canvas, { buttons: 1, clientX: 120, clientY: 60 })
+    fireEvent.mouseUp(canvas, { button: 0, clientX: 120, clientY: 60 })
+    // Zero-size rect fallback
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}),
+    })
+    fireEvent.mouseDown(canvas, { button: 0, clientX: 10, clientY: 10 })
+    fireEvent.wheel(canvas, { clientX: 10, clientY: 10, deltaX: 0, deltaY: 120 })
+    fireEvent.keyDown(canvas, { key: 'a', code: 'KeyA' })
+    fireEvent.keyUp(canvas, { key: 'a', code: 'KeyA' })
+    fireEvent.keyDown(canvas, { key: 'Enter', code: 'Enter' })
+    fireEvent.keyDown(canvas, { key: 'v', metaKey: true })
+    fireEvent.keyDown(canvas, { key: 'c', ctrlKey: true })
+    fireEvent.compositionEnd(canvas, { data: '你好' })
+    fireEvent.compositionEnd(canvas, { data: '' })
+    fireEvent.paste(canvas, { clipboardData: { getData: () => 'pasted text' } })
+    fireEvent.paste(canvas, { clipboardData: { getData: () => '' } })
+    fireEvent.contextMenu(canvas)
+
+    // Handoff error then success, then takeOver
+    handoffFail = true
+    fireEvent.click(screen.getByRole('button', { name: '交回 Agent' }))
+    await waitFor(() => { expect(screen.getByRole('status').textContent).toContain('handoff-err') })
+
+    handoffFail = false
+    fireEvent.click(screen.getByRole('button', { name: '交回 Agent' }))
+    const takeOver = await screen.findByRole('button', { name: '人工接管' })
+    fireEvent.click(takeOver)
+
+    // Socket close notification + sendCmd when closed
+    act(() => { ws.emitClose() })
+    fireEvent.click(screen.getByLabelText('刷新'))
+
+    // Release (even if server returns error)
+    releaseFail = true
+    fireEvent.click(screen.getByRole('button', { name: '释放占用' }))
+    await waitFor(() => { expect(screen.queryByTestId('managed-browser-stage')).toBeNull() })
+  })
+
+  it('creates, inspects, copies, edits, resets, and deletes personal browser profiles with plaintext fingerprints', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    let failMutation = false
+    let dropPersonalFromCatalog = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = urlOf(input)
+      const method = init?.method ?? 'GET'
+      if (url.startsWith('/account/api/browser-profiles?')) {
+        return new Response(JSON.stringify({
+          items: dropPersonalFromCatalog ? [orgProfile] : [orgProfile, personalProfile],
+          engineAvailable: true,
+          canCreatePersonal: true,
+        }), { status: 200 })
+      }
+      if (url.includes('/lease/acquire')) {
+        return new Response(JSON.stringify({
+          status: 'acquired',
+          lease: { id: 'l-p', fencing: 1, holderKind: 'session', actorUsername: 'alice', controlOwner: 'human', handoffReason: null },
+          reused: false,
+          streamTicket: 'tkt',
+          wsPath: '/api/browser-profiles/ws?ticket=tkt',
+        }), { status: 200 })
+      }
+      if (url.includes('/personal') && failMutation) {
+        return new Response(JSON.stringify({ message: 'mutation-failed' }), { status: 400 })
+      }
+      if (url.endsWith('/personal') && method === 'POST') {
+        return new Response(JSON.stringify({ profile: personalProfile }), { status: 201 })
+      }
+      if (url.includes('/reset') && method === 'POST') {
+        return new Response(JSON.stringify({ reset: true, profile: personalProfile }), { status: 200 })
+      }
+      if (method === 'PATCH') {
+        return new Response(JSON.stringify({ profile: personalProfile }), { status: 200 })
+      }
+      if (method === 'DELETE') {
+        return new Response(JSON.stringify({ deleted: true }), { status: 200 })
+      }
+      return new Response('{}', { status: 200 })
+    })
+
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(undefined) },
+    })
+
+    mountBody()
+    // 1a. Create modal with auto-generated fingerprint (all optional inputs blank)
+    fireEvent.click(await screen.findByRole('button', { name: '+ 新建个人身份' }))
+    const autoDialog = screen.getByRole('dialog')
+    fireEvent.change(autoDialog.querySelectorAll('input')[0]!, { target: { value: '自动指纹账号' } })
+    fireEvent.click(screen.getByRole('button', { name: '创建并锁定指纹' }))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+
+    // 1b. Create modal with explicit plaintext fields (error then succeed, click inside does not close)
+    fireEvent.click(await screen.findByRole('button', { name: '+ 新建个人身份' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(dialog.querySelector('div')!) // Click inside modal (does not close)
+    const inputs = dialog.querySelectorAll('input')
+    fireEvent.change(inputs[0]!, { target: { value: '我的 GitHub' } })
+    fireEvent.change(inputs[1]!, { target: { value: 'github.com' } })
+    fireEvent.change(inputs[2]!, { target: { value: '个人开发' } })
+    fireEvent.change(dialog.querySelector('select')!, { target: { value: 'macOS' } })
+    fireEvent.change(inputs[3]!, { target: { value: 'zh-CN' } })
+    fireEvent.change(inputs[4]!, { target: { value: 'Asia/Shanghai' } })
+    fireEvent.change(inputs[5]!, { target: { value: 'http://p:8080' } })
+    fireEvent.change(inputs[6]!, { target: { value: 'Mozilla/5.0 Test' } })
+
+    failMutation = true
+    fireEvent.click(screen.getByRole('button', { name: '创建并锁定指纹' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('mutation-failed')
+
+    failMutation = false
+    fireEvent.click(screen.getByRole('button', { name: '创建并锁定指纹' }))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+
+    // 2. Inspect personal profile -> copy JSON -> edit fingerprint (clearing notes & proxy -> null) -> save
+    fireEvent.click(await screen.findByRole('button', { name: '明文指纹' }))
+    expect((await screen.findByTestId('sidebar-plaintext-fingerprint')).textContent).toContain(personalProfile.fingerprint.seed)
+    fireEvent.click(screen.getByRole('button', { name: '复制明文指纹 JSON' }))
+    await screen.findByRole('button', { name: '已复制明文指纹 JSON' })
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑指纹' }))
+    const editInputs = screen.getByRole('dialog').querySelectorAll('input')
+    fireEvent.change(editInputs[0]!, { target: { value: '' } })
+    fireEvent.change(editInputs[2]!, { target: { value: '' } })
+    fireEvent.change(editInputs[5]!, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+
+    // 3. Reset error then reset success (and simulate profile vanishing from refreshed catalog)
+    fireEvent.click(screen.getByRole('button', { name: '明文指纹' }))
+    failMutation = true
+    fireEvent.click(screen.getByRole('button', { name: '重置登录态（保留指纹）' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('mutation-failed')
+    failMutation = false
+    dropPersonalFromCatalog = true
+    fireEvent.click(screen.getByRole('button', { name: '重置登录态（保留指纹）' }))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    await waitFor(() => { expect(screen.queryByRole('button', { name: '明文指纹' })).toBeNull() })
+    dropPersonalFromCatalog = false
+
+    // Re-select personal profile after restoring catalog for delete test
+    fireEvent.click(screen.getByRole('button', { name: '+ 新建个人身份' }))
+    fireEvent.change(screen.getByRole('dialog').querySelectorAll('input')[0]!, { target: { value: '我的 GitHub' } })
+    fireEvent.click(screen.getByRole('button', { name: '创建并锁定指纹' }))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+
+    // 4. Delete error then delete success
+    fireEvent.click(await screen.findByRole('button', { name: '明文指纹' }))
+    failMutation = true
+    fireEvent.click(screen.getByRole('button', { name: '删除个人身份' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('mutation-failed')
+    failMutation = false
+    fireEvent.click(screen.getByRole('button', { name: '删除个人身份' }))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+
+    // 5. Inspect org profile (read-only) and dismiss via backdrop click
+    const select = screen.getByLabelText('浏览身份')
+    fireEvent.change(select, { target: { value: orgProfile.id } })
+    fireEvent.click(screen.getByRole('button', { name: '明文指纹' }))
+    const backdrop = await screen.findByRole('dialog')
+    expect(screen.queryByRole('button', { name: '编辑指纹' })).toBeNull()
+    fireEvent.click(backdrop)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('hides managed browser switcher completely in external session-share views', async () => {
+    document.documentElement.dataset.dshShareView = 'true'
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+    mountBody()
+    await waitFor(() => {
+      expect(screen.queryByTestId('sidebar-browser-identity-bar')).toBeNull()
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})

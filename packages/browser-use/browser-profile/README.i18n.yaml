@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): the document
+# entry stores whole-file Git blob IDs; per heading section, a hash of its English and Chinese blocks.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/browser-use/browser-profile/README.md
+document:
+  en: 984c6230fd2fb9ff852858e9f62fbd72da6cd789
+  zh: 1eb73535e77e9c561164cc9bd1b92217d0fe37af
+/:
+  en: d74efcd4407ef608
+  zh: 945a6b2d0db27eef
+/deepseek-ai-dsh-browser-profile:
+  en: c7cd72264ab00029
+  zh: bd3534a4cd14a836
+/deepseek-ai-dsh-browser-profile/summary:
+  en: d046b811735be55b
+  zh: ccb2b45cb005f15a
+/deepseek-ai-dsh-browser-profile/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: d1a9a346215e18e5
+/deepseek-ai-dsh-browser-profile/use-this-package:
+  en: 0d5f5854a76f2d50
+  zh: f5ba7f8b130d79bb
+/deepseek-ai-dsh-browser-profile/understand-the-implementation:
+  en: e570e3a1a848886b
+  zh: acc0cafb4f77f84f
+/deepseek-ai-dsh-browser-profile/further-exploration:
+  en: fc5cbd805576df0d
+  zh: 44319013b5081755
+/deepseek-ai-dsh-browser-profile/model-experience:
+  en: 5c1b0868ce4848aa
+  zh: fe829c4f8f5d2eaf
+/deepseek-ai-dsh-browser-profile/model-experience/kv-cache-effect:
+  en: c269939da5fc8590
+  zh: 2575350f8d3753ff
+/deepseek-ai-dsh-browser-profile/known-limitations-and-deferred-work:
+  en: 830e6ad7e2fd290b
+  zh: b42913939129f814
+/deepseek-ai-dsh-browser-profile/dev-note:
+  en: b75c8458928b72b9
+  zh: 45e76642489dcc3c

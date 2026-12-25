@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "受管浏览器身份工具",
+    "description": "向 Agent 提供 browser_profile_list、browser_profile_use 与 browser_profile_handoff 工具。"
+  }
+}

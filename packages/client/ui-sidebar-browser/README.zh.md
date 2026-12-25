@@ -11,7 +11,7 @@ kind: "package-reference"
 
 ## 概述
 
-在独立的右侧 Sidebar tab 中浏览 HTTP(S) 页面，包括 loopback 服务。当前 Web 应用使用 iframe 和应用维护的 history。本包不会向被访问内容注入 Electron 或 Node 能力。
+在独立的右侧 Sidebar tab 中浏览 HTTP(S) 页面，包括 loopback 服务。默认本地预览使用 iframe 和应用维护的 history；在 Gateway 托管部署下，工具栏还会提供浏览身份切换器，支持经 WebSocket 交互串流的个人与组织授权持久化浏览器身份，包含明文固定指纹查看/编辑、严格 FIFO 排队以及人机控制权交接。本包不会向被访问内容注入 Electron 或 Node 能力。
 
 ## 目录
 

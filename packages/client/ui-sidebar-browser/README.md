@@ -11,7 +11,7 @@ The address field precedes the navigation controls in reading and focus order. C
 
 ## Summary
 
-Browse HTTP(S) pages, including loopback services, inside independent right-Sidebar tabs. The current carrier is an iframe with application-managed history in the Web application. The package never injects Electron or Node access into visited content.
+Browse HTTP(S) pages, including loopback services, inside independent right-Sidebar tabs. The default local preview uses an iframe with application-managed history in the Web application, and Gateway-managed deployments also surface an identity switcher for persistent personal and organization-granted browser profiles streamed interactively over WebSocket with explicit plaintext fingerprints, strict FIFO queuing, and human-agent control handoff. The package never injects Electron or Node access into visited content.
 
 ## Table of Contents
 

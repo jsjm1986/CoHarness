@@ -152,6 +152,13 @@ export interface GatewayConfig {
   remoteDesktopDir: string
   /** Mount the managed VNC provider in newly launched Runtimes (HGW_REMOTE_DESKTOP=on|off). */
   remoteDesktopEnabled: boolean
+  /** Managed browser profiles configuration (HGW_BROWSER_PROFILES, HGW_BROWSER_PROFILES_ROOT, HGW_BROWSER_CHROME_PATH, HGW_BROWSER_HOST_MOUNT_ROOTS). */
+  browserProfiles: {
+    readonly enabled: boolean
+    readonly profilesRoot: string
+    readonly chromeExecutablePath?: string
+    readonly hostMountAllowedRoots: readonly string[]
+  }
   /** Register new business questions for handoff in standard projects. Existing decisions remain recoverable. */
   projectQuestionsEnabled: boolean
   /** Stable private node-configuration file selected by the launcher. */
@@ -1162,6 +1169,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
       const value = env.HGW_REMOTE_DESKTOP ?? 'on'
       if (value !== 'on' && value !== 'off') throw new Error('HGW_REMOTE_DESKTOP must be on or off')
       return value === 'on'
+    })(),
+    browserProfiles: (() => {
+      const enabledRaw = env.HGW_BROWSER_PROFILES ?? 'on'
+      if (enabledRaw !== 'on' && enabledRaw !== 'off') throw new Error('HGW_BROWSER_PROFILES must be on or off')
+      const chromePath = env.HGW_BROWSER_CHROME_PATH?.trim()
+      const mountRoots = (env.HGW_BROWSER_HOST_MOUNT_ROOTS ?? '')
+        .split(process.platform === 'win32' ? ';' : ':')
+        .map(s => s.trim())
+        .filter(Boolean)
+        .map(p => resolve(p))
+      return {
+        enabled: enabledRaw === 'on',
+        profilesRoot: resolve(env.HGW_BROWSER_PROFILES_ROOT?.trim() || join(stateRoot, 'browser-profiles')),
+        ...(chromePath ? { chromeExecutablePath: resolve(chromePath) } : {}),
+        hostMountAllowedRoots: mountRoots,
+      }
     })(),
     projectQuestionsEnabled: (() => {
       const value = env.HGW_PROJECT_QUESTIONS ?? 'on'

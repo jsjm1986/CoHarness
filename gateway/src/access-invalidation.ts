@@ -19,6 +19,8 @@ export interface AccessInvalidationSubject {
   shareId?: string
   /** Organization session-sharing policy tightened; cancel active shared-session connections so policy is re-evaluated immediately. */
   sharePolicy?: boolean
+  /** One managed browser profile's status, policy, fingerprint, or grant changed; cancel only active streams bound to that profile. */
+  browserProfileId?: string
 }
 
 /** A running standard project's durable decision ledger, at its exact allocation. */
@@ -149,6 +151,7 @@ function subjects(value: unknown): AccessInvalidationSubject[] {
       if (key === 'documentCatalog' && typeof entry === 'boolean') continue
       if (key === 'shareId' && typeof entry === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(entry)) continue
       if (key === 'sharePolicy' && typeof entry === 'boolean') continue
+      if (key === 'browserProfileId' && typeof entry === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(entry)) continue
       if ((key === 'userId' || key === 'projectId') && typeof entry === 'number' && Number.isSafeInteger(entry) && entry > 0) continue
       throw new Error('invalid access invalidation subject field')
     }
@@ -524,7 +527,7 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
         const next = BigInt(row.revision)
         if (next !== cursor + 1n) throw new Error('access invalidation revision is not contiguous')
         for (const subject of subjects(row.subjects)) {
-          const key = `${subject.nodeId ?? '*'}:${subject.userId ?? '*'}:${subject.projectId ?? '*'}:${subject.shareId ?? '*'}:${subject.sharePolicy === true ? '1' : '0'}:${subject.documentCatalog === true ? '1' : '0'}`
+          const key = `${subject.nodeId ?? '*'}:${subject.userId ?? '*'}:${subject.projectId ?? '*'}:${subject.shareId ?? '*'}:${subject.sharePolicy === true ? '1' : '0'}:${subject.browserProfileId ?? '*'}:${subject.documentCatalog === true ? '1' : '0'}`
           const prior = changes.get(key)
           changes.set(key, { ...subject, ...(prior?.restartRuntime === true ? { restartRuntime: true } : {}) })
         }
@@ -533,7 +536,7 @@ export class PostgresAccessMonitor implements GatewayAccessMonitor {
     }
     for (const [key, subject] of changes) {
       if (subject.nodeId === undefined) continue
-      const orgWide = changes.get(`*:${subject.userId ?? '*'}:${subject.projectId ?? '*'}:${subject.shareId ?? '*'}:${subject.sharePolicy === true ? '1' : '0'}:${subject.documentCatalog === true ? '1' : '0'}`)
+      const orgWide = changes.get(`*:${subject.userId ?? '*'}:${subject.projectId ?? '*'}:${subject.shareId ?? '*'}:${subject.sharePolicy === true ? '1' : '0'}:${subject.browserProfileId ?? '*'}:${subject.documentCatalog === true ? '1' : '0'}`)
       if (orgWide !== undefined && (orgWide.restartRuntime === true || subject.restartRuntime !== true)) {
         changes.delete(key)
       }

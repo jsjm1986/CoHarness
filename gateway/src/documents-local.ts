@@ -693,7 +693,7 @@ export class LocalDocumentBroker {
   }
 
   private async retireRemovedScopes(subject: AccessInvalidationSubject): Promise<void> {
-    if (subject.documentCatalog === true || subject.shareId !== undefined || subject.sharePolicy === true) return
+    if (subject.documentCatalog === true || subject.shareId !== undefined || subject.sharePolicy === true || subject.browserProfileId !== undefined) return
     for (const { root, target } of this.entries.scopes()) {
       if (subject.projectId !== undefined && (target.kind !== 'project' || target.id !== subject.projectId)) continue
       if (subject.userId !== undefined && subject.projectId === undefined && (target.kind !== 'user' || target.id !== subject.userId)) continue
